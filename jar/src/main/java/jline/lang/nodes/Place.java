@@ -24,6 +24,9 @@ import jline.lang.sections.Storage;
 import java.io.Serializable;
 import java.util.HashMap;
 
+import static jline.io.InputOutput.line_error;
+import static jline.io.InputOutput.mfilename;
+
 /**
  * A place within a stochastic Petri net / queueing Petri net model.
  *
@@ -46,6 +49,15 @@ public class Place extends Station implements Serializable {
     /** Per-class departure discipline of the depository. */
     protected HashMap<JobClass, DepartureDiscipline> departureDiscipline;
 
+    /** True if this is a FLUID place (FSPN): one real level, no tokens. */
+    protected boolean fluid;
+
+    /** Fluid capacity B of a fluid place, infinite when unbounded. */
+    protected double fluidCapacity;
+
+    /** Initial fluid level of a fluid place. */
+    protected double fluidLevel;
+
     public Place(Network model, String name) {
         // see _kb/04-networkstruct.md (Node/process construction notes) for rationale
         this(model, name, SchedStrategy.INF);
@@ -58,6 +70,9 @@ public class Place extends Station implements Serializable {
         this.serviceProcesses = new HashMap<JobClass, Distribution>();
         this.departureDiscipline = new HashMap<JobClass, DepartureDiscipline>();
         this.queueing = false;
+        this.fluid = false;
+        this.fluidCapacity = Double.POSITIVE_INFINITY;
+        this.fluidLevel = 0.0;
 
         this.setModel(model);
         this.model.addNode(this);
@@ -148,6 +163,67 @@ public class Place extends Station implements Serializable {
 
     public DepartureDiscipline getDepartureDiscipline(JobClass jobClass) {
         return this.departureDiscipline.getOrDefault(jobClass, DepartureDiscipline.Normal);
+    }
+
+    /**
+     * Declares a FLUID place (Fluid Stochastic Petri Net): the place holds one real-valued level in
+     * [0, fluidCapacity] instead of a token count per class. Fluid moves only through
+     * {@link Transition#setFluidRate} (a flow while a mode runs) and {@link Transition#setFluidImpulse}
+     * (a jump on firing), and is read by {@link Transition#setFluidGuard} and
+     * {@link Transition#setFluidRateDependence}. Token arcs into or out of a fluid place are refused
+     * by the solvers.
+     *
+     * @param isFluid true to make this a fluid place
+     */
+    public void setFluid(boolean isFluid) {
+        this.fluid = isFluid;
+    }
+
+    /** Declares this a fluid place; see {@link #setFluid(boolean)}. */
+    public void setFluid() {
+        this.setFluid(true);
+    }
+
+    /** @return true if this is a fluid place */
+    public boolean isFluid() {
+        return this.fluid;
+    }
+
+    /**
+     * Upper bound B of a fluid place. Inflow that would push the level past B is lost, as a token
+     * deposit past a place capacity is.
+     *
+     * @param capacity a positive capacity, or {@code Double.POSITIVE_INFINITY} for an unbounded place
+     */
+    public void setFluidCapacity(double capacity) {
+        if (Double.isNaN(capacity) || capacity <= 0) {
+            line_error(mfilename(new Object() {
+            }), "The fluid capacity must be a positive scalar, or Inf for an unbounded place.");
+        }
+        this.fluidCapacity = capacity;
+    }
+
+    /** @return the fluid capacity, infinite when unbounded */
+    public double getFluidCapacity() {
+        return this.fluidCapacity;
+    }
+
+    /**
+     * Initial fluid level of a fluid place.
+     *
+     * @param level a finite non-negative level
+     */
+    public void setFluidLevel(double level) {
+        if (!Double.isFinite(level) || level < 0) {
+            line_error(mfilename(new Object() {
+            }), "The initial fluid level must be a finite non-negative scalar.");
+        }
+        this.fluidLevel = level;
+    }
+
+    /** @return the initial fluid level */
+    public double getFluidLevel() {
+        return this.fluidLevel;
     }
 
     public void setNumberOfServers(int numberOfServers) {

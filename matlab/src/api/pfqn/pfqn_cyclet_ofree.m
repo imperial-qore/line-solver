@@ -139,7 +139,7 @@ for ip = 1:numel(paths)
             fi = laplace_invert_pdf(Lfun, tset, options.lti_method);
             Fi = laplace_invert_cdf(Lfun, tset, options.lti_method);
         otherwise
-            line_error(mfilename, sprintf('Unknown method: %s. Supported: auto, exact, lt.', method));
+            line_error('LINE:unsupported:Method', mfilename, sprintf('Unknown method: %s. Supported: auto, exact, lt.', method));
     end
 
     momi = local_moments(v, mu, N, z, Gn1, x, options.nmom);

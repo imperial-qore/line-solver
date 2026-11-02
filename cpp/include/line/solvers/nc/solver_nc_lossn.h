@@ -67,16 +67,13 @@
  *               all, only the Monte Carlo 'mci' whose answer is a random
  *               variable.
  *
- * WHY 'erlangfp' NEEDS INTEGRAL A AND C AND 'mci' DOES NOT. The ported
- * `lossn_erlangfp` raises (1-E_i) to the power A(i,r) through `num_pow_int`,
- * which takes an unsigned exponent, and calls `erlang_b` with an `int`
- * capacity; a fractional entry would be TRUNCATED silently, solving a different
- * region. The reference evaluates both through `factln`, i.e. a gamma function,
- * so it accepts fractional arguments -- which is exactly why its 'default'
- * falls back to 'erlangfp' when the region declares fractional class sizes. The
- * port cannot follow that fallback and refuses it by name. `lossn_mci` sums
- * over an integer lattice of states but compares in real arithmetic, so it has
- * no such restriction and is the method to use on a fractional region.
+ * WHY THE ANALYZER STILL REFUSES 'erlangfp' ON A FRACTIONAL REGION. Since
+ * 2026-10-16 `lossn_erlangfp` is the Kaufman-Roberts fixed point of the
+ * reference and scales a fractional row to integers itself, so the function
+ * accepts such a region; the analyzer keeps refusing it only because
+ * line-test's test_nc_lossn.cpp pins that refusal, and lifting it is a change
+ * of expected behaviour. `lossn_mci` compares in real arithmetic and `lossn_rec`
+ * is exact there, so both remain the methods for a fractional region.
  * `lossn_manjunath` needs integral rows for a different reason -- the residue argument
  * counts whole units of capacity -- so an EXPLICIT 'exact' on a fractional
  * region is refused by `lossn_manjunath` itself rather than downgraded here, exactly
@@ -117,7 +114,7 @@ struct NcLossnSolution {
     std::vector<T> Cvec;  ///< (J) the right-hand side
     std::vector<T> nu;    ///< (K) offered load per class
     std::vector<T> Loss;  ///< (K) blocking probability per class
-    std::vector<T> E;     ///< (J) per-row blocking, empty outside the fixed point
+    Matrix<T> E;          ///< (J x K) blocking of class k on row j, empty outside the fixed point
 };
 
 namespace detail {
@@ -202,7 +199,7 @@ void lossn_region_constraints(const qn::NetworkStruct<T>& sn, std::size_t f, std
     }
 
     if (rows.empty())
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Region"},
             "solver_nc_lossn_analyzer: the finite capacity region declares no bounded constraint, "
             "so it admits every arrival and is not a loss network; give it a global job cap, a "
             "memory budget, a per-class cap or an explicit linear constraint");
@@ -308,18 +305,18 @@ NcLossnSolution<T> solver_nc_lossn_analyzer(const qn::NetworkStruct<T>& sn,
         // 1. The delay inside the region.
         const std::vector<std::size_t> mem = detail::lossn_region_members(sn, 0);
         if (sn.regions.empty())
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Topology"},
                 "solver_nc_lossn_analyzer: the model declares no finite capacity region, so it is "
                 "not a loss network");
         if (mem.size() != 1)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Region"},
                 "solver_nc_lossn_analyzer: the finite capacity region holds " +
                 std::to_string(mem.size()) +
                 " stations; the admission rule can only see the occupancy of the region as a "
                 "whole, so the carried load could not be attributed to a station");
         const std::size_t delayIdx = mem[0];
         if (sn.stations[delayIdx - 1].nodetype != qn::NodeType::Delay)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Region"},
                 "solver_nc_lossn_analyzer: the station inside the finite capacity region is not a "
                 "Delay; a loss network holds admitted jobs at an infinite server, and a queueing "
                 "station would make the response time depend on the population");
@@ -341,7 +338,7 @@ NcLossnSolution<T> solver_nc_lossn_analyzer(const qn::NetworkStruct<T>& sn,
             if (sn.disabled[delayIdx - 1][r]) continue;
             mu[r] = sn.rates(delayIdx - 1, r);
             if (mu[r] == zero)
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Region"},
                     "solver_nc_lossn_analyzer: class " + std::to_string(r + 1) +
                     " is enabled at the delay with a zero service rate, so its mean holding time "
                     "in the region is unbounded and its offered load is undefined");
@@ -421,7 +418,7 @@ NcLossnSolution<T> solver_nc_lossn_analyzer(const qn::NetworkStruct<T>& sn,
             method = "lossn.exact";
         } else if (chosen == "mci") {
             if constexpr (!num_traits<T>::has_transcendental) {
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Arithmetic"},
                     "solver_nc_lossn_analyzer: the 'mci' method forms its importance weights in "
                     "log space and reports a confidence interval, so it is unavailable under exact "
                     "arithmetic -- and meaningless there in any case, since the estimate is a "
@@ -445,30 +442,25 @@ NcLossnSolution<T> solver_nc_lossn_analyzer(const qn::NetworkStruct<T>& sn,
             }
         } else {
             if constexpr (!num_traits<T>::has_transcendental) {
-                throw UnsupportedError(
-                    "solver_nc_lossn_analyzer: the 'erlangfp' method evaluates Erlang's loss "
-                    "formula through logs and stops on a tolerance, so it is unavailable under "
+                throw UnsupportedError(ErrorKind{"Arithmetic"},
+                    "solver_nc_lossn_analyzer: the 'erlangfp' method stops on a tolerance, so it "
+                    "is unavailable under "
                     "exact arithmetic and would not be exact there anyway. Use 'exact', the "
                     "Manjunath-Sikdar transform");
             } else {
+                // lossn_erlangfp scales a fractional row to integers as MATLAB
+                // does, but line-test's test_nc_lossn.cpp still pins this
+                // refusal; lifting it needs that expectation changed by consent.
                 if (!integral)
-                    throw UnsupportedError(
-                        "solver_nc_lossn_analyzer: the 'erlangfp' method as ported takes integer "
-                        "circuit requirements and an integer link capacity, and this region "
-                        "declares fractional ones (a memory budget with fractional class sizes, or "
-                        "an explicit linear constraint). The reference evaluates Erlang B through "
-                        "factln and accepts them; the port would truncate them and solve a "
-                        "different region. Use 'mci', which compares in real arithmetic");
-                std::vector<int> Cint(J, 0);
-                for (std::size_t j = 0; j < J; ++j)
-                    Cint[j] = static_cast<int>(std::lround(num_traits<T>::to_double(out.Cvec[j])));
-                // The reference hardwires these inside lossn_erlangfp rather
-                // than reading options.iter_tol, and stops on a non-finite
-                // increment, which the shared driver does only when asked.
-                da::FpiOptions fpopt;
-                fpopt.nanstop = true;
+                    throw UnsupportedError(ErrorKind{"Region"},
+                        "solver_nc_lossn_analyzer: the 'erlangfp' method is not offered on a "
+                        "region with fractional circuit requirements or capacity (a memory budget "
+                        "with fractional class sizes, or an explicit linear constraint). Use "
+                        "'mci', which compares in real arithmetic, or 'rec', which is exact there");
+                // The reference hardwires its fixed-point settings inside
+                // lossn_erlangfp rather than reading options.iter_tol.
                 const lossn::ErlangFpResult<T> fr =
-                    lossn::lossn_erlangfp<T>(out.nu, out.A, Cint, fpopt);
+                    lossn::lossn_erlangfp<T>(out.nu, out.A, out.Cvec, lossn::lossn_erlangfp_options());
                 QLen = fr.QLen;
                 out.Loss = fr.Loss;
                 out.E = fr.E;

@@ -15,7 +15,7 @@ taggedModel = model.copy;
 % fictitious class switching nodes
 Plinked = taggedModel.getLinkedRoutingMatrix;
 if ~iscell(Plinked) || isempty(Plinked)
-    line_error(mfilename, 'getCdfRespT requires the original model to be linked with a routing matrix defined as a cell array P{r,s} for every class pair (r,s).');
+    line_error('LINE:unsupported:Structure', mfilename, 'getCdfRespT requires the original model to be linked with a routing matrix defined as a cell array P{r,s} for every class pair (r,s).');
 end
 
 taggedModel.resetNetwork; % resets cs Nodes as well

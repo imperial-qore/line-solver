@@ -268,7 +268,7 @@ NcldmxResult<T> pfqn_ncldmx(const std::vector<T>& lambda, const Matrix<T>& D,
     for (std::size_t i = 0; i < M; ++i)
         for (std::size_t k = 0; k < width; ++k) {
             if (ec.EC(i, k) == zero)
-                throw NumericError("pfqn_ncldmx: an effective capacity term is zero");
+                throw NumericError(ErrorKind{"Degenerate"}, "pfqn_ncldmx: an effective capacity term is zero");
             muEff(i, k) = one / ec.EC(i, k);
         }
 

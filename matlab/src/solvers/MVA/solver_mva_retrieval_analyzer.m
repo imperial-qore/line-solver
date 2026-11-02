@@ -1,4 +1,4 @@
-function [QN,UN,RN,TN,CN,XN,lG,hitprob,missprob,delayedprob,hitproblist,itemprob,latency,runtime,method] = solver_mva_retrieval_analyzer(sn, options)
+function [QN,UN,RN,TN,CN,XN,lG,hitprob,missprob,delayedprob,hitproblist,itemprob,latency,runtime,method,AN] = solver_mva_retrieval_analyzer(sn, options)
 % [Q,U,R,T,C,X,LG,HITPROB,MISSPROB,DELAYEDPROB,HITPROBLIST,LATENCY,RUNTIME,METHOD] = SOLVER_MVA_RETRIEVAL_ANALYZER(SN, OPTIONS)
 %
 % Fixed-point approximation of a delayed-hit (retrieval-system) cache via the FPI
@@ -15,6 +15,9 @@ QN = zeros(sn.nstations, sn.nclasses);
 UN = zeros(sn.nstations, sn.nclasses);
 RN = zeros(sn.nstations, sn.nclasses);
 TN = zeros(sn.nstations, sn.nclasses);
+% AN: fetch-station arrival rates from the traffic equations below; NaN = not set here (the caller's routing
+% derivation fills it). The fetches are booked to the READ class, which sn.rt does not route from the Cache.
+AN = NaN(sn.nstations, sn.nclasses);
 lG = NaN;
 method = 'fpi';
 
@@ -90,13 +93,17 @@ for s = 1:S
         phi_s = sum(pdh(prow, :));
     end
     tput_s = 0;
+    arvr_s = 0;
     for i = 1:n
         Ri = R(:, :, i);
         a = Ri(1, 2:S+1);
         Pmat = Ri(2:S+1, 2:S+1);
         vis = a / (eye(S) - Pmat);
         tput_s = tput_s + sourceRate(jobinClass) * (lambda(i)/sum(lambda)) * pi0(i) * vis(s);
+        % fetches entering s: from the Cache (a(s)) plus those routed in from the other fetch stations
+        arvr_s = arvr_s + sourceRate(jobinClass) * (lambda(i)/sum(lambda)) * pi0(i) * (a(s) + vis * Pmat(:, s));
     end
+    AN(sst, jobinClass) = arvr_s;
     QN(sst, jobinClass) = phi_s;
     UN(sst, jobinClass) = phi_s;
     TN(sst, jobinClass) = tput_s;

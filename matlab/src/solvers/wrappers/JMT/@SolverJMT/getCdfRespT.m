@@ -49,7 +49,7 @@ end
 Plinked = sn.rtorig;
 isNodeLogged = max(isNodeClassLogged,[],2);
 logpath = lineTempDir;
-cdfmodel.linkAndLog(Plinked, isNodeLogged, logpath);
+cdfmodel.linkAndLog(Plinked, isNodeLogged, logpath, true);
 cdfmodel.initFromMarginal(n);
 cdfOptions = self.getOptions;
 cdfOptions.lang = 'matlab'; % CDF computation requires log files from native JMT

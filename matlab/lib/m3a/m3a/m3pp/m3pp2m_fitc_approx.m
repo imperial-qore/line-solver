@@ -50,13 +50,16 @@ l2 = FIT{2}(2,2);
 r1 = FIT{1}(1,2);
 r2 = FIT{1}(2,1);
 t = t3;
+% sinh(u)*exp(-u) with u = (r1+r2)*t/2, in the form that cannot overflow: the
+% product form is Inf*0 = NaN once (r1+r2)*t exceeds ~1420 (t3 = 1e6 here).
+she = (1 - exp(-(r1 + r2)*t))/2;
 
-q1i_ai = ((r1^4*t)/2 + (r2^4*t)/2 - l1*r2^3*t + l2*r2^3*t + 2*r1*r2^3*t + 2*r1^3*r2*t + 3*r1^2*r2^2*t + 2*l1*r2^2*sinh((r1*t)/2 + (r2*t)/2)*exp(- (r1*t)/2 - (r2*t)/2) - 2*l2*r2^2*sinh((r1*t)/2 + (r2*t)/2)*exp(- (r1*t)/2 - (r2*t)/2) - 2*l1*r1*r2^2*t - l1*r1^2*r2*t + 2*l2*r1*r2^2*t + l2*r1^2*r2*t + 2*l1*r1*r2*sinh((r1*t)/2 + (r2*t)/2)*exp(- (r1*t)/2 - (r2*t)/2) - 2*l2*r1*r2*sinh((r1*t)/2 + (r2*t)/2)*exp(- (r1*t)/2 - (r2*t)/2))/(l1*r2*(r1 + r2)*(2*l1*sinh((r1*t)/2 + (r2*t)/2)*exp(- (r1*t)/2 - (r2*t)/2) - 2*l2*sinh((r1*t)/2 + (r2*t)/2)*exp(- (r1*t)/2 - (r2*t)/2) - l1*r1*t - l1*r2*t + l2*r1*t + l2*r2*t));
-q1i_dvi = -(r1^4 + 4*r1^3*r2 + 6*r1^2*r2^2 + 4*r1*r2^3 + r2^4)/(4*l1*r2*(r1 + r2)*(2*l1*sinh((r1*t)/2 + (r2*t)/2)*exp(- (r1*t)/2 - (r2*t)/2) - 2*l2*sinh((r1*t)/2 + (r2*t)/2)*exp(- (r1*t)/2 - (r2*t)/2) - l1*r1*t - l1*r2*t + l2*r1*t + l2*r2*t));
-q1i_const = -(l1*r2^4*t + l2*r1^4*t + 3*l1*r1*r2^3*t + l1*r1^3*r2*t + l2*r1*r2^3*t + 3*l2*r1^3*r2*t + 3*l1*r1^2*r2^2*t + 2*l1^2*r1*r2^2*t + 2*l1^2*r1^2*r2*t + 3*l2*r1^2*r2^2*t + 2*l2^2*r1*r2^2*t + 2*l2^2*r1^2*r2*t - 4*l1^2*r1*r2*sinh((r1*t)/2 + (r2*t)/2)*exp(- (r1*t)/2 - (r2*t)/2) - 4*l2^2*r1*r2*sinh((r1*t)/2 + (r2*t)/2)*exp(- (r1*t)/2 - (r2*t)/2) - 4*l1*l2*r1*r2^2*t - 4*l1*l2*r1^2*r2*t + 8*l1*l2*r1*r2*sinh((r1*t)/2 + (r2*t)/2)*exp(- (r1*t)/2 - (r2*t)/2))/(4*l1*r2*(r1 + r2)*(2*l1*sinh((r1*t)/2 + (r2*t)/2)*exp(- (r1*t)/2 - (r2*t)/2) - 2*l2*sinh((r1*t)/2 + (r2*t)/2)*exp(- (r1*t)/2 - (r2*t)/2) - l1*r1*t - l1*r2*t + l2*r1*t + l2*r2*t));
-q2i_ai = -((r1^4*t)/2 + (r2^4*t)/2 + l1*r1^3*t - l2*r1^3*t + 2*r1*r2^3*t + 2*r1^3*r2*t + 3*r1^2*r2^2*t - 2*l1*r1^2*sinh((r1*t)/2 + (r2*t)/2)*exp(- (r1*t)/2 - (r2*t)/2) + 2*l2*r1^2*sinh((r1*t)/2 + (r2*t)/2)*exp(- (r1*t)/2 - (r2*t)/2) + l1*r1*r2^2*t + 2*l1*r1^2*r2*t - l2*r1*r2^2*t - 2*l2*r1^2*r2*t - 2*l1*r1*r2*sinh((r1*t)/2 + (r2*t)/2)*exp(- (r1*t)/2 - (r2*t)/2) + 2*l2*r1*r2*sinh((r1*t)/2 + (r2*t)/2)*exp(- (r1*t)/2 - (r2*t)/2))/((r1 + r2)*(l2^2*r1^2*t - 2*l2^2*r1*sinh((r1*t)/2 + (r2*t)/2)*exp(- (r1*t)/2 - (r2*t)/2) - l1*l2*r1^2*t + l2^2*r1*r2*t + 2*l1*l2*r1*sinh((r1*t)/2 + (r2*t)/2)*exp(- (r1*t)/2 - (r2*t)/2) - l1*l2*r1*r2*t));
-q2i_dvi = (r1^4 + 4*r1^3*r2 + 6*r1^2*r2^2 + 4*r1*r2^3 + r2^4)/(4*(r1 + r2)*(l2^2*r1^2*t - 2*l2^2*r1*sinh((r1*t)/2 + (r2*t)/2)*exp(- (r1*t)/2 - (r2*t)/2) - l1*l2*r1^2*t + l2^2*r1*r2*t + 2*l1*l2*r1*sinh((r1*t)/2 + (r2*t)/2)*exp(- (r1*t)/2 - (r2*t)/2) - l1*l2*r1*r2*t));
-q2i_const = (l1*r2^4*t + l2*r1^4*t + 3*l1*r1*r2^3*t + l1*r1^3*r2*t + l2*r1*r2^3*t + 3*l2*r1^3*r2*t + 3*l1*r1^2*r2^2*t + 2*l1^2*r1*r2^2*t + 2*l1^2*r1^2*r2*t + 3*l2*r1^2*r2^2*t + 2*l2^2*r1*r2^2*t + 2*l2^2*r1^2*r2*t - 4*l1^2*r1*r2*sinh((r1*t)/2 + (r2*t)/2)*exp(- (r1*t)/2 - (r2*t)/2) - 4*l2^2*r1*r2*sinh((r1*t)/2 + (r2*t)/2)*exp(- (r1*t)/2 - (r2*t)/2) - 4*l1*l2*r1*r2^2*t - 4*l1*l2*r1^2*r2*t + 8*l1*l2*r1*r2*sinh((r1*t)/2 + (r2*t)/2)*exp(- (r1*t)/2 - (r2*t)/2))/(4*(r1 + r2)*(l2^2*r1^2*t - 2*l2^2*r1*sinh((r1*t)/2 + (r2*t)/2)*exp(- (r1*t)/2 - (r2*t)/2) - l1*l2*r1^2*t + l2^2*r1*r2*t + 2*l1*l2*r1*sinh((r1*t)/2 + (r2*t)/2)*exp(- (r1*t)/2 - (r2*t)/2) - l1*l2*r1*r2*t));
+q1i_ai = ((r1^4*t)/2 + (r2^4*t)/2 - l1*r2^3*t + l2*r2^3*t + 2*r1*r2^3*t + 2*r1^3*r2*t + 3*r1^2*r2^2*t + 2*l1*r2^2*she - 2*l2*r2^2*she - 2*l1*r1*r2^2*t - l1*r1^2*r2*t + 2*l2*r1*r2^2*t + l2*r1^2*r2*t + 2*l1*r1*r2*she - 2*l2*r1*r2*she)/(l1*r2*(r1 + r2)*(2*l1*she - 2*l2*she - l1*r1*t - l1*r2*t + l2*r1*t + l2*r2*t));
+q1i_dvi = -(r1^4 + 4*r1^3*r2 + 6*r1^2*r2^2 + 4*r1*r2^3 + r2^4)/(4*l1*r2*(r1 + r2)*(2*l1*she - 2*l2*she - l1*r1*t - l1*r2*t + l2*r1*t + l2*r2*t));
+q1i_const = -(l1*r2^4*t + l2*r1^4*t + 3*l1*r1*r2^3*t + l1*r1^3*r2*t + l2*r1*r2^3*t + 3*l2*r1^3*r2*t + 3*l1*r1^2*r2^2*t + 2*l1^2*r1*r2^2*t + 2*l1^2*r1^2*r2*t + 3*l2*r1^2*r2^2*t + 2*l2^2*r1*r2^2*t + 2*l2^2*r1^2*r2*t - 4*l1^2*r1*r2*she - 4*l2^2*r1*r2*she - 4*l1*l2*r1*r2^2*t - 4*l1*l2*r1^2*r2*t + 8*l1*l2*r1*r2*she)/(4*l1*r2*(r1 + r2)*(2*l1*she - 2*l2*she - l1*r1*t - l1*r2*t + l2*r1*t + l2*r2*t));
+q2i_ai = -((r1^4*t)/2 + (r2^4*t)/2 + l1*r1^3*t - l2*r1^3*t + 2*r1*r2^3*t + 2*r1^3*r2*t + 3*r1^2*r2^2*t - 2*l1*r1^2*she + 2*l2*r1^2*she + l1*r1*r2^2*t + 2*l1*r1^2*r2*t - l2*r1*r2^2*t - 2*l2*r1^2*r2*t - 2*l1*r1*r2*she + 2*l2*r1*r2*she)/((r1 + r2)*(l2^2*r1^2*t - 2*l2^2*r1*she - l1*l2*r1^2*t + l2^2*r1*r2*t + 2*l1*l2*r1*she - l1*l2*r1*r2*t));
+q2i_dvi = (r1^4 + 4*r1^3*r2 + 6*r1^2*r2^2 + 4*r1*r2^3 + r2^4)/(4*(r1 + r2)*(l2^2*r1^2*t - 2*l2^2*r1*she - l1*l2*r1^2*t + l2^2*r1*r2*t + 2*l1*l2*r1*she - l1*l2*r1*r2*t));
+q2i_const = (l1*r2^4*t + l2*r1^4*t + 3*l1*r1*r2^3*t + l1*r1^3*r2*t + l2*r1*r2^3*t + 3*l2*r1^3*r2*t + 3*l1*r1^2*r2^2*t + 2*l1^2*r1*r2^2*t + 2*l1^2*r1^2*r2*t + 3*l2*r1^2*r2^2*t + 2*l2^2*r1*r2^2*t + 2*l2^2*r1^2*r2*t - 4*l1^2*r1*r2*she - 4*l2^2*r1*r2*she - 4*l1*l2*r1*r2^2*t - 4*l1*l2*r1^2*r2*t + 8*l1*l2*r1*r2*she)/(4*(r1 + r2)*(l2^2*r1^2*t - 2*l2^2*r1*she - l1*l2*r1^2*t + l2^2*r1*r2*t + 2*l1*l2*r1*she - l1*l2*r1*r2*t));
 
 H = zeros(m, m);
 f = zeros(m, 1);
@@ -82,6 +85,14 @@ for i = 1:m
 end
 beq(1) = 1 - m*q1i_const - q1i_ai * a;
 beq(2) = 1 - m*q2i_const - q2i_ai * a;
+% Every row of Aeq is q_k*ones(1,m), so both rows state the same constraint
+% sum(dv) = beq(k)/q_k, each with its own rounding in beq(k). QP.m checks the
+% dependent row against tol*norm(beq), which fails whenever beq is round-off of
+% an exact zero (always, with two classes) or carries cancellation from large
+% rates. Keep only the row QP would pivot on, the larger |q_k|.
+[~,keq] = max(abs([q1i_dvi; q2i_dvi]));
+Aeq = Aeq(keq,:);
+beq = beq(keq);
 
 %m3a_printf('Fitting per-class counting process...\n');
 options = optimset('Algorithm','interior-point-convex ',...

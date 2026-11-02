@@ -53,8 +53,32 @@ public final class Dtmc_hitting_time {
             }
         }
         Matrix hNT = new Matrix(m, 1);
-        if (!Matrix.solveSafe(A, b, hNT)) {
-            throw new RuntimeException("The hitting-time system is singular: a state cannot reach the target set.");
+        boolean solved = Matrix.solveSafe(A, b, hNT);
+        if (solved) {
+            for (int i = 0; i < m; i++) {
+                if (!Double.isFinite(hNT.get(i, 0))) {
+                    solved = false;
+                    break;
+                }
+            }
+        }
+        if (!solved) {
+            // MATLAB: hNT = lsqminnorm(A, b); hNT(~isfinite(hNT)) = Inf
+            // (minimum-norm least-squares solution via the pseudo-inverse; a state
+            // that cannot reach the target set gets an infinite hitting time)
+            Matrix hLs;
+            try {
+                hLs = A.pinv().mult(b);
+            } catch (RuntimeException e) {
+                hLs = new Matrix(m, 1);
+                for (int i = 0; i < m; i++) {
+                    hLs.set(i, 0, Double.POSITIVE_INFINITY);
+                }
+            }
+            for (int i = 0; i < m; i++) {
+                double v = hLs.get(i, 0);
+                hNT.set(i, 0, Double.isFinite(v) ? v : Double.POSITIVE_INFINITY);
+            }
         }
         for (int i = 0; i < m; i++) {
             h.set(nonTarget.get(i), 0, hNT.get(i, 0));

@@ -64,7 +64,7 @@ std::vector<T> trace_acf(const std::vector<T>& S, const std::vector<int>& lags) 
 
     const std::vector<T> acv = autocov(S);
     if (acv[0] == num_traits<T>::from_int(0))
-        throw NumericError("trace_acf: the trace is constant, the acf is undefined");
+        throw NumericError(ErrorKind{"Degenerate"}, "trace_acf: the trace is constant, the acf is undefined");
     std::vector<T> rho;
     rho.reserve(kept.size());
     for (int l : kept) rho.push_back(acv[static_cast<std::size_t>(l)] / acv[0]);

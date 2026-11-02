@@ -189,6 +189,15 @@ if size(clientEntryPairs, 1) < 2
     return;
 end
 
+% A client entry that reaches the server only from its own phase 2 has REPLIED
+% by then, so a parent above it runs concurrently with that request and can meet
+% it at the server: that branch is not interlocked. traceInterlockPaths cuts a
+% nested phase 2 for the same reason; the pair test below must not rebuild it.
+reachPh1 = false(lqn.nentries, 1);
+for ce_num = clientEntryPairs(:, 2)'
+    reachPh1(ce_num) = any(il_ph1(ce_num, serverEntryNums) > 0);
+end
+
 % Common-parent finder of Fig. 4.2, kept only where the flow splits
 commonEntriesSet = [];
 nPairs = size(clientEntryPairs, 1);
@@ -212,6 +221,10 @@ for i = 1:nPairs
                         continue;
                     end
                     if il_all(ex_num, entryA_num) > 0 && il_all(ey_num, entryC_num) > 0
+                        if ~(reachPh1(entryA_num) || ex_num == entryA_num) || ...
+                                ~(reachPh1(entryC_num) || ey_num == entryC_num)
+                            continue;
+                        end
                         if isBranchPointCheck(lqn, ex, entryA_num + lqn.eshift, ey, entryC_num + lqn.eshift, il_all)
                             commonEntriesSet(end+1) = ex; %#ok<AGROW>
                         end

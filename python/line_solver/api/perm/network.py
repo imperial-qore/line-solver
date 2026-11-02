@@ -17,6 +17,7 @@ from .approx import BethePermanent
 from .base import PermSolver, require_full_support
 from .exact import NaivePermanent, RyzerPermanent
 from .sampling import AdaPartSampler, HuberLawSampler
+from line_solver.api.io.errors import LineUnsupportedError, LineUnsupportedValueError
 
 MIN_VALUE = 2.220446049250314e-16
 
@@ -310,7 +311,7 @@ def _marginal_from_matrix(solver: PermSolver, matrix: np.ndarray, state,
         solver_instance = HuberLawSampler(processed_matrix)
         solver_instance.solve()
     else:
-        raise ValueError("Unsupported solver type")
+        raise LineUnsupportedValueError("Unsupported solver type", error_id='LINE:unsupported:Method')
 
     factorial_normalization = float(np.prod([_factorial(int(v)) for v in np.asarray(state).ravel()]))
     # preprocessing_ds returns f = prod(diag(X)*diag(Y)) with DS = X A Y, so

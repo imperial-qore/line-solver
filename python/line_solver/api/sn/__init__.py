@@ -13,8 +13,10 @@ Key functions:
     sn_has_*: Network property predicates
     sn_is_*: Model type checks
     sn_get_*: Parameter extraction
-    sn_validate: Network validation
+    sn_validate: Check a NetworkStruct against its contract (sn_contract)
 """
+
+import importlib as _importlib
 
 from .network_struct import (
     MatrixArray,
@@ -25,130 +27,130 @@ from .network_struct import (
     DropStrategy,
 )
 
-from .gd_balance import sn_gd_balance
-from .demands import (
-    sn_get_demands_chain,
-    sn_interlock_chain,
-    SnGetDemandsResult,
-)
+_LAZY_SUBMODULES = {
+    'sn_gd_balance': '.gd_balance',
+    'sn_get_demands_chain': '.demands',
+    'sn_interlock_chain': '.demands',
+    'SnGetDemandsResult': '.demands',
+    'sn_deaggregate_chain_results': '.deaggregate',
+    'SnDeaggregateResult': '.deaggregate',
+    'ProductFormParams': '.transforms',
+    'sn_get_product_form_params': '.transforms',
+    'sn_get_residt_from_respt': '.transforms',
+    'sn_get_state_aggr': '.transforms',
+    'sn_set_arrival': '.transforms',
+    'sn_set_service': '.transforms',
+    'sn_set_service_coc': '.transforms',
+    'sn_set_servers': '.transforms',
+    'sn_set_population': '.transforms',
+    'sn_set_priority': '.transforms',
+    'sn_set_routing': '.transforms',
+    'sn_refresh_visits': '.transforms',
+    'sn_refresh_cacheqn_visits': '.transforms',
+    'sn_set_fork_fanout': '.transforms',
+    'sn_set_service_batch': '.transforms',
+    'sn_nonmarkov_toph': '.transforms',
+    'sn_nonmarkov_refuse_unconverted': '.transforms',
+    'sn_rt_stations': '.transforms',
+    'sn_schedule_nominal': '.transforms',
+    'ChainParams': '.getters',
+    'sn_region_members': '.getters',
+    'sn_pn_firing_rates': '.getters',
+    'sn_pn_avg_rates': '.getters',
+    'sn_is_fluid_place': '.fluid_places',
+    'sn_has_fluid_places': '.fluid_places',
+    'sn_fluid_refusal': '.fluid_places',
+    'sn_get_arvr_from_tput': '.getters',
+    'sn_map_modulation': '.getters',
+    'sn_get_node_arvr_from_tput': '.getters',
+    'sn_get_node_tput_from_tput': '.getters',
+    'sn_get_product_form_chain_params': '.getters',
+    'sn_set_routing_prob': '.getters',
+    'sn_print': '.utils',
+    'sn_print_routing_matrix': '.utils',
+    'sn_refresh_process_fields': '.utils',
+    'sn_is_phasetype': '.utils',
+    'sn_rtnodes_to_rtorig': '.utils',
+    'sn_fj_visits_spn': '.sn_fj_visits_spn',
+    'sn_compat_rate': '.compat_rate',
+    'sn_compat_peak': '.compat_rate',
+    'sn_compat_scaling': '.compat_rate',
+    'sn_is_closed_model': '.predicates',
+    'sn_is_open_model': '.predicates',
+    'sn_is_mixed_model': '.predicates',
+    'sn_is_population_model': '.predicates',
+    'sn_has_closed_classes': '.predicates',
+    'sn_has_open_classes': '.predicates',
+    'sn_has_mixed_classes': '.predicates',
+    'sn_has_single_class': '.predicates',
+    'sn_has_multi_class': '.predicates',
+    'sn_has_multiple_closed_classes': '.predicates',
+    'sn_has_single_chain': '.predicates',
+    'sn_has_multi_chain': '.predicates',
+    'sn_has_fcfs': '.predicates',
+    'sn_has_ps': '.predicates',
+    'sn_has_inf': '.predicates',
+    'sn_has_lcfs': '.predicates',
+    'sn_has_lcfspr': '.predicates',
+    'sn_has_lcfs_pr': '.predicates',
+    'sn_has_lcfs_pi': '.predicates',
+    'sn_has_siro': '.predicates',
+    'sn_has_dps': '.predicates',
+    'sn_has_dps_prio': '.predicates',
+    'sn_has_gps': '.predicates',
+    'sn_has_gps_prio': '.predicates',
+    'sn_has_ps_prio': '.predicates',
+    'sn_has_hol': '.predicates',
+    'sn_has_lps': '.predicates',
+    'sn_has_setf': '.predicates',
+    'sn_has_sept': '.predicates',
+    'sn_has_lept': '.predicates',
+    'sn_has_sjf': '.predicates',
+    'sn_has_ljf': '.predicates',
+    'sn_has_polling': '.predicates',
+    'sn_has_homogeneous_scheduling': '.predicates',
+    'sn_has_multi_class_fcfs': '.predicates',
+    'sn_has_multi_class_heter_fcfs': '.predicates',
+    'sn_has_multi_class_heter_exp_fcfs': '.predicates',
+    'sn_has_multi_server': '.predicates',
+    'sn_has_load_dependence': '.predicates',
+    'sn_has_fork_join': '.predicates',
+    'sn_has_immfeed': '.predicates',
+    'sn_has_priorities': '.predicates',
+    'sn_has_class_switching': '.predicates',
+    'sn_has_quorum_join': '.predicates',
+    'sn_has_fractional_populations': '.predicates',
+    'sn_has_sd_routing': '.predicates',
+    'sn_has_blocking': '.predicates',
+    'sn_is_mm1k_loss': '.predicates',
+    'sn_has_product_form': '.predicates',
+    'sn_has_bursty_arrival': '.predicates',
+    'sn_has_product_form_not_het_fcfs': '.predicates',
+    'sn_has_product_form_except_multi_class_heter_exp_fcfs': '.predicates',
+    'sn_is_state_valid': '.predicates',
+    'sn_is_bas_model': '.predicates',
+    'qsys_serves_method': '.predicates',
+    'sn_patience_handles': '.patience',
+    'sn_patience_refusal': '.patience',
+    'sn_patience_exp_refusal': '.patience',
+    'sn_arrival_rate_fun': '.arrival_rate',
+    'sn_validate': '.sn_validate',
+    'sn_zero_capacity': '.zero_capacity',
+    'sn_validate_requested': '.sn_validate',
+    'SN_CONTRACT': '.sn_contract',
+    'SN_NATIVE': '.sn_contract',
+}
 
-from .deaggregate import (
-    sn_deaggregate_chain_results,
-    SnDeaggregateResult,
-)
 
-from .transforms import (
-    ProductFormParams,
-    sn_get_product_form_params,
-    sn_get_residt_from_respt,
-    sn_get_state_aggr,
-    sn_set_arrival,
-    sn_set_service,
-    sn_set_servers,
-    sn_set_population,
-    sn_set_priority,
-    sn_set_routing,
-    sn_refresh_visits,
-    sn_refresh_cacheqn_visits,
-    sn_set_fork_fanout,
-    sn_set_service_batch,
-    sn_nonmarkov_toph,
-    sn_rt_stations,
-)
+def __getattr__(name):
+    submod_name = _LAZY_SUBMODULES.get(name)
+    if submod_name is not None:
+        mod = _importlib.import_module(submod_name, __name__)
+        val = getattr(mod, name)
+        globals()[name] = val
+        return val
+    raise AttributeError(f"module '{__name__}' has no attribute '{name}'")
 
-from .getters import (
-    ChainParams,
-    sn_region_members,
-    sn_pn_firing_rates,
-    sn_pn_avg_rates,
-    sn_get_arvr_from_tput,
-    sn_map_modulation,
-    sn_get_node_arvr_from_tput,
-    sn_get_node_tput_from_tput,
-    sn_get_product_form_chain_params,
-    sn_set_routing_prob,
-)
-
-from .utils import (
-    sn_print,
-    sn_print_routing_matrix,
-    sn_refresh_process_fields,
-    sn_is_phasetype,
-    sn_rtnodes_to_rtorig,
-)
-
-from .sn_fj_visits_spn import (
-    sn_fj_visits_spn,
-)
-
-from .compat_rate import sn_compat_rate, sn_compat_peak, sn_compat_scaling
-from .predicates import (
-    # Model type predicates
-    sn_is_closed_model,
-    sn_is_open_model,
-    sn_is_mixed_model,
-    sn_is_population_model,
-    # Class predicates
-    sn_has_closed_classes,
-    sn_has_open_classes,
-    sn_has_mixed_classes,
-    sn_has_single_class,
-    sn_has_multi_class,
-    sn_has_multiple_closed_classes,
-    # Chain predicates
-    sn_has_single_chain,
-    sn_has_multi_chain,
-    # Scheduling predicates
-    sn_has_fcfs,
-    sn_has_ps,
-    sn_has_inf,
-    sn_has_lcfs,
-    sn_has_lcfspr,
-    sn_has_lcfs_pr,
-    sn_has_lcfs_pi,
-    sn_has_siro,
-    sn_has_dps,
-    sn_has_dps_prio,
-    sn_has_gps,
-    sn_has_gps_prio,
-    sn_has_ps_prio,
-    sn_has_hol,
-    sn_has_lps,
-    sn_has_setf,
-    sn_has_sept,
-    sn_has_lept,
-    sn_has_sjf,
-    sn_has_ljf,
-    sn_has_polling,
-    sn_has_homogeneous_scheduling,
-    sn_has_multi_class_fcfs,
-    sn_has_multi_class_heter_fcfs,
-    sn_has_multi_class_heter_exp_fcfs,
-    # Server predicates
-    sn_has_multi_server,
-    # Load dependence predicates
-    sn_has_load_dependence,
-    # Structure predicates
-    sn_has_fork_join,
-    sn_has_immfeed,
-    sn_has_priorities,
-    sn_has_class_switching,
-    sn_has_quorum_join,
-    sn_has_fractional_populations,
-    # Product form predicates
-    sn_has_sd_routing,
-    sn_has_blocking,
-    sn_is_mm1k_loss,
-    sn_has_product_form,
-    sn_has_bursty_arrival,
-    sn_has_product_form_not_het_fcfs,
-    sn_has_product_form_except_multi_class_heter_exp_fcfs,
-    # State predicates
-    sn_is_state_valid,
-)
-
-from .patience import sn_patience_handles
-from .arrival_rate import sn_arrival_rate_fun
 
 __all__ = [
     'sn_gd_balance',
@@ -172,6 +174,7 @@ __all__ = [
     'sn_get_state_aggr',
     'sn_set_arrival',
     'sn_set_service',
+    'sn_set_service_coc',
     'sn_set_servers',
     'sn_set_population',
     'sn_set_priority',
@@ -181,11 +184,16 @@ __all__ = [
     'sn_set_fork_fanout',
     'sn_set_service_batch',
     'sn_nonmarkov_toph',
+    'sn_nonmarkov_refuse_unconverted',
     'sn_rt_stations',
+    'sn_schedule_nominal',
     # Getter functions
     'ChainParams',
     'sn_pn_firing_rates',
     'sn_pn_avg_rates',
+    'sn_is_fluid_place',
+    'sn_has_fluid_places',
+    'sn_fluid_refusal',
     'sn_get_arvr_from_tput',
     'sn_map_modulation',
     'sn_get_node_arvr_from_tput',
@@ -257,6 +265,8 @@ __all__ = [
     'sn_has_product_form_except_multi_class_heter_exp_fcfs',
     # State predicates
     'sn_is_state_valid',
+    'sn_is_bas_model',
+    'qsys_serves_method',
     # Fork-join visit functions
     'sn_fj_visits_spn',
     # Utility functions
@@ -267,5 +277,13 @@ __all__ = [
     'sn_rtnodes_to_rtorig',
     'sn_interlock_chain',
     'sn_patience_handles',
+    'sn_patience_refusal',
+    'sn_patience_exp_refusal',
     'sn_arrival_rate_fun',
+    'sn_zero_capacity',
+    # NetworkStruct contract
+    'sn_validate',
+    'sn_validate_requested',
+    'SN_CONTRACT',
+    'SN_NATIVE',
 ]

@@ -22,7 +22,6 @@ import numpy as np
 from . import MAMAlgorithm, MAMResult
 from .dec_source import DecSourceAlgorithm
 from ....api.solvers.mam.handler import SolverMAMOptions as HandlerOptions
-from ....api.solvers.mam.mmap_fj import solver_mam_basic_mmap
 
 
 class DecSourceMMAPAlgorithm(MAMAlgorithm):
@@ -48,6 +47,7 @@ class DecSourceMMAPAlgorithm(MAMAlgorithm):
         Returns:
             MAMResult with the QN, UN, RN, TN metrics
         """
+        from ....api.solvers.mam.mmap_fj import solver_mam_basic_mmap
         start_time = time.time()
 
         # see _kb/06-solver-catalog.md (MAM: "dec.source.mmap config defaults
@@ -63,8 +63,15 @@ class DecSourceMMAPAlgorithm(MAMAlgorithm):
                 handler_opts.iter_max = options.max_iter
             if hasattr(options, 'verbose'):
                 handler_opts.verbose = options.verbose
+            # explicit options.config keys, read by solver_mam_traffic_mmap as MATLAB reads options.config.*
+            cfg = getattr(options, 'config', None)
+            if isinstance(cfg, dict):
+                for key in ('merge', 'compress', 'fj_sync_q_len'):
+                    if cfg.get(key) is not None:
+                        setattr(handler_opts, key, cfg[key])
 
         ret = solver_mam_basic_mmap(sn, handler_opts)
+
 
         TN = ret.T if ret.T is not None else np.zeros_like(ret.Q)
 

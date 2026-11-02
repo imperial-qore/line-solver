@@ -276,15 +276,8 @@ public class Wf_auto_integration {
         }
         if (!patterns.branches.isEmpty()) {
             double total = 0.0;
-            for (Object b : patterns.branches) {
-                try {
-                    java.lang.reflect.Field f = b.getClass().getDeclaredField("branchNodes");
-                    f.setAccessible(true);
-                    Object branchNodes = f.get(b);
-                    if (branchNodes instanceof List<?>) total += ((List<?>) branchNodes).size();
-                } catch (Exception e) {
-                    // ignore
-                }
+            for (Wf_branch_detector.BranchPattern b : patterns.branches) {
+                total += b.getBranchNodes().size();
             }
             double avgBranches = total / patterns.branches.size();
             if (avgBranches > 3) {

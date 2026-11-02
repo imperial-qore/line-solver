@@ -99,7 +99,7 @@ inline std::vector<double> matlab_ilt(
         // unreachable branch is an untested one. They are NOT a substitute for
         // cme in any case -- different quadratures with different error -- which
         // is exactly why the cme table was vendored rather than avoided.
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Method"},
             "matlab_ilt: only the CME weights are ported; the reference's 'euler' and 'gaver' "
             "variants are unreachable from this tree and are different quadratures, not "
             "substitutes for cme");

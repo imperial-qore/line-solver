@@ -339,7 +339,7 @@ ProbStateResult<T> get_prob_state(const MarkovChainModel<T>& m, std::size_t i) {
     out.num = lu_det(Qi);
     out.den = lu_det(Q);
     if (out.den == zero)
-        throw NumericError(
+        throw NumericError(ErrorKind{"Singular"},
             "get_prob_state: the normalized generator is singular, so Cramer's rule has no "
             "quotient; the chain is reducible -- use chain_solve, which decomposes it");
     out.pi_i = T(out.num / out.den);

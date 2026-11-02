@@ -178,7 +178,7 @@ mam::Mmap<T> compress_or_refuse(const mam::Mmap<T>& s) {
     if constexpr (num_traits<T>::has_transcendental) {
         return mam::mmap_compress(s, mam::MmapCompressMethod::MixtureOrder1);
     } else {
-        throw UnsupportedError("npfqn_traffic_merge: compression needs transcendental arithmetic "
+        throw UnsupportedError(ErrorKind{"Arithmetic"}, "npfqn_traffic_merge: compression needs transcendental arithmetic "
                                "(aph2_fit); merge at exact arithmetic with Compress::None");
     }
 }
@@ -210,7 +210,7 @@ mam::Mmap<T> npfqn_traffic_merge(const std::vector<mam::Mmap<T>>& flows,
             // (mmap_mixture_fit_mmap) when it is a feasible MMAP, as in the
             // reference; the fit is transcendental.
             if constexpr (!num_traits<T>::has_transcendental) {
-                throw UnsupportedError("npfqn_traffic_merge: merge 'mixture' fits APH(2) "
+                throw UnsupportedError(ErrorKind{"Arithmetic"}, "npfqn_traffic_merge: merge 'mixture' fits APH(2) "
                                        "components, which is transcendental; use double or real");
             } else {
                 mam::Mmap<T> s = *nonEmpty.front();
@@ -233,7 +233,7 @@ mam::Mmap<T> npfqn_traffic_merge(const std::vector<mam::Mmap<T>>& flows,
             // `npfqn_traffic_merge` uninstantiable at exact arithmetic, including
             // the Super and single-flow paths that never reach here.
             if constexpr (!num_traits<T>::has_transcendental) {
-                throw UnsupportedError("npfqn_traffic_merge: merge 'interpos' fits an "
+                throw UnsupportedError(ErrorKind{"Arithmetic"}, "npfqn_traffic_merge: merge 'interpos' fits an "
                                        "M3PP(2,m), which is transcendental; use double or real");
             } else {
                 // Every flow is first reduced to an M3PP(2, m) on its exact counting
@@ -245,6 +245,19 @@ mam::Mmap<T> npfqn_traffic_merge(const std::vector<mam::Mmap<T>>& flows,
                         *nonEmpty[j], std::string("exact_delta"), num_traits<T>::from_int(1),
                         num_traits<T>::from_double(1e6)));
                 mam::Mmap<T> lumped = mam::m3pp2m_interleave(flowFits);
+                // the interleave concatenates the class lists of its flows, while mark k
+                // of every flow is class k: fold like marks together, as 'match' does
+                const std::size_t R = flowFits.front().classes();
+                for (const auto& f : flowFits)
+                    if (f.classes() != R)
+                        throw InputError("npfqn_traffic_merge: merged flows carry different numbers of classes");
+                std::vector<Matrix<T>> folded(lumped.Dc.begin(), lumped.Dc.begin() + R);
+                for (std::size_t j = 1; j < flowFits.size(); ++j)
+                    for (std::size_t k = 0; k < R; ++k)
+                        for (std::size_t a = 0; a < folded[k].rows(); ++a)
+                            for (std::size_t b = 0; b < folded[k].cols(); ++b)
+                                folded[k](a, b) += lumped.Dc[j * R + k](a, b);
+                lumped.Dc = folded;
                 if (config.compress == Compress::Default)
                     lumped = detail::compress_or_refuse(lumped);
                 return mam::mmap_normalize(lumped);

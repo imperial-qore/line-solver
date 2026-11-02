@@ -11,7 +11,7 @@ import jline.util.matrix.Matrix;
 /**
  * Container for storing performance metrics computed by queueing network solvers.
  * <p>
- * This class holds both steady-state and transient performance results including
+ * Holds both steady-state and transient performance results including
  * queue lengths, utilizations, response times, throughputs, and arrival rates.
  * Results are organized as matrices with dimensions [stations x classes] for
  * station-level metrics and [1 x classes] for system-level metrics.
@@ -149,9 +149,12 @@ public class SolverResult {
     public Matrix DropRateJoin;
 
     /**
-     * Transient queue lengths [time_points][stations x classes].
-     * Time steps are stored separately in matrix 't' for efficiency.
+     * Fork-join section metrics (FJQLen, FJRespT, FJTput) of every Fork/Join pair,
+     * or null when the model has no pair or the solver does not compute them. See
+     * {@link FJResult} and {@link NetworkSolver#getAvgFJ()}.
      */
+    public FJResult fj;
+
     /**
      * `options.config.runLengthPlan`: the run length the caller would need for
      * the precision they asked for, as computed by
@@ -160,6 +163,10 @@ public class SolverResult {
      */
     public java.util.Map<String, Object> runLengthPlan;
 
+    /**
+     * Transient queue lengths [time_points][stations x classes].
+     * Time steps are stored separately in matrix 't' for efficiency.
+     */
     public Matrix[][] QNt;
 
     /**
@@ -248,6 +255,7 @@ public class SolverResult {
         clone.MemOccNfcr = this.MemOccNfcr == null ? null : this.MemOccNfcr.copy();
         clone.DropRateNfcr = this.DropRateNfcr == null ? null : this.DropRateNfcr.copy();
         clone.DropRateJoin = this.DropRateJoin == null ? null : this.DropRateJoin.copy();
+        clone.fj = this.fj == null ? null : this.fj.deepCopy();
 
         if (this.QNt == null && this.UNt == null && this.TNt == null) {
             clone.QNt = null;
@@ -310,6 +318,7 @@ public class SolverResult {
         this.WeightNfcr = null;
         this.MemOccNfcr = null;
         this.DropRateJoin = null;
+        this.fj = null;
 
         this.QNt = null;
         this.UNt = null;

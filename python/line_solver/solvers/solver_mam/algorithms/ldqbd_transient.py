@@ -14,6 +14,7 @@ All rights reserved.
 
 import numpy as np
 from scipy.linalg import expm
+from line_solver.api.io.errors import LineUnsupportedError, LineUnsupportedValueError
 
 
 def solver_mam_ldqbd_transient(sn, options):
@@ -31,11 +32,11 @@ def solver_mam_ldqbd_transient(sn, options):
     K = sn.nclasses
 
     if K != 1:
-        raise ValueError("Transient QBD method requires a single-class model.")
+        raise LineUnsupportedValueError("Transient QBD method requires a single-class model.", error_id='LINE:unsupported:MultiClass')
 
     njobs = np.asarray(sn.njobs).flatten()
     if not np.isinf(njobs[0]):
-        raise ValueError("Transient QBD method requires an open model.")
+        raise LineUnsupportedValueError("Transient QBD method requires an open model.", error_id='LINE:unsupported:ClosedClass')
 
     # Identify stations
     source_idx = -1
@@ -53,7 +54,7 @@ def solver_mam_ldqbd_transient(sn, options):
             queue_idx = i
 
     if source_idx < 0 or queue_idx < 0:
-        raise ValueError("Transient QBD method requires exactly one Source and one FCFS Queue.")
+        raise LineUnsupportedValueError("Transient QBD method requires exactly one Source and one FCFS Queue.", error_id='LINE:unsupported:Structure')
 
     # Extract parameters
     rates = np.asarray(sn.rates)
@@ -101,7 +102,7 @@ def solver_mam_ldqbd_transient(sn, options):
         mu = 0.0
 
     if is_ph and n_servers > 1:
-        raise ValueError("Transient QBD with PH service supports single-server only.")
+        raise LineUnsupportedValueError("Transient QBD with PH service supports single-server only.", error_id='LINE:unsupported:MultiServer')
 
     # PH-specific
     if is_ph:

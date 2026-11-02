@@ -13,6 +13,8 @@ Avg.Nodes.Throughput = NaN*ones(numOfNodes,1);
 Avg.Nodes.ProcWaiting = NaN*ones(numOfNodes,1);
 Avg.Nodes.ProcUtilization = NaN*ones(numOfNodes,1);
 Avg.Edges.Waiting = NaN*ones(numOfCalls,1);
+% host residence of ONE execution of an activity, input to ResidT below
+residVisit = NaN*ones(numOfNodes,1);
 
 % init the XML parser and load file. matlab.io.xml.dom is MathWorks' own DOM;
 % the javax.xml/org.w3c packages this used to import ride on the bundled JRE and
@@ -124,6 +126,7 @@ for i = 0:procList.getLength()-1
                         Avg.Nodes.Utilization(actPos) = uResAct;
                         Avg.Nodes.Phase1ServiceTime(actPos) = stRes;
                         Avg.Nodes.ProcWaiting(actPos) = pwRes;
+                        residVisit(actPos) = activityResidVisit(hdRes, pwRes, stRes);
                         if ~isnan(tResAct)
                             Avg.Nodes.Throughput(actPos) = tResAct;
                         else
@@ -203,6 +206,8 @@ for i = 0:procList.getLength()-1
                         Avg.Nodes.Throughput(actPos) = tRes;
                         Avg.Nodes.ProcWaiting(actPos) = pwRes;
                         Avg.Nodes.ProcUtilization(actPos) = puRes;
+                        hdRes = str2double(actElement.getAttribute('host-demand-mean'));
+                        residVisit(actPos) = activityResidVisit(hdRes, pwRes, stRes);
 
                         actID = lqn.names{actPos};
                         %synch-call
@@ -296,6 +301,36 @@ for eoff = 1:lqn.nentries
     end
 end
 
+% Residence time, on SolverLN's definition (its self.residt): the time an
+% activity holds its host per cycle of its task, i.e. one execution's
+% host-demand-mean + proc-waiting (no think time, as in SolverLN) weighted by the
+% executions per task cycle X_a/X_t, and for a task the sum over its activities. lqns reports
+% no such column, but the .lqxo carries every term of it. A task lqns never
+% invoked (X_t = 0) holds its host for no time. Entries and processors have no
+% ResidT in any solver and stay NaN, as does any row with a term unreported.
+ResidT = NaN*ones(numOfNodes,1);
+for aoff = 1:lqn.nacts
+    aidx = lqn.ashift + aoff;
+    tidx = lqn.parent(aidx);
+    xa = Avg.Nodes.Throughput(aidx);
+    xt = Avg.Nodes.Throughput(tidx);
+    if isnan(residVisit(aidx)) || isnan(xa) || isnan(xt)
+        continue
+    end
+    if xt > GlobalConstants.FineTol
+        ResidT(aidx) = xa / xt * residVisit(aidx);
+    else
+        ResidT(aidx) = 0;
+    end
+end
+for toff = 1:lqn.ntasks
+    tidx = lqn.tshift + toff;
+    acts = lqn.ashift + find(lqn.parent(lqn.ashift+(1:lqn.nacts)) == tidx);
+    if ~isempty(acts) && ~any(isnan(ResidT(acts)))
+        ResidT(tidx) = sum(ResidT(acts));
+    end
+end
+
 self.result.RawAvg = Avg;
 self.result.Avg.ProcUtil = Avg.Nodes.ProcUtilization(:);
 self.result.Avg.SvcT = Avg.Nodes.Phase1ServiceTime(:);
@@ -303,5 +338,19 @@ self.result.Avg.Tput = Avg.Nodes.Throughput(:);
 self.result.Avg.Util =  Avg.Nodes.Utilization(:);
 self.result.Avg.RespT = NaN*Avg.Nodes.ProcWaiting(:);
 self.result.Avg.QLen = NaN*Avg.Nodes.ProcWaiting(:);
+self.result.Avg.ResidT = ResidT(:);
 result = self.result;
+end
+
+function rv = activityResidVisit(hdRes, pwRes, stRes)
+% Host residence of one execution: its demand plus the wait for the host.
+% proc-waiting is a part of service-time, so one that is negative or exceeds it
+% is not a measurement: lqns 6.2.31 writes uninitialised values there for some
+% phase activities (6.96e+252 in its own 76-distributions model, 1.44e+161 in
+% 94-5101-a2-q2b1) while service-time stays sane. Such a row reports NaN.
+if pwRes < 0 || (~isnan(stRes) && pwRes > stRes)
+    rv = NaN;
+else
+    rv = hdRes + pwRes;
+end
 end

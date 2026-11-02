@@ -25,6 +25,7 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -76,7 +77,7 @@ lqn::LqnModel<T> qn2lqn(const qn::NetworkStruct<T>& sn) {
         throw InputError("QN2LQN: the NetworkStruct visits or chains are not refreshed");
     for (std::size_t r = 0; r < K; ++r)
         if (!std::isfinite(sn.classes[r].population))
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"OpenClass"},
                 "QN2LQN: open classes are not supported; SolverLQNS sends open Networks to "
                 "qnsolver directly");
 
@@ -196,7 +197,7 @@ lqn::LqnModel<T> qn2lqn(const qn::NetworkStruct<T>& sn) {
                 b.sync_call(pseudo[cir(c, i, r)], entries[ir(i, r)], one);
             }
         } else if (type != qn::NodeType::Source && type != qn::NodeType::Sink) {
-            throw UnsupportedError("QN2LQN: node '" + sn.nodes[i].name + "' has type " +
+            throw UnsupportedError(ErrorKind{"Export"}, "QN2LQN: node '" + sn.nodes[i].name + "' has type " +
                                    std::string(lang::node_type_to_text(type)) +
                                    ", which the MATLAB conversion does not map");
         }
@@ -206,7 +207,17 @@ lqn::LqnModel<T> qn2lqn(const qn::NetworkStruct<T>& sn) {
             throw InputError("QN2LQN: chain " + std::to_string(c + 1) +
                              " has no visited reference station to bind to its entry");
 
+    // lqns admits an activity in ONE post list only, so the forks of a chain are
+    // collected first and a target named by several gets one Immediate stub per
+    // fork, OR-joined into it (as QN2LQN.m does).
+    struct ForkRec {
+        std::string pre;
+        std::vector<std::string> posts;
+        std::vector<T> probs;
+        bool is_and;
+    };
     for (std::size_t c = 0; c < C; ++c) {
+        std::vector<ForkRec> forks;
         for (std::size_t i = 0; i < I; ++i) {
             if (!detail::qn2lqn_routing_node(sn.nodes[i].nodetype)) continue;
             for (std::size_t rx = 0; rx < sn.inchain[c].size(); ++rx) {
@@ -238,12 +249,28 @@ lqn::LqnModel<T> qn2lqn(const qn::NetworkStruct<T>& sn) {
                     }
                 }
                 if (posts.empty()) continue;
-                if (sn.nodes[i].nodetype == qn::NodeType::Fork)
-                    b.and_fork(pre, posts);
-                else
-                    b.or_fork(pre, posts, probs);
+                forks.push_back(ForkRec{pre, posts, probs, sn.nodes[i].nodetype == qn::NodeType::Fork});
             }
         }
+        std::map<std::string, std::size_t> nin;
+        for (const ForkRec& f : forks)
+            for (const std::string& t : f.posts) ++nin[t];
+        std::map<std::string, std::vector<std::string>> stubs;
+        for (std::size_t k = 0; k < forks.size(); ++k) {
+            ForkRec& f = forks[k];
+            for (std::string& t : f.posts) {
+                if (nin[t] < 2) continue;
+                const std::string stub = "In_" + t + "_" + std::to_string(k + 1);
+                b.activity(stub, lang::Distrib<T>::immediate(), ref_task[c]);
+                stubs[t].push_back(stub);
+                t = stub;
+            }
+            if (f.is_and)
+                b.and_fork(f.pre, f.posts);
+            else
+                b.or_fork(f.pre, f.posts, f.probs);
+        }
+        for (const auto& kv : stubs) b.or_join(kv.second, kv.first);
     }
 
     // Join destinations were deliberately omitted above.  They are the post

@@ -64,17 +64,17 @@ struct NcSolverOptions {
     std::size_t samples = 100000;  ///< options.samples, read by the estimators
     unsigned long seed = 23000;    ///< options.seed, read by the estimators
     /**
-     * `options.config.mcmc_batches`: the non-overlapping batches the
-     * Chen-O'Cinneide estimator splits its run into for the batch-means
-     * confidence intervals. 30 is Schmeiser (1982), the count used in the
-     * tables of the paper.
-     */
-    /**
      * `options.config.aghq_nodes`: nodes per simplex direction of the adaptive
      * Gauss-Hermite rule. q = 1 reproduces pfqn_le; the rule costs q^(M-1)
      * evaluations, so the default stays small.
      */
     std::size_t aghq_nodes = 3;
+    /**
+     * `options.config.mcmc_batches`: the non-overlapping batches the
+     * Chen-O'Cinneide estimator splits its run into for the batch-means
+     * confidence intervals. 30 is Schmeiser (1982), the count used in the
+     * tables of the paper.
+     */
     std::size_t mcmc_batches = 30;
     /**
      * `options.config.mcmc_burnin`: the warm-up fraction that estimator

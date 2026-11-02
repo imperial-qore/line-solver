@@ -23,7 +23,7 @@ class LineTensor:
     """
     Unified tensor supporting PyTorch (GPU/autodiff) and NumPy (Numba JIT).
 
-    This class provides a consistent API regardless of backend, enabling:
+    Provides a consistent API regardless of backend, enabling:
     - GPU acceleration via PyTorch when available
     - Automatic differentiation for optimization
     - Numba JIT compatibility via NumPy arrays

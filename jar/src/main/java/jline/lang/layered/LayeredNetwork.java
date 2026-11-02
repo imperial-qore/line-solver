@@ -5,6 +5,7 @@
 
 package jline.lang.layered;
 
+import jline.io.ErrorId;
 import jline.GlobalConstants;
 import static jline.GlobalConstants.Inf;
 
@@ -242,24 +243,79 @@ public class LayeredNetwork extends Ensemble implements Copyable {
     }
 
     /**
-     * Loads a layered queueing network from an XML file.
-     * 
-     * @param filename the path to the XML file to load
+     * Loads a layered queueing network from a file in either interchange: LQN XML, or SRVN text (the LQNS
+     * {@code .in} grammar) when the file does not open with {@code '<'}.
+     *
+     * @param filename the path to the file to load
      * @param verbose if true, enables verbose output during loading
      * @return the loaded LayeredNetwork instance
      */
     public static LayeredNetwork load(String filename, boolean verbose) {
+        if (new File(filename).exists() && jline.io.SRVN2LQNX.isSrvnFile(filename)) {
+            return parseSRVN(filename, verbose);
+        }
         return parseXML(filename, verbose);
     }
 
     /**
-     * Loads a layered queueing network from an XML file with default verbose setting.
-     * 
-     * @param filename the path to the XML file to load
+     * Loads a layered queueing network from an LQN XML or SRVN file with default verbose setting.
+     *
+     * @param filename the path to the file to load
      * @return the loaded LayeredNetwork instance
      */
     public static LayeredNetwork load(String filename) {
         return load(filename, false);
+    }
+
+    /**
+     * Parses a layered queueing network from an SRVN text file (the LQNS {@code .in} / {@code .lqn} grammar)
+     * with default verbose setting.
+     *
+     * @param filename the path to the SRVN file
+     * @return the parsed LayeredNetwork instance
+     */
+    public static LayeredNetwork parseSRVN(String filename) {
+        return parseSRVN(filename, false);
+    }
+
+    /**
+     * Parses a layered queueing network from an SRVN text file. The document is translated to the LQN XML
+     * interchange ({@link jline.io.SRVN2LQNX#translate}) and read by {@link #parseXML(String, boolean)}, so the
+     * model equals the one parseXML builds from {@code lqn2xml}'s output.
+     *
+     * @param filename the path to the SRVN file
+     * @param verbose if true, enables verbose output during parsing
+     * @return the parsed LayeredNetwork instance
+     */
+    public static LayeredNetwork parseSRVN(String filename, boolean verbose) {
+        if (!new File(filename).exists()) {
+            throw new jline.io.LineInputException(ErrorId.input("File"), "File cannot be found: " + filename);
+        }
+        String xml;
+        try {
+            xml = jline.io.SRVN2LQNX.translateFile(filename);
+        } catch (jline.io.LineUnsupportedException e) {
+            throw new jline.io.LineUnsupportedException(e.getErrorId(),
+                    e.getMessage().replaceFirst("SRVN", java.util.regex.Matcher.quoteReplacement("SRVN " + filename)));
+        } catch (jline.io.LineInputException e) {
+            throw new jline.io.LineInputException(e.getErrorId(),
+                    e.getMessage().replaceFirst("SRVN", java.util.regex.Matcher.quoteReplacement("SRVN " + filename)));
+        } catch (IOException e) {
+            throw new jline.io.LineInputException(ErrorId.input("File"), "File cannot be read: " + filename, e);
+        }
+        File tmp = null;
+        try {
+            tmp = File.createTempFile("srvn_", ".lqnx");
+            java.nio.file.Files.write(tmp.toPath(), xml.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return parseXML(tmp.getAbsolutePath(), verbose);
+        } catch (IOException e) {
+            throw new jline.io.LineInputException(ErrorId.input("File"),
+                    "Cannot write the LQN XML translation of " + filename + ": " + e.getMessage(), e);
+        } finally {
+            if (tmp != null) {
+                tmp.delete();
+            }
+        }
     }
 
     /**
@@ -307,13 +363,19 @@ public class LayeredNetwork extends Ensemble implements Copyable {
                 doc = dBuilder.parse(filename);
             }
         } catch (SAXException e) {
-            line_error(mfilename(new Object() {}), "XML parsing error: " + e.getMessage());
+            line_error(ErrorId.input("Format"), mfilename(new Object() {}), "XML parsing error: " + e.getMessage());
         } catch (IOException e) {
-            line_error(mfilename(new Object() {}), "File I/O error: " + e.getMessage());
+            line_error(ErrorId.input("File"), mfilename(new Object() {}), "File I/O error: " + e.getMessage());
         }
 
         doc.getDocumentElement().normalize();
         validateInputModel(doc);
+        // The model name is the <lqn-model name="..."> that writeXML records; the file
+        // path is only the fallback for a document that carries none (parseXML.m)
+        String lqnName = doc.getDocumentElement().getAttribute("name");
+        if (lqnName != null && lqnName.length() > 0) {
+            myLN.setName(lqnName);
+        }
 
         if (verbose) {
             System.out.println("Parsing LQN file" + filename);
@@ -386,7 +448,7 @@ public class LayeredNetwork extends Ensemble implements Copyable {
 
                 // Override finite multiplicity to infinity for INF scheduling tasks (matches MATLAB behavior)
                 if ("inf".equalsIgnoreCase(tScheduling)) {
-                    if (Double.isFinite(tMultiplicity)) {
+                    if (!tmultiplicityString.isEmpty() && Double.isFinite(tMultiplicity)) { // absent attribute is not a user value
                         line_warning(mfilename(new Object(){}), "A finite multiplicity is specified for a task with inf scheduling. Remove it or set it to inf.");
                     }
                     tMultiplicity = Inf;
@@ -1224,7 +1286,8 @@ public class LayeredNetwork extends Ensemble implements Copyable {
         precedence.appendChild(precedenceActivity);
     }
 
-    private static void writeJLQNProcessor(Document document, Element processors, String name, String scheduling, int multiplicity) {
+    private static void writeJLQNProcessor(Document document, Element processors, String name, String scheduling, int multiplicity,
+                                           double quantum, double speedFactor) {
         Element processor = document.createElement("processor");
         if (multiplicity == Integer.MAX_VALUE) {
             processor.setAttribute("multiplicity", "-1");
@@ -1232,10 +1295,10 @@ public class LayeredNetwork extends Ensemble implements Copyable {
             processor.setAttribute("multiplicity", "" + multiplicity);
         }
         processor.setAttribute("name", name);
-        processor.setAttribute("quantum", "0.0");
+        processor.setAttribute("quantum", Double.toString(quantum));
         processor.setAttribute("replicas", "1");
         processor.setAttribute("scheduling", scheduling);
-        processor.setAttribute("speed_factor", "1.0");
+        processor.setAttribute("speed_factor", Double.toString(speedFactor));
         processors.appendChild(processor);
     }
 
@@ -2017,6 +2080,14 @@ public class LayeredNetwork extends Ensemble implements Copyable {
             lsn.names.put(idx, this.activities.get(a).getName());
             lsn.hashnames.put(idx, "A:" + lsn.names.get(idx));
             Distribution actHostDemand = this.activities.get(a).hostDemand;
+            // The host demand is work at speed 1: a processor of speed factor s serves it
+            // s times faster, as lqns reads speed-factor, so every solver of the struct
+            // sees the time it takes there
+            Task actTask = this.activities.get(a).getParent();
+            Host actProc = actTask != null ? actTask.getParent() : null;
+            if (actProc != null && actProc.getSpeedFactor() != 1.0 && !(actHostDemand instanceof Immediate)) {
+                actHostDemand = DistributionScaling.scaleRate(actHostDemand, actProc.getSpeedFactor());
+            }
             lsn.hostdem.put(idx, actHostDemand);
             DistParams actHostdemParams = extractDistParams(actHostDemand);
             lsn.hostdem_type.put(idx, actHostdemParams.type);
@@ -2210,12 +2281,12 @@ public class LayeredNetwork extends Ensemble implements Copyable {
                     }
                     // Validate that the target entry exists
                     if (target_eidx < 0) {
-                        line_error(mfilename(new Object() {}), "Activity \"" + tasks.get(t).activities.get(a).getName() + "\" has an async call to non-existent entry \"" + target_entry_name + "\".");
+                        line_error(ErrorId.input("Model"), mfilename(new Object() {}), "Activity \"" + tasks.get(t).activities.get(a).getName() + "\" has an async call to non-existent entry \"" + target_entry_name + "\".");
                     }
                     int target_tidx = (int) lsn.parent.get(target_eidx);
                     // Check for self-referential async calls (task calling itself)
                     if (tidx == target_tidx) {
-                        line_error(mfilename(new Object() {}), "Activity \"" + tasks.get(t).activities.get(a).getName() + "\" in task \"" + tasks.get(t).getName() + "\" has an async call to an entry on the same task. Async self-calls are not supported.");
+                        line_error(ErrorId.unsupported("AsyncCall"), mfilename(new Object() {}), "Activity \"" + tasks.get(t).activities.get(a).getName() + "\" in task \"" + tasks.get(t).getName() + "\" has an async call to an entry on the same task. Async self-calls are not supported.");
                     }
                     cidx++;
 
@@ -2343,7 +2414,7 @@ public class LayeredNetwork extends Ensemble implements Copyable {
                             }
                         }
                         if (joinEntries.size() > 1) {
-                            line_error(mfilename(new Object() {}), "AND-join in task \""
+                            line_error(ErrorId.unsupported("ActivityPrecedence_PRE_AND"), mfilename(new Object() {}), "AND-join in task \""
                                 + tasks.get(t).getName() + "\" synchronizes activities bound to "
                                 + "different entries " + joinEntries + ": cross-entry synchronization "
                                 + "(LQN synchronization server) is not supported.");
@@ -2746,6 +2817,33 @@ public class LayeredNetwork extends Ensemble implements Copyable {
             }
         }
 
+        // Every activity must be reachable from an entry, as lqns requires ("activity X is not reachable"); an orphan
+        // was silently solved as dead weight by LN and LDES. One walk from all entries into activities (binding, then
+        // precedence) reaches exactly the activities some entry can run. Mirrors MATLAB getStruct.
+        boolean[] reachedAll = new boolean[lsn.nidx];
+        Deque<Integer> walk = new ArrayDeque<Integer>();
+        for (int e = 0; e < lsn.nentries; e++) {
+            reachedAll[lsn.eshift + e] = true;
+            walk.push(lsn.eshift + e);
+        }
+        while (!walk.isEmpty()) {
+            int v = walk.pop();
+            // step only into activities: through a task node every activity of the task would look reachable
+            for (int w = lsn.ashift; w < lsn.nidx; w++) {
+                if (!reachedAll[w] && lsn.graph.get(v, w) != 0) {
+                    reachedAll[w] = true;
+                    walk.push(w);
+                }
+            }
+        }
+        for (int a = 0; a < lsn.nacts; a++) {
+            if (!reachedAll[lsn.ashift + a]) {
+                line_error(ErrorId.input("Model"), mfilename(new Object() {
+                }), "Activity '" + lsn.names.get(lsn.ashift + a) + "' is not reachable from any entry of its task: "
+                        + "bind it with boundTo or link it with a precedence.");
+            }
+        }
+
         // non-terminal reply activity validity: see _kb/06-solver-catalog.md ("Activity-graph validity and .lqnx writer rules")
         for (int a = 0; a < lsn.replygraph.getNumRows(); a++) {
             for (int b = 0; b < lsn.replygraph.getNumCols(); b++) {
@@ -2757,7 +2855,7 @@ public class LayeredNetwork extends Ensemble implements Copyable {
                             if (succActIdx >= 0 && succActIdx < lsn.nacts) {
                                 int succPhase = (int) lsn.actphase.get(0, succActIdx);
                                 if (succPhase != 2) {             // phase-1 successor => invalid
-                                    line_error(mfilename(new Object() {
+                                    line_error(ErrorId.unsupported("Structure"), mfilename(new Object() {
                                     }), "Unsupported replyTo in non-terminal activity.");
                                 }
                             }
@@ -2976,7 +3074,7 @@ public class LayeredNetwork extends Ensemble implements Copyable {
 
         for (int h = 0; h < this.hosts.size(); h++) {
             Host H = this.hosts.get(h);
-            writeJLQNProcessor(document, processors, H.getName(), H.scheduling.toString(), H.multiplicity);
+            writeJLQNProcessor(document, processors, H.getName(), H.scheduling.toString(), H.multiplicity, H.quantum, H.speedFactor);
         }
 
         // Tasks
@@ -3328,6 +3426,76 @@ public class LayeredNetwork extends Ensemble implements Copyable {
      * @param abstractNames if true, uses abstract names in the output
      */
     public void writeXML(String filename, boolean abstractNames) {
+        writeXML(filename, abstractNames, false);
+    }
+
+    /**
+     * Writes the layered network as LQNS SRVN text ({@code .in}) with its own names.
+     *
+     * @param filename the path to write the SRVN file
+     * @see #writeSRVN(String, boolean)
+     */
+    public void writeSRVN(String filename) {
+        writeSRVN(filename, false);
+    }
+
+    /**
+     * Writes the layered network as LQNS SRVN text ({@code .in}): writeXML, then {@link jline.io.LQNX2SRVN#translate}.
+     * What SRVN cannot express (call groups, caches, setup times, names that are not LQNS identifiers) is refused
+     * with {@code LINE:unsupported:Format}; entry phases read back as activities named {@code <entry>_<phase>}.
+     *
+     * @param filename the path to write the SRVN file
+     * @param useAbstractNames if true, uses abstract names (P1, T1, E1, A1, ...) in the output
+     */
+    public void writeSRVN(String filename, boolean useAbstractNames) {
+        File tmp = null;
+        String text;
+        try {
+            tmp = File.createTempFile("srvn_", ".lqnx");
+            writeXML(tmp.getAbsolutePath(), useAbstractNames);
+            String xml = new String(java.nio.file.Files.readAllBytes(tmp.toPath()), java.nio.charset.StandardCharsets.UTF_8);
+            text = jline.io.LQNX2SRVN.translate(xml, getName());
+        } catch (IOException e) {
+            throw new jline.io.LineInputException(ErrorId.input("File"), "Cannot write the SRVN file " + filename + ": "
+                    + e.getMessage(), e);
+        } finally {
+            if (tmp != null) {
+                tmp.delete();
+            }
+        }
+        try {
+            java.nio.file.Files.write(Paths.get(filename), text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        } catch (IOException e) {
+            throw new jline.io.LineInputException(ErrorId.input("File"), "Cannot write the SRVN file " + filename + ": "
+                    + e.getMessage(), e);
+        }
+    }
+
+    /**
+     * Writes the layered network to an XML file.
+     *
+     * @param filename the path to write the XML file
+     * @param abstractNames if true, uses abstract names in the output
+     * @param standardSchema if true, omits the LINE dialect extensions
+     *        (&lt;call-group&gt;) that lqns and lqsim reject as unexpected
+     *        elements; the member calls stay, so they read the ungrouped twin
+     */
+    public void writeXML(String filename, boolean abstractNames, boolean standardSchema) {
+        // The LQN schema has no attribute for a service-rate dependence or a compatibility graph, so neither survives
+        // the file: warn rather than let a reader see a plain homogeneous server. Mirrors MATLAB writeXML.
+        List<LayeredNetworkElement> rateElems = new ArrayList<LayeredNetworkElement>(this.hosts.values());
+        rateElems.addAll(this.tasks.values());
+        for (LayeredNetworkElement el : rateElems) {
+            String kind = (el instanceof Host) ? "Host" : "Task";
+            if (el.hasServerPools()) {
+                line_warning("writeXML", String.format("%s %s declares heterogeneous server pools with a class-compatibility "
+                        + "graph, which the LQN XML schema cannot represent: they are omitted from %s and the %s reads back "
+                        + "as a homogeneous multiserver.", kind, el.getName(), filename, kind.toLowerCase()));
+            } else if (el.hasRateDependence()) {
+                line_warning("writeXML", String.format("%s %s declares a service-rate dependence, which the LQN XML schema "
+                        + "cannot represent: it is omitted from %s.", kind, el.getName(), filename));
+            }
+        }
         // First pass: build a name->hash map (optionally with abstract names)
         Map<String, String> nodeHashMap = new HashMap<>();
 
@@ -3430,7 +3598,7 @@ public class LayeredNetwork extends Ensemble implements Copyable {
                 // see _kb/11-conventions-and-gotchas.md (.lqnx cannot carry a non-reference task's think time) for rationale
                 if (curTask.scheduling.equals(SchedStrategy.REF)) {
                     taskElement.setAttribute("think-time", Double.toString(curTask.thinkTimeMean));
-                } else if (curTask.thinkTimeMean > 0) {
+                } else if (curTask.thinkTimeMean > GlobalConstants.FineTol) { // FineTol is the Immediate default, not a user value
                     line_warning(mfilename(new Object(){}),
                             "Task %s is not a reference task, so its think time (%g) is not written: "
                             + "the LQN XML schema accepts think-time on reference tasks only.",
@@ -3633,7 +3801,9 @@ public class LayeredNetwork extends Ensemble implements Copyable {
                                 asyncCallElement.setAttribute("calls-mean", Double.toString(phaseAct.asyncCallMeans.get(ac)));
                             }
 
-                            writeCallGroups(doc, phaseActElement, phaseAct, nodeHashMap);
+                            if (!standardSchema) {
+                                writeCallGroups(doc, phaseActElement, phaseAct, nodeHashMap);
+                            }
                         }
                     }
 
@@ -3700,7 +3870,9 @@ public class LayeredNetwork extends Ensemble implements Copyable {
                         asyncCallElement.setAttribute("calls-mean", Double.toString(curAct.asyncCallMeans.get(ac)));
                     }
 
-                    writeCallGroups(doc, actElement, curAct, nodeHashMap);
+                    if (!standardSchema) {
+                        writeCallGroups(doc, actElement, curAct, nodeHashMap);
+                    }
                 }
 
                 /* ----------- PRECEDENCES ---------- */
@@ -4017,10 +4189,6 @@ public class LayeredNetwork extends Ensemble implements Copyable {
     }
 
     /**
-     * Get the used language features by analyzing the layered network structure
-     * @return FeatureSet containing all features used in this layered network
-     */
-    /**
      * Marks a host demand or think time under its registry name.
      *
      * Reads getFeatureName, as Network.getUsedLangFeatures does, and applies the
@@ -4057,6 +4225,10 @@ public class LayeredNetwork extends Ensemble implements Copyable {
         }
     }
 
+    /**
+     * Get the used language features by analyzing the layered network structure
+     * @return FeatureSet containing all features used in this layered network
+     */
     public FeatureSet getUsedLangFeatures() {
         if (this.usedFeatures == null) {
             this.usedFeatures = new FeatureSet();
@@ -4225,7 +4397,7 @@ public class LayeredNetwork extends Ensemble implements Copyable {
         }
     }
 
-    private class Param {
+    private static class Param implements java.io.Serializable {
 
         public Nodes Nodes;
         public Edges Edges;
@@ -4236,14 +4408,14 @@ public class LayeredNetwork extends Ensemble implements Copyable {
         }
     }
 
-    private class Nodes {
+    private static class Nodes implements java.io.Serializable {
         double QLen;
         double RespT;
         double Tput;
         double Util;
     }
 
-    private class Edges {
+    private static class Edges implements java.io.Serializable {
         double QLen;
         double RespT;
         double Tput;
@@ -4341,66 +4513,55 @@ public class LayeredNetwork extends Ensemble implements Copyable {
         Matrix params = null;
         MatrixCell proc = null;
 
-        // Get mean and SCV
-        try {
-            mean = dist.getMean();
-        } catch (Exception e) {
-            mean = Double.NaN;
-        }
+        // No catches, as MATLAB getStruct.m: a failure here is a defect, not a missing value.
+        mean = dist.getMean();
+        scv = dist.getSCV();
 
-        try {
-            scv = dist.getSCV();
-        } catch (Exception e) {
-            scv = Double.NaN;
-        }
-
-        // Get process representation if available (for Markovian distributions)
-        try {
-            if (dist instanceof ContinuousDistribution) {
-                proc = ((ContinuousDistribution) dist).getProcess();
-            }
-        } catch (Exception e) {
-            proc = null;
+        // {D0, D1} for Markovian laws only: a renewal law's getProcess returns its parameters, not a process.
+        if (dist instanceof Markovian) {
+            proc = ((Markovian) dist).getProcess();
         }
 
         // Extract parameters based on distribution type
-        try {
-            switch (dtype) {
-                case DISABLED:
-                case IMMEDIATE:
-                    params = null;
-                    if (dtype == ProcessType.IMMEDIATE) {
-                        mean = 0.0;
-                        scv = 0.0;
-                    }
-                    break;
-                case EXP:
-                    params = Matrix.singleton((Double) dist.getParam(1).getValue());
-                    break;
-                case ERLANG:
-                    params = new Matrix(2, 1, 2);
-                    params.set(0, 0, (Double) dist.getParam(1).getValue());
-                    params.set(1, 0, (Double) dist.getParam(2).getValue());
-                    break;
-                case HYPEREXP:
+        switch (dtype) {
+            case DISABLED:
+            case IMMEDIATE:
+                params = null;
+                if (dtype == ProcessType.IMMEDIATE) {
+                    mean = 0.0;
+                    scv = 0.0;
+                }
+                break;
+            case EXP:
+                params = Matrix.singleton(((Number) dist.getParam(1).getValue()).doubleValue());
+                break;
+            case ERLANG:
+                // "r" is stored as an Integer: a (Double) cast threw and the old catch left params null
+                params = new Matrix(2, 1, 2);
+                params.set(0, 0, ((Number) dist.getParam(1).getValue()).doubleValue());
+                params.set(1, 0, ((Number) dist.getParam(2).getValue()).doubleValue());
+                break;
+            case HYPEREXP:
+                if (dist.getParam(1).getValue() instanceof Number) {
                     params = new Matrix(3, 1, 3);
-                    params.set(0, 0, (Double) dist.getParam(1).getValue());
-                    params.set(1, 0, (Double) dist.getParam(2).getValue());
-                    params.set(2, 0, (Double) dist.getParam(3).getValue());
-                    break;
-                case GEOMETRIC:
-                    params = Matrix.singleton((Double) dist.getParam(1).getValue());
-                    break;
-                case DET:
-                    params = Matrix.singleton((Double) dist.getParam(1).getValue());
-                    break;
-                default:
-                    // For complex types, store minimal params
+                    params.set(0, 0, ((Number) dist.getParam(1).getValue()).doubleValue());
+                    params.set(1, 0, ((Number) dist.getParam(2).getValue()).doubleValue());
+                    params.set(2, 0, ((Number) dist.getParam(3).getValue()).doubleValue());
+                } else {
+                    // n-phase HyperExp stores (p, lambda) vectors; reconstructDistribution reads only the 2-phase triple
                     params = null;
-                    break;
-            }
-        } catch (Exception e) {
-            params = null;
+                }
+                break;
+            case GEOMETRIC:
+                params = Matrix.singleton(((Number) dist.getParam(1).getValue()).doubleValue());
+                break;
+            case DET:
+                params = Matrix.singleton(((Number) dist.getParam(1).getValue()).doubleValue());
+                break;
+            default:
+                // For complex types, store minimal params
+                params = null;
+                break;
         }
 
         return new DistParams(dtype, params, mean, scv, proc);

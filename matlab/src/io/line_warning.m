@@ -54,8 +54,8 @@ switch w(1).state
                     %line_printf(finalmsg);
                     %warning(finalmsg);
                     finalmsg = sprintf('\nWarning [%s.m]: %s',caller,errmsg);
-                    line_printf(sprintf('[%s.m] %s',caller,'Message casted more than once, repetitions will not be printed on screen for 60 seconds.\n'));
-                    %warning(sprintf('[%s.m] %s',caller,'Message casted more than once, repetitions will not be printed on screen for 60 seconds.'));
+                    line_printf(sprintf('[%s.m] %s',caller,'Message cast more than once, repetitions will not be printed on screen for 60 seconds.\n'));
+                    %warning(sprintf('[%s.m] %s',caller,'Message cast more than once, repetitions will not be printed on screen for 60 seconds.'));
                     suppressedAnnouncement = true;
                     suppressedWarnings = true;
                     suppressedWarningsTic = tic;

@@ -10,6 +10,8 @@ import org.apache.commons.math3.util.FastMath;
 
 import jline.util.matrix.Matrix;
 
+import jline.io.ErrorId;
+import jline.io.LineNumericalException;
 /**
  * Two-term heavy-usage asymptotic approximation for a closed queueing network with one
  * infinite-server (think) station and one discriminatory processor-sharing (DPS) station, after
@@ -219,7 +221,7 @@ public class Npfqn_dps_morrison {
         double[] Iv = new double[mmax + 1];
         Iv[0] = FastMath.sqrt(Math.PI / 2) * erfcx(yh / FastMath.sqrt(2));
         if (!Double.isFinite(Iv[0])) {
-            throw new RuntimeException("The usage is so far above saturation (rho = " + (1 - y) + ") that "
+            throw new LineNumericalException(ErrorId.numerical("Overflow"), "The usage is so far above saturation (rho = " + (1 - y) + ") that "
                     + "the Morrison expansion overflows. This model is outside the moderately-heavy regime "
                     + "the approximation is derived for; use SolverFLD, SolverMVA or SolverCTMC.");
         }
@@ -300,7 +302,7 @@ public class Npfqn_dps_morrison {
                 }
             }
             if (Math.abs(M[piv][c]) < 1e-300) {
-                throw new RuntimeException("Singular system while solving Morrison's sigma equations (4.12).");
+                throw new LineNumericalException(ErrorId.numerical("Singular"), "Singular system while solving Morrison's sigma equations (4.12).");
             }
             double[] t = M[c]; M[c] = M[piv]; M[piv] = t;
             for (int i = c + 1; i < n; i++) {

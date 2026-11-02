@@ -19,7 +19,7 @@ function varargout = getAvgCacheTable(self,varargin)
 %   DelayedHitRate delayed-hit throughput = ArvR * DelayedHitProb
 %   MissRate       miss throughput = ArvR * MissProb
 %   ArvR           read-class arrival rate into the cache
-%   ResidT         expected retrieval latency / residence time (NaN if not computed)
+%   ResidT         expected retrieval latency per read request, hits counted as 0 (NaN if not computed)
 %   ListCost       mean storage cost held by the list (NaN unless item sizes are set)
 %
 % The hit class throughput reported by getAvgNodeTable aggregates true hits
@@ -68,6 +68,7 @@ JobClass = {};
 for ind = caches
     np = sn.nodeparam{ind};
     hitclass = np.hitclass;
+    missclass = np.missclass;
     nitems = 0;
     if isfield(np,'nitems'), nitems = np.nitems; end
     classitem = zeros(1, sn.nclasses);
@@ -101,16 +102,24 @@ for ind = caches
         if isnan(ph), ph = 0; end
         if isnan(pm), pm = 0; end
         if isnan(pd), pd = 0; end
+        % a CLOSED read class has no source row: its requests are the cache's departures in the hit and miss classes
         arvr = 0;
-        if ~isempty(TNn) && ~isempty(srcNode) && srcNode <= size(TNn,1) && r <= size(TNn,2)
-            arvr = TNn(srcNode, r);
+        if isinf(sn.njobs(r))
+            if ~isempty(TNn) && ~isempty(srcNode) && srcNode <= size(TNn,1) && r <= size(TNn,2)
+                arvr = TNn(srcNode, r);
+            end
+        elseif ~isempty(TNn)
+            arvr = TNn(ind, hitclass(r));
+            if r <= length(missclass) && missclass(r) > 0
+                arvr = arvr + TNn(ind, missclass(r));
+            end
         end
         latr = nanGetAt(lat, r);
 
         % --- total row (List = 0) ---
-        % ArvR is the retrieval-system throughput arvr*(missprob+delayedprob),
-        % Little-consistent with ResidT. see _kb/09-ldes-and-cache.md for rationale
-        arvr_retr = arvr*(pm+pd);
+        % ArvR is the total read-request rate arvr (= HitRate + DelayedHitRate + MissRate), the denominator of the
+        % latency ResidT (eq. latency tot, hits wait 0), so ArvR*ResidT = sum_i(phi_i + d_i) is Little-consistent.
+        % see _kb/09-ldes-and-cache.md for rationale
         totcost = NaN;
         if ~isempty(listcost), totcost = sum(listcost); end
         [Node, JobClass, Itemv, Listv, ListCapv, Itemsv, HitPv, DHitPv, MissPv, ...
@@ -118,7 +127,7 @@ for ind = caches
             Node, JobClass, Itemv, Listv, ListCapv, Itemsv, HitPv, DHitPv, MissPv, ...
             HitRv, DHitRv, MissRv, ArvRv, Latv, Costv, ...
             sn.nodenames{ind}, sn.classnames{r}, classitem(r), 0, totcap, nitems, ...
-            ph, pd, pm, arvr*ph, arvr*pd, arvr*pm, arvr_retr, latr, totcost);
+            ph, pd, pm, arvr*ph, arvr*pd, arvr*pm, arvr, latr, totcost);
 
         % --- per-list rows (only if a multi-list breakdown is available) ---
         if h > 1 && ~isempty(hitplist) && r <= size(hitplist,1) && ~all(isnan(hitplist(r,:)))

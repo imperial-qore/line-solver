@@ -19,6 +19,9 @@ import jline.solvers.uq.SolverUQ;
 import jline.lang.constant.ReplacementStrategy;
 import jline.lang.constant.RoutingStrategy;
 import jline.lang.constant.SchedStrategy;
+import jline.lang.constant.TimingStrategy;
+import jline.api.pfqn.mva.Pfqn_scb;
+import jline.solvers.ba.SolverBA;
 import jline.lang.layered.*;
 import jline.lang.nodes.*;
 import jline.lang.processes.*;
@@ -273,7 +276,63 @@ public class GettingStarted {
     }
 
     /**
-     * Getting started example 7: Simple closed network for optimization.
+     * Getting started example 7: delayed-hit cache with a processor-sharing retrieval queue.
+     * <p>
+     * Features:
+     * - Open model: a RR cache of capacity 6 over 7 items, read under a skewed popularity
+     * - On a miss the request is fetched by a PS retrieval queue and returns to the cache,
+     *   so requests for an item already being fetched become delayed hits
+     * - NC and MVA delayed-hit analyzers; the hit/miss ratios and the retrieval latency are
+     *   read back from the Cache node, entry 0 being the read class
+     *
+     * @return configured delayed-hit cache model
+     */
+    public static Network tut07_delayed_hit_cache() {
+        double[] accessProb = new double[]{49, 49, 49, 49, 7, 1, 1};
+        for (int i = 0; i < accessProb.length; i++) {
+            accessProb[i] /= 205.0;
+        }
+        Network model = new Network("Retrieval");
+        Source source = new Source(model, "Source");
+        Cache cacheNode = new Cache(model, "Cache", accessProb.length, 6, ReplacementStrategy.RR);
+        Queue queue = new Queue(model, "Queue", SchedStrategy.PS);
+        Sink sink = new Sink(model, "Sink");
+
+        OpenClass request = new OpenClass(model, "InitClass", 0);
+        OpenClass hit = new OpenClass(model, "HitClass", 0);
+        OpenClass miss = new OpenClass(model, "MissClass", 0);
+        source.setArrival(request, new Exp(1));
+        cacheNode.setRead(request, new DiscreteSampler(new Matrix(accessProb)));
+        cacheNode.setHitClass(request, hit);
+        cacheNode.setMissClass(request, miss);
+        queue.setService(request, new Exp(1));
+        cacheNode.setRetrievalSystem(request, miss, queue);
+
+        RoutingMatrix P = model.initRoutingMatrix();
+        P.set(request, request, source, cacheNode, 1.0);
+        P.set(request, request, cacheNode, queue, 1.0);
+        P.set(request, request, queue, cacheNode, 1.0);
+        P.set(hit, hit, cacheNode, sink, 1.0);
+        P.set(miss, miss, cacheNode, sink, 1.0);
+        model.link(P);
+
+        new NC(model).getAvgTable();
+        // The cache getters return one entry per class; entry 0 is the read class
+        Matrix hitNC = cacheNode.getHitRatio();
+        Matrix missNC = cacheNode.getMissRatio();
+        System.out.printf("NC cache results: hit %.6f, miss %.6f\n", hitNC.get(0), missNC.get(0));
+
+        new MVA(model).getAvgTable();
+        Matrix hitMVA = cacheNode.getHitRatio();
+        Matrix missMVA = cacheNode.getMissRatio();
+        Matrix residtMVA = cacheNode.getResidT();
+        System.out.printf("MVA cache results: hit %.6f, miss %.6f, retrieval latency %.6f\n",
+                hitMVA.get(0), missMVA.get(0), residtMVA.get(0));
+        return model;
+    }
+
+    /**
+     * Getting started example 8: Simple closed network for optimization.
      * <p>
      * Features:
      * - Basic closed network with delay and PS queue
@@ -283,7 +342,7 @@ public class GettingStarted {
      *
      * @return configured simple closed network model
      */
-    public static Network tut07_respt_cdf() {
+    public static Network tut08_respt_cdf() {
         Network model = new Network("Model");
 
         // Block 1: nodes
@@ -334,7 +393,7 @@ public class GettingStarted {
     }
 
     /**
-     * Getting started example 8: Optimization with COBYLA algorithm.
+     * Getting started example 9: Optimization with COBYLA algorithm.
      * <p>
      * Features:
      * - Closed load balancing network with optimization
@@ -345,7 +404,7 @@ public class GettingStarted {
      *
      * @return optimized load balancing network model
      */
-    public static Network tut08_opt_load_balancing() {
+    public static Network tut09_opt_load_balancing() {
         Network model = new Network("LoadBalCQN");
 
         // Block 1: nodes
@@ -418,7 +477,7 @@ public class GettingStarted {
     }
 
     /**
-     * Getting started example 9: Studying a departure process.
+     * Getting started example 10: Studying a departure process.
      * <p>
      * Features:
      * - Analysis of departure process from M/E/1 queue
@@ -433,7 +492,7 @@ public class GettingStarted {
      * - Calculating theoretical SCV using Marshall's formula
      * - Comparing empirical vs theoretical results
      */
-    public static void tut09_dep_process_analysis() {
+    public static void tut10_dep_process_analysis() {
         // Create M/E/1 model using gallery_merl1 equivalent
         Object[] modelComponents = gallery_merl1();
         Network model = (Network) modelComponents[0];
@@ -634,7 +693,6 @@ public class GettingStarted {
      * @param arrivalSCV arrival process SCV  
      * @param solver the CTMC solver for getting wait times
      * @param queue the queue node
-     * @param jobClass the job class
      * @return theoretical departure SCV
      */
     private static double calculateMarshallSCV(double utilization, double serviceSCV, double arrivalSCV,
@@ -667,7 +725,7 @@ public class GettingStarted {
     }
 
     /**
-     * Getting started example 10: Basic layered queueing network.
+     * Getting started example 11: Basic layered queueing network.
      * <p>
      * Features:
      * - Layered queueing network (LQN) modeling
@@ -680,7 +738,7 @@ public class GettingStarted {
      *
      * @return configured layered network model
      */
-    public static LayeredNetwork tut10_lqn_basics() {
+    public static LayeredNetwork tut11_lqn_basics() {
         // Create the layered network model
         LayeredNetwork model = new LayeredNetwork("ClientDBSystem");
 
@@ -710,10 +768,10 @@ public class GettingStarted {
     }
 
     /**
-     * Getting started example 11: Random environments and SolverENV.
+     * Getting started example 12: Random environments and SolverENV.
      * <p>
      * This tutorial has been moved to RandomEnvExamples.renv_basic().
-     * This method delegates to that implementation for backward compatibility.
+     * Delegates to that implementation for backward compatibility.
      * <p>
      * This tutorial illustrates how to model a queueing system operating in
      * a random environment, where system parameters (e.g., service rates)
@@ -734,12 +792,12 @@ public class GettingStarted {
      * @throws Exception if solver encounters an error
      * @see jline.examples.java.advanced.RandomEnvExamples#renv_basic()
      */
-    public static Environment tut11_random_env() throws Exception {
+    public static Environment tut12_random_env() throws Exception {
         return RandomEnvExamples.renv_basic();
     }
 
     /**
-     * Getting started example 12: UQ analysis with uncertain parameters.
+     * Getting started example 13: UQ analysis with uncertain parameters.
      * <p>
      * Models an M/M/1 queue with arrival rate &lambda; = 0.5 and an uncertain
      * service rate represented by a {@link jline.lang.processes.Prior} with 30
@@ -750,7 +808,7 @@ public class GettingStarted {
      *
      * @return the M/M/1 network with the Prior service distribution
      */
-    public static Network tut12_bayes_analysis() {
+    public static Network tut13_posterior_analysis() {
         // Block 1: build the model with an uncertain service rate
         Network model = new Network("UncertainServiceModel");
         Source source = new Source(model, "Source");
@@ -794,7 +852,7 @@ public class GettingStarted {
     }
 
     /**
-     * Getting started example 13: Open cluster.
+     * Getting started example 14: Open cluster.
      * <p>
      * Source -> Dispatcher (Router) -> Server[1..M] -> Sink, with a single
      * open class. The example contrasts two equivalent ways to build the
@@ -804,7 +862,7 @@ public class GettingStarted {
      *
      * @return the open cluster Network built via the one-liner factory
      */
-    public static Network tut13_cluster() {
+    public static Network tut14_cluster() {
         // Block 1: one-liner factory
         Matrix lambda = new Matrix("[0.4]");
         Matrix D = new Matrix("[1.0; 1.0; 1.0]");
@@ -840,11 +898,294 @@ public class GettingStarted {
         return model;
     }
 
+    /** First entry of a bound field, which is null when the family does not compute that side. */
+    private static double first(Matrix m) {
+        return m == null || m.isEmpty() ? Double.NaN : m.get(0);
+    }
+
+    /**
+     * Getting started example 15: bound analysis with SolverBA.
+     * <p>
+     * A bounding solver answers a different question from SolverMVA. Instead of a
+     * single point estimate it returns one guaranteed side of an interval, and the
+     * .lower/.upper pair of a family brackets the exact solution. Bounds need only
+     * the service demands and the population, never the service distributions, so
+     * they are cheap enough to sit inside an optimization loop where a full solve
+     * would be too slow.
+     *
+     * @return the closed BoundsDemo model
+     */
+    public static Network tut15_bound_analysis() {
+        // Block 1: model. A think Delay and two Queues of unequal speed, so that the
+        // bottleneck is well defined.
+        int N = 5;                                   // number of jobs in the closed chain
+        Network model = new Network("BoundsDemo");
+        Delay delay = new Delay(model, "Think");
+        Queue q1 = new Queue(model, "Q1", SchedStrategy.PS);
+        Queue q2 = new Queue(model, "Q2", SchedStrategy.PS);
+        ClosedClass jobs = new ClosedClass(model, "C", N, delay);
+        delay.setService(jobs, new Exp(1.0 / 2));     // think time  Z = 2
+        q1.setService(jobs, new Exp(1.0 / 1.0));      // demand D1 = 1.0
+        q2.setService(jobs, new Exp(1.0 / 1.5));      // demand D2 = 1.5  (bottleneck)
+        model.link(Network.serialRouting(delay, q1, q2));
+
+        // Block 2: the exact reference. The throughput at the reference station is the
+        // system throughput of the closed chain, and is what every bound brackets.
+        double Xexact = new MVA(model, "method", "exact").getAvgTable().getTput().get(0);
+
+        // Block 3: the bounds table. getBoundsTable is the counterpart of getAvgTable:
+        // it reports the bracket per station and class, with columns Qlower/Qupper and
+        // Tlower/Tupper. A single call evaluates both sides of the family of the
+        // selected method.
+        new SolverBA(model, "method", "gb.upper").getBoundsTable().print();
+
+        // Block 4: comparing families. getBounds is the programmatic accessor, returning
+        // the raw bracket rather than a formatted table. aba uses only the bottleneck
+        // demand and the total demand and is the crudest; bjb and gb exploit more
+        // structure. Which family is sharpest is model dependent.
+        System.out.printf("\n%-6s %12s %12s %12s\n", "family", "Tlower", "Texact", "Tupper");
+        for (String family : new String[]{"aba", "bjb", "gb"}) {
+            SolverBA.Bounds b = new SolverBA(model, "method", family + ".upper").getBounds();
+            System.out.printf("%-6s %12.6f %12.6f %12.6f\n", family, first(b.Tlower), Xexact, first(b.Tupper));
+        }
+
+        // Block 5: a bound hierarchy tightening with the level option. Hierarchical
+        // families are parameterized by the level option: raising it spends more work
+        // and returns a tighter pair. The Eager-Sevcik hierarchy pbh becomes exact once
+        // the level reaches the population, so the bracket width falls to zero at level N.
+        System.out.printf("\n%-6s %12s %12s %12s\n", "level", "Tlower", "Tupper", "width");
+        for (int level = 1; level <= N; level++) {
+            SolverBA.Bounds b = new SolverBA(model, "method", "pbh.upper", "level", level).getBounds();
+            double lo = first(b.Tlower), hi = first(b.Tupper);
+            System.out.printf("%-6d %12.6f %12.6f %12.6f\n", level, lo, hi, hi - lo);
+        }
+
+        // Block 6: one-sided families. Not every family is two-sided. cub is upper-only
+        // and mbjb and ldbcmp are lower-only, so the missing side is reported as NaN
+        // rather than as zero, which keeps "no bound" distinguishable from "the bound is
+        // zero".
+        new SolverBA(model, "method", "cub.upper").getBoundsTable().print();
+
+        // listValidMethods reports every method name the solver accepts. Some carry
+        // structural restrictions beyond the feature set: sb and sib are delay-free, and
+        // lr additionally requires a single-server single-class closed model, so on the
+        // model above they raise an error rather than return a wrong answer.
+        System.out.printf("SolverBA advertises %d methods.\n", new SolverBA(model).listValidMethods().length);
+
+        // Block 7: scb, which brackets a DIFFERENT object. Every family above brackets
+        // the exact solution of the model it is given. scb (Dowdy et al. 1992) does not:
+        // it brackets the MULTICLASS system that a single-class model aggregates. The
+        // single-class demands an analyst measures are the class demands weighted by the
+        // unknown relative class throughputs, so the multiclass system behind them
+        // performs at least as well as the aggregate -- its customers segregate and
+        // contend less. scb.lower is therefore the EXACT single-class throughput, and
+        // scb.upper adds the aggregation gap, which depends only on the population and
+        // the device count and never on the demands. Because it brackets a different
+        // object, scb is deliberately not an auto.* candidate, and it needs a delay-free
+        // single-server model.
+        Network scbModel = new Network("ScbDemo");
+        Queue s1 = new Queue(scbModel, "S1", SchedStrategy.PS);
+        Queue s2 = new Queue(scbModel, "S2", SchedStrategy.PS);
+        Queue s3 = new Queue(scbModel, "S3", SchedStrategy.PS);
+        ClosedClass scbJobs = new ClosedClass(scbModel, "C", 4, s1);
+        s1.setService(scbJobs, new Exp(1 / 0.114));    // the paper's Section 2 example
+        s2.setService(scbJobs, new Exp(1 / 0.040));
+        s3.setService(scbJobs, new Exp(1 / 0.062));
+        scbModel.link(Network.serialRouting(s1, s2, s3));
+        SolverBA.Bounds b = new SolverBA(scbModel, "method", "scb.upper").getBounds();
+        System.out.printf("\nscb: single-class X = %.4f, any multiclass system behind it runs at most %.4f\n",
+                first(b.Tlower), first(b.Tupper));
+        System.out.printf("     (the paper's multiclass counterpart of this example runs at 8.7615)\n");
+
+        // The three companion bounds are demand-free and need no model at all.
+        // pfqn_scbgap is the aggregation error budget: it can be attached to any result
+        // computed on merged classes, since LINE merges classes into chains routinely.
+        // pfqn_usumbound and pfqn_minclasses run the argument backwards, turning a
+        // measured sum of utilizations into a lower bound on how many classes the
+        // workload must have.
+        // The undominated form needs r <= K, which is where Theorem 5 defines it.
+        System.out.printf("\nmerging r of N=8 classes over K=5 devices costs at most:\n");
+        for (int r : new int[]{2, 3, 4, 5}) {
+            System.out.printf("  r=%d: %5.1f%% in general, %5.1f%% with no dominating class\n",
+                    r, 100 * Pfqn_scb.pfqn_scbgap(8, 5, r, false), 100 * Pfqn_scb.pfqn_scbgap(8, 5, r, true));
+        }
+        System.out.printf("  r=8 (full aggregation): %5.1f%%\n", 100 * Pfqn_scb.pfqn_scbgap(8, 5));
+        System.out.printf("K=2 devices, N=3 jobs: one class admits sum_k U_k <= %.2f\n",
+                Pfqn_scb.pfqn_usumbound(1, 2, 3));
+        System.out.printf("  a measured 1.6 therefore needs at least %d classes\n",
+                Pfqn_scb.pfqn_minclasses(1.6, 2, 3));
+        return model;
+    }
+
+    /**
+     * Getting started example 15 (second tutorial under this number in MATLAB and Python):
+     * two-class finite-capacity loss network.
+     * <p>
+     * Features:
+     * - Two open classes visiting an infinite-server Delay
+     * - A finite capacity region over the Delay: at most 5 jobs in total and 3 per class
+     * - Jobs arriving to a full region are dropped (loss network)
+     * - NC (Erlang fixed point, lossn), NC Monte Carlo integration (mci) and LDES simulation
+     *
+     * @return configured loss network model
+     */
+    public static Network tut15_loss_network() {
+        Network model = new Network("LossNetwork");
+        Source source = new Source(model, "Source");
+        Delay delay = new Delay(model, "Delay");
+        Sink sink = new Sink(model, "Sink");
+
+        OpenClass class1 = new OpenClass(model, "Class1");
+        OpenClass class2 = new OpenClass(model, "Class2");
+        source.setArrival(class1, new Exp(0.3));
+        source.setArrival(class2, new Exp(0.2));
+        delay.setService(class1, new Exp(1.0));
+        delay.setService(class2, new Exp(0.8));
+
+        RoutingMatrix P = model.initRoutingMatrix();
+        P.set(class1, class1, source, delay, 1.0);
+        P.set(class1, class1, delay, sink, 1.0);
+        P.set(class2, class2, source, delay, 1.0);
+        P.set(class2, class2, delay, sink, 1.0);
+        model.link(P);
+
+        Region region = model.addRegion(java.util.Collections.<Node>singletonList(delay));
+        region.setGlobalMaxJobs(5);
+        region.setClassMaxJobs(class1, 3);
+        region.setClassMaxJobs(class2, 3);
+        region.setDropRule(class1, true);
+        region.setDropRule(class2, true);
+
+        new NC(model).getAvgTable().print();
+        new NC(model, "method", "mci", "samples", 100000, "seed", 23000).getAvgTable().print();
+        new LDES(model, "seed", 23000, "samples", 100000).getAvgTable().print();
+        return model;
+    }
+
+    /**
+     * Getting started example 16: closed queueing Petri net.
+     * <p>
+     * Features:
+     * - Two queueing places: CPU (single-server FCFS) and Think (infinite server)
+     * - Two immediate transitions moving one token per firing between them
+     * - LDES simulation of the net, cross-checked against the equivalent
+     *   Delay + FCFS queue closed network solved exactly by MVA
+     *
+     * @return configured queueing Petri net
+     */
+    public static Network tut16_queueing_petri_net() {
+        int population = 4;
+        Network model = new Network("QueueingPetriNet");
+        Place cpu = new Place(model, "CPU", SchedStrategy.FCFS);
+        Place think = new Place(model, "Think", SchedStrategy.INF);
+        ClosedClass jobs = new ClosedClass(model, "Jobs", population, think, 0);
+        cpu.setService(jobs, new Exp(1.5));
+        think.setService(jobs, new Exp(0.5));
+
+        Transition toCPU = new Transition(model, "toCPU");
+        Mode mode1 = toCPU.addMode("m1");
+        toCPU.setTimingStrategy(mode1, TimingStrategy.IMMEDIATE);
+        toCPU.setEnablingConditions(mode1, jobs, think, 1);
+        toCPU.setFiringOutcome(mode1, jobs, cpu, 1);
+
+        Transition toThink = new Transition(model, "toThink");
+        Mode mode2 = toThink.addMode("m2");
+        toThink.setTimingStrategy(mode2, TimingStrategy.IMMEDIATE);
+        toThink.setEnablingConditions(mode2, jobs, cpu, 1);
+        toThink.setFiringOutcome(mode2, jobs, think, 1);
+
+        RoutingMatrix P = model.initRoutingMatrix();
+        P.set(jobs, jobs, think, toCPU, 1.0);
+        P.set(jobs, jobs, toCPU, cpu, 1.0);
+        P.set(jobs, jobs, cpu, toThink, 1.0);
+        P.set(jobs, jobs, toThink, think, 1.0);
+        model.link(P);
+        think.setState(Matrix.singleton(population));
+        cpu.setState(Matrix.singleton(0));
+
+        new LDES(model, "seed", 23000, "samples", 200000).getAvgTable().print();
+
+        // Product-form reference: the same closed network without the transitions
+        Network reference = new Network("Reference");
+        Delay refDelay = new Delay(reference, "Think");
+        Queue refQueue = new Queue(reference, "CPU", SchedStrategy.FCFS);
+        ClosedClass refJobs = new ClosedClass(reference, "Jobs", population, refDelay, 0);
+        refDelay.setService(refJobs, new Exp(0.5));
+        refQueue.setService(refJobs, new Exp(1.5));
+        reference.link(Network.serialRouting(refDelay, refQueue));
+        new MVA(reference).getAvgTable().print();
+        return model;
+    }
+
+    /**
+     * Getting started example 17: colored generalized stochastic Petri net.
+     * <p>
+     * Features:
+     * - Two token colors (Gold, Silver), two tokens each, starting in the Buffer place
+     * - Immediate admission with inhibitor arcs on both colors, so only one token is in
+     *   service, and firing weights choosing gold twice as often as silver
+     * - Timed service with one exponential mode per color
+     * - Exact CTMC solution cross-checked by SSA simulation
+     *
+     * @return configured colored GSPN
+     */
+    public static Network tut17_colored_gspn() {
+        Network model = new Network("ColoredGSPN");
+        Place buffer = new Place(model, "Buffer");
+        Place server = new Place(model, "Server");
+        Transition admit = new Transition(model, "admit");
+        Transition serve = new Transition(model, "serve");
+        ClosedClass gold = new ClosedClass(model, "Gold", 2, buffer, 0);
+        ClosedClass silver = new ClosedClass(model, "Silver", 2, buffer, 0);
+
+        // Immediate admission: gold is chosen twice as often as silver, and only one token is in service
+        ClosedClass[] tokenClasses = new ClosedClass[]{gold, silver};
+        String[] names = new String[]{"gold", "silver"};
+        double[] weights = new double[]{2.0, 1.0};
+        double[] rates = new double[]{3.0, 1.5};
+        for (int k = 0; k < 2; k++) {
+            Mode mode = admit.addMode(names[k]);
+            admit.setTimingStrategy(mode, TimingStrategy.IMMEDIATE);
+            admit.setEnablingConditions(mode, tokenClasses[k], buffer, 1);
+            admit.setInhibitingConditions(mode, gold, server, 1);
+            admit.setInhibitingConditions(mode, silver, server, 1);
+            admit.setFiringOutcome(mode, tokenClasses[k], server, 1);
+            admit.setFiringWeights(mode, weights[k]);
+        }
+
+        // Timed service, one exponential mode per color
+        for (int k = 0; k < 2; k++) {
+            Mode mode = serve.addMode(names[k]);
+            serve.setDistribution(mode, new Exp(rates[k]));
+            serve.setEnablingConditions(mode, tokenClasses[k], server, 1);
+            serve.setFiringOutcome(mode, tokenClasses[k], buffer, 1);
+        }
+
+        RoutingMatrix P = model.initRoutingMatrix();
+        for (int k = 0; k < 2; k++) {
+            P.set(tokenClasses[k], tokenClasses[k], buffer, admit, 1.0);
+            P.set(tokenClasses[k], tokenClasses[k], admit, server, 1.0);
+            P.set(tokenClasses[k], tokenClasses[k], server, serve, 1.0);
+            P.set(tokenClasses[k], tokenClasses[k], serve, buffer, 1.0);
+        }
+        model.link(P);
+        Matrix bufferMarking = new Matrix(1, 2);
+        bufferMarking.set(0, 0, 2);
+        bufferMarking.set(0, 1, 2);
+        buffer.setState(bufferMarking);
+        server.setState(new Matrix(1, 2));
+
+        new CTMC(model, "cutoff", 4).getAvgTable().print();
+        new SSA(model, "seed", 23000, "samples", 200000).getAvgTable().print();
+        return model;
+    }
+
     /**
      * Main method for testing and demonstrating getting started examples.
      *
-     * <p>Currently configured to run tut09_dep_process_analysis() and solve it
-     * using the SSA solver with specified sampling parameters.
+     * <p>Only builds the model of tut04_lb_routing(); call the individual tutNN_* methods to run the
+     * other tutorials. The method names follow the MATLAB and Python numbering, including its two
+     * tutorials numbered 15 (tut15_bound_analysis and tut15_loss_network).
      *
      * @param args command line arguments (not used)
      * @throws IllegalAccessException       if access restrictions prevent execution

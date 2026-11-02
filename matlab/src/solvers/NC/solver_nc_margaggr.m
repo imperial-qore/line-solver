@@ -48,6 +48,17 @@ for ist=1:M
         mu(ist,1:sum(Nchain)) = min(1:sum(Nchain), S(ist)*ones(1,sum(Nchain)));
     end
 end
+% A load-dependent station scales its rate by lldscaling(n) on top of the server count, as
+% State.afterEventStation applies it; leaving it out computed the probabilities of the
+% load-INDEPENDENT network (P(Q empty) 3.2e-5 against 4.4e-3 under alpha(n)=min(n,3)).
+if isfield(sn,'lldscaling') && ~isempty(sn.lldscaling)
+    Nt = sum(Nchain);
+    for ist=1:M
+        lld = sn.lldscaling(ist,:);
+        lld = [lld, repmat(lld(end), 1, max(0, Nt-numel(lld)))];
+        mu(ist,1:Nt) = mu(ist,1:Nt) .* lld(1:Nt);
+    end
+end
 
 if nargin == 2
     lG = pfqn_ncld(Lchain, Nchain, 0*Nchain, mu, options);

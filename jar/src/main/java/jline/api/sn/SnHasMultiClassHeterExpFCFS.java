@@ -13,7 +13,6 @@ public final class SnHasMultiClassHeterExpFCFS {
      * and exponential service.
      *
      * @param sn NetworkStruct object for the queueing network model
-     * @return boolean
      */
     public static boolean snHasMultiClassHeterExpFCFS(NetworkStruct sn) {
         for (int i = 0; i < sn.sched.size(); i++) {

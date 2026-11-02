@@ -100,14 +100,14 @@ method = options.method;
 % zeros -- under a method the caller did not ask for.
 [amvaOk, amvaReason] = SolverMVA.supportsClosedPopulation(sn, options.method);
 if ~amvaOk
-    line_error(mfilename, amvaReason);
+    line_error('LINE:unsupported:Structure', mfilename, amvaReason);
 end
 % The preemptive-resume priority arm of solver_amvald_forward is a single-server
 % one; the same predicate the report gates on refuses a multiserver FCFSPRPRIO
 % station here, before the forward step where the refusal used to surface.
 [prsOk, prsReason] = SolverMVA.supportsPreemptivePriority(sn, options.method);
 if ~prsOk
-    line_error(mfilename, prsReason);
+    line_error('LINE:unsupported:Structure', mfilename, prsReason);
 end
 
 %% trivial models
@@ -308,7 +308,7 @@ if cond1 && cond2 && (cond3 || (sn_has_product_form(sn) && sn_has_open_classes(s
             [sxOk, sxReason] = SolverMVA.supportsSchmidtExt(N, ...
                 sn.sched(sn.nodeToStation(queueIdx)) == SchedStrategy.FCFS, 'schmidt-ext');
             if ~sxOk
-                line_error(mfilename, sxReason);
+                line_error('LINE:unsupported:Structure', mfilename, sxReason);
             end
             % Extended Schmidt MVA with alpha corrections
             % Use L0/Z0 (original demands) since schmidt-ext handles multi-server directly
@@ -376,7 +376,7 @@ if cond1 && cond2 && (cond3 || (sn_has_product_form(sn) && sn_has_open_classes(s
                         % Falling through left Q, U and X unassigned and the
                         % caller died on 'Unrecognized function or variable X',
                         % naming nothing. An unhandled rule must name itself.
-                        line_error(mfilename,sprintf(['Unrecognized multiserver approximation ''%s''. ' ...
+                        line_error('LINE:unsupported:Method', mfilename,sprintf(['Unrecognized multiserver approximation ''%s''. ' ...
                             'Supported: default, softmin, seidmann, suri, conway, erlang, krzesinski.'], ...
                             options.config.multiserver));
                 end

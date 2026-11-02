@@ -31,7 +31,7 @@ sdr = sn.sdr;
 % analyzer accepts.
 sdrReason = nc_sdr_refusal(sn);
 if ~isempty(sdrReason)
-    line_error(mfilename, sdrReason);
+    line_error('LINE:unsupported:Structure', mfilename, sdrReason);
 end
 
 % Mean service times and the load-dependent rate scalings alpha_i(n)

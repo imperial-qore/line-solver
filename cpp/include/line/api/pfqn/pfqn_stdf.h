@@ -238,7 +238,7 @@ T stdf_hypoexp_cdf(const std::vector<T>& r, const T& t) {
             }
         }
     }
-    throw NumericError("pfqn_stdf: the level CDF series did not converge");
+    throw NumericError(ErrorKind{"NonConvergence"}, "pfqn_stdf: the level CDF series did not converge");
 }
 
 /**

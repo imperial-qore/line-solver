@@ -21,7 +21,19 @@ k = sn.nservers(queue_ist);
 mu = sn.rates(queue_ist);
 ca = sqrt(sn.scv(source_ist));
 cs = sqrt(sn.scv(queue_ist));
+% The closed forms below are FCFS results. Under Poisson arrivals PS (and
+% single-class DPS/GPS, which reduce to it) with any number of servers, and
+% LCFS-PR with one server, are insensitive: the mean sojourn time depends on
+% the service law only through its mean, so the M/M/1 or M/M/k value is exact.
+if ca == 1 && (any(sn.sched(queue_ist) == [SchedStrategy.PS, SchedStrategy.DPS, SchedStrategy.GPS]) ...
+        || (sn.sched(queue_ist) == SchedStrategy.LCFSPR && k == 1))
+    cs = 1;
+end
 hpat = sn_patience_handles(sn, queue_ist, 1);  % [] unless the queue reneges
+patWhy = sn_patience_refusal(sn, queue_ist, 1);  % the same refusal SolverMVA.supportsModelMethod gives
+if ~isempty(patWhy)
+    line_error('LINE:unsupported:Structure', mfilename, patWhy);
+end
 
 line_debug('MVA qsys analyzer starting: method=%s, lambda=%g, mu=%g, k=%d', method, lambda, mu, k);
 
@@ -32,7 +44,7 @@ line_debug('MVA qsys analyzer starting: method=%s, lambda=%g, mu=%g, k=%d', meth
 % closed form no longer answers the other system under the caller's label.
 [qsysOk, qsysReason] = SolverMVA.supportsQueueingSystem(sn, method);
 if ~qsysOk
-    line_error(mfilename, qsysReason);
+    line_error('LINE:unsupported:Structure', mfilename, qsysReason);
 end
 
 % Finite-capacity loss branch (M/M/1/K with tail drop). Uses the moment-based
@@ -41,7 +53,7 @@ end
 % in general, it is not offered under method='exact'.
 if sn_is_mm1k_loss(sn)
     if strcmp(method, 'exact')
-        line_error(mfilename, 'M/M/1/K tail-drop is solved by the approximate ''mg1k.mgs'' method (MacGregor Smith); it is not available under method=''exact''. Use the default method, or SolverCTMC/SolverNC for an exact result.');
+        line_error('LINE:unsupported:Method', mfilename, 'M/M/1/K tail-drop is solved by the approximate ''mg1k.mgs'' method (MacGregor Smith); it is not available under method=''exact''. Use the default method, or SolverCTMC/SolverNC for an exact result.');
     end
     Kcap = sn.cap(queue_ist);
     rho = lambda/mu;
@@ -125,7 +137,7 @@ if strcmpi(method,'exact')
         method = 'gm1';
         line_debug('Exact method selected: G/M/1 (cs=1, k=1)');
     else
-        line_error(mfilename,'MVA exact method unavailable for this model.');
+        line_error('LINE:unsupported:Method', mfilename,'MVA exact method unavailable for this model.');
     end
 end
 
@@ -184,9 +196,11 @@ switch method
                 Uq = res.utilization;
             otherwise
                 if isempty(hpat)
-                    line_error(mfilename, sprintf('method ''%s'' needs a reneging patience law on the queue.', method));
+                    line_error('LINE:unsupported:Reneging', mfilename, sprintf('method ''%s'' needs a reneging patience law on the queue.', method));
                 end
-                if strcmp(method, 'erlanga') || hpat.isExponential
+                % 'erlanga' on a non-exponential patience was refused above by
+                % supportsQueueingSystem, never solved at the patience's mean rate
+                if hpat.isExponential
                     % Exponential patience makes the state-dependent
                     % approximation exact, so take the exact chain either way.
                     line_debug('Using the Erlang A exact solution (s=%d)', k);
@@ -290,33 +304,39 @@ switch method
         % two-moment qsys_gg1 fit. The PH path is exact only for a Markovian
         % arrival law; see _kb/06-solver-catalog.md (MVA section, gm1 note).
         R = [];
+        % The fallbacks are taken on explicit conditions (no PH pair, no LST, fzero
+        % refusing the root), not on any error: a bare catch hid faults behind gg1.
         if ProcessType.isMarkovian(sn.procid(source_ist))
-            try
-                phPair = sn.proc{source_ist}{1};
-                if iscell(phPair) && numel(phPair) >= 2
-                    D0_ph = phPair{1};
-                    D1_ph = phPair{2};
-                    if size(D0_ph, 1) == size(D0_ph, 2) && all(size(D0_ph) == size(D1_ph))
-                        pie_src = map_pie({D0_ph, D1_ph});
-                        res_phm1 = qsys_phm1(pie_src, D0_ph, mu);
-                        R = res_phm1.meanSojournTime;
-                    end
+            phPair = sn.proc{source_ist}{1};
+            if iscell(phPair) && numel(phPair) >= 2
+                D0_ph = phPair{1};
+                D1_ph = phPair{2};
+                if size(D0_ph, 1) == size(D0_ph, 2) && all(size(D0_ph) == size(D1_ph))
+                    pie_src = map_pie({D0_ph, D1_ph});
+                    res_phm1 = qsys_phm1(pie_src, D0_ph, mu);
+                    R = res_phm1.meanSojournTime;
                 end
-            catch
-                R = [];
+            end
+        end
+        hasLst = isempty(R) && isfield(sn, 'lst') && numel(sn.lst) >= source_ist ...
+            && iscell(sn.lst{source_ist}) && ~isempty(sn.lst{source_ist}) ...
+            && isa(sn.lst{source_ist}{1}, 'function_handle');
+        if hasLst
+            LA = @(s) sn.lst{source_ist}{1}(s);
+            try
+                sigma = fzero(@(x) LA(mu-mu*x)-x, 0.5);
+                R = qsys_gm1(sigma, mu);
+            catch ME
+                if ~startsWith(ME.identifier, 'MATLAB:fzero')
+                    rethrow(ME);
+                end
             end
         end
         if isempty(R)
-            try
-                LA = @(s) sn.lst{source_ist}{1}(s);
-                sigma = fzero(@(x) LA(mu-mu*x)-x, 0.5);
-                R = qsys_gm1(sigma, mu);
-            catch
-                R = qsys_gg1(lambda, mu, ca^2, 1);
-            end
+            R = qsys_gg1(lambda, mu, ca^2, 1);
         end
     otherwise
-        line_error(mfilename,'Unsupported method for a model with 1 station and 1 class.');
+        line_error('LINE:unsupported:Method', mfilename,'Unsupported method for a model with 1 station and 1 class.');
 end
 actualmethod = method;
 

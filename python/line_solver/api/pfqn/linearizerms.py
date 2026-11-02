@@ -30,13 +30,10 @@ def _get_max_finite_servers(nservers: np.ndarray) -> int:
 def _is_fcfs(sched_val) -> bool:
     """Is this per-station discipline FCFS? THE one predicate, not a copy.
 
-    This module carried its own until 2026-09-19, and it answered False for a
-    NUMPY integer -- which is what `np.full(M, SchedStrategy.FCFS)` below yields
-    now that the canonical SchedStrategy is an IntEnum. Both multiserver arms
-    then served every FCFS station under the PS residence formula, and
-    pfqn_conwayms parted company with MATLAB in the fourth digit while still
-    converging and conserving jobs, so nothing but the reference values caught
-    it.
+    Do not add a local copy: it must answer True for a NUMPY integer, which is
+    what `np.full(M, SchedStrategy.FCFS)` below yields, or both multiserver arms
+    serve every FCFS station under the PS residence formula. That error still
+    converges and conserves jobs, so only the reference values catch it.
     """
     return _amva_is_fcfs(sched_val)
 
@@ -214,7 +211,8 @@ def _core_ms(L, M, R, N_1, Z, nservers, Q, P, PB, Delta, DeltaP, DeltaPB, type_s
         # Forward MVA
         Q, W, T, P, PB = _forward_mva_ms(L, M, R, N_1, Z, nservers, type_sched, Q_1, P_1, PB_1)
 
-        if np.linalg.norm(Q - Qlast) < tol or iter_count >= maxiter:
+        # MATLAB: norm(Q-Qlast) is the spectral (2-)norm and the test is iter > maxiter
+        if np.linalg.norm(Q - Qlast, 2) < tol or iter_count > maxiter:
             hasConverged = True
 
     return Q, W, T, P, PB, iter_count
@@ -263,6 +261,11 @@ def _forward_mva_ms(L, M, R, N_1, Z, nservers, type_sched, Q_1, P_1, PB_1):
     P = np.zeros((M, max_servers))
     PB = np.zeros(M)
 
+    # MATLAB `if type == SchedStrategy.FCFS` on the (M x 1) vector is an all()
+    # test: the FCFS residence formula is used only when EVERY station is FCFS.
+    type_arr = np.atleast_1d(type_sched)
+    all_fcfs = type_arr.size > 0 and all(_is_fcfs(t) for t in type_arr)
+
     for ist in range(M):
         for r in range(R):
             # For Delay nodes (Inf servers), W = L (pure delay, no queueing)
@@ -275,7 +278,7 @@ def _forward_mva_ms(L, M, R, N_1, Z, nservers, type_sched, Q_1, P_1, PB_1):
                 continue
 
             # Use r+1 for 3rd dim to match MATLAB's 1+r indexing (1-based r=1:R -> 0-based indices 1:R)
-            if _is_fcfs(type_sched[ist]):
+            if all_fcfs:
                 for s in range(R):
                     W[ist, r] += (L[ist, s] / nservers[ist]) * Q_1[ist, s, r + 1]
             else:
@@ -388,10 +391,9 @@ def sprod_next(s: int, SD: np.ndarray, D: np.ndarray) -> Tuple[int, np.ndarray]:
 
     The caller drives this as `while s >= 0: ...; s, nvec = sprod_next(s, SD, D)`,
     so the returned index IS the iterator: returning anything but the advanced
-    rank makes the loop non-terminating. It used to return the literal 0, so `s`
-    oscillated 0 -> 1 -> 0 and the caller re-decoded state 1 forever (reproducible
-    at R=2, one station). The rank is therefore captured BEFORE the decoding loop,
-    which consumes its own copy.
+    rank makes the loop non-terminating (a literal 0 re-decodes state 1 forever).
+    The rank is therefore captured BEFORE the decoding loop, which consumes its
+    own copy.
 
     Args:
         s: Current state index

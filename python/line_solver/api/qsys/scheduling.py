@@ -22,6 +22,7 @@ import numpy as np
 from typing import Tuple
 from scipy.integrate import quad
 from scipy.special import gammaln
+from line_solver.api.io.errors import LineNumericalError, LineNumericalValueError
 
 
 def qsys_mg1_prio(lambda_vec: np.ndarray, mu_vec: np.ndarray,
@@ -55,7 +56,7 @@ def qsys_mg1_prio(lambda_vec: np.ndarray, mu_vec: np.ndarray,
     rho_total = np.sum(rho_i)
 
     if rho_total >= 1:
-        raise ValueError(f"System is unstable: utilization rho = {rho_total:.4g} >= 1")
+        raise LineNumericalValueError(f"System is unstable: utilization rho = {rho_total:.4g} >= 1", error_id='LINE:numerical:Instability')
 
     # B_0 = sum_i lambda_i * (1 + cs_i^2) / mu_i^2 / 2
     B_0 = np.sum(lambda_vec * (1 + cs_vec ** 2) / (mu_vec ** 2)) / 2
@@ -128,7 +129,7 @@ def qsys_mg1_srpt(lambda_vec: np.ndarray, mu_vec: np.ndarray,
 
     rho_util = np.sum(lambda_vec / mu_vec)
     if rho_util >= 1:
-        raise ValueError(f"System is unstable: utilization rho = {rho_util:.4g} >= 1")
+        raise LineNumericalValueError(f"System is unstable: utilization rho = {rho_util:.4g} >= 1", error_id='LINE:numerical:Instability')
 
     # Per-class job-size representations and phase-rate bounds
     fits = [_srpt_fit(mu_vec[r], cs_vec[r]) for r in range(K)]
@@ -279,7 +280,7 @@ def qsys_mg1_fb(lambda_vec: np.ndarray, mu_vec: np.ndarray,
     rho_total = np.sum(lambda_vec / mu_vec)
 
     if rho_total >= 1:
-        raise ValueError(f"System is unstable: utilization rho = {rho_total:.4g} >= 1")
+        raise LineNumericalValueError(f"System is unstable: utilization rho = {rho_total:.4g} >= 1", error_id='LINE:numerical:Instability')
 
     if np.all(np.abs(cs_vec - 1) < 1e-6):
         W = _fb_exp(lambda_vec, mu_vec)
@@ -406,7 +407,7 @@ def qsys_mg1_lrpt(lambda_vec: np.ndarray, mu_vec: np.ndarray,
     rho_total = np.sum(lambda_vec / mu_vec)
 
     if rho_total >= 1:
-        raise ValueError(f"System is unstable: utilization rho = {rho_total:.4g} >= 1")
+        raise LineNumericalValueError(f"System is unstable: utilization rho = {rho_total:.4g} >= 1", error_id='LINE:numerical:Instability')
 
     if np.all(np.abs(cs_vec - 1) < 1e-6):
         W = _lrpt_exp(lambda_vec, mu_vec)
@@ -505,7 +506,7 @@ def qsys_mg1_psjf(lambda_vec: np.ndarray, mu_vec: np.ndarray,
     rho_total = np.sum(lambda_vec / mu_vec)
 
     if rho_total >= 1:
-        raise ValueError(f"System is unstable: utilization rho = {rho_total:.4g} >= 1")
+        raise LineNumericalValueError(f"System is unstable: utilization rho = {rho_total:.4g} >= 1", error_id='LINE:numerical:Instability')
 
     if np.all(np.abs(cs_vec - 1) < 1e-6):
         W = _psjf_exp(lambda_vec, mu_vec)
@@ -636,7 +637,7 @@ def qsys_mg1_setf(lambda_vec: np.ndarray, mu_vec: np.ndarray,
     rho_total = np.sum(rho_i)
 
     if rho_total >= 1:
-        raise ValueError(f"System is unstable: utilization rho = {rho_total:.4g} >= 1")
+        raise LineNumericalValueError(f"System is unstable: utilization rho = {rho_total:.4g} >= 1", error_id='LINE:numerical:Instability')
 
     # Mean residual service time for the mixture distribution
     lambda_total = np.sum(lambda_vec)
@@ -722,7 +723,7 @@ def qsys_mm1_dps(lambda_vec: np.ndarray, mu_vec: np.ndarray,
         raise ValueError("lambda, mu, w must all be positive")
     rho = float(np.sum(lam / mu))
     if rho >= 1:
-        raise ValueError("System is unstable: utilization rho = %.4g >= 1" % rho)
+        raise LineNumericalValueError("System is unstable: utilization rho = %.4g >= 1" % rho, error_id='LINE:numerical:Instability')
 
     def _solve(N):
         # enumerate states with total population <= N

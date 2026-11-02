@@ -82,7 +82,7 @@ classdef MMPP2 < MarkovModulated
             if map_isfeasible(MAP)
                 X = map_sample(MAP,n);
             else
-                line_error(mfilename,'This process is infeasible (negative rates).');
+                line_error('LINE:input:Argument', mfilename,'This process is infeasible (negative rates).');
             end
         end
 

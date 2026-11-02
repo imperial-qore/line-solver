@@ -18,13 +18,17 @@ function out = fjFixedPoint(self, options, solveFcn)
 % On a model without forks the loop runs SOLVEFCN exactly once and returns its
 % result unchanged.
 %
-% OUT carries QN, UN, RN, TN, CN, XN, lG, runtime, iter, method and
-% actualmethod.
+% OUT carries QN, UN, RN, TN, CN, XN, lG, runtime, iter, method,
+% actualmethod, FJ and AN. AN is the solveFcn's own arrival-rate table when it
+% supplies one ([] otherwise). FJ holds the fork-join section metrics of every
+% Fork/Join pair (see fjSectionMetrics below), or is empty on a model without
+% forks.
 %
 % Copyright (c) 2012-2026, Imperial College London
 % All rights reserved.
 
 iter = 0;
+ANret = [];
 quorumClamped = false;
         sn = getStruct(self); % doesn't need initial state
         forkLoop = true;
@@ -38,6 +42,9 @@ quorumClamped = false;
         end
         QN = GlobalConstants.Immediate * ones(1, sn.nclasses);
         QN_1 = 0*QN;
+        % FJRespT per (fork node, original class): the order-statistic sojourn
+        % d0 of the section, overwritten on every pass so the converged one wins
+        fjR = NaN(sn.nnodes, sn.nclasses);
         UN = 0*QN;
 while (forkLoop && forkIter < options.iter_max)
             if self.model.hasFork
@@ -94,8 +101,8 @@ while (forkLoop && forkIter < options.iter_max)
                     % at 1, so REFRESHPROCESSES would skip the phase refresh and
                     % the auxiliary source would keep integrating at its initial
                     % GlobalConstants.FineTol rate for every pass.
+                    % refreshProcessPhases ends in refreshProcessRepresentations, so a second call only repeats it
                     nonfjmodel.refreshProcessPhases();
-                    nonfjmodel.refreshProcessRepresentations();
                 end
                 sn = nonfjmodel.getStruct(false); % this ensures that we solve nonfjmodel instead of the original model
                 % A state-based inner solve (the fluid ODE integrates from an
@@ -138,6 +145,10 @@ while (forkLoop && forkIter < options.iter_max)
             CN = fjres.CN; XN = fjres.XN; lG = fjres.lG;
             runtime = fjres.runtime; lastiter = fjres.lastiter;
             method = fjres.method; actualmethod = fjres.actualmethod;
+            ANret = [];
+            if isfield(fjres, 'AN')
+                ANret = fjres.AN;
+            end
             if self.model.hasFork
                 line_debug(options, 'Fork-join post-processing: method=%s, computing sync delays', options.config.fork_join);
                 nonfjstruct = sn;
@@ -174,7 +185,15 @@ while (forkLoop && forkIter < options.iter_max)
                                     continue;
                                 end
                                 % Find the parallel paths coming out of the fork
-                                ri = ModelAdapter.findPathsCS(sn, Pcs, f, joinIdx, r, [r,s], QN, TN, 0, fjclassmap, fjforkmap, nonfjmodel);
+                                [ri, innerFJ] = ModelAdapter.findPathsCS(sn, Pcs, f, joinIdx, r, [r,s], QN, TN, 0, fjclassmap, fjforkmap, nonfjmodel);
+                                % nested pairs are charged d0 on the outer path
+                                for q = 1:size(innerFJ,1)
+                                    cq = innerFJ(q,2);
+                                    if cq > sn.nclasses, cq = fjclassmap(cq); end
+                                    if cq >= 1 && cq <= sn.nclasses
+                                        fjR(innerFJ(q,1), cq) = innerFJ(q,3);
+                                    end
+                                end
                                 if isempty(ri)
                                     % No routing from fork for this class - set sync delay to 0 (Immediate)
                                     % Matches JAR behavior where empty Matrix gives syncDelay = 0
@@ -204,6 +223,7 @@ while (forkLoop && forkIter < options.iter_max)
                                     % measured against (see sn_join_siblings).
                                     kreq = sn_join_quorum(sn, joinIdx, r, length(ri));
                                     d0 = fj_ordstat_exp(ri, kreq);
+                                    fjR(f, r) = d0;
                                     syncDelay = d0 - mean(ri);
                                     if syncDelay < 0
                                         % The quorum is met BEFORE the branch the
@@ -243,6 +263,7 @@ while (forkLoop && forkIter < options.iter_max)
                                     parallel_branches = length(self.model.nodes{f}.output.outputStrategy{r}{3});
                                     kreq = sn_join_quorum(sn, joinIdx, r, parallel_branches);
                                     d0 = fj_ordstat_exp(ri, kreq);
+                                    fjR(f, r) = d0;
                                     % Under a quorum the k-th completion can precede a
                                     % branch's own, and then that branch waits no
                                     % further. see the mmt branch for why the floor is
@@ -355,9 +376,44 @@ while (forkLoop && forkIter < options.iter_max)
             self.fjForkLambda = forkLambda;
         end
 
+FJ = [];
+if self.model.hasFork
+    FJ = fjSectionMetrics(self.getStruct, TN, fjR);
+end
 out = struct('QN', QN, 'UN', UN, 'RN', RN, 'TN', TN, 'CN', CN, 'XN', XN, ...
     'lG', lG, 'runtime', runtime, 'iter', iter, 'method', method, ...
-    'actualmethod', actualmethod);
+    'actualmethod', actualmethod, 'FJ', FJ, 'AN', ANret);
+end
+
+function FJ = fjSectionMetrics(sn, TN, fjR)
+% FJ = FJSECTIONMETRICS(SN, TN, FJR)
+% Fork-join section metrics of every Fork/Join pair of the ORIGINAL model, one
+% row per nonzero of sn.fj in fork-then-join node order. FJRespT is the
+% order-statistic sojourn d0 the fixed point charges the section (fjR), FJTput
+% the class throughput the solver reports at the Join, and FJQLen follows from
+% Little's law, FJQLen = FJTput .* FJRespT. A class that does not cross the
+% pair reports zero in all three.
+[forks, joins] = find(sn.fj);
+fjpairs = sortrows([forks(:), joins(:)]);
+forks = fjpairs(:,1); joins = fjpairs(:,2);
+P = numel(forks);
+FJRespT = zeros(P, sn.nclasses);
+FJTput = zeros(P, sn.nclasses);
+for p = 1:P
+    jst = sn.nodeToStation(joins(p));
+    for r = 1:sn.nclasses
+        if ~isnan(jst) && jst <= size(TN,1) && r <= size(TN,2)
+            FJTput(p,r) = TN(jst, r);
+        end
+        if FJTput(p,r) > 0 && isfinite(fjR(forks(p), r))
+            FJRespT(p,r) = fjR(forks(p), r);
+        else
+            FJTput(p,r) = 0;
+        end
+    end
+end
+FJ = struct('forks', forks(:)', 'joins', joins(:)', 'QLen', FJTput .* FJRespT, ...
+    'RespT', FJRespT, 'Tput', FJTput);
 end
 
 function A = dropAuxCols(A, auxmask)

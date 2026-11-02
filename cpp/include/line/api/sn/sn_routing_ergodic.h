@@ -131,7 +131,15 @@ RoutingErgodicityInfo sn_is_routing_ergodic(const qn::NetworkStruct<T>& sn) {
                 outgoing = true;
                 break;
             }
-        if (!outgoing && detail::has_any_routing(sn, i))
+        // Absorbing only if jobs can ENTER from elsewhere: a station nothing else routes to and that routes only to itself
+        // (e.g. a single-queue re-entrant line cycling through classes) is a closed recurrent class, as in MATLAB.
+        bool incoming = false;
+        for (std::size_t j = 0; j < sn.nodes.size(); ++j)
+            if (j != i && adj(j, i) > zero) {
+                incoming = true;
+                break;
+            }
+        if (!outgoing && incoming && detail::has_any_routing(sn, i))
             info.absorbingStations.push_back(sn.nodes[i].name);
     }
     // The Sink is legitimately absorbing in an open network

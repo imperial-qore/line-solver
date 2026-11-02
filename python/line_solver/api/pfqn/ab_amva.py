@@ -13,8 +13,7 @@ import numpy as np
 from typing import Tuple, Dict, Optional, List
 from dataclasses import dataclass
 
-# The canonical SchedStrategy; see the note in schmidt.py. This module used to
-# declare its own (FCFS=0, LCFS=1, INF=2, PS=3).
+# The canonical SchedStrategy; see the note in schmidt.py.
 from ...constants import SchedStrategy
 
 

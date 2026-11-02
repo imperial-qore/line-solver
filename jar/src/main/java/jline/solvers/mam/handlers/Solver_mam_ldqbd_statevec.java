@@ -4,6 +4,8 @@
  */
 package jline.solvers.mam.handlers;
 
+import jline.io.LineUnsupportedException;
+import jline.io.ErrorId;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -34,9 +36,8 @@ import jline.util.matrix.MatrixCell;
  *
  * <p>This is the CANONICAL builder for both consumers: the steady-state
  * {@link Solver_mam_ldqbd} solver and the SolverENV state-vector analyzer's MAM
- * backend. Keeping one construction is what stops the two from drifting -- the
- * steady-state path carried its own copy until 2026-08-18 and silently ignored
- * sn.lldscaling and the open regime as a result.
+ * backend. Keeping one construction is what stops the two from drifting, e.g. a
+ * private copy silently ignoring sn.lldscaling or the open regime.
  */
 public final class Solver_mam_ldqbd_statevec {
     private Solver_mam_ldqbd_statevec() {}
@@ -109,7 +110,7 @@ public final class Solver_mam_ldqbd_statevec {
         int M = sn.nstations;
         int K = sn.nclasses;
         if (K != 1) {
-            InputOutput.line_error(MFILENAME, "LDQBD method requires a single-class model.");
+            InputOutput.line_error(ErrorId.unsupported("MultiClass"), MFILENAME, "LDQBD method requires a single-class model.");
         }
         double Npop = sn.njobs.get(0);
         boolean isOpen = !Double.isFinite(Npop);
@@ -124,11 +125,11 @@ public final class Solver_mam_ldqbd_statevec {
         }
         if (isOpen) {
             if (nSource != 1 || nQueue != 1 || M != 2) {
-                InputOutput.line_error(MFILENAME, "Open LDQBD method requires exactly one Source and one Queue station.");
+                InputOutput.line_error(ErrorId.unsupported("Structure"), MFILENAME, "Open LDQBD method requires exactly one Source and one Queue station.");
             }
         } else {
             if (nDelay != 1 || nQueue != 1 || M != 2) {
-                InputOutput.line_error(MFILENAME, "Closed LDQBD method requires exactly one Delay and one Queue station.");
+                InputOutput.line_error(ErrorId.unsupported("Structure"), MFILENAME, "Closed LDQBD method requires exactly one Delay and one Queue station.");
             }
         }
 
@@ -185,13 +186,13 @@ public final class Solver_mam_ldqbd_statevec {
         if (isOpen) {
             MatrixCell arrProc = sn.proc.get(sn.stations.get(srcIdx)).get(jobClass);
             if (arrProc.get(0).getNumRows() > 1) {
-                InputOutput.line_error(MFILENAME, "Open LDQBD method currently supports Poisson (exponential) arrivals only; the Source uses a MAP/MMPP process.");
+                InputOutput.line_error(ErrorId.unsupported("MAP"), MFILENAME, "Open LDQBD method currently supports Poisson (exponential) arrivals only; the Source uses a MAP/MMPP process.");
             }
             double lambda = rates.get(srcIdx, 0);
             lambda_eff = lambda * rt.get(srcIdx, queueIdx);
             double rho = lambda_eff * mean_service / sfMax;
             if (rho >= 1) {
-                InputOutput.line_error(MFILENAME, String.format("Open LDQBD method requires a stable queue (rho = %.4f >= 1). Increase service capacity or reduce the arrival rate.", rho));
+                InputOutput.line_error(ErrorId.numerical("Instability"), MFILENAME, String.format("Open LDQBD method requires a stable queue (rho = %.4f >= 1). Increase service capacity or reduce the arrival rate.", rho));
             }
             if (options.cutoff != null && !options.cutoff.isEmpty() && Double.isFinite(options.cutoff.get(0))) {
                 Nlev = Math.max(nServers + 1, (int) Math.round(options.cutoff.get(0)));
@@ -253,19 +254,18 @@ public final class Solver_mam_ldqbd_statevec {
         ld.sf = sf; ld.utilPeak = utilPeak; ld.mu = mu;
         // SETUP AND DELAY-OFF. Refused BY NAME outside the closed, single-server,
         // exponential, load-independent case rather than answered as if the
-        // server were always warm, which is what this solver did until 2026-09
-        // and is BUG-78.
+        // server were always warm (BUG-78).
         ld.hasSetup = sn.hassetup != null && sn.hassetup.getNumRows() > queueIdx
                 && sn.hassetup.get(queueIdx, 0) == 1.0;
         ld.alpharate = Double.NaN; ld.alphascv = Double.NaN;
         ld.betarate = Double.NaN; ld.betascv = Double.NaN;
         if (ld.hasSetup) {
             if (isOpen) {
-                throw new RuntimeException("Open LDQBD does not model a setup/delay-off server; "
+                throw new LineUnsupportedException(ErrorId.unsupported("SetupDelayOff"), "Open LDQBD does not model a setup/delay-off server; "
                         + "use method='dec.source', whose qbd_setupdelayoff covers the open case.");
             }
             if (isPH || nServers > 1) {
-                throw new RuntimeException("Closed LDQBD models a setup/delay-off server with "
+                throw new LineUnsupportedException(ErrorId.unsupported("SetupDelayOff"), "Closed LDQBD models a setup/delay-off server with "
                         + "exponential service at a single server only; this station has "
                         + "phase-type service or several servers.");
             }
@@ -278,20 +278,14 @@ public final class Solver_mam_ldqbd_statevec {
             if (setupStation instanceof Queue) {
                 Queue setupQueue = (Queue) setupStation;
                 for (int k = 0; k < K && !got; k++) {
-                    Object setupDist = setupQueue.getSetupTime(sn.jobclasses.get(k));
-                    Object delayOffDist = setupQueue.getDelayOffTime(sn.jobclasses.get(k));
+                    jline.lang.processes.Distribution setupDist = setupQueue.getSetupTime(sn.jobclasses.get(k));
+                    jline.lang.processes.Distribution delayOffDist = setupQueue.getDelayOffTime(sn.jobclasses.get(k));
                     if (setupDist != null && delayOffDist != null) {
-                        try {
-                            java.lang.reflect.Method getMean = setupDist.getClass().getMethod("getMean");
-                            java.lang.reflect.Method getSCV = setupDist.getClass().getMethod("getSCV");
-                            ld.alpharate = 1.0 / ((Number) getMean.invoke(setupDist)).doubleValue();
-                            ld.alphascv = ((Number) getSCV.invoke(setupDist)).doubleValue();
-                            ld.betarate = 1.0 / ((Number) getMean.invoke(delayOffDist)).doubleValue();
-                            ld.betascv = ((Number) getSCV.invoke(delayOffDist)).doubleValue();
-                            got = true;
-                        } catch (Exception ex) {
-                            got = false;
-                        }
+                        ld.alpharate = 1.0 / setupDist.getMean();
+                        ld.alphascv = setupDist.getSCV();
+                        ld.betarate = 1.0 / delayOffDist.getMean();
+                        ld.betascv = delayOffDist.getSCV();
+                        got = true;
                     }
                 }
             }

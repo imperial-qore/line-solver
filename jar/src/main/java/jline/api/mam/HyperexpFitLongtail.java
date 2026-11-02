@@ -54,7 +54,8 @@ public final class HyperexpFitLongtail {
      *
      * @param ccdf F^c(t) = P(X &gt; t)
      * @return map with p, lambda, points (double[]), mean, targetMean,
-     *         coverageLow, coverageHigh, maxRelError and maxRelErrorGrid
+     *         coverage (double[2]; also coverageLow, coverageHigh), maxRelError and
+     *         maxRelErrorGrid
      */
     public static Map<String, Object> hyperexp_fit_longtail(DoubleUnaryOperator ccdf) {
         return hyperexp_fit_longtail(ccdf, DEFAULT_B, DEFAULT_DECADE);
@@ -68,7 +69,86 @@ public final class HyperexpFitLongtail {
      */
     public static Map<String, Object> hyperexp_fit_longtail(DoubleUnaryOperator ccdf, double b,
                                                              double decade) {
-        double top = quantile(ccdf, 1e-6);
+        return hyperexp_fit_longtail_auto(ccdf, Double.NaN, b, decade);
+    }
+
+    /**
+     * The MATLAB name-value form: options may hold {@code k} (Integer/Number),
+     * {@code c1} (Number), {@code b} (Number, default 1.5), {@code decade} (Number,
+     * default 4) and {@code points} (double[], strictly decreasing fitting
+     * arguments). With neither {@code k} nor {@code points} the component count is
+     * chosen automatically, starting the recursion at {@code c1} when given and at
+     * the 1e-6 quantile otherwise.
+     *
+     * @param ccdf    F^c(t) = P(X &gt; t)
+     * @param options the option map, null for all defaults
+     * @return the fit, keyed as in the MATLAB struct
+     */
+    public static Map<String, Object> hyperexp_fit_longtail(DoubleUnaryOperator ccdf,
+                                                             Map<String, Object> options) {
+        Integer k = null;
+        double c1 = Double.NaN;
+        double b = DEFAULT_B;
+        double decade = DEFAULT_DECADE;
+        double[] points = null;
+        if (options != null) {
+            for (Map.Entry<String, Object> e : options.entrySet()) {
+                String name = e.getKey().toLowerCase();
+                Object v = e.getValue();
+                if (v == null) {
+                    continue;
+                }
+                if ("k".equals(name)) {
+                    k = Integer.valueOf((int) Math.round(((Number) v).doubleValue()));
+                } else if ("c1".equals(name)) {
+                    c1 = ((Number) v).doubleValue();
+                } else if ("b".equals(name)) {
+                    b = ((Number) v).doubleValue();
+                } else if ("decade".equals(name)) {
+                    decade = ((Number) v).doubleValue();
+                } else if ("points".equals(name)) {
+                    if (v instanceof double[]) {
+                        points = (double[]) v;
+                    } else if (v instanceof Number) {
+                        points = new double[]{((Number) v).doubleValue()};
+                    } else {
+                        throw new RuntimeException("hyperexp_fit_longtail: points must be a double[]");
+                    }
+                    if (points.length == 0) {
+                        points = null;
+                    }
+                } else {
+                    throw new RuntimeException("hyperexp_fit_longtail: unknown option " + e.getKey());
+                }
+            }
+        }
+        if (!(b > 1)) {
+            throw new RuntimeException("hyperexp_fit_longtail: the spacing b must exceed 1");
+        }
+        if (decade <= b) {
+            throw new RuntimeException("hyperexp_fit_longtail: the decade ratio must exceed the "
+                    + "spacing b, or the fitting arguments would interleave");
+        }
+        if (k == null && points == null) {
+            return hyperexp_fit_longtail_auto(ccdf, c1, b, decade);
+        }
+        if (points != null) {
+            return hyperexp_fit_longtail_core(ccdf, points.length, Double.NaN, b, decade, points);
+        }
+        return hyperexp_fit_longtail_core(ccdf, k.intValue(), c1, b, decade, null);
+    }
+
+    /** The automatic path; c1 NaN means the 1e-6 quantile (MATLAB: empty c1). */
+    private static Map<String, Object> hyperexp_fit_longtail_auto(DoubleUnaryOperator ccdf, double c1,
+                                                                   double b, double decade) {
+        if (!(b > 1)) {
+            throw new RuntimeException("hyperexp_fit_longtail: the spacing b must exceed 1");
+        }
+        if (decade <= b) {
+            throw new RuntimeException("hyperexp_fit_longtail: the decade ratio must exceed the "
+                    + "spacing b, or the fitting arguments would interleave");
+        }
+        double top = Double.isNaN(c1) ? quantile(ccdf, 1e-6) : c1;
         double body = quantile(ccdf, 0.9);
         if (body <= 0 || top <= body) {
             throw new RuntimeException(
@@ -103,9 +183,33 @@ public final class HyperexpFitLongtail {
      */
     public static Map<String, Object> hyperexp_fit_longtail_k(DoubleUnaryOperator ccdf, int k,
                                                                double c1, double b, double decade) {
-        if (k < 1) {
-            throw new RuntimeException("hyperexp_fit_longtail: at least one component is required");
-        }
+        return hyperexp_fit_longtail_core(ccdf, k, c1, b, decade, null);
+    }
+
+    /**
+     * The recursion at a fixed component count with c1 defaulting to the 1e-6
+     * quantile of the ccdf (MATLAB: empty c1).
+     */
+    public static Map<String, Object> hyperexp_fit_longtail_k(DoubleUnaryOperator ccdf, int k,
+                                                               double b, double decade) {
+        return hyperexp_fit_longtail_core(ccdf, k, Double.NaN, b, decade, null);
+    }
+
+    /**
+     * The recursion at the given fitting arguments (MATLAB 'points' option): the
+     * component count is the number of points, which must be strictly decreasing.
+     */
+    public static Map<String, Object> hyperexp_fit_longtail_points(DoubleUnaryOperator ccdf,
+                                                                    double[] points, double b,
+                                                                    double decade) {
+        return hyperexp_fit_longtail_core(ccdf, points == null ? 0 : points.length, Double.NaN, b,
+                decade, points);
+    }
+
+    /** hyperexp_fit_longtail_core of the MATLAB file. */
+    private static Map<String, Object> hyperexp_fit_longtail_core(DoubleUnaryOperator ccdf, int k,
+                                                                   double c1, double b, double decade,
+                                                                   double[] points) {
         if (!(b > 1)) {
             throw new RuntimeException("hyperexp_fit_longtail: the spacing b must exceed 1");
         }
@@ -113,10 +217,28 @@ public final class HyperexpFitLongtail {
             throw new RuntimeException("hyperexp_fit_longtail: the decade ratio must exceed the "
                     + "spacing b, or the fitting arguments would interleave");
         }
-        double[] cs = new double[k];
-        cs[0] = c1;
-        for (int i = 1; i < k; i++) {
-            cs[i] = cs[i - 1] / decade;
+        double[] cs;
+        if (points != null && points.length > 0) {
+            cs = points.clone();
+            k = cs.length;
+            for (int i = 1; i < k; i++) {
+                if (cs[i] - cs[i - 1] >= 0) {
+                    throw new RuntimeException(
+                            "hyperexp_fit_longtail: the fitting arguments must be strictly decreasing");
+                }
+            }
+        } else {
+            if (k < 1) {
+                throw new RuntimeException("hyperexp_fit_longtail: at least one component is required");
+            }
+            if (Double.isNaN(c1)) {
+                c1 = quantile(ccdf, 1e-6);
+            }
+            cs = new double[k];
+            cs[0] = c1;
+            for (int i = 1; i < k; i++) {
+                cs[i] = cs[i - 1] / decade;
+            }
         }
         double[] p = new double[k];
         double[] lam = new double[k];
@@ -202,6 +324,7 @@ public final class HyperexpFitLongtail {
         res.put("points", cs);
         res.put("mean", mean);
         res.put("targetMean", acc * h);
+        res.put("coverage", new double[]{cs[k - 1], coverageHigh});
         res.put("coverageLow", cs[k - 1]);
         res.put("coverageHigh", coverageHigh);
         res.put("maxRelError", maxErr);

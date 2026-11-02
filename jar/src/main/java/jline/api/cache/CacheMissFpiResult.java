@@ -18,13 +18,25 @@ public final class CacheMissFpiResult {
      * probability of an item RESOLVED BY LIST reads lists 1..h.
      */
     public final Matrix xss;
+    /**
+     * Stationary covariance of the occupancy process under the linear noise
+     * approximation (MATLAB cache_miss_rmf Wcov), n*(h+1) square in the same
+     * item-major layout as xss, or null when the refinement did not run or its
+     * reduced linear system was singular.
+     */
+    public final Matrix Wcov;
 
-    public CacheMissFpiResult(double M, Matrix MU, Matrix MI, Matrix pi0, Matrix xss) {
+    public CacheMissFpiResult(double M, Matrix MU, Matrix MI, Matrix pi0, Matrix xss, Matrix Wcov) {
         this.M = M;
         this.MU = MU;
         this.MI = MI;
         this.pi0 = pi0;
         this.xss = xss;
+        this.Wcov = Wcov;
+    }
+
+    public CacheMissFpiResult(double M, Matrix MU, Matrix MI, Matrix pi0, Matrix xss) {
+        this(M, MU, MI, pi0, xss, null);
     }
 
     public CacheMissFpiResult(double M, Matrix MU, Matrix MI, Matrix pi0) {
@@ -40,4 +52,5 @@ public final class CacheMissFpiResult {
     public Matrix getMI() { return MI; }
     public Matrix getPi0() { return pi0; }
     public Matrix getXss() { return xss; }
+    public Matrix getWcov() { return Wcov; }
 }

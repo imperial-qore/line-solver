@@ -121,7 +121,7 @@ public enum SchedStrategy {
     /** Earliest Deadline First - jobs with earliest deadline served first (preemptive) */
     EDF,
 
-    /** Least Progress Scheduling - hybrid PS/FCFS with max concurrent jobs limit */
+    /** Limited Processor Sharing - hybrid PS/FCFS with max concurrent jobs limit */
     LPS,
 
     /** Preemptive Shortest Job First - priority based on original job size (not remaining) */
@@ -165,6 +165,8 @@ public enum SchedStrategy {
             case "lcfs":
                 return LCFS;
             case "siro":
+            case "rand":
+                // LQNS spells random order "rand" (SCHEDULE_RAND); Python's from_text maps RAND to SIRO as well
                 return SIRO;
             case "sjf":
                 return SJF;

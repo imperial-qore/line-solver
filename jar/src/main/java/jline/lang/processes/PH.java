@@ -43,6 +43,61 @@ public class PH extends Markovian {
     }
 
     /**
+     * Fits a PH from the mean, the squared coefficient of variation and the skewness.
+     *
+     * <p>The fit is the acyclic one of {@link APH#fit}, returned as a {@code PH}, as in the
+     * MATLAB and Python {@code PH.fit}, whose two-state search falls back to the acyclic fitter.
+     *
+     * @param mean mean
+     * @param scv  squared coefficient of variation
+     * @param skew skewness
+     * @return the fitted PH
+     */
+    public static PH fit(double mean, double scv, double skew) {
+        return fromAPH(APH.fit(mean, scv, skew));
+    }
+
+    /**
+     * Fits a PH from the mean, the variance and the skewness.
+     *
+     * @param mean mean
+     * @param var  variance
+     * @param skew skewness
+     * @return the fitted PH
+     */
+    public static PH fitCentral(double mean, double var, double skew) {
+        return fromAPH(APH.fitCentral(mean, var, skew));
+    }
+
+    /**
+     * Fits a PH from the mean and the squared coefficient of variation, taking the
+     * minimum-skewness third moment of the acyclic class.
+     *
+     * @param mean mean
+     * @param scv  squared coefficient of variation
+     * @return the fitted PH
+     */
+    public static PH fitMeanAndSCV(double mean, double scv) {
+        return fromAPH(APH.fitMeanAndSCV(mean, scv));
+    }
+
+    /**
+     * Fits a PH from the first three raw moments.
+     *
+     * @param m1 first moment
+     * @param m2 second moment
+     * @param m3 third moment
+     * @return the fitted PH
+     */
+    public static PH fitRawMoments(double m1, double m2, double m3) {
+        return fromAPH(APH.fitRawMoments(m1, m2, m3));
+    }
+
+    private static PH fromAPH(APH aph) {
+        return new PH(aph.getInitProb(), aph.getSubgenerator());
+    }
+
+    /**
      * Evaluates the cumulative distribution function (CDF) at time t.
      * For a PH distribution, CDF(t) = 1 - alpha * exp(T*t) * e
      * where alpha is the initial probability vector, T is the subgenerator,
@@ -57,29 +112,19 @@ public class PH extends Markovian {
             return 0.0;
         }
 
-        try {
-            Matrix alpha = getInitProb();
-            Matrix T = getSubgenerator();
+        Matrix alpha = getInitProb();
+        Matrix T = getSubgenerator();
 
-            // Compute exp(T*t)
-            Matrix Tt = Matrix.scaleMult(T, t);
-            Matrix expTt = Maths.matrixExp(Tt);
+        // Compute exp(T*t)
+        Matrix Tt = Matrix.scaleMult(T, t);
+        Matrix expTt = Maths.matrixExp(Tt);
 
-            // Create vector of ones
-            Matrix ones = Matrix.ones(T.getNumRows(), 1);
+        // Create vector of ones
+        Matrix ones = Matrix.ones(T.getNumRows(), 1);
 
-            // CDF(t) = 1 - alpha * exp(T*t) * e
-            Matrix result = alpha.mult(expTt).mult(ones);
-            return 1.0 - result.get(0, 0);
-        } catch (Exception e) {
-            // Fallback: approximate using exponential distribution with same mean
-            double mean = getMean();
-            if (mean > 0) {
-                return 1.0 - Math.exp(-t / mean);
-            } else {
-                return t > 0 ? 1.0 : 0.0;
-            }
-        }
+        // CDF(t) = 1 - alpha * exp(T*t) * e
+        Matrix result = alpha.mult(expTt).mult(ones);
+        return 1.0 - result.get(0, 0);
     }
 
     @Override

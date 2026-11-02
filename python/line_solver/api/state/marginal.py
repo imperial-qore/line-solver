@@ -11,7 +11,7 @@ from ...lang.base import (SchedStrategy, NodeType,
                           SCHED_PREEMPT as _SCHED_PREEMPT,
                           SCHED_BUFFER_CLASS_TAG as _SCHED_TAG,
                           SCHED_BUFFER_PER_CLASS_COUNT as _SCHED_COUNT)
-from .multiset_perms import multiset_perms
+from .multiset_perms import multiset_perms, MAX_MULTISET_PERMS
 from .reply_block import reply_width as _reply_width
 
 
@@ -524,7 +524,33 @@ def fromMarginal(sn, ind: int, n: Union[np.ndarray, list], options: dict = None,
             row[r][0] = float(n[r])
         return (np.concatenate(row).reshape(1, -1) if row else np.zeros((1, 0)))
 
-    space = _generate_state_space_for_sched(sched, S, n, phases, R, is_retrial=_is_retrial)
+    # Class-tag buffer branch (FCFS, LCFS, ...): rows are [buffer class ids | per-class phase counts] of one width, so
+    # the lexicographic maximum puts the highest class ids in the buffer and every in-service job in phase 1. Formed
+    # directly because a multiserver station enumerates C(n+phases-1, n) phase splits (39 jobs on 40 servers over an
+    # Erlang-64 never finished get_struct).
+    if (top_row_only and not _is_retrial
+            and sched in _SCHED_TAG and int(np.sum(n)) > 0):
+        vi = [r + 1 for r in reversed(range(R)) for _ in range(int(n[r]))]
+        nbuf = int(len(vi) - min(len(vi), S))
+        buf = [float(c) for c in vi[:nbuf]] if nbuf > 0 else [0.0]
+        _cp = _lcfsprio_levels(sn, sched)
+        if _cp is not None and nbuf > 0:  # keep the seed row priority-canonical
+            buf = [float(c) for c in sorted(vi[:nbuf], key=lambda c: -_cp[c - 1])]
+        si = np.zeros(R, dtype=int)
+        for c in vi[nbuf:]:
+            si[c - 1] += 1
+        blocks = []
+        for r in range(R):
+            blk = np.zeros(int(phases[r]) if phases[r] > 1 else 1)
+            blk[0] = float(si[r])
+            blocks.append(blk)
+        return np.concatenate([np.asarray(buf)] + blocks).reshape(1, -1)
+
+    # A seed-row caller may take one representative buffer ordering of a factorial-sized
+    # population; a state space must enumerate every ordering (BUG-104), so no cap otherwise.
+    space = _generate_state_space_for_sched(sched, S, n, phases, R, is_retrial=_is_retrial,
+                                            perm_cap=MAX_MULTISET_PERMS if top_row_only else None,
+                                            classprio=_lcfsprio_levels(sn, sched))
 
     # Sort and unique the state space
     if len(space) > 0:
@@ -584,7 +610,8 @@ def _from_marginal_reply(sn, ind: int, n, options) -> np.ndarray:
     return space
 
 
-def _generate_state_space_for_sched(sched: int, S: int, n: np.ndarray, phases: np.ndarray, R: int, is_retrial: bool = False) -> np.ndarray:
+def _generate_state_space_for_sched(sched: int, S: int, n: np.ndarray, phases: np.ndarray, R: int, is_retrial: bool = False,
+                                    perm_cap=None, classprio=None) -> np.ndarray:
     """
     Generate local state space for a specific scheduling strategy.
 
@@ -641,7 +668,10 @@ def _generate_state_space_for_sched(sched: int, S: int, n: np.ndarray, phases: n
             space = np.zeros((1, 1 + sum(phases)))
         else:
             # Generate buffer and phase states
-            space = _cartesian_space_fcfs_lcfs(n, phases, S, R)
+            if classprio is not None:  # LCFSPRIO: priority-canonical buffers only
+                space = _priority_canonical_space(n, phases, S, R, classprio)
+            else:
+                space = _cartesian_space_fcfs_lcfs(n, phases, S, R, perm_cap)
 
     elif sched in _SCHED_PREEMPT:
         # Preempt-resume (priority) policies: track an ordered buffer of the
@@ -652,7 +682,7 @@ def _generate_state_space_for_sched(sched: int, S: int, n: np.ndarray, phases: n
         if sum(n) == 0:
             space = np.zeros((1, 2 + sum(phases)))
         else:
-            space = _cartesian_space_preempt(n, phases, S, R)
+            space = _cartesian_space_preempt(n, phases, S, R, perm_cap)
 
     elif sched == SchedStrategy.POLLING:
         # Un-ordered per-class buffers and a single server, as in SIRO, but NOT
@@ -778,7 +808,72 @@ def _generate_phase_distribution(n_jobs: int, n_phases: int) -> np.ndarray:
     return np.array(states)
 
 
-def _cartesian_space_fcfs_lcfs(n: np.ndarray, phases: np.ndarray, S: int, R: int) -> np.ndarray:
+def _lcfsprio_levels(sn, sched):
+    """classprio vector when the station keeps a priority-canonical buffer, else None.
+
+    Only LCFSPRIO does (JAR FromMarginal.isPriorityOrdered): its server reads the order
+    WITHIN a priority level, never across levels. HOL and FCFSPRIO keep the full arrival
+    sequence by the owner's decision of 2026-10-16 (_kb/11-conventions-and-gotchas.md).
+    """
+    if sched != SchedStrategy.LCFSPRIO:
+        return None
+    cp = getattr(sn, 'classprio', None)
+    if cp is None or np.size(cp) == 0:
+        return None
+    return np.asarray(cp, dtype=float).flatten()
+
+
+def _priority_canonical_buffers(b, classprio, representative=False):
+    """Every waiting-buffer content with per-class counts b in the PRIORITY-CANONICAL layout.
+
+    Jobs are grouped by priority level, the highest level (lowest classprio) at the head of
+    the buffer, i.e. rightmost, and only the order WITHIN a level is enumerated (JAR
+    FromMarginal.priorityCanonicalBuffers). after_event_station keeps the layout by inserting
+    an arrival at the tail of its own level. Class ids are 1-based. With representative=True
+    only the within-level descending-sorted buffer is returned.
+    """
+    R = len(b)
+    levels = sorted({classprio[r] for r in range(R) if b[r] > 0}, reverse=True)
+    acc = [[]]
+    for lev in levels:
+        vi = [r + 1 for r in range(R) if b[r] > 0 and classprio[r] == lev for _ in range(int(b[r]))]
+        perms = [sorted(vi, reverse=True)] if representative else [list(p) for p in multiset_perms(vi)]
+        acc = [head + list(p) for head in acc for p in perms]
+    return acc
+
+
+def _priority_canonical_space(n, phases, S, R, classprio):
+    """fromMarginal rows [buffer | per-class phase counts] of a priority-canonical station.
+
+    Every in-service class mix (a non-preemptive server may hold any class) crossed with
+    the canonical buffers of the remaining jobs (JAR FromMarginal.priorityCanonicalPerms).
+    """
+    total = int(sum(n))
+    ns = int(min(S, total))
+    splits = []
+
+    def _rec(r, left, cur):
+        if r == R:
+            if left == 0:
+                splits.append(list(cur))
+            return
+        for x in range(min(int(n[r]), left), -1, -1):
+            cur.append(x)
+            _rec(r + 1, left - x, cur)
+            cur.pop()
+    _rec(0, ns, [])
+    rows = []
+    for si in splits:
+        b = [int(n[r]) - si[r] for r in range(R)]
+        bufs = _priority_canonical_buffers(b, classprio) if total > ns else [[0]]
+        kstate = _cartesian_space_for_phases(np.array(si), phases, R)
+        for buf in bufs:
+            for ks in kstate:
+                rows.append(np.concatenate([np.asarray(buf, dtype=float), ks]))
+    return np.unique(np.array(rows), axis=0)
+
+
+def _cartesian_space_fcfs_lcfs(n: np.ndarray, phases: np.ndarray, S: int, R: int, perm_cap=None) -> np.ndarray:
     """
     Generate state space for FCFS/LCFS scheduling.
 
@@ -810,7 +905,7 @@ def _cartesian_space_fcfs_lcfs(n: np.ndarray, phases: np.ndarray, S: int, R: int
     # Generate all unique permutations of job ordering
     # Uses an efficient multiset permutation algorithm
     # instead of set(permutations(vi)) which is O(n!) even with duplicates
-    mi = multiset_perms(vi)
+    mi = multiset_perms(vi, representative_above=perm_cap)
     mi = np.array(mi) if len(mi) > 0 else np.array([vi])
 
     if len(mi) == 0:
@@ -862,7 +957,7 @@ def _cartesian_space_fcfs_lcfs(n: np.ndarray, phases: np.ndarray, S: int, R: int
     return space
 
 
-def _cartesian_space_preempt(n: np.ndarray, phases: np.ndarray, S: int, R: int) -> np.ndarray:
+def _cartesian_space_preempt(n: np.ndarray, phases: np.ndarray, S: int, R: int, perm_cap=None) -> np.ndarray:
     """
     Generate state space for the preempt family (LCFSPR, LCFSPRPRIO, LCFSPI,
     LCFSPIPRIO, FCFSPR, FCFSPRPRIO, FCFSPI, FCFSPIPRIO).
@@ -900,7 +995,7 @@ def _cartesian_space_preempt(n: np.ndarray, phases: np.ndarray, S: int, R: int) 
     for r in range(R):
         vi.extend([r + 1] * int(n[r]))
 
-    mi = multiset_perms(vi)
+    mi = multiset_perms(vi, representative_above=perm_cap)
     mi = np.array(mi) if len(mi) > 0 else np.array([vi])
     if mi.ndim == 1:
         mi = mi.reshape(1, -1)
@@ -1128,8 +1223,21 @@ def fromMarginalAndRunning(sn, ind: int, n: Union[np.ndarray, list],
     else:
         sched = SchedStrategy.FCFS
 
+    if sched == SchedStrategy.EXT:
+        # Source: [Inf | one arrival phase block per class], the generator of every
+        # open class it serves seeded in phase one (MATLAB EXT arm)
+        row = [np.inf]
+        for r in range(R):
+            blk = [0.0] * max(int(phases[r]), 1)
+            if np.isinf(sn.njobs[r]) and not _ext_class_disabled(sn, ist, r):
+                blk[0] = 1.0
+            row.extend(blk)
+        return np.array([row])
+
     # Generate state space based on scheduling strategy
-    space = _generate_state_space_with_running(sched, S, n, s, phases, R)
+    space = _generate_state_space_with_running(sched, S, n, s, phases, R,
+                                               bool(options.get('representative', False)),
+                                               classprio=_lcfsprio_levels(sn, sched))
 
     # Sort and unique the state space
     if len(space) > 0:
@@ -1141,7 +1249,8 @@ def fromMarginalAndRunning(sn, ind: int, n: Union[np.ndarray, list],
 
 
 def _generate_state_space_with_running(sched: int, S: int, n: np.ndarray, s: np.ndarray,
-                                       phases: np.ndarray, R: int) -> np.ndarray:
+                                       phases: np.ndarray, R: int, representative: bool = False,
+                                       classprio=None) -> np.ndarray:
     """
     Generate local state space with specific running job counts.
 
@@ -1157,13 +1266,14 @@ def _generate_state_space_with_running(sched: int, S: int, n: np.ndarray, s: np.
         State space matrix for this node
     """
     if sched in [SchedStrategy.INF, SchedStrategy.PS, SchedStrategy.DPS,
-                 SchedStrategy.GPS, SchedStrategy.PSPRIO, SchedStrategy.LPS]:
-        # For these strategies, all jobs are "in service"
-        # Running = total for these schedulers
-        return _cartesian_space_for_phases(s, phases, R)
+                 SchedStrategy.GPS, SchedStrategy.PSPRIO, SchedStrategy.DPSPRIO,
+                 SchedStrategy.GPSPRIO, SchedStrategy.LPS]:
+        # Every job present is in a server, so the block places n, not s (MATLAB
+        # fromMarginalAndRunning reads n here; s may count fewer jobs).
+        return _cartesian_space_for_phases(n, phases, R)
 
-    elif sched in _SCHED_TAG:
-        # FCFS/LCFS: ordered buffer + service
+    elif sched in _SCHED_TAG or sched == SchedStrategy.EDD:
+        # FCFS/LCFS (and EDD, as in MATLAB): ordered buffer + service
         total_jobs = int(sum(n))
         running_jobs = int(sum(s))
 
@@ -1180,33 +1290,37 @@ def _generate_state_space_with_running(sched: int, S: int, n: np.ndarray, s: np.
             if buffer_jobs[r] > 0:
                 inbuf.extend([r + 1] * int(buffer_jobs[r]))  # 1-based class IDs
 
-        # One buffer ordering is enough: this is an INITIAL state and the caller
-        # keeps only the lexicographic maximum, whose buffer prefix is the
-        # descending-sorted buffer. Enumerating every permutation first was
-        # factorial in the buffer content. The phase distributions of the running
-        # jobs still vary, so those rows are kept.
-        if len(inbuf) > 0:
-            mi_buf = np.array(sorted(inbuf, reverse=True), dtype=float)
+        # Every buffer ordering is a distinct state (MATLAB multiset_perms). An initial-state caller
+        # (Network.init_from_marginal_and_running, options['representative']) asks for the
+        # descending-sorted one only: it keeps the lexicographic maximum, and the full enumeration
+        # is multinomial in the buffer content.
+        if len(inbuf) == 0:
+            bufs = [np.array([0], dtype=float)]  # Empty buffer marker
+        elif classprio is not None:  # LCFSPRIO: priority-canonical buffers only
+            bufs = [np.array(b, dtype=float) for b in
+                    _priority_canonical_buffers(buffer_jobs, classprio, representative)]
+        elif representative:
+            bufs = [np.array(sorted(inbuf, reverse=True), dtype=float)]
         else:
-            mi_buf = np.array([0], dtype=float)  # Empty buffer marker
+            bufs = [np.array(p, dtype=float) for p in multiset_perms(inbuf)]
 
         # kstate = cartesian product of phase distributions per class
         kstate = _cartesian_space_for_phases(s, phases, R)
 
-        all_states = [np.concatenate([mi_buf, ks]) for ks in kstate]
+        all_states = [np.concatenate([b, ks]) for b in bufs for ks in kstate]
 
         if not all_states:
             return np.zeros((1, 1 + int(sum(phases))))
 
         return np.array(all_states)
 
-    elif sched in _SCHED_COUNT:
+    elif sched in _SCHED_COUNT or sched in (SchedStrategy.SETF, SchedStrategy.FSP):
         # SIRO/SEPT/LEPT: unordered per-class-count buffer + service
         total_jobs = int(sum(n))
 
         if total_jobs <= S:
-            # All jobs in service
-            space = _cartesian_space_for_phases(s, phases, R)
+            # All jobs in service: the block places n, as in MATLAB
+            space = _cartesian_space_for_phases(n, phases, R)
             return np.concatenate([np.zeros((space.shape[0], R)), space], axis=1)
         else:
             # Buffer jobs = n - s
@@ -1221,6 +1335,28 @@ def _generate_state_space_with_running(sched: int, S: int, n: np.ndarray, s: np.
                 all_states.append(state)
 
             return np.array(all_states) if all_states else np.array([])
+
+    elif sched in _SCHED_PREEMPT or sched == SchedStrategy.EDF:
+        # Preempt family: the buffer interleaves (class, phase) pairs, every waiting
+        # job in each of its phases, as MATLAB fromMarginalAndRunning builds it
+        if int(sum(n)) == 0:
+            return np.zeros((1, 2 + int(sum(phases))))
+        inbuf = []
+        for r in range(R):
+            if n[r] > s[r]:
+                inbuf.extend([r + 1] * int(n[r] - s[r]))
+        kstate = _cartesian_space_for_phases(s, phases, R)
+        bufs = [list(p) for p in multiset_perms(inbuf)] if inbuf else [[0]]
+        all_states = []
+        for b in bufs:
+            pairs = [[]]
+            for j in b:
+                opts = range(1, int(phases[int(j) - 1]) + 1) if j > 0 else [0]
+                pairs = [pr + [float(j), float(ph)] for pr in pairs for ph in opts]
+            for pr in pairs:
+                for ks in kstate:
+                    all_states.append(np.concatenate([np.array(pr, dtype=float), ks]))
+        return np.array(all_states)
 
     else:
         # Default: just track service phases
@@ -1362,7 +1498,7 @@ def _from_marginal_and_started(sn, ind: int, n: Union[np.ndarray, list],
         return mi
 
     # Generate state space based on scheduling strategy
-    space = _generate_state_space_with_started(sched, S, n, s, phases, R)
+    space = _generate_state_space_with_started(sched, S, n, s, phases, R, classprio=_lcfsprio_levels(sn, sched))
 
     # Sort and unique the state space
     if len(space) > 0:
@@ -1374,7 +1510,7 @@ def _from_marginal_and_started(sn, ind: int, n: Union[np.ndarray, list],
 
 
 def _generate_state_space_with_started(sched: int, S: int, n: np.ndarray, s: np.ndarray,
-                                       phases: np.ndarray, R: int) -> np.ndarray:
+                                       phases: np.ndarray, R: int, classprio=None) -> np.ndarray:
     """
     Generate local state space with specific started job counts.
 
@@ -1425,7 +1561,9 @@ def _generate_state_space_with_started(sched: int, S: int, n: np.ndarray, s: np.
         # One buffer ordering is enough: this is an INITIAL state and the caller
         # keeps only the lexicographic maximum, i.e. the descending-sorted buffer.
         # Enumerating every permutation first was factorial in the buffer content.
-        if len(inbuf) > 0:
+        if len(inbuf) > 0 and classprio is not None:  # LCFSPRIO: priority-canonical
+            mi_buf = np.array(_priority_canonical_buffers(buffer_jobs, classprio, True), dtype=float)
+        elif len(inbuf) > 0:
             mi_buf = np.array([sorted(inbuf, reverse=True)], dtype=float)
         else:
             mi_buf = np.array([[0]])  # Empty buffer marker

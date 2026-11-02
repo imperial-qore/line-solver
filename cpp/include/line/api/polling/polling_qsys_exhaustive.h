@@ -82,7 +82,7 @@ PollingAggregates<T> polling_aggregates(const PollingMoments<T>& m, const char* 
         a.rho += a.rho1[i];
         a.R += m.r[i];
     }
-    if (a.rho >= one) throw NumericError(std::string(who) + ": unstable system, rho >= 1");
+    if (a.rho >= one) throw NumericError(ErrorKind{"Instability"}, std::string(who) + ": unstable system, rho >= 1");
     if (a.R <= zero) throw InputError(std::string(who) + ": zero total switchover time");
     return a;
 }

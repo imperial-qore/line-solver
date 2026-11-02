@@ -140,7 +140,7 @@ MargResult<T> solver_mva_get_prob_marg(const qn::NetworkStruct<T>& L, const AvgR
         if (method == "exact")
             for (std::size_t s = 0; s < L.nstations; ++s)
                 if (L.stations[s].nservers != 1.0)
-                    throw UnsupportedError(
+                    throw UnsupportedError(ErrorKind{"MultiServer"},
                         "getProbMarg: exact marginalized probabilities require single-server "
                         "stations");
         // ---- closed class: the Schmidt binomial over 0..N_r ------------------
@@ -319,7 +319,7 @@ AggrResult<T> solver_mva_get_prob_aggr(const qn::NetworkStruct<T>& L, const AvgR
     // MATLAB getProbAggr: a closed model with method='exact' errors -- the exact
     // marginal is not implemented; only the Schmidt binomial approximation is.
     if (all_closed && method == "exact")
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Analysis"},
             "getProbAggr: exact marginal state probabilities are not available yet in SolverMVA");
 
     T logP = zero;
@@ -363,7 +363,7 @@ AggrResult<T> solver_mva_get_prob_sys_aggr(const qn::NetworkStruct<T>& L,
     // MATLAB getProbSysAggr: a closed model with method='exact' errors -- only
     // the Schmidt product-form approximation is implemented.
     if (all_closed && method == "exact")
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Analysis"},
             "getProbSysAggr: exact joint state probabilities are not available yet in SolverMVA");
 
     T logP = zero;

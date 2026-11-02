@@ -24,6 +24,14 @@
  * passes on its declared multiplicity. A non-reference task with infinite
  * multiplicity ends up unbounded.
  *
+ * REPLICATION (BUG-111). What flows is threads totalled over the replicas: a
+ * reference task seeds mult*r, an open-arrival entry one thread per replica of
+ * its task, and an element passes on min(inflow, mult*r). The value returned is
+ * what ONE replica can hold busy, min(inflow, mult), the divisor
+ * lsn_host_reach_mult takes. A host replica receives only the task replicas it
+ * runs (r(task)/r(host) of them), each holding at most its own reach. With no
+ * replication every r is 1 and this is the unreplicated algorithm unchanged.
+ *
  * SCOPE: the port takes the six plain-data fields the algorithm actually
  * reads -- the call graph, the multiplicities, the element types, the
  * reference and setup-task flags, and the per-entry open-arrival flag --
@@ -42,6 +50,7 @@
  * algorithm rather than by the number type.
  */
 
+#include <algorithm>
 #include <cstddef>
 #include <deque>
 #include <vector>
@@ -93,6 +102,13 @@ Multiplicity<T> mult_min(const Multiplicity<T>& a, const Multiplicity<T>& b) {
     return a.value < b.value ? a : b;
 }
 
+/** a times the integer k, with infinity absorbing. */
+template <class T>
+Multiplicity<T> mult_scale(const Multiplicity<T>& a, long k) {
+    if (a.infinite) return a;
+    return Multiplicity<T>::finite(T(a.value * num_traits<T>::from_int(k)));
+}
+
 /** The plain-data fields of a layered software network read by the algorithm. */
 template <class T>
 struct LsnInput {
@@ -102,6 +118,7 @@ struct LsnInput {
     std::vector<bool> isref;             ///< (n) reference task flag
     std::vector<bool> hassetup;        ///< (n) setup task flag; may be empty
     std::vector<bool> entry_has_arrival; ///< (n) entry with an open arrival; may be empty
+    std::vector<long> repl;              ///< (n) replication of each element (entries and activities: their task's); may be empty
 };
 
 namespace detail {
@@ -157,6 +174,9 @@ std::vector<Multiplicity<T>> lsn_max_multiplicity(const LsnInput<T>& lsn) {
         throw InputError("lsn_max_multiplicity: hassetup disagrees with the graph size");
     if (!lsn.entry_has_arrival.empty() && lsn.entry_has_arrival.size() != n)
         throw InputError("lsn_max_multiplicity: entry_has_arrival disagrees with the graph size");
+    if (!lsn.repl.empty() && lsn.repl.size() != n)
+        throw InputError("lsn_max_multiplicity: repl disagrees with the graph size");
+    auto rep = [&](std::size_t i) -> long { return lsn.repl.empty() ? 1L : std::max(1L, lsn.repl[i]); };
 
     // an edge is any strictly positive weight, MATLAB's ag = lsn.dag > 0
     const T zero = num_traits<T>::from_int(0);
@@ -177,27 +197,39 @@ std::vector<Multiplicity<T>> lsn_max_multiplicity(const LsnInput<T>& lsn) {
     std::vector<Multiplicity<T>> inflow(n, Multiplicity<T>::of(0));
     for (std::size_t i = 0; i < n; ++i) {
         if (lsn.type[i] == LsnElementType::TASK && lsn.isref[i]) {
-            inflow[i] = mult[i];
+            inflow[i] = mult_scale(mult[i], rep(i));
         } else if (lsn.type[i] == LsnElementType::ENTRY && !lsn.entry_has_arrival.empty() &&
                    lsn.entry_has_arrival[i]) {
-            // an entry fed by an open arrival needs at least one thread of its
-            // parent task (MATLAB only; the JAR has no such branch)
-            inflow[i] = Multiplicity<T>::of(1);
+            // an entry fed by an open arrival needs at least one thread of each
+            // replica of its parent task, which has an arrival stream each
+            inflow[i] = Multiplicity<T>::of(rep(i));
         }
     }
 
+    // outflow: what one replica holds (returned); total: what all replicas pass on
     std::vector<Multiplicity<T>> outflow(n, Multiplicity<T>::of(0));
     for (std::size_t k = 0; k < n; ++k) {
         const std::size_t i = order[k];
         const bool has_setup = !lsn.hassetup.empty() && lsn.hassetup[i];
+        Multiplicity<T> total;
         if (has_setup && inflow[i].positive()) {
             // setup-task multiplicity rationale: see _kb/03-api-layer.md (cpp port notes: lsn)
             outflow[i] = mult[i];
+            total = mult_scale(mult[i], rep(i));
         } else {
             outflow[i] = mult_min(inflow[i], mult[i]);
+            total = mult_min(inflow[i], mult_scale(mult[i], rep(i)));
         }
-        for (std::size_t j = 0; j < n; ++j)
-            if (j != i && ag(i, j) > zero) inflow[j] = mult_add(inflow[j], outflow[i]);
+        for (std::size_t j = 0; j < n; ++j) {
+            if (j == i || !(ag(i, j) > zero)) continue;
+            if (lsn.type[j] == LsnElementType::HOST && lsn.type[i] == LsnElementType::TASK) {
+                // a host replica runs r(task)/r(host) replicas of the task
+                const long per = std::max(1L, rep(i) / rep(j));
+                inflow[j] = mult_add(inflow[j], mult_min(total, mult_scale(outflow[i], per)));
+            } else {
+                inflow[j] = mult_add(inflow[j], total);
+            }
+        }
     }
 
     for (std::size_t i = 0; i < n; ++i)

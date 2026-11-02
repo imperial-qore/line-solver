@@ -7,6 +7,8 @@ package jline.api.pfqn;
 
 import jline.util.matrix.Matrix;
 
+import jline.io.ErrorId;
+import jline.io.LineNumericalException;
 /**
  * Multichain generalization of {@link Pfqn_busyp}.
  *
@@ -204,7 +206,7 @@ public final class Pfqn_busyp_multiclass {
             prev = b;
             trunc *= 2;
             if (trunc > 4096)
-                throw new IllegalArgumentException(
+                throw new LineNumericalException(ErrorId.numerical("NonConvergence"),
                         "pfqn_busyp_multiclass: the mixed busy period did not converge, so some "
                         + "station of the subnetwork is nearly saturated");
         }

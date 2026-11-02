@@ -33,7 +33,7 @@ public final class Qsys_mdc_crommelin {
 
         double a = lambdaArr * s;
         double rho = a / c;
-        if (!(rho < 1.0 - 1e-12)) throw new IllegalArgumentException("Load rho=" + rho + " must be strictly less than 1");
+        if (!(rho < 1.0 - 1e-12)) throw new jline.io.LineNumericalException(jline.io.ErrorId.numerical("Instability"), "Load rho=" + rho + " must be strictly less than 1");
 
         // see _kb/03-api-layer.md for rationale
         int autoN = Math.max(200, Math.min(2500, (int) (10.0 / (1.0 - rho)) + 200));

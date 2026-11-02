@@ -42,6 +42,6 @@ soptions = FLD.defaultOptions;
 soptions.timespan = [0,Inf];
 soptions.verbose = 0;
 envSolver = ENV(envModel, @(model) FLD(model, soptions), options);
-[QN,UN,TN] = envSolver.getAvg();
+[QN,UN,RN,TN] = envSolver.getAvg();
 AvgTable = envSolver.getAvgTable()
 AvgTables = envSolver.getEnsembleAvgTables()

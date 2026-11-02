@@ -29,7 +29,7 @@ function [A, phi, esup] = mam_bgchain_envfull(bg, i)
 % expect it to move a number today. It exists so that the next person to suspect
 % the lumping can settle it in one run instead of rebuilding this.
 %
-% This function returns the chain unlumped, so the QBD's environment axis
+% Returns the chain unlumped, so the QBD's environment axis
 % carries the whole closed population vector and the closed dynamics it sees are
 % exactly BG.Q. Two things follow:
 %

@@ -98,7 +98,9 @@ inline double fluid_pnorm_smooth(double x, double c, double p) {
     if (p <= 0.0) {
         g = std::min(1.0, c / x);  // the reference's hard-min fallback
     } else {
-        g = 1.0 / std::pow(1.0 + std::pow(ratio, p), 1.0 / p);
+        // Above capacity the same value as (1/r)/(1+r^-p)^(1/p): r^p overflows for large p
+        g = ratio > 1.0 ? (1.0 / ratio) / std::pow(1.0 + std::pow(1.0 / ratio, p), 1.0 / p)
+                        : 1.0 / std::pow(1.0 + std::pow(ratio, p), 1.0 / p);
     }
     return std::isnan(g) ? 0.0 : g;
 }
@@ -162,7 +164,7 @@ FluidStateDepSystem fluid_statedep_system(const qn::NetworkStruct<T>& sn, StateD
             for (std::size_t r = 0; r < K && r < sn.stations[i].schedparam.size(); ++r)
                 s.weight[i][r] = num_traits<T>::to_double(sn.stations[i].schedparam[r]);
         if (sn.stations[i].sched == lang::SchedStrategy::EXT)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"OpenClass"},
                 "fluid: the 'statedep', 'softmin' and 'pnorm' methods have no source term and are "
                 "refused on an open model (station '" + sn.stations[i].name +
                 "' is a Source); use method 'closing' or 'matrix'");

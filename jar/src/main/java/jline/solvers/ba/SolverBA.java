@@ -4,6 +4,9 @@
  */
 package jline.solvers.ba;
 
+import jline.solvers.MethodRegistry;
+
+import jline.io.ErrorId;
 import jline.GlobalConstants;
 import jline.lang.FeatureSet;
 import jline.lang.Network;
@@ -141,7 +144,7 @@ public class SolverBA extends NetworkSolver {
                 && !this.options.method.startsWith("bgt")
                 && !this.options.method.startsWith("snc")
                 && !this.options.method.startsWith("spnlp")) {
-            line_error(mfilename(new Object() {}), "SolverBA supports closed queueing networks only.");
+            line_error(jline.io.ErrorId.unsupported("OpenClass"), mfilename(new Object() {}), "SolverBA supports closed queueing networks only.");
         }
 
         // 'default' selects the tightest noniterative upper bound (geometric);
@@ -187,7 +190,7 @@ public class SolverBA extends NetworkSolver {
         if (ignoresBlocking(method) && SnHasBlocking.snHasBlocking(this.sn)) {
             String detail = blockingWhy.isEmpty() ? ""
                     : " The QRF blocking bounds do not apply here either: " + blockingWhy;
-            line_error(mfilename(new Object() {}), "Method '" + this.options.method
+            line_error(ErrorId.unsupported("FiniteCapacity"), mfilename(new Object() {}), "Method '" + this.options.method
                     + "' does not support finite-buffer blocking: every SolverBA bound family"
                     + " but the QRF blocking ones is parameterized by demands and a population"
                     + " alone, so it bounds the model as if its buffers were unbounded. Use"
@@ -205,7 +208,16 @@ public class SolverBA extends NetworkSolver {
         // judged as the gb.upper it runs as.
         String structuralRefusal = methodRefusal(this.sn, method);
         if (!structuralRefusal.isEmpty()) {
-            line_error(mfilename(new Object() {}), structuralRefusal);
+            line_error(jline.io.ErrorId.unsupported("Structure"), mfilename(new Object() {}), structuralRefusal);
+        }
+        // The Petri-net split, which listValidMethods applies as a sieve: no family but spnlp has a
+        // representation of a marking. Asked here rather than in methodRefusal so methodDegenerate
+        // still reads a net's ldac regime.
+        if (!method.startsWith("spnlp") && isPetri(this.sn)) {
+            line_error(jline.io.ErrorId.unsupported("Structure"), mfilename(new Object() {}), "Method '" + method
+                    + "' is parameterized by demands and a population, which the marking of a Petri net"
+                    + " is not. Use 'spnlp2.upper'/'spnlp2.lower' or the 'spnlp1.upper'/'spnlp1.lower'"
+                    + " pair on this model.");
         }
 
         SolverOptions bopts = this.options.copy();
@@ -258,7 +270,7 @@ public class SolverBA extends NetworkSolver {
             this.setAvgResults(ret.QN, ret.UN, ret.RN, ret.TN, new Matrix(0, 0), new Matrix(0, 0),
                     ret.CN, ret.XN, ret.runtime, method, ret.iter);
         } else {
-            line_error(mfilename(new Object() {}), "Unknown bound method '" + method
+            line_error(ErrorId.unsupported("Method"), mfilename(new Object() {}), "Unknown bound method '" + method
                     + "'. Valid methods: " + String.join(", ", this.listValidMethods()));
         }
     }
@@ -267,13 +279,14 @@ public class SolverBA extends NetworkSolver {
      * MAP-AMVA LP bounds (G. Casale, E. Smirni, IEEE/IFIP DSN 2009).
      *
      * <p>The linear program over the EXACT mean-value balance equations of a
-     * closed MAP queueing network, solved through {@link Mapqn_bnd_lr_mva}. It
-     * is the only family in SolverBA that consumes the CORRELATION between
+     * closed MAP queueing network, solved through {@link Mapqn_bnd_lr_mva}. Like
+     * the QRF family, it consumes the CORRELATION between
      * successive services rather than the service mean alone: its variables are
      * the per-phase queue lengths QN(i,k) and utilizations UN(i,k), so a
      * workload whose burstiness moves the bottleneck between stations is
      * bounded rather than averaged into a renewal process. That is why "MAP"
-     * and "MMPP2" reach this family's feature set and no other.
+     * and "MMPP2" reach this family's feature set (and the QRF and snc ones,
+     * which also read the (D0,D1) law; see {@link #getMethodFeatureSet}).
      *
      * <p>The LP carries phases at ONE queue and requires it to be the LAST --
      * q(i,j,k,h) reads the scalar muM(i) for i &lt; M and the (D0,D1) pair
@@ -290,7 +303,7 @@ public class SolverBA extends NetworkSolver {
         int M = sn.nstations;
         for (int i = 0; i < M; i++) {
             if (sn.sched.get(sn.stations.get(i)) == SchedStrategy.INF) {
-                line_error(mfilename(new Object() {}),
+                line_error(ErrorId.unsupported("DelayStation"), mfilename(new Object() {}),
                         "Method 'mapamva' does not support delay (infinite-server) stations: the "
                         + "MAP-AMVA program of Casale-Smirni (DSN 2009) is written for a network of "
                         + "queues and the paper names the delay extension as open work. Use a QRF "
@@ -327,7 +340,7 @@ public class SolverBA extends NetworkSolver {
             }
         }
         if (phased.size() > 1) {
-            line_error(mfilename(new Object() {}),
+            line_error(ErrorId.unsupported("Structure"), mfilename(new Object() {}),
                     "Method 'mapamva' carries phases at ONE station: the LP gives queue M the "
                     + "(D0,D1) pair and every other queue a scalar rate. Stations " + phased
                     + " are all non-exponential. Use a QRF method, whose q carries a phase at "
@@ -428,7 +441,7 @@ public class SolverBA extends NetworkSolver {
             xLo = Math.max(xLo, umin[a] / load);
         }
         if (!any) {
-            line_error(mfilename(new Object() {}), "Method '" + method
+            line_error(ErrorId.input("Model"), mfilename(new Object() {}), "Method '" + method
                     + "' found no station with both a positive visit ratio and a positive mean "
                     + "service time.");
         }
@@ -486,17 +499,17 @@ public class SolverBA extends NetworkSolver {
     private static MVAResult lrBounds(NetworkStruct sn, String method) {
         long tstart = System.currentTimeMillis();
         if (sn.nclasses != 1 || sn.nclosedjobs <= 0) {
-            line_error(mfilename(new Object() {}),
+            line_error(ErrorId.unsupported(sn.nclasses != 1 ? "MultiClass" : "OpenClass"), mfilename(new Object() {}),
                     "Method lr supports single-class closed networks only.");
         }
         int M = sn.nstations;
         for (int i = 0; i < M; i++) {
             if (sn.sched.get(sn.stations.get(i)) == SchedStrategy.INF) {
-                line_error(mfilename(new Object() {}),
+                line_error(ErrorId.unsupported("DelayStation"), mfilename(new Object() {}),
                         "Method lr does not support delay (infinite-server) stations.");
             }
             if (sn.nservers.get(i, 0) > 1) {
-                line_error(mfilename(new Object() {}),
+                line_error(ErrorId.unsupported("MultiServer"), mfilename(new Object() {}),
                         "Unsupported method for a model with multi-server stations.");
             }
         }
@@ -574,6 +587,16 @@ public class SolverBA extends NetworkSolver {
      */
     public static class Bounds {
         public Matrix Tlower, Tupper, Qlower, Qupper;
+
+        @Override
+        public String toString() {
+            return "Bounds{Tlower=" + str(Tlower) + ", Tupper=" + str(Tupper)
+                    + ", Qlower=" + str(Qlower) + ", Qupper=" + str(Qupper) + "}";
+        }
+
+        private static String str(Matrix m) {
+            return m == null ? "null" : m.toString().trim();
+        }
     }
 
     /**
@@ -607,7 +630,7 @@ public class SolverBA extends NetworkSolver {
                             + " method 'sqd' for a point estimate.");
                 }
             }
-            line_error(mfilename(new Object() {}), "Family '" + fam + "' does not support"
+            line_error(ErrorId.unsupported("FiniteCapacity"), mfilename(new Object() {}), "Family '" + fam + "' does not support"
                     + " finite-buffer blocking; see the SolverBA method gate. Use"
                     + " 'qrf.bas'/'qrf.rsrd', or SolverMVA with method 'sqd' for a point"
                     + " estimate.");
@@ -833,12 +856,13 @@ public class SolverBA extends NetworkSolver {
      */
     public String[] listValidMethods() {
         List<String> m = new ArrayList<String>(Arrays.asList(listAllMethods()));
+        // The bare "auto" is in listAllMethods only so checkDeclaredMethod accepts the raw
+        // name; MATLAB offers auto.upper/auto.lower alone, so it is not offered here.
+        m.remove("auto");
         // The STRUCTURAL premises -- single-class closed, fully closed,
         // single-server -- come from methodRefusal, the same predicate
         // runAnalyzer raises on and supportsModelMethod reports. Asked first so
-        // every later narrowing works on names this model could actually run:
-        // before it, a two-class closed network was offered all 36
-        // demand-parameterized bounds and 30 of them raised on contact.
+        // every later narrowing works on names this model could actually run.
         NetworkStruct snb = this.getStruct();
         List<String> structural = new ArrayList<String>();
         for (int i = 0; i < m.size(); i++) {
@@ -974,7 +998,7 @@ public class SolverBA extends NetworkSolver {
             // its LP variables QN(i,k)/UN(i,k) are indexed by station and MAP
             // phase, with no class index at all -- but the premise it fails on
             // is the same one.
-            "mapamva"};
+            "mapamva", "qrf"};
 
     /**
      * The multiclass families: they take a per-chain demand MATRIX and a
@@ -1166,16 +1190,14 @@ public class SolverBA extends NetworkSolver {
         if (!methodRefusal(sn, method).isEmpty()) {
             return "";
         }
-        // TWO INDEX SPACES MEET HERE, and conflating them is what made this
-        // predicate throw on a Petri net. sn.visits is STATEFUL-indexed --
+        // TWO INDEX SPACES MEET HERE, and conflating them makes this predicate
+        // throw on a Petri net. sn.visits is STATEFUL-indexed --
         // SnRefreshVisits builds it (nstateful x nclasses) -- while sn.sched,
         // sn.rates and sn.stations are STATION-indexed. Every Station is a
         // StatefulNode, but not every StatefulNode is a Station: a Transition
         // extends ServiceNode and so is stateful WITHOUT being a station, and a
-        // Place extends Station and is both. On the fork-join SPN of
-        // SpnLpbndTest that is 4 stations against 7 stateful nodes, so walking
-        // the VISIT rows and indexing sn.stations with the row threw
-        // IndexOutOfBounds at row 4. Walk the STATIONS and convert with
+        // Place extends Station and is both, so walking the VISIT rows and
+        // indexing sn.stations with the row overruns it. Walk the STATIONS and convert with
         // stationToStateful, which is what SnRefreshVisits itself does.
         Matrix V = sn.visits.get(0);
         double Zt = 0.0;
@@ -1273,16 +1295,16 @@ public class SolverBA extends NetworkSolver {
                 // MARKOVIAN open network and read the mean alone, so a
                 // non-exponential law anywhere is not something they refuse at
                 // run time -- it is something they silently bound as if it were
-                // Poisson. Measured on the M/M/1 shape: replacing the Exp(1)
-                // source by an Erlang of the same mean leaves bgt.upper at QLen
-                // 32.6667 and bpt.lower at 1.0, digit for digit. That is a
-                // bound on a DIFFERENT system, so the laws are dropped here
-                // rather than left to a run-time check the analyzers do not
-                // make: their own procid test covers the queueing stations only
-                // and would miss exactly the source case.
+                // Poisson: on the M/M/1 shape, replacing the Exp(1) source by an
+                // Erlang of the same mean leaves bgt.upper and bpt.lower
+                // unchanged digit for digit. That is a bound on a DIFFERENT
+                // system, so the laws are dropped here rather than left to a
+                // run-time check the analyzers do not make: their own procid
+                // test covers the queueing stations only and would miss exactly
+                // the source case.
                 //
                 // 'snc' is excluded: it CONSUMES the arrival law (the same
-                // substitution moves it from 3.8244 to 3.0092) and its analyzer
+                // substitution moves it) and its analyzer
                 // branches on a non-exponential source deliberately. Its rule
                 // is about the SERVICE only, which no feature name can say, so
                 // it lives in methodRefusal instead.
@@ -1296,9 +1318,13 @@ public class SolverBA extends NetworkSolver {
                     "Delay", "DelayStation", "SchedStrategy_INF"});
         }
         // MODULATED SERVICE, THE ONE DELTA THAT RUNS THE OTHER WAY. "MAP" and
-        // "MMPP2" sit in the base envelope so that 'mapamva' can accept them,
-        // which means every OTHER family has to give them back: each of the rest
-        // reads the service MEAN alone and would bound a correlated model as
+        // "MMPP2" sit in the base envelope so that the families reading the
+        // (D0,D1) law can accept them: 'mapamva', whose LP is written over the
+        // pair of its MAP station; 'qrf' (and its alias qr), whose q is built
+        // from D1 and D0 at every station, the closed MAP queueing network the QRF
+        // library is derived for; and 'snc', which CONSUMES a Markovian Source's
+        // law (Snc_env_map) and refuses non-exponential service itself. Every
+        // OTHER family has to give them back: each reads the service MEAN alone and would bound a correlated model as
         // though its services were independent, quietly returning a bracket for
         // a different system. Written as a delta on the complement rather than
         // as a grant because a feature set can refuse a model for HAVING a
@@ -1309,10 +1335,10 @@ public class SolverBA extends NetworkSolver {
         if ("mapamva".equals(fam)) {
             featSupported.setFalse(new String[]{
                     "Delay", "DelayStation", "SchedStrategy_INF"});
-        } else {
+        } else if (!"qrf".equals(fam) && !"snc".equals(fam)) {
             featSupported.setFalse(new String[]{"MAP", "MMPP2"});
         }
-        // MULTISERVER (registry name since 2026-09-05) is out of the base
+        // MULTISERVER (registry name) is out of the base
         // envelope: every demand-parameterized family reads one server per
         // station (methodRefusal names 'ssd' as the alternative), the alpha-free
         // QRF arms refuse a c-server station through SnToQrfAlpha and the open
@@ -1324,7 +1350,7 @@ public class SolverBA extends NetworkSolver {
                 || "qrf.mmi.ld".equals(resolved) || "qrf.mmi.linear".equals(resolved)) {
             featSupported.setTrue(new String[]{"MultiServer"});
         }
-        // FINITECAPACITY (registry name since 2026-09-05): only the QRF blocking
+        // FINITECAPACITY (registry name): only the QRF blocking
         // bounds carry the buffer (the MM, MM1, ZZ, ZM, BB, F tables), which is
         // the same split ignoresBlocking makes; the structural refusal keeps
         // naming them. 'default'/'auto'/'auto.upper' resolve to 'qrf.bas' on a
@@ -1336,6 +1362,21 @@ public class SolverBA extends NetworkSolver {
             featSupported.setTrue(new String[]{"FiniteCapacity"});
         }
         return featSupported;
+    }
+
+    /**
+     * The method {@code options.method} runs as on this model, for
+     * {@link #supportsResolvedMethod} and hence for findSolver: the aliases, then
+     * the finite-buffer routing to 'qrf.bas' -- the same resolution runAnalyzer
+     * dispatches on, so the report gates the name the run serves. Mirrors MATLAB
+     * {@code SolverBA.resolveMethod}.
+     *
+     * @param options the solver options
+     * @return the concrete bound method
+     */
+    @Override
+    public String resolveMethod(SolverOptions options) {
+        return resolveModelMethod(options == null ? "default" : options.method);
     }
 
     /**
@@ -1375,9 +1416,8 @@ public class SolverBA extends NetworkSolver {
      * <p>{@link #methodRefusal} is the same predicate {@code runAnalyzer}
      * raises on, so a caller gets one answer whichever of the two it meets
      * first -- which is the point: this gate is what findSolver,
-     * listValidMethods and SolverAUTO's ranked choice read, and while it was
-     * silent about them a two-class closed network was reported as able to run
-     * 36 bound methods of which 30 raised on contact.
+     * listValidMethods and SolverAUTO's ranked choice read, so a premise it is
+     * silent about is reported as runnable and then raises on contact.
      *
      * @param method the concrete method name
      * @return empty string if supported, else the offending reason
@@ -1387,10 +1427,9 @@ public class SolverBA extends NetworkSolver {
         // STRUCTURAL PREDICATE FIRST, as SolverBA.m and the python twin do, and
         // for the reason this audit exists: runAnalyzer raises methodRefusal's
         // sentence, so the report has to lead with the same one or the gate and
-        // the run disagree about WHY. Once MultiServer became a registry name in
-        // 2026-09-05, the feature envelope started refusing the single-server
-        // families first and the report answered "(feature: MultiServer)" where
-        // the run said "Method 'gb.lower' does not support multi-server stations
+        // the run disagree about WHY. Asked second, the feature envelope would
+        // refuse the single-server families as "(feature: MultiServer)" where
+        // the run says "Method 'gb.lower' does not support multi-server stations
         // (use 'ssd')", which is the more useful sentence and names the way out.
         if (this.model instanceof Network) {
             String structuralFirst = methodRefusal(this.getStruct(), method);
@@ -1497,7 +1536,6 @@ public class SolverBA extends NetworkSolver {
         return true;
     }
 
-    /** Whether the QR/LR/QRF reduction applies: one closed class, no INF, c=1. */
     /**
      * What {@code 'default'}/{@code 'auto'} must mean on a model with finite
      * buffers: the QRF BAS bound, or nothing.
@@ -1577,6 +1615,7 @@ public class SolverBA extends NetworkSolver {
         return SnToQrfAlpha.snToQrfAlpha(sn).msg.isEmpty();
     }
 
+    /** Whether the QR/LR/QRF reduction applies: one closed class, no INF, c=1. */
     private static boolean isReducible(NetworkStruct sn) {
         if (sn.nclasses != 1) {
             return false;
@@ -1600,12 +1639,8 @@ public class SolverBA extends NetworkSolver {
     /**
      * The feature envelope of the bounds.
      *
-     * <p>SolverBA DECLARED NO FEATURE SET AT ALL, so it inherited
-     * {@code Solver.supports}, which returns true: every model in the language
-     * was accepted, including the ones whose constructs the analyzer has no
-     * representation of. MATLAB had the mirror-image defect -- a set that named
-     * no service distribution and therefore refused everything -- and both are
-     * fixed to the same list.
+     * <p>Without it SolverBA would inherit {@code Solver.supports}, which returns
+     * true and accepts constructs the analyzer has no representation of.
      *
      * <p>WHAT MAKES A DISTRIBUTION ADMISSIBLE HERE IS ITS MEAN. The analyzer
      * reads sn.rates and sn.visits and nothing else: every bound in the
@@ -1615,30 +1650,29 @@ public class SolverBA extends NetworkSolver {
      * needs more, and what it needs is a PH representation (the {D0,D1} pair out
      * of sn.proc), which the phase-type families below carry.
      *
-     * <p>THE MODULATED LAWS "MAP" AND "MMPP2" ARE IN THE BASE ENVELOPE FOR ONE
-     * FAMILY, 'mapamva', AND {@link #getMethodFeatureSet} STRIPS THEM FROM EVERY
-     * OTHER. They were out entirely until mapamva landed, on the correct ground
-     * that a renewal bound derived for a product-form network says nothing about
+     * <p>THE MODULATED LAWS "MAP" AND "MMPP2" ARE IN THE BASE ENVELOPE FOR THE
+     * THREE FAMILIES THAT READ THE (D0,D1) LAW -- 'mapamva', 'qrf' and 'snc' --
+     * AND {@link #getMethodFeatureSet} STRIPS THEM FROM EVERY OTHER. A renewal bound derived for a product-form network says nothing about
      * a correlated one: its mean rate exists, so the utilization law still holds
      * and the formula still returns a number, but that number brackets a
      * DIFFERENT system. MAP-AMVA (Casale-Smirni, DSN 2009) is derived FOR the
      * correlated model -- its variables are the per-phase QN(i,k) and UN(i,k) --
-     * so the same reasoning that refuses the others admits it. The direction is
-     * forced: a feature set refuses a model for HAVING a construct and never for
-     * lacking one, so the only way to grant a law to one family is to put it in
-     * the base envelope and take it away from the rest. MMAP and BMAP stay OUT
-     * everywhere, and Cache and Fork/Join stay out for the older reason, that no
-     * analyzer here has a representation of either.
+     * so the same reasoning that refuses the others admits it, and likewise QRF
+     * (derived for closed MAP queueing networks) and snc (which consumes a
+     * Markovian Source's law). The direction is forced: a feature set refuses a
+     * model for HAVING a construct and never for lacking one, so the only way to
+     * grant a law to some families is to put it in the base envelope and take it
+     * away from the rest. MMAP and BMAP stay OUT
+     * everywhere, and Cache and Fork/Join stay out because no analyzer here has
+     * a representation of either.
      *
      * <p>"JobSink" IS DECLARED HERE AND NOT IN MATLAB, and the difference is in
      * the EMITTER, not in the envelope. {@code Network.getUsedLangFeatures}
      * marks a Sink with both "Sink" and "JobSink" (the node and its input
      * section); {@code MNetwork.getUsedLangFeatures} marks only "Sink". Naming
-     * one and not the other therefore refused every OPEN model here while
-     * MATLAB accepted it -- and the three open-network bounds 'bpt.lower',
-     * 'bgt.upper' and 'snc.upper' are exactly the ones an open model is for, so
-     * SolverAUTO.listValidMethods offered no 'ba.*' method name on a model whose
-     * bounds this solver computes.
+     * one and not the other would refuse every OPEN model here while MATLAB
+     * accepts it, hiding the three open-network bounds 'bpt.lower', 'bgt.upper'
+     * and 'snc.upper', which are exactly the ones an open model is for.
      *
      * @return the features the bounds can consume
      */
@@ -1653,7 +1687,7 @@ public class SolverBA extends NetworkSolver {
                 // reduction needs the PH form, and sn.proc carries both
                 "APH", "Coxian", "Cox2", "Erlang", "Exp", "HyperExp", "PH",
                 "Det", "Lognormal", "Pareto", "Uniform", "Weibull",
-                // modulated service, for 'mapamva' alone; see the note above
+                // modulated service, for mapamva/qrf/snc; see the note above
                 "MAP", "MMPP2",
                 "SchedStrategy_INF", "SchedStrategy_PS",
                 "SchedStrategy_FCFS", "SchedStrategy_LCFSPR",
@@ -1689,42 +1723,12 @@ public class SolverBA extends NetworkSolver {
 
     /** Every bound method the solver implements, independently of the model. */
     public static String[] listAllMethods() {
-        List<String> m = new ArrayList<String>(Arrays.asList(
-                "default",
-                "auto.upper", "auto.lower",
-                "aba.upper", "aba.lower",
-                "bjb.upper", "bjb.lower",
-                "pb.upper", "pb.lower",
-                "gb.upper", "gb.lower",
-                "sb.upper", "sb.lower",
-                "harel.upper", "harel.lower",
-                "mw.upper", "mw.lower",
-                "pbh.upper", "pbh.lower",
-                "bjbh.upper", "bjbh.lower",
-                "cbh.upper", "cbh.lower",
-                "ssd.upper", "ssd.lower",
-                "cub.upper", "mbjb.lower",
-                "looping.upper", "looping.lower",
-                "sib.upper", "sib.lower",
-                "scb.upper", "scb.lower",
-                "ldac.lower",
-                "bpt.lower", "bgt.upper", "snc.upper",
-                // The three BARE ALIASES resolveMethod maps -- "auto" ->
-                // auto.upper, "qr" -> qrf.mmi, "lr" -> lr.upper -- have to be
-                // declared here, because checkDeclaredMethod validates the RAW
-                // name against this list BEFORE resolveMethod ever runs. C++
-                // and python resolve first and then validate, so they need no
-                // such entry; this list is the JAR's compensation for that
-                // asymmetry. "qr" and "lr" were already carried for exactly
-                // this reason and "auto" was simply missed, which made the
-                // class doc's "bare 'auto' means 'auto.upper'" untrue and the
-                // "auto" branch of resolveMethod unreachable.
-                "auto", "qr", "lr", "lr.upper", "lr.lower",
-                "mapamva.upper", "mapamva.lower",
-                "qrf.mmi", "qrf.mem", "qrf.bethe", "qrf.mmi.ld", "qrf.mmi.linear",
-                "qrf.bas.mmi", "qrf.bas.mem", "qrf.bas.bethe", "qrf.bas", "qrf.rsrd",
-                "spnlp2.upper", "spnlp2.lower", "spnlp1.upper", "spnlp1.lower"
-        ));
-        return m.toArray(new String[0]);
+        // SolverBA's row of the method registry (doc/line-methods.json,
+        // MethodRegistry). It carries the bare alias "auto" for the JAR alone:
+        // checkDeclaredMethod validates the RAW name against this list BEFORE
+        // resolveMethod maps "auto" -> auto.upper, "qr" -> qrf.mmi and "lr" ->
+        // lr.upper, so the aliases have to be declared; C++ and python resolve
+        // first and then validate, so they need no such entry.
+        return MethodRegistry.methods("BA").toArray(new String[0]);
     }
 }

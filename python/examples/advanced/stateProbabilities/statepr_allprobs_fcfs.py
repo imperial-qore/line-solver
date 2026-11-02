@@ -84,6 +84,7 @@ solver_nc = NC(model, options)
 pr = solver_nc.getProbAggr(target_station)
 print(f'NC:   Station {M} is in state {target_state} with probability {pr}')
 
+# one SSA solver answers all four SSA queries below from a single simulated path
 solver_ssa = SSA(model, options)
 pr = solver_ssa.getProbAggr(target_station)
 print(f'SSA:  Station {M} is in state {target_state} with probability {pr}')
@@ -99,7 +100,6 @@ solver_ctmc = CTMC(model, options)
 pr = solver_ctmc.getProb(target_station)
 print(f'CTMC: Detailed probability = {pr}')
 
-solver_ssa = SSA(model, options)
 pr = solver_ssa.getProb(target_station)
 print(f'SSA:  Detailed probability = {pr}')
 
@@ -114,7 +114,6 @@ solver_nc = NC(model, options)
 pr = solver_nc.getProbSysAggr()
 print(f'NC:   Joint aggregated probability = {pr}')
 
-solver_ssa = SSA(model, options)
 pr = solver_ssa.getProbSysAggr()
 print(f'SSA:  Joint aggregated probability = {pr}')
 
@@ -129,7 +128,6 @@ solver_ctmc = CTMC(model, options)
 pr = solver_ctmc.getProbSys()
 print(f'CTMC: Joint detailed probability = {pr}')
 
-solver_ssa = SSA(model, options)
 pr = solver_ssa.getProbSys()
 print(f'SSA:  Joint detailed probability = {pr}')
 

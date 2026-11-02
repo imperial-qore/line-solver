@@ -22,6 +22,7 @@ import time
 import numpy as np
 
 from ...api.pfqn.pas import pfqn_pas_is, pas_swap2order
+from line_solver.api.io.errors import LineInputError, LineUnsupportedError
 
 
 def _sched_name(sn, ist):
@@ -114,11 +115,11 @@ def solver_nc_pas_is_analyzer(sn, options):
     # ---- reject class switching (P&S rank rates are per raw class) ---------
     for c in range(sn.nchains):
         if len(np.atleast_1d(sn.inchain[c])) > 1:
-            raise RuntimeError('solver_nc_pas_is requires one class per chain (no class switching).')
+            raise LineUnsupportedError('solver_nc_pas_is requires one class per chain (no class switching).', error_id='LINE:unsupported:ClassSwitch')
     if np.any(np.isinf(np.asarray(sn.njobs, dtype=float))):
-        raise RuntimeError('solver_nc_pas_is requires a closed queueing network.')
+        raise LineUnsupportedError('solver_nc_pas_is requires a closed queueing network.', error_id='LINE:unsupported:OpenClass')
     if M != 2:
-        raise RuntimeError('solver_nc_pas_is models a two-station pass-and-swap tandem (got %d stations).' % M)
+        raise LineUnsupportedError('solver_nc_pas_is models a two-station pass-and-swap tandem (got %d stations).' % M, error_id='LINE:unsupported:Structure')
     N = np.round(np.asarray(sn.njobs, dtype=float)).astype(int).ravel()
 
     # ---- classify stations and read swap graph ----------------------------
@@ -127,14 +128,14 @@ def solver_nc_pas_is_analyzer(sn, options):
     for ist in range(M):
         name = _sched_name(sn, ist)
         if name not in ('PAS', 'OI'):
-            raise RuntimeError('solver_nc_pas_is requires both stations to be OI/PAS (station %d is not).' % ist)
+            raise LineUnsupportedError('solver_nc_pas_is requires both stations to be OI/PAS (station %d is not).' % ist, error_id='LINE:unsupported:Scheduling')
         ind = int(sn.stationToNode[ist])
         npar = _node_param(sn, ind)
         if not isinstance(npar, dict):
-            raise RuntimeError('station %d has no OI/PAS node parameters.' % ist)
+            raise LineInputError('station %d has no OI/PAS node parameters.' % ist, error_id='LINE:input:Model')
         svc[ist] = npar.get('svcRateFun')
         if svc[ist] is None:
-            raise RuntimeError('OI/PAS station %d has no service rate function; set it via setService(lambda c: ...).' % ist)
+            raise LineInputError('OI/PAS station %d has no service rate function; set it via setService(lambda c: ...).' % ist, error_id='LINE:input:Model')
         swapG[ist] = npar.get('swapGraph')
 
     # see _kb/06-solver-catalog.md (NC: "Analyzer routing order") for the
@@ -157,7 +158,7 @@ def solver_nc_pas_is_analyzer(sn, options):
     for ist in range(M):
         for r in range(K):
             if N[r] > 0 and abs(V[ist, r] - 1) > 1e-9:
-                raise RuntimeError('solver_nc_pas_is requires unit per-class visits (station %d, class %d, V=%g).' % (ist, r, V[ist, r]))
+                raise LineUnsupportedError('solver_nc_pas_is requires unit per-class visits (station %d, class %d, V=%g).' % (ist, r, V[ist, r]), error_id='LINE:unsupported:Structure')
 
     # ---- OI rank-rate handles on a per-class count vector -----------------
     mu = [_make_rank_rate(svc[0]), _make_rank_rate(svc[1])]

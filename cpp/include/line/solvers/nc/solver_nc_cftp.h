@@ -206,7 +206,7 @@ std::string cftp_supports_reason(const qn::NetworkStruct<T>& sn) {
 template <class T>
 void cftp_assert(const qn::NetworkStruct<T>& sn) {
     const std::string reason = cftp_supports_reason(sn);
-    if (!reason.empty()) throw UnsupportedError(reason);
+    if (!reason.empty()) throw UnsupportedError(ErrorKind{"Model"}, reason);
 }
 
 }  // namespace cftp_detail

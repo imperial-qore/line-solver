@@ -123,7 +123,7 @@ if isOpen
     rho = sum(L(subnet, :), 2)';
     queues = ~isdelay(subnet)';
     if any(rho(queues) >= 1)
-        line_error(mfilename, 'The subnetwork is not stable, its busy period is infinite.');
+        line_error('LINE:numerical:Instability', mfilename, 'The subnetwork is not stable, its busy period is infinite.');
     end
     lg1 = 0;
     for t = 1:numel(subnet)

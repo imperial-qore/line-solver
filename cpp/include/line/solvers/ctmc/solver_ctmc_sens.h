@@ -170,7 +170,7 @@ void symbolic_sensitivity(const NetworkStruct<T>& sn, const CtmcOptions& opt,
         if (g.symbols[e].empty()) continue;
         if (!ru.active[e] || !rd.active[e] || !same_shape(ru.shape[e], g.filt[e], 1e-8) ||
             !same_shape(rd.shape[e], g.filt[e], 1e-8))
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Analysis"},
                 "solver_ctmc_sensitivity: perturbing the parameter reshapes the filtration of "
                 "event " +
                 std::to_string(e + 1) +

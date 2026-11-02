@@ -135,7 +135,7 @@ T harel_lower_bound(const std::vector<T>& A, int N) {
     if (N == 2)
         return T(num_traits<T>::from_int(2) / T(A1 + ratio));
     if constexpr (!num_traits<T>::has_transcendental) {
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "pfqn_harel_lb needs an (N-1)-st root and is unavailable in exact arithmetic for "
             "N > 2");
     } else {
@@ -149,12 +149,12 @@ T harel_lower_bound(const std::vector<T>& A, int N) {
 template <class T>
 T harel_upper_from_th(const T& A1, int N, int n, const T& THn) {
     if (THn == num_traits<T>::from_int(0))
-        throw NumericError("pfqn_harel_bounds: the throughput at the extrapolation point is zero");
+        throw NumericError(ErrorKind{"Degenerate"}, "pfqn_harel_bounds: the throughput at the extrapolation point is zero");
     const T nOverTH = T(num_traits<T>::from_int(n) / THn);
     const T den = T(A1 + T(num_traits<T>::from_int(N - 1) / num_traits<T>::from_int(n - 1)) *
                              T(nOverTH - A1));
     if (den == num_traits<T>::from_int(0))
-        throw NumericError("pfqn_harel_bounds: the upper-bound denominator vanishes");
+        throw NumericError(ErrorKind{"Degenerate"}, "pfqn_harel_bounds: the upper-bound denominator vanishes");
     return T(num_traits<T>::from_int(N) / den);
 }
 
@@ -199,7 +199,7 @@ T pfqn_harel_ub(const std::vector<T>& rho, int N, int n, const T& Z) {
     const std::vector<T> A = detail::harel_power_sums(rho, n);
     const std::vector<T> G = detail::harel_G(A, n);
     if (G[static_cast<std::size_t>(n)] == num_traits<T>::from_int(0))
-        throw NumericError("pfqn_harel_ub: the normalizing constant vanishes");
+        throw NumericError(ErrorKind{"Degenerate"}, "pfqn_harel_ub: the normalizing constant vanishes");
     const T THn = T(G[static_cast<std::size_t>(n) - 1] / G[static_cast<std::size_t>(n)]);
     return detail::harel_upper_from_th(A[1], N, n, THn);
 }
@@ -242,7 +242,7 @@ HarelBoundsResult<T> pfqn_harel_bounds(const std::vector<T>& rho, int N, const T
     res.UB.assign(static_cast<std::size_t>(effectiveMaxUB) + 1, zero);
     for (int n = 1; n <= effectiveMaxUB; ++n) {
         if (G[static_cast<std::size_t>(n)] == zero)
-            throw NumericError("pfqn_harel_bounds: the normalizing constant vanishes");
+            throw NumericError(ErrorKind{"Degenerate"}, "pfqn_harel_bounds: the normalizing constant vanishes");
         res.TH[static_cast<std::size_t>(n)] =
             T(G[static_cast<std::size_t>(n) - 1] / G[static_cast<std::size_t>(n)]);
     }

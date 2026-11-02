@@ -14,6 +14,8 @@ import jline.lang.layered.LayeredNetworkStruct;
 import jline.lang.layered.Processor;
 import jline.lang.layered.Task;
 import jline.lang.processes.Exp;
+import jline.solvers.SolverOptions;
+import jline.solvers.ln.LNOptions;
 import jline.solvers.ln.SolverLN;
 import jline.solvers.mva.SolverMVA;
 import jline.util.matrix.Matrix;
@@ -168,7 +170,7 @@ public class LqnBalanceEquationsTest {
     public void testEveryRelationVanishesOnAConvergedSolve() {
         LayeredNetwork model = build();
         LayeredNetworkStruct lqn = model.getStruct();
-        SolverLN solver = new SolverLN(model, m -> new SolverMVA(m));
+        SolverLN solver = new SolverLN(model, m -> new SolverMVA(m), srvnPh());
         Matrix un = reportedUtil(solver, lqn);      // this is what runs the fixed point
         LqnBalanceEquations.Solution sol = LqnBalanceEquations.Solution.fromLayeredIterates(
                 solver.tput, solver.util, solver.thinkt, solver.servt, solver.residt);
@@ -197,7 +199,7 @@ public class LqnBalanceEquationsTest {
         // point's tolerance and not to machine precision.
         LayeredNetwork model = build();
         LayeredNetworkStruct lqn = model.getStruct();
-        SolverLN solver = new SolverLN(model, m -> new SolverMVA(m));
+        SolverLN solver = new SolverLN(model, m -> new SolverMVA(m), srvnPh());
         solver.getEnsembleAvg();
         LqnBalanceEquations.Solution sol = LqnBalanceEquations.Solution.fromLayeredIterates(
                 solver.tput, solver.util, solver.thinkt, solver.servt, solver.residt);
@@ -220,7 +222,7 @@ public class LqnBalanceEquationsTest {
         // against a zero it never meant.
         LayeredNetwork model = build();
         LayeredNetworkStruct lqn = model.getStruct();
-        SolverLN solver = new SolverLN(model, m -> new SolverMVA(m));
+        SolverLN solver = new SolverLN(model, m -> new SolverMVA(m), srvnPh());
         solver.getEnsembleAvg();
         LqnBalanceEquations.Solution sol = LqnBalanceEquations.Solution.fromLayeredIterates(
                 solver.tput, solver.util, solver.thinkt, solver.servt, solver.residt);
@@ -239,6 +241,18 @@ public class LqnBalanceEquationsTest {
      * `util` iterate is a different quantity -- a task's utilization as a server in its
      * own task layer -- and is left at zero on a host, so the host law needs this one.
      */
+    /**
+     * The phase-type encoding, named because the consistency checks read SolverLN's own iterates
+     * (tput, util, servt, residt), which srvn.ph fills for every element. This model is
+     * host-interlocked (T1 and T2 share P1), so since 2026-10-09 the default 'srvn' alias takes
+     * srvn.cs on it, whose iterate carries no entry or reference-task throughput.
+     */
+    private static SolverOptions srvnPh() {
+        SolverOptions o = new LNOptions();
+        o.method = "srvn.ph";
+        return o;
+    }
+
     private static Matrix reportedUtil(SolverLN solver, LayeredNetworkStruct lqn) {
         Matrix un = new Matrix(1, lqn.nidx + 1);
         for (int i = 0; i <= lqn.nidx; i++) {

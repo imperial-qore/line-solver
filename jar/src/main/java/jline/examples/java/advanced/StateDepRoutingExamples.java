@@ -10,7 +10,7 @@ import java.util.Scanner;
 /**
  * Examples demonstrating state-dependent routing in queueing networks.
  * 
- * This class provides Java implementations corresponding to the example notebooks
+ * Provides Java implementations corresponding to the example notebooks
  * in jline.examples.java.advanced.stateDepRouting package.
  */
 public class StateDepRoutingExamples {

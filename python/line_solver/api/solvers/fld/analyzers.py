@@ -33,6 +33,7 @@ _fluflu_spec.loader.exec_module(_fluflu_module)
 FluFluQueue = _fluflu_module.FluFluQueue
 FluFluResultData = _fluflu_module.FluFluResult
 from .handler import solver_fld, SolverFLDOptions, SolverFLDReturn
+from line_solver.api.io.errors import LineInputError, LineUnsupportedError
 
 
 def _sched_is(station_sched, *strategies) -> bool:
@@ -502,7 +503,7 @@ def mfq_analyzer(
     # Validate topology
     topology_info = _validate_mfq_topology(sn)
     if not topology_info['is_valid']:
-        raise RuntimeError(f"MFQ requires single-queue topology: {topology_info['error_msg']}")
+        raise LineUnsupportedError(f"MFQ requires single-queue topology: {topology_info['error_msg']}", error_id='LINE:unsupported:Structure')
 
     source_station = topology_info['source_station']
     queue_station = topology_info['queue_station']
@@ -628,12 +629,12 @@ def _analyze_open_class_mfq(
     # Extract arrival rate
     lambda_rate = sn.rates[source_station, class_idx]
     if np.isnan(lambda_rate) or lambda_rate <= 0:
-        raise RuntimeError(f"No valid arrival rate for class {class_idx} at source")
+        raise LineInputError(f"No valid arrival rate for class {class_idx} at source", error_id='LINE:input:Model')
 
     # Extract service rate (mean)
     mu_rate = sn.rates[queue_station, class_idx]
     if np.isnan(mu_rate) or mu_rate <= 0:
-        raise RuntimeError(f"No valid service rate for class {class_idx} at queue")
+        raise LineInputError(f"No valid service rate for class {class_idx} at queue", error_id='LINE:input:Model')
 
     # Check stability
     rho = lambda_rate / mu_rate

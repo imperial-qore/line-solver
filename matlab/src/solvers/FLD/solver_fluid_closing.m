@@ -140,7 +140,7 @@ for i = 1:sn.nstations
                                     %                                    Xservice{i,k}(f) = Qfull(idx+f)*Lambda{i}{k}(f)*psi_i*wi(k)/wni;
                             end
                         otherwise
-                            line_error(mfilename,'Unsupported scheduling policy');
+                            line_error('LINE:unsupported:Scheduling', mfilename,'Unsupported scheduling policy');
                     end
                 end
             end

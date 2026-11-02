@@ -52,7 +52,7 @@ struct FpiOptions {
     double iter_tol = 1e-8;
     double damping = 1.0;    ///< omega; 1 means no damping
     std::size_t miniter = 1; ///< iterations before the stopping test applies
-    bool nanstop = false;    ///< stop when the increment norm is not finite
+    bool nanstop = false;    ///< stop when the increment norm is NaN (the reference's isnan test)
     /**
      * `config.da_norm`, the increment norm. MATLAB passes a function handle;
      * the two handles the reference actually installs are both RELATIVE --
@@ -70,6 +70,16 @@ struct FpiOptions {
      */
     bool relative_norm = false;
     double relative_eps = 0.0;
+    /**
+     * `config.da_norm` as a CALLABLE, the reference's function handle: `norm`
+     * receives the increment xnew - xref (in double) and `norm2` the pair
+     * (xnew, xref), MATLAB's one- and two-argument handles. Either takes
+     * precedence over the flags above when set; `norm2` over `norm`. With this
+     * a caller can install `@(d) norm(d,1)` (da_cacheqn, lossn_erlangfp) as
+     * `[](const std::vector<double>& d) { double s = 0; for (double v : d) s += std::fabs(v); return s; }`.
+     */
+    std::function<double(const std::vector<double>&)> norm;
+    std::function<double(const std::vector<double>&, const std::vector<double>&)> norm2;
 };
 
 template <class T>
@@ -118,16 +128,32 @@ FpiResult<T> da_fpi(
         // which is what lets the relative norm survive a zero reference entry on
         // the first sweep instead of stopping the loop there.
         double delta = 0.0;
-        bool anynum = false;
-        for (std::size_t i = 0; i < xnew.size(); ++i) {
-            double d = std::fabs(num_traits<T>::to_double(T(xnew[i] - xref[i])));
-            if (options.relative_norm)
-                d /= num_traits<T>::to_double(xref[i]) + options.relative_eps;
-            if (std::isnan(d)) continue;
-            if (!anynum || d > delta) delta = d;
-            anynum = true;
+        if (options.norm2 || options.norm) {
+            // the reference's normfun handle: delta = normfun(xnew, xref) or normfun(xnew - xref)
+            std::vector<double> xn(xnew.size()), xr(xnew.size());
+            for (std::size_t i = 0; i < xnew.size(); ++i) {
+                xn[i] = num_traits<T>::to_double(xnew[i]);
+                xr[i] = num_traits<T>::to_double(xref[i]);
+            }
+            if (options.norm2) {
+                delta = options.norm2(xn, xr);
+            } else {
+                std::vector<double> d(xnew.size());
+                for (std::size_t i = 0; i < xnew.size(); ++i) d[i] = xn[i] - xr[i];
+                delta = options.norm(d);
+            }
+        } else {
+            bool anynum = false;
+            for (std::size_t i = 0; i < xnew.size(); ++i) {
+                double d = std::fabs(num_traits<T>::to_double(T(xnew[i] - xref[i])));
+                if (options.relative_norm)
+                    d /= num_traits<T>::to_double(xref[i]) + options.relative_eps;
+                if (std::isnan(d)) continue;
+                if (!anynum || d > delta) delta = d;
+                anynum = true;
+            }
+            if (!anynum && !xnew.empty()) delta = std::numeric_limits<double>::quiet_NaN();
         }
-        if (!anynum && !xnew.empty()) delta = std::numeric_limits<double>::quiet_NaN();
         r.x = xnew;
 
         if (it >= options.miniter) {
@@ -135,7 +161,8 @@ FpiResult<T> da_fpi(
                 r.converged = true;
                 break;
             }
-            if (options.nanstop && !std::isfinite(delta)) break;
+            // the reference tests isnan(delta): an infinite increment keeps iterating
+            if (options.nanstop && std::isnan(delta)) break;
         }
     }
     return r;

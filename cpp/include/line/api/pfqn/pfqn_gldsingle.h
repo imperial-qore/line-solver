@@ -100,7 +100,7 @@ NcResult<T> pfqn_gldsingle(const Matrix<T>& L, int N, const Matrix<T>& mu) {
             for (std::size_t t = 1; t + n <= Nu + 1; ++t) {
                 const T& rate = mu(m - 1, t - 1);
                 if (rate == zero)
-                    throw NumericError(
+                    throw NumericError(ErrorKind{"Degenerate"},
                         "pfqn_gldsingle: a load-dependent rate is zero, the station cannot serve "
                         "and the normalizing constant diverges");
                 at(m, n, t) = at(m - 1, n, 1) + L(m - 1, 0) * at(m, n - 1, t + 1) / rate;

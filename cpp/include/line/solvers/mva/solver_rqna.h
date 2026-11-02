@@ -113,7 +113,7 @@ mam::Map<T> rqna_geom_map(const mam::Map<T>& map, const T& p) {
 template <class T>
 MvaSolution<T> solver_rqna(const qn::NetworkStruct<T>& L, const MvaOptions& opt) {
     if constexpr (!num_traits<T>::has_transcendental) {
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_rqna: the robust queueing-network analyzer needs transcendental arithmetic "
             "(counting-process indices of dispersion); rerun with --arith double or --arith real");
     } else {
@@ -127,14 +127,14 @@ MvaSolution<T> solver_rqna(const qn::NetworkStruct<T>& L, const MvaOptions& opt)
     // the sentence that kept the row off the report.
     {
         const std::string rqna_reason = mva_single_class_open_reason(L, "rqna");
-        if (!rqna_reason.empty()) throw UnsupportedError(rqna_reason);
+        if (!rqna_reason.empty()) throw UnsupportedError(ErrorKind{"Model"}, rqna_reason);
     }
     const std::size_t M = L.nstations;
     for (std::size_t r = 0; r < L.nclasses; ++r)
         if (std::isfinite(L.classes[r].population))
-            throw UnsupportedError("solver_rqna: RQNA supports open networks only (no closed classes)");
+            throw UnsupportedError(ErrorKind{"ClosedClass"}, "solver_rqna: RQNA supports open networks only (no closed classes)");
     if (L.nof_stateful() != M)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Topology"},
             "solver_rqna: the reference indexes the stateful-indexed sn.rt with station indices, "
             "which is only correct when every stateful node is a station");
 
@@ -157,7 +157,7 @@ MvaSolution<T> solver_rqna(const qn::NetworkStruct<T>& L, const MvaOptions& opt)
         if (isSource[i] && src == M) src = i;
     }
     if (src == M)
-        throw UnsupportedError("solver_rqna: RQNA requires an open network with a Source station");
+        throw UnsupportedError(ErrorKind{"ClosedClass"}, "solver_rqna: RQNA requires an open network with a Source station");
     std::vector<std::size_t> qstat;
     for (std::size_t i = 0; i < M; ++i)
         if (!isSource[i]) qstat.push_back(i);

@@ -86,11 +86,51 @@ public final class CacheSojourn {
         return new Clock(A, phi0, c);
     }
 
-    /** Integrates the augmented system over [0, t1] from {@code x0} and returns the clock-weighted average. */
-    public static Result average(final Drift f, double[] x0, double t1, final Clock clk) {
+    /**
+     * Output of {@link #cache_sojourn_ode}: the time grid {@code tout} (nt),
+     * the occupancy trajectory {@code xtraj} (dim x nt) and the clock-weighted
+     * average {@code sj} (null when no clock was given), as MATLAB
+     * {@code [tout, xtraj, sj] = cache_sojourn_ode(...)}.
+     */
+    public static final class OdeResult {
+        public final double[] tout;
+        public final double[][] xtraj;
+        public final Result sj;
+
+        OdeResult(double[] tout, double[][] xtraj, Result sj) {
+            this.tout = tout;
+            this.xtraj = xtraj;
+            this.sj = sj;
+        }
+    }
+
+    /**
+     * Java twin of MATLAB {@code cache_sojourn_ode(drift, tspan, x0, wgen, odeopt)}
+     * with the {@code ode15s} default tolerances (RelTol 1e-3, AbsTol 1e-6).
+     * With {@code clk == null} the integration is the plain drift and {@code sj} is null.
+     */
+    public static OdeResult cache_sojourn_ode(Drift f, double[] tspan, double[] x0, Clock clk) {
+        return cache_sojourn_ode(f, tspan, x0, clk, 1e-3, 1e-6);
+    }
+
+    /**
+     * Integrates {@code dx/dt = f(x)} over {@code tspan} from {@code x0} and, when
+     * {@code clk} is given, the clock-weighted average of the trajectory carried
+     * as extra state (phi, int g x, int g), so that it is accurate to the ODE
+     * tolerance and independent of the output grid. A two-element
+     * {@code tspan = [t0, t1]} returns the integrator's own (adaptive) steps, as
+     * MATLAB {@code ode15s}; a longer {@code tspan} returns the solution at
+     * exactly those instants. {@code relTol}/{@code absTol} play the role of
+     * {@code odeopt} (RelTol/AbsTol).
+     */
+    public static OdeResult cache_sojourn_ode(final Drift f, double[] tspan, double[] x0, final Clock clk,
+                                              double relTol, double absTol) {
+        if (tspan == null || tspan.length < 2) {
+            throw new IllegalArgumentException("cache_sojourn_ode: tspan must have at least two elements");
+        }
         final int n = x0.length;
-        final int nph = clk.phi0.length;
-        final int dim = 2 * n + nph + 1;
+        final int nph = (clk == null) ? 0 : clk.phi0.length;
+        final int dim = (clk == null) ? n : 2 * n + nph + 1;
         FirstOrderDifferentialEquations ode = new FirstOrderDifferentialEquations() {
             @Override
             public int getDimension() {
@@ -103,6 +143,9 @@ public final class CacheSojourn {
                 System.arraycopy(z, 0, x, 0, n);
                 double[] d = f.apply(x);
                 System.arraycopy(d, 0, dz, 0, n);
+                if (clk == null) {
+                    return;
+                }
                 double g = 0.0;
                 for (int j = 0; j < nph; j++) {
                     double s = 0.0;
@@ -120,19 +163,87 @@ public final class CacheSojourn {
         };
         double[] z0 = new double[dim];
         System.arraycopy(x0, 0, z0, 0, n);
-        System.arraycopy(clk.phi0, 0, z0, n, nph);
-        double[] z1 = new double[dim];
-        LSODA lsoda = new LSODA(1e-12, 1.0, 1e-8, 1e-10, 12, 5);
-        lsoda.integrate(ode, 0.0, z0, t1, z1);
-        double wtot = z1[dim - 1];
-        double[] xbar = null;
-        if (wtot > 0) {
-            xbar = new double[n];
-            for (int i = 0; i < n; i++) {
-                xbar[i] = z1[n + nph + i] / wtot;
+        if (clk != null) {
+            System.arraycopy(clk.phi0, 0, z0, n, nph);
+        }
+        double t0 = tspan[0];
+        double tEnd = tspan[tspan.length - 1];
+        // ode15s default MaxStep = 0.1*|tf - t0|
+        double hmax = 0.1 * Math.abs(tEnd - t0);
+        if (!(hmax > 0)) {
+            hmax = 1.0;
+        }
+
+        java.util.ArrayList<Double> tlist = new java.util.ArrayList<Double>();
+        java.util.ArrayList<double[]> zlist = new java.util.ArrayList<double[]>();
+        double[] z = z0;
+        if (tspan.length == 2) {
+            // adaptive output: the integrator's own steps (initial value, each accepted step, t1)
+            LSODA lsoda = new LSODA(1e-12, hmax, absTol, relTol, 12, 5);
+            double[] z1 = new double[dim];
+            lsoda.integrate(ode, t0, z0, tEnd, z1);
+            java.util.ArrayList<Double> tv = lsoda.getTvec();
+            java.util.ArrayList<Double[]> yv = lsoda.getYvec();
+            for (int s = 0; s < tv.size(); s++) {
+                double ts = tv.get(s);
+                if (!tlist.isEmpty() && ts == tlist.get(tlist.size() - 1)) {
+                    continue; // the end of a window is recorded twice by LSODA
+                }
+                Double[] ys = yv.get(s);
+                double[] zs = new double[dim];
+                for (int d = 0; d < dim; d++) {
+                    zs[d] = ys[d];
+                }
+                tlist.add(ts);
+                zlist.add(zs);
+            }
+            z = z1;
+        } else {
+            // solution at exactly the requested instants
+            tlist.add(t0);
+            zlist.add(z0.clone());
+            for (int w = 1; w < tspan.length; w++) {
+                double[] zw = new double[dim];
+                LSODA lsoda = new LSODA(1e-12, hmax, absTol, relTol, 12, 5);
+                lsoda.integrate(ode, tspan[w - 1], z, tspan[w], zw);
+                tlist.add(tspan[w]);
+                zlist.add(zw.clone());
+                z = zw;
             }
         }
-        return new Result(xbar, wtot);
+
+        int nt = tlist.size();
+        double[] tout = new double[nt];
+        double[][] xtraj = new double[n][nt];
+        for (int s = 0; s < nt; s++) {
+            tout[s] = tlist.get(s);
+            double[] zs = zlist.get(s);
+            for (int i = 0; i < n; i++) {
+                xtraj[i][s] = zs[i];
+            }
+        }
+        Result sj = null;
+        if (clk != null) {
+            double wtot = z[dim - 1];
+            double[] xbar = null;
+            if (wtot > 0) {
+                xbar = new double[n];
+                for (int i = 0; i < n; i++) {
+                    xbar[i] = z[n + nph + i] / wtot;
+                }
+            }
+            sj = new Result(xbar, wtot);
+        }
+        return new OdeResult(tout, xtraj, sj);
+    }
+
+    /**
+     * Integrates the augmented system over [0, t1] from {@code x0} and returns the
+     * clock-weighted average, with the MATLAB cache_miss_rmf tolerances
+     * (AbsTol 1e-10, RelTol 1e-8). Shorthand for {@link #cache_sojourn_ode}.
+     */
+    public static Result average(final Drift f, double[] x0, double t1, final Clock clk) {
+        return cache_sojourn_ode(f, new double[]{0.0, t1}, x0, clk, 1e-8, 1e-10).sj;
     }
 
     /**

@@ -7,8 +7,8 @@ Port from:
 
 
 
-Note: This is a simplified implementation supporting basic queueing networks.
-Complex features (caches, transitions, etc.) may require the Java implementation.
+What the JSIM writer can export is what SolverJMT.getFeatureSet() declares;
+anything it cannot write faithfully is refused by name (LINE:unsupported:*).
 """
 
 import math
@@ -35,6 +35,7 @@ from ...sn import (
     sn_get_arvr_from_tput,
 )
 from ....constants import ProcessType, PollingType, EventType, JoinStrategy
+from line_solver.api.io.errors import LineExternalError, LineUnsupportedError, LineUnsupportedValueError
 
 
 @dataclass
@@ -44,6 +45,7 @@ class SolverJMTOptions:
     samples: int = 10000
     seed: int = 23000
     max_simulated_time: float = float('inf')
+    max_events: int = -1  # JSIM event budget, -1 = unlimited
     conf_int: float = 0.99
     max_rel_err: float = 0.03
     verbose: bool = False
@@ -91,6 +93,20 @@ class SolverJMTReturn:
     # minus carried), matching the LDES result field names.
     TNfcr: Optional[np.ndarray] = None
     DropRateNfcr: Optional[np.ndarray] = None
+    # Per-class region QLen (sum over member stations), offered ArvR and RespT = QLen/Tput, read by getAvgRegionTable
+    # under the LDES result names. JMT's own region measures are one value for all classes (see _compute_region_carried).
+    QNfcr: Optional[np.ndarray] = None
+    ANfcr: Optional[np.ndarray] = None
+    RNfcr: Optional[np.ndarray] = None
+    WeightNfcr: Optional[np.ndarray] = None  # QLen x class weight (FCR Total Weight), as LDES reports it
+    MemOccNfcr: Optional[np.ndarray] = None  # QLen x class size (memory occupation)
+    # Confidence-interval half-widths (station x class), (upperLimit - lowerLimit)/2 of JMT's own interval at
+    # options.conf_int; NaN where JMT gave none. Shown by getAvgTable when options.confint is set.
+    QNCI: Optional[np.ndarray] = None
+    UNCI: Optional[np.ndarray] = None
+    RNCI: Optional[np.ndarray] = None
+    TNCI: Optional[np.ndarray] = None
+    ANCI: Optional[np.ndarray] = None
     W: Optional[np.ndarray] = None
     C: Optional[np.ndarray] = None
     X: Optional[np.ndarray] = None
@@ -101,6 +117,16 @@ class SolverJMTReturn:
     # <normconst logValue>); NaN on the simulation path and on the JMVA
     # algorithms that do not compute one.
     logNormConstAggr: float = float('nan')
+    # {cache node index: hit probability per read class}, from JMT's Cache Hit
+    # Rate measure; empty when the model has no Cache.
+    cacheHitProb: Optional[Dict[int, np.ndarray]] = None
+    # Fork-join section metrics (MATLAB result.FJ): dict with forks, joins (0-based node indices)
+    # and QLen, RespT, Tput (pairs x classes); None when the model has no Fork/Join pair.
+    FJ: Optional[Dict[str, np.ndarray]] = None
+    # getResults.m result.Avg.Tard (stations x classes) and result.Avg.SysTard (1 x classes): JMT's
+    # Tardiness and System Tardiness measures, zero where JMT reported none. Read by getDeadlineTable.
+    TardN: Optional[np.ndarray] = None
+    SysTardN: Optional[np.ndarray] = None
 
 
 def _get_jmt_jar_path() -> str:
@@ -128,8 +154,8 @@ def _get_jmt_jar_path() -> str:
         # silently falling back, so a misconfiguration is not masked.
         if os.path.isfile(override):
             return override
-        raise RuntimeError(
-            "$LINE_JMT_JAR is set to '%s' but no such file exists." % override)
+        raise LineExternalError(
+            "$LINE_JMT_JAR is set to '%s' but no such file exists." % override, error_id='LINE:external:JMT')
 
     cand = find_existing_jar('JMT.jar')
     if cand:
@@ -142,7 +168,7 @@ def _get_jmt_jar_path() -> str:
         os.makedirs(common_dir, exist_ok=True)
         urllib.request.urlretrieve(jmt_url, jmt_path)
         return jmt_path
-    except Exception as e:
+    except (OSError, ValueError) as e:  # URLError/HTTPError are OSErrors
         # A partial file would be found by step 2 on the next call and handed to
         # the JVM as a jar.
         if os.path.exists(jmt_path):
@@ -150,11 +176,11 @@ def _get_jmt_jar_path() -> str:
                 os.remove(jmt_path)
             except OSError:
                 pass
-        raise RuntimeError(
+        raise LineExternalError(
             f"JMT.jar not found and download failed: {e}\n"
             f"Please manually download from {jmt_url} and place it in {common_dir},\n"
             f"or set $LINE_JMT_JAR to an existing copy."
-        )
+        , error_id='LINE:external:JMT')
 
 
 def jmt_find_path():
@@ -228,8 +254,8 @@ def _get_polling_get_strategy_class(polling_type: PollingType) -> str:
     elif polling_type == PollingType.KLIMITED:
         return "jmt.engine.NetStrategies.QueueGetStrategies.LimitedPollingGetStrategy"
     elif polling_type == PollingType.DECREMENTING:
-        raise ValueError("JMT does not support the decrementing (semiexhaustive) "
-                         "polling discipline; use the LDES solver.")
+        raise LineUnsupportedValueError("JMT does not support the decrementing (semiexhaustive) "
+                         "polling discipline; use the LDES solver.", error_id='LINE:unsupported:SchedStrategy_POLLING')
     else:
         return "jmt.engine.NetStrategies.QueueGetStrategies.ExhaustivePollingGetStrategy"
 
@@ -879,20 +905,21 @@ def _has_queue_length_balking(sn: NetworkStruct, ist: int, r: int) -> bool:
 def _matlab_num2str(v: float) -> str:
     """MATLAB num2str() of a real scalar.
 
-    The service weights are the one JMT field MATLAB writes with num2str
-    (savePreemptiveWeights.m) rather than %.12f, and num2str spells an
-    integer-valued double without a decimal point and everything else with
-    floor(log10(|v|))+5 significant digits. Writing repr(1.0) = '1.0' where
+    MATLAB writes the service weights (savePreemptiveWeights.m) and the
+    <userClass softDeadline> attribute (saveClasses.m) with num2str rather than
+    %.12f. num2str spells an integer-valued double without a decimal point and
+    everything else with max(floor(log10(|v|))+5, 5) significant digits, capped
+    at 16: 0.123456 is '0.12346', not '0.1235'. Writing repr(1.0) = '1.0' where
     MATLAB writes '1' is a document difference for no reason.
     """
     v = float(v)
-    if not np.isfinite(v):
-        return str(v)
-    if v == int(v):
+    if np.isnan(v):
+        return 'NaN'
+    if np.isinf(v):
+        return 'Inf' if v > 0 else '-Inf'
+    if v == int(v) and abs(v) < 1e15:
         return '%d' % int(v)
-    digits = int(np.floor(np.log10(abs(v)))) + 5
-    if digits < 1:
-        digits = 1
+    digits = min(max(int(np.floor(np.log10(abs(v)))) + 5, 5), 16)
     return ('%.' + str(digits) + 'g') % v
 
 
@@ -1215,7 +1242,8 @@ def _write_jsim_file(sn: NetworkStruct, model_path: str, options: SolverJMTOptio
                 break
     sim.set('logPath', log_path)
     sim.set('logReplaceMode', '0')
-    sim.set('maxEvents', '-1')
+    # the event budget is a solver property (SolverJMT.maxEvents), so the public options passed to bare exports carry none
+    sim.set('maxEvents', str(int(getattr(options, 'max_events', -1))))
     sim.set('maxSamples', str(options.samples))
     # Only set maxSimulated if it's finite (matches JAR/MATLAB behavior)
     # JMT interprets absence of maxSimulated as unlimited simulation time
@@ -1261,7 +1289,7 @@ def _write_jsim_file(sn: NetworkStruct, model_path: str, options: SolverJMTOptio
                         source_name = nodenames[node_idx] if node_idx < len(nodenames) else 'Source'
                         break
             class_elem.set('referenceSource', source_name)
-            class_elem.set('softDeadline', '0.0')
+            class_elem.set('softDeadline', _soft_deadline_text(sn, r))
             class_elem.set('type', 'open')
         else:
             # Closed class - reference source is the station where jobs start
@@ -1275,7 +1303,7 @@ def _write_jsim_file(sn: NetworkStruct, model_path: str, options: SolverJMTOptio
             class_elem.set('referenceSource', ref_name)
             class_elem.set('type', 'closed')
             class_elem.set('customers', str(int(njobs[r])))
-            class_elem.set('softDeadline', '0.0')
+            class_elem.set('softDeadline', _soft_deadline_text(sn, r))
 
     # Detect class switches in routing - JMT requires ClassSwitch nodes for class transitions
     cs_nodes = _detect_class_switches(sn)
@@ -1294,6 +1322,9 @@ def _write_jsim_file(sn: NetworkStruct, model_path: str, options: SolverJMTOptio
 
         node_elem = ET.SubElement(sim, 'node')
         node_elem.set('name', node_name)
+        # Ahead of the sections, as SIMmodeldefinition.xsd sequences <node>: the due dates an EDD or EDF
+        # buffer is ordered by. A no-op at every other node.
+        _write_class_soft_deadlines(node_elem, i, sn)
 
         if node_type == NodeType.SOURCE:
             _write_source_node(node_elem, i, sn, classnames, cs_node_names)
@@ -1317,6 +1348,8 @@ def _write_jsim_file(sn: NetworkStruct, model_path: str, options: SolverJMTOptio
             _write_join_node(node_elem, i, sn, classnames, cs_node_names)
         elif node_type == NodeType.CLASSSWITCH:
             _write_classswitch_node(node_elem, i, sn, classnames)
+        elif node_type == NodeType.CACHE:
+            _write_cache_node(node_elem, i, sn, classnames, cs_node_names, model)
         elif node_type == NodeType.PLACE:
             _write_place_node(node_elem, i, sn, classnames)
         elif node_type == NodeType.TRANSITION:
@@ -1479,6 +1512,49 @@ def _write_jsim_file(sn: NetworkStruct, model_path: str, options: SolverJMTOptio
                 metric.set('type', mtype)
                 metric.set('verbose', 'false')
 
+    # Cache Hit Rate, one per read class that has a hit class, measured on the
+    # HIT class (JMT's Cache section analyzes it per hit class); MATLAB
+    # saveMetrics.m saveCacheHitRateMetrics. A Cache is not a station, so this
+    # is the only measure that reports what it did.
+    for i in range(sn.nnodes):
+        if sn.nodetype[i] != NodeType.CACHE:
+            continue
+        hitclass = np.asarray(sn.nodeparam[i].hitclass).ravel()
+        for r in range(min(K, hitclass.size)):
+            if hitclass[r] < 0:
+                continue
+            metric = ET.SubElement(sim, 'measure')
+            metric.set('alpha', alpha_str)
+            metric.set('name', f'CacheHitRate_{nodenames[i]}_{classnames[int(hitclass[r])]}')
+            metric.set('nodeType', 'station')
+            metric.set('precision', str(options.max_rel_err))
+            metric.set('referenceNode', nodenames[i])
+            metric.set('referenceUserClass', classnames[int(hitclass[r])])
+            metric.set('type', 'Cache Hit Rate')
+            metric.set('verbose', 'false')
+
+    # Fork-join section measures at the Fork of every Fork/Join pair, for each class visiting the
+    # Fork; MATLAB saveMetrics.m saveFJMetrics. JMT keeps the section list in the Fork's input
+    # section and closes a job's entry when its Join fires, so both span the whole section.
+    _fj = np.asarray(sn.fj) if getattr(sn, 'fj', None) is not None else np.zeros((0, 0))
+    if _fj.ndim == 2 and _fj.size and np.any(_fj):
+        for f in np.where(np.any(_fj != 0, axis=1))[0]:
+            for r in range(K):
+                c = np.where(np.asarray(sn.chains)[:, r] > 0)[0]
+                if len(c) == 0 or sn.nodevisits[int(c[0])][f, r] <= 0:
+                    continue
+                for tag, mtype in (('FJRespT', 'Fork Join Response Time'),
+                                   ('FJQLen', 'Fork Join Number of Customers')):
+                    metric = ET.SubElement(sim, 'measure')
+                    metric.set('alpha', alpha_str)
+                    metric.set('name', f'{tag}_{nodenames[f]}_{classnames[r]}')
+                    metric.set('nodeType', 'station')
+                    metric.set('precision', str(options.max_rel_err))
+                    metric.set('referenceNode', nodenames[f])
+                    metric.set('referenceUserClass', classnames[r])
+                    metric.set('type', mtype)
+                    metric.set('verbose', 'false')
+
     # Connections must come after metrics per JMT schema. Class switching
     # routes i -> CS_i_to_j -> j instead of i -> j. Column-major order (j
     # outer, i inner) matches MATLAB's find() behavior.
@@ -1502,6 +1578,13 @@ def _write_jsim_file(sn: NetworkStruct, model_path: str, options: SolverJMTOptio
                         conn = ET.SubElement(sim, 'connection')
                         conn.set('source', nodenames[i])
                         conn.set('target', nodenames[j])
+        # An inhibitor arc is itself a place -> transition connection in JMT: a place that only inhibits a transition
+        # (no token flows along the arc) had no <connection>, so JMT found no vector for it and threw a
+        # NullPointerException in TransitionMatrix.
+        for (pi_, ti_) in _inhibitor_only_arcs(sn):
+            conn = ET.SubElement(sim, 'connection')
+            conn.set('source', nodenames[pi_])
+            conn.set('target', nodenames[ti_])
 
     # Add blocking regions (FCR - Finite Capacity Regions)
     # Reference: MATLAB saveRegions.m
@@ -2283,6 +2366,106 @@ def _write_delay_node(node_elem: ET.Element, node_idx: int, sn: NetworkStruct, c
     _write_routing_strategy(router, node_idx, sn, classnames, cs_node_names)
 
 
+
+# Put strategies of MATLAB savePutStrategy.m that the dispatch below does not spell out.
+_JMT_PUT_STRATEGY = {
+    SchedStrategy.SRPT: 'SRPTStrategy',
+    SchedStrategy.SRPTPRIO: 'SRPTStrategyPriority',
+    SchedStrategy.LCFSPIPRIO: 'LCFSPIStrategyPriority',
+    SchedStrategy.FCFSPR: 'FCFSPRStrategy',
+    SchedStrategy.FCFSPI: 'FCFSPIStrategy',
+    SchedStrategy.FCFSPRPRIO: 'FCFSPRStrategyPriority',
+    SchedStrategy.FCFSPIPRIO: 'FCFSPIStrategyPriority',
+    # JMT 1.2.x serves EDD and EDF for real: EDDStrategy/EDFStrategy order the buffer by the due dates
+    # _write_class_soft_deadlines writes on the node, without which the run aborts (MATLAB
+    # savePutStrategy.m). EDFStrategy extends EDDStrategy and adds the preemption.
+    SchedStrategy.EDD: 'EDDStrategy',
+    SchedStrategy.EDF: 'EDFStrategy',
+}
+
+# Disciplines whose JMT put strategy is preemptive (MATLAB writeJSIM.m PreemptiveServer list). EDF is
+# here and EDD is not because EDFStrategy implements QueuePutStrategies.PreemptiveStrategy: Queue.process
+# casts the server section to PreemptiveServer, so an EDF station on a plain Server aborts the run.
+_JMT_PREEMPTIVE_SCHED = (
+    SchedStrategy.SRPT, SchedStrategy.SRPTPRIO,
+    SchedStrategy.LCFSPR, SchedStrategy.LCFSPRPRIO, SchedStrategy.LCFSPI, SchedStrategy.LCFSPIPRIO,
+    SchedStrategy.FCFSPR, SchedStrategy.FCFSPRPRIO, SchedStrategy.FCFSPI, SchedStrategy.FCFSPIPRIO,
+    SchedStrategy.EDF,
+)
+
+
+def _class_deadline(sn, r) -> float:
+    cd = getattr(sn, 'classdeadline', None)
+    if cd is None:
+        return float('inf')
+    cd = np.asarray(cd, dtype=float).ravel()
+    return float(cd[r]) if r < cd.size else float('inf')
+
+
+def _soft_deadline_text(sn, r) -> str:
+    """The <userClass> softDeadline attribute: num2str of the class deadline, 0.0 if it has none (saveClasses.m)."""
+    d = _class_deadline(sn, r)
+    return _matlab_num2str(d) if np.isfinite(d) else '0.0'
+
+
+def jmt_deadline_refusal(sn) -> str:
+    """The due date an EDD or EDF station needs and the model does not carry; '' when none is missing.
+
+    JMT orders an EDD/EDF buffer by softDeadlines(classId) + arrival time, read from <classSoftDeadlines>,
+    and EDDStrategy.put THROWS on a job without one ("Attempting to schedule job with no soft deadline")
+    rather than degrading to FCFS. A class not served at the station never enters its buffer and needs
+    none. ONE PREDICATE, TWO CALLERS: the writer raises it and jmt_method_refusal returns it, so the gate
+    never offers a JSIM method the writer refuses (MATLAB jmtDeadlineRefusal.m).
+    """
+    sched = getattr(sn, 'sched', None)
+    if not sched:
+        return ''
+    rates = np.atleast_2d(np.asarray(sn.rates, dtype=float)) if getattr(sn, 'rates', None) is not None else None
+    for ist in range(sn.nstations):
+        sc = sched.get(ist) if isinstance(sched, dict) else sched[ist]
+        if sc not in (SchedStrategy.EDD, SchedStrategy.EDF):
+            continue
+        for r in range(sn.nclasses):
+            if rates is not None and np.isnan(rates[ist, r]):
+                continue  # class r is not served here, so it never enters this buffer
+            if np.isfinite(_class_deadline(sn, r)):
+                continue
+            nodename = sn.nodenames[int(sn.stationToNode[ist])]
+            cname = sn.classnames[r]
+            return ("Station %s is scheduled %s but class %s carries no deadline. JMT orders an EDD or "
+                    "EDF buffer by a per-station due date it reads from the <classSoftDeadlines> "
+                    "element, and a job that reaches such a buffer without one aborts the run with "
+                    "\"Attempting to schedule job with no soft deadline\" rather than being served FCFS. "
+                    "Give the class a finite deadline, e.g. OpenClass(model, '%s', prio, 5.0), or use "
+                    "SolverLDES, which sorts a class of infinite deadline last instead of refusing it."
+                    % (nodename, sc.name, cname, cname))
+    return ''
+
+
+def _write_class_soft_deadlines(node_elem: ET.Element, node_idx: int, sn: NetworkStruct):
+    """<classSoftDeadlines> of an EDD or EDF station, one <softDeadline> per class in <userClass> order
+    (SimLoader parses them positionally into Queue.setSoftDeadlines). The deadline is RELATIVE to the
+    arrival at the station, since the engine adds the current time, as SolverLDES reads
+    sn.classdeadline. Only EDD/EDF stations get it: no other put strategy reads the array (MATLAB
+    saveClassSoftDeadlines.m)."""
+    n2s = getattr(sn, 'nodeToStation', None)
+    if n2s is None or node_idx >= len(n2s) or int(n2s[node_idx]) < 0:
+        return
+    ist = int(n2s[node_idx])
+    sched = sn.sched.get(ist) if isinstance(sn.sched, dict) else sn.sched[ist]
+    if sched not in (SchedStrategy.EDD, SchedStrategy.EDF):
+        return
+    reason = jmt_deadline_refusal(sn)
+    if reason:
+        raise LineUnsupportedError(reason)
+    deadlines = ET.SubElement(node_elem, 'classSoftDeadlines')
+    for r in range(sn.nclasses):
+        d = _class_deadline(sn, r)
+        # a class without a deadline here is not served at this station (refused above otherwise);
+        # the engine never reads its slot
+        ET.SubElement(deadlines, 'softDeadline').text = '%.12f' % (d if np.isfinite(d) else 0.0)
+
+
 def _write_queue_node(node_elem: ET.Element, node_idx: int, sn: NetworkStruct, classnames: List[str],
                       options: SolverJMTOptions, cs_node_names: Optional[Dict[Tuple[int, int], str]] = None,
                       model: Any = None):
@@ -2418,7 +2601,14 @@ def _write_queue_node(node_elem: ET.Element, node_idx: int, sn: NetworkStruct, c
         elif sched == SchedStrategy.LCFSPI:
             sub_param.set('classPath', 'jmt.engine.NetStrategies.QueuePutStrategies.LCFSPIStrategy')
             sub_param.set('name', 'LCFSPIStrategy')
-        elif sched == SchedStrategy.HOL:
+        elif sched in _JMT_PUT_STRATEGY:
+            # the remaining put strategies of MATLAB savePutStrategy.m; without
+            # them SRPT and the FCFS preemptive family fell to TailStrategy and
+            # JMT ran them as plain FCFS
+            pname = _JMT_PUT_STRATEGY[sched]
+            sub_param.set('classPath', 'jmt.engine.NetStrategies.QueuePutStrategies.' + pname)
+            sub_param.set('name', pname)
+        elif sched in (SchedStrategy.HOL, SchedStrategy.FCFSPRIO):
             sub_param.set('classPath', 'jmt.engine.NetStrategies.QueuePutStrategies.TailStrategyPriority')
             sub_param.set('name', 'TailStrategyPriority')
         elif sched == SchedStrategy.SJF:
@@ -2492,6 +2682,11 @@ def _write_queue_node(node_elem: ET.Element, node_idx: int, sn: NetworkStruct, c
             server.set('className', 'LimitedPollingServer')
         else:
             server.set('className', 'ExhaustivePollingServer')  # Default
+    elif sched in _JMT_PREEMPTIVE_SCHED:
+        # a strategy implementing QueuePutStrategies.PreemptiveStrategy makes
+        # Queue.process cast the server section to PreemptiveServer, so a plain
+        # Server aborts the run (MATLAB writeJSIM.m)
+        server.set('className', 'PreemptiveServer')
     else:
         server.set('className', 'Server')
 
@@ -3105,6 +3300,292 @@ def _write_classswitch_node(node_elem: ET.Element, node_idx: int, sn: NetworkStr
         sub_param.set('name', 'Random')
 
 
+def _cache_jmt_promotion_matrix(accost, nlevels: int, readers: List[int], nitems: int, nodename: str) -> np.ndarray:
+    """List-to-list promotion pmf on a hit, as the JMT Cache section's matrix wants it.
+
+    LINE's access graph `accost[r][k]` is (h+1)x(h+1) with row 0 the miss insertion and
+    row l the move of a hit in list l. JMT has ONE matrix for all classes and items, always
+    inserts a miss into list 1 and cannot demote an item out of the cache, so a graph is
+    exported only when it agrees across the reading classes and items and respects both.
+    An absent graph is the linear chain l -> l+1, the last list keeping its item, for EVERY
+    policy: RR and FIFO swap the promoted item with a victim of the list above, which is
+    exactly JMT's removeItemMode 0. A zero row keeps the item where it is. (FIFO is further
+    restricted by the caller, since JMT reorders an item that stays in its list.)
+    """
+    h = nlevels
+    if accost is None:
+        P = np.zeros((h, h))
+        for l in range(h):
+            P[l, min(l + 1, h - 1)] = 1.0
+        return P
+    ref = None
+    for r in readers:
+        for k in range(nitems):
+            M = np.asarray(accost[r][k], dtype=float)
+            if ref is None:
+                ref = M
+            elif M.shape != ref.shape or not np.allclose(M, ref):
+                raise LineUnsupportedError(
+                    f'Cache "{nodename}" has an access graph that differs across classes or items; the JMT Cache '
+                    f'section takes one list-promotion matrix for all of them. Use SSA, LDES or CTMC.',
+                    error_id='LINE:unsupported:Cache')
+    if ref is None:
+        return _cache_jmt_promotion_matrix(None, nlevels, readers, nitems, nodename)
+    if ref.shape != (h + 1, h + 1):
+        raise LineUnsupportedError(
+            f'Cache "{nodename}" has a {ref.shape[0]}x{ref.shape[1]} access graph for {h} lists; expected '
+            f'{h + 1}x{h + 1}.', error_id='LINE:unsupported:Cache')
+    ins = ref[0, 1:]
+    if ref[0, 0] > 0 or not np.isclose(ins.sum(), 1.0) or not np.isclose(ins[0], 1.0):
+        raise LineUnsupportedError(
+            f'Cache "{nodename}" inserts a missed item somewhere other than list 1; JMT always inserts a miss '
+            f'into the first list. Use SSA, LDES or CTMC.', error_id='LINE:unsupported:Cache')
+    P = np.zeros((h, h))
+    for l in range(h):
+        row = ref[l + 1]
+        if row[0] > 0:
+            raise LineUnsupportedError(
+                f'Cache "{nodename}" demotes a hit in list {l + 1} out of the cache; the JMT Cache section has no '
+                f'such move. Use SSA, LDES or CTMC.', error_id='LINE:unsupported:Cache')
+        tot = row[1:].sum()
+        if tot <= 0:
+            P[l, l] = 1.0
+        else:
+            P[l] = row[1:] / tot
+    return P
+
+
+def _jmt_cache_policy(replacestrat):
+    """The JMT replacement-policy class name, or None for a policy JMT lacks."""
+    from ....lang.base import ReplacementStrategy
+    return {ReplacementStrategy.LRU: 'LRUCache', ReplacementStrategy.FIFO: 'FIFOCache',
+            ReplacementStrategy.SFIFO: 'FIFOCache', ReplacementStrategy.RR: 'RandomCache'}.get(replacestrat)
+
+
+def jmt_cache_promotion(sn, node_idx):
+    """The JMT list-promotion matrix of Cache node ``node_idx`` and the reason the
+    JSIM Cache section cannot carry the cache ('' when it can).
+
+    ONE PREDICATE, TWO CALLERS, as MATLAB jmtCachePromotion: the writer raises the
+    reason, and ``jmt_method_refusal`` asks it on the JSIM arm, so SolverJMT.supports
+    and supportsModelMethod refuse exactly the caches the writer would.
+    """
+    from ....lang.base import ReplacementStrategy
+    param = sn.nodeparam[node_idx]
+    nodename = sn.nodenames[node_idx]
+    hitclass = np.asarray(param.hitclass).ravel()
+    missclass = np.asarray(param.missclass).ravel()
+    itemcap = np.atleast_1d(np.asarray(param.itemcap)).ravel()
+    nlevels = itemcap.size
+    replacestrat = param.replacestrat
+    readers = [r for r in range(sn.nclasses) if hitclass[r] >= 0 or missclass[r] >= 0]
+    try:
+        promo = _cache_jmt_promotion_matrix(param.accost, nlevels, readers, int(param.nitems), nodename)
+    except LineUnsupportedError as e:
+        return None, str(e)
+    if replacestrat in (ReplacementStrategy.FIFO, ReplacementStrategy.SFIFO):
+        # JMT re-appends an item hit in the list it stays in (Cache.java, removeItemMode 0),
+        # which is LRU and not FIFO order: FIFO on one list of capacity 2 reads LRU's hit
+        # ratio exactly. That move is a no-op only in a unit-capacity list, so FIFO is
+        # exported only when every list an item can stay in holds one item (CLIMB's rewrite).
+        stay = [l for l in range(nlevels) if promo[l, l] > 0 and int(itemcap[l]) > 1]
+        if stay:
+            return promo, (
+                f'Cache "{nodename}" uses {replacestrat.name} replacement, but JMT moves an item hit in list '
+                f'{stay[0] + 1} (capacity {int(itemcap[stay[0]])}) to the tail of that list, which is LRU order: '
+                f'the simulation would solve a different policy. JMT is exact for FIFO only when every list an '
+                f'item can stay in has capacity 1. Use SSA, LDES or CTMC.')
+    if _jmt_cache_policy(replacestrat) is None:
+        return promo, (
+            f'Cache "{nodename}" uses replacement policy {getattr(replacestrat, "name", replacestrat)}, which the JMT '
+            f'Cache section cannot express (it has LRU, FIFO and random replacement). Use SSA, LDES or CTMC.')
+    return promo, ''
+
+
+def _write_cache_node(node_elem: ET.Element, node_idx: int, sn: NetworkStruct, classnames: List[str],
+                      cs_node_names: Optional[Dict[Tuple[int, int], str]] = None, model: Any = None):
+    """Write a Cache node: Queue buffer, Cache (CacheClassSwitcher) section, Router.
+
+    Port of MATLAB saveCacheStrategy.m. The Cache section carries the item
+    count, the per-list capacities, the list-promotion matrix (read from the
+    access graph for every policy; MATLAB writes the identity for non-LRU
+    policies, which pins RR and FIFO to list 1), the read/hit/miss class triples, the replacement policy and one
+    popularity law per class. JMT draws the item itself (ids 1..maxItems), so
+    the read class has no routing out of the node: the hit and miss classes do.
+    """
+    from ....lang.base import ReplacementStrategy
+    from ....distributions.discrete import Zipf, DiscreteSampler
+    from ....constants import GlobalConstants
+
+    K = sn.nclasses
+    param = sn.nodeparam[node_idx]
+    hitclass = np.asarray(param.hitclass).ravel()
+    missclass = np.asarray(param.missclass).ravel()
+    itemcap = np.atleast_1d(np.asarray(param.itemcap)).ravel()
+    nitems = int(param.nitems)
+    replacestrat = param.replacestrat
+    nodename = sn.nodenames[node_idx]
+
+    # 1. Queue section (input buffer), as for every non-station JMT node
+    queue = ET.SubElement(node_elem, 'section')
+    queue.set('className', 'Queue')
+    size_param = ET.SubElement(queue, 'parameter')
+    size_param.set('classPath', 'java.lang.Integer')
+    size_param.set('name', 'size')
+    ET.SubElement(size_param, 'value').text = '-1'
+    drop_strategy = ET.SubElement(queue, 'parameter')
+    drop_strategy.set('array', 'true')
+    drop_strategy.set('classPath', 'java.lang.String')
+    drop_strategy.set('name', 'dropStrategies')
+    for r in range(K):
+        ET.SubElement(drop_strategy, 'refClass').text = classnames[r]
+        sub_param = ET.SubElement(drop_strategy, 'subParameter')
+        sub_param.set('classPath', 'java.lang.String')
+        sub_param.set('name', 'dropStrategy')
+        ET.SubElement(sub_param, 'value').text = 'drop'
+    strategy_param = ET.SubElement(queue, 'parameter')
+    strategy_param.set('classPath', 'jmt.engine.NetStrategies.QueueGetStrategies.FCFSstrategy')
+    strategy_param.set('name', 'FCFSstrategy')
+    put_strategy = ET.SubElement(queue, 'parameter')
+    put_strategy.set('array', 'true')
+    put_strategy.set('classPath', 'jmt.engine.NetStrategies.QueuePutStrategy')
+    put_strategy.set('name', 'QueuePutStrategy')
+    for r in range(K):
+        ET.SubElement(put_strategy, 'refClass').text = classnames[r]
+        sub_param = ET.SubElement(put_strategy, 'subParameter')
+        sub_param.set('classPath', 'jmt.engine.NetStrategies.QueuePutStrategies.TailStrategy')
+        sub_param.set('name', 'TailStrategy')
+
+    # 2. Cache section
+    cache = ET.SubElement(node_elem, 'section')
+    cache.set('className', 'Cache')
+
+    p = ET.SubElement(cache, 'parameter')
+    p.set('classPath', 'java.lang.Integer')
+    p.set('name', 'maxItems')
+    ET.SubElement(p, 'value').text = '%d' % nitems
+
+    p = ET.SubElement(cache, 'parameter')
+    p.set('array', 'true')
+    p.set('classPath', 'java.lang.Integer')
+    p.set('name', 'cacheCapacity')
+    for cap in itemcap:
+        sp = ET.SubElement(p, 'subParameter')
+        sp.set('classPath', 'java.lang.Integer')
+        sp.set('name', 'capacity')
+        ET.SubElement(sp, 'value').text = '%d' % int(cap)
+
+    nlevels = itemcap.size
+    promo, why = jmt_cache_promotion(sn, node_idx)
+    if why:
+        raise LineUnsupportedError(why, error_id='LINE:unsupported:Cache')
+    p = ET.SubElement(cache, 'parameter')
+    p.set('array', 'true')
+    p.set('classPath', 'java.lang.Object')
+    p.set('name', 'matrix')
+    for l1 in range(nlevels):
+        row = ET.SubElement(p, 'subParameter')
+        row.set('array', 'true')
+        row.set('classPath', 'java.lang.Float')
+        row.set('name', 'row')
+        # JMT draws u ~ U(0,1) and takes the FIRST list l2 with u < cell(l1,l2),
+        # so a row is written as its cumulative distribution, not its pmf.
+        cum = np.cumsum(promo[l1])
+        for l2 in range(nlevels):
+            cell = ET.SubElement(row, 'subParameter')
+            cell.set('classPath', 'java.lang.Float')
+            cell.set('name', 'cell')
+            ET.SubElement(cell, 'value').text = repr(float(min(cum[l2], 1.0)))
+
+    for pname, sname, sel in (('jobClasses', 'jobClass', lambda r: r if (hitclass[r] >= 0 or missclass[r] >= 0) else -1),
+                              ('hitClasses', 'hitClass', lambda r: int(hitclass[r])),
+                              ('missClasses', 'missClass', lambda r: int(missclass[r]))):
+        p = ET.SubElement(cache, 'parameter')
+        p.set('array', 'true')
+        p.set('classPath', 'jmt.engine.QueueNet.JobClass')
+        p.set('name', pname)
+        for r in range(K):
+            c = sel(r)
+            if c < 0:
+                continue
+            sp = ET.SubElement(p, 'subParameter')
+            sp.set('classPath', 'jmt.engine.QueueNet.JobClass')
+            sp.set('name', sname)
+            ET.SubElement(sp, 'value').text = classnames[c]
+
+    policy = _jmt_cache_policy(replacestrat)
+    p = ET.SubElement(cache, 'parameter')
+    p.set('classPath', 'jmt.engine.NetStrategies.CacheStrategies.' + policy)
+    p.set('name', 'replacePolicy')
+
+    cache_node = None
+    if model is not None and hasattr(model, 'get_nodes'):
+        nodes = model.get_nodes()
+        if node_idx < len(nodes):
+            cache_node = nodes[node_idx]
+    jobclasses = model.get_classes() if model is not None and hasattr(model, 'get_classes') else None
+    pread = param.pread if isinstance(param.pread, (list, tuple)) else None
+
+    p = ET.SubElement(cache, 'parameter')
+    p.set('array', 'true')
+    p.set('classPath', 'jmt.engine.random.discrete.DiscreteDistribution')
+    p.set('name', 'popularity')
+    for r in range(K):
+        ET.SubElement(p, 'refClass').text = classnames[r]
+        sp = ET.SubElement(p, 'subParameter')
+        distrib = None
+        if pread is not None and r < len(pread) and pread[r] is not None and not np.isnan(np.ravel(pread[r])[0]):
+            if cache_node is not None and jobclasses is not None and r < len(jobclasses):
+                distrib = cache_node.get_read(jobclasses[r])
+        if isinstance(distrib, Zipf):
+            sp.set('classPath', 'jmt.engine.random.discrete.Zipf')
+            sp.set('name', 'popularity')
+            a = ET.SubElement(sp, 'subParameter')
+            a.set('classPath', 'java.lang.Double')
+            a.set('name', 'alpha')
+            ET.SubElement(a, 'value').text = '%.12f' % float(distrib.s)
+            n = ET.SubElement(sp, 'subParameter')
+            n.set('classPath', 'java.lang.Integer')
+            n.set('name', 'numberOfElements')
+            ET.SubElement(n, 'value').text = '%d' % int(distrib.n)
+        elif isinstance(distrib, DiscreteSampler):
+            # JMT's Cache section takes a parametric popularity only, so an
+            # empirical law that is not uniform would be solved as a different
+            # model: refuse it as MATLAB saveCacheStrategy does.
+            pmf = np.array([distrib.evalPMF(k) for k in range(1, nitems + 1)], dtype=float)
+            if np.any(np.abs(pmf - 1.0 / pmf.size) > GlobalConstants.CoarseTol):
+                raise LineUnsupportedError(
+                    f'Cache "{nodename}" gives class "{classnames[r]}" a non-uniform DiscreteSampler popularity, '
+                    f'which JMT cannot express: its Cache section takes a parametric popularity (Zipf or uniform) '
+                    f'and has no empirical discrete form, so this would be exported as a uniform draw over all '
+                    f'{nitems} items and solved as a different model. Use Zipf, a uniform popularity, or a solver '
+                    f'other than JMT (SSA, LDES, CTMC, MVA, NC all take it).', error_id='LINE:unsupported:Cache')
+            lo, hi = distrib.getSupport()
+            sp.set('classPath', 'jmt.engine.random.discrete.Uniform')
+            sp.set('name', 'popularity')
+            for nm, v in (('min', lo), ('max', hi)):
+                q = ET.SubElement(sp, 'subParameter')
+                q.set('classPath', 'java.lang.Integer')
+                q.set('name', nm)
+                ET.SubElement(q, 'value').text = '%d' % int(v)
+        elif distrib is not None:
+            # A null popularity on a class that reads makes JMT abort mid-run
+            # ("Cannot find the corresponding DiscreteDistribution popularity").
+            raise LineUnsupportedError(
+                f'Cache "{nodename}" gives class "{classnames[r]}" a {type(distrib).__name__} popularity; the JMT '
+                f'Cache section takes Zipf or a uniform popularity only. Use SSA, LDES, CTMC, MVA or NC.',
+                error_id='LINE:unsupported:Cache')
+        else:
+            sp.set('classPath', 'jmt.engine.random.discrete.DiscreteDistribution')
+            sp.set('name', 'null')
+            ET.SubElement(sp, 'value').text = 'null'
+
+    # 3. Router section
+    router = ET.SubElement(node_elem, 'section')
+    router.set('className', 'Router')
+    _write_routing_strategy(router, node_idx, sn, classnames, cs_node_names)
+
+
 def _write_place_node(node_elem: ET.Element, node_idx: int, sn: NetworkStruct, classnames: List[str]):
     """Write Place node section for Petri nets.
 
@@ -3312,12 +3793,15 @@ def _write_transition_node(node_elem: ET.Element, node_idx: int, sn: NetworkStru
     inhibiting_param.set('classPath', 'jmt.engine.NetStrategies.TransitionUtilities.TransitionMatrix')
     inhibiting_param.set('name', 'inhibitingConditions')
 
-    # Get input places (nodes connected TO this transition)
+    # Input places: those connected TO this transition, plus the ones that only inhibit it (written as connections)
     input_places = []
     if sn.connmatrix is not None:
         for k in range(sn.nnodes):
             if sn.connmatrix[k, node_idx] > 0 and sn.nodetype[k] == NodeType.PLACE:
                 input_places.append(k)
+    for (pi_, ti_) in _inhibitor_only_arcs(sn):
+        if ti_ == node_idx and pi_ not in input_places:
+            input_places.append(pi_)
 
     for m in range(nmodes):
         mode_matrix = ET.SubElement(inhibiting_param, 'subParameter')
@@ -3900,21 +4384,51 @@ def _write_distribution_param(parent: ET.Element, dist) -> None:
         file_param.set('name', 'fileName')
         value = ET.SubElement(file_param, 'value')
         value.text = str(file_path)
-    else:
-        # Default to exponential with rate 1
+    elif dist_name in ('Det', 'Gamma', 'Weibull', 'Lognormal', 'Uniform'):
+        # The renewal laws JMT has a native class for, encoded as the service
+        # writer encodes them. This used to fall through to a unit-rate
+        # exponential: a Det(5) patience reached JMT as Exp(1), and the queue
+        # abandoned 24% of its jobs against an exact 1.9%.
+        mean = float(dist.get_mean() if hasattr(dist, 'get_mean') else dist.getMean())
+        scv = float(dist.get_scv() if hasattr(dist, 'get_scv') else dist.getSCV()) \
+            if dist_name in ('Gamma', 'Weibull', 'Lognormal') else 0.0
+        if dist_name == 'Det':
+            cls_name, par_cls, label = 'DeterministicDistr', 'DeterministicDistrPar', 'Deterministic'
+            pars = [('t', mean)]
+        elif dist_name == 'Gamma':
+            cls_name, par_cls, label = 'GammaDistr', 'GammaDistrPar', 'Gamma'
+            pars = [('alpha', 1.0 / scv), ('beta', scv * mean)]
+        elif dist_name == 'Weibull':
+            from scipy.special import gamma as gamma_func
+            rval = np.sqrt(scv) ** (-1.086)  # Justus approximation (1976), as for service
+            pars = [('alpha', mean / gamma_func(1.0 + 1.0 / rval)), ('r', rval)]
+            cls_name, par_cls, label = 'Weibull', 'WeibullPar', 'Weibull'
+        elif dist_name == 'Lognormal':
+            c = np.sqrt(scv)
+            pars = [('mu', np.log(mean / np.sqrt(c * c + 1.0))), ('sigma', np.sqrt(np.log(c * c + 1.0)))]
+            cls_name, par_cls, label = 'Lognormal', 'LognormalPar', 'Lognormal'
+        else:
+            pars = [('min', float(dist._min)), ('max', float(dist._max))]
+            cls_name, par_cls, label = 'Uniform', 'UniformPar', 'Uniform'
         distr = ET.SubElement(parent, 'subParameter')
-        distr.set('classPath', 'jmt.engine.random.Exponential')
-        distr.set('name', 'Exponential')
-
+        distr.set('classPath', 'jmt.engine.random.' + cls_name)
+        distr.set('name', label)
         distr_par = ET.SubElement(parent, 'subParameter')
-        distr_par.set('classPath', 'jmt.engine.random.ExponentialPar')
+        distr_par.set('classPath', 'jmt.engine.random.' + par_cls)
         distr_par.set('name', 'distrPar')
-
-        lambda_param = ET.SubElement(distr_par, 'subParameter')
-        lambda_param.set('classPath', 'java.lang.Double')
-        lambda_param.set('name', 'lambda')
-        value = ET.SubElement(lambda_param, 'value')
-        value.text = '1.0'
+        for pname, pval in pars:
+            pnode = ET.SubElement(distr_par, 'subParameter')
+            pnode.set('classPath', 'java.lang.Double')
+            pnode.set('name', pname)
+            value = ET.SubElement(pnode, 'value')
+            value.text = '%.12f' % pval
+    else:
+        # A law this writer has no encoding for must not be swapped for a
+        # unit-rate exponential, which is what used to happen here.
+        raise LineUnsupportedError(
+            "The JMT writer cannot export a %s distribution in this position (patience, "
+            "switchover or timing strategy). Use SolverLDES." % dist_name,
+            error_id='LINE:unsupported:%s' % dist_name)
 
 
 def _hyperexp_probs_rates(proc, pie=None):
@@ -4914,6 +5428,8 @@ def _parse_jsim_results(result_path: str, sn: NetworkStruct) -> Tuple[np.ndarray
 
         for measure in root.iter('measure'):
             measure_type = measure.get('measureType', measure.get('type', ''))
+            if measure_type.startswith('Fork Join'):
+                continue  # section measures, read by _parse_jsim_fj_results
             node_name = measure.get('station', measure.get('referenceNode', ''))
             class_name = measure.get('class', measure.get('referenceUserClass', ''))
             mean_value = measure.get('meanValue', '0')
@@ -4974,8 +5490,8 @@ def _parse_jsim_results(result_path: str, sn: NetworkStruct) -> Tuple[np.ndarray
             elif 'Arrival Rate' in measure_type or 'ArvR' in measure_type:
                 A[station_idx, class_idx] = value
 
-    except Exception as e:
-        pass  # Return NaN-filled matrices on parse error
+    except (ET.ParseError, OSError):
+        pass  # Return NaN-filled matrices on an unreadable or truncated result file
 
     # Set U to 0 for Fork and Join nodes (utilization is not meaningful for these)
     # This matches MATLAB's behavior where U is initialized to zeros
@@ -4987,6 +5503,141 @@ def _parse_jsim_results(result_path: str, sn: NetworkStruct) -> Tuple[np.ndarray
                 U[i, r] = 0.0
 
     return Q, U, R, T, A
+
+
+def _parse_jsim_tardiness(result_path: str, sn: NetworkStruct):
+    """JMT's Tardiness (station x class) and System Tardiness (1 x class) measures, as getResults.m reads them.
+
+    Both start at zero, as result.Avg.Tard/SysTard do there. A System Tardiness measure carries no station
+    (saveMetric.m writes an empty referenceNode), so it is matched by class alone. A closed class keeps
+    its value only when JMT analyzed more samples than its chain holds jobs, the recurrence rule the other
+    measures follow.
+    """
+    M, K = sn.nstations, sn.nclasses
+    Tard = np.zeros((M, K))
+    SysTard = np.zeros((1, K))
+    if not os.path.exists(result_path):
+        return Tard, SysTard
+    classnames = sn.classnames if sn.classnames else [f'Class{i+1}' for i in range(K)]
+    nodenames = sn.nodenames if sn.nodenames else [f'Node{i+1}' for i in range(sn.nnodes)]
+    st_of = {}
+    for i in range(M):
+        node_idx = int(sn.stationToNode[i]) if sn.stationToNode is not None else i
+        if node_idx < len(nodenames):
+            st_of[nodenames[node_idx]] = i
+    cl_of = {classnames[r]: r for r in range(min(K, len(classnames)))}
+    njobs = np.asarray(sn.njobs, dtype=float).ravel() if sn.njobs is not None else np.full(K, np.inf)
+    try:
+        root = ET.parse(result_path).getroot()
+    except (ET.ParseError, OSError):  # unreadable or truncated result file: nothing to read
+        return Tard, SysTard
+    for measure in root.iter('measure'):
+        mtype = measure.get('measureType', measure.get('type', ''))
+        if mtype not in ('Tardiness', 'System Tardiness'):
+            continue
+        r = cl_of.get(measure.get('class', measure.get('referenceUserClass', '')))
+        if r is None:
+            continue
+        try:
+            value = float(measure.get('meanValue', '0'))
+        except ValueError:
+            continue
+        if not np.isinf(njobs[r]):
+            chain_jobs = njobs[r]
+            if getattr(sn, 'chains', None) is not None:
+                for c in range(sn.nchains):
+                    if sn.chains[c, r]:
+                        chain_jobs = sum(njobs[k] for k in range(K) if sn.chains[c, k] and not np.isinf(njobs[k]))
+                        break
+            if int(measure.get('analyzedSamples', '0')) <= chain_jobs:
+                value = 0.0
+        if mtype == 'System Tardiness':
+            SysTard[0, r] = value
+        else:
+            i = st_of.get(measure.get('station', measure.get('referenceNode', '')))
+            if i is not None:
+                Tard[i, r] = value
+    return Tard, SysTard
+
+
+def _place_util_is_qlen(sn: NetworkStruct, Q: np.ndarray, U: np.ndarray) -> None:
+    """JMT keeps no utilization at an ORDINARY Place (a storage section with no server).
+
+    A Place is an INF station, so U == Q, the value SolverCTMC, SolverSSA and SolverNC report. A
+    queueing place keeps the busy-server utilization JMT measures for its embedded queue. A place is
+    a queueing place iff some class has a service law there, the rule of C++ ``is_queueing_place``.
+    """
+    for i in range(sn.nstations):
+        node_idx = int(sn.stationToNode[i]) if sn.stationToNode is not None else i
+        if int(sn.nodetype[node_idx]) != int(NodeType.PLACE):
+            continue
+        if any(sn.procid[i, r] != ProcessType.DISABLED for r in range(sn.nclasses)):
+            continue
+        U[i, :] = Q[i, :]
+
+
+def _parse_jsim_ci(result_path: str, sn: NetworkStruct):
+    """Half-widths (upperLimit - lowerLimit)/2 of JMT's confidence intervals, as MATLAB getResults.m reads them.
+
+    Returns a dict 'Q','U','R','T','A' -> (station x class) arrays, NaN where JMT reported no interval.
+    """
+    M, K = sn.nstations, sn.nclasses
+    ci = {k: np.full((M, K), np.nan) for k in ('Q', 'U', 'R', 'T', 'A')}
+    if not os.path.exists(result_path):
+        return ci
+    classnames = sn.classnames if sn.classnames else [f'Class{i+1}' for i in range(K)]
+    nodenames = sn.nodenames if sn.nodenames else [f'Node{i+1}' for i in range(sn.nnodes)]
+    st_of = {}
+    for i in range(M):
+        node_idx = int(sn.stationToNode[i]) if sn.stationToNode is not None else i
+        if node_idx < len(nodenames):
+            st_of[nodenames[node_idx]] = i
+    cl_of = {classnames[r]: r for r in range(min(K, len(classnames)))}
+    try:
+        for measure in ET.parse(result_path).getroot().iter('measure'):
+            i = st_of.get(measure.get('station', measure.get('referenceNode', '')))
+            r = cl_of.get(measure.get('class', measure.get('referenceUserClass', '')))
+            lo, hi = measure.get('lowerLimit'), measure.get('upperLimit')
+            if i is None or r is None or lo is None or hi is None:
+                continue
+            try:
+                half = (float(hi) - float(lo)) / 2.0
+            except ValueError:
+                continue
+            mtype = measure.get('measureType', measure.get('type', ''))
+            if mtype.startswith('Fork Join'):
+                continue  # section measures, not station ones
+            key = ('Q' if 'Number of Customers' in mtype else 'U' if 'Utilization' in mtype
+                   else 'R' if 'Response Time' in mtype else 'T' if 'Throughput' in mtype
+                   else 'A' if 'Arrival Rate' in mtype else None)
+            if key is not None and np.isfinite(half):
+                ci[key][i, r] = half
+    except (ET.ParseError, OSError):  # unreadable or truncated result file: no intervals
+        pass
+    return ci
+
+
+def _inhibitor_only_arcs(sn):
+    """(place, transition) pairs with a finite inhibitor threshold but no connection between them."""
+    arcs = []
+    nodeparam = getattr(sn, 'nodeparam', None) or {}
+    cm = getattr(sn, 'connmatrix', None)
+    if cm is None:
+        return arcs
+    for t in range(sn.nnodes):
+        if sn.nodetype[t] != NodeType.TRANSITION:
+            continue
+        par = nodeparam.get(t) if isinstance(nodeparam, dict) else None
+        inh = getattr(par, 'inhibiting', None) if par is not None else None
+        if not inh:
+            continue
+        for p in range(sn.nnodes):
+            if sn.nodetype[p] != NodeType.PLACE or cm[p, t] > 0:
+                continue
+            if any(p < np.asarray(M).shape[0] and np.any(np.isfinite(np.asarray(M, dtype=float)[p, :]))
+                   for M in inh):
+                arcs.append((p, t))
+    return arcs
 
 
 def _is_jmva_method(method) -> bool:
@@ -5031,12 +5682,12 @@ def _parse_jmva_results(result_path: str, sn: NetworkStruct):
     lG = float('nan')
 
     if not os.path.exists(result_path):
-        raise RuntimeError("JMT did not output a result file, the analysis has likely failed.")
+        raise LineExternalError("JMT did not output a result file, the analysis has likely failed.", error_id='LINE:external:JMT')
 
     root = ET.parse(result_path).getroot()
     alg = root.find('./solutions/algorithm')
     if alg is None:
-        raise RuntimeError("JMVA result file carries no solution: %s" % result_path)
+        raise LineExternalError("JMVA result file carries no solution: %s" % result_path, error_id='LINE:external:JMT')
 
     normconst = alg.find('normconst')
     if normconst is not None:
@@ -5069,7 +5720,7 @@ def _parse_jmva_results(result_path: str, sn: NetworkStruct):
     for statres in alg.findall('stationresults'):
         name = statres.get('station')
         if name not in station_of_name:
-            raise RuntimeError("JMVA reported station '%s', which is not in the model" % name)
+            raise LineExternalError("JMVA reported station '%s', which is not in the model" % name, error_id='LINE:external:JMT')
         i = station_of_name[name]
         for pos, classres in enumerate(statres.findall('classresults')):
             # 'ChainNN' is written by write_jmva in chain order; the name is
@@ -5082,7 +5733,7 @@ def _parse_jmva_results(result_path: str, sn: NetworkStruct):
                 except ValueError:
                     c = pos
             if c < 0 or c >= sn.nchains:
-                raise RuntimeError("JMVA reported chain '%s', which is not in the model" % cname)
+                raise LineExternalError("JMVA reported chain '%s', which is not in the model" % cname, error_id='LINE:external:JMT')
             inchain = np.asarray(sn.inchain[c]).ravel().astype(int)
             # A multiserver Queue is written as <ldstation servers="1">, and one
             # ldstation switches JMVA to its load-dependent algorithm, whose
@@ -5174,13 +5825,15 @@ def _solve_jmva(sn: NetworkStruct, options: SolverJMTOptions, jmt_path, start_ti
         # stay derived from it (Jmt.java writes args[1] + '-result.jmva').
         model_path = os.path.join(temp_dir, 'model.jmva')
         write_jmva(sn, model_path, {'method': method, 'samples': options.samples})
-        print(f"JMT Model: {model_path}")
+        from ....constants import GlobalConstants as _GC, VerboseLevel as _VL
+        if _GC.getVerbose() == _VL.DEBUG:  # MATLAB prints the path only from jsimgView/jsimwView
+            print(f"JMT Model: {model_path}")
 
         returncode, _stdout, stderr = run_jmt(
             'mva', model_path, options.seed, jmt_jar=jmt_path, options=options,
             timeout=getattr(options, 'timeout', None), verbose=bool(options.verbose))
         if returncode != 0:
-            raise RuntimeError(f"JMVA analysis failed: {stderr}")
+            raise LineExternalError(f"JMVA analysis failed: {stderr}", error_id='LINE:external:JMT')
 
         Q, U, R, T, lG = _parse_jmva_results(result_path_for(model_path, 'mva'), sn)
     finally:
@@ -5255,9 +5908,91 @@ def _parse_jsim_fcr_results(result_path, sn):
                 Rfcr[f, :] = val
             elif 'Throughput' in mtype or 'Tput' in mtype:
                 Tfcr[f, :] = val / K
-    except Exception:
+    except (ET.ParseError, OSError):  # unreadable or truncated result file
         pass
     return Qfcr, Ufcr, Rfcr, Wfcr, Tfcr, Afcr
+
+
+def _parse_jsim_fj_results(result_path, sn, T):
+    """Fork-join section metrics from the 'Fork Join ...' measures, as MATLAB getResults.m reads them.
+
+    FJRespT and FJQLen are taken as JMT measured them at the Fork (FJQLen is an independent
+    measurement, so Little's law holds only approximately); FJTput is the class throughput JMT
+    reports at the matching Join station (T). None when the model has no Fork/Join pair.
+    """
+    from ....api.fjnative.fj_section_metrics import fj_zero_result
+    out = fj_zero_result(sn)
+    if len(out['forks']) == 0:
+        return None
+    K = sn.nclasses
+    nodenames = list(sn.nodenames)
+    classnames = list(sn.classnames)
+    fj_r = np.full((sn.nnodes, K), np.nan)
+    fj_q = np.full((sn.nnodes, K), np.nan)
+    if os.path.exists(result_path):
+        try:
+            for measure in ET.parse(result_path).getroot().iter('measure'):
+                mtype = measure.get('measureType', measure.get('type', ''))
+                if mtype not in ('Fork Join Response Time', 'Fork Join Number of Customers'):
+                    continue
+                node = measure.get('station', measure.get('referenceNode', ''))
+                cls = measure.get('class', measure.get('referenceUserClass', ''))
+                if node not in nodenames or cls not in classnames:
+                    continue
+                try:
+                    val = float(measure.get('meanValue', 'nan'))
+                except ValueError:
+                    continue
+                tgt = fj_r if mtype == 'Fork Join Response Time' else fj_q
+                tgt[nodenames.index(node), classnames.index(cls)] = val
+        except (ET.ParseError, OSError):  # unreadable or truncated result file: no section measures
+            pass
+    n2s = np.asarray(sn.nodeToStation).ravel()
+    for p, (f, j) in enumerate(zip(out['forks'], out['joins'])):
+        jst = n2s[j] if j < n2s.size else np.nan
+        for r in range(K):
+            if not np.isfinite(fj_r[f, r]):
+                continue
+            out['RespT'][p, r] = fj_r[f, r]
+            if np.isfinite(fj_q[f, r]):
+                out['QLen'][p, r] = fj_q[f, r]
+            if np.isfinite(jst) and 0 <= int(jst) < T.shape[0] and np.isfinite(T[int(jst), r]):
+                out['Tput'][p, r] = T[int(jst), r]
+    return out
+
+
+def _parse_jsim_cache_hit_results(result_path, sn):
+    """Parse the 'Cache Hit Rate' measures written by the Cache branch of the writer.
+
+    Returns {cache node index: hit probability per READ class (length nclasses)}.
+    JMT reports the measure on the hit class; it is mapped back to the read class
+    whose hit class it is, as MATLAB getResults.m does. A cache whose measure
+    is absent (no read class reached it) keeps zeros, as in MATLAB runAnalyzer.m.
+    """
+    K = sn.nclasses
+    out = {i: np.zeros(K) for i in range(sn.nnodes) if sn.nodetype[i] == NodeType.CACHE}
+    if not out or not os.path.exists(result_path):
+        return out
+    nodenames = list(sn.nodenames)
+    classnames = list(sn.classnames)
+    root = ET.parse(result_path).getroot()
+    for measure in root.iter('measure'):
+        if 'Cache Hit Rate' not in measure.get('measureType', measure.get('type', '')):
+            continue
+        node = measure.get('station', measure.get('referenceNode', ''))
+        cls = measure.get('class', measure.get('referenceUserClass', ''))
+        if node not in nodenames or cls not in classnames:
+            continue
+        i = nodenames.index(node)
+        if i not in out:
+            continue
+        h = classnames.index(cls)
+        hitclass = np.asarray(sn.nodeparam[i].hitclass).ravel()
+        for r in range(min(K, hitclass.size)):
+            if int(hitclass[r]) == h:
+                out[i][r] = float(measure.get('meanValue', '0'))
+                break
+    return out
 
 
 def _compute_region_offered(sn, model, TN):
@@ -5306,6 +6041,49 @@ def _compute_region_offered(sn, model, TN):
                             acc += TN[j, rp] * w
             offered[f, r] = acc
     return offered
+
+
+def _compute_region_carried(sn, TN):
+    """Per-class carried throughput of each finite-capacity region.
+
+    JMT's region Throughput is ONE value for all classes, and splitting it
+    evenly gave every class the same carried rate (two classes offered 0.3 and
+    0.2 were both reported carrying 0.25, so one showed a 16% loss and the other
+    none). The per-class rate is instead the class-r flow LEAVING the region,
+    read off the per-class station throughputs: sum over member stations i,
+    external stations j and classes s of TN[i, r] * rt[(i,r), (j,s)]. Departures
+    to the Sink are routed to the Source in sn.rt, so they count as leaving.
+    Returns an (nregions x nclasses) array, or None as _compute_region_offered.
+    """
+    F = int(sn.nregions) if getattr(sn, 'nregions', 0) else 0
+    if F == 0:
+        return None
+    rt = getattr(sn, 'rt', None)
+    if rt is None:
+        return None
+    rt = np.asarray(rt, dtype=float)
+    M = int(sn.nstations)
+    K = int(sn.nclasses)
+    if rt.shape != (M * K, M * K):
+        return None
+    TN = np.asarray(TN, dtype=float)
+    members = getattr(sn, 'regionmembers', None)
+    carried = np.zeros((F, K))
+    for f in range(F):
+        if members is not None and len(members) > f and members[f] is not None:
+            mask = np.asarray(members[f]).ravel().astype(bool)
+            member = set(int(i) for i in range(min(M, mask.size)) if mask[i])
+        else:
+            member = set()
+        for r in range(K):
+            acc = 0.0
+            for i in member:
+                for j in range(M):
+                    if j in member:
+                        continue
+                    acc += TN[i, r] * float(np.sum(rt[i * K + r, j * K:(j + 1) * K]))
+            carried[f, r] = acc
+    return carried
 
 
 def parse_tran_resp_t(arv_file: str, dep_file: str, class_names: List[str] = None) -> Tuple[List[np.ndarray], np.ndarray, np.ndarray]:
@@ -5695,7 +6473,9 @@ def solver_jmt(
         _write_jsim_file(sn, model_path, options, model)
 
         # Print model path (matching wrapper behavior)
-        print(f"JMT Model: {model_path}")
+        from ....constants import GlobalConstants as _GC, VerboseLevel as _VL
+        if _GC.getVerbose() == _VL.DEBUG:  # MATLAB prints the path only from jsimgView/jsimwView
+            print(f"JMT Model: {model_path}")
 
         # Wall-clock budget: only a FINITE options.timeout is one. An infinite
         # one is the default and means the caller asked for no budget, as in
@@ -5720,20 +6500,26 @@ def solver_jmt(
             # parity harness says "solver JMT missing from the recorded
             # results", indistinguishable from a solver that refused the model.
             # The budget is the caller's, so its expiry is theirs to hear about.
-            raise RuntimeError(
+            raise LineExternalError(
                 "JMT simulation exceeded the %gs wall-clock budget (options.timeout) "
                 "and was terminated after %.1fs, so it produced no result."
-                % (_tmo, time.time() - start_time)) from None
+                % (_tmo, time.time() - start_time), error_id='LINE:external:JMT') from None
         except JMTBackendError as exc:
-            raise RuntimeError(str(exc)) from None
+            raise LineExternalError(str(exc), error_id='LINE:external:JMT') from None
 
         if returncode != 0:
             stderr = _stderr
-            raise RuntimeError(f"JMT simulation failed: {stderr}")
+            raise LineExternalError(f"JMT simulation failed: {stderr}", error_id='LINE:external:JMT')
 
         # Parse results (includes arrival rates from JMT)
         Q, U, R, T, A = _parse_jsim_results(result_path, sn)
+        CI = _parse_jsim_ci(result_path, sn)
+        TardN, SysTardN = _parse_jsim_tardiness(result_path, sn)
+        _place_util_is_qlen(sn, Q, U)
+        _place_util_is_qlen(sn, CI['Q'], CI['U'])
         Qfcr, Ufcr, Rfcr, Wfcr, Tfcr, Afcr = _parse_jsim_fcr_results(result_path, sn)
+        cache_hit_prob = _parse_jsim_cache_hit_results(result_path, sn)
+        fj_metrics = _parse_jsim_fj_results(result_path, sn, T)
         # Region loss. JMT exposes no region drop measure, and its "FCR Arrival
         # Rate" reports the ADMITTED rate (equal to region throughput), so the
         # offered rate must be reconstructed by flow balance: the rate at which
@@ -5741,11 +6527,33 @@ def solver_jmt(
         # the drop. DropRateNfcr = offered - carried (region Tput), clamped at 0.
         TNfcr = None
         DropRateNfcr = None
+        QNfcr = ANfcr = RNfcr = WeightNfcr = MemOccNfcr = None
         if Tfcr is not None:
             offered = _compute_region_offered(sn, model, T)
-            TNfcr = Tfcr.copy()
+            carried = _compute_region_carried(sn, T)
+            members = getattr(sn, 'regionmembers', None)
+            F = Tfcr.shape[0]
+            if members is not None and F > 0:
+                QNfcr = np.zeros((F, sn.nclasses))
+                for f in range(F):
+                    if f < len(members) and members[f] is not None:
+                        mask = np.asarray(members[f]).ravel().astype(bool)
+                        for i in range(min(mask.size, Q.shape[0])):
+                            if mask[i]:
+                                QNfcr[f, :] += np.nan_to_num(Q[i, :])
+                ANfcr = offered
+                if carried is not None:
+                    with np.errstate(divide='ignore', invalid='ignore'):
+                        RNfcr = np.where(carried > 0, QNfcr / carried, 0.0)
+                rw = getattr(sn, 'regionweight', None)
+                rs = getattr(sn, 'regionsz', None)
+                if rw is not None and np.size(rw):
+                    WeightNfcr = QNfcr * np.atleast_2d(np.asarray(rw, dtype=float))[:F, :sn.nclasses]
+                if rs is not None and np.size(rs):
+                    MemOccNfcr = QNfcr * np.atleast_2d(np.asarray(rs, dtype=float))[:F, :sn.nclasses]
+            TNfcr = carried if carried is not None else Tfcr.copy()
             if offered is not None:
-                DropRateNfcr = np.maximum(0.0, offered - Tfcr)
+                DropRateNfcr = np.maximum(0.0, offered - TNfcr)
                 # Only DROP-rule (region drop id 1) classes lose jobs; WAITQ and
                 # blocking regions back up instead, so zero their loss.
                 regionrule = getattr(sn, 'regionrule', None)
@@ -5820,6 +6628,12 @@ def solver_jmt(
             Afcr=Afcr,
             TNfcr=TNfcr,
             DropRateNfcr=DropRateNfcr,
+            QNfcr=QNfcr, ANfcr=ANfcr, RNfcr=RNfcr, WeightNfcr=WeightNfcr, MemOccNfcr=MemOccNfcr,
+            QNCI=CI['Q'], UNCI=CI['U'], RNCI=CI['R'], TNCI=CI['T'], ANCI=CI['A'],
+            cacheHitProb=cache_hit_prob,
+            FJ=fj_metrics,
+            TardN=TardN,
+            SysTardN=SysTardN,
             runtime=runtime,
             method='jsim'
         )

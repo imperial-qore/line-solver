@@ -28,7 +28,7 @@ import static jline.GlobalConstants.NegInf;
 /**
  * Configuration options for queueing network solvers.
  * <p>
- * This class contains all configurable parameters that control solver behavior,
+ * Contains all configurable parameters that control solver behavior,
  * including convergence criteria, numerical tolerances, algorithmic choices,
  * and output preferences. Options can be customized per solver type or
  * globally across all solvers.
@@ -75,6 +75,27 @@ public class SolverOptions {
      * Initial solution for iterative solvers
      */
     public Matrix init_sol;
+
+    /**
+     * Job-level initial state for SolverLDES, one row per job:
+     * [station, class, remaining, elapsed, qage, sage, order, id].
+     * {@code remaining} is the residual service work at the station (operational
+     * time at the nominal per-server rate), -1 to draw a full service time when
+     * the job starts, or -2 to draw it conditioned on {@code elapsed} attained
+     * service. {@code qage}/{@code sage} are the times already spent at the
+     * station and in the system, {@code order} the position at the station (jobs
+     * in service first), {@code id} a caller tag returned in the departure log.
+     * Takes precedence over {@link #init_sol}. Empty when not set.
+     */
+    public Matrix init_jobs;
+
+    /**
+     * When true SolverLDES returns the job-level state at the end of the run
+     * ({@code LDESResult.finalJobs}, same layout as {@link #init_jobs}) and the
+     * departure times of tagged jobs ({@code LDESResult.jobDepartures}).
+     * Implied by a non-empty {@link #init_jobs}.
+     */
+    public boolean track_jobs;
 
     /**
      * Maximum number of iterations for iterative algorithms
@@ -206,11 +227,11 @@ public class SolverOptions {
      * every other caller unchanged.</p>
      *
      * <p>Honoured by BOTH transient fluid routes: the closing drift
-     * ({@code ClosingAndStateDepMethodsAnalyzer}) and, since 2026-09-13, the
-     * index-1 DAE ({@code DaeAnalyzer}). It matters most to the latter, whose
-     * exit SECOND moment multiplies two interpolants of the step grid together:
-     * over a horizon of 1e3 that grid holds ~26 points and the environment's
-     * answer moved by 1.3e-3 once the request was honoured.</p>
+     * ({@code ClosingAndStateDepMethodsAnalyzer}) and the index-1 DAE
+     * ({@code DaeAnalyzer}). It matters most to the latter, whose exit SECOND
+     * moment multiplies two interpolants of the step grid together: over a
+     * horizon of 1e3 that grid holds ~26 points, enough to move the
+     * environment's answer by 1.3e-3.</p>
      */
     public double[] tranpoints = null;
 
@@ -307,7 +328,6 @@ public class SolverOptions {
         this.config.eventcache = true;
         this.config.hide_immediate = false; // Default for config
         this.config.pstar = new ArrayList<>();
-        this.config.variates = "none"; // Variance reduction disabled by default
         this.config.nonmkv = "bernstein"; // Method for non-Markovian distribution conversion
         this.config.nonmkvorder = 20; // Order (number of phases) for non-Markovian approximation
         this.config.phfit = "cme"; // Surrogate family for concrete distributions
@@ -327,6 +347,8 @@ public class SolverOptions {
         this.force = false;
         this.hide_immediate = true; // Hide immediate transitions if possible
         this.init_sol = new Matrix(0, 0);
+        this.init_jobs = new Matrix(0, 0);
+        this.track_jobs = false;
         this.iter_max = 1000;
         this.iter_tol = 0.0001; // Convergence tolerance to stop iterations
         this.tol = 0.0001; // Tolerance for all other uses
@@ -387,20 +409,19 @@ public class SolverOptions {
                 break;
             case ENV:
                 this.iter_max = 100;
-                // STD like every other solver, as MATLAB and python now are:
-                // at SILENT this ensemble printed no banner of its own and
-                // could not narrate on the console either.
+                // STD like every other solver, as in MATLAB and python: at
+                // SILENT this ensemble prints no banner of its own and cannot
+                // narrate on the console either.
                 this.verbose = VerboseLevel.STD;
                 break;
             case FLUID:
                 this.config.highvar = "default";
                 // TRUE: a coordinate whose exit rate is GlobalConstants.Immediate is LINE's
-                // stand-in for infinity, not a fast rate, and every fluid route now
+                // stand-in for infinity, not a fast rate, and every fluid route
                 // stochastic-complements it out of the event set rather than integrating it
-                // (ImmediateElimination, reached through FluidHideImmediate). It read false while
-                // MATLAB's stiff slot was @ode15s, which coped; under LSODA -- which this port has
-                // always used -- a single LN task layer carrying one InfRate phase took 145 s here
-                // for the answer the reduced system returns in 0.35 s.
+                // (ImmediateElimination, reached through FluidHideImmediate). Do not default it
+                // to false: under LSODA an InfRate phase makes the system stiff, and a single LN
+                // task layer carrying one took 145 s against 0.35 s for the reduced system.
                 this.config.hide_immediate = true;
                 // No immediate_tol default: the in-code threshold is GlobalConstants.Immediate*(1-1e-2),
                 // the same rule MATLAB uses, so that only the InfRate sentinel qualifies and a
@@ -463,7 +484,8 @@ public class SolverOptions {
                 this.config.state_space_gen = "none";
                 // eventcache is set based on lang in MATLAB, but Java always uses eventcache = true
                 this.config.eventcache = true;
-                // config.warmupfrac stays null (disabled), matching MATLAB's 0.0
+                // config.warmupfrac stays null (unset), matching MATLAB's []: the SSA analyzer resolves it
+                // to 0.2 on a steady-state run of an open model and 0 otherwise (Solver_ssa_analyzer.ssaWarmupFrac)
                 break;
             case JMT:
                 // JMT removes its temporary working directory after each solve
@@ -489,121 +511,15 @@ public class SolverOptions {
         cloned.cache = this.cache;
         cloned.cutoff = this.cutoff != null ? this.cutoff.copy() : null;
 
-        // Cloning config with null checks
         if (this.config != null) {
-            cloned.config = new Config();
-            // The additionalParams map carries every config key set through
-            // Config.put -- the ones with no declared field, such as the MAM
-            // 'bgaggr'/'bgstates_max'/'qbdphases_max' and 'etaqa_trunc'. It was
-            // NOT copied here, and Solver's own constructor calls copy(), so a
-            // put() key never reached the analyzer: the solver silently ran its
-            // default while reporting the requested method, which is
-            // indistinguishable from the option having no effect at all.
-            cloned.config.additionalParams = new java.util.HashMap<>(this.config.additionalParams);
-            // NOTE: the rest of this clone is field-by-field, so a declared
-            // Config field added without a line here is silently dropped on
-            // every copy().
-            cloned.config.slotted = this.config.slotted;
-            cloned.config.slotlength = this.config.slotlength;
-            cloned.config.highvar = this.config.highvar;
-            cloned.config.fluid_earlystop = this.config.fluid_earlystop;
-            cloned.config.warmupfrac = this.config.warmupfrac;
-            cloned.config.multiserver = this.config.multiserver;
-            cloned.config.aghq_nodes = this.config.aghq_nodes;
-            cloned.config.mcmc_batches = this.config.mcmc_batches;
-            cloned.config.mcmc_burnin = this.config.mcmc_burnin;
-            cloned.config.np_priority = this.config.np_priority;
-            cloned.config.pstar = this.config.pstar != null ? new ArrayList<>(this.config.pstar) : null;
-            cloned.config.variates = this.config.variates;
-            cloned.config.fork_join = this.config.fork_join;
-            cloned.config.sjn_lattice_max = this.config.sjn_lattice_max;
-            cloned.config.sjn_ns = this.config.sjn_ns;
-            cloned.config.sjn_lfactor = this.config.sjn_lfactor;
-            cloned.config.sjn_umax = this.config.sjn_umax;
-            cloned.config.fj_warmstart = this.config.fj_warmstart;
-            cloned.config.map_env = this.config.map_env;
-            cloned.config.map_env_method = this.config.map_env_method;
-            cloned.config.map_env_maxstages = this.config.map_env_maxstages;
-            cloned.config.merge = this.config.merge;
-            cloned.config.warmup = this.config.warmup;
-            cloned.config.compress = this.config.compress;
-            cloned.config.space_max = this.config.space_max;
-            cloned.config.interlocking = this.config.interlocking;
-            cloned.config.interlock_method = this.config.interlock_method;
-            cloned.config.interlock_maxpaths = this.config.interlock_maxpaths;
-            cloned.config.interlock_refpath_scope = this.config.interlock_refpath_scope;
-            cloned.config.interlock = this.config.interlock != null ? this.config.interlock.copy() : null;
-            cloned.config.interlock_chain = this.config.interlock_chain != null ? this.config.interlock_chain.copy() : null;
-            cloned.config.layering = this.config.layering;
-            cloned.config.layer_init = this.config.layer_init;
-            cloned.config.eventcache = this.config.eventcache;
-            cloned.config.hide_immediate = this.config.hide_immediate;
-            cloned.config.state_space_gen = this.config.state_space_gen;
-            cloned.config.nonmkv = this.config.nonmkv;
-            cloned.config.nonmkvorder = this.config.nonmkvorder;
-            cloned.config.phfit = this.config.phfit;
-            cloned.config.preserveDet = this.config.preserveDet;
-            cloned.config.da = this.config.da;
-            cloned.config.da_iter = this.config.da_iter;
-            cloned.config.relax = this.config.relax;
-            cloned.config.relax_factor = this.config.relax_factor;
-            cloned.config.relax_min = this.config.relax_min;
-            cloned.config.relax_history = this.config.relax_history;
-            cloned.config.stochiter = this.config.stochiter;
-            cloned.config.stochiter_alpha = this.config.stochiter_alpha;
-            cloned.config.stochiter_a0 = this.config.stochiter_a0;
-            cloned.config.stochiter_burnin = this.config.stochiter_burnin;
-            cloned.config.stochiter_conseq = this.config.stochiter_conseq;
-            cloned.config.num_cdf_pts = this.config.num_cdf_pts;
-            cloned.config.remote = this.config.remote;
-            cloned.config.remote_url = this.config.remote_url;
-            cloned.config.symbolic = this.config.symbolic;
-            cloned.config.symbolic_timeout = this.config.symbolic_timeout;
-            cloned.config.tbi_tol = this.config.tbi_tol;
-            cloned.config.tbi_iter_max = this.config.tbi_iter_max;
-            cloned.config.gmres_restart = this.config.gmres_restart;
-            cloned.config.tbi_cellsize = this.config.tbi_cellsize;
-            cloned.config.tbi_cells = this.config.tbi_cells;
-            cloned.config.rate_traj_tgrid = this.config.rate_traj_tgrid != null
-                    ? this.config.rate_traj_tgrid.clone() : null;
-            cloned.config.rate_traj_mmat = this.config.rate_traj_mmat != null
-                    ? this.config.rate_traj_mmat.copy() : null;
-            cloned.config.nhpp_sched = this.config.nhpp_sched != null
-                    ? new ArrayList<>(this.config.nhpp_sched) : null;
-            cloned.config.rate_sched = this.config.rate_sched != null
-                    ? new ArrayList<>(this.config.rate_sched) : null;
-            cloned.config.ctmc_tv_ngrid = this.config.ctmc_tv_ngrid;
-            cloned.config.transient_method = this.config.transient_method;
-            cloned.config.fau_epsilon = this.config.fau_epsilon;
-            cloned.config.fau_delta = this.config.fau_delta;
-            cloned.config.fau_ngrid = this.config.fau_ngrid;
-            cloned.config.ln_transient = this.config.ln_transient;
-            cloned.config.ln_transient_channels = this.config.ln_transient_channels;
-            cloned.config.ln_transient_iter_max = this.config.ln_transient_iter_max;
-            cloned.config.ln_transient_tol = this.config.ln_transient_tol;
-            cloned.config.orbit_maxlevel = this.config.orbit_maxlevel;
-            cloned.config.orbit_tailtol = this.config.orbit_tailtol;
-            cloned.config.kp_init_sol = this.config.kp_init_sol != null
-                    ? this.config.kp_init_sol.clone() : null;
-            cloned.config.init_cov = this.config.init_cov != null
-                    ? new Matrix(this.config.init_cov) : null;
-            cloned.config.init_qlen = this.config.init_qlen != null
-                    ? new Matrix(this.config.init_qlen) : null;
-            cloned.config.init_qcov = this.config.init_qcov != null
-                    ? new Matrix(this.config.init_qcov) : null;
-            cloned.config.moment_sigma2 = this.config.moment_sigma2 != null
-                    ? this.config.moment_sigma2.clone() : null;
-            cloned.config.moment_cov = this.config.moment_cov != null
-                    ? this.config.moment_cov.clone() : null;
-            cloned.config.moment_maxstate = this.config.moment_maxstate;
-            cloned.config.dae_maxstate = this.config.dae_maxstate;
-            cloned.config.dae_maxcov = this.config.dae_maxcov;
-            cloned.config.replications = this.config.replications;
+            cloned.config = this.config.copy();
         }
 
         cloned.force = this.force;
         cloned.hide_immediate = this.hide_immediate;
         cloned.init_sol = this.init_sol != null ? this.init_sol : new Matrix(0, 0);
+        cloned.init_jobs = this.init_jobs != null ? this.init_jobs : new Matrix(0, 0);
+        cloned.track_jobs = this.track_jobs;
         cloned.iter_max = this.iter_max;
         cloned.iter_tol = this.iter_tol;
         cloned.tol = this.tol;
@@ -858,7 +774,8 @@ public class SolverOptions {
             java.lang.reflect.Field mxstepField = LSODA.class.getDeclaredField("mxstep");
             mxstepField.setAccessible(true);
             mxstepField.setInt(solver, maxSteps);
-        } catch (Exception ignored) {
+        } catch (NoSuchFieldException | IllegalAccessException e) {
+            throw new IllegalStateException("cannot set LSODA mxstep (library layout changed?): " + e, e);
         }
     }
 
@@ -905,11 +822,20 @@ public class SolverOptions {
         public Boolean fluid_earlystop;
 
         /**
-         * SSA warmup discard fraction. When set and positive the serial SSA
-         * engine discards this fraction of the collected trajectory from the
-         * mean estimates (mirroring MATLAB solver_ssa.m) and the batch-means
-         * confidence intervals use it as their transient discard; null or 0
-         * disables the mean discard and the CI falls back to its legacy 10%.
+         * Fluid Petri route (FSPN): how a fluid level held at a bound is reported. 'reflect' (null, the
+         * default) reports the bound itself; 'diffusion' reports the mean of a Brownian motion reflected
+         * on [0, B] with the unthrottled mean drift and the linear-noise variance rate of the net inflow.
+         */
+        public String fluid_boundary;
+
+        /**
+         * SSA warmup discard fraction. Every SSA engine (NRM, serial, parallel)
+         * discards this fraction of the requested samples from the mean estimates
+         * and the batch-means confidence intervals use it as their transient
+         * discard. Null (the default) resolves in
+         * {@code Solver_ssa_analyzer.ssaWarmupFrac}: 0.2 on a steady-state run of a
+         * model with an open class, 0 otherwise, sample paths included. An explicit
+         * value, 0 included, is used as given; at 0 the CI falls back to its legacy 10%.
          */
         public Double warmupfrac;
 
@@ -946,17 +872,18 @@ public class SolverOptions {
         public Integer mdd_maxiter;
 
         /**
-         * Number of non-overlapping batches the Chen-O'Cinneide MCMC estimator
-         * (Pfqn_mcmc) splits its run into for the batch-means confidence
-         * intervals; null keeps the 30 of Schmeiser (1982), the count used in
-         * the tables of the paper.
-         */
-        /**
          * options.config.aghq_nodes: nodes per simplex direction of the adaptive
          * Gauss-Hermite rule. q = 1 reproduces pfqn_le; the rule costs q^(M-1)
          * evaluations, so the default stays small.
          */
         public Integer aghq_nodes;
+
+        /**
+         * Number of non-overlapping batches the Chen-O'Cinneide MCMC estimator
+         * (Pfqn_mcmc) splits its run into for the batch-means confidence
+         * intervals; null keeps the 30 of Schmeiser (1982), the count used in
+         * the tables of the paper.
+         */
         public Integer mcmc_batches;
 
         /**
@@ -1024,27 +951,16 @@ public class SolverOptions {
         public Double rqt_alpha_s;
 
         /**
-         * Variance reduction technique for LDES simulation.
-         * <p>Available options:</p>
-         * <ul>
-         *   <li><b>"none"</b>: No variance reduction (standard simulation)</li>
-         *   <li><b>"antithetic"</b>: Antithetic variates using synchronized 1-U method.
-         *       Generates paired samples with negative correlation by using antithetic
-         *       variates to reduce variance through negative correlation.</li>
-         *   <li><b>"control"</b>: Control variates using mean-based correction.
-         *       Applies post-hoc corrections based on deviation of sampled means
-         *       from known theoretical means (E[arrival]=1/λ, E[service]=1/μ).</li>
-         *   <li><b>"both"</b>: Combined antithetic and control variates</li>
-         * </ul>
-         * <p>Default: "none"</p>
-         */
-        public String variates;
-
-        /**
          * Alpha parameter for Env solver Courtois decomposition (default: 0.015)
          * Controls the coupling threshold for environment state grouping
          */
         public Double env_alpha;
+
+        /**
+         * SolverENV method 'occupation': initial probability of each environment stage, a vector over the stages.
+         * Null (default) = the first stage.
+         */
+        public double[] env_init;
 
         /**
          * Fork-join handling strategy
@@ -1179,6 +1095,12 @@ public class SolverOptions {
          * <p>Default: 20</p>
          */
         public int nonmkvorder = 20;
+        /**
+         * Independent replications of SSA method 'parallel', fixed so the answer depends on
+         * (seed, samples, nreplicas) and not on the worker count (solver_ssa_analyzer_parallel.m).
+         * <p>Default: 8</p>
+         */
+        public int nreplicas = 8;
         /**
          * Family used when a concrete distribution is replaced by a Markovian surrogate:
          * "cme" fits a concentrated matrix exponential plus an exponential tail, "ph"
@@ -1634,6 +1556,14 @@ public class SolverOptions {
         public double orbit_tailtol = 1e-6;
 
         /**
+         * Number of regimes of the piecewise-constant patience CDF in the MAM
+         * MAP/M/s+G reneging analyzer; they span the patience up to its 1-1e-4
+         * quantile. Mirrors {@code options.config.mapmsg_quantization}.
+         * <p>Default: 81</p>
+         */
+        public int mapmsg_quantization = 81;
+
+        /**
          * SolverJMT transient ensemble: number of independent seeded JSIM runs averaged
          * onto a common time grid when method is 'default' and timespan[1] is finite.
          * Replication k (1-based) runs with seed + k - 1. Mirrors the MATLAB
@@ -1648,9 +1578,19 @@ public class SolverOptions {
         private java.util.Map<String, Object> additionalParams = new java.util.HashMap<>();
 
         /**
-         * Store a configuration parameter
+         * Store a configuration parameter. The key must be an options.config key of
+         * doc/line-config.schema.json (see {@link ConfigSchema}); one carried by a typed field of
+         * this class sets that field, the others go to the additional-parameter map.
+         *
+         * @throws jline.io.LineException when the key is unknown, read from another options class,
+         *                         or not implemented by the JAR (and the value is not its default)
          */
         public void put(String key, Object value) {
+            ConfigValidator.put(this, key, value);
+        }
+
+        /** Stores an already-validated additional parameter; only {@link ConfigValidator} calls it. */
+        void putValidated(String key, Object value) {
             additionalParams.put(key, value);
         }
 
@@ -1666,6 +1606,61 @@ public class SolverOptions {
          */
         public boolean containsKey(String key) {
             return additionalParams.containsKey(key);
+        }
+
+        /**
+         * A deep copy of every field, read by reflection so a field added to this class is copied
+         * without a line of its own (the former field-by-field clone silently dropped 18 of them).
+         * Matrices, arrays, lists and maps are copied; strings, boxed numbers and other values are shared.
+         */
+        public Config copy() {
+            Config cloned = new Config();
+            for (java.lang.reflect.Field f : Config.class.getDeclaredFields()) {
+                int mod = f.getModifiers();
+                if (java.lang.reflect.Modifier.isStatic(mod) || java.lang.reflect.Modifier.isFinal(mod)
+                        || f.isSynthetic()) {
+                    continue;
+                }
+                try {
+                    f.setAccessible(true);
+                    f.set(cloned, deepCopy(f.get(this)));
+                } catch (IllegalAccessException e) {
+                    throw new IllegalStateException("cannot copy SolverOptions.Config." + f.getName(), e);
+                }
+            }
+            return cloned;
+        }
+
+        private static Object deepCopy(Object v) {
+            if (v == null) {
+                return null;
+            }
+            if (v instanceof Matrix) {
+                return ((Matrix) v).copy();
+            }
+            if (v.getClass().isArray()) {
+                int n = java.lang.reflect.Array.getLength(v);
+                Object a = java.lang.reflect.Array.newInstance(v.getClass().getComponentType(), n);
+                for (int i = 0; i < n; i++) {
+                    java.lang.reflect.Array.set(a, i, deepCopy(java.lang.reflect.Array.get(v, i)));
+                }
+                return a;
+            }
+            if (v instanceof List) {
+                List<Object> l = new ArrayList<Object>();
+                for (Object o : (List<?>) v) {
+                    l.add(deepCopy(o));
+                }
+                return l;
+            }
+            if (v instanceof java.util.Map) {
+                java.util.Map<Object, Object> m = new java.util.HashMap<Object, Object>();
+                for (java.util.Map.Entry<?, ?> e : ((java.util.Map<?, ?>) v).entrySet()) {
+                    m.put(e.getKey(), deepCopy(e.getValue()));
+                }
+                return m;
+            }
+            return v;
         }
     }
 

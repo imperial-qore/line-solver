@@ -13,6 +13,7 @@ import jline.examples.java.basic.MixedExamples;
 import jline.examples.java.basic.OpenExamples;
 import jline.examples.java.basic.PrioExamples;
 import jline.examples.java.basic.StochPetriNetExamples;
+import jline.examples.java.basic.WorkflowNetExamples;
 
 import java.util.Scanner;
 import java.util.concurrent.Callable;
@@ -66,6 +67,10 @@ public class BasicExamples {
 
             System.out.println("--- Running StochPetriNetExamples ---");
             runWithTimeout(() -> { StochPetriNetExamples.main(args); return null; }, "StochPetriNetExamples");
+            pauseForUser();
+
+            System.out.println("--- Running WorkflowNetExamples ---");
+            runWithTimeout(() -> { WorkflowNetExamples.main(args); return null; }, "WorkflowNetExamples");
             System.out.println();
 
             System.out.println("=== All Basic Examples Completed ===");

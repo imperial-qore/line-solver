@@ -52,6 +52,7 @@ class SymODEs:
         self.W = None
         self.Alambda = None
         self.isSource = None
+        self.isInfStation = None
         self.smoothing = None
         self.pstar = None
         self.keep = None
@@ -258,13 +259,15 @@ def _build_wform(sys, sn, ph, options, M, K):
     sys.nstates = len(keep)
     sys.S = S
     sys.isSource = np.array([sys.sched[s] == SchedStrategy.EXT for s in sys.stateStation])
+    # S holds the population at an INF station, so isinf(S) cannot tell one
+    # apart; the drift needs the original flag (pnorm_theta leaves INF linear)
+    sys.isInfStation = np.isinf(np.asarray(sn.nservers, dtype=float).flatten())
 
-    # smoothing selection mirrors the pstar gate of the matrix method
-    pstar = getattr(options, 'pstar', None)
-    if pstar is not None:
-        pstar_arr = np.asarray(pstar, dtype=float).flatten()
-        if pstar_arr.size == 1:
-            pstar_arr = np.full(M, pstar_arr[0])
+    # smoothing selection is the matrix method's own (fluid_pstar, MATLAB fluid_pstar.m),
+    # so 'pnorm' without an explicit exponent exports the p = 20 drift it integrates
+    from .fluid_pstar import fluid_pstar
+    use_pnorm, pstar_arr = fluid_pstar(str(options.method), options, M)
+    if use_pnorm:
         sys.smoothing = 'pnorm'
         sys.pstar = pstar_arr
     else:
@@ -701,7 +704,7 @@ def _build_terms(sys):
         for v in range(n):
             if not sys.isSource[v]:
                 i = sys.stateStation[v]
-                var_type[v] = 'lin' if np.isinf(sys.S[i]) else sys.smoothing
+                var_type[v] = 'lin' if sys.isInfStation[i] else sys.smoothing
                 var_station[v] = i
                 var_class[v] = sys.stateClass[v]
         const_term = sys.Alambda.copy()
@@ -895,6 +898,214 @@ def state_variables(sys):
     return ['x%d' % (s + 1) for s in range(sys.nstates)]
 
 
+def conservation_constraints(sys, sn):
+    """Linear invariants of the exported drift, as expressions g(x) = 0.
+
+    The drift conserves the population of every closed chain, and the mass
+    held at each (Source, class), but f(x) = 0 cannot see either: on its own it
+    is solved by one point per population, a continuum that the computer
+    algebra engine either returns as a free-parameter family or never finishes
+    on (p-norm radicals). These are the equations that pin the equilibrium down,
+    sent as the "constraints" of the /fluid/odes request.
+
+    Args:
+        sys: SymODEs instance
+        sn: NetworkStruct the system was built from
+
+    Returns:
+        list of expression strings, each meaning expr = 0
+    """
+    variables = state_variables(sys)
+    chains = np.atleast_2d(np.asarray(sn.chains, dtype=float))
+    njobs = np.asarray(sn.njobs, dtype=float).flatten()
+    # Read the Source from the station's scheduling, as the JAR does: sys.isSource
+    # is set only by the w-form builder, so softmin/closing/statedep leave it None.
+    is_source = [sys.sched[int(sys.stateStation[s])] == SchedStrategy.EXT
+                 for s in range(sys.nstates)]
+    cons = []
+    for c in range(chains.shape[0]):
+        classes = np.where(chains[c, :] > 0)[0]
+        if len(classes) == 0 or not np.all(np.isfinite(njobs[classes])):
+            continue
+        states = [s for s in range(sys.nstates)
+                  if not is_source[s] and int(sys.stateClass[s]) in classes]
+        if states:
+            cons.append('%s - %s' % (' + '.join(variables[s] for s in states),
+                                     _num(float(np.sum(njobs[classes])))))
+    groups = {}
+    for s in range(sys.nstates):
+        if is_source[s]:
+            groups.setdefault((int(sys.stateStation[s]), int(sys.stateClass[s])), []).append(s)
+    for key in sorted(groups):
+        states = groups[key]
+        cons.append('%s - %s' % (' + '.join(variables[s] for s in states),
+                                 _num(float(np.sum(sys.x0[states])))))
+    return cons
+
+
+def _vanishes(u, r, prec):
+    """True if the univariate Poly u is zero at r, relative to the size of its
+    terms there (the eliminants carry coefficients of 1e17 and beyond)."""
+    import sympy
+    scale = sum(abs(sympy.N(c, prec)) * abs(r) ** e[0] for e, c in u.terms())
+    return abs(u.eval(r)) <= sympy.Float('1e-30', prec) * (1 + scale)
+
+
+def algebraic_equilibria(exprs, cons, syms, nonnegative=True):
+    """Real solutions of exprs = 0, cons = 0 for an algebraic drift, or None.
+
+    Native (sympy) twin of _algebraic_equilibria in io/sage/server.py. The
+    p-norm drift carries radicals b^(m/n), on which sympy.solve does not
+    finish; each distinct radical becomes an auxiliary y with y^n = b, so the
+    system is polynomial over QQ. The y are eliminated by a lex Groebner basis,
+    the real points of the remaining zero-dimensional ideal are taken, and
+    each is checked against the ORIGINAL system at 60 digits, since elimination
+    merges root branches. Values are exact up to quadratic irrationals, else
+    30-digit decimals.
+
+    Args:
+        exprs: drift expressions (sympy)
+        cons: constraint expressions g with g = 0 (sympy)
+        syms: state symbols
+        nonnegative: drop points with a negative coordinate
+
+    Returns:
+        list of dicts {name: value string}, or None when the system is not
+        algebraic (min, exp, free symbols) or its solution set is not finite,
+        in which case the caller falls back to sympy.solve.
+    """
+    import sympy
+    xset = set(syms)
+    aux = []  # (y, base, n), one per distinct radical base and index
+
+    def walk(e):
+        if e.is_Rational:
+            return e
+        if e.is_Float:
+            # decimal text such as FineTol 1e-08, read exactly as the service does
+            return sympy.Rational(str(e))
+        if e.is_Symbol:
+            if e not in xset:
+                return None
+            return e
+        if e.is_Add or e.is_Mul:
+            args = [walk(a) for a in e.args]
+            if any(a is None for a in args):
+                return None
+            return e.func(*args)
+        if e.is_Pow and e.exp.is_Rational:
+            b = walk(e.base)
+            if b is None:
+                return None
+            q = e.exp
+            if q.q == 1:
+                return b ** q.p
+            for (y, bb, nn) in aux:
+                if nn == q.q and sympy.simplify(bb - b) == 0:
+                    return y ** q.p
+            y = sympy.Symbol('lineaux%d' % len(aux))
+            aux.append((y, b, q.q))
+            return y ** q.p
+        return None
+
+    polys = []
+    for e in list(exprs) + list(cons):
+        w = walk(sympy.sympify(e))
+        if w is None:
+            return None
+        num, _ = sympy.fraction(sympy.together(w))
+        num = sympy.expand(num)
+        if num != 0:
+            polys.append(num)
+    for (y, b, n) in aux:
+        bn, bd = sympy.fraction(sympy.together(b))
+        polys.append(sympy.expand(y ** n * bd - bn))
+    ys = [y for (y, _, _) in aux]
+    gens = ys + list(syms)
+    try:
+        G = sympy.groebner(polys, *gens, order='lex')
+    except (sympy.PolynomialError, sympy.polys.polyerrors.CoercionFailed):
+        return None
+    if list(G.exprs) == [1]:
+        return []
+    Jx = [p for p in G.exprs if not (p.free_symbols & set(ys))]
+    if not Jx:
+        return None
+    Gx = sympy.groebner(Jx, *syms, order='lex')
+    if not Gx.is_zero_dimensional:
+        return None
+    # Real points by back-substitution through the triangular lex basis: the
+    # last variable from the exact real roots of its univariate polynomial,
+    # each earlier one from the common real roots, at 60 digits, of the basis
+    # polynomials that become univariate in it. (solve_poly_system returns
+    # only the roots it can write in radicals, which drops every point of a
+    # degree-16 eliminant.)
+    prec = 60
+    tol = sympy.Float('1e-40', prec)
+    basis = list(Gx.exprs)
+    nx = len(syms)
+    partial = [dict()]
+    for k in range(nx - 1, -1, -1):
+        xk = syms[k]
+        later = set(syms[k + 1:])
+        own = [b for b in basis if xk in b.free_symbols
+               and not (b.free_symbols - later - {xk})]
+        nxt = []
+        for pt in partial:
+            uni = [sympy.Poly(sympy.N(b.subs(pt), prec), xk) for b in own] if pt \
+                else [sympy.Poly(b, xk) for b in own]
+            uni = [u for u in uni if u.degree() > 0]
+            if not uni:
+                return None  # not triangular in this order: let solve() try
+            lead = min(uni, key=lambda u: u.degree())
+            if pt:
+                cands = [r for r in lead.nroots(n=prec, maxsteps=200)
+                         if abs(sympy.im(r)) <= tol * (1 + abs(r))]
+                cands = [sympy.re(r) for r in cands]
+            else:
+                cands = [sympy.N(r, prec) for r in sympy.real_roots(lead)]
+            for r in cands:
+                if all(_vanishes(u, r, prec) for u in uni):
+                    q = dict(pt)
+                    q[xk] = r
+                    nxt.append(q)
+        partial = nxt
+    # the check runs on exact coefficients: a 15-digit Float such as FineTol
+    # would cap the residual near 1e-25 and reject every true point
+    checks = [sympy.sympify(c) for c in list(exprs) + list(cons)]
+    checks = [c.xreplace(dict((fl, sympy.Rational(str(fl))) for fl in c.atoms(sympy.Float)))
+              for c in checks]
+    sols = []
+    for pt in partial:
+        if nonnegative and any(pt[x] < 0 for x in syms):
+            continue
+        scale = 1 + max(abs(pt[x]) for x in syms)
+        if any(abs(sympy.N(sympy.sympify(c).subs(pt), prec)) > sympy.Float('1e-30', prec) * scale
+               for c in checks):
+            continue
+        row = {}
+        for k, x in enumerate(syms):
+            v = pt[x]
+            # the irreducible factor of x's eliminant that v is a root of is its
+            # minimal polynomial: exact up to degree 2, as the service prints
+            others = [y for y in syms if y != x]
+            elim = [b for b in sympy.groebner(basis, *(others + [x]), order='lex').exprs
+                    if b.free_symbols <= {x}]
+            text = None
+            if elim:
+                for fac, _ in sympy.factor_list(elim[-1], x)[1]:
+                    fp = sympy.Poly(fac, x)
+                    if _vanishes(fp, v, prec):
+                        if fp.degree() <= 2:
+                            best = min(sympy.roots(fp, x).keys(),
+                                       key=lambda w: abs(sympy.N(w, prec) - v))
+                            text = str(sympy.radsimp(best)).replace('**', '^')
+                        break
+            row[str(x)] = text if text is not None else str(sympy.Float(v, 30))
+        sols.append(row)
+    return sols
+
+
 def symbolic_drift(sys):
     """Right-hand side of the ODE system as expression strings, one per state
     variable, in the format the symbolic backend parses.
@@ -953,7 +1164,9 @@ def _wform_drift(sys, variables, eps0):
         ni = _station_sum(sys, i, variables, eps0)
         S = float(sys.S[i])
         p = float(sys.pstar[i])
-        if S <= 0 or p <= 0:
+        # An INF station has no min() to smooth: theta is linear there, as in
+        # pnorm_theta of the integrated drift and in MATLAB exportODEs.
+        if S <= 0 or p <= 0 or sys.isInfStation[i]:
             theta[s] = variables[s]
         else:
             theta[s] = '%s/(1 + (%s/%s)^%s)^(1/%s)' % (

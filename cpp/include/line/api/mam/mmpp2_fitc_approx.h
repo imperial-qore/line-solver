@@ -52,12 +52,8 @@
  * compares false against the incumbent sum of squares and is therefore
  * rejected by the Levenberg-Marquardt loop, which then increases its damping.
  *
- * REFERENCE DEFECT (matlab/lib/kpctoolbox/mmpp/mmpp2_fitc_approx.m): when
- * t1 == t2 the local xbt2 is never assigned, yet it is used unconditionally
- * two lines later in the expression for xm3t2. Calling the reference with
- * t1 == t2 therefore raises "Unrecognized function or variable 'xbt2'". This
- * port sets xbt2 = xbt1 in that case, which is what the value means, and drops
- * the duplicated IDC residual, matching the JAR. MATLAB was NOT edited.
+ * When t1 == t2, xbt2 = xbt1 and the duplicated IDC residual is dropped,
+ * matching the JAR; the t2 branch alone would leave xbt2 unassigned.
  *
  * Gated on transcendental arithmetic: exponentials in the IDC and third-moment
  * expressions, and tolerance-driven optimization.

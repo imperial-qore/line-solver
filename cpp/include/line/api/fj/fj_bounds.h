@@ -45,7 +45,7 @@ FJBoundsResult<T> fj_bounds(unsigned K, const T& lambda, const T& mu) {
     detail::require_positive_K(K, "fj_bounds");
     const T one = num_traits<T>::from_int(1);
     const T rho = lambda / mu;
-    if (rho >= one) throw NumericError("fj_bounds: unstable system, rho = lambda/mu >= 1");
+    if (rho >= one) throw NumericError(ErrorKind{"Instability"}, "fj_bounds: unstable system, rho = lambda/mu >= 1");
 
     const T H_K = fj_harmonic<T>(K);
     const T Rmax = H_K / (mu * (one - rho));

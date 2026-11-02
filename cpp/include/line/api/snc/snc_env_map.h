@@ -54,10 +54,10 @@ namespace snc {
  * @param theta Chernoff parameter, theta > 0
  */
 inline Env snc_env_map(const Matrix<double>& D0, const Matrix<double>& D1, double theta) {
-    if (theta <= 0) throw UnsupportedError("snc_env_map: theta must be positive");
+    if (theta <= 0) throw InputError(ErrorKind{"Argument"}, "snc_env_map: theta must be positive");
     const std::size_t n = D0.rows();
     if (D0.cols() != n || D1.rows() != n || D1.cols() != n)
-        throw UnsupportedError("snc_env_map: D0 and D1 must be square and of equal size");
+        throw InputError(ErrorKind{"Argument"}, "snc_env_map: D0 and D1 must be square and of equal size");
 
     std::vector<std::vector<double>> A(n, std::vector<double>(n, 0.0));
     const double etheta = std::exp(theta);
@@ -80,7 +80,7 @@ inline Env snc_env_map(const Matrix<double>& D0, const Matrix<double>& D1, doubl
         double norm = 0.0;
         for (std::size_t i = 0; i < n; ++i) norm = std::max(norm, std::fabs(w[i]));
         if (!(norm > 0))
-            throw UnsupportedError(
+            throw InputError(ErrorKind{"Argument"},
                 "snc_env_map: MAP is not irreducible: the Perron eigenvector is not positive");
         double delta = 0.0;
         for (std::size_t i = 0; i < n; ++i) {
@@ -97,7 +97,7 @@ inline Env snc_env_map(const Matrix<double>& D0, const Matrix<double>& D1, doubl
         vmax = std::max(vmax, v[i]);
     }
     if (!(vmin > 0))
-        throw UnsupportedError(
+        throw InputError(ErrorKind{"Argument"},
             "snc_env_map: MAP is not irreducible: the Perron eigenvector is not positive");
     return Env{std::log(vmax / vmin) / theta, (lambdaShift - shift) / theta};
 }

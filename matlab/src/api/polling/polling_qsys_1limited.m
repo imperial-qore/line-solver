@@ -34,6 +34,11 @@ end
 function W=onelimited(n,rho,delta2,lambda,b2,rho1,R)
 W = zeros(1,n);
 for i=1:n
+    % Queue i is stable while rho + lambda_i R < 1. Past the boundary the formula turns negative, but the wait diverges.
+    if 1-rho-lambda(i)*R <= 0
+        W(i)=Inf;
+        continue
+    end
     W(i)=(1-rho+rho1(i))/(1-rho-lambda(i)*R);
     W(i)=W(i)*(1-rho)/((1-rho)*rho+sum(rho1.^2));
     W(i)=W(i)*(rho/(2*(1-rho))*sum(lambda*b2(:))+rho*sum(delta2)/2/R + R/(2*(1-rho))*(rho1(i)*(1+rho1(i))));

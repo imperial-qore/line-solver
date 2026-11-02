@@ -18,7 +18,7 @@ def tget(df, *args):
     """
     Extract specific rows/columns from LINE result tables.
 
-    This function filters and selects data from pandas DataFrames containing
+    Filters and selects data from pandas DataFrames containing
     LINE solver results based on station names, job class names, or other
     identifiers.
 

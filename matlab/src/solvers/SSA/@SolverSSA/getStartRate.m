@@ -25,7 +25,7 @@ if isempty(self.result) || ~isfield(self.result,'startRate') || isempty(self.res
     self.runAnalyzer(options);
 end
 if ~isfield(self.result,'startRate') || isempty(self.result.startRate)
-    line_error(mfilename,'This solver run produced no START rates; they are available for lang=''matlab'' runs only.');
+    line_error('LINE:unsupported:Backend', mfilename,'This solver run produced no START rates; they are available for lang=''matlab'' runs only.');
 end
 StartN = self.result.startRate;
 end

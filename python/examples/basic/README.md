@@ -13,6 +13,7 @@ This directory contains Jupyter notebook examples demonstrating various features
 - **openQN/** - Open queueing network models
 - **prioModel/** - Priority queueing examples
 - **stochPetriNet/** - Stochastic Petri net examples
+- **wfnet/** - Workflow net (WF-net) soundness, exact cycle time and compilation to networks
 - **workflowModels/** - Workflow modeling examples
 
 ## Running Examples

@@ -181,7 +181,7 @@ private:
             T sden = num_traits<T>::from_int(0);
             for (std::size_t i : active) sden += theta[i] * (one - PIHIT(mask, cjx, i));
             if (sden == num_traits<T>::from_int(0))
-                throw NumericError("retrieval_mva: degenerate list occupancy (zero denominator)");
+                throw NumericError(ErrorKind{"Degenerate"}, "retrieval_mva: degenerate list occupancy (zero denominator)");
             const T xi_j = num_traits<T>::from_int(static_cast<long>(c[j])) / sden;
             for (std::size_t i : active)
                 PIJ(mask, ci, i, j) = theta[i] * xi_j * (one - PIHIT(mask, cjx, i));
@@ -255,7 +255,7 @@ RetrievalMvaResult<T> retrieval_mva(const std::vector<int>& m, const std::vector
     for (int x : m)
         if (x < 0) throw InputError("retrieval_mva: negative list capacity");
     if (n > 8 * sizeof(std::size_t) - 1)
-        throw UnsupportedError("retrieval_mva: too many items for a bitmask subset enumeration");
+        throw UnsupportedError(ErrorKind{"StateSpace"}, "retrieval_mva: too many items for a bitmask subset enumeration");
     detail::RetrievalMvaSolver<T> solver(m, lambda, eta, gamma);
     return solver.run();
 }

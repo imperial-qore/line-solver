@@ -28,6 +28,8 @@ elseif ni > 10
     line_warning(mfilename, 'Per-item cache occupancy (getAvgItemTable) requires the exact algorithm for RR/FIFO and is skipped for caches with more than 10 items (%d items); reporting NaN.', ni);
     itemprob = NaN(ni, hi+1);
 else
-    itemprob = cache_prob_erec(cacheinfo.gamma{ci}, cacheinfo.m{ci});
+    sigma = []; costcap = [];
+    if isfield(cacheinfo, 'itemsize'), sigma = cacheinfo.itemsize{ci}; costcap = cacheinfo.costcap{ci}; end
+    itemprob = cache_prob_erec(cacheinfo.gamma{ci}, cacheinfo.m{ci}, sigma, costcap);
 end
 end

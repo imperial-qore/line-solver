@@ -118,7 +118,7 @@ void lqn_mol_assert(const LqnStruct<T>& lsn) {
     for (std::size_t eidx = lsn.eshift + 1; eidx <= lsn.eshift + lsn.nentries; ++eidx) {
         const std::size_t n = (eidx < lsn.actsof.size()) ? lsn.actsof[eidx].size() : 0;
         if (n != 1)
-            throw UnsupportedError("lqn_mol: entry " + lsn.hashnames[eidx] + " binds " +
+            throw UnsupportedError(ErrorKind{"Activity"}, "lqn_mol: entry " + lsn.hashnames[eidx] + " binds " +
                                    std::to_string(n) +
                                    " activities. lqn_mol solves entry-only models; use SolverLN "
                                    "for an activity graph");
@@ -130,32 +130,32 @@ void lqn_mol_assert(const LqnStruct<T>& lsn) {
         const std::vector<std::size_t> succ = lsn.graph.succ(aidx);
         for (std::size_t k = 0; k < succ.size(); ++k)
             if (succ[k] > lsn.ashift && succ[k] <= lsn.ashift + lsn.nacts)
-                throw UnsupportedError("lqn_mol: activity " + lsn.hashnames[aidx] +
+                throw UnsupportedError(ErrorKind{"Activity"}, "lqn_mol: activity " + lsn.hashnames[aidx] +
                                        " has an activity precedence. lqn_mol solves entry-only "
                                        "models; use SolverLN for an activity graph");
         if (a < lsn.actphase.size() && lsn.actphase[a] != 1)
-            throw UnsupportedError("lqn_mol: activity " + lsn.hashnames[aidx] + " is in phase " +
+            throw UnsupportedError(ErrorKind{"Activity"}, "lqn_mol: activity " + lsn.hashnames[aidx] + " is in phase " +
                                    std::to_string(lsn.actphase[a]) +
                                    ". lqn_mol supports phase 1 only");
     }
     for (std::size_t c = 1; c <= lsn.ncalls; ++c)
         if (lsn.calltype[c] != CallType::SYNC)
-            throw UnsupportedError("lqn_mol: call " + lsn.callhashnames[c] + " is " +
+            throw UnsupportedError(ErrorKind{"AsyncCall"}, "lqn_mol: call " + lsn.callhashnames[c] + " is " +
                                    std::string(mol_detail::call_kind(lsn.calltype[c])) +
                                    ". lqn_mol supports synchronous calls only");
     for (std::size_t idx = 1; idx <= lsn.tshift + lsn.ntasks; ++idx) {
         if (idx < lsn.iscache.size() && lsn.iscache[idx])
-            throw UnsupportedError("lqn_mol: " + lsn.hashnames[idx] +
+            throw UnsupportedError(ErrorKind{"CacheTask"}, "lqn_mol: " + lsn.hashnames[idx] +
                                    " is a cache task, which lqn_mol does not model");
         if (idx < lsn.hassetup.size() && lsn.hassetup[idx])
-            throw UnsupportedError("lqn_mol: " + lsn.hashnames[idx] +
+            throw UnsupportedError(ErrorKind{"SetupDelayOff"}, "lqn_mol: " + lsn.hashnames[idx] +
                                    " has a setup time, which lqn_mol does not model");
         if (idx < lsn.repl.size() && lsn.repl[idx] != 1.0)
-            throw UnsupportedError("lqn_mol: " + lsn.hashnames[idx] + " is replicated " +
+            throw UnsupportedError(ErrorKind{"Replication"}, "lqn_mol: " + lsn.hashnames[idx] + " is replicated " +
                                    std::to_string(static_cast<long long>(lsn.repl[idx])) +
                                    " times, which lqn_mol does not model");
         if (idx < lsn.lincon_A.size() && lsn.lincon_A[idx].rows() > 0)
-            throw UnsupportedError("lqn_mol: " + lsn.hashnames[idx] +
+            throw UnsupportedError(ErrorKind{"AdmissionConstraint"}, "lqn_mol: " + lsn.hashnames[idx] +
                                    " carries an admission constraint, which lqn_mol does not "
                                    "model");
         const SchedStrategy s = lsn.sched[idx];
@@ -163,16 +163,16 @@ void lqn_mol_assert(const LqnStruct<T>& lsn) {
                          s == SchedStrategy::INF ||
                          (idx > lsn.nhosts && s == SchedStrategy::REF));
         if (!ok)
-            throw UnsupportedError("lqn_mol: " + lsn.hashnames[idx] + " is scheduled " +
+            throw UnsupportedError(ErrorKind{"SchedStrategy"}, "lqn_mol: " + lsn.hashnames[idx] + " is scheduled " +
                                    std::string(sched_to_text(s)) +
                                    ", which lqn_mol does not model");
     }
     if (!lsn.callgroups.empty())
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"CallGroup"},
             "lqn_mol: this model uses routed call groups, which lqn_mol does not model");
     for (std::size_t eidx = lsn.eshift + 1; eidx <= lsn.eshift + lsn.nentries; ++eidx)
         if (eidx < lsn.has_arrival.size() && lsn.has_arrival[eidx])
-            throw UnsupportedError("lqn_mol: entry " + lsn.hashnames[eidx] +
+            throw UnsupportedError(ErrorKind{"OpenClass"}, "lqn_mol: entry " + lsn.hashnames[eidx] +
                                    " has an open arrival. lqn_mol solves closed models only");
 }
 

@@ -45,22 +45,22 @@ function [SensTable, sens] = getSensitivityTable(self, varargin)
 
 options = struct('method', 'auto', 'step', [], 'scheme', 'forward');
 if mod(numel(varargin), 2) ~= 0
-    line_error(mfilename, 'Options must be given as name-value pairs.');
+    line_error('LINE:input:Argument', mfilename, 'Options must be given as name-value pairs.');
 end
 for a = 1:2:numel(varargin)
     name = lower(varargin{a});
     if ~isfield(options, name)
-        line_error(mfilename, sprintf('Unknown option ''%s''.', varargin{a}));
+        line_error('LINE:input:Option', mfilename, sprintf('Unknown option ''%s''.', varargin{a}));
     end
     options.(name) = varargin{a+1};
 end
 if ischar(options.method), options.method = lower(options.method); end
 if ischar(options.scheme), options.scheme = lower(options.scheme); end
 if ~ismember(options.method, {'auto', 'exact', 'fd'})
-    line_error(mfilename, 'The method must be one of ''auto'', ''exact'', ''fd''.');
+    line_error('LINE:input:Argument', mfilename, 'The method must be one of ''auto'', ''exact'', ''fd''.');
 end
 if ~ismember(options.scheme, {'forward', 'central'})
-    line_error(mfilename, 'The scheme must be ''forward'' or ''central''.');
+    line_error('LINE:input:Argument', mfilename, 'The scheme must be ''forward'' or ''central''.');
 end
 
 sn = self.model.getStruct();
@@ -73,12 +73,12 @@ exactAvailable = self.supportsExactSensitivity();
 switch options.method
     case 'exact'
         if ~exactAvailable
-            line_error(mfilename, sprintf(['Exact analytic sensitivities differentiate a ', ...
+            line_error('LINE:unsupported:Analysis', mfilename, sprintf(['Exact analytic sensitivities differentiate a ', ...
                 'product-form recursion and are available on SolverMVA and SolverNC only; ', ...
                 '%s must use ''fd''.'], class(self)));
         end
         if ~inScope
-            line_error(mfilename, scopeMsg);
+            line_error('LINE:unsupported:Analysis', mfilename, scopeMsg);
         end
         useExact = true;
     case 'fd'
@@ -195,7 +195,8 @@ for c = 1:C
     Dc(:, c) = sum(D(:, cls), 2);
     Zc(c) = sum(Zrow(cls));
     Nc(c) = sum(Np(cls(isfinite(Np(cls)))));
-    lambdac(c) = sum(lambda(cls));
+    % a class reached only by class switching has no source rate (NaN): it adds no external arrivals
+    lambdac(c) = sum(lambda(cls(~isnan(lambda(cls)))));
 end
 
 if ~isOpen
@@ -283,7 +284,7 @@ if isempty(h)
     end
 end
 if ~isnumeric(h) || ~isscalar(h) || ~isfinite(h) || h <= 0 || h >= 1
-    line_error(mfilename, 'The finite-difference step must be a scalar in (0,1).');
+    line_error('LINE:input:Argument', mfilename, 'The finite-difference step must be a scalar in (0,1).');
 end
 if i_isSimulation(self)
     % Common random numbers: the base and perturbed runs must share a seed,

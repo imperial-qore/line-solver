@@ -1,5 +1,7 @@
 package jline.lang.nodeparam;
 
+import jline.lang.FluidFlowDependence;
+import jline.lang.FluidRateDependence;
 import jline.lang.Mode;
 import jline.lang.NodeParam;
 import jline.lang.constant.ProcessType;
@@ -27,6 +29,16 @@ public class TransitionNodeParam extends ServiceNodeParam {
     // Marking-dependent firing-rate multiplier g_mode(marking) per mode; a null
     // entry == unit multiplier. Argument is the node-indexed input-place marking.
     public List<SerializableFunction<Matrix, Double>> firingdep;
+    // Fluid arcs (FSPN) per mode, rows with 0-based place node indices: flows [node, rate per running server],
+    // guards [node, sgn (+1 '>=', -1 '<='), threshold], impulses on firing [node, delta], and fluid-dependent
+    // firing multipliers. See Transition.setFluidRate.
+    public List<Matrix> fluidrate;
+    public List<Matrix> fluidguard;
+    public List<Matrix> fluidimpulse;
+    public List<List<FluidRateDependence>> fluiddep;
+    // Marking-dependent flow multipliers per mode; read is resolved at refresh to the mode's input places
+    // when the user named none. See Transition.setFluidFlowDependence.
+    public List<List<FluidFlowDependence>> fluidflowdep;
     public int nmodes;
 
     @Override
@@ -45,6 +57,7 @@ public class TransitionNodeParam extends ServiceNodeParam {
                 firingprio == null &&
                 fireweight == null &&
                 (firingdep == null || firingdep.isEmpty()) &&
+                (fluidrate == null || fluidrate.isEmpty()) &&
                 nmodes == 0;
     }
 }

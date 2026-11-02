@@ -49,6 +49,12 @@ classdef SolverLDES < NetworkSolver
             % LayeredNetwork (LQN) models are solved by the Java LDES backend
             % directly; attach the jline mirror before the superclass
             % constructor so the Network-specific initialization is skipped.
+            if isa(model, 'LayeredNetwork')
+                [why, whyId] = ldes_ln_refusal(model);
+                if ~isempty(why)
+                    line_error(whyId, mfilename, why);
+                end
+            end
             if isa(model, 'LayeredNetwork') && isempty(model.obj)
                 model.obj = JLINE.from_line_layered_network(model);
             end
@@ -97,7 +103,9 @@ classdef SolverLDES < NetworkSolver
             % a second engine. solveCli turns the name into --replications,
             % taking options.replications when set and 8 otherwise. 'para' is
             % its short spelling, as in SolverSSA.
-            allMethods = {'default','para','parallel'};
+            % The names and their order are this solver's row of the method
+            % registry (doc/line-methods.json, lineMethodRegistry).
+            allMethods = lineMethodRegistry('LDES');
         end
 
         function bool = isStochasticMethod(self, method) %#ok<INUSD>

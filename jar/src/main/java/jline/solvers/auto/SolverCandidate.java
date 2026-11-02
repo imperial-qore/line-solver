@@ -34,7 +34,8 @@ public final class SolverCandidate {
     public final String methodClass;
     /** The measure groups the family answers, comma-joined. */
     public final String metrics;
-    /** Why a refused pair was refused; empty when {@link #runnable}. */
+    /** Why a refused pair was refused, prefixed by "'x' runs as 'y' on this model." when the
+     *  name resolves; empty for a runnable pair that runs as itself. */
     public final String reason;
 
     /**

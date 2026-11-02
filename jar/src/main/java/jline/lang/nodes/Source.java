@@ -5,6 +5,8 @@
 
 package jline.lang.nodes;
 
+import jline.io.ErrorId;
+import jline.io.LineInputException;
 import jline.lang.JobClass;
 import jline.lang.Network;
 import jline.lang.ServiceBinding;
@@ -49,6 +51,13 @@ public class Source extends Station implements Serializable {
     public Source(Network model, String name) {
         super(name);
         this.numberOfServers = 1;
+        // sn carries ONE source station: a second one used to be dropped silently, with its classes' throughput
+        for (Node node : model.getNodes()) {
+            if (node instanceof Source) {
+                throw new LineInputException(ErrorId.input("Model"), "Network '" + model.getName()
+                        + "' already has a Source; a network holds at most one. Give every open class its arrival process on that Source.");
+            }
+        }
 
         List<JobClass> jobClasses = model.getClasses();
         this.output = new Dispatcher(jobClasses);
@@ -186,6 +195,9 @@ public class Source extends Station implements Serializable {
         } else {
             this.classCap.put(jobClass, Integer.MAX_VALUE);
         }
+        if (this.model != null) {
+            this.model.markRatesDirty();
+        }
     }
 
     /**
@@ -215,6 +227,13 @@ public class Source extends Station implements Serializable {
             // none. Same defect as Queue.setNumberOfServers, fixed 2026-09-05.
             invalidateStruct();
             return;
+        }
+        if (batchSize.getSupport() != null && batchSize.getSupport().getLeft() < 1.0) {
+            // the mean test alone lets through a law with mean >= 1 that can still return zero, e.g. Poisson(2)
+            throw new IllegalArgumentException("Arrival batch size for class '"
+                    + jobClass.getName() + "' is a " + batchSize.getName() + " with support starting at "
+                    + batchSize.getSupport().getLeft()
+                    + "; a batch must carry at least one job, so its support must be {1,2,...}");
         }
         if (batchSize.getMean() < 1.0) {
             throw new IllegalArgumentException("Arrival batch size for class '"

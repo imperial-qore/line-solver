@@ -12,6 +12,8 @@ import jline.util.Maths;
 import jline.util.Utils;
 import jline.util.matrix.Matrix;
 
+import jline.io.ErrorId;
+import jline.io.LineUnsupportedException;
 public final class Pfqn_mvams {
     private Pfqn_mvams() {}
 
@@ -81,7 +83,7 @@ public final class Pfqn_mvams {
                     Ret.pfqnMVA retMVALDMS = Pfqn_mvaldms.pfqn_mvaldms(lambda, L, N, Zlocal, Slocal);
                     returnObject = new Ret.pfqnMVA(retMVALDMS.X, retMVALDMS.Q, retMVALDMS.U, retMVALDMS.R, lG);
                 } else {
-                    throw new RuntimeException("pfqn_mvams: Queue replicas not available in exact MVA for mixed models.");
+                    throw new LineUnsupportedException(ErrorId.unsupported("Replication"), "pfqn_mvams: Queue replicas not available in exact MVA for mixed models.");
                 }
             } else {
                 Ret.pfqnMVALD retMVALD = Pfqn_mvald.pfqn_mvald(L, N, Zlocal, mu);

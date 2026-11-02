@@ -603,7 +603,7 @@ def RandomDMMAP (order, types, mean=10.0, zeroEntries=0, maxTrials=1000, prec=1e
                             D[0] = D[0] + Diag(d)                        
                             if CheckDMMAPRepresentation(D):
                                 return D
-                        except:
+                        except Exception:  # noqa: BLE001, S110 - rejected random candidate; butools raises bare Exception
                             pass
             trials += 1
     raise Exception("No feasible random DMAP/DMMAP found with such many zero entries! Try to increase the maxTrials parameter!")

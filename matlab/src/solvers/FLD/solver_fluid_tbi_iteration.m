@@ -298,4 +298,4 @@ end
 end
 
 % Cross-cell inflow interpolation is provided by the shared helper
-% fluid_interpcols (formerly the local tbi_interpcols).
+% fluid_interpcols.

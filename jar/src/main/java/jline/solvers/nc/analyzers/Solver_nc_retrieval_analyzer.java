@@ -184,7 +184,7 @@ public final class Solver_nc_retrieval_analyzer {
         if (sourceStation >= 0) for (int k = 0; k < K; k++) { double rt = sn.rates.get(sourceStation, k); if (!Double.isNaN(rt)) TN.set(sourceStation, k, rt); }
 
         // retrieval-station occupancy (QN=UN=phi_s) and throughput
-        setStationMetrics(sn, in, pdh, pmiss, QN, UN, RN, TN);
+        setStationMetrics(sn, in, pdh, pmiss, QN, UN, RN, TN, AN);
 
         res.QN = QN; res.UN = UN; res.RN = RN; res.TN = TN; res.CN = CN; res.XN = XN; res.AN = AN; res.WN = WN;
         res.method = useray ? "rayint" : "exact";
@@ -200,6 +200,16 @@ public final class Solver_nc_retrieval_analyzer {
      */
     public static void setStationMetrics(NetworkStruct sn, Cache_retrieval_inputs.Inputs in, double[][] pdh,
                                   double[] pmiss, Matrix QN, Matrix UN, Matrix RN, Matrix TN) {
+        setStationMetrics(sn, in, pdh, pmiss, QN, UN, RN, TN, null);
+    }
+
+    /**
+     * As above, and also the fetch ARRIVAL rate of each retrieval station into AN (when not null): the fetches
+     * entering it from the Cache plus those routed in from the other fetch stations. Every fetch is booked to the
+     * read-class column, which sn.rt does not route, so SnGetArvRFromTput cannot recover it; the Source row stays 0.
+     */
+    public static void setStationMetrics(NetworkStruct sn, Cache_retrieval_inputs.Inputs in, double[][] pdh,
+                                  double[] pmiss, Matrix QN, Matrix UN, Matrix RN, Matrix TN, Matrix AN) {
         int n = in.lambda.length;
         int S = in.stationType.length;
         double tot = 0; for (double x : in.lambda) tot += x;
@@ -228,6 +238,7 @@ public final class Solver_nc_retrieval_analyzer {
             QN.set(qstation, in.jobinClass, phi_s);
             UN.set(qstation, in.jobinClass, phi_s);
             TN.set(qstation, in.jobinClass, tput);
+            if (AN != null) AN.set(qstation, in.jobinClass, fetchArvR(in, pmiss, s, S));
             if (tput > 0) RN.set(qstation, in.jobinClass, phi_s / tput);
         }
     }
@@ -252,6 +263,23 @@ public final class Solver_nc_retrieval_analyzer {
             tput += in.sourceRate * w * miss * visits[s];
         }
         return tput;
+    }
+
+    private static double fetchArvR(Cache_retrieval_inputs.Inputs in, double[] pmiss, int s, int S) {
+        int n = in.lambda.length;
+        double tot = 0;
+        for (int i = 0; i < n; i++) tot += in.lambda[i];
+        double arvr = 0;
+        for (int i = 0; i < n; i++) {
+            double[] visits = visitsOf(in.R[i], S);
+            double w = tot > 0 ? in.lambda[i] / tot : 0.0;
+            double miss = (pmiss != null && i < pmiss.length) ? pmiss[i] : 1.0;
+            // fetches entering s: from the Cache (R(0,s)) plus those routed in from the other fetch stations
+            double into = in.R[i][0][s + 1];
+            for (int sp = 0; sp < S; sp++) into += in.R[i][sp + 1][s + 1] * visits[sp];
+            arvr += in.sourceRate * w * miss * into;
+        }
+        return arvr;
     }
 
     private static double[] visitsOf(double[][] R, int S) {

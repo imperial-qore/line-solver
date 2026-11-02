@@ -140,6 +140,14 @@ struct StochCompResult {
     Matrix<T> Q21;
     Matrix<T> Q22;
     Matrix<T> T12;  ///< Q12 (-Q22)^-1 Q21, the correction term
+    /**
+     * (-Q22)^-1 Q21, the EXIT-PROBABILITY matrix of the eliminated states, the
+     * reference's 7th output: X(i,j) is the probability that the chain, started
+     * in the i-th eliminated state, first re-enters the kept set at I[j]. Its
+     * rows sum to one only when every eliminated state is certain to leave the
+     * eliminated set. (n - |I|) x |I|, empty when nothing is eliminated.
+     */
+    Matrix<T> X;
 };
 
 /**
@@ -173,6 +181,7 @@ StochCompResult<T> ctmc_stochcomp(const Matrix<T>& Q, const std::vector<std::siz
 
     if (Ic.empty()) {
         r.T12 = Matrix<T>(I.size(), I.size(), num_traits<T>::from_int(0));
+        r.X = Matrix<T>(0, I.size());
         r.S = r.Q11;
         return r;
     }
@@ -191,6 +200,9 @@ StochCompResult<T> ctmc_stochcomp(const Matrix<T>& Q, const std::vector<std::siz
         lu_solve(LU, piv, rhs);
         for (std::size_t i = 0; i < Ic.size(); ++i) Tm(i, c) = rhs[i];
     }
+
+    // X is captured before T is overwritten, as the reference captures it.
+    r.X = Tm;
 
     // T = Q12 * T; S = Q11 + T.
     r.T12 = Matrix<T>(I.size(), I.size(), num_traits<T>::from_int(0));

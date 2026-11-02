@@ -63,7 +63,7 @@ function [XN,QN,UN,CN,WX] = pfqn_mvasjn(L,N,Z,scv,sjnset,V,options)
  %        SJN starves long jobs as the station saturates, and the arrival
  %        theorem then fails badly: when the fraction of work due to jobs no
  %        longer than x reaches one the recursion has no solution and the
- %        function throws 'LINE:SjnStarvation' rather than returning a value,
+ %        function throws 'LINE:numerical:SjnStarvation' rather than returning a value,
  %        which is the behaviour reported in the reference. Capping the
  %        utilization instead is not an option here: the cap rescales the
  %        conditional waiting time profile that the next population step reads
@@ -160,7 +160,7 @@ for idx = 2:npop
     [Call, Xn, ~, bound] = sjn_cap(mfilename, Call, L, n, Z, sjnset, options.umax);
     if bound
         % the cap has invalidated the profile the next population step reads back
-        throw(MException('LINE:SjnStarvation', ...
+        throw(MException('LINE:numerical:SjnStarvation', ...
             ['[%s.m] the utilization cap of %g was binding at an SJN station at population %s: ' ...
             'the station is in the starvation regime, where the conditional waiting time equation ' ...
             'has no solution and the population lattice no valid continuation. Use the Schweitzer ' ...

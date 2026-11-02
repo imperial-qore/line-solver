@@ -15,11 +15,8 @@ function Pn = getProbSys_impl(self)
 % GETPROBSYS_IMPL Implementation of GETPROBSYS; see the wrapper above.
 
 
-% lang='cpp' answers this from -a prob; a state prior over several rows is
-% refused there by name. See CPPLINE.assertSingleState.
-if isfield(self.options,'lang') && strcmp(self.options.lang,'cpp')
-    CPPLINE.assertSingleState(self.name, 'getProbSys', self.model);
-    Pn = CPPLINE.probAggr(self.name, self.model, self.options).ProbSys;
+[served, Pn] = LineBackend.serve(self, 'getProbSys');
+if served
     return
 end
 
@@ -49,7 +46,7 @@ if self.model.isStateValid
     self.result.('solver') = getName(self);
     self.result.Prob.joint = Pn;
 else
-    line_error(mfilename,'The model state is invalid.');
+    line_error('LINE:input:Model', mfilename,'The model state is invalid.');
 end
 runtime = toc(T0);
 self.result.runtime = runtime;

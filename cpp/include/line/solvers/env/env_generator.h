@@ -102,7 +102,7 @@ void arc_process(const Environment<T>& env, std::size_t e, std::size_t h, Matrix
         return;
     }
     if (!a.dist.has_map())
-        throw UnsupportedError("SolverENV.getGenerator: the transition " + env.stage(e).name +
+        throw UnsupportedError(ErrorKind{"Distribution"}, "SolverENV.getGenerator: the transition " + env.stage(e).name +
                                " -> " + env.stage(h).name +
                                " has no Markovian (D0,D1) representation");
     D0 = a.dist.D0;

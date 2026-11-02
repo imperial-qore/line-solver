@@ -16,9 +16,12 @@ classdef Replayer < Distribution
             if ischar(data) % interpret as string
                 % SELF = REPLAYER(FILENAME)
                 fileName = data;
-                if exist(fileName,'file') == 2
+                if isfile(fileName)
                     dirStruct = dir(fileName);
                     fileName = [dirStruct.folder,filesep,dirStruct.name];
+                elseif exist(fileName,'file') == 2
+                    % found on the MATLAB path rather than relative to pwd, where dir() would return nothing
+                    fileName = which(fileName);
                 else
                     line_error(mfilename,'The file cannot be located, use the full file path.');
                 end

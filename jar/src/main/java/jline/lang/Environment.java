@@ -8,14 +8,20 @@
 
 package jline.lang;
 
+import jline.io.ErrorId;
+import jline.io.LineUnsupportedException;
 import jline.api.mam.Map_mean;
 import jline.api.mam.Mmap_count_lambda;
 import jline.api.mam.Mmap_normalize;
 import jline.lang.layered.LayeredNetwork;
+import jline.lang.layered.LayeredNetworkStruct;
 import jline.lang.nodes.Node;
 import jline.lang.nodes.ServiceNode;
+import jline.api.mc.Smp_stage_cif;
+import jline.api.mc.Smp_stage_quad;
+import jline.lang.processes.Disabled;
+import jline.lang.processes.Distribution;
 import jline.lang.processes.Markovian;
-import jline.lang.processes.ContinuousDistribution;
 import jline.util.matrix.Matrix;
 import jline.util.matrix.MatrixCell;
 
@@ -32,13 +38,20 @@ import static jline.api.mc.Ctmc_solve.ctmc_solve;
  */
 public class Environment extends Ensemble {
 
-    public final ContinuousDistribution[][] env;
+    // the law of each stage transition, null where there is none; any law (Det, Weibull, ...) makes the environment
+    // semi-Markov, which only SolverENV method 'smp' solves
+    public final Distribution[][] env;
     private final String[] names;
     private final String[] types;
     private final Model[] models;
     // Markovian representation of each stage transition
     public MatrixCell[][] proc;
-    public MatrixCell[] holdTime; // Holding times
+    public MatrixCell[] holdTime; // Holding times: the MMAP of a Markovian stage, null for a semi-Markov one (see holdTimeCdf)
+    public double[][] kernelProb; // probability of a kernel arc (addKernelTransition), NaN for a competing arc or none
+    public Matrix probEmb; // embedded jump chain of the environment
+    public Matrix holdMean; // mean holding time of each stage (1 x E)
+    private Distribution[][] smpArcs; // per semi-Markov stage, its arcs as Smp_stage_cif takes them; null for a Markovian one
+    private double[][] smpProbs; // per semi-Markov kernel stage, its kernel probabilities; null otherwise
     public Matrix probEnv; // Steady-stage probability of the environment
     public Matrix probOrig; // Probability that a request originated from phase
     public ResetQueueLengthsFunction[][] resetQLFun; // Function implementing the reset policy
@@ -68,7 +81,13 @@ public class Environment extends Ensemble {
     public Environment(String name, int numStages) {
         super(new ArrayList<>());
         this.setName(name);
-        this.env = new ContinuousDistribution[numStages][numStages];
+        this.env = new Distribution[numStages][numStages];
+        this.kernelProb = new double[numStages][numStages];
+        for (double[] row : this.kernelProb) {
+            java.util.Arrays.fill(row, Double.NaN);
+        }
+        this.probEmb = new Matrix(0, 0);
+        this.holdMean = new Matrix(0, 0);
         this.names = new String[numStages];
         this.types = new String[numStages];
         this.models = new Model[numStages];
@@ -101,8 +120,18 @@ public class Environment extends Ensemble {
         this.names[stageIdx] = name;
         this.types[stageIdx] = type;
         this.models[stageIdx] = model;
-        if (stageIdx > 0 && statefulNodesOf(model) != statefulNodesOf(models[0])) {
-            throw new RuntimeException(
+        if (stageIdx > 0 && models[0] instanceof LayeredNetwork && model instanceof LayeredNetwork) {
+            // compare LQN elements, not layers: a zero-capacity stage drops the layers only its trapped reference
+            // tasks reach (SolverLN, LnZeroCapacity)
+            LayeredNetworkStruct lsn1 = ((LayeredNetwork) models[0]).getStruct();
+            LayeredNetworkStruct lsn = ((LayeredNetwork) model).getStruct();
+            if (lsn1.nidx != lsn.nidx || lsn1.tshift != lsn.tshift) {
+                throw new LineUnsupportedException(ErrorId.unsupported("Structure"),
+                        "Unsupported feature. Random environment stages must map to layered networks with the same "
+                                + "hosts, tasks, entries and activities.");
+            }
+        } else if (stageIdx > 0 && statefulNodesOf(model) != statefulNodesOf(models[0])) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Structure"), 
                     "Unsupported feature. Random environment stages must map to networks with identical number of stateful nodes.");
         }
         // The inherited (List<Network>) ensemble holds only flat-network stages,
@@ -110,6 +139,17 @@ public class Environment extends Ensemble {
         // are reached through getStageModels() instead.
         if (model instanceof Network) {
             this.ensemble.add(stageIdx, (Network) model);
+        }
+        // Identity queue-length resets, so a stage with no outgoing arc (an absorbing one) still has a row of them.
+        // resetEnvRatesFun is deliberately left null: a non-null entry is how SolverENV detects a state-dependent
+        // environment, and MATLAB's identity resetEnvRatesFun carries no such meaning.
+        for (int h = 0; h < this.resetQLFun.length; h++) {
+            if (this.resetQLFun[stageIdx][h] == null) {
+                this.resetQLFun[stageIdx][h] = q -> q;
+            }
+            if (this.resetQLFun[h][stageIdx] == null) {
+                this.resetQLFun[h][stageIdx] = q -> q;
+            }
         }
     }
 
@@ -141,9 +181,11 @@ public class Environment extends Ensemble {
      * 
      * @param fromStageIdx the source stage index
      * @param toStageIdx the destination stage index
-     * @param distrib the Markovian distribution governing this transition
+     * @param distrib the distribution governing this transition: a COMPETING arc, i.e. a latent clock started on entry
+     *                to the stage, the first of the stage's clocks to ring picking the destination. A non-Markovian law
+     *                makes the environment semi-Markov, which only SolverENV method 'smp' solves.
      */
-    public void addTransition(int fromStageIdx, int toStageIdx, Markovian distrib) {
+    public void addTransition(int fromStageIdx, int toStageIdx, Distribution distrib) {
         this.addTransition(fromStageIdx, toStageIdx, distrib, input -> input);
     }
 
@@ -152,15 +194,16 @@ public class Environment extends Ensemble {
      *
      * @param fromStageIdx the source stage index
      * @param toStageIdx the destination stage index
-     * @param distrib the Markovian distribution governing this transition
+     * @param distrib the distribution governing this transition (a competing arc)
      * @param resetFun function to apply when transitioning to reset queue lengths
      */
     public void addTransition(
             int fromStageIdx,
             int toStageIdx,
-            Markovian distrib,
+            Distribution distrib,
             ResetQueueLengthsFunction resetFun) {
         this.env[fromStageIdx][toStageIdx] = distrib;
+        this.kernelProb[fromStageIdx][toStageIdx] = Double.NaN;
         this.resetQLFun[fromStageIdx][toStageIdx] = resetFun;
         // Don't set resetEnvRatesFun - leave it null for state-independent transitions
     }
@@ -171,19 +214,201 @@ public class Environment extends Ensemble {
      *
      * @param fromStageIdx the source stage index
      * @param toStageIdx the destination stage index
-     * @param distrib the Markovian distribution governing this transition
+     * @param distrib the distribution governing this transition (a competing arc)
      * @param resetFun function to apply when transitioning to reset queue lengths
      * @param resetEnvRatesFun function to apply when transitioning to reset environment rates
      */
     public void addTransition(
             int fromStageIdx,
             int toStageIdx,
-            Markovian distrib,
+            Distribution distrib,
             ResetQueueLengthsFunction resetFun,
             ResetEnvRatesFunction resetEnvRatesFun) {
         this.env[fromStageIdx][toStageIdx] = distrib;
+        this.kernelProb[fromStageIdx][toStageIdx] = Double.NaN;
         this.resetQLFun[fromStageIdx][toStageIdx] = resetFun;
         this.resetEnvRatesFun[fromStageIdx][toStageIdx] = resetEnvRatesFun;
+    }
+
+    /**
+     * Adds a KERNEL arc of the semi-Markov kernel Q(e,h,t) = prob * distrib(t): on entry to the source stage the next
+     * stage is the destination with probability {@code prob}, and the sojourn is then distributed as {@code distrib}.
+     * This is the sojourn-time parameterization (Approach I of Asanjarani et al.), beside addTransition's competing
+     * clocks (Approach II). A stage's arcs must be all kernel or all competing, and the probabilities of a kernel
+     * stage must sum to one. Only SolverENV method 'smp' solves an environment with kernel arcs.
+     *
+     * @param fromStageIdx the source stage index
+     * @param toStageIdx   the destination stage index
+     * @param prob         the probability of the transition, in (0,1]
+     * @param distrib      the conditional sojourn law of a visit that ends in the destination
+     */
+    public void addKernelTransition(int fromStageIdx, int toStageIdx, double prob, Distribution distrib) {
+        this.addKernelTransition(fromStageIdx, toStageIdx, prob, distrib, input -> input);
+    }
+
+    /**
+     * Adds a kernel arc with a custom queue-length reset function; see
+     * {@link #addKernelTransition(int, int, double, Distribution)}.
+     */
+    public void addKernelTransition(int fromStageIdx, int toStageIdx, double prob, Distribution distrib,
+                                    ResetQueueLengthsFunction resetFun) {
+        checkKernelProb(prob);
+        this.addTransition(fromStageIdx, toStageIdx, distrib, resetFun);
+        this.kernelProb[fromStageIdx][toStageIdx] = prob;
+    }
+
+    /**
+     * Adds a kernel arc with custom queue-length and environment-rate reset functions; see
+     * {@link #addKernelTransition(int, int, double, Distribution)}.
+     */
+    public void addKernelTransition(int fromStageIdx, int toStageIdx, double prob, Distribution distrib,
+                                    ResetQueueLengthsFunction resetFun, ResetEnvRatesFunction resetEnvRatesFun) {
+        checkKernelProb(prob);
+        this.addTransition(fromStageIdx, toStageIdx, distrib, resetFun, resetEnvRatesFun);
+        this.kernelProb[fromStageIdx][toStageIdx] = prob;
+    }
+
+    private static void checkKernelProb(double prob) {
+        if (!(prob > 0 && prob <= 1)) {
+            throw new IllegalArgumentException("The probability of a kernel transition must be a scalar in (0,1].");
+        }
+    }
+
+    /** True if stage e's arcs are kernel arcs (addKernelTransition). */
+    public boolean isKernelStage(int e) {
+        if (e < 0 || e >= kernelProb.length) {
+            return false;
+        }
+        for (double p : kernelProb[e]) {
+            if (!Double.isNaN(p)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** True if stage e's holding time has no Markovian (MAP) form: kernel arcs, or a competing non-Markovian arc. */
+    public boolean isSemiMarkovStage(int e) {
+        if (isKernelStage(e)) {
+            return true;
+        }
+        for (int h = 0; h < env[e].length; h++) {
+            Distribution arc = env[e][h];
+            if (arc != null && !(arc instanceof Disabled) && !(arc instanceof Markovian)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * True if stage e has no outgoing transition: once entered, the environment stays there, with infinite holding
+     * time.
+     */
+    public boolean isAbsorbingStage(int e) {
+        if (isKernelStage(e)) {
+            return false;
+        }
+        for (int h = 0; h < env[e].length; h++) {
+            Distribution arc = env[e][h];
+            if (h != e && arc != null && !(arc instanceof Disabled)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** True if any stage is semi-Markov. */
+    public boolean isSemiMarkov() {
+        for (int e = 0; e < env.length; e++) {
+            if (isSemiMarkovStage(e)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * The transitions out of stage e in the form Smp_stage_cif takes: element h is the law of e-&gt;h or null where
+     * there is none (the self arc excluded).
+     */
+    public Distribution[] getStageArcs(int e) {
+        int E = env[e].length;
+        Distribution[] arcs = new Distribution[E];
+        for (int h = 0; h < E; h++) {
+            Distribution arc = env[e][h];
+            if (h != e && arc != null && !(arc instanceof Disabled)) {
+                arcs[h] = arc;
+            }
+        }
+        return arcs;
+    }
+
+    /**
+     * The kernel probabilities of stage e, or null for a competing stage. Validates that the stage does not mix kernel
+     * and competing arcs and that its probabilities sum to one.
+     */
+    public double[] getStageKernelProbs(int e) {
+        if (!isKernelStage(e)) {
+            return null;
+        }
+        Distribution[] arcs = getStageArcs(e);
+        int E = arcs.length;
+        double[] probs = new double[E];
+        double sum = 0;
+        for (int h = 0; h < E; h++) {
+            if (arcs[h] != null) {
+                if (Double.isNaN(kernelProb[e][h])) {
+                    throw new IllegalArgumentException(String.format("Stage %d mixes kernel and competing transitions "
+                            + "(the one to stage %d was added by addTransition). Declare all of a stage's transitions "
+                            + "with addKernelTransition, or none.", e + 1, h + 1));
+                }
+                probs[h] = kernelProb[e][h];
+                sum += probs[h];
+            } else if (!Double.isNaN(kernelProb[e][h])) {
+                throw new IllegalArgumentException(String.format("The kernel transition %d->%d has no law.", e + 1, h + 1));
+            }
+        }
+        if (Math.abs(sum - 1) > 1e-8) {
+            throw new IllegalArgumentException(String.format("The kernel probabilities out of stage %d sum to %.12g, not 1.",
+                    e + 1, sum));
+        }
+        return probs;
+    }
+
+    /**
+     * CDF of the holding time of stage e at the instants t (after init): the MAP of a Markovian stage, the arc race
+     * or kernel mixture of a semi-Markov one.
+     */
+    public double[] holdTimeCdf(int e, double[] t) {
+        if (smpArcs != null && smpArcs[e] != null) {
+            return Smp_stage_cif.smp_stage_cif(smpArcs[e], smpProbs[e], t).Fhold;
+        }
+        Matrix tm = new Matrix(t.length, 1);
+        for (int k = 0; k < t.length; k++) {
+            tm.set(k, 0, t[k]);
+        }
+        Matrix F = jline.api.mam.Map_cdf.map_cdf(holdTime[e].get(0), holdTime[e].get(1), tm);
+        double[] out = new double[t.length];
+        for (int k = 0; k < t.length; k++) {
+            out[k] = F.get(k);
+        }
+        return out;
+    }
+
+    /** Mean holding time of stage e (after init). */
+    public double holdTimeMean(int e) {
+        return holdMean.get(0, e);
+    }
+
+    /** The arcs of semi-Markov stage e as Smp_stage_cif takes them, or null for a Markovian stage (after init). */
+    public Distribution[] getSmpArcs(int e) {
+        return smpArcs == null ? null : smpArcs[e];
+    }
+
+    /** The kernel probabilities of semi-Markov stage e, or null for a competing or Markovian one (after init). */
+    public double[] getSmpProbs(int e) {
+        return smpProbs == null ? null : smpProbs[e];
     }
 
     @SuppressWarnings("unchecked")
@@ -198,17 +423,45 @@ public class Environment extends Ensemble {
 
         // Analyse holding times
         MatrixCell[][] emmap = new MatrixCell[E][E];
+        this.holdMean = new Matrix(1, E);
+        this.smpArcs = new Distribution[E][];
+        this.smpProbs = new double[E][];
         for (int e = 0; e < E; e++) {
+            if (isAbsorbingStage(e)) {
+                // No exit: the stage is never left, so it has no jump law and an infinite mean holding time
+                // (lambda(e) = 0 below). Its row of Pemb stays zero and it has no arc processes.
+                Matrix zero = new Matrix(1, 1);
+                holdTime[e] = new MatrixCell();
+                holdTime[e].set(0, zero);
+                holdTime[e].set(1, zero.copy());
+                holdMean.set(0, e, Double.POSITIVE_INFINITY);
+                continue;
+            }
+            if (isSemiMarkovStage(e)) {
+                // No MAP form: the embedded jump probabilities and the mean holding time come from quadrature on the
+                // arc CDFs, and the arcs are kept so holdTimeCdf can evaluate the law.
+                Distribution[] arcs = getStageArcs(e);
+                double[] probs = getStageKernelProbs(e);
+                Smp_stage_quad.Result q = Smp_stage_quad.smp_stage_quad(arcs, probs);
+                for (int h = 0; h < E; h++) {
+                    Pemb.set(e, h, q.P[h]);
+                }
+                holdMean.set(0, e, q.m);
+                smpArcs[e] = arcs;
+                smpProbs[e] = probs;
+                holdTime[e] = null;
+                continue;
+            }
             for (int h = 0; h < E; h++) {
                 // Multiclass MMAP representation
-                if (this.env[e][h] == null) {
+                if (this.env[e][h] == null || this.env[e][h] instanceof Disabled) {
                     Matrix zero = new Matrix(1, 1);
                     MatrixCell zeroMap = new MatrixCell();
                     zeroMap.set(0, zero);
                     zeroMap.set(1, zero);
                     emmap[e][h] = zeroMap;
                 } else {
-                    emmap[e][h] = this.env[e][h].getProcess();
+                    emmap[e][h] = ((Markovian) this.env[e][h]).getProcess();
                 }
                 for (int j = 0; j < E; j++) {
                     emmap[e][h].set(j + 2, emmap[e][h].get(1).copy());
@@ -245,18 +498,16 @@ public class Environment extends Ensemble {
             for (int col = 0; col < Pemb.getNumCols(); col++) {
                 Pemb.set(e, col, countLambda.get(0, col) / sumCountLambda);
             }
+            holdMean.set(0, e, Map_mean.map_mean(holdTime[e].get(0), holdTime[e].get(1)));
         }
         this.proc = emmap;
+        this.probEmb = Pemb;
 
         Matrix lambda = new Matrix(1, E);
         Matrix A = new Matrix(E, E);
         Matrix I = Matrix.eye(E);
         for (int e = 0; e < E; e++) {
-            lambda.set(
-                    0,
-                    e,
-                    1
-                            / Map_mean.map_mean(holdTime[e].get(0), holdTime[e].get(1)));
+            lambda.set(0, e, 1 / holdMean.get(0, e));
             for (int h = 0; h < E; h++) {
                 A.set(e, h, -lambda.get(0, e) * (I.get(e, h) - Pemb.get(e, h)));
             }
@@ -282,6 +533,11 @@ public class Environment extends Ensemble {
                     }
                 }
             }
+        } else {
+            // An absorbing environment has no single steady state: its limit depends on the initial stage, so it is
+            // left to the solver (SolverENV method 'occupation').
+            this.probEnv = new Matrix(0, 0);
+            this.probOrig = new Matrix(0, 0);
         }
     }
 
@@ -307,7 +563,12 @@ public class Environment extends Ensemble {
                 if (env[i][j] != null) {
                     double rate = env[i][j].getMean();
                     if (rate > 0) {
-                        System.out.printf("  %s -> %s: rate = %.4f%n", names[i], names[j], 1.0 / rate);
+                        if (isKernelStage(i)) {
+                            System.out.printf("  %s -> %s: prob = %.4f, sojourn %s, mean = %.4f%n", names[i], names[j],
+                                    kernelProb[i][j], env[i][j].getClass().getSimpleName(), rate);
+                        } else {
+                            System.out.printf("  %s -> %s: rate = %.4f%n", names[i], names[j], 1.0 / rate);
+                        }
                     }
                 }
             }
@@ -755,7 +1016,6 @@ public class Environment extends Ensemble {
     /**
      * Sets the reset policy for queue lengths when a node breaks down.
      *
-     * @param nodeName the name of the node
      * @param resetFun function to reset queue lengths: resetFun(q) -> q_new
      *                 Common policies:
      *                 - input -> input (keep all jobs, default)
@@ -770,7 +1030,6 @@ public class Environment extends Ensemble {
      * Sets the reset policy for queue lengths when a node breaks down.
      * Overload that accepts a Node object instead of a node name.
      *
-     * @param node the node
      * @param resetFun function to reset queue lengths: resetFun(q) -> q_new
      */
     public void setBreakdownResetPolicy(Node node, ResetQueueLengthsFunction resetFun) {
@@ -780,7 +1039,6 @@ public class Environment extends Ensemble {
     /**
      * Sets a named reset policy for queue lengths when a node breaks down.
      *
-     * @param nodeName the name of the node
      * @param resetPolicy named reset policy, "keep" or "clear"
      */
     public void setBreakdownResetPolicy(String nodeName, String resetPolicy) {
@@ -792,7 +1050,6 @@ public class Environment extends Ensemble {
      * Sets a named reset policy for queue lengths when a node breaks down.
      * Overload that accepts a Node object instead of a node name.
      *
-     * @param node the node
      * @param resetPolicy named reset policy, "keep" or "clear"
      */
     public void setBreakdownResetPolicy(Node node, String resetPolicy) {
@@ -823,7 +1080,6 @@ public class Environment extends Ensemble {
     /**
      * Sets the reset policy for queue lengths when a node is repaired.
      *
-     * @param nodeName the name of the node
      * @param resetFun function to reset queue lengths: resetFun(q) -> q_new
      * @throws RuntimeException if the repair transition is not found
      */
@@ -835,7 +1091,6 @@ public class Environment extends Ensemble {
      * Sets the reset policy for queue lengths when a node is repaired.
      * Overload that accepts a Node object instead of a node name.
      *
-     * @param node the node
      * @param resetFun function to reset queue lengths: resetFun(q) -> q_new
      */
     public void setRepairResetPolicy(Node node, ResetQueueLengthsFunction resetFun) {
@@ -845,7 +1100,6 @@ public class Environment extends Ensemble {
     /**
      * Sets a named reset policy for queue lengths when a node is repaired.
      *
-     * @param nodeName the name of the node
      * @param resetPolicy named reset policy, "keep" or "clear"
      */
     public void setRepairResetPolicy(String nodeName, String resetPolicy) {
@@ -857,7 +1111,6 @@ public class Environment extends Ensemble {
      * Sets a named reset policy for queue lengths when a node is repaired.
      * Overload that accepts a Node object instead of a node name.
      *
-     * @param node the node
      * @param resetPolicy named reset policy, "keep" or "clear"
      */
     public void setRepairResetPolicy(Node node, String resetPolicy) {
@@ -887,7 +1140,7 @@ public class Environment extends Ensemble {
 
     /**
      * Computes system-wide reliability metrics (MTTF, MTTR, MTBF, Availability).
-     * This method analyzes the breakdown/repair transitions configured using
+     * Analyzes the breakdown/repair transitions configured using
      * addNodeBreakdown() and addNodeRepair() to compute reliability metrics.
      *
      * @return a Map containing reliability metrics with keys:
@@ -958,6 +1211,10 @@ public class Environment extends Ensemble {
             lambda_total += rate;
         }
         double MTTF = 1.0 / lambda_total;
+        if (isSemiMarkovStage(upIdx)) {
+            // no rates to add: the time to failure is the UP holding time
+            MTTF = holdMean.get(0, upIdx);
+        }
 
         // Step 4: Extract repair rates (DOWN_* -> UP)
         java.util.ArrayList<Double> repairRates = new java.util.ArrayList<Double>();
@@ -966,6 +1223,9 @@ public class Environment extends Ensemble {
         for (Integer e : downIndices) {
             if (env[e][upIdx] != null) {
                 double mu_e = 1.0 / env[e][upIdx].getMean();
+                if (isSemiMarkovStage(e)) {
+                    mu_e = 1.0 / holdMean.get(0, e);
+                }
                 repairRates.add(mu_e);
                 downProbs.add(probEnv.get(0, e));
             }
@@ -1170,7 +1430,6 @@ public class Environment extends Ensemble {
     /**
      * Finds the node-failure descriptor for a node.
      *
-     * @param nodeName the node name
      * @return the index of the descriptor, or -1 when absent
      */
     public int findNodeFailure(String nodeName) {
@@ -1289,7 +1548,8 @@ public class Environment extends Ensemble {
             String stageName = names[e] != null ? names[e] : "";
             String stageType = types[e] != null ? types[e] : "";
             double prob = (probEnv != null && probEnv.length() > e) ? probEnv.get(0, e) : Double.NaN;
-            String holdTimeStr = (holdTime[e] != null) ? String.format("MMAP(%d)", holdTime[e].size()) : "N/A";
+            String holdTimeStr = (holdTime[e] != null) ? String.format("MMAP(%d)", holdTime[e].size())
+                    : (smpArcs != null && smpArcs[e] != null) ? "SMP" : "N/A";
             String modelName = (models[e] != null) ? models[e].getName() : "N/A";
 
             sb.append(String.format("%-8d %-20s %-15s %-12.6f %-15s %-20s%n",

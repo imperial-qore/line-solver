@@ -8,7 +8,7 @@
  % @brief Compresses a Marked MAP into a smaller representation
  %
  % @details
- % This function compresses an MMAP (Marked Markovian Arrival Process) into
+ % Compresses an MMAP (Marked Markovian Arrival Process) into
  % a smaller representation using various compression methods including
  % mixture fitting, MAMAP2, and M3PP approaches.
  %

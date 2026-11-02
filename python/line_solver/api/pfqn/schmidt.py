@@ -13,18 +13,16 @@ References:
 """
 
 import numpy as np
+from math import comb
 from typing import Tuple, Optional, Union, List
 from dataclasses import dataclass
 from .utils import oner
 
 
-# The canonical SchedStrategy, not a local encoding. This module used to
-# declare its own (INF=0, FCFS=1, PS=2, LCFS=3) and ab_amva.py a third with yet
-# other numbers, so the MVA solver had to pick the right one per callee before
-# it could fill the `sched` argument -- the "per-callee numbering trap" of
-# _kb/07-cross-language-parity.md. Every comparison below is by MEMBER, so the
-# numbering is the caller's to supply and sn.schedid now passes straight
-# through.
+# The canonical SchedStrategy, not a local encoding: a per-module numbering makes
+# the caller pick the right one per callee (the "per-callee numbering trap" of
+# _kb/07-cross-language-parity.md). Every comparison below is by MEMBER, so
+# sn.schedid passes straight through.
 from ...constants import SchedStrategy
 
 
@@ -641,14 +639,36 @@ def pfqn_schmidt_ext(D: np.ndarray, N: np.ndarray, S: np.ndarray,
                     if Pc[ist] is not None:
                         Pc[ist][0, hkvec - 1] = max(1e-12, 1 - sumOfAllProbs)
                 else:
+                    # Class-independent multi-server (MATLAB pfqn_schmidt_ext.m):
+                    # binomial marginal with K_j = sum of the populations of the
+                    # classes that visit the station
                     if ns > 1 and Pc[ist] is not None:
-                        for n in range(1, min(ns, int(np.sum(kvec)))):
-                            for c in range(C):
-                                if kvec[c] > 0:
-                                    hkvec_c = hashpop(oner(kvec, c), Nc, C, prods)
-                                    Pc[ist][n, hkvec - 1] += Dc[ist, c] * (1.0 / n) * x[c, hkvec - 1] * Pc[ist][n - 1, hkvec_c - 1]
+                        K_j = 0
+                        for r in range(R):
+                            # Assuming all classes visit if D > 0
+                            if D[ist, r] > 0:
+                                K_j += int(Nc[r])
 
-                        Pc[ist][0, hkvec - 1] = max(1e-12, 1 - np.sum(Pc[ist][1:min(ns, int(np.sum(kvec))) + 1, hkvec - 1]))
+                        meanQueueLength = 0.0
+                        for r in range(R):
+                            meanQueueLength += L[ist][r, hkvec - 1]
+
+                        for n in range(1, min(ns, int(np.sum(kvec)))):
+                            if K_j > 0 and n <= K_j:
+                                frac = meanQueueLength / K_j
+                                x1 = comb(K_j, n)
+                                x2 = frac ** n
+                                x3 = (1 - frac) ** (K_j - n)
+                                Pc[ist][n, hkvec - 1] = x1 * x2 * x3
+
+                        sum1 = 0.0
+                        sum2 = 0.0
+                        for r in range(R):
+                            sum1 += D[ist, r] * x[r, hkvec - 1]
+                        for n in range(0, ns):
+                            sum2 += (ns - n) * Pc[ist][n, hkvec - 1]
+                        term = (sum1 + sum2) / ns
+                        Pc[ist][0, hkvec - 1] = max(1e-12, 1 - term)
 
         kvec = pprod(kvec, Nc)
 

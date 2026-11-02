@@ -43,11 +43,9 @@
  *    number to rounding but costs a special function the port would otherwise
  *    not need at Real50. The recursions are also monotone in n and cannot lose
  *    the leading digits to cancellation.
- *  - The reference WARNS and continues when the c_n series is truncated with a
- *    residual above 1e-6; the port throws. A residual that large means the
- *    uniformization has not converged and every downstream quantity is wrong by
- *    an unknown amount, and a warning nobody reads is the worse failure mode.
- *    The residual is reported in the result either way.
+ *  - A c_n series truncated with a residual above 1e-6 WARNS (via
+ *    qsys_svclaw_coeffs) and the solve continues, as in the reference. The
+ *    residual is reported in the result as countingResidual.
  *  - The density path integrates over an EXPANDING finite window in
  *    u = log x rather than over (-Inf, log tmax] in one call, because the
  *    port's adaptive Gauss-Kronrod rule takes finite endpoints. The window is
@@ -78,7 +76,9 @@
 
 #include <cmath>
 #include <cstddef>
+#include <cstdio>
 #include <functional>
+#include <iostream>
 #include <limits>
 #include <string>
 #include <vector>
@@ -88,6 +88,7 @@
 #include "line/api/qsys/qsys_quadrature.h"
 #include "line/num/number.h"
 #include "line/util/error.h"
+#include "line/util/line_console.h"
 #include "line/util/linalg.h"
 #include "line/util/lu.h"
 #include "line/util/matrix.h"
@@ -280,7 +281,7 @@ ServiceCoefficients<T> service_coefficients(const ServiceLaw<T>& svc, const T& t
         const double md = num_traits<T>::to_double(T(theta * out.mean));
         const double g = md + 10.0 * std::sqrt(md > 1.0 ? md : 1.0) + 32.0;
         n0 = static_cast<std::size_t>(g < 32.0 ? 32.0 : std::ceil(g));
-        if (n0 + 1 > nmaxCap) n0 = nmaxCap > 0 ? nmaxCap - 1 : 0;
+        if (n0 > nmaxCap) n0 = nmaxCap;  // reference i_guess: min(cap, ...), so cn may hold nmax+1 terms
     }
 
     std::vector<T>& cn = out.cn;
@@ -420,6 +421,39 @@ ServiceCoefficients<T> service_coefficients(const ServiceLaw<T>& svc, const T& t
 
 }  // namespace mapg1k_detail
 
+/** Outputs [cn, Smean] of qsys_svclaw_coeffs.m, plus the truncation residual. */
+template <class T>
+struct SvclawCoeffsResult {
+    std::vector<T> cn;  ///< c_n for n = 0..N
+    T Smean;            ///< mean service time
+    T residual;         ///< |1 - sum_n c_n|
+};
+
+/**
+ * qsys_svclaw_coeffs: uniformization coefficients of a service-time descriptor;
+ * see qsys_svclaw_coeffs.h. Defined here because qsys_mapg1k calls it.
+ */
+template <class T>
+SvclawCoeffsResult<T> qsys_svclaw_coeffs(const ServiceLaw<T>& svc, const T& theta, const T& tol,
+                                         std::size_t nmaxCap) {
+    const mapg1k_detail::ServiceCoefficients<T> sc =
+        mapg1k_detail::service_coefficients(svc, theta, tol, nmaxCap);
+    // line_warning(mfilename, ...) in qsys_svclaw_coeffs.m: printed unless the session is SILENT
+    if (sc.residual > num_traits<T>::from_double(1e-6) &&
+        util::LineConsole::get_verbose() != util::VerboseLevel::SILENT) {
+        char buf[160];
+        std::snprintf(buf, sizeof(buf),
+                      "Uniformization series truncated at n=%d with residual %g; increase 'nmax'.",
+                      static_cast<int>(sc.cn.size()) - 1, num_traits<T>::to_double(sc.residual));
+        std::cerr << "[LINE] Warning: qsys_svclaw_coeffs: " << buf << std::endl;
+    }
+    SvclawCoeffsResult<T> r;
+    r.cn = sc.cn;
+    r.Smean = sc.mean;
+    r.residual = sc.residual;
+    return r;
+}
+
 /**
  * MAP/G/1/K with tail drop.
  *
@@ -450,15 +484,11 @@ MapG1kResult<T> qsys_mapg1k(const mam::Map<T>& arrival, const ServiceLaw<T>& svc
         if (b > theta) theta = b;
     }
 
-    const mapg1k_detail::ServiceCoefficients<T> sc =
-        mapg1k_detail::service_coefficients(svc, theta, tol, nmaxCap);
+    // a truncated series warns inside qsys_svclaw_coeffs and the solve continues, as in the reference
+    const SvclawCoeffsResult<T> sc = qsys_svclaw_coeffs(svc, theta, tol, nmaxCap);
     const std::vector<T>& cn = sc.cn;
-    const T Smean = sc.mean;
+    const T Smean = sc.Smean;
     const std::size_t nmax = cn.size() - 1;
-    if (sc.residual > num_traits<T>::from_double(1e-6))
-        throw NumericError(
-            "qsys_mapg1k: the uniformization series for c_n was truncated with residual " +
-            num_traits<T>::to_string(sc.residual) + "; raise nmax");
 
     // telescoping-form rationale: see _kb/03-api-layer.md (cpp port notes: qsys)
     std::vector<T> dn(nmax + 1, zero);
@@ -564,7 +594,7 @@ MapG1kResult<T> qsys_mapg1k(const mam::Map<T>& arrival, const ServiceLaw<T>& svc
             if (d > rowdev) rowdev = d;
         }
         if (rowdev > num_traits<T>::from_double(1e-8))
-            throw NumericError(
+            throw NumericError(ErrorKind{"NonConvergence"},
                 "qsys_mapg1k: embedded chain rows deviate from 1 by " +
                 num_traits<T>::to_string(rowdev) +
                 "; the uniformization series for A_m has not converged, raise nmax");
@@ -645,7 +675,7 @@ MapG1kResult<T> qsys_mapg1k(const mam::Map<T>& arrival, const ServiceLaw<T>& svc
         mass += plevel[l];
     }
     if (num_abs(T(mass - one)) > num_traits<T>::from_double(1e-8))
-        throw NumericError("qsys_mapg1k: the level distribution has mass " +
+        throw NumericError(ErrorKind{"NonConvergence"}, "qsys_mapg1k: the level distribution has mass " +
                            num_traits<T>::to_string(mass) +
                            "; the Q_m series has not converged, raise nmax");
     T meanQ = zero;

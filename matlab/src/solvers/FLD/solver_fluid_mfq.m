@@ -4,8 +4,11 @@ function [QN,UN,RN,TN,xvec_it,QNt,UNt,TNt,xvec_t,t,iters,runtime] = solver_fluid
 % [QN,UN,RN,TN,xvec_it,QNt,UNt,TNt,xvec_t,t,iters,runtime] = SOLVER_FLUID_MFQ(sn, options)
 %
 % Uses the BUTools library's FluFluQueue function to analyze MAP/MAP/1 queues.
-% Provides exact steady-state queue length and sojourn time moments for
-% single-queue open systems with phase-type arrivals and service.
+% The queue is modelled as a Markovian FLUID queue: work flows in at the rate
+% of the current arrival phase and drains at the rate of the current service
+% phase. Its fluid moments are exact, but they APPROXIMATE the discrete queue
+% whenever arrivals or service are not exponential (H2/M/1 with SCV 64,
+% rho=0.5: 7.16 against the exact 10.16); M/M/1 is exact via closed form.
 %
 % This solver applies only to single-queue topologies:
 %   Source (external arrivals) -> Queue (finite server) -> Sink
@@ -76,7 +79,7 @@ function [QN,UN,RN,TN,xvec_it,QNt,UNt,TNt,xvec_t,t,iters,runtime] = solver_fluid
     [isSingleQueue, fluidInfo] = fluid_is_single_queue(sn);
 
     if ~isSingleQueue
-        line_error(mfilename, 'MFQ requires single-queue topology: %s', fluidInfo.errorMsg);
+        line_error('LINE:unsupported:Topology', mfilename, 'MFQ requires single-queue topology: %s', fluidInfo.errorMsg);
     end
 
     % Get station indices (for accessing sn arrays)

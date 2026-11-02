@@ -12,7 +12,7 @@
  * the caudal characteristic, and the stationary distribution.
  *
  * Templated port of matlab/src/api/mam/qbd_R.m, qbd_R_logred.m, qbd_fundmat.m,
- * and of the boundary solve of matlab/lib/thirdparty/smcsolver/QBD_pi.m and the
+ * and of the boundary solve of matlab/lib/thirdparty/QBDfiles/QBD_pi.m and the
  * caudal characteristic of QBD_Caudal.m. Cross-checked against
  * jar/src/main/java/jline/api/mam/Qbd_R.java and Qbd_R_logred.java.
  *
@@ -242,7 +242,12 @@ Matrix<T> qbd_R_logred(const Matrix<T>& B, const Matrix<T>& L, const Matrix<T>& 
         const std::vector<T> Se = mulvec(S, e);
         T dev = num_traits<T>::from_int(0);
         for (std::size_t i = 0; i < r; ++i) dev += num_abs(T(e[i] - Se[i]));
-        if (dev <= tol) break;
+        // T_ e is the mass still unaccounted for, without the rounding floor of e - S e;
+        // iterating on once it vanishes squares iLB until overflow and poisons S with NaN
+        const std::vector<T> Te = mulvec(T_, e);
+        T left = num_traits<T>::from_int(0);
+        for (std::size_t i = 0; i < r; ++i) left += num_abs(Te[i]);
+        if (dev <= tol || left <= tol) break;
     }
     const Matrix<T> U = madd(L, matmul(F, S));
     return mscale(matmul(F, inverse(U)), minus);
@@ -293,7 +298,7 @@ QbdFundMat<T> qbd_fundmat(const Matrix<T>& B, const Matrix<T>& L, const Matrix<T
         if (d > lamb) lamb = d;
     }
     if (lamb <= num_traits<T>::from_int(0))
-        throw NumericError("qbd_fundmat: the local block has no negative diagonal entry");
+        throw NumericError(ErrorKind{"Degenerate"}, "qbd_fundmat: the local block has no negative diagonal entry");
     const T inv_lamb = num_traits<T>::from_int(1) / lamb;
     const Matrix<T> Bm = mscale(B, inv_lamb);
     const Matrix<T> Lm = madd(mscale(L, inv_lamb), I);
@@ -377,7 +382,7 @@ T qbd_caudal(const Matrix<T>& R, unsigned iter_max, const T& tol) {
             x[i] += Rx[i];
             s += x[i];
         }
-        if (s == zero) throw NumericError("qbd_caudal: iterate collapsed to zero");
+        if (s == zero) throw NumericError(ErrorKind{"Degenerate"}, "qbd_caudal: iterate collapsed to zero");
         for (std::size_t i = 0; i < n; ++i) x[i] /= s;
     }
     return T((lo + hi) / num_traits<T>::from_int(2));
@@ -428,7 +433,7 @@ Matrix<T> qbd_pi(const Matrix<T>& B, const Matrix<T>& Lbar, const Matrix<T>& R,
     const std::vector<T> t = vecmul(pi0, ImRinv);
     T tot = zero;
     for (const T& v : t) tot += v;
-    if (tot == zero) throw NumericError("qbd_pi: degenerate normalization, sp(R) may exceed 1");
+    if (tot == zero) throw NumericError(ErrorKind{"Degenerate"}, "qbd_pi: degenerate normalization, sp(R) may exceed 1");
     for (T& v : pi0) v /= tot;
 
     std::vector<std::vector<T>> levels;

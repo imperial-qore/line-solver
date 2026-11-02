@@ -59,8 +59,12 @@
  * happens, and a warm start installed anywhere earlier is silently inert.
  *
  * WHAT IS PORTED, and what is refused by name:
- *   ported   `meanfield` (the default), `smp` (the mean-field analyzer over the
- *            semi-Markov stage probabilities -- see `smp_stage_probabilities`), `statedep` (state-dependent environment rates,
+ *   ported   `meanfield` (the default), `smp` (the mean-field coupling on the
+ *            exact SEMI-MARKOV environment: arcs of any law, competing or kernel,
+ *            probEnv and probOrig from the embedded jump chain and the mean
+ *            holding times of Environment::init, and each exit averaged over the
+ *            cumulative incidence of its own destination -- see `dest_resolved`),
+ *            `statedep` (state-dependent environment rates,
  *            `resetEnvRates`), stochastic and deterministic sojourn,
  *            per-transition reset policies including the named `keep`/`clear`
  *            of a node breakdown, fluid stages, CTMC stages, and LayeredNetwork
@@ -83,6 +87,7 @@
 #include "line/api/mam/map_cdf.h"
 #include "line/api/mam/map_moment.h"
 #include "line/api/mc/dtmc_solve.h"
+#include "line/api/mc/smp_stage_cif.h"
 #include "line/lang/qn/environment.h"
 #include "line/lang/qn/network_struct.h"
 #include "line/solvers/ctmc/solver_ctmc_transient.h"
@@ -90,6 +95,8 @@
 #include "line/solvers/fluid/fluid_kp.h"
 #include "line/solvers/fluid/solver_fluid.h"
 #include "line/solvers/ln/solver_ln.h"
+#include "line/solvers/mva/mva_types.h"
+#include "line/solvers/nc/nc_types.h"
 #include "line/util/error.h"
 #include "line/util/matrix.h"
 
@@ -114,13 +121,24 @@ struct EnvOptions {
     int iter_max = 100;
     double iter_tol = 1e-4;
     /**
-     * Which solver runs each FLAT stage: the fluid transient or the enumerated
-     * CTMC. A LAYERED stage is run by SolverLN whatever this says, and its own
-     * layer engine is named by `lqn.layer_solver`; asking for `ctmc` alongside a
-     * layered stage is refused rather than reinterpreted, since an LQN has no
-     * single generator to enumerate.
+     * Which solver runs each FLAT stage: `fluid` (the fluid transient), `ctmc`
+     * (the enumerated chain), `mva` or `nc`. A LAYERED stage is run by SolverLN
+     * whatever this says, and its own layer engine is named by
+     * `lqn.layer_solver`; asking for `ctmc` alongside a layered stage is refused
+     * rather than reinterpreted, since an LQN has no single generator to
+     * enumerate.
+     *
+     * `mva` and `nc` are the ensemble the reference builds with
+     * `SolverENV(env, @SolverMVA)` / `@SolverNC`. Neither has a transient, so,
+     * as `SolverENV.methodRefusal` rules, they serve the closed-form limits
+     * `avg` and `dec` (`SolverEnvLimit`, at `stage_mva` / `stage_nc`) and the
+     * mean-field family refuses them by name.
      */
     std::string stage_solver = "fluid";
+    /** Options of an `mva` stage solver, `SolverMVA(model, options)`. */
+    mva::MvaOptions stage_mva;
+    /** Options of an `nc` stage solver, `SolverNC(model, options)`. */
+    nc::NcSolverOptions stage_nc;
     /** The inter-stage coupling: `meanfield` is the reference's default. */
     std::string method = "meanfield";
     /** `options.sojourn`: `stochastic` (default) or `deterministic`. */
@@ -134,6 +152,19 @@ struct EnvOptions {
     double stage_cutoff = -1.0;
     /** `options.timespan(2)` of the inner solver: the transient horizon. */
     double timespan_end = 100.0;
+    /**
+     * Method `occupation`: SolverENV's OWN `options.timespan`, [t0, t1]. The
+     * horizon is t1 - t0 when both are finite and unbounded otherwise, which is
+     * the default ([Inf, Inf], as `SolverOptions('ENV')` sets it). Distinct from
+     * `timespan_end`, the inner solvers' transient horizon of the couplings.
+     */
+    double env_timespan_start = std::numeric_limits<double>::infinity();
+    double env_timespan_end = std::numeric_limits<double>::infinity();
+    /**
+     * Method `occupation`: `options.config.env_init`, the initial probability
+     * of each stage. Empty means the first stage, as the reference defaults.
+     */
+    std::vector<double> env_init;
     /**
      * Points on a UNIFORM transient grid, used only where `stage_grid` declines
      * to build one (a stage whose holding time is the disabled 1 x 1 zero pair).
@@ -271,30 +302,42 @@ public:
 
 private:
     void init() {
+        // MVA and NC stages are a valid ensemble with no transient, which the
+        // reference's `methodRefusal` turns away from the mean-field family with
+        // this sentence; the closed-form limits are where they run.
+        if (opt.stage_solver == "mva" || opt.stage_solver == "nc")
+            throw UnsupportedError(ErrorKind{"Structure"},  // init's LINE:unsupported:Structure
+                "SolverENV: the mean-field environment coupling integrates each stage over its "
+                "sojourn, so it needs transient averages from the stage solver, which " +
+                std::string(opt.stage_solver == "mva" ? "SolverMVA" : "SolverNC") +
+                " (stage 1) does not produce. Use a fluid or CTMC stage solver, or method='dec' "
+                "or 'avg'.");
         if (opt.stage_solver != "fluid" && opt.stage_solver != "ctmc")
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Option"},
                 "SolverENV: stage solver '" + opt.stage_solver +
                 "' is not available; the environment coupling needs a TRANSIENT stage solve and "
                 "only the fluid analyzer and the enumerated CTMC provide one in this port");
         ctmc_stages = (opt.stage_solver == "ctmc");
         if (opt.method == "statevec")
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Method"},
                 "SolverENV: the state-vector analyzer (solver_env_statevec_analyzer.m) carries the "
                 "full joint distribution across a switch, which THIS class does not: it is the "
                 "mean-field coupling and carries the marginal means. The state-vector coupling is "
                 "ported as env::SolverEnvStatevec, with its own options and its CTMC stage solver; "
                 "reach it through env::solver_env (env_dispatch.h), which is the analyzer "
                 "selection of SolverENV.init");
-        if (opt.method == "avg" || opt.method == "dec")
-            throw UnsupportedError(
+        if (opt.method == "avg" || opt.method == "dec" || opt.method == "occupation")
+            throw UnsupportedError(ErrorKind{"Method"},
                 "SolverENV: the closed-form fast/slow environment limits (SolverENV.solveEnvLimit) "
+                "and the occupation weighting (SolverENV.solveEnvOccupation) "
                 "replace this fixed point rather than configure it -- neither carries anything "
                 "across a switch. They are ported as env::SolverEnvLimit, with their own result "
                 "type; reach them through env::solver_env (env_dispatch.h), which is the method "
                 "dispatch of SolverENV.runAnalyzer");
-        // `smp` selects no analyzer of its own: it runs the mean-field one after
-        // `smp_stage_probabilities` recomputes prob_env and prob_orig from the
-        // embedded jump chain of the arc CDFs, as the JAR's SolverENV.init does.
+        // `smp` selects no analyzer of its own: it runs the mean-field one on the
+        // semi-Markov stage probabilities Environment::init computes, and resolves
+        // each exit by destination (`dest_resolved`).
+        smp = (opt.method == "smp");
         statedep = (opt.method == "statedep");
         // "default" IS the reference's spelling of this coupling: SolverENV.m
         // installs solver_env_meanfield_analyzer for every method that is not
@@ -309,7 +352,7 @@ private:
             && opt.method != "meancov" && opt.method != "blend" && opt.method != "blending"
             && opt.method != "smp"
             && !statedep)
-            throw UnsupportedError("SolverENV: unknown method '" + opt.method + "'");
+            throw UnsupportedError(ErrorKind{"Method"}, "SolverENV: unknown method '" + opt.method + "'");
         // 'meancov' IS THIS COUPLING, carrying a COVARIANCE beside the mean: the
         // propagation is the mean-field one and only the object crossing a switch
         // is richer, so it is a flag here rather than an analyzer of its own.
@@ -352,14 +395,36 @@ private:
         if (opt.tran_points < 2)
             throw InputError("SolverENV: the transient grid needs at least two points");
         if (!std::is_same<T, double>::value)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Arithmetic"},
                 "SolverENV: a fluid stage integrates its drift with LSODA, which is double only; "
                 "rerun with --arith double");
 
+        // `methodRefusal`: only 'smp' reads a stage's holding time off its arc
+        // CDFs; every other coupling needs the (D0,D1) race of its transitions.
+        envObj.require_declared();
+        envObj.refuse_semi_markov(opt.method);
+        if (smp && envObj.is_semi_markov() && opt.stage_solver == "fluid" &&
+            !envObj.has_lqn_stages()) {
+            const qn::NetworkStruct<T>& sn1 = envObj.stage(0).model;
+            for (std::size_t ind = 0; ind < sn1.nodes.size(); ++ind)
+                if (sn1.nodes[ind].nodetype == lang::NodeType::Cache)
+                    throw UnsupportedError(ErrorKind{"Structure"},
+                        "SolverENV: The mean-field cache fixed point integrates each stage's "
+                        "holding time as a phase process inside the cache drift, which a "
+                        "semi-Markov stage (a non-Markovian or kernel transition) does not have. "
+                        "Fit the transitions to phase-type laws, or use a non-fluid stage solver.");
+        }
+        envObj.refuse_absorbing(opt.method);
         envObj.init();
-        if (opt.method == "smp") smp_stage_probabilities();
         const std::size_t E = envObj.nstages();
         build_lqn_stages();
+        for (std::size_t e = 1; e < E; ++e)
+            if (envObj.is_lqn(0) && envObj.is_lqn(e) && lnsolv[e]->nlayers() != lnsolv[0]->nlayers())
+                throw UnsupportedError(ErrorKind{"Method"},
+                    "Stages 1 and " + std::to_string(e + 1) + " are layered networks whose layers "
+                    "differ (a zero-capacity element removes the layers only a trapped reference task "
+                    "reaches), and method '" + opt.method + "' couples the stages layer by layer. Use "
+                    "method 'occupation'.");
         M = stage_M(0);
         K = stage_K(0);
         for (std::size_t e = 1; e < E; ++e)
@@ -416,13 +481,13 @@ private:
         lnblk.assign(E, ln::LnLayerBlocks());
         if (!envObj.has_lqn_stages()) return;
         if (ctmc_stages)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"LayeredNetwork"},
                 "SolverENV: a LayeredNetwork stage is solved by SolverLN over its layers, not by "
                 "an enumerated CTMC over one stage generator -- an LQN has no single generator to "
                 "enumerate. Leave stage_solver at 'fluid', which names the engine each LAYER is "
                 "integrated with (EnvOptions::lqn.layer_solver)");
         if (opt.lqn.layer_solver != "fluid")
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"LayeredNetwork"},
                 "SolverENV: a LayeredNetwork stage is carried across an environment switch by its "
                 "queue lengths, so the coupling needs the stage's TRANSIENT; among the layer "
                 "engines only the fluid one produces one, and this ensemble asks for '" +
@@ -518,104 +583,11 @@ private:
         for (std::size_t j = 0; j < dst.size() && j < src.size(); ++j) dst[j] = src[j];
     }
 
-    /** F_eh(t) of one arc, `evalCDF` in the reference; zero for a disabled arc. */
-    double arc_cdf(std::size_t e, std::size_t h, double t) const {
-        const EnvArc<T>& a = envObj.arc(e, h);
-        if (!a.enabled) return 0.0;
-        return num_traits<T>::to_double(lang::dist_cdf(a.dist, num_traits<T>::from_double(t)));
-    }
-
-    /**
-     * Semi-Markov stage probabilities for method `smp`, as `SolverENV.init` does in the JAR and
-     * MATLAB. P(k,e) = int dF_ke(t) prod_{h!=k,e} (1 - F_kh(t)) is the embedded jump chain,
-     * integrated on N = max(1000, 100T) intervals with the survival at the midpoint, T doubling
-     * from 1 until F_ke(T) >= 1 - 1e-8. The mean holding time integrates the sojourn survival
-     * prod_{h!=k} (1 - F_kh(t)) by composite Simpson (N = 10000) over [0, U], U doubling from 10
-     * until the survival is <= 1e-8. prob_env(k) is then proportional to pie_dtmc(k) * hold(k),
-     * and prob_orig(k,e) = prob_env(k) E0(k,e) / sum_{h!=e} prob_env(h) E0(h,e), E0 the arc rates.
-     */
-    void smp_stage_probabilities() {
-        const std::size_t E = envObj.nstages();
-        const double eps = 1e-8;
-        Matrix<double> E0(E, E, 0.0);
-        for (std::size_t k = 0; k < E; ++k)
-            for (std::size_t h = 0; h < E; ++h) {
-                const EnvArc<T>& a = envObj.arc(k, h);
-                if (!a.enabled) continue;
-                const double m = num_traits<T>::to_double(lang::dist_moment(a.dist, 1));
-                E0(k, h) = (m > 0.0) ? 1.0 / m : 0.0;
-            }
-        Matrix<double> P(E, E, 0.0);
-        for (std::size_t k = 0; k < E; ++k)
-            for (std::size_t e = 0; e < E; ++e) {
-                if (k == e || !envObj.arc(k, e).enabled) continue;
-                double Tup = 1.0;
-                while (arc_cdf(k, e, Tup) < 1.0 - eps) {
-                    Tup *= 2.0;
-                    if (Tup > 1e6) break;
-                }
-                const std::size_t N = std::max<std::size_t>(1000, static_cast<std::size_t>(std::lround(Tup * 100.0)));
-                const double dt = Tup / static_cast<double>(N);
-                double sum = 0.0, Fprev = arc_cdf(k, e, 0.0);
-                for (std::size_t i = 0; i < N; ++i) {
-                    const double t1 = static_cast<double>(i + 1) * dt;
-                    const double Fnext = arc_cdf(k, e, t1);
-                    const double tmid = t1 - 0.5 * dt;
-                    double surv = 1.0;
-                    for (std::size_t h = 0; h < E; ++h)
-                        if (h != k && h != e && envObj.arc(k, h).enabled) surv *= 1.0 - arc_cdf(k, h, tmid);
-                    sum += (Fnext - Fprev) * surv;
-                    Fprev = Fnext;
-                }
-                P(k, e) = sum;
-            }
-        const std::vector<double> pie = mc::dtmc_solve(P);
-
-        std::vector<double> hold(E, 0.0);
-        const std::size_t Nh = 10000;
-        for (std::size_t k = 0; k < E; ++k) {
-            auto surv = [&](double t) {
-                double s = 1.0;
-                for (std::size_t h = 0; h < E; ++h)
-                    if (h != k) s *= 1.0 - arc_cdf(k, h, t);
-                return s;
-            };
-            double U = 10.0;
-            while (surv(U) > eps) {
-                U *= 2.0;
-                if (U > 1e6) break;
-            }
-            const double dt = U / static_cast<double>(Nh);
-            double integral = 0.0;
-            for (std::size_t i = 0; i < Nh; ++i) {
-                const double t0 = static_cast<double>(i) * dt, t1 = t0 + dt;
-                integral += (surv(t0) + 4.0 * surv(0.5 * (t0 + t1)) + surv(t1)) * dt / 6.0;
-            }
-            hold[k] = integral;
-        }
-
-        double denom = 0.0;
-        for (std::size_t e = 0; e < E; ++e) denom += pie[e] * hold[e];
-        std::vector<double> pi(E, 0.0);
-        for (std::size_t k = 0; k < E; ++k) pi[k] = pie[k] * hold[k] / denom;
-        envObj.prob_env = pi;
-        Matrix<double> emb(E, E, 0.0);
-        for (std::size_t e = 0; e < E; ++e) {
-            double s = 0.0;
-            for (std::size_t h = 0; h < E; ++h)
-                if (h != e) s += pi[h] * E0(h, e);
-            if (s > 0.0)
-                for (std::size_t k = 0; k < E; ++k)
-                    if (k != e) emb(k, e) = pi[k] * E0(k, e) / s;
-        }
-        envObj.prob_orig = emb;
-    }
-
     /** The mean holding times the deterministic sojourn evaluates at. */
     void refresh_sojourn_means() {
         if (!det_sojourn) return;
         for (std::size_t e = 0; e < envObj.nstages(); ++e)
-            dvals[e] = mam::map_mean(envObj.hold_time[e].map());
+            dvals[e] = envObj.hold_time_mean(e);
     }
 
     /**
@@ -1049,7 +1021,7 @@ private:
         std::vector<double> w;
         double wsum = 0.0;
         if (!tranT[e].empty() && !det_sojourn) {
-            w = cdf_weights(envObj.hold_time[e].map(), tranT[e]);
+            w = cdf_weights(e, tranT[e]);
             for (double v : w) wsum += v;
         }
         if (tranT[e].empty() || (!det_sojourn && !(wsum > 0.0))) {
@@ -1108,6 +1080,7 @@ private:
                 Uexit[e][h] = Ud;
                 Texit[e][h] = Td;
             }
+            if (dest_resolved(e)) exit_by_destination(e, Qexit, Uexit, Texit);
         }
 
         // 'meancov' carries a COVARIANCE beside the mean, and it is taken over the
@@ -1265,21 +1238,17 @@ private:
      */
     static constexpr std::size_t kCdfInterp = 5000;
 
-    static std::vector<double> refine_grid(const mam::Map<double>& m,
+    static std::vector<double> refine_grid(double mean_hold, bool disabled,
                                            const std::vector<double>& t) {
         if (t.size() < 2) return t;
         // A DISABLED ARC is the 1 x 1 zero pair, and `map_mean` refuses it by
         // name ("zero arrival rate") rather than returning an infinity. Its
         // weights are identically zero, so the grid it would be summed on
         // cannot matter; leave it alone, exactly as cdf_weights does.
-        bool all_zero = true;
-        for (std::size_t a = 0; a < m.D1.rows() && all_zero; ++a)
-            for (std::size_t b = 0; b < m.D1.cols() && all_zero; ++b)
-                if (m.D1(a, b) != 0.0) all_zero = false;
-        if (all_zero) return t;
+        if (disabled) return t;
         const double t0 = t.front();
         const double tend = t.back();
-        double mean_sojourn = mam::map_mean(m);
+        double mean_sojourn = mean_hold;
         if (!(mean_sojourn > 0.0) || !std::isfinite(mean_sojourn))
             mean_sojourn = (tend - t0) / 10.0;
         double tcdf = std::min(tend, 5.0 * mean_sojourn);
@@ -1318,7 +1287,8 @@ private:
         std::vector<double> ends(2);
         ends[0] = 0.0;
         ends[1] = opt.timespan_end;
-        const std::vector<double> g = refine_grid(envObj.hold_time[e].map(), ends);
+        const std::vector<double> g =
+            refine_grid(hold_disabled(e) ? 0.0 : envObj.hold_time_mean(e), hold_disabled(e), ends);
         // A disabled holding time leaves `refine_grid` with nothing to say; fall
         // back to the uniform grid the option asks for.
         if (g.size() < 3) return std::vector<double>();
@@ -1363,7 +1333,7 @@ private:
                     C(p, q) = (1.0 - a) * tranC[e][j - 1](p, q) + a * tranC[e][j](p, q);
             return C;
         }
-        const std::vector<double> w = cdf_weights(envObj.hold_time[e].map(), t);
+        const std::vector<double> w = cdf_weights(e, t);
         double wsum = 0.0;
         for (double v : w) wsum += v;
         if (!(wsum > 0.0)) return C;
@@ -1445,19 +1415,106 @@ private:
         return out;
     }
 
-    /** The Stieltjes weights of a transition over the transient grid. */
-    std::vector<double> cdf_weights(const mam::Map<double>& m, const std::vector<double>& t) const {
+    /**
+     * True when stage e's holding time is the disabled 1 x 1 zero pair, whose
+     * CDF is identically zero. A semi-Markov stage never is: it has arcs.
+     */
+    bool hold_disabled(std::size_t e) const {
+        if (envObj.hold_time_is_semi_markov(e)) return false;
+        const mam::Map<double> m = envObj.hold_time[e].map();
+        for (std::size_t a = 0; a < m.D1.rows(); ++a)
+            for (std::size_t b = 0; b < m.D1.cols(); ++b)
+                if (m.D1(a, b) != 0.0) return false;
+        return true;
+    }
+
+    /**
+     * The Stieltjes weights of stage e's holding time over the transient grid,
+     * through `Environment::hold_time_cdf` (`Environment.holdTimeCdf`): the MAP
+     * for a Markovian stage, the arc race or kernel mixture for a semi-Markov one.
+     */
+    std::vector<double> cdf_weights(std::size_t e, const std::vector<double>& t) const {
         std::vector<double> w(t.size(), 0.0);
         if (t.size() < 2) return w;
-        // A disabled arc is the 1 x 1 zero pair, whose CDF is identically zero.
-        bool all_zero = true;
-        for (std::size_t a = 0; a < m.D1.rows() && all_zero; ++a)
-            for (std::size_t b = 0; b < m.D1.cols() && all_zero; ++b)
-                if (m.D1(a, b) != 0.0) all_zero = false;
-        if (all_zero) return w;
-        const std::vector<double> F = mam::map_cdf(m, t);
+        if (hold_disabled(e)) return w;
+        const std::vector<double> F = envObj.hold_time_cdf(e, t);
         for (std::size_t j = 1; j < t.size(); ++j) w[j] = F[j] - F[j - 1];
         return w;
+    }
+
+    /**
+     * `destResolved_`: whether stage e's exit has to be averaged per destination.
+     *
+     * Only under 'smp', and only where the exit time depends on the destination:
+     * a stage with two or more successors whose transitions are not all
+     * competing exponentials. With competing exponentials the race leaves the
+     * exit time independent of where the switch goes, and the destination-free
+     * average is exact. A deterministic sojourn reads every exit at d_e and is
+     * not resolved, as the reference's branch for it returns first.
+     */
+    bool dest_resolved(std::size_t e) const {
+        if (!smp || det_sojourn) return false;
+        const std::size_t E = envObj.nstages();
+        std::size_t nsucc = 0;
+        for (std::size_t h = 0; h < E; ++h)
+            if (envObj.pemb(e, h) > 0.0) ++nsucc;
+        if (nsucc < 2) return false;
+        if (envObj.is_kernel_stage(e)) return true;
+        std::vector<lang::Distrib<T>> arcs;
+        std::vector<double> probs;
+        envObj.stage_arcs(e, arcs, probs);
+        for (const lang::Distrib<T>& a : arcs)
+            if (!a.disabled && a.type != lang::ProcessType::EXP) return true;
+        return false;
+    }
+
+    /**
+     * `exitByDestination_`: exit metrics of stage e for each destination h,
+     * averaged over the cumulative incidence CIF_eh of `mc::smp_stage_cif`
+     * rather than over the holding-time CDF. In a semi-Markov stage a switch to
+     * h happens at the times the e -> h transition wins, so the state it hands
+     * over is the transient read at those times. The weights of all
+     * destinations add up to the holding-time weight, so the probEmb-mixture of
+     * these exits is the destination-free average. A destination with no
+     * trajectory or no weight keeps the stage's steady state. U and T are
+     * resolved only where they are read, by a state-dependent rate.
+     */
+    void exit_by_destination(std::size_t e, std::vector<std::vector<Matrix<double>>>& Qexit,
+                             std::vector<std::vector<Matrix<double>>>& Uexit,
+                             std::vector<std::vector<Matrix<double>>>& Texit) {
+        const std::size_t E = envObj.nstages();
+        const StageSteady& st = stage_steady(e);
+        for (std::size_t h = 0; h < E; ++h) {
+            Qexit[e][h] = st.QN;
+            if (!statedep) continue;
+            Uexit[e][h] = st.UN;
+            Texit[e][h] = st.TN;
+        }
+        if (tranT[e].empty()) return;
+        std::vector<lang::Distrib<T>> arcs;
+        std::vector<double> probs;
+        envObj.stage_arcs(e, arcs, probs);
+        const mc::SmpStageCif c = mc::smp_stage_cif(arcs, probs, tranT[e]);
+        const std::size_t nt = tranT[e].size();
+        for (std::size_t h = 0; h < E; ++h) {
+            if (!(envObj.pemb(e, h) > 0.0)) continue;
+            std::vector<double> w(nt, 0.0);
+            double wsum = 0.0;
+            bool nan = false;
+            for (std::size_t j = 1; j < nt; ++j) {
+                w[j] = c.C(h, j) - c.C(h, j - 1);
+                if (std::isnan(w[j])) nan = true;
+                wsum += w[j];
+            }
+            if (nan || !(wsum > 0.0)) continue;
+            for (std::size_t i = 0; i < M; ++i)
+                for (std::size_t r = 0; r < K; ++r) {
+                    Qexit[e][h](i, r) = weighted(tranQ[e][i][r], w, wsum);
+                    if (!statedep) continue;
+                    Uexit[e][h](i, r) = weighted(tranU[e][i][r], w, wsum);
+                    Texit[e][h](i, r) = weighted(tranTp[e][i][r], w, wsum);
+                }
+        }
     }
 
     static double weighted(const std::vector<double>& v, const std::vector<double>& w,
@@ -1493,6 +1550,7 @@ private:
     std::size_t M = 0, K = 0;
     bool det_sojourn = false;
     bool statedep = false;  ///< `method = "statedep"`: the arcs are rewritten each sweep
+    bool smp = false;       ///< `method = "smp"`: exits resolved by destination
     bool ctmc_stages = false;  ///< `stage_solver = "ctmc"`: enumerate each stage's chain
     bool meancov = false;      ///< `method = "meancov"`: a covariance crosses beside the mean
     bool kp_stages = false;    ///< `stage.method = "kp"`: the Ko-Pender limits run each stage

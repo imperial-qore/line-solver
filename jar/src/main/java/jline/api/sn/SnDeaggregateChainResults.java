@@ -8,6 +8,8 @@ import jline.lang.nodes.Sink;
 import jline.util.Utils;
 import jline.util.matrix.Matrix;
 
+import jline.io.ErrorId;
+import jline.io.LineUnsupportedException;
 public final class SnDeaggregateChainResults {
     private SnDeaggregateChainResults() {}
 
@@ -34,7 +36,7 @@ public final class SnDeaggregateChainResults {
         }
 
         if (Cchain != null && !Cchain.isEmpty()) {
-            throw new RuntimeException("Cchain input to snDeaggregateChainResults not yet supported");
+            throw new LineUnsupportedException(ErrorId.unsupported("Cchain"), "Cchain input to snDeaggregateChainResults not yet supported");
         }
 
         int M = sn.nstations;
@@ -80,13 +82,18 @@ public final class SnDeaggregateChainResults {
                         if (Utils.isInf(sn.nservers.get(i, 0))) {
                             U.set(i, k, STlocal.get(i, k) * (Xchain.get(0, c) * Vchain.get(i, c) / Vchain.get((int) sn.refstat.get(k, 0), c)) * alpha.get(i, k));
                         } else {
-                            U.set(i, k, Uchain.get(i, c) * alpha.get(i, k));
+                            // busy time splits by the class's share of the chain DEMAND
+                            // (alpha*ST/STchain), an identity; alpha alone held only for
+                            // equal service times
+                            U.set(i, k, Uchain.get(i, c) * demandShare(alpha.get(i, k), STlocal.get(i, k), STchain.get(i, c)));
                         }
                     }
 
                     if (Lchain.get(i, c) > 0) {
                         if (Qchain != null && !Qchain.isEmpty()) {
-                            Q.set(i, k, Qchain.get(i, c) * alpha.get(i, k));
+                            // within a product-form chain the classes at a station split the
+                            // chain's jobs by demand, not visits (sn_deaggregate_chain_results.m)
+                            Q.set(i, k, Qchain.get(i, c) * demandShare(alpha.get(i, k), STlocal.get(i, k), STchain.get(i, c)));
                         } else {
                             Q.set(i, k, Rchain.get(i, c) * STlocal.get(i, k) / STchain.get(i, c) * Xchain.get(0, c) * Vchain.get(i, c) / Vchain.get((int) sn.refstat.get(k, 0), c) * alpha.get(i, k));
                         }
@@ -122,5 +129,13 @@ public final class SnDeaggregateChainResults {
         C.apply(GlobalConstants.Inf, 0.0, "equal");
 
         return new Ret.snDeaggregateChainResults(Q, U, R, T, C, X);
+    }
+
+    /** Class k's share of chain c's demand at a station, alpha*ST/STchain; alpha when the chain has no time there. */
+    private static double demandShare(double alphaIk, double stIk, double stchainIc) {
+        if (stchainIc > 0 && Double.isFinite(stIk)) {
+            return alphaIk * stIk / stchainIc;
+        }
+        return alphaIk;
     }
 }

@@ -66,6 +66,11 @@ public final class Polling_qsys_1limited {
         }
 
         for (int i = 0; i < n; i++) {
+            // Queue i is stable while rho + lambda_i r < 1. Past the boundary the formula turns negative, but the wait diverges.
+            if (1 - rho - lambda[i] * r <= 0) {
+                W[i] = Double.POSITIVE_INFINITY;
+                continue;
+            }
             W[i] = (1 - rho + rho1[i]) / (1 - rho - lambda[i] * r);
 
             W[i] = W[i] * (1 - rho) / ((1 - rho) * rho + sumOfSquares);

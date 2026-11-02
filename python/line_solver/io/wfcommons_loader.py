@@ -38,6 +38,7 @@ from typing import Any, Dict, List, Mapping, Optional, Union
 
 from ..constants import GlobalConstants
 from ..api.io.logging import line_error, line_warning
+from ..api.io.errors import LineError
 
 
 class WfCommonsOptions:
@@ -233,7 +234,7 @@ class WfCommonsLoader:
                 data = json.load(f)
             WfCommonsLoader._validate_schema(data)
             return True
-        except Exception:
+        except (OSError, ValueError, TypeError, AttributeError, LineError):
             return False
 
     @staticmethod
@@ -272,12 +273,12 @@ class WfCommonsLoader:
     @staticmethod
     def _validate_schema(data: Any) -> None:
         if not isinstance(data, Mapping) or 'schemaVersion' not in data:
-            line_error('WfCommonsLoader', 'Missing schemaVersion field in WfCommons JSON.')
+            line_error('WfCommonsLoader', 'Missing schemaVersion field in WfCommons JSON.', error_id='LINE:input:Format')
         version = str(data['schemaVersion'])
         if version not in WfCommonsLoader.SUPPORTED_SCHEMA_VERSIONS:
             line_warning('WfCommonsLoader', 'Schema version %s may not be fully supported.', version)
         if 'workflow' not in data:
-            line_error('WfCommonsLoader', 'Missing workflow field in WfCommons JSON.')
+            line_error('WfCommonsLoader', 'Missing workflow field in WfCommons JSON.', error_id='LINE:input:Format')
         # Schema 1.4 and earlier use workflow.tasks, schema 1.5+ workflow.specification.tasks
         workflow = data['workflow'] or {}
         if 'specification' in workflow:
@@ -285,7 +286,7 @@ class WfCommonsLoader:
         else:
             tasks = workflow.get('tasks')
         if not tasks:
-            line_error('WfCommonsLoader', 'Workflow must have at least one task.')
+            line_error('WfCommonsLoader', 'Workflow must have at least one task.', error_id='LINE:input:Format')
 
     @staticmethod
     def _extract_name(data: Mapping[str, Any], default_name: str) -> str:

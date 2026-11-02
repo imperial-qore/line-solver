@@ -81,7 +81,7 @@ if b <= 0
     b = 0;
     c = 0;
 elseif slope < 0
-    line_error(caller,sprintf(['the conditional waiting time at SJN station %d decreases in the job size, which the\n' ...
+    line_error('LINE:numerical:Instability', caller,sprintf(['the conditional waiting time at SJN station %d decreases in the job size, which the\n' ...
         'discipline forbids: the recursion has become numerically unstable.'],m));
 else
     c = slope / b;

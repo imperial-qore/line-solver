@@ -8,6 +8,8 @@ package jline.api.polling;
 import jline.api.mam.*;
 import jline.util.matrix.MatrixCell;
 
+import jline.io.ErrorId;
+import jline.io.LineNumericalException;
 /**
  * Exact mean waiting-time analysis for a symmetric decrementing (semiexhaustive)
  * polling system with Poisson arrivals and general service and switchover times.
@@ -83,7 +85,7 @@ public final class Polling_qsys_decrementing {
 
         double denom = 2.0 * (1.0 - rho - lam * r * (N - rho));
         if (denom <= 0.0) {
-            throw new RuntimeException("Decrementing polling system is unstable: "
+            throw new LineNumericalException(ErrorId.numerical("Instability"), "Decrementing polling system is unstable: "
                     + "rho + lambda*r*(N-rho) >= 1.");
         }
 

@@ -27,7 +27,7 @@ import static org.apache.commons.math3.special.Erf.erf;
 /**
  * A Gaussian Mixture Model (GMM) distribution.
  * 
- * This class represents a mixture of normal distributions, where each component
+ * Represents a mixture of normal distributions, where each component
  * has a weight, mean, and standard deviation.
  */
 public class GMM extends ContinuousDistribution implements Serializable {

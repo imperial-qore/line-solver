@@ -15,7 +15,7 @@ if  status > 0
     cmd = [javaCmd,' -cp "',getJMTJarPath(self),filesep,'JMT.jar" jmt.commandline.Jmt sim "',getFilePath(self),'jsim',filesep,getFileName(self),'.jsim" -seed ',num2str(options.seed),' --illegal-access=permit'];
     [status, cmdout] = system(cmd);
     if status > 0
-        line_error(mfilename, sprintf(['JMT simulation failed (exit code %d).\n', ...
+        line_error('LINE:external:JMT', mfilename, sprintf(['JMT simulation failed (exit code %d).\n', ...
             'Command: %s\nOutput: %s'], status, cmd, strtrim(cmdout)));
     end
 end

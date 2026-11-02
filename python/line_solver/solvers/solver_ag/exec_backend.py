@@ -286,10 +286,10 @@ class ClusterBackend:
             try:
                 f.write(json.dumps({'op': 'bye'}) + '\n')
                 f.flush()
-            except Exception:               # noqa: BLE001 - already gone
+            except (OSError, ValueError):   # peer or file already gone
                 pass
             try:
                 sock.close()
-            except Exception:               # noqa: BLE001
+            except OSError:
                 pass
             self._conns[w] = None

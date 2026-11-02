@@ -23,6 +23,8 @@ import jline.io.InputOutput;
 import jline.solvers.SolverOptions;
 import jline.util.matrix.Matrix;
 
+import jline.io.ErrorId;
+import jline.io.LineNumericalException;
 /**
  * Normalizing constant via the saddle-tilted Edgeworth (NRE) approximation.
  *
@@ -264,7 +266,7 @@ public final class Pfqn_nre {
             }
         }
         if (minEig <= 0) {
-            throw new RuntimeException("pfqn_nre: the tilted covariance is singular, a class has no demand at any station.");
+            throw new LineNumericalException(ErrorId.numerical("Singular"), "pfqn_nre: the tilted covariance is singular, a class has no demand at any station.");
         }
 
         double[][][] k3 = new double[d][d][d];

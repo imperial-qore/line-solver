@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "gallery.h"
+#include "line/gen/layered_network_generator.h"
 
 namespace line {
 namespace examples {
@@ -153,51 +154,18 @@ Lqn gallery_lqn_basic() {
 }
 
 /**
- * `LayeredNetworkGenerator().generate(1, 2, 4, 2)` at seed 23000.
+ * `LayeredNetworkGenerator().generate(1, 2, 4, 2)` after `rng(seed)`, replayed
+ * through `gen::LayeredNetworkGenerator`, which draws MATLAB's stream.
  *
  * Every range of the default generator is degenerate, so the population, the
  * think time, both multiplicities, every host demand and every call mean come
- * out as exactly 1 and only the TOPOLOGY is drawn. The realized topology,
- * read off the reference's `getStruct()` (parent, callpair), is: tasks 1-3 on
- * processor_1 and task_4 on processor_2; the client calls entry_1 and entry_2
- * (the two first-level tasks); activity_1 calls entry_4 and activity_2 calls
- * entry_3.
- *
- * The client's think time is carried as the HOST DEMAND of `c_activity_1`,
- * which is where `_create_clients` puts it; the reference task's own think time
- * stays Immediate.
+ * out as exactly 1 and only the TOPOLOGY is drawn. At seed 23000 (MATLAB
+ * R2026a, 2026-10-13): task_1 on processor_1 and tasks 2-4 on processor_2; the
+ * client calls entry_1, entry_2 and entry_3 (the first level); activity_2 calls entry_4.
  */
-Lqn gallery_lqn_random() {
-    Lqn b;
-    b.processor("c_processor_1", INF_MULT, SchedStrategy::INF);
-    b.processor("processor_1", 1, SchedStrategy::PS);
-    b.processor("processor_2", 1, SchedStrategy::PS);
-
-    b.task("c_task_1", 1, SchedStrategy::REF, "c_processor_1");
-    b.task("task_1", 1, SchedStrategy::FCFS, "processor_1");
-    b.task("task_2", 1, SchedStrategy::FCFS, "processor_1");
-    b.task("task_3", 1, SchedStrategy::FCFS, "processor_1");
-    b.task("task_4", 1, SchedStrategy::FCFS, "processor_2");
-
-    b.entry("c_entry_1", "c_task_1");
-    for (std::size_t t = 1; t <= 4; ++t)
-        b.entry("entry_" + std::to_string(t), "task_" + std::to_string(t));
-
-    b.activity("c_activity_1", E(1.0), "c_task_1");
-    b.bound_to("c_activity_1", "c_entry_1");
-    for (std::size_t t = 1; t <= 4; ++t) {
-        const std::string a = "activity_" + std::to_string(t);
-        const std::string e = "entry_" + std::to_string(t);
-        b.activity(a, E(1.0), "task_" + std::to_string(t));
-        b.bound_to(a, e);
-        b.replies_to(a, e);
-    }
-
-    b.sync_call("c_activity_1", "entry_1", 1.0);
-    b.sync_call("c_activity_1", "entry_2", 1.0);
-    b.sync_call("activity_1", "entry_4", 1.0);
-    b.sync_call("activity_2", "entry_3", 1.0);
-    return b;
+Lqn gallery_lqn_random(long long seed) {
+    gen::LayeredNetworkGenerator<double> g(seed);
+    return g.generate(1, 2, 4, 2);
 }
 
 /**

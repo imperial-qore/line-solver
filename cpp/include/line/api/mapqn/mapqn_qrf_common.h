@@ -788,7 +788,6 @@ Matrix<T> qrf_null_space(const Matrix<T>& A, std::size_t n) {
  * itself.
  *
  * @param objective convex objective
- * @param gradient  its gradient
  * @param x0        a feasible point, from qrf_feasible_start
  */
 template <class T, class Obj, class Grad>

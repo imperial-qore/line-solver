@@ -51,7 +51,7 @@ switch method
         % see _kb/06-solver-catalog.md for rationale
         [QN,UN,RN,TN,CN,XN,totiter] = solver_ag(sn, options);
     otherwise
-        line_error(mfilename,'Unknown method: %s', method);
+        line_error('LINE:unsupported:Method', mfilename,'Unknown method: %s', method);
 end
 
 % 'default' resolves to inap, and 'exact' falls back to it with a warning

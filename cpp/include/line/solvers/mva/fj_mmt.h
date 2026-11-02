@@ -464,7 +464,7 @@ FjMmt<T> fj_mmt(const qn::NetworkStruct<T>& L) {
         for (const std::pair<std::size_t, std::size_t>& p : L.fj) {
             if (p.first != node) continue;
             if (F.joinNode != 0)
-                throw UnsupportedError("fj_mmt: layer '" + L.name + "' pairs fork node " +
+                throw UnsupportedError(ErrorKind{"Fork"}, "fj_mmt: layer '" + L.name + "' pairs fork node " +
                                        std::to_string(node) +
                                        " with more than one join station; the reference supports "
                                        "one join per fork");

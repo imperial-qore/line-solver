@@ -7,6 +7,8 @@ package jline.api.fj;
 
 import jline.util.Maths;
 
+import jline.io.ErrorId;
+import jline.io.LineNumericalException;
 public final class FJ_respt {
     private FJ_respt() {}
 
@@ -16,7 +18,7 @@ public final class FJ_respt {
     public static double fj_respt_2way(double lambda, double mu) {
         double rho = lambda / mu;
         if (rho >= 1.0) {
-            throw new IllegalArgumentException(
+            throw new LineNumericalException(ErrorId.numerical("Instability"),
                     "System is unstable: rho = lambda/mu = " + String.format("%.4f", rho)
                             + " >= 1. Require lambda < mu.");
         }
@@ -35,7 +37,7 @@ public final class FJ_respt {
 
         double rho = lambda / mu;
         if (rho >= 1.0) {
-            throw new IllegalArgumentException(
+            throw new LineNumericalException(ErrorId.numerical("Instability"),
                     "System is unstable: rho = lambda/mu = " + String.format("%.4f", rho)
                             + " >= 1. Require lambda < mu.");
         }
@@ -60,7 +62,7 @@ public final class FJ_respt {
 
         double rho = lambda / mu;
         if (rho >= 1.0) {
-            throw new IllegalArgumentException(
+            throw new LineNumericalException(ErrorId.numerical("Instability"),
                     "System is unstable: rho = lambda/mu = " + String.format("%.4f", rho)
                             + " >= 1. Require lambda < mu.");
         }
@@ -92,7 +94,7 @@ public final class FJ_respt {
 
         double rho = lambda / mu;
         if (rho >= 1.0) {
-            throw new IllegalArgumentException(
+            throw new LineNumericalException(ErrorId.numerical("Instability"),
                     "System is unstable: rho = lambda/mu = " + String.format("%.4f", rho)
                             + " >= 1. Require lambda < mu.");
         }

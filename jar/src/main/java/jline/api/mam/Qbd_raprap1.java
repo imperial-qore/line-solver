@@ -3,7 +3,7 @@
  *
  * <p>The two RAPs are INDEPENDENT of each other, so the QBD phase space is the
  * product of the two phase spaces and the blocks factor as Kronecker products.
- * This class is the thin product-space wrapper; the analysis itself is the
+ * A thin product-space wrapper; the analysis itself is the
  * block-level core {@link Qbd_rap}, which solves an arbitrary QBD with RAP
  * components. A model whose arrival process and sequence of service times share
  * a phase space, and are therefore cross-correlated, has no such product

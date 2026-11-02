@@ -27,13 +27,8 @@ function Pnir = getProbAggr_impl(self, ist)
 % GETPROBAGGR_IMPL Implementation of GETPROBAGGR; see the wrapper above.
 
 
-% lang='cpp' answers this from -a prob; a state prior over several rows is
-% refused there by name. See CPPLINE.assertSingleState.
-if isfield(self.options,'lang') && strcmp(self.options.lang,'cpp')
-    CPPLINE.assertSingleState(self.name, 'getProbAggr', self.model);
-    if ~isnumeric(ist), istc = ist.index; else, istc = ist; end
-    Pnir = CPPLINE.probEntry(CPPLINE.probAggr(self.name, self.model, self.options), ...
-        'ProbAggr', istc, self.name, 'getProbAggr');
+[served, Pnir] = LineBackend.serve(self, 'ctmcGetProbAggr', ist);
+if served
     return
 end
 
@@ -50,10 +45,10 @@ end
 
 sn = self.getStruct;
 if nargin<2 %~exist('ist','var')
-    line_error(mfilename,'getProb requires to pass a parameter the station of interest.');
+    line_error('LINE:input:Argument', mfilename,'getProb requires to pass a parameter the station of interest.');
 end
 if ist > sn.nstations
-    line_error(mfilename,'Station number exceeds the number of stations in the model.');
+    line_error('LINE:input:Argument', mfilename,'Station number exceeds the number of stations in the model.');
 end
 if ~isfield(self.options,'keep')
     self.options.keep = false;

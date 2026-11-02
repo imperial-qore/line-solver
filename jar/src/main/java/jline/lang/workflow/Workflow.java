@@ -228,7 +228,6 @@ public class Workflow extends Model {
      * Change only the mean of one activity, preserving its shape and order.
      *
      * @param name      activity name
-     * @param meanValue new mean
      */
     public void setActivityDemandMean(String name, double meanValue) {
         WorkflowActivity act = getActivity(name);

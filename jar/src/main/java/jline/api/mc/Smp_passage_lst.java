@@ -84,4 +84,68 @@ public final class Smp_passage_lst {
         }
         return acc;
     }
+
+    /**
+     * Kernel form of smp_passage_lst.m (Eq. 5): {@code hlst[i][k]} is the transform
+     * r*_ik(s) of the sojourn in state i when the next state is k, already weighted by
+     * the embedded transition probability, so that R*(s)(i,k) = hlst[i][k](s). A null
+     * entry stands for an empty cell (r*_ik = 0).
+     *
+     * @param hlst (nstates x nstates) array of complex-argument transforms, null entries allowed
+     */
+    public static Complex smp_passage_lst(Matrix P, UnaryOperator<Complex>[][] hlst, Matrix pi0,
+                                          int[] target, Complex s) {
+        int n = P.getNumRows();
+        int[] tgt = PassageSupport.uniqueTarget(target, n, "smp_passage_lst");
+        if (hlst == null || hlst.length != n) {
+            throw new RuntimeException(
+                    "smp_passage_lst: a kernel hlst must be (nstates x nstates), entry (i,k) "
+                            + "holding the transform of the sojourn in i when the next state is k");
+        }
+        for (int i = 0; i < n; i++) {
+            if (hlst[i] == null || hlst[i].length != n) {
+                throw new RuntimeException(
+                        "smp_passage_lst: a kernel hlst must be (nstates x nstates), entry (i,k) "
+                                + "holding the transform of the sojourn in i when the next state is k");
+            }
+        }
+        int[] A = PassageSupport.complement(tgt, n);
+        int nA = A.length;
+
+        double atom = 0.0;
+        boolean weighted = pi0 != null && pi0.length() == n;
+        if (weighted) {
+            for (int k : tgt) {
+                atom += pi0.get(k);
+            }
+        }
+
+        // Rs(i,k) = hlst{i,k}(s), zero where the cell is empty
+        Complex[][] Rs = new Complex[n][n];
+        for (int i = 0; i < n; i++) {
+            for (int k = 0; k < n; k++) {
+                Rs[i][k] = (hlst[i][k] == null) ? Complex.ZERO : hlst[i][k].apply(s);
+            }
+        }
+        Complex[][] M = new Complex[nA][nA];
+        Complex[] b = new Complex[nA];
+        for (int a = 0; a < nA; a++) {
+            for (int c = 0; c < nA; c++) {
+                Complex diag = new Complex((a == c) ? 1.0 : 0.0, 0.0);
+                M[a][c] = diag.subtract(Rs[A[a]][A[c]]);
+            }
+            Complex rb = Complex.ZERO;
+            for (int k : tgt) {
+                rb = rb.add(Rs[A[a]][k]);
+            }
+            b[a] = rb;
+        }
+        Complex[] x = PassageSupport.solveComplex(M, b, "smp_passage_lst");
+        Complex acc = new Complex(atom, 0.0);
+        for (int a = 0; a < nA; a++) {
+            double w = weighted ? pi0.get(A[a]) : 1.0 / n;
+            acc = acc.add(x[a].multiply(w));
+        }
+        return acc;
+    }
 }

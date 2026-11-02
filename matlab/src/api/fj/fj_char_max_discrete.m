@@ -110,7 +110,7 @@ switch lower(dist_type)
         exact = sum(1 - cdf.^K);
 
     otherwise
-        line_error(mfilename, 'Unsupported discrete distribution "%s". Use geometric or poisson.', dist_type);
+        line_error('LINE:unsupported:Distribution', mfilename, 'Unsupported discrete distribution "%s". Use geometric or poisson.', dist_type);
 end
 
 end

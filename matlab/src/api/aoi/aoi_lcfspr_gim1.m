@@ -56,7 +56,7 @@ lambda = 1 / E_Y;
 rho = lambda / mu;
 
 if rho >= 1
-    line_error(mfilename, 'System unstable: rho = 1/(E_Y*mu) = %.4f >= 1', rho);
+    line_error('LINE:numerical:Instability', mfilename, 'System unstable: rho = 1/(E_Y*mu) = %.4f >= 1', rho);
 end
 
 % Mean AoI for preemptive LCFS: mean backward recurrence time plus 1/mu

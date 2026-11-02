@@ -81,7 +81,7 @@ Matrix<T> cache_prob_erec(const Matrix<T>& gamma, const std::vector<int>& m,
 
     const T E = cache_erec(gamma, m, sigma, k);
     if (E == num_traits<T>::from_int(0))
-        throw NumericError("cache_prob_erec: the normalizing constant is zero");
+        throw NumericError(ErrorKind{"Degenerate"}, "cache_prob_erec: the normalizing constant is zero");
 
     Matrix<T> prob(n, h + 1, num_traits<T>::from_int(0));
     for (std::size_t i = 0; i < n; ++i) {

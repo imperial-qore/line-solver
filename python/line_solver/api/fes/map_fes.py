@@ -315,6 +315,14 @@ def _edge_slope(h1: float, h2: float, del1: float, del2: float) -> float:
     return d
 
 
+def _as_map_pair(m):
+    """A MAP given as a distribution object or as its (D0, D1) pair, returned as the pair the routines below read.
+    Passing a MAP object used to fail with "object of type 'MAP' has no len()"."""
+    if hasattr(m, 'getD0') and hasattr(m, 'getD1'):
+        return (np.asarray(m.getD0(), dtype=float), np.asarray(m.getD1(), dtype=float))
+    return m
+
+
 def fes_map_aggregate(maps: List[MAP], servers: Sequence[float], n: int,
                       grid: Optional[Sequence[int]] = None, method: str = 'ssolve',
                       verbose: bool = False):
@@ -340,6 +348,7 @@ def fes_map_aggregate(maps: List[MAP], servers: Sequence[float], n: int,
         Tuple (fes, info) with fes the per-level MAPs and info a dict holding
         throughput, moments, status and grid
     """
+    maps = [_as_map_pair(mp) for mp in maps]
     m = len(maps)
     if m < 1:
         raise ValueError("At least one station is required.")
@@ -417,6 +426,7 @@ def fes_map_solve(fes, think_map: MAP, n: int):
         Tuple (X, R, Q, pk): system throughput, response time of the aggregated
         subnetwork, mean jobs held by the aggregate, and the level distribution
     """
+    think_map = _as_map_pair(think_map)
     if n < 1:
         raise ValueError("The population n must be at least 1.")
 
@@ -458,7 +468,8 @@ def fes_map_deaggregate(pk, demands, servers, is_delay):
     Returns:
         Tuple (Q, U, X, R) of per-station arrays
     """
-    from ..pfqn import pfqn_mva
+    from ..pfqn.mvald import pfqn_mvams
+    from ...constants import GlobalConstants
 
     demands = np.asarray(demands, dtype=float).ravel()
     servers = np.asarray(servers, dtype=float).ravel()
@@ -472,17 +483,19 @@ def fes_map_deaggregate(pk, demands, servers, is_delay):
     queue_idx = np.where(~is_delay)[0]
     delay_idx = np.where(is_delay)[0]
     z = float(np.sum(demands[delay_idx])) if delay_idx.size else 0.0
+    lq = demands[queue_idx].reshape(-1, 1)
+    miq = servers[queue_idx]
 
     for k in range(1, n + 1):
-        if pk[k] <= 1e-14:
+        if pk[k] <= GlobalConstants.Zero:
             continue
-        # native pfqn_mva returns (XN, CN, QN, UN, RN, TN, AN), not the MATLAB
-        # (XN, QN, UN, CN) order
-        out = pfqn_mva(demands[queue_idx].reshape(-1, 1), np.array([float(k)]),
-                       np.array([z]), servers[queue_idx])
+        # MATLAB: [Xk,Qk] = pfqn_mvams(0, Lq, k, Z, ones, miq), with miq the
+        # SERVER count S (pfqn_mva's own `mi` is a replication factor, not S)
+        out = pfqn_mvams(np.zeros(1), lq, np.array([float(k)]), np.array([z]),
+                         np.ones(lq.shape[0]), miq)
         xk = float(np.ravel(out[0])[0])
-        qk = np.ravel(np.asarray(out[2]))
-        uk = np.ravel(np.asarray(out[3]))
+        qk = np.ravel(np.asarray(out[1]))
+        uk = xk * np.ravel(lq) / np.maximum(1.0, miq)
         qn[queue_idx] += pk[k] * qk
         un[queue_idx] += pk[k] * uk
         xn[queue_idx] += pk[k] * xk
@@ -492,6 +505,6 @@ def fes_map_deaggregate(pk, demands, servers, is_delay):
             xn[d] += pk[k] * xk
 
     rn = np.zeros(m)
-    nz = xn > 1e-14
+    nz = xn > GlobalConstants.Zero
     rn[nz] = qn[nz] / xn[nz]
     return qn, un, xn, rn

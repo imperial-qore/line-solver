@@ -28,12 +28,13 @@ public final class Q_CT_MAP_M_C {
         }
         if (mu <= 1e-14) throw new IllegalArgumentException("Service rate mu must be strictly positive");
         if (c < 1) throw new IllegalArgumentException("Number of servers c must be at least 1");
+        Q_ParsePara.ctMap(D0, "D0", D1, "D1");
 
         Matrix invD0 = D0.scale(-1.0).inv();
         Matrix piA = Stat.stat(D1.mult(invD0));
         double lambda = piA.mult(D1).elementSum();
         double load = lambda / (mu * c);
-        if (load >= 1.0) throw new IllegalArgumentException("The load " + load + " of the system exceeds one");
+        if (load >= 1.0) throw new jline.io.LineNumericalException(jline.io.ErrorId.numerical("Instability"), "The load " + load + " of the system exceeds one");
 
         Matrix eyeM = Matrix.eye(m);
         Matrix A0 = eyeM.scale(c * mu);
@@ -86,6 +87,16 @@ public final class Q_CT_MAP_M_C {
         for (int j = 0; j < m; j++) piCm1.set(0, j, piGJL.get(0, (c - 1) * m + j));
         K += piCm1.mult(ImRinv).mult(Matrix.ones(m, 1)).get(0, 0);
         piGJL.scaleEq(1.0 / K);
+
+        // Mean number in system and in queue, summed in closed form over the geometric tail
+        Matrix piLast = piCm1.scale(1.0 / K);
+        double meanL = 0.0;
+        for (int i = 0; i < c - 1; i++) {
+            for (int j = 0; j < m; j++) meanL += i * piGJL.get(0, i * m + j);
+        }
+        Matrix ImRinv2 = ImRinv.mult(ImRinv);
+        meanL += piLast.mult(ImRinv.scale(c - 1).add(R.mult(ImRinv2))).mult(Matrix.ones(m, 1)).get(0, 0);
+        double meanLq = piLast.mult(R).mult(R).mult(ImRinv2).mult(Matrix.ones(m, 1)).get(0, 0);
 
         Matrix piC1 = new Matrix(1, m);
         for (int j = 0; j < m; j++) piC1.set(0, j, piGJL.get(0, (c - 1) * m + j));
@@ -146,12 +157,11 @@ public final class Q_CT_MAP_M_C {
         Matrix Tnew = A0.scale(-1.0).copy();
         Matrix L;
         int TIterCount = 0;
-        int maxTIterations = 1000;
 
         if (options.mode.contains("Direct")) {
             Matrix eyeD0eye = eyeM.kron(D0);
             double tNorm = Matrix.infNorm(Told.sub(Tnew));
-            while (tNorm > 1e-10 && TIterCount < maxTIterations) {
+            while (tNorm > 1e-10) {
                 Told = Tnew.copy();
                 Matrix kronTI = Tnew.transpose().kron(eyeM);
                 Matrix system = kronTI.add(eyeD0eye);
@@ -172,28 +182,12 @@ public final class Q_CT_MAP_M_C {
             ComplexMatrix U = schur.get("U");
             ComplexMatrix Tr = schur.get("T");
             double tNorm = Matrix.infNorm(Told.sub(Tnew));
-            while (tNorm > 1e-10 && TIterCount < maxTIterations) {
+            while (tNorm > 1e-10) {
                 Told = Tnew.copy();
                 L = Q_Sylvest.qSylvest(U, Tr, Tnew);
                 Tnew = A0.scale(-1.0).add(L.mult(D1).scale(mu * c));
                 TIterCount++;
                 tNorm = Matrix.infNorm(Told.sub(Tnew));
-            }
-            if (TIterCount >= maxTIterations && tNorm > 1e-10) {
-                if (m == 1) {
-                    double a = -A0.get(0, 0);
-                    double b = D1.get(0, 0) * (mu * c);
-                    double d = D0.get(0, 0);
-                    double p = d - a;
-                    double q = -(a * d - b);
-                    double discriminant = p * p + 4 * q;
-                    if (discriminant >= 0) {
-                        double sqrtD = Math.sqrt(discriminant);
-                        double x1 = (-p + sqrtD) / 2;
-                        double x2 = (-p - sqrtD) / 2;
-                        Tnew.set(0, 0, (x2 < 0) ? x2 : x1);
-                    }
-                }
             }
         }
 
@@ -201,7 +195,7 @@ public final class Q_CT_MAP_M_C {
         for (int i = 0; i < m; i++) {
             if (alphaVec.get(0, i) > 0) nonzIndices.add(i);
         }
-        if (nonzIndices.isEmpty()) return new MAPMcResult(ql, null, null);
+        if (nonzIndices.isEmpty()) return new MAPMcResult(ql, null, null, meanL, meanLq);
 
         int nz = nonzIndices.size();
         Matrix thetaTotRed = new Matrix(1, nz);
@@ -227,6 +221,6 @@ public final class Q_CT_MAP_M_C {
         Matrix waitAlpha = new Matrix(1, nz);
         for (int i = 0; i < nz; i++) waitAlpha.set(0, i, waitAlphaFull.get(0, nonzIndices.get(i)));
 
-        return new MAPMcResult(ql, waitAlpha, Smat);
+        return new MAPMcResult(ql, waitAlpha, Smat, meanL, meanLq);
     }
 }

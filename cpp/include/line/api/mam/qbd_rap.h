@@ -171,7 +171,7 @@ Matrix<T> qbd_rap_g(const Matrix<T>& A0, const Matrix<T>& A1, const Matrix<T>& A
         T ve = zero;
         for (const T& x : v) ve += x;
         if (num_abs(T(ve)) < num_traits<T>::from_double(1e-12) * vecnorminf(v))
-            throw NumericError(
+            throw NumericError(ErrorKind{"Singular"},
                 "qbd_rap: A2 has rank one but its right factor v satisfies v*e = 0, so the "
                 "closed form G = e*v/(v*e) is undefined");
         Matrix<T> G(m, m);
@@ -179,7 +179,7 @@ Matrix<T> qbd_rap_g(const Matrix<T>& A0, const Matrix<T>& A1, const Matrix<T>& A
             for (std::size_t j = 0; j < m; ++j) G(i, j) = v[j] / ve;
         const T res = normfro(madd(madd(matmul(A0, matmul(G, G)), matmul(A1, G)), A2));
         if (res > resTol)
-            throw NumericError(
+            throw NumericError(ErrorKind{"Singular"},
                 "qbd_rap: the rank-one closed form for G leaves a residual "
                 "||A0*G^2 + A1*G + A2||_F = " +
                 std::to_string(num_traits<T>::to_double(res)) +
@@ -190,7 +190,7 @@ Matrix<T> qbd_rap_g(const Matrix<T>& A0, const Matrix<T>& A1, const Matrix<T>& A
 
     const Matrix<T> negA1 = mscale(A1, T(num_traits<T>::from_int(-1)));
     if (rcond1(negA1) < working_eps<T>())
-        throw NumericError(
+        throw NumericError(ErrorKind{"Singular"},
             "qbd_rap: the local block A1 is singular, the iteration for G cannot be started");
     const Matrix<T> negA1inv = inverse(negA1);
 
@@ -237,7 +237,7 @@ Matrix<T> qbd_rap_g(const Matrix<T>& A0, const Matrix<T>& A1, const Matrix<T>& A
         if (a > ge) ge = a;
     }
     if (!(res <= resTol) || ge > num_traits<T>::from_double(1e-8))
-        throw NumericError(
+        throw NumericError(ErrorKind{"NonConvergence"},
             "qbd_rap: could not compute the matrix G for this QBD with RAP components: residual "
             "||A0*G^2 + A1*G + A2||_F = " +
             std::to_string(num_traits<T>::to_double(res)) + " against a tolerance of " +
@@ -311,7 +311,7 @@ QbdRapResult<T> qbd_rap(const Matrix<T>& A0, const Matrix<T>& A1, const Matrix<T
     out.U = madd(A1, matmul(A0, out.G));
     const Matrix<T> negU = mscale(out.U, T(num_traits<T>::from_int(-1)));
     if (rcond1(negU) < working_eps<T>())
-        throw NumericError(
+        throw NumericError(ErrorKind{"Singular"},
             "qbd_rap: the matrix U = A1 + A0*G is singular, R = A0*inv(-U) does not exist");
     out.R = matmul(A0, inverse(negU));
 
@@ -321,7 +321,7 @@ QbdRapResult<T> qbd_rap(const Matrix<T>& A0, const Matrix<T>& A1, const Matrix<T
         for (std::size_t j = 0; j < m; ++j) Rd(i, j) = num_traits<T>::to_double(out.R(i, j));
     out.spr = spectral_radius(Rd);
     if (out.spr >= 1.0 - 1e-12)
-        throw NumericError("qbd_rap: the process is not positive recurrent, Sp(R) = " +
+        throw NumericError(ErrorKind{"Instability"}, "qbd_rap: the process is not positive recurrent, Sp(R) = " +
                            std::to_string(out.spr) +
                            " >= 1 (Corollary 8 of Bean and Nielsen, 2010)");
 
@@ -333,13 +333,13 @@ QbdRapResult<T> qbd_rap(const Matrix<T>& A0, const Matrix<T>& A1, const Matrix<T
     const std::vector<double> sv = svd_values(Vd);
     const double nullTol = 1e-8 * (sv[0] > 1.0 ? sv[0] : 1.0);
     if (sv[m - 1] > nullTol)
-        throw NumericError(
+        throw NumericError(ErrorKind{"Singular"},
             "qbd_rap: the boundary equation x*(B1 + R*A2) = 0 has no nontrivial solution "
             "(smallest singular value " +
             std::to_string(sv[m - 1]) + " against tolerance " + std::to_string(nullTol) +
             "), so the process is not positive recurrent (Corollary 8(ii))");
     if (m > 1 && sv[m - 2] <= nullTol)
-        throw NumericError(
+        throw NumericError(ErrorKind{"Singular"},
             "qbd_rap: the boundary equation x*(B1 + R*A2) = 0 has a solution space of dimension "
             "greater than one, the equilibrium vector is not unique");
     const std::vector<T> pihat0 = statvec(V);
@@ -349,7 +349,7 @@ QbdRapResult<T> qbd_rap(const Matrix<T>& A0, const Matrix<T>& A1, const Matrix<T
     T denom = num_traits<T>::from_int(0);
     for (std::size_t i = 0; i < m; ++i) denom += pihat0[i] * ImRinv_e[i];
     if (denom == num_traits<T>::from_int(0))
-        throw NumericError("qbd_rap: the level-0 vector cannot be normalized");
+        throw NumericError(ErrorKind{"Degenerate"}, "qbd_rap: the level-0 vector cannot be normalized");
     out.pi0.resize(m);
     for (std::size_t i = 0; i < m; ++i) out.pi0[i] = pihat0[i] / denom;
 
@@ -364,7 +364,7 @@ QbdRapResult<T> qbd_rap(const Matrix<T>& A0, const Matrix<T>& A1, const Matrix<T
     const T balTol =
         conservTol * (pnorm > num_traits<T>::from_int(1) ? pnorm : num_traits<T>::from_int(1));
     if (vecnorminf(bal) > balTol)
-        throw NumericError(
+        throw NumericError(ErrorKind{"Degenerate"},
             "qbd_rap: the boundary block B0 is inconsistent with the repeating blocks, "
             "||pi0*B0 + pi1*A1 + pi2*A2||_inf = " +
             std::to_string(num_traits<T>::to_double(vecnorminf(bal))) +

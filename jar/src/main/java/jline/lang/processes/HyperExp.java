@@ -175,9 +175,6 @@ public class HyperExp extends Markovian implements Serializable {
     }
 
     /**
-     * Fit distribution with given mean and squared coefficient of variation (SCV=variance/mean^2)
-     */
-    /**
      * Fit a hyperexponential to the ccdf of {@code dist} ITSELF at points spread
      * over decades of time scale, rather than to its moments
      * (HyperexpFitLongtail, Feldmann and Whitt 1998).
@@ -207,6 +204,9 @@ public class HyperExp extends Markovian implements Serializable {
         return new HyperExp((double[]) fit.get("p"), (double[]) fit.get("lambda"));
     }
 
+    /**
+     * Fit distribution with given mean and squared coefficient of variation (SCV=variance/mean^2)
+     */
     public static HyperExp fitMeanAndSCV(double mean, double scv) {
         double p, mu1, mu2;
         MatrixCell D = map_hyperexp(mean, scv, 0);

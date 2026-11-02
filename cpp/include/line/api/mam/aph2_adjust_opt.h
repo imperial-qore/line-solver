@@ -56,15 +56,10 @@
  * region, the single-start solve here reaches the same objective on every
  * input exercised in tests/test_mam_fit_optim.cpp.
  *
- * REFERENCE DEFECT (matlab/lib/m3a/m3a/aph2/aph2_adjust.m, 'opt_char'): the
- * constraint functions nonlcon1 and nonlcon2 read `tmp0`, which is assigned
- * only inside the sibling nested functions aph2_fit1 / aph2_fit2 and is
- * therefore not in their scope. Calling aph2_adjust(M1, M2, M3, 'opt_char')
- * raises "Unrecognized function or variable 'tmp0'" before any optimization
- * happens, so the reference's opt_char has never run. This port recomputes
- * tmp0 in the constraint, which is the evident intent (it is the
- * discriminant of the inversion, and c(1) = -tmp0 asks for it to be
- * non-negative). MATLAB was NOT edited.
+ * The 'opt_char' constraints need `tmp0`, the discriminant of the inversion
+ * (c(1) = -tmp0 asks for it to be non-negative). It is computed in the sibling
+ * aph2_fit1 / aph2_fit2, so the constraint must obtain it from them; it is not
+ * in a nested sibling's scope.
  *
  * Gated on transcendental arithmetic: the optimizers stop on tolerances, and
  * the inversion takes a square root.

@@ -59,11 +59,14 @@ public final class Cache_retrieval_inputs {
         int K = sn.nclasses;
 
         int ci = -1;
-        for (int i = 0; i < sn.nodetype.size(); i++) if (sn.nodetype.get(i) == NodeType.Cache) { ci = i; break; }
-        if (ci < 0) throw new RuntimeException("Retrieval analysis requires a Cache node.");
+        int ncaches = 0;
+        for (int i = 0; i < sn.nodetype.size(); i++) {
+            if (sn.nodetype.get(i) == NodeType.Cache) { if (ci < 0) ci = i; ncaches++; }
+        }
+        if (ncaches != 1) throw new RuntimeException("Retrieval analysis requires exactly one Cache node.");
         Cache cache = (Cache) sn.nodes.get(ci);
         CacheNodeParam ch = (CacheNodeParam) sn.nodeparam.get(cache);
-        if (ch.retrievalSystemCapacity <= 0) throw new RuntimeException("The Cache node has no retrieval system.");
+        if (ch.retrievalSystemCapacity <= 0) throw new RuntimeException("The Cache node has no retrieval system (call setRetrievalSystem).");
 
         Inputs in = new Inputs();
         int h = ch.itemcap.length();

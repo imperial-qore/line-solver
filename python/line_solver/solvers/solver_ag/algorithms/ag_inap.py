@@ -35,9 +35,9 @@ from typing import Tuple, Optional, List, Dict, Any
 from dataclasses import dataclass
 
 from . import AGAlgorithm, AGResult
-from ...solver_mam.utils.network_adapter import extract_mam_params
 from ....api.mc import ctmc_solve, ctmc_makeinfgen
 from ....constants import ProcessType
+from line_solver.api.io.errors import LineUnsupportedError
 
 
 # The process types the RCAT construction can give a phase dimension to. After
@@ -149,6 +149,20 @@ def rcat_supports_processes(sn, method='inap') -> Tuple[bool, Optional[str]]:
     return True, None
 
 
+def _class_name(sn, r: int) -> str:
+    names = getattr(sn, 'classnames', None)
+    return str(names[r]) if names is not None and r < len(names) else str(r + 1)
+
+
+def _station_name(sn, ist: int) -> str:
+    names = getattr(sn, 'nodenames', None)
+    s2n = getattr(sn, 'stationToNode', None)
+    try:
+        return str(names[int(np.asarray(s2n).ravel()[ist])])
+    except (IndexError, TypeError, ValueError):
+        return str(ist + 1)
+
+
 def _krons(A: np.ndarray, B: np.ndarray) -> np.ndarray:
     """Kronecker sum, MATLAB's krons: kron(A, I_nb) + kron(I_na, B)."""
     A = np.atleast_2d(np.asarray(A, dtype=float))
@@ -200,7 +214,7 @@ def _proc_map(sn, ist: int, r: int, rates: np.ndarray) -> Tuple[np.ndarray, np.n
             from ....api.sn.proc_form import proc_to_map
             try:
                 c0, c1 = proc_to_map(entry)
-            except Exception:
+            except (TypeError, ValueError):  # non-numeric parameter list: no MAP form
                 c0, c1 = None, None
             if _is_markovian_map(c0, c1):
                 D0, D1 = np.asarray(c0, dtype=float), np.asarray(c1, dtype=float)
@@ -368,7 +382,7 @@ def _build_rcat(sn, max_states: int = 100) -> RCATModelData:
                         # MATLAB uses numeric SignalType - 1 = NEGATIVE
                         try:
                             signaltype_is_negative[r] = int(st) == 1
-                        except:
+                        except (TypeError, ValueError):
                             pass
 
     # CATASTROPHE is a distinct SignalType value from NEGATIVE, so it has to be
@@ -451,6 +465,7 @@ def _build_rcat(sn, max_states: int = 100) -> RCATModelData:
         # Service completion: level down, arrival phase untouched (qbd_mapmap1).
         info['Dsvc'] = np.kron(np.eye(info['na']), info['Ds1'])
         info['N'] = info['nlev'] * info['mph']
+        info['probVoid'] = 0.0  # departures turned into a signal that finds no process
         pinfo[p - 1] = info
 
         N[p - 1] = info['N']
@@ -507,6 +522,59 @@ def _build_rcat(sn, max_states: int = 100) -> RCATModelData:
                                         'isCatastrophe': is_catastrophe_class,
                                         'removalDistribution': removal_dist,
                                     })
+
+                # A departure that class-switches into a signal. The signal has
+                # no process of its own: it acts on arrival at jst and is
+                # annihilated there, so it is an action whose passive side is
+                # the positive process it removes from. Skipping it, as the loop
+                # above does for any destination without a process, deletes that
+                # share of the service completions and inflates the queue (SUS-9).
+                for jst in queue_stations:
+                    for s in range(K):
+                        if not (s < len(issignal) and issignal[s]):
+                            continue
+                        from_idx = ist * K + r
+                        to_idx = jst * K + s
+                        if from_idx >= rt.shape[0] or to_idx >= rt.shape[1]:
+                            continue
+                        prob = rt[from_idx, to_idx]
+                        if not prob > 0:
+                            continue
+                        s_cat = (s < len(signaltype_is_catastrophe) and signaltype_is_catastrophe[s]) \
+                            or (s < len(is_catastrophe) and is_catastrophe[s])
+                        s_rem = s_cat or (s < len(signaltype_is_negative) and signaltype_is_negative[s])
+                        if not s_rem:
+                            raise LineUnsupportedError(
+                                "Class %s switches into signal class %s at station %s, but only a "
+                                "NEGATIVE or CATASTROPHE signal has a G-network effect RCAT can "
+                                "represent." % (_class_name(sn, r), _class_name(sn, s),
+                                                _station_name(sn, jst)), error_id='LINE:unsupported:Signal')
+                        targets = [t for t in range(K) if process_map[jst, t] > 0]
+                        if len(targets) > 1:
+                            raise LineUnsupportedError(
+                                "Signal class %s, produced by departures of class %s, reaches "
+                                "station %s, which serves %d positive classes. A departure "
+                                "synchronizes with ONE component in RCAT, so the removal cannot "
+                                "be split across classes." % (_class_name(sn, s), _class_name(sn, r),
+                                                              _station_name(sn, jst), len(targets)), error_id='LINE:unsupported:Signal')
+                        if not targets:
+                            # nothing to remove: the job leaves the network
+                            pinfo[process_map[ist, r] - 1]['probVoid'] += prob
+                            continue
+                        s_dist = None
+                        if (not s_cat and hasattr(sn, 'signalremdist') and sn.signalremdist is not None
+                                and s < len(sn.signalremdist)):
+                            s_dist = sn.signalremdist[s]
+                        action_map.append({
+                            'from_station': ist,
+                            'from_class': r,
+                            'to_station': jst,
+                            'to_class': targets[0],
+                            'prob': prob,
+                            'isNegative': True,
+                            'isCatastrophe': bool(s_cat),
+                            'removalDistribution': s_dist,
+                        })
 
     num_actions = len(action_map)
 
@@ -761,6 +829,9 @@ def _build_local_rates(sn, p: Dict, rt: np.ndarray, sink_nodes: List[int],
                     to_idx = jsnk * K + s
                     if from_idx < rtnodes.shape[0] and to_idx < rtnodes.shape[1]:
                         prob_sink += rtnodes[from_idx, to_idx]
+        # A departure turned into a signal at a station with no positive
+        # process removes nothing and leaves, exactly as a departure to a Sink.
+        prob_sink += p.get('probVoid', 0.0)
 
         self_idx = ist * K + r
         prob_self = (rt[self_idx, self_idx]
@@ -1156,7 +1227,7 @@ def _qbd_matrix_tail(Qk: np.ndarray, A0: np.ndarray, A1: np.ndarray,
     from ....api.mam.qbd import qbd_R_logred
     try:
         R = qbd_R_logred(A2, A1, A0, iter_max=500)
-    except Exception:
+    except (np.linalg.LinAlgError, ValueError):  # singular U or non-finite iterate: unstable component
         return None
     # The minimal solution of a QBD is NON-NEGATIVE; anything else is the
     # iteration having failed rather than a rate matrix.
@@ -1629,6 +1700,7 @@ class INAPAlgorithm(AGAlgorithm):
 
     def _solve_simple(self, sn, options) -> AGResult:
         """Simple M/M/c fallback when RCAT model can't be built."""
+        from ...solver_mam.utils.network_adapter import extract_mam_params
         params = extract_mam_params(sn)
         M = params['nstations']
         K = params['nclasses']

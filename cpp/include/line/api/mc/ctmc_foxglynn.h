@@ -151,7 +151,7 @@ std::vector<T> foxglynn_poisson(const T& lambda, long left, long right, double l
     std::sort(sorted.begin(), sorted.end());
     T s = num_traits<T>::from_int(0);
     for (const T& v : sorted) s += v;
-    if (s == num_traits<T>::from_int(0)) throw NumericError("ctmc_foxglynn: Poisson weights vanish");
+    if (s == num_traits<T>::from_int(0)) throw NumericError(ErrorKind{"Degenerate"}, "ctmc_foxglynn: Poisson weights vanish");
     for (T& v : w) v /= s;
     return w;
 }

@@ -8,7 +8,7 @@
  % @brief Computes cache hit probabilities using FPI method
  %
  % @details
- % This function computes cache hit probability distribution using the
+ % Computes cache hit probability distribution using the
  % fixed-point iteration (FPI) method.
  %
  % @par Syntax:

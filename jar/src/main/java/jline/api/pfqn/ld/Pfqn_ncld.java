@@ -17,6 +17,8 @@ import org.apache.commons.math3.util.FastMath;
 import java.util.ArrayList;
 import java.util.List;
 
+import jline.io.ErrorId;
+import jline.io.LineUnsupportedException;
 public final class Pfqn_ncld {
     private Pfqn_ncld() {}
 
@@ -346,7 +348,7 @@ public final class Pfqn_ncld {
             if (Double.isNaN(lG)) {
                 // normal usage (1 - lambda_i/mu_i(Ntot) > 0 at every queueing
                 // center) is the domain of the expansion, not a numerical failure
-                throw new RuntimeException("The model is not in normal usage, so the \"panald\" asymptotic expansion does not apply. Use \"exact\", \"clw\" or an approximate load-dependent method instead.");
+                throw new LineUnsupportedException(ErrorId.unsupported("NormalUsage"), "The model is not in normal usage, so the \"panald\" asymptotic expansion does not apply. Use \"exact\", \"clw\" or an approximate load-dependent method instead.");
             }
         } else if ("divdiff".equals(options.method)) {
             // Divided-difference closed form with the limited load-dependent kernel of

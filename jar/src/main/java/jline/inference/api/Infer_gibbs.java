@@ -154,8 +154,11 @@ public final class Infer_gibbs {
                     for (int si = k * 50; si < sampleIndex; si++) sum += smpl[si][dim];
                     demandNow[dim] = sum / (sampleIndex - k * 50);
                 }
+                // MATLAB: demand_now/(k+1) + demand_old/(k+1)*k with a 1-based block
+                // counter k_m = k + 1
+                int km = k + 1;
                 for (int dim = 0; dim < demandNow.length; dim++) {
-                    demandNow[dim] = demandNow[dim] / (k + 1) + demandOld[dim] / (k + 1) * k;
+                    demandNow[dim] = demandNow[dim] / (km + 1) + demandOld[dim] / (km + 1) * km;
                 }
 
                 double relChange = 0.0;
@@ -167,25 +170,33 @@ public final class Infer_gibbs {
                 relChange /= demandNow.length;
 
                 if (relChange < tol) {
-                    int cutoff = sampleIndex / 2;
-                    double[] result = new double[nbClasses * (nbNodes - 1)];
-                    for (int dim = 0; dim < result.length; dim++) {
-                        double sum = 0.0;
-                        for (int si = cutoff; si < sampleIndex; si++) sum += smpl[si][dim];
-                        result[dim] = sum / (sampleIndex - cutoff) * usedCores;
-                    }
-                    return result;
+                    return finalDemand(smpl, sampleIndex, usedCores, nbClasses * (nbNodes - 1));
                 }
                 demandOld = demandNow;
             }
         }
 
-        int cutoff = sampleIndex / 2;
-        double[] result = new double[nbClasses * (nbNodes - 1)];
-        for (int dim = 0; dim < result.length; dim++) {
+        return finalDemand(smpl, sampleIndex, usedCores, nbClasses * (nbNodes - 1));
+    }
+
+    /**
+     * MATLAB: nbSample = sample_index-1; N = round(nbSample/2)+1;
+     * demand = mean(smpl(N:nbSample,:)*usedCores), i.e. 0-based rows
+     * round((sampleIndex-1)/2) .. sampleIndex-2.
+     */
+    private static double[] finalDemand(double[][] smpl, int sampleIndex, double usedCores, int dims) {
+        int nbSample = sampleIndex - 1;
+        int first = (int) Math.round(nbSample / 2.0);   // 0-based row of MATLAB N = round(nbSample/2)+1
+        int last = nbSample - 1;                        // 0-based row of MATLAB nbSample
+        double[] result = new double[dims];
+        int count = last - first + 1;
+        if (count <= 0) {
+            return result;
+        }
+        for (int dim = 0; dim < dims; dim++) {
             double sum = 0.0;
-            for (int si = cutoff; si < sampleIndex; si++) sum += smpl[si][dim];
-            result[dim] = sum / (sampleIndex - cutoff) * usedCores;
+            for (int si = first; si <= last; si++) sum += smpl[si][dim];
+            result[dim] = sum / count * usedCores;
         }
         return result;
     }
@@ -249,7 +260,13 @@ public final class Infer_gibbs {
             loggerId[i] = tempLogger.get(indices[i]);
         }
 
-        int burnin = Math.max(0, ts.length - datNeeded);
+        // MATLAB: burnin = length(ts)-data_needed; if burnin < 0 || data_needed == 0, burnin = 1
+        // (1-based), i.e. 0-based first retained row = burnin-1 when positive and 0 otherwise.
+        int burnin = ts.length - datNeeded;
+        if (burnin < 0 || datNeeded == 0) {
+            burnin = 1;
+        }
+        burnin = Math.max(0, burnin - 1);
         int totalLength = ts.length;
 
         int[][][] count = new int[totalLength][K][nbNodes];
@@ -373,15 +390,11 @@ public final class Infer_gibbs {
             double[] thinkTime, double[] theta, double[][] testset, int index,
             int nbNodes, int nbClasses, int[] nbJobs, double logGInitial,
             double interval, double rangeSize, double[] LV, double sumA, Random rng) {
-        List<Double> rangeList = new ArrayList<Double>();
-        double cur = 0.0;
-        while (cur <= rangeSize) {
-            rangeList.add(cur);
-            cur += interval;
-        }
-        double[] range = new double[rangeList.size()];
-        for (int i = 0; i < range.length; i++) range[i] = rangeList.get(i);
-        int rangeLen = range.length;
+        // MATLAB: range = 0:interval:range_size (multiples of the step, not a running sum)
+        int rangeLen = (int) Math.floor(rangeSize / interval + 1e-10) + 1;
+        if (rangeLen < 1) rangeLen = 1;
+        double[] range = new double[rangeLen];
+        for (int i = 0; i < rangeLen; i++) range[i] = i * interval;
 
         double[][] x = new double[nbNodes][nbClasses];
         x[0] = thinkTime.clone();
@@ -407,13 +420,24 @@ public final class Infer_gibbs {
         Matrix thinkMatrix = new Matrix(1, nbClasses);
         for (int c = 0; c < nbClasses; c++) thinkMatrix.set(0, c, thinkTime[c]);
 
-        int indexPrevious = 0;
-        double minDist = Double.MAX_VALUE;
+        // MATLAB: index_previous = find(range==theta(index)); exact match on the grid, with
+        // the nearest grid point as a fallback against floating-point drift
+        int indexPrevious = -1;
         for (int i = 0; i < range.length; i++) {
-            double dist = Math.abs(range[i] - theta[index]);
-            if (dist < minDist) {
-                minDist = dist;
+            if (range[i] == theta[index]) {
                 indexPrevious = i;
+                break;
+            }
+        }
+        if (indexPrevious < 0) {
+            indexPrevious = 0;
+            double minDist = Double.MAX_VALUE;
+            for (int i = 0; i < range.length; i++) {
+                double dist = Math.abs(range[i] - theta[index]);
+                if (dist < minDist) {
+                    minDist = dist;
+                    indexPrevious = i;
+                }
             }
         }
         logG[indexPrevious] = logGInitial;

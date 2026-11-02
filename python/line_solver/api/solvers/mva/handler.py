@@ -27,6 +27,7 @@ from ...pfqn.mva import pfqn_mva
 from ...pfqn.mvac import pfqn_mvac
 from ...pfqn.mvald import pfqn_mvams
 from ...pfqn.lcfs import pfqn_lcfsqn_mva
+from line_solver.api.io.errors import LineInputError, LineUnsupportedError
 
 
 def _sched_matches(sched_value, *strategies) -> bool:
@@ -351,9 +352,9 @@ def _solver_mva_lcfsqn(
             mu_lcfspr = rates[lcfspr_stat, r]
 
             if mu_lcfs <= 0 or not np.isfinite(mu_lcfs):
-                raise RuntimeError(f"Invalid service rate at LCFS station for class {r+1}.")
+                raise LineInputError(f"Invalid service rate at LCFS station for class {r+1}.", error_id='LINE:input:Model')
             if mu_lcfspr <= 0 or not np.isfinite(mu_lcfspr):
-                raise RuntimeError(f"Invalid service rate at LCFS-PR station for class {r+1}.")
+                raise LineInputError(f"Invalid service rate at LCFS-PR station for class {r+1}.", error_id='LINE:input:Model')
 
             alpha[r] = 1.0 / mu_lcfs
             beta[r] = 1.0 / mu_lcfspr
@@ -458,12 +459,12 @@ def solver_mva(
     # Handle LCFS + LCFS-PR 2-station network
     if lcfs_stats and lcfspr_stats:
         if len(lcfs_stats) != 1 or len(lcfspr_stats) != 1:
-            raise RuntimeError("LCFS MVA requires exactly one LCFS and one LCFS-PR station.")
+            raise LineUnsupportedError("LCFS MVA requires exactly one LCFS and one LCFS-PR station.", error_id='LINE:unsupported:Structure')
 
         # Check for closed network
         Nchain = sn.njobs if sn.njobs is not None else np.zeros(K)
         if np.any(np.isinf(Nchain)):
-            raise RuntimeError("LCFS MVA requires a closed queueing network.")
+            raise LineUnsupportedError("LCFS MVA requires a closed queueing network.", error_id='LINE:unsupported:OpenClass')
 
         # Check for self-loops
         rt = sn.rt
@@ -471,12 +472,12 @@ def solver_mva(
         for ist in lcfs_stats + lcfspr_stats:
             for r in range(nclasses):
                 if rt is not None and rt[(ist) * nclasses + r, (ist) * nclasses + r] > 0:
-                    raise RuntimeError("LCFS MVA does not support self-loops at stations.")
+                    raise LineUnsupportedError("LCFS MVA does not support self-loops at stations.", error_id='LINE:unsupported:SelfLoop')
 
         # Call specialized LCFS MVA solver
         return _solver_mva_lcfsqn(sn, options, lcfs_stats[0], lcfspr_stats[0])
     elif lcfs_stats:
-        raise RuntimeError("LCFS scheduling requires a paired LCFS-PR station.")
+        raise LineUnsupportedError("LCFS scheduling requires a paired LCFS-PR station.", error_id='LINE:unsupported:Structure')
 
     # For non-LCFS models, check product-form requirement. METHOD 'mva' IS THE
     # DELIBERATE APPROXIMATION: the dispatch warns that the exact recursion is
@@ -484,9 +485,9 @@ def solver_mva(
     # would contradict its own message. Only an implicit or 'exact' request is
     # refused.
     if not sn_has_product_form(sn) and getattr(options, 'method', None) != 'mva':
-        raise RuntimeError(
+        raise LineUnsupportedError(
             "Unsupported exact MVA analysis, the model does not have a product form"
-        )
+        , error_id='LINE:unsupported:NonProductForm')
 
     # Separate infinite server (delay) stations from queueing stations
     infSET = []  # Delay stations
@@ -504,7 +505,7 @@ def solver_mva(
             qSET.append(i)
         else:
             sched_name = str(station_sched) if station_sched else "unknown"
-            raise RuntimeError(f"Unsupported exact MVA analysis for {sched_name} scheduling")
+            raise LineUnsupportedError(f"Unsupported exact MVA analysis for {sched_name} scheduling", error_id='LINE:unsupported:Scheduling')
 
     # Get chain-level demands
     chain_result = sn_get_demands_chain(sn)
@@ -571,10 +572,10 @@ def solver_mva(
         # asks mva_supports_mvac before the report offers 'mvac', so a listed
         # row is a row that runs and the refusal reads the same either way.
         if any(np.isinf(Nchain)):
-            raise RuntimeError("MVAC supports closed models only; use method 'exact' for open/mixed networks.")
+            raise LineUnsupportedError("MVAC supports closed models only; use method 'exact' for open/mixed networks.", error_id='LINE:unsupported:OpenClass')
         _mvac_ok, _mvac_reason = mva_supports_mvac(sn, 'mvac')
         if not _mvac_ok:
-            raise RuntimeError(_mvac_reason)
+            raise LineUnsupportedError(_mvac_reason, error_id='LINE:unsupported:Structure')
     # A DELAY-ONLY NETWORK LEAVES qSET EMPTY, and both kernels take that zero-row
     # L: an open chain still gets X = lambda and a closed one X = N/Z. Guarding
     # the call on a non-empty qSET, with a closed-only N/Z in the else arm, left

@@ -11,6 +11,8 @@ import org.apache.commons.math3.complex.Complex;
 import jline.io.InputOutput;
 import jline.util.matrix.Matrix;
 
+import jline.io.ErrorId;
+import jline.io.LineNumericalException;
 /**
  * Saddlepoint approximation of Pr{N(t)=k} for the counting process of a MAP.
  *
@@ -153,6 +155,17 @@ public final class Ctmc_saddlepoint {
             this.iter = new int[n];
             this.exact = new boolean[n];
             this.lambda = lambda;
+        }
+
+        @Override
+        public String toString() {
+            StringBuilder sb = new StringBuilder();
+            sb.append(String.format("SaddlepointResult (%d points, lambda=%.6g)%n", p.length, lambda));
+            sb.append(String.format("%5s %14s %14s %12s %5s %6s%n", "#", "p", "logp", "theta", "iter", "exact"));
+            for (int i = 0; i < p.length; i++) {
+                sb.append(String.format("%5d %14.6e %14.6f %12.6f %5d %6s%n", i, p[i], logp[i], theta[i], iter[i], exact[i]));
+            }
+            return sb.toString();
         }
     }
 
@@ -603,7 +616,7 @@ public final class Ctmc_saddlepoint {
                 }
             }
             if (best == 0.0) {
-                throw new RuntimeException("ctmc_saddlepoint: singular system at the Perron pair; "
+                throw new LineNumericalException(ErrorId.numerical("Singular"), "ctmc_saddlepoint: singular system at the Perron pair; "
                         + "D0+D1 is probably reducible.");
             }
             if (piv != c) {

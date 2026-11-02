@@ -110,7 +110,7 @@ template <class T>
 void fluid_qsys_horizon(const qn::NetworkStruct<T>&, const FluidOptions& opt, double& t0,
                         double& t1) {
     const std::string reason = fluid_qsys_horizon_reason(opt);
-    if (!reason.empty()) throw UnsupportedError(reason);
+    if (!reason.empty()) throw UnsupportedError(ErrorKind{"Option"}, reason);
     t0 = 0.0;
     t1 = opt.timespan_end;
 }
@@ -165,7 +165,7 @@ template <class T>
 FluidSolution solver_fluid_qsys(const qn::NetworkStruct<T>& sn, const FluidOptions& opt,
                                 std::vector<FluidTranPoint>* traj = nullptr) {
     if constexpr (!num_traits<T>::has_transcendental) {
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_fluid_qsys: the single-station fluid limits integrate and bisect, so they need "
             "transcendental arithmetic; rerun with --arith double or --arith real");
     } else {
@@ -200,11 +200,11 @@ FluidSolution solver_fluid_qsys(const qn::NetworkStruct<T>& sn, const FluidOptio
     // dispatch that guarantees it; these methods are selected by NAME, so the
     // check has to live here.
     if (!haveSrc || !haveQ)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Topology"},
             "solver_fluid_qsys: the single-station fluid limits need a Source and a queueing "
             "station");
     if (K != 1 || sn.nclosedjobs() > 0)
-        throw UnsupportedError("solver_fluid_qsys: the '" + opt.method +
+        throw UnsupportedError(ErrorKind{"Topology"}, "solver_fluid_qsys: the '" + opt.method +
                                "' method is a single-station limit: it needs one open class "
                                "through one Source and one queueing station");
 
@@ -217,6 +217,10 @@ FluidSolution solver_fluid_qsys(const qn::NetworkStruct<T>& sn, const FluidOptio
     const T ca = num_traits<T>::from_double(std::sqrt(num_traits<T>::to_double(sn.scv(src, 0))));
     const T cs = num_traits<T>::from_double(std::sqrt(num_traits<T>::to_double(scvS)));
     const api::PatienceHandles<T> h = api::sn_patience_handles(sn, qi, 0);
+    {
+        const std::string patWhy = api::sn_patience_refusal(sn, qi, 0);
+        if (!patWhy.empty()) throw UnsupportedError(ErrorKind{"Structure"}, "solver_fluid_qsys: " + patWhy);
+    }
 
     // The service ccdf, needed by the two Mt/G methods: they are exact in the
     // service DISTRIBUTION, not in its mean, which is the whole point of the
@@ -305,13 +309,13 @@ FluidSolution solver_fluid_qsys(const qn::NetworkStruct<T>& sn, const FluidOptio
 
     auto requirePatience = [&]() {
         if (!h.present)
-            throw UnsupportedError("solver_fluid_qsys: the '" + m +
+            throw UnsupportedError(ErrorKind{"Reneging"}, "solver_fluid_qsys: the '" + m +
                                    "' method needs a reneging patience law on the queue "
                                    "(Queue.setPatience)");
     };
     auto requireFiniteServers = [&]() {
         if (!std::isfinite(nserv) || nserv < 1)
-            throw UnsupportedError("solver_fluid_qsys: the '" + m +
+            throw UnsupportedError(ErrorKind{"DelayStation"}, "solver_fluid_qsys: the '" + m +
                                    "' method needs a finite number of servers");
     };
     auto linspaceT = [](double a, double b, std::size_t n) {
@@ -392,7 +396,7 @@ FluidSolution solver_fluid_qsys(const qn::NetworkStruct<T>& sn, const FluidOptio
         }
         transient(r.times, r.meanBusyMOL, util, served, r.arrivalRate);
     } else {
-        throw UnsupportedError("solver_fluid_qsys: the '" + m +
+        throw UnsupportedError(ErrorKind{"Method"}, "solver_fluid_qsys: the '" + m +
                                "' method is not a single-station fluid limit");
     }
     out.method = m;

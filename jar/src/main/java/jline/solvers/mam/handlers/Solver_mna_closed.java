@@ -1,5 +1,7 @@
 package jline.solvers.mam.handlers;
 
+import jline.io.LineUnsupportedException;
+import jline.io.ErrorId;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -26,7 +28,10 @@ import org.apache.commons.math3.util.FastMath;
 public final class Solver_mna_closed {
     private Solver_mna_closed() {}
 
-    public static MAMResult solver_mna_closed(NetworkStruct sn, SolverOptions options) {
+    public static MAMResult solver_mna_closed(NetworkStruct sn, SolverOptions callerOptions) {
+        // The fixed space_max is this method's own, set on a copy as MATLAB's value semantics give,
+        // so it neither leaks into the caller's options nor survives into the next solve
+        final SolverOptions options = callerOptions.copy();
         SolverOptions.Config config = options.config;
         config.space_max = 16;
 
@@ -305,7 +310,7 @@ public final class Solver_mna_closed {
                         }
                     } else {
                         if (sn.nodetype.get(ind) == NodeType.Fork) {
-                            throw new IllegalArgumentException("Fork nodes not supported yet by MNA solver");
+                            throw new LineUnsupportedException(ErrorId.unsupported("Fork"), "Fork nodes not supported yet by MNA solver");
                         }
                     }
                 }

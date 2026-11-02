@@ -32,8 +32,8 @@ namespace snc {
  */
 inline Env snc_env_poisson(double lambda, double theta) {
     if (lambda < 0)
-        throw UnsupportedError("snc_env_poisson: lambda must be nonnegative");
-    if (theta <= 0) throw UnsupportedError("snc_env_poisson: theta must be positive");
+        throw InputError(ErrorKind{"Argument"}, "snc_env_poisson: lambda must be nonnegative");
+    if (theta <= 0) throw InputError(ErrorKind{"Argument"}, "snc_env_poisson: theta must be positive");
     return Env{0.0, lambda * (std::exp(theta) - 1.0) / theta};
 }
 

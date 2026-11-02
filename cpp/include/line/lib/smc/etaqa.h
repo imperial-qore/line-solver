@@ -269,7 +269,7 @@ inline std::vector<double> mg1_pi_etaqa(const Matrix<double>& Bin, const Matrix<
     const Blocks Ab = blocks_of(A, m);
     const Drift d = mg1_drift(Ab);
     if (d.value >= 1.0)
-        throw NumericError(
+        throw NumericError(ErrorKind{"Instability"},
             "MG1_pi_ETAQA: the Markov chain characterized by A is not positive recurrent (drift = " +
             std::to_string(d.value) + ")");
 
@@ -580,7 +580,7 @@ inline std::vector<double> gim1_pi_etaqa(const Matrix<double>& Bin, const Matrix
         all_cols_negative = any;
     }
     if (all_cols_negative)
-        throw NumericError(
+        throw NumericError(ErrorKind{"Instability"},
             "GIM1_pi_ETAQA: the spectral radius of R is not below 1, GIM1 is not positive "
             "recurrent");
 
@@ -697,7 +697,7 @@ inline double gim1_qlen_etaqa(const Matrix<double>& Bin, const Matrix<double>& A
         all_cols_negative = any;
     }
     if (all_cols_negative)
-        throw NumericError(
+        throw NumericError(ErrorKind{"Instability"},
             "GIM1_qlen_ETAQA: the spectral radius of R is not below 1, GIM1 is not positive "
             "recurrent");
 

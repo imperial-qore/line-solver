@@ -26,7 +26,7 @@ end
 
 sn = self.getStruct();   % SolverLDES.getStruct: the named uncapped-PAS refusal first
 if isempty(sn.reward)
-    line_error(mfilename, 'No rewards defined. Use model.setReward(name, @(state) ...) before calling getTranReward.');
+    line_error('LINE:input:Argument', mfilename, 'No rewards defined. Use model.setReward(name, @(state) ...) before calling getTranReward.');
 end
 
 % Run the LDES simulation (fully JSON-mediated) requesting the time-ordered
@@ -84,7 +84,7 @@ end
 if ~isempty(rewardName)
     idx = find(strcmp(allNames, rewardName), 1);
     if isempty(idx)
-        line_error(mfilename, sprintf('Reward ''%s'' not found.', rewardName));
+        line_error('LINE:input:Argument', mfilename, sprintf('Reward ''%s'' not found.', rewardName));
     end
     Rt = Rt{idx};
     names = allNames{idx};

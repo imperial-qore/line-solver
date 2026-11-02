@@ -3,7 +3,7 @@ function RD = getCdfRespT(self, R)
 %
 % @brief Computes steady-state response time distribution for each station and class
 %
-% This method returns the cumulative distribution function (CDF) of response times
+% Returns the cumulative distribution function (CDF) of response times
 % at each station for each job class. The response time represents the time from
 % when a job arrives at a station until it completes service and departs.
 %
@@ -60,12 +60,8 @@ function RD = getCdfRespT(self, R)
 % @endcode
 
 
-% lang='cpp' takes the fluid passage-time law from line-cli (-s fluid -a cdf),
-% which fits an APH to the passage time LSODA integrates. It is the same
-% quantity this function builds below, so recomputing it here would report a
-% MATLAB integration as a C++ one.
-if isfield(self.options,'lang') && strcmp(self.options.lang,'cpp')
-    RD = CPPLINE.cdfRespT(self.name, self.model, self.options);
+[served, RD] = LineBackend.serve(self, 'getCdfRespT');
+if served
     return
 end
 

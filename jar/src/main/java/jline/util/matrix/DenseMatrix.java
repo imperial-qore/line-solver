@@ -581,7 +581,7 @@ public class DenseMatrix extends BaseMatrix {
 
     /**
      * Returns the underlying EJML dense matrix data structure.
-     * This method provides direct access to the internal data for subclasses.
+     * Provides direct access to the internal data for subclasses.
      *
      * @return the underlying {@link DMatrixRMaj} instance
      */
@@ -591,7 +591,7 @@ public class DenseMatrix extends BaseMatrix {
 
     /**
      * Sets the underlying EJML dense matrix data structure.
-     * This method allows subclasses to replace the internal data.
+     * Allows subclasses to replace the internal data.
      *
      * @param newData the new {@link DMatrixRMaj} instance to use
      */
@@ -601,7 +601,7 @@ public class DenseMatrix extends BaseMatrix {
 
     /**
      * Sets the underlying EJML dense matrix data structure.
-     * This method allows subclasses to replace the internal data.
+     * Allows subclasses to replace the internal data.
      *
      * @param newData the new DMatrix instance to use
      */

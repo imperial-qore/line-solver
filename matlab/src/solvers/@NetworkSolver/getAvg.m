@@ -23,103 +23,31 @@ if strcmp(self.name,'SolverLDES')
 end
 sn = self.model.getStruct();
 
-if strcmp(self.options.lang,'java') && ~strcmp(self.name,'SolverLDES')
-    T0=tic;
+% A backend that keeps its own solver object (JavaBackend, lang='java') is asked
+% for the averages directly, bypassing runAnalyzer and the handle filtering
+% below. see LineBackend
+backend = LineBackend.forSolver(self);
+if ~isempty(backend) && backend.servesGetAvg
     M = sn.nstations;
     R = sn.nclasses;
-    % Force fresh Java model conversion each time to ensure current state
-    % Only re-create the Java model if the model is not already Java-native
-    if ~self.model.isJavaNative()
-        self.model.obj = [];
-        self.setLang();
-    end
-    % Carry this solver's verbosity into the JAR object rather than forcing STD:
-    % a layer solve asked to stay quiet (SolverLN, options.verbose=false) would
-    % otherwise print one progress line per layer per iteration.
-    switch self.options.verbose
-        case VerboseLevel.SILENT
-            self.obj.getOptions.verbose = jline.VerboseLevel.SILENT;
-        case VerboseLevel.DEBUG
-            self.obj.getOptions.verbose = jline.VerboseLevel.DEBUG;
-        otherwise
-            self.obj.getOptions.verbose = jline.VerboseLevel.STD;
-    end
-    % Carry the JLINE-side fork-join (MMT) iterate across the model rebuild so
-    % layers warm-start as in lang='matlab'. see _kb/05-solvers-overview.md
-    isMVA = isa(self,'SolverMVA');
-    if isMVA && self.options.config.fj_warmstart && ~isempty(self.fjForkLambda)
-        self.obj.setForkWarmStart(JLINE.from_line_matrix(self.fjForkLambda));
-    end
-    SolverResult = self.obj.getAvg();
-    if isMVA && self.model.hasFork
-        self.fjForkLambda = JLINE.from_jline_matrix(self.obj.getForkWarmStart());
-    end
-    QN = JLINE.from_jline_matrix(SolverResult.QN);
-    UN = JLINE.from_jline_matrix(SolverResult.UN);
-    RN = JLINE.from_jline_matrix(SolverResult.RN);
-    TN = JLINE.from_jline_matrix(SolverResult.TN);
-    AN = JLINE.from_jline_matrix(SolverResult.AN);
-    WN = JLINE.from_jline_matrix(SolverResult.WN);
-    runtime=SolverResult.runtime;
-    method=SolverResult.method;
-    % Extract cache hit/miss probabilities from Java model
-    for ind = 1:sn.nnodes
-        if sn.nodetype(ind) == NodeType.Cache
-            jnode = self.model.obj.getNodeByIndex(ind-1);
-            hitRatioVec = JLINE.from_jline_matrix(jnode.getHitRatio());
-            missRatioVec = JLINE.from_jline_matrix(jnode.getMissRatio());
-            % Store per-class hit/miss probabilities matching MATLAB format:
-            % only parent classes with hitClass>0 have non-zero entries
-            hitClass = self.model.nodes{ind}.getHitClass;
-            nk = length(hitClass);
-            hitprob = zeros(1, nk);
-            missprob = zeros(1, nk);
-            for k = 1:nk
-                if hitClass(k) > 0 && k <= length(hitRatioVec)
-                    hitprob(k) = hitRatioVec(k);
-                    missprob(k) = missRatioVec(k);
-                end
-            end
-            self.model.nodes{ind}.setResultHitProb(hitprob);
-            self.model.nodes{ind}.setResultMissProb(missprob);
-            % Retrieval-cache extras (delayed-hit ratio, per-list hit ratio and
-            % expected latency) copied raw from the Java cache so getAvgCacheTable
-            % matches the native path. Empty for plain caches.
-            self.model.nodes{ind}.setResultDelayedHitProb(JLINE.from_jline_matrix(jnode.getDelayedHitRatio()));
-            self.model.nodes{ind}.setResultHitProbList(JLINE.from_jline_matrix(jnode.getHitRatioByList()));
-            self.model.nodes{ind}.setResultItemProb(JLINE.from_jline_matrix(jnode.getItemProb()));
-            self.model.nodes{ind}.setResultResidT(JLINE.from_jline_matrix(jnode.getResidT()));
-        end
-    end
-    if any(sn.nodetype == NodeType.Cache)
-        self.model.refreshStruct(true);
-    end
-    self.setAvgResults(QN,UN,RN,TN,AN,WN,[],[],runtime,method,1);
+    res = backend.getAvgObj(self);
+    LineBackend.store(self, res);
     % Finite Capacity Region (FCR) metrics appended as pseudo-stations
     % M+1..M+F (JMT only). see _kb/06-solver-catalog.md for rationale
-    if sn.nregions > 0 && strcmp(self.name,'SolverJMT')
-        jnode = self.obj.getAvgNode();
-        Qn = JLINE.from_jline_matrix(jnode.QN);
-        Un = JLINE.from_jline_matrix(jnode.UN);
-        Rn = JLINE.from_jline_matrix(jnode.RN);
-        Wn = JLINE.from_jline_matrix(jnode.WN);
-        Tn = JLINE.from_jline_matrix(jnode.TN);
-        An = JLINE.from_jline_matrix(jnode.AN);
-        for f = 1:sn.nregions
-            self.result.Avg.Q(M+f,:) = Qn(sn.nnodes+f,:);
-            self.result.Avg.U(M+f,:) = Un(sn.nnodes+f,:);
-            self.result.Avg.R(M+f,:) = Rn(sn.nnodes+f,:);
-            self.result.Avg.W(M+f,:) = Wn(sn.nnodes+f,:);
-            self.result.Avg.T(M+f,:) = Tn(sn.nnodes+f,:);
-            self.result.Avg.A(M+f,:) = An(sn.nnodes+f,:);
-        end
+    if ~isempty(res.regions)
+        self.result.Avg.Q(M+(1:sn.nregions),:) = res.regions.Q;
+        self.result.Avg.U(M+(1:sn.nregions),:) = res.regions.U;
+        self.result.Avg.R(M+(1:sn.nregions),:) = res.regions.R;
+        self.result.Avg.W(M+(1:sn.nregions),:) = res.regions.W;
+        self.result.Avg.T(M+(1:sn.nregions),:) = res.regions.T;
+        self.result.Avg.A(M+(1:sn.nregions),:) = res.regions.A;
     end
-    QNclass = reshape(QN,M,R);
-    UNclass = reshape(UN,M,R);
-    RNclass = reshape(RN,M,R);
-    TNclass = reshape(TN,M,R);
-    ANclass = reshape(AN,M,R);
-    WNclass = reshape(WN,M,R);
+    QNclass = reshape(res.QN,M,R);
+    UNclass = reshape(res.UN,M,R);
+    RNclass = reshape(res.RN,M,R);
+    TNclass = reshape(res.TN,M,R);
+    ANclass = reshape(res.AN,M,R);
+    WNclass = reshape(res.WN,M,R);
     return
 end
 
@@ -139,7 +67,7 @@ end
 
 if isfield(self.options,'timespan')
     if isfinite(self.options.timespan(2))
-        line_error(mfilename,'The getAvg method does not support the timespan option, use the getTranAvg method instead.');
+        line_error('LINE:unsupported:Analysis', mfilename,'The getAvg method does not support the timespan option, use the getTranAvg method instead.');
     end
 else
     self.options.timespan = [0,Inf];
@@ -150,7 +78,15 @@ if ~self.hasAvgResults() || ~self.options.cache
     % consume is solved through its random-environment image rather than
     % rejected; every other unsupported feature keeps its rejection in
     % runAnalyzer. see _kb/05-solvers-overview.md for rationale
-    if self.needsMapEnv(self.options)
+    % A closed chain visiting a station with zero servers is trapped there;
+    % see sn_zero_capacity
+    [deadstat, deadwhy] = sn_zero_capacity(sn);
+    if ~isempty(deadwhy)
+        line_error('LINE:unsupported:Structure', mfilename, deadwhy);
+    end
+    if any(deadstat)
+        getAvgZeroCapacity(self, sn, deadstat);
+    elseif self.needsMapEnv(self.options)
         self.mapEnvApprox(self.options);
     else
         runAnalyzer(self);
@@ -222,6 +158,12 @@ else
     WNclass = [];
 end
 
+% A JSQ/SQ dispatcher's routing row holds only the static split, so the
+% stations it feeds take their arrival rate (and residence time) from flow balance.
+if ~isempty(ANclass) && ~isempty(TNclass)
+    [ANclass, WNclass] = sn_arvr_state_dependent_balance(sn, ANclass, TNclass, WNclass);
+end
+
 if ~isempty(UNclass)
     % Finite-server open station unstable when offered load rho >= 1: Util capped
     % at 1.0, QLen/RespT set Inf. see _kb/06-solver-catalog.md for rationale
@@ -288,7 +230,7 @@ if ~isempty(UNclass)
             rho = zeros(1,size(UNclass,2));
             for r = 1:size(UNclass,2)
                 if sn.rates(i,r) > 0 && TNclass(i,r) > 0
-                    rho(r) = TNclass(i,r) / (c * lldpeak * sn.rates(i,r));
+                    rho(r) = TNclass(i,r) / (c * lldpeak * serviceJobRate(self, sn, i, r));
                 end
             end
             rhoOpen = sum(rho(openCls));
@@ -308,6 +250,11 @@ if ~isempty(UNclass)
         end
     end
     if anyUnstable
+        % This post-processing belongs to the run, so it speaks at the run's own
+        % verbosity, as the analyzer did under NetworkSolver's pushVerbose. Emitted
+        % at the session level instead, it reached the console from every inner
+        % solver a metasolver or optimizer had made silent (opt_server_sizing).
+        verboseGuard = GlobalConstants.pushVerbose(self.options.verbose); %#ok<NASGU>
         line_warning(mfilename,'The model has unstable queues (utilization >= 1); station utilization is reported capped at 1.0, queue length and response time as Inf.\n')
     end
 end
@@ -388,4 +335,104 @@ if sn.nchains > 0 && ~hasSPN  % Only check reachability if chains are defined an
         end
     end
 end
+end
+
+function rate = serviceJobRate(self, sn, i, r)
+% Jobs completed per unit busy time at station i for class r. For a BULK
+% server (a BMAP service, D0 plus one block D_b per batch size b) sn.rates is
+% the EVENT rate, while throughput counts jobs: reading it called a stable
+% bulk server saturated and overwrote its queue length with Inf. The job rate
+% is pi * sum_b b*D_b * e, pi the stationary vector of sum_b D_b.
+rate = sn.rates(i,r);
+if ~isfield(sn,'procid') || sn.procid(i,r) ~= ProcessType.BMAP
+    return
+end
+% BMAP.process is the MarkedMAP layout {D0, D1_total, D_1, ..., D_B}; the
+% struct may not carry it for a bulk server, so the station's own BMAP is read
+D = {};
+if iscell(sn.proc) && numel(sn.proc) >= i && iscell(sn.proc{i}) && numel(sn.proc{i}) >= r
+    D = sn.proc{i}{r};
+end
+if (~iscell(D) || numel(D) < 3) && isa(self.model, 'Network')
+    st = self.model.stations{i};
+    if isa(st, 'ServiceStation') && numel(st.server.serviceProcess) >= r ...
+            && ~isempty(st.server.serviceProcess{r}) && isa(st.server.serviceProcess{r}{end}, 'BMAP')
+        D = st.server.serviceProcess{r}{end}.getProcess();
+    end
+end
+if ~iscell(D) || numel(D) < 3
+    return
+end
+Q = D{1} + D{2};
+jobs = zeros(size(D{1}));
+for b = 1:numel(D)-2
+    jobs = jobs + b * D{2+b};
+end
+n = size(Q,1);
+pie = [Q.'; ones(1,n)] \ [zeros(n,1); 1];
+rate = pie.' * jobs * ones(n,1);
+end
+
+function getAvgZeroCapacity(self, sn, deadstat)
+% Solve the model without the chains trapped at a zero-capacity station, whose
+% jobs hold no other resource, then park each trapped population there.
+model = self.model;
+trapped = find(deadstat);
+trappedCls = find(any(sn.chains(trapped,:), 1));
+deadSt = unique(deadstat(trapped));
+deadSt = deadSt(sn.nservers(deadSt) == 0); % a rate-zero station keeps its servers
+pop = sn.njobs(trappedCls);
+if numel(trappedCls) == sn.nclasses
+    Z = zeros(sn.nstations, sn.nclasses);
+    self.setAvgResults(Z, Z, Z, Z, Z, Z, zeros(1,sn.nclasses), zeros(1,sn.nclasses), 0, self.options.method, 0);
+else
+    restore = onCleanup(@() local_restore(model, trappedCls, pop, deadSt));
+    for r = trappedCls
+        model.classes{r}.setPopulation(0);
+    end
+    for i = deadSt
+        model.stations{i}.setNumberOfServers(1); % no remaining chain visits it
+    end
+    model.resetStruct();
+    if self.needsMapEnv(self.options)
+        self.mapEnvApprox(self.options);
+    else
+        runAnalyzer(self);
+    end
+    clear restore
+end
+Avg = self.result.Avg;
+for c = trapped
+    i = deadstat(c);
+    inchain = find(sn.chains(c,:));
+    v = sn.visits{c}(sn.stationToStateful(i), inchain);
+    for f = {'Q','U','T','A','R','W'}
+        if isfield(Avg, f{1}) && ~isempty(Avg.(f{1}))
+            Avg.(f{1})(:, inchain) = 0;
+        end
+    end
+    Avg.Q(i, inchain) = sum(sn.njobs(inchain)) * v / sum(v);
+    Avg.R(i, inchain(v > 0)) = Inf;
+    if isfield(Avg, 'W') && ~isempty(Avg.W)
+        Avg.W(i, inchain(v > 0)) = Inf;
+    end
+    if numel(Avg.X) == sn.nclasses
+        Avg.X(inchain) = 0;
+        Avg.C(inchain) = Inf;
+    elseif numel(Avg.X) == sn.nchains
+        Avg.X(c) = 0;
+        Avg.C(c) = Inf;
+    end
+end
+self.result.Avg = Avg;
+end
+
+function local_restore(model, trappedCls, pop, deadSt)
+for k = 1:numel(trappedCls)
+    model.classes{trappedCls(k)}.setPopulation(pop(k));
+end
+for i = deadSt
+    model.stations{i}.setNumberOfServers(0);
+end
+model.resetStruct();
 end

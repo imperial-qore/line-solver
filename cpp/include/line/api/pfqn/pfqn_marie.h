@@ -484,7 +484,7 @@ std::vector<std::vector<T>> marie_isol_mc(const std::vector<T>& lam,
 
     const auto getid = [&](std::size_t p, std::size_t c, std::size_t k) -> std::size_t {
         const long v = byPop[p][phaseOff[c] + k];
-        if (v < 0) throw NumericError("pfqn_marie: isolation state does not exist");
+        if (v < 0) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_marie: isolation state does not exist");
         return static_cast<std::size_t>(v);
     };
 

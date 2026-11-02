@@ -83,7 +83,7 @@ NcRetrievalSolution<T> solver_nc_retrieval_analyzer(const qn::NetworkStruct<T>& 
     if constexpr (!num_traits<T>::has_transcendental) {
         (void)sn;
         (void)opt;
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_nc_retrieval_analyzer: the delayed-hit recurrences form a normalizing "
             "constant in logarithms and need transcendental arithmetic");
     } else {
@@ -199,7 +199,7 @@ NcRetrievalSolution<T> solver_nc_retrieval_analyzer(const qn::NetworkStruct<T>& 
         for (const qn::NodeDef& nd : sn.nodes)
             if (nd.nodetype == qn::NodeType::Source) sourceStation = nd.station;
         if (sourceStation == 0)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Topology"},
                 "solver_nc_retrieval_analyzer: the OPEN delayed-hit analyzer needs a Source node; "
                 "a closed integrated model is solved by solver_nc_cacheqn_retrieval_analyzer");
         std::vector<T> sourceRate(K, zero);
@@ -241,7 +241,7 @@ NcRetrievalSolution<T> solver_nc_retrieval_analyzer(const qn::NetworkStruct<T>& 
         std::size_t cacheNode = 0;
         for (std::size_t i = 0; i < sn.nodes.size(); ++i)
             if (sn.nodes[i].nodetype == qn::NodeType::Cache) cacheNode = i + 1;
-        if (cacheNode == 0) throw UnsupportedError("solver_nc_retrieval_analyzer: no Cache node");
+        if (cacheNode == 0) throw UnsupportedError(ErrorKind{"Topology"}, "solver_nc_retrieval_analyzer: no Cache node");
         const qn::CacheParam<T>& ch = sn.nodeparam.at(cacheNode);
         if (rc - 1 < ch.hitclass.size() && ch.hitclass[rc - 1] > 0)
             out.sol.sol.X[ch.hitclass[rc - 1] - 1] =
@@ -270,7 +270,7 @@ NcRetrievalSolution<T> solver_nc_retrieval_analyzer(const qn::NetworkStruct<T>& 
                 for (std::size_t i = 0; i < n; ++i) phi_s += mt.pdh(psRow[s], i);
             // Fetch throughput: the per-item fetch rate times the visit ratios
             // of the fetch routing, v = a (I - P)^{-1}.
-            T tput_s = zero;
+            T tput_s = zero, arvr_s = zero;
             for (std::size_t i = 0; i < n; ++i) {
                 const Matrix<T>& Ri = in.R[i];
                 std::vector<T> a(S, zero);
@@ -286,7 +286,15 @@ NcRetrievalSolution<T> solver_nc_retrieval_analyzer(const qn::NetworkStruct<T>& 
                 }
                 const std::vector<T> vis = solve(A, a);
                 tput_s += T(sourceRate[rc - 1] * w[i] * mt.pmiss[i] * vis[s]);
+                // fetches entering s: from the Cache (a(s)) plus those routed in from the other fetch stations
+                T inflow = a[s];
+                for (std::size_t x = 0; x < S; ++x) inflow += T(vis[x] * Pm(x, s));
+                arvr_s += T(sourceRate[rc - 1] * w[i] * mt.pmiss[i] * inflow);
             }
+            if (out.sol.sol.AN.rows() != out.sol.sol.Tp.rows())
+                out.sol.sol.AN = Matrix<T>(out.sol.sol.Tp.rows(), out.sol.sol.Tp.cols(),
+                                           num_traits<T>::from_double(std::numeric_limits<double>::quiet_NaN()));
+            out.sol.sol.AN(ist - 1, rc - 1) = arvr_s;
             out.sol.sol.Q(ist - 1, rc - 1) = phi_s;
             out.sol.sol.U(ist - 1, rc - 1) = phi_s;
             out.sol.sol.Tp(ist - 1, rc - 1) = tput_s;

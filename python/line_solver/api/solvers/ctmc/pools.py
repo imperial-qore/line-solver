@@ -35,6 +35,7 @@ import numpy as np
 
 from ....constants import ProcessType, EventType, HeteroSchedPolicy, GlobalConstants
 from ....lang.base import SchedStrategy
+from line_solver.api.io.errors import LineInputError, LineUnsupportedError
 
 _POOL_SCHED = (SchedStrategy.FCFS, SchedStrategy.HOL, SchedStrategy.FCFSPRIO,
                SchedStrategy.LCFS, SchedStrategy.LCFSPRIO, SchedStrategy.SIRO)
@@ -88,9 +89,9 @@ def _law(proc_ir):
 def _require_ph(law, procid, sn, ind, r, what):
     bad = (ProcessType.MAP, ProcessType.MMPP2, ProcessType.MMAP, ProcessType.ME, ProcessType.RAP)
     if procid is not None and any(procid == b or getattr(procid, 'value', None) == b.value for b in bad):
-        raise RuntimeError(
+        raise LineUnsupportedError(
             "SolverCTMC serves a heterogeneous server pool with a renewal phase-type law; class '%s' at station '%s' "
-            "has a %s law in %s." % (_cname(sn, r), _name(sn, ind), getattr(procid, 'name', procid), what))
+            "has a %s law in %s." % (_cname(sn, r), _name(sn, ind), getattr(procid, 'name', procid), what), error_id='LINE:unsupported:HeteroServers')
     D0, D1 = law
     ex = -np.sum(D0, axis=1)
     a = np.sum(D1, axis=0)
@@ -98,9 +99,9 @@ def _require_ph(law, procid, sn, ind, r, what):
     offd = D0 - np.diag(np.diag(D0))
     if (np.any(offd < -GlobalConstants.FineTol) or np.any(ex < -GlobalConstants.FineTol)
             or np.sum(np.abs(D1 - np.outer(ex, a))) > GlobalConstants.CoarseTol * max(1.0, np.sum(np.abs(D1)))):
-        raise RuntimeError(
+        raise LineUnsupportedError(
             "SolverCTMC serves a heterogeneous server pool with a renewal phase-type law; class '%s' at station '%s' "
-            "has a correlated or matrix-exponential law in %s." % (_cname(sn, r), _name(sn, ind), what))
+            "has a correlated or matrix-exponential law in %s." % (_cname(sn, r), _name(sn, ind), what), error_id='LINE:unsupported:HeteroServers')
 
 
 def _refuse_features(sn, ind, ist, R, p):
@@ -164,8 +165,8 @@ def _refuse_features(sn, ind, ist, R, p):
                     why = 'signals'
                     break
     if why:
-        raise RuntimeError("SolverCTMC does not combine heterogeneous server pools with %s (station '%s')."
-                           % (why, _name(sn, ind)))
+        raise LineUnsupportedError("SolverCTMC does not combine heterogeneous server pools with %s (station '%s')."
+                           % (why, _name(sn, ind)), error_id='LINE:unsupported:HeteroServers')
 
 
 def _pool_station(sn, ind, ist, R, p):
@@ -177,9 +178,9 @@ def _pool_station(sn, ind, ist, R, p):
     heteroproc = _pget(p, 'heteroproc') or {}
     tnames = _pget(p, 'servertypenames') or [str(t) for t in range(T)]
     if sn.sched[ist] not in _POOL_SCHED:
-        raise RuntimeError(
+        raise LineUnsupportedError(
             "SolverCTMC supports heterogeneous server pools under FCFS, HOL, FCFSPRIO, LCFS, LCFSPRIO and SIRO; "
-            "station '%s' uses %s." % (_name(sn, ind), getattr(sn.sched[ist], 'name', sn.sched[ist])))
+            "station '%s' uses %s." % (_name(sn, ind), getattr(sn.sched[ist], 'name', sn.sched[ist])), error_id='LINE:unsupported:HeteroServers')
     _refuse_features(sn, ind, ist, R, p)
     procid = np.asarray(sn.procid) if getattr(sn, 'procid', None) is not None else None
     pools = [[] for _ in range(R)]
@@ -196,8 +197,8 @@ def _pool_station(sn, ind, ist, R, p):
             continue  # the class is not served here
         pools[r] = [int(t) for t in np.flatnonzero(compat[:, r])]
         if not pools[r]:
-            raise RuntimeError("Station '%s' declares no server pool compatible with class '%s', so a job of that "
-                               "class would wait forever." % (_name(sn, ind), _cname(sn, r)))
+            raise LineInputError("Station '%s' declares no server pool compatible with class '%s', so a job of that "
+                               "class would wait forever." % (_name(sn, ind), _cname(sn, r)), error_id='LINE:input:Model')
         if base is not None:
             _require_ph(base, procid[ist, r] if procid is not None else None, sn, ind, r, 'its default service')
         blocks = []
@@ -206,9 +207,9 @@ def _pool_station(sn, ind, ist, R, p):
             law = heteroproc.get((t, r))
             if law is None:
                 if base is None:
-                    raise RuntimeError(
+                    raise LineInputError(
                         "Server pool '%s' of station '%s' accepts class '%s' but declares no law for it, and the "
-                        "station's own service for the class is disabled." % (tnames[t], _name(sn, ind), _cname(sn, r)))
+                        "station's own service for the class is disabled." % (tnames[t], _name(sn, ind), _cname(sn, r)), error_id='LINE:input:Model')
                 law = base
             else:
                 law = (np.atleast_2d(np.asarray(law[0], dtype=float)), np.atleast_2d(np.asarray(law[1], dtype=float)))
@@ -297,8 +298,8 @@ def _rebuild_state(sn_old, sn, ind, ist, oldrow):
         for c in seq:
             outs, _, outp, _, _ = after_event_station_pool(sn, ind, ist, st, EventType.ARV, c, Vn)
             if outs.shape[0] == 0:
-                raise RuntimeError("The initial state of station '%s' cannot be placed on its server pools."
-                                   % _name(sn, ind))
+                raise LineInputError("The initial state of station '%s' cannot be placed on its server pools."
+                                   % _name(sn, ind), error_id='LINE:input:Model')
             st = outs[int(np.argmax(outp.ravel()))]
     finally:
         sn.cap = saved

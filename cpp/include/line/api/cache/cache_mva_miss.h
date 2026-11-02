@@ -102,7 +102,7 @@ CacheMvaMissResult<T> cache_mva_miss(const std::vector<T>& p, const std::vector<
         T s = zero;
         for (std::size_t k = 0; k < n; ++k) s += num_abs(w(k, j));
         if (s == zero)
-            throw NumericError("cache_mva_miss: list has zero total weight, x is undefined");
+            throw NumericError(ErrorKind{"Degenerate"}, "cache_mva_miss: list has zero total weight, x is undefined");
         x[j] = one / s;
     }
 

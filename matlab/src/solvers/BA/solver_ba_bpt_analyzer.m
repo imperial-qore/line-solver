@@ -47,10 +47,10 @@ C = zeros(1,K); X = zeros(1,K); lG = NaN;
 % run raises the sentence the report gave; the checks below are its guards.
 reason = ba_open_refusal(sn, 'bpt.lower');
 if ~isempty(reason)
-    line_error(mfilename, '%s', reason);
+    line_error('LINE:unsupported:Structure', mfilename, '%s', reason);
 end
 if any(isfinite(sn.njobs))
-    line_error(mfilename, ...
+    line_error('LINE:unsupported:ClosedClass', mfilename, ...
         'Method ''bpt.lower'' supports fully open networks only (no closed classes).');
 end
 isSource = false(M,1);
@@ -58,15 +58,15 @@ for i = 1:M
     isSource(i) = (sn.nodetype(sn.stationToNode(i)) == NodeType.Source);
 end
 if ~any(isSource)
-    line_error(mfilename, 'Method ''bpt.lower'' requires an open network with a Source station.');
+    line_error('LINE:unsupported:ClosedClass', mfilename, 'Method ''bpt.lower'' requires an open network with a Source station.');
 end
 qstat = find(~isSource);
 if any(sn.sched(qstat) == SchedStrategy.INF)
-    line_error(mfilename, ...
+    line_error('LINE:unsupported:Delay', mfilename, ...
         'Method ''bpt.lower'' does not support delay (infinite-server) stations: the achievable region is derived for one server per station.');
 end
 if any(sn.nservers(qstat) > 1)
-    line_error(mfilename, ...
+    line_error('LINE:unsupported:MultiServer', mfilename, ...
         'Method ''bpt.lower'' does not support multi-server stations.');
 end
 
@@ -119,7 +119,7 @@ end
 lamAll = (eye(np) - P') \ lambda0;
 keep = find(lamAll > 1e-12 * max(1, max(lamAll)));
 if isempty(keep)
-    line_error(mfilename, 'The model carries no open traffic.');
+    line_error('LINE:input:Model', mfilename, 'The model carries no open traffic.');
 end
 lambda0 = lambda0(keep);
 P = P(keep,keep);
@@ -131,12 +131,12 @@ mu = zeros(np,1);
 for p = 1:np
     mu(p) = sn.rates(pairStation(p), pairClass(p));
     if ~isfinite(mu(p)) || mu(p) <= 0
-        line_error(mfilename, ...
+        line_error('LINE:input:Model', mfilename, ...
             'Station %d has no service rate for class %d but carries its traffic.', ...
             pairStation(p), pairClass(p));
     end
     if sn.procid(pairStation(p), pairClass(p)) ~= ProcessType.EXP
-        line_error(mfilename, ...
+        line_error('LINE:unsupported:Distribution', mfilename, ...
             'Method ''bpt.lower'' requires exponential service: station %d class %d is %s.', ...
             pairStation(p), pairClass(p), ProcessType.toText(sn.procid(pairStation(p), pairClass(p))));
     end

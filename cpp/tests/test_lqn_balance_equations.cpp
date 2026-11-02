@@ -83,6 +83,18 @@ std::size_t count(const lqn::LqnBalanceEquations<double>& out, const std::string
 
 }  // namespace
 
+/**
+ * The phase-type encoding, named because the consistency checks read SolverLN's own
+ * iterates, which srvn.ph fills for every element. The model is host-interlocked (T1 and
+ * T2 share P1), so since 2026-10-09 the default 'srvn' alias takes srvn.cs on it, whose
+ * iterate carries no entry or reference-task throughput.
+ */
+static ln::LnOptions srvn_ph() {
+    ln::LnOptions o;
+    o.method = "srvn.ph";
+    return o;
+}
+
 TEST_CASE("balance equations: the five families come out of the structure alone") {
     const lqn::LqnStruct<double> l = build();
     const lqn::LqnBalanceEquations<double> out = lqn::lqn_balance_equations(l);
@@ -139,7 +151,7 @@ TEST_CASE("balance equations: the five families come out of the structure alone"
 
 TEST_CASE("balance equations: every relation vanishes on a converged solve") {
     const lqn::LqnStruct<double> l = build();
-    ln::SolverLN<double> s(l, ln::LnOptions());
+    ln::SolverLN<double> s(l, srvn_ph());
     const ln::LnSolution<double> avg = s.get_ensemble_avg();
 
     lqn::LqnSolution<double> sol;
@@ -171,7 +183,7 @@ TEST_CASE("balance equations: the per-class utilization reproduces the solver it
     // different routes through the same iterate, so they agree to the fixed point's
     // tolerance and not to machine precision.
     const lqn::LqnStruct<double> l = build();
-    ln::SolverLN<double> s(l, ln::LnOptions());
+    ln::SolverLN<double> s(l, srvn_ph());
     s.get_ensemble_avg();
 
     lqn::LqnSolution<double> sol;

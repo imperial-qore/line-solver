@@ -5,6 +5,8 @@
 
 package jline.lang.state;
 
+import jline.io.ErrorId;
+import jline.io.LineUnsupportedException;
 import jline.lang.JobClass;
 import jline.lang.NetworkStruct;
 import jline.lang.nodes.Station;
@@ -231,7 +233,7 @@ public class Polling implements Serializable {
             case DECREMENTING:
                 return nbufq - 1; // serve until the population drops one below the level found
             default:
-                throw new RuntimeException("Unsupported polling type: " + pinfo.ptype);
+                throw new LineUnsupportedException(ErrorId.unsupported("SchedStrategy_POLLING"), "Unsupported polling type: " + pinfo.ptype);
         }
     }
 
@@ -323,7 +325,7 @@ public class Polling implements Serializable {
                     lo = 0; hi = nbuf[srvclass];
                     break;
                 default:
-                    throw new RuntimeException("Unsupported polling type: " + pinfo.ptype);
+                    throw new LineUnsupportedException(ErrorId.unsupported("SchedStrategy_POLLING"), "Unsupported polling type: " + pinfo.ptype);
             }
             for (int ctr = lo; ctr <= hi; ctr++) {
                 trips.add(new int[]{srvclass, 0, ctr});

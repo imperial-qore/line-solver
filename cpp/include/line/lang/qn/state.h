@@ -33,6 +33,7 @@
 #include <map>
 #include <cmath>
 #include <cstddef>
+#include <functional>
 #include <limits>
 #include <vector>
 
@@ -367,6 +368,13 @@ std::vector<double> station_populations(const NetworkStruct<T>& sn,
  * `sub_sdr` returns zero off the class diagonal: SDR does not switch class, so
  * only the (r, r) block of the entry row carries mass.
  *
+ * JSQ and SQ(d) rows are re-evaluated the same way, from the total population
+ * each candidate holds at `local` (`sub_jsq` / `sub_sq` of refreshRoutingMatrix.m):
+ * JSQ splits uniformly over the candidates tied at the minimum, and SQ(d) samples
+ * d candidates WITH replacement and joins the first minimum of the tuple. The
+ * candidates are the row's support in `rtnodes`, where `refresh_routing` left
+ * the uniform placeholder.
+ *
  * @param sn    the refreshed network struct
  * @param local per-stateful-node state rows, the `NetState::local` of the state
  * @return the (nstateful * nclasses) square routing table at that state
@@ -378,10 +386,64 @@ Matrix<T> rt_state(const NetworkStruct<T>& sn, const std::vector<std::vector<T>>
     Matrix<T> full = sn.rtnodes;
     if (full.rows() != I * K)
         throw InputError("rt_state: the node-level routing has not been refreshed");
+    if (!sn.has_rtfun_routing()) return sn.stoch_comp_stateful(full, K);
+    const std::vector<double> nst = station_populations(sn, local);
+
+    for (std::size_t ind = 1; ind <= I; ++ind) {
+        const NodeDef& nd = sn.nodes[ind - 1];
+        for (std::size_t r = 1; r <= K && r <= nd.routing.size(); ++r) {
+            const RoutingStrategy rs = nd.routing[r - 1];
+            if (rs != RoutingStrategy::JSQ && rs != RoutingStrategy::SQ) continue;
+            const std::size_t row = (ind - 1) * K + (r - 1);
+            std::vector<std::size_t> cand;  // ascending node index, as `find(linksmat(ind,:))`
+            std::vector<double> n;
+            for (std::size_t jnd = 1; jnd <= I; ++jnd) {
+                if (num_traits<T>::to_double(sn.rtnodes(row, (jnd - 1) * K + (r - 1))) <= 0) continue;
+                const std::size_t ist = sn.nodes[jnd - 1].station;
+                if (ist == 0)
+                    throw UnsupportedError(ErrorKind{"RoutingStrategy"},
+                        "node '" + nd.name + "' dispatches class '" + sn.classes[r - 1].name + "' by " +
+                        std::string(routing_to_text(rs)) + " to node '" + sn.nodes[jnd - 1].name +
+                        "', which is not a station and so has no queue length to compare");
+                cand.push_back(jnd);
+                n.push_back(nst[ist - 1]);
+            }
+            for (std::size_t c = 0; c < I * K; ++c) full(row, c) = zero;
+            if (cand.empty()) continue;
+            const std::size_t m = cand.size();
+            std::vector<long> hits(m, 0);
+            long total = 0;
+            if (rs == RoutingStrategy::JSQ) {
+                const double best = *std::min_element(n.begin(), n.end());
+                for (std::size_t i = 0; i < m; ++i)
+                    if (n[i] == best) {
+                        hits[i] = 1;
+                        ++total;
+                    }
+            } else {
+                const int dp = nd.routing_param.size() >= r ? nd.routing_param[r - 1] : 0;
+                const std::size_t d = std::max<std::size_t>(1, std::min<std::size_t>(dp > 0 ? dp : 2, m));
+                std::vector<std::size_t> tup(d, 0);
+                for (;;) {
+                    std::size_t win = tup[0];
+                    for (std::size_t c = 1; c < d; ++c)
+                        if (n[tup[c]] < n[win]) win = tup[c];
+                    ++hits[win];
+                    ++total;
+                    std::size_t c = 0;
+                    while (c < d && ++tup[c] == m) tup[c++] = 0;
+                    if (c == d) break;
+                }
+            }
+            for (std::size_t i = 0; i < m; ++i)
+                full(row, (cand[i] - 1) * K + (r - 1)) =
+                    T(num_traits<T>::from_int(hits[i]) / num_traits<T>::from_int(total));
+        }
+    }
     if (sn.sdr.empty()) return sn.stoch_comp_stateful(full, K);
 
     const pfqn::SdrCoeff co = pfqn::pfqn_sdrcoeff(sn.sdr);
-    const std::vector<double> Pb = pfqn::pfqn_sdrprob(co, station_populations(sn, local));
+    const std::vector<double> Pb = pfqn::pfqn_sdrprob(co, nst);
     const double Ped = pfqn::pfqn_sdrped(Pb);
 
     // The destination split out of the entry centre, by NODE: a branch is
@@ -592,7 +654,7 @@ std::vector<std::vector<T>> from_marginal_core(const NetworkStruct<T>& sn, std::
         const ProcessType pt = sn.procid(ist, r + 1);
         if ((pt == ProcessType::MAP || pt == ProcessType::MMPP2) &&
             sched != SchedStrategy::FCFS && st.nodetype != NodeType::Source)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"MAP"},
                 "from_marginal: a MAP/MMPP2 process at a non-FCFS station is not supported; "
                 "only the FCFS encoding carries the modulating phase");
     }
@@ -764,21 +826,15 @@ std::vector<std::vector<T>> from_marginal_core(const NetworkStruct<T>& sn, std::
         // non-overtaking routing that is what picks the closed communicating class.
         std::sort(vi.begin(), vi.end(), [](std::size_t a, std::size_t b) { return a > b; });
         std::vector<std::vector<T>> res2;
-        do {
-            // Split the permutation: the tail is in service, the head waits.
-            const std::size_t insrv = std::min(nsrv, vi.size());
-            std::vector<std::size_t> si(R, 0);
-            for (std::size_t j = vi.size() - insrv; j < vi.size(); ++j) si[vi[j] - 1] += 1;
+        const std::size_t insrv = std::min(nsrv, vi.size());
+        // Rows of one (waiting sequence, per-class in-service count) split.
+        const auto emit_split = [&](const std::vector<std::size_t>& wait, const std::vector<std::size_t>& si) {
             std::vector<std::vector<T>> kst;
-            bool ok2 = true;
             for (std::size_t r = 0; r < R; ++r) {
                 const std::vector<std::vector<T>> sr = space_closed_single<T>(phases[r], si[r]);
-                if (sr.empty() && si[r] > 0) { ok2 = false; break; }
+                if (sr.empty() && si[r] > 0) return;
                 kst = cartesian(kst, sr);
             }
-            if (!ok2) continue;
-            std::vector<std::size_t> wait;
-            for (std::size_t j = 0; j + insrv < vi.size(); ++j) wait.push_back(vi[j]);
             std::vector<std::vector<T>> bufs;
             if (!paired) {
                 std::vector<T> b;
@@ -810,6 +866,68 @@ std::vector<std::vector<T>> from_marginal_core(const NetworkStruct<T>& sn, std::
                     row.insert(row.end(), kst[i2].begin(), kst[i2].end());
                     res2.push_back(row);
                 }
+        };
+        if (sched == SchedStrategy::LCFSPRIO) {
+            // PRIORITY-CANONICAL BUFFERS (MATLAB State.priorityCanonicalPerms/priorityCanonicalBuffers). An LCFSPRIO
+            // server takes the newest job of the most urgent level present (lowest prio value), so the order ACROSS
+            // levels is never read: the buffer is grouped by level, least urgent leftmost and most urgent at the
+            // head (rightmost), and only the order WITHIN a level is enumerated. after_event_station keeps that
+            // layout by inserting an arrival at the tail of its own level. Every split of n into `insrv` jobs in
+            // service is crossed with the canonical buffers of the rest. The full cross-level sequence priced a
+            // two-class queue at cutoff 25 at ~1e14 states against 1301 here. HOL keeps the full sequence.
+            std::vector<std::vector<std::size_t>> splits;
+            std::vector<std::size_t> cur(R, 0);
+            std::function<void(std::size_t, std::size_t)> rec = [&](std::size_t r, std::size_t left) {
+                if (r == R) {
+                    if (left == 0) splits.push_back(cur);
+                    return;
+                }
+                for (std::size_t v = std::min(n[r], left) + 1; v-- > 0;) {
+                    cur[r] = v;
+                    rec(r + 1, left - v);
+                }
+                cur[r] = 0;
+            };
+            rec(0, insrv);
+            std::vector<int> levels;
+            for (std::size_t r = 0; r < R; ++r)
+                if (n[r] > 0) levels.push_back(sn.classes[r].prio);
+            std::sort(levels.begin(), levels.end(), std::greater<int>());  // least urgent leftmost
+            levels.erase(std::unique(levels.begin(), levels.end()), levels.end());
+            for (const std::vector<std::size_t>& si : splits) {
+                std::vector<std::vector<std::size_t>> waits(1);
+                for (int lev : levels) {
+                    std::vector<std::size_t> grp;  // descending first, walked down with prev_permutation
+                    for (std::size_t r = R; r-- > 0;)
+                        if (sn.classes[r].prio == lev)
+                            for (std::size_t j = 0; j < n[r] - si[r]; ++j) grp.push_back(r + 1);
+                    if (grp.empty()) continue;
+                    std::vector<std::vector<std::size_t>> next;
+                    do {
+                        for (const std::vector<std::size_t>& w : waits) {
+                            std::vector<std::size_t> w2 = w;
+                            w2.insert(w2.end(), grp.begin(), grp.end());
+                            next.push_back(w2);
+                        }
+                    } while (std::prev_permutation(grp.begin(), grp.end()));
+                    waits.swap(next);
+                }
+                for (const std::vector<std::size_t>& w : waits) emit_split(w, si);
+            }
+            return res2;
+        }
+        do {
+            // Split the permutation: the tail is in service, the head waits.
+            // The servers are unordered, so permutations differing only in the tail give the
+            // same rows (the reference's `unique`). The descending tail is met first; skip others.
+            if (!std::is_sorted(vi.end() - static_cast<std::ptrdiff_t>(insrv), vi.end(),
+                                std::greater<std::size_t>()))
+                continue;
+            std::vector<std::size_t> si(R, 0);
+            for (std::size_t j = vi.size() - insrv; j < vi.size(); ++j) si[vi[j] - 1] += 1;
+            std::vector<std::size_t> wait;
+            for (std::size_t j = 0; j + insrv < vi.size(); ++j) wait.push_back(vi[j]);
+            emit_split(wait, si);
         } while (std::prev_permutation(vi.begin(), vi.end()));
         return res2;
     }
@@ -863,7 +981,7 @@ std::vector<std::vector<T>> from_marginal_core(const NetworkStruct<T>& sn, std::
     // So the bound is `sum s == maxsrv`, relaxed to `sum s >= 0` for POLLING.
     const double S = st.nservers;
     if (sched == SchedStrategy::POLLING && S != 1.0)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"SchedStrategy_POLLING"},
             "from_marginal: a polling station must have exactly one server; the controller "
             "encoding pins the visit to a single class at a time, so a multi-server polling "
             "station cannot be represented (the reference refuses it the same way)");
@@ -1245,7 +1363,7 @@ std::vector<std::vector<T>> from_marginal_pool(const NetworkStruct<T>& sn, std::
     const T zero = num_traits<T>::from_int(0);
     std::vector<std::vector<T>> space;
     if (sn.nvars_of(ind) != (pool.rotate ? 1u : 0u))
-        throw UnsupportedError("Station '" + sn.nodes[ind - 1].name +
+        throw UnsupportedError(ErrorKind{"HeteroServers"}, "Station '" + sn.nodes[ind - 1].name +
                                "' carries local variables that a heterogeneous server pool "
                                "cannot hold.");
     std::size_t ntot = 0;
@@ -1611,6 +1729,13 @@ std::vector<std::vector<T>> from_marginal_and_started_core(const NetworkStruct<T
         // trailing unique/flip leaves standing.
         std::sort(inbuf.begin(), inbuf.end(),
                   [](std::size_t a, std::size_t b) { return a > b; });
+        if (sched == SchedStrategy::LCFSPRIO) {
+            // Priority-canonical layout (from_marginal): least urgent level leftmost, the most urgent at the head
+            // (rightmost), descending class within a level, as MATLAB fromMarginalAndStarted sorts it.
+            std::stable_sort(inbuf.begin(), inbuf.end(), [&](std::size_t a, std::size_t b) {
+                return sn.classes[a - 1].prio > sn.classes[b - 1].prio;
+            });
+        }
 
         bool ok = false;
         const std::vector<T> blk = phase_one_block(s, &ok);
@@ -1665,6 +1790,245 @@ std::vector<std::vector<T>> from_marginal_and_started(const NetworkStruct<T>& sn
                              phases);
 }
 
+
+/**
+ * Port of `State.fromMarginalAndRunning`: EVERY local state of station `ist`
+ * holding `n[r]` class-r jobs of which exactly `s[r]` are RUNNING.
+ *
+ * WHERE IT SITS BETWEEN ITS TWO SIBLINGS. `from_marginal` enumerates every
+ * (buffer, server) split a marginal admits; `from_marginal_and_started` takes
+ * the split as given and returns ONE row, every started job in phase one. This
+ * one takes the split as given too, but ENUMERATES what the other two leave
+ * open: every phase assignment of the running jobs and, under an ordered
+ * buffer, every order of the waiting ones (under the preempt family also every
+ * phase each waiting job was interrupted in). It is the space the reference's
+ * `initFromMarginalAndRunning` draws an initial state and its prior from.
+ *
+ * WHAT THE SPLIT DOES NOT CONTROL, as in the reference. A shared server
+ * (INF/PS/DPS/GPS/LPS and the priority variants) serves every job present, so
+ * the block places `n`, not `s`. A per-class-count buffer at or below its
+ * server count has every job in service, so it does the same.
+ *
+ * WHAT IS NOT APPENDED. The reference returns the bare [buffer | server] rows
+ * of the discipline arms, with no local-variable block, and so does this port;
+ * a caller that needs the trailing block appends it, as `from_marginal` does.
+ *
+ * NO ROWS, NOT AN ERROR, for a marginal the station cannot hold (class
+ * capacity), for more running jobs than servers, for `s[r] > n[r]`, and for a
+ * discipline the reference gives no arm (SJF/LJF, PAS, POLLING): the reference
+ * returns an empty space for each, and a caller sweeping a lattice relies on
+ * that.
+ *
+ * Rows come out in the reference's order, its trailing `unique` and flip:
+ * lexicographically DESCENDING, duplicates removed.
+ *
+ * @param sn     the network struct
+ * @param ist    station index (1-based)
+ * @param n      per-class occupancy
+ * @param s      per-class running count
+ * @param phases per-class phase counts (the width vector, `phasessz_of`)
+ */
+template <class T>
+std::vector<std::vector<T>> from_marginal_and_running(const NetworkStruct<T>& sn, std::size_t ist,
+                                                      const std::vector<std::size_t>& n,
+                                                      const std::vector<std::size_t>& s,
+                                                      const std::vector<std::size_t>& phases) {
+    const std::size_t R = sn.nclasses;
+    if (ist == 0 || ist > sn.stations.size())
+        throw InputError("from_marginal_and_running: station index " + std::to_string(ist) +
+                         " is out of range");
+    if (n.size() != R || s.size() != R || phases.size() != R)
+        throw InputError("from_marginal_and_running: n, s and phases must have one entry per class");
+    const Station<T>& st = sn.stations[ist - 1];
+    const SchedStrategy sched = st.sched;
+    const T zero = num_traits<T>::from_int(0);
+    std::vector<std::vector<T>> out;
+
+    std::size_t ntot = 0, stot = 0, srvw = 0;
+    for (std::size_t r = 0; r < R; ++r) {
+        if (s[r] > n[r]) return out;  // more running than present: no such state
+        ntot += n[r];
+        stot += s[r];
+        srvw += phases[r];
+    }
+    if (ist <= sn.classcap.size())
+        for (std::size_t r = 0; r < R && r < sn.classcap[ist - 1].size(); ++r)
+            if (static_cast<double>(n[r]) > sn.classcap[ist - 1][r]) return out;
+    const double S = st.nservers;
+    if (S > 0.0 && static_cast<double>(stot) > S) return out;
+
+    // The server block of `cnt`: every placement of cnt[r] jobs over the phases
+    // of class r, folded over the classes. A class with no service process and
+    // jobs demanded there is unreachable, and its empty factor ends the fold.
+    const auto server_block = [&](const std::vector<std::size_t>& cnt,
+                                  std::vector<std::vector<T>>* blk) -> bool {
+        blk->clear();
+        for (std::size_t r = 0; r < R; ++r) {
+            const std::vector<std::vector<T>> sc = space_closed_single<T>(phases[r], cnt[r]);
+            if (sc.empty()) {
+                if (cnt[r] > 0) return false;
+                continue;
+            }
+            *blk = cartesian(*blk, sc);
+        }
+        return true;
+    };
+    const auto finish = [](std::vector<std::vector<T>> rows) {
+        const auto greater = [](const std::vector<T>& a, const std::vector<T>& b) {
+            for (std::size_t i = 0; i < a.size() && i < b.size(); ++i) {
+                const double av = num_traits<T>::to_double(a[i]);
+                const double bv = num_traits<T>::to_double(b[i]);
+                if (av != bv) return av > bv;
+            }
+            return a.size() > b.size();
+        };
+        const auto same = [](const std::vector<T>& a, const std::vector<T>& b) {
+            if (a.size() != b.size()) return false;
+            for (std::size_t i = 0; i < a.size(); ++i)
+                if (num_traits<T>::to_double(a[i]) != num_traits<T>::to_double(b[i])) return false;
+            return true;
+        };
+        std::sort(rows.begin(), rows.end(), greater);
+        rows.erase(std::unique(rows.begin(), rows.end(), same), rows.end());
+        return rows;
+    };
+
+    // A Source generates rather than holds: [Inf | arrival phases], every open
+    // class it serves seeded in phase one, a non-carrier mark left all-zero.
+    if (sched == SchedStrategy::EXT || st.nodetype == NodeType::Source) {
+        std::vector<T> row(1, num_traits<T>::from_double(std::numeric_limits<double>::infinity()));
+        for (std::size_t r = 0; r < R; ++r) {
+            if (phases[r] == 0) continue;
+            std::vector<T> init(phases[r], zero);
+            if (r < sn.classes.size() && std::isinf(sn.classes[r].population) &&
+                !sn.disabled[ist - 1][r] && sn.markidx_of(ist, r + 1) <= 1)
+                init[0] = num_traits<T>::from_int(1);
+            row.insert(row.end(), init.begin(), init.end());
+        }
+        out.push_back(row);
+        return out;
+    }
+
+    switch (sched) {
+        case SchedStrategy::INF:
+        case SchedStrategy::PS:
+        case SchedStrategy::DPS:
+        case SchedStrategy::GPS:
+        case SchedStrategy::PSPRIO:
+        case SchedStrategy::DPSPRIO:
+        case SchedStrategy::GPSPRIO:
+        case SchedStrategy::LPS: {
+            std::vector<std::vector<T>> blk;
+            if (!server_block(n, &blk)) return out;
+            return finish(blk);
+        }
+        case SchedStrategy::SIRO:
+        case SchedStrategy::SEPT:
+        case SchedStrategy::LEPT:
+        case SchedStrategy::SRPT:
+        case SchedStrategy::SRPTPRIO:
+        case SchedStrategy::SETF:
+        case SchedStrategy::FSP: {
+            // Unordered buffer: one waiting count per class ahead of the servers.
+            const bool all_in_service = static_cast<double>(ntot) <= S;
+            std::vector<std::vector<T>> blk;
+            if (!server_block(all_in_service ? n : s, &blk)) return out;
+            std::vector<T> buf(R, zero);
+            if (!all_in_service)
+                for (std::size_t r = 0; r < R; ++r)
+                    buf[r] = num_traits<T>::from_int(static_cast<long>(n[r] - s[r]));
+            for (std::size_t i = 0; i < blk.size(); ++i) {
+                std::vector<T> row = buf;
+                row.insert(row.end(), blk[i].begin(), blk[i].end());
+                out.push_back(row);
+            }
+            return finish(out);
+        }
+        default:
+            break;
+    }
+
+    const bool paired = state_detail::buffer_is_tag_phase_pairs(sched) || sched == SchedStrategy::EDF;
+    if (!(paired || state_detail::buffer_is_class_tag(sched) || sched == SchedStrategy::EDD))
+        return out;  // SJF/LJF, PAS, POLLING, ...: the reference has no arm
+
+    // ORDERED BUFFER. An empty station keeps the width the decoder expects: one
+    // buffer column, two under the preempt family's [class, phase] pairs.
+    if (ntot == 0) {
+        out.push_back(std::vector<T>((paired ? 2u : 1u) + srvw, zero));
+        return out;
+    }
+    std::vector<std::vector<T>> kstate;
+    if (!server_block(s, &kstate)) return out;
+
+    std::vector<std::size_t> w(R, 0), inbuf;
+    for (std::size_t r = 0; r < R; ++r) {
+        w[r] = n[r] - s[r];
+        inbuf.insert(inbuf.end(), w[r], r + 1);
+    }
+    // Every order of the waiting jobs. LCFSPRIO keeps only the PRIORITY-
+    // CANONICAL ones (`State.priorityCanonicalBuffers`): grouped by level, least
+    // urgent leftmost, only the order within a level enumerated. With nobody
+    // waiting the buffer is the single empty slot.
+    std::vector<std::vector<std::size_t>> bufs;
+    if (inbuf.empty()) {
+        bufs.push_back(std::vector<std::size_t>(1, 0));
+    } else if (sched == SchedStrategy::LCFSPRIO) {
+        std::vector<int> levels;
+        for (std::size_t r = 0; r < R; ++r)
+            if (w[r] > 0) levels.push_back(sn.classes[r].prio);
+        std::sort(levels.begin(), levels.end(), std::greater<int>());
+        levels.erase(std::unique(levels.begin(), levels.end()), levels.end());
+        bufs.push_back(std::vector<std::size_t>());
+        for (int lev : levels) {
+            std::vector<std::size_t> grp;
+            for (std::size_t r = 0; r < R; ++r)
+                if (sn.classes[r].prio == lev) grp.insert(grp.end(), w[r], r + 1);
+            std::vector<std::vector<std::size_t>> next;
+            do {
+                for (const std::vector<std::size_t>& b : bufs) {
+                    std::vector<std::size_t> b2 = b;
+                    b2.insert(b2.end(), grp.begin(), grp.end());
+                    next.push_back(b2);
+                }
+            } while (std::next_permutation(grp.begin(), grp.end()));
+            bufs.swap(next);
+        }
+    } else {
+        std::vector<std::size_t> p = inbuf;  // ascending by construction
+        do {
+            bufs.push_back(p);
+        } while (std::next_permutation(p.begin(), p.end()));
+    }
+
+    for (const std::vector<std::size_t>& b : bufs) {
+        std::vector<std::vector<T>> brows(1, std::vector<T>());
+        for (std::size_t j = 0; j < b.size(); ++j) {
+            std::vector<std::vector<T>> next;
+            const std::size_t np = (paired && b[j] > 0) ? phases[b[j] - 1] : 1;
+            for (const std::vector<T>& br : brows)
+                for (std::size_t p = 1; p <= np; ++p) {
+                    std::vector<T> row = br;
+                    row.push_back(num_traits<T>::from_int(static_cast<long>(b[j])));
+                    // A waiting job under the preempt family carries the phase
+                    // it was interrupted in; an empty slot carries phase 0.
+                    if (paired)
+                        row.push_back(num_traits<T>::from_int(b[j] > 0 ? static_cast<long>(p) : 0));
+                    next.push_back(row);
+                }
+            brows.swap(next);
+        }
+        for (const std::vector<T>& br : brows) {
+            if (kstate.empty()) out.push_back(br);
+            for (const std::vector<T>& ks : kstate) {
+                std::vector<T> row = br;
+                row.insert(row.end(), ks.begin(), ks.end());
+                out.push_back(row);
+            }
+        }
+    }
+    return finish(out);
+}
 
 /**
  * Port of `State.fromMarginal` at its OWN signature: the reference indexes by
@@ -1966,7 +2330,7 @@ std::vector<std::vector<T>> from_marginal_node_and_started(
                          " is out of range");
     const NodeDef& nd = sn.nodes[ind - 1];
     if (nd.nodetype == NodeType::Transition || nd.nodetype == NodeType::Place)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Place"},
             "from_marginal_node_and_started cannot be used on Petri net elements");
     if (nd.station != 0) return from_marginal_and_started(sn, nd.station, n, s, phases);
     if (!nd.stateful) return std::vector<std::vector<T>>();
@@ -1974,6 +2338,29 @@ std::vector<std::vector<T>> from_marginal_node_and_started(
     // marginal builder answers it: a Cache holds its reading job and its
     // contents, a stateful ClassSwitch one count per class.
     return from_marginal_node(sn, ind, n, phases);
+}
+
+/**
+ * Port of `State.fromMarginalAndRunning` at its OWN signature, which indexes by
+ * NODE, as `from_marginal_node_and_started` does. The reference resolves the
+ * node to its station first, so a node that is not a station has no running
+ * split to prescribe and is refused, and a Petri-net element by name.
+ */
+template <class T>
+std::vector<std::vector<T>> from_marginal_node_and_running(
+    const NetworkStruct<T>& sn, std::size_t ind, const std::vector<std::size_t>& n,
+    const std::vector<std::size_t>& s, const std::vector<std::size_t>& phases) {
+    if (ind == 0 || ind > sn.nodes.size())
+        throw InputError("from_marginal_node_and_running: node index " + std::to_string(ind) +
+                         " is out of range");
+    const NodeDef& nd = sn.nodes[ind - 1];
+    if (nd.nodetype == NodeType::Transition || nd.nodetype == NodeType::Place)
+        throw UnsupportedError(ErrorKind{"Place"},
+            "from_marginal_node_and_running cannot be used on Petri net elements");
+    if (nd.station == 0)
+        throw InputError("from_marginal_node_and_running: node " + std::to_string(ind) +
+                         " is not a station");
+    return from_marginal_and_running(sn, nd.station, n, s, phases);
 }
 
 /**
@@ -2316,10 +2703,10 @@ std::vector<std::vector<T>> space_closed_multi_cs(
             for (std::size_t j = 0; j < row.size(); ++j)
                 subN.push_back(static_cast<std::size_t>(row[j]));
         }
-        // THE SPLIT IS SCATTERED BACK ONTO GLOBAL CLASS POSITIONS before the
-        // per-slot caps are applied: `subN` is built chain by chain, so its
-        // order is the concatenation of the chains, not the class order `caps`
-        // is indexed by.
+        // THE SPLIT IS SCATTERED BACK ONTO GLOBAL CLASS POSITIONS, with or
+        // without caps: `subN` is built chain by chain, so its order is the
+        // concatenation of the chains, not the class order `caps` and every
+        // caller of the result are indexed by.
         std::vector<std::size_t> subNg(R, 0);
         {
             std::size_t k = 0;
@@ -2328,7 +2715,7 @@ std::vector<std::vector<T>> space_closed_multi_cs(
                     if (chains[c][r]) subNg[r] = subN[k++];
         }
         const std::vector<std::vector<T>> blk =
-            caps.empty() ? space_closed_multi<T>(M, subN)
+            caps.empty() ? space_closed_multi<T>(M, subNg)
                          : space_closed_multi<T>(M, subNg, caps);
         ss.insert(ss.end(), blk.begin(), blk.end());
         // odometer over the per-chain splits
@@ -2626,7 +3013,7 @@ std::vector<NetState<T>> space_generator(
                 space_closed_multi_cs<T>(Mp, nlev, chains, lat_caps);
             pos.insert(pos.end(), part.begin(), part.end());
             if (pos.size() > maxst)
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"StateSpace"},
                     "space_generator: the population lattice exceeds the cap of " +
                     std::to_string(maxst) + " states; raise it or use another solver");
         }
@@ -2718,7 +3105,7 @@ std::vector<NetState<T>> space_generator(
                 }
             acc.swap(next);
             if (out.size() + acc.size() > maxst)
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"StateSpace"},
                     "space_generator: the state space exceeds the cap of " +
                     std::to_string(maxst) + " states; raise it or use another solver");
         }

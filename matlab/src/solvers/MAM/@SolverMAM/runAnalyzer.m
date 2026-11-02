@@ -20,7 +20,7 @@ sn = self.getStruct();
 % Finite Capacity Region: MAM does not enforce the aggregate per-region job
 % limit and would silently return the unconstrained answer.
 if isfield(sn,'nregions') && sn.nregions > 0
-    line_error(mfilename,'This model uses a Finite Capacity Region (addRegion), which is not supported by SolverMAM. Use SolverCTMC, SolverJMT, SolverSSA or SolverLDES, or setCapacity for a single-station limit.');
+    line_error('LINE:unsupported:Region', mfilename,'This model uses a Finite Capacity Region (addRegion), which is not supported by SolverMAM. Use SolverCTMC, SolverJMT, SolverSSA or SolverLDES, or setCapacity for a single-station limit.');
 end
 
 Solver.resetRandomGeneratorSeed(options.seed);
@@ -31,30 +31,9 @@ Solver.resetRandomGeneratorSeed(options.seed);
 switch options.lang
     case 'java'
         line_debug(options, 'MAM: using lang=java, delegating to JLINE');
-        jmodel = LINE2JLINE(self.model);
-        %M = jmodel.getNumberOfStatefulNodes;
-        M = jmodel.getNumberOfStations;
-        R = jmodel.getNumberOfClasses;
-        jsolver = JLINE.SolverMAM(jmodel, options);
-        % getAvgTable(true) is the UNFILTERED grid, and the reshape below needs it:
-        % the no-argument getter DROPS every (station,class) cell whose six metrics
-        % are all zero, so on a model with a disabled pair it returns fewer than M*R
-        % entries and reshape(...,R,M) errors out. MATLAB applies its own filter when
-        % the table is PRINTED, so the bridge must carry the whole grid, zeros included.
-        [QN,UN,RN,WN,AN,TN] = JLINE.arrayListToResults(jsolver.getAvgTable(true));
-        runtime = toc(T0);
-        CN = [];
-        XN = [];
-        QN = reshape(QN',R,M)';
-        UN = reshape(UN',R,M)';
-        RN = reshape(RN',R,M)';
-        WN = reshape(WN',R,M)';
-        AN = reshape(AN',R,M)';
-        TN = reshape(TN',R,M)';
-        lG = NaN;
-        lastiter = NaN;
-        self.setAvgResults(QN,UN,RN,TN,AN,WN,CN,XN,runtime,options.method,lastiter);
-        self.result.Prob.logNormConstAggr = lG;
+        res = JavaBackend().getAvg(self, options, 'Tic', T0, 'LogNormConst', NaN);
+        LineBackend.store(self, res);
+        runtime = res.runtime;
         return
     case 'matlab'
         line_debug(options, 'MAM: using lang=matlab');

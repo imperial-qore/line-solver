@@ -8,6 +8,8 @@
 
 package jline.solvers.env;
 
+import jline.io.LineUnsupportedException;
+import jline.io.ErrorId;
 import jline.GlobalConstants;
 import static jline.GlobalConstants.Inf;
 import static jline.io.InputOutput.line_debug;
@@ -22,7 +24,7 @@ import jline.lang.nodes.Station;
 import jline.lang.nodes.ServiceStation;
 import jline.lang.nodes.Source;
 import jline.lang.processes.Markovian;
-import jline.lang.processes.ContinuousDistribution;
+import jline.lang.processes.Distribution;
 import jline.lang.processes.Exp;
 import jline.solvers.*;
 import jline.solvers.ctmc.CTMCResult;
@@ -42,9 +44,6 @@ import jline.util.matrix.MatrixEntry;
 import jline.util.matrix.MatrixCell;
 import jline.util.Pair;
 import jline.VerboseLevel;
-import org.apache.commons.math3.analysis.UnivariateFunction;
-import org.apache.commons.math3.analysis.integration.SimpsonIntegrator;
-import org.apache.commons.math3.analysis.integration.UnivariateIntegrator;
 import org.apache.commons.math3.analysis.interpolation.SplineInterpolator;
 import org.apache.commons.math3.analysis.polynomials.PolynomialSplineFunction;
 import org.apache.commons.math3.util.FastMath;
@@ -90,13 +89,13 @@ import jline.util.Pair;
 public class SolverENV extends EnsembleSolver {
 
     // User-supplied representation of each stage transition
-    private final Environment envObj;
+    private Environment envObj;
     // see _kb/06-solver-catalog.md (JAR-only implementation notes: stage-model/stage-solver adapters)
     private Model[] envModels;
     private Solver[] envSolvers;
     private NetworkStruct[] sn;
-    private final Environment.ResetQueueLengthsFunction[][] resetFromMarginal;
-    private final Environment.ResetEnvRatesFunction[][] resetEnvRates;
+    private Environment.ResetQueueLengthsFunction[][] resetFromMarginal;
+    private Environment.ResetEnvRatesFunction[][] resetEnvRates;
     private MatrixCell ServerNum;
     private MatrixCell SRates;
     private String stateDepMethod;
@@ -114,6 +113,8 @@ public class SolverENV extends EnsembleSolver {
     private boolean compression = false;
     private Compression_result compressionResult;
     private int Ecompress;
+    // The micro environment and its stage state, restored by init before compressing again
+    private Object[] uncompressed;
     private List<Matrix[][]> UNtStages;
     private MatrixCell tStages;
 
@@ -137,6 +138,8 @@ public class SolverENV extends EnsembleSolver {
     private Matrix[] piEnterPrev;     // previous-iteration entry distribution
     private Matrix[][] piExitDest;    // per-stage per-destination exit distribution
     private Matrix[] piTimeAvg;       // per-stage sojourn-end distribution
+    private Matrix occupation;        // method 'occupation': expected time in each stage (1 x E)
+    private Matrix occupationWeight;  // method 'occupation': weight of each stage in getAvg (1 x E)
 
     /**
      * Gives every stage its own SolverOptions instance.
@@ -160,6 +163,18 @@ public class SolverENV extends EnsembleSolver {
      *
      * @param solvers the per-stage solvers, mutated in place
      */
+    private static void silenceStages(Solver[] solvers, SolverOptions envOptions) {
+        // a stage solver prints a completion line per transient solve, dozens per ENV run: keep them for DEBUG
+        if (solvers == null || (envOptions != null && envOptions.verbose == VerboseLevel.DEBUG)) {
+            return;
+        }
+        for (Solver s : solvers) {
+            if (s != null && s.options != null) {
+                s.options.verbose = VerboseLevel.SILENT;
+            }
+        }
+    }
+
     private static void dealiasStageOptions(Solver[] solvers) {
         if (solvers == null) {
             return;
@@ -198,6 +213,7 @@ public class SolverENV extends EnsembleSolver {
         this.envObj = renv;
         this.envModels = renv.getStageModels();
         dealiasStageOptions(solvers);
+        silenceStages(solvers, this.options);
         this.envSolvers = solvers;
         int E = getNumberOfModels();
         this.sn = new NetworkStruct[E];
@@ -209,7 +225,7 @@ public class SolverENV extends EnsembleSolver {
         for (int e = 0; e < E; e++) {
             this.sn[e] = envStructOf(this.envModels[e]);
              if (!solverSupportsStage(envSolvers[e], envModels[e])) {
-               throw new RuntimeException("Model is not supported by the solver.");
+               throw new LineUnsupportedException(ErrorId.unsupported("Structure"), "Model is not supported by the solver.");
              }
             System.arraycopy(renv.resetQLFun[e], 0, resetFromMarginal[e], 0, E);
             System.arraycopy(renv.resetEnvRatesFun[e], 0, resetEnvRates[e], 0, E);
@@ -234,23 +250,14 @@ public class SolverENV extends EnsembleSolver {
 
         // Validate incompatible method combinations
         if (this.SMPMethod && "statedep".equalsIgnoreCase(this.stateDepMethod)) {
-            throw new IllegalArgumentException(
+            throw new LineUnsupportedException(ErrorId.unsupported("Method"),
                 "SMP method (method='smp') is incompatible with state-dependent environments.\n" +
                 "SMP method computes environment probabilities once at initialization,\n" +
                 "but state-dependent environments modify transition rates during iterations.\n" +
                 "Please use either method='smp' OR state-dependent rates, but not both.");
         }
 
-        // Validate distributions are Markovian unless SMP method is enabled
-        for (int e = 0; e < E; e++) {
-            for (int h = 0; h < E; h++) {
-                ContinuousDistribution dist = envObj.env[e][h];
-                if (dist != null && !(dist instanceof Markovian) && !this.SMPMethod) {
-                    throw new IllegalArgumentException(
-                        String.format("The distribution of the environment transition from stage %d to %d is not supported by the SolverENV solver. Use method='smp' for non-Markovian distributions.", e, h));
-                }
-            }
-        }
+        refuseMethod();
     }
 
     public SolverENV(Environment renv, Solver[] solvers, SolverOptions options) {
@@ -267,6 +274,7 @@ public class SolverENV extends EnsembleSolver {
         this.envObj = renv;
         this.envModels = renv.getStageModels();
         dealiasStageOptions(solvers);
+        silenceStages(solvers, this.options);
         this.envSolvers = solvers;
         int E = getNumberOfModels();
         this.sn = new NetworkStruct[E];
@@ -277,7 +285,7 @@ public class SolverENV extends EnsembleSolver {
         for (int e = 0; e < E; e++) {
             this.sn[e] = envStructOf(this.envModels[e]);
              if (!solverSupportsStage(envSolvers[e], envModels[e])) {
-               throw new RuntimeException("Model is not supported by the solver.");
+               throw new LineUnsupportedException(ErrorId.unsupported("Structure"), "Model is not supported by the solver.");
              }
             System.arraycopy(renv.resetQLFun[e], 0, resetFromMarginal[e], 0, E);
             System.arraycopy(renv.resetEnvRatesFun[e], 0, resetEnvRates[e], 0, E);
@@ -304,23 +312,14 @@ public class SolverENV extends EnsembleSolver {
 
         // Validate incompatible method combinations
         if (this.SMPMethod && "statedep".equalsIgnoreCase(this.stateDepMethod)) {
-            throw new IllegalArgumentException(
+            throw new LineUnsupportedException(ErrorId.unsupported("Method"),
                 "SMP method (method='smp') is incompatible with state-dependent environments.\n" +
                 "SMP method computes environment probabilities once at initialization,\n" +
                 "but state-dependent environments modify transition rates during iterations.\n" +
                 "Please use either method='smp' OR state-dependent rates, but not both.");
         }
 
-        // Validate distributions are Markovian unless SMP method is enabled
-        for (int e = 0; e < E; e++) {
-            for (int h = 0; h < E; h++) {
-                ContinuousDistribution dist = envObj.env[e][h];
-                if (dist != null && !(dist instanceof Markovian) && !this.SMPMethod) {
-                    throw new IllegalArgumentException(
-                        String.format("The distribution of the environment transition from stage %d to %d is not supported by the SolverENV solver. Use method='smp' for non-Markovian distributions.", e, h));
-                }
-            }
-        }
+        refuseMethod();
     }
 
     public static FeatureSet getFeatureSet() {
@@ -391,7 +390,69 @@ public class SolverENV extends EnsembleSolver {
     }
 
     /**
-     * Evaluates the per-stage sojourn-time CDF Pr{S_e &lt;= t} for stage {@code e}.
+     * Refuses, by name, an environment the selected method cannot solve (MATLAB SolverENV.methodRefusal, rule 1).
+     * Every method but 'smp' reads each stage's holding time as a (D0,D1) race of its transitions (holdTime[e] a MAP,
+     * statevec's generator, the cache drift's phase process), which a Det, Gamma or Weibull arc, or a kernel arc, does
+     * not have. 'smp' solves the semi-Markov environment from the arc CDFs (Environment.init, Smp_stage_quad), except
+     * under the all-fluid cache fixed point, which integrates the holding time as a phase process.
+     */
+    private void refuseMethod() {
+        int E = getNumberOfModels();
+        if (options != null && "occupation".equalsIgnoreCase(options.method)) {
+            refuseOccupation();
+            return;
+        }
+        for (int e = 1; e < E; e++) {
+            if (envModels[e] instanceof LayeredNetwork && envModels[0] instanceof LayeredNetwork
+                    && ((LayeredNetwork) envModels[e]).getNumberOfStatefulNodes()
+                    != ((LayeredNetwork) envModels[0]).getNumberOfStatefulNodes()) {
+                String method = (options != null && options.method != null) ? options.method : "default";
+                throw new LineUnsupportedException(ErrorId.unsupported("Structure"), String.format(
+                        "Stages 1 and %d are layered networks whose layers differ (a zero-capacity element removes "
+                                + "the layers only a trapped reference task reaches), and method '%s' couples the "
+                                + "stages layer by layer. Use method 'occupation'.", e + 1, method));
+            }
+        }
+        if (!this.SMPMethod) {
+            String method = (options != null && options.method != null) ? options.method : "default";
+            for (int e = 0; e < E; e++) {
+                if (envObj.isKernelStage(e)) {
+                    throw new LineUnsupportedException(ErrorId.unsupported("Structure"), String.format(
+                            "Stage %d has kernel transitions (addKernelTransition), which only method 'smp' of %s solves: "
+                                    + "the other couplings read each stage's holding time as a Markovian (D0,D1) race of "
+                                    + "its transitions.", e + 1, getName()));
+                }
+                for (int h = 0; h < E; h++) {
+                    Distribution arc = envObj.env[e][h];
+                    if (arc == null || arc instanceof jline.lang.processes.Disabled || arc instanceof Markovian) {
+                        continue;
+                    }
+                    throw new LineUnsupportedException(ErrorId.unsupported("Structure"), String.format(
+                            "The distribution of the environment transition from stage %d to %d is a %s, which is not "
+                                    + "Markovian: method '%s' reads every arc as a (D0,D1) process to build the "
+                                    + "holding-time laws. Use method 'smp', which solves the semi-Markov environment, or "
+                                    + "fit the arc to a phase-type law, e.g. APH.fitMeanAndSCV.",
+                            e + 1, h + 1, arc.getClass().getSimpleName(), method));
+                }
+            }
+        } else if (envObj.isSemiMarkov() && sn[0] != null && sn[0].nodetype != null
+                && sn[0].nodetype.contains(jline.lang.constant.NodeType.Cache)) {
+            boolean allFluid = true;
+            for (int e = 0; e < E; e++) {
+                allFluid = allFluid && (envSolvers[e] instanceof SolverFluid);
+            }
+            if (allFluid) {
+                throw new LineUnsupportedException(ErrorId.unsupported("Structure"),
+                        "The mean-field cache fixed point integrates each stage's holding time as a phase process inside "
+                                + "the cache drift, which a semi-Markov stage (a non-Markovian or kernel transition) does "
+                                + "not have. Fit the transitions to phase-type laws, or use a non-fluid stage solver.");
+            }
+        }
+    }
+
+    /**
+     * Evaluates the per-stage sojourn-time CDF Pr{S_e &lt;= t} for stage {@code e}: the holding-time law
+     * Environment.init built, the MAP of a Markovian stage or the arc race or kernel mixture of a semi-Markov one.
      * Only available when the semi-Markov method (method='smp') has been used,
      * which is when the per-stage sojourn CDFs are computed.
      *
@@ -401,7 +462,7 @@ public class SolverENV extends EnsembleSolver {
      */
     public double computeSojournCdf(int e, double t) {
         if (sojournCdfs == null || sojournCdfs[e] == null) {
-            throw new IllegalStateException(
+            throw new LineUnsupportedException(ErrorId.unsupported("Analysis"),
                 "Sojourn-time CDFs are only available with the semi-Markov method (options.method='smp').");
         }
         return sojournCdfs[e].apply(t);
@@ -414,12 +475,7 @@ public class SolverENV extends EnsembleSolver {
         int M = sn[0].nstations;
         int K = sn[0].nclasses;
         int E;
-        if (compression) {
-            E = compressionResult.pMacro.getNumCols();
-        }
-        else {
-            E = getNumberOfModels();
-        }
+        E = getNumberOfModels();
 
         boolean converged = true;
         if (it <= 1) {
@@ -530,19 +586,16 @@ public class SolverENV extends EnsembleSolver {
      * reports a transient only for the quantities its integration actually
      * advances; what it leaves out it holds CONSTANT over the stage, so the
      * value at the exit instant is that constant whatever the sojourn was.
-     * Seeding the exit tables with zeros instead and blending the zeros ZEROED
-     * THE WHOLE ANSWER on an open cache model: a Cache is a StatefulNode and a
-     * Sink is no station, so the only station is the Source, whose throughput
-     * neither the fluid nor the CTMC stage integrates.
+     * Seeding the exit tables with zeros instead and blending the zeros ZEROES
+     * THE WHOLE ANSWER, e.g. on an open cache model: a Cache is a StatefulNode
+     * and a Sink is no station, so the only station is the Source, whose
+     * throughput neither the fluid nor the CTMC stage integrates.
      *
      * READ THE RESULT FIRST, THEN ASK WITHOUT A HORIZON. The transient solve in
      * analyze() may already have left the averages on the stage solver, and
      * when it has, this costs nothing. WHEN IT HAS NOT, THE TABLES MUST BE
-     * ASKED FOR -- and asking is the half that was missing until 2026-09-14.
-     * Reading result alone and stopping is why this seed stayed all zeros on
-     * the very model it was written for: `SolverFluid` run for a transient
-     * leaves `result.QN/UN/TN` null, so the open cache model's ENV table came
-     * back Q, U and T identically zero while its hit ratios were right. It is
+     * ASKED FOR: reading result alone and stopping leaves this seed all zeros,
+     * since `SolverFluid` run for a transient leaves `result.QN/UN/TN` null. It is
      * NOT results.get(it).get(e), whose QN/UN/TN analyze() deliberately
      * overwrites with the t=0 values the convergence test compares.
      */
@@ -642,7 +695,29 @@ public class SolverENV extends EnsembleSolver {
 
     @Override
     protected void init() {
+        // the smp path reaches finish() through EnsembleSolver.iterate(), which never set the clock: it reported uptime
+        startTime = System.nanoTime();
+        if (uncompressed != null) {
+            envObj = (Environment) uncompressed[0];
+            envModels = (Model[]) uncompressed[1];
+            envSolvers = (Solver[]) uncompressed[2];
+            ensemble = (Network[]) uncompressed[3];
+            solvers = (NetworkSolver[]) uncompressed[4];
+            sn = (NetworkStruct[]) uncompressed[5];
+            resetFromMarginal = (Environment.ResetQueueLengthsFunction[][]) uncompressed[6];
+            resetEnvRates = (Environment.ResetEnvRatesFunction[][]) uncompressed[7];
+            uncompressed = null;
+        }
         envObj.init();
+        compressionResult = null;
+        if (compression) {
+            if (envObj.isSemiMarkov()) {
+                throw new LineUnsupportedException(ErrorId.unsupported("Structure"), "Compression aggregates the "
+                        + "environment through its transition RATES, which a semi-Markov environment (a non-Markovian or "
+                        + "kernel transition) does not have.");
+            }
+            applyCompression();
+        }
 
         int M = sn[0].nstations;
         int K = sn[0].nclasses;
@@ -664,9 +739,11 @@ public class SolverENV extends EnsembleSolver {
         UNtStages = new ArrayList<>();
         tStages = new MatrixCell(E);
 
+        // Flat station x class tables, read only by the flat-network analyzers; skipped for LQN stages, whose
+        // aggregate layer space can differ between stages (a zero-capacity stage drops layers), as MATLAB init does.
         ServerNum = new MatrixCell(K);
         SRates = new MatrixCell(K);
-        for (int k = 0; k < K; k++) {
+        for (int k = 0; k < K && !(envModels[0] instanceof LayeredNetwork); k++) {
             Matrix serverNumPerClass = new Matrix(M, E);
             Matrix ratesPerClass = new Matrix(M, E);
             for (int e = 0; e < E; e++) {
@@ -679,7 +756,7 @@ public class SolverENV extends EnsembleSolver {
             SRates.set(k, ratesPerClass);
         }
 
-        final ContinuousDistribution[][] E1 = envObj.env;
+        final Distribution[][] E1 = envObj.env;
         final Matrix ELocal = new Matrix(E, E);
         for (int i = 0; i < E; i++) {
             for (int j = 0; j < E; j++) {
@@ -699,7 +776,8 @@ public class SolverENV extends EnsembleSolver {
         // see _kb/06-solver-catalog.md (JAR-only implementation notes: embweight CTMC-generator gate)
         Matrix embweight = new Matrix(E, E);
         double[] piArray = pi.toArray1D();
-        for (int e = 0; e < E; e++) {
+        // An absorbing environment has no probEnv (Environment.init leaves it empty), and no entry weights either
+        for (int e = 0; e < E && piArray.length == E; e++) {
             double sum = 0.0;
             for (int h = 0; h < E; h++) {
                 if (h != e) {
@@ -714,9 +792,10 @@ public class SolverENV extends EnsembleSolver {
                 }
             }
         }
-        // Only overwrite probOrig for state-dependent or SMP methods
-        // (matching MATLAB where this overwrite only occurs inside SMPMethod block)
-        if ("statedep".equalsIgnoreCase(stateDepMethod) || SMPMethod) {
+        // Only overwrite probOrig for state-dependent methods. Under 'smp' the semi-Markov probOrig(h,e) =
+        // pie(h) P(h,e) normalized over h is the one Environment.init computed; the CTMC entry rule above reads the
+        // arc rates 1/E[arc] and is wrong for any arc that is not exponential.
+        if ("statedep".equalsIgnoreCase(stateDepMethod) && !SMPMethod) {
             this.envObj.probOrig = embweight;
         }
 
@@ -730,7 +809,7 @@ public class SolverENV extends EnsembleSolver {
             for (int h = 0; h < E; h++) {
                 final int hh = h;
                 this.transitionCdfs[k][h] = (Double t) -> {
-                    ContinuousDistribution dist = envObj.env[kk][hh];
+                    Distribution dist = envObj.env[kk][hh];
                     if (dist == null || !(dist instanceof Markovian)) {
                         return 0.0;
                     }
@@ -742,12 +821,16 @@ public class SolverENV extends EnsembleSolver {
             }
         }
 
-        if (!compression) {
             @SuppressWarnings("unchecked")
             Function<Double,Double>[] sojournCdfs = (Function<Double,Double>[]) new Function[E];
             for (int k = 0; k < E; k++) {
                 final int kk = k;
                 final int finalE = E;
+                if (envObj.isSemiMarkovStage(k)) {
+                    // the semi-Markov holding-time law: the arc race, or the kernel mixture
+                    sojournCdfs[k] = (Double t) -> envObj.holdTimeCdf(kk, new double[]{t})[0];
+                    continue;
+                }
                 sojournCdfs[k] = (Double t) -> {
                     double surv = 1.0;
                     for (int i = 0; i < finalE; i++) {
@@ -763,374 +846,16 @@ public class SolverENV extends EnsembleSolver {
             this.sojournCdfsUtil = sojournCdfsUtil;
             System.arraycopy(sojournCdfs, 0, sojournCdfsUtil, 0, E);
 
-        // SMPMethod: Use DTMC-based computation for Semi-Markov Processes
-        // Verified numerical integration for Semi-Markov Process DTMC transition probabilities
+        // SMPMethod: the semi-Markov stage probabilities, which Environment.init has already computed: the embedded jump
+        // chain P(k,e) = CIF_ke(Inf) and the mean holding times, exactly from the MAP for a Markovian stage and by
+        // Smp_stage_quad for a semi-Markov one. probEnv = pie(k) hold(k) normalized and probOrig(h,e) = pie(h) P(h,e)
+        // normalized over h are the semi-Markov ones. Before 2026-10-19 this block recomputed P by its own quadrature
+        // and rebuilt probOrig from the arc rates 1/E[arc] (the CTMC entry rule), wrong for any non-exponential arc.
         if (SMPMethod) {
-            dtmcP = new Matrix(E, E);
-            for (int k = 0; k < E; k++) {
-                for (int e = 0; e < E; e++) {
-                    if (k == e || envObj.env[k][e] == null) {
-                        dtmcP.set(k, e, 0.0);
-                    } else {
-                        // compute the upper limit of the sojourn time
-                        double epsilon = 1e-8;
-                        double T = 1;
-                        while (transitionCdfs[k][e].apply(T) < 1.0 - epsilon) {
-                            T *= 2;
-                        }
-                        // Adaptive number of integration intervals based on T
-                        int N = Math.max(1000, (int)(T * 100));
-                        double dt = T / N;
-                        double sum = 0;
-                        for (int i = 0; i < N; i++) {
-                            double t0 = i * dt;
-                            double t1 = t0 + dt;
-                            double deltaF = transitionCdfs[k][e].apply(t1) - transitionCdfs[k][e].apply(t0);
-                            double survival = 1;
-                            for (int h = 0; h < E; h++) {
-                                if (h != k && h != e && envObj.env[k][h] != null) {
-                                    // Use midpoint for better accuracy in survival probability calculation
-                                    double tmid = (t0 + t1) / 2.0;
-                                    survival *= (1.0 - envObj.env[k][h].evalCDF(tmid));
-                                }
-                            }
-                            sum += deltaF * survival;
-                        }
-                        dtmcP.set(k, e, sum);
-                    }
-                }
-            }
-            Matrix dtmcPie = dtmc_solve(dtmcP);
-            // Calculate the survival function for the sojourn time in the environment h_k
-            Matrix holdTime = getHoldTime(E, sojournCdfs);
-            this.holdTime = holdTime;
-
-            Matrix pi = new Matrix(1, E);
-            for (int k = 0; k < E; k++) {
-                double sum = 0;
-                for (int e = 0; e < E; e++) {
-                    sum += dtmcPie.get(e) * holdTime.get(0, e);
-                }
-                pi.set(0, k, dtmcPie.get(k) * holdTime.get(0, k) / sum);
-            }
-            this.pi = pi;
-            this.envObj.probEnv = pi;
-
-            // update embweight and store it in envObj.probOrig
-            Matrix newEmbweight = new Matrix(E, E);
-            double[] newPiArray = pi.toArray1D();
-            for (int e = 0; e < E; e++) {
-                double sum = 0.0;
-                for (int h = 0; h < E; h++) {
-                    if (h != e) {
-                        sum += newPiArray[h] * E0.get(h, e);
-                    }
-                }
-                for (int k = 0; k < E; k++) {
-                    if (k == e) {
-                        newEmbweight.set(k, e, 0);
-                    } else {
-                        newEmbweight.set(k, e, newPiArray[k] * E0.get(k, e) / sum);
-                    }
-                }
-            }
-            this.envObj.probOrig = newEmbweight;
+            dtmcP = envObj.probEmb;
+            this.holdTime = envObj.holdMean;
+            this.pi = envObj.probEnv;
         }
-        } else {
-            // Compression block
-            MatrixCell MS;
-            if (E <= 10) {
-                MS = findBestPartition(E0);
-                if (MS == null) {
-                    MS = new MatrixCell(E);
-                    for (int i = 0; i < E; i++) {
-                        MS.set(i, new Matrix(new int[]{i}));
-                    }
-                    Ecompress = E;
-                }
-                E = Ecompress;
-            } else {
-                int B = 3;
-                // Alpha parameter for Courtois decomposition - controls the coupling threshold
-                // Smaller values allow weaker coupling between groups (default: 0.01)
-                double alpha = (options.config != null && options.config.env_alpha != null) ?
-                               options.config.env_alpha : 0.01;
-                List<MatrixCell> beam = new ArrayList<>();
-                {
-                    MatrixCell singletons = new MatrixCell(E);
-                    for (int i = 0; i < E; i++) {
-                        singletons.set(i, new Matrix(new int[]{i}));
-                    }
-                    beam.add(singletons);
-                }
-                MatrixCell bestSeen = beam.get(0);
-                double bestEps = ctmc_decompose(E0, bestSeen, options).eps;
-
-                for (int depth = 1; depth < E; depth++) {
-                    List<Pair<MatrixCell, Double>> candidates = new ArrayList<>();
-                    for (MatrixCell ms : beam) {
-                        List<Set<Integer>> blocks = new ArrayList<>();
-                        for (int b = 0; b < ms.size(); b++) {
-                            double[][] rows = ms.get(b).toArray2D();
-                            Set<Integer> s = new HashSet<>();
-                            for (double[] row : rows) {
-                                s.add((int) row[0]);
-                            }
-                            blocks.add(s);
-                        }
-                        for (int i = 0; i < blocks.size(); i++) {
-                            for (int j = i + 1; j < blocks.size(); j++) {
-                                List<Set<Integer>> trial = new ArrayList<>();
-                                for (int k = 0; k < blocks.size(); k++) {
-                                    if (k == i) {
-                                        Set<Integer> merged = new HashSet<>(blocks.get(i));
-                                        merged.addAll(blocks.get(j));
-                                        trial.add(merged);
-                                    } else if (k != j) {
-                                        trial.add(new HashSet<>(blocks.get(k)));
-                                    }
-                                }
-                                MatrixCell child = new MatrixCell(trial.size());
-                                for (int k = 0; k < trial.size(); k++) {
-                                    int[] idx = trial.get(k).stream().mapToInt(x -> x).toArray();
-                                    child.set(k, new Matrix(idx));
-                                }
-                                Compression_result cr = ctmc_decompose(E0, child, options);
-                                double epsChild = cr.eps;
-                                double epsMaxChild = cr.epsMax;
-
-                                double cost = epsChild - epsMaxChild + alpha * depth;
-                                if (epsChild == 0) {
-                                    continue;
-                                }
-                                candidates.add(new Pair<>(child, cost));
-                                if (cost < bestEps) {
-                                    bestEps  = cost;
-                                    bestSeen = child;
-                                }
-                            }
-                        }
-                    }
-                    candidates.sort(Comparator.comparingDouble(Pair::getRight));
-                    beam.clear();
-                    for (int i = 0; i < Math.min(B, candidates.size()); i++) {
-                        beam.add(candidates.get(i).getLeft());
-                    }
-                }
-                MS = bestSeen;
-                Ecompress = MS.size();
-            }
-
-            Compression_result compressionResult = ctmc_decompose(E0, MS, options);
-
-            if (compressionResult.eps > compressionResult.epsMax) {
-                System.out.println("This model cannot be compressed, its eps is larger than epsMax");
-            }
-
-            this.pi = new Matrix(compressionResult.pMacro);
-            envObj.probEnv = pi;
-            this.compressionResult = compressionResult;
-            Matrix Pmacro = compressionResult.G;
-            double q      = compressionResult.q;
-            Matrix Qmacro = new Matrix(Pmacro);
-            Qmacro.subEq(Matrix.eye(Ecompress));
-            Qmacro.scaleEq(q);
-            Eutil = ctmc_makeinfgen(Qmacro);
-            E0 = new Matrix(Eutil);
-            System.out.println("eps: "+ compressionResult.eps + ", epsMax: " + compressionResult.epsMax);
-
-            // embedding weight matrix
-            Matrix embweight2 = new Matrix(Ecompress, Ecompress);
-            double[] piArrayCompressed = pi.toArray1D();
-            for (int e = 0; e < Ecompress; e++) {
-                double sum = 0.0;
-                for (int h = 0; h < Ecompress; h++) {
-                    if (h != e) {
-                        sum += piArrayCompressed[h] * E0.get(h, e);
-                    }
-                }
-                for (int k = 0; k < Ecompress; k++) {
-                    if (k == e) {
-                        embweight2.set(k, e, 0);
-                    } else {
-                        embweight2.set(k, e, piArrayCompressed[k] * E0.get(k, e) / sum);
-                    }
-                }
-            }
-            this.envObj.probOrig = embweight2;
-
-            //sojourn CDFs: weighted mixture over micro-states in each macro-block
-            @SuppressWarnings("unchecked")
-            Function<Double, Double>[] sojournCdfs = (Function<Double, Double>[]) new Function[Ecompress];
-            int procSize = 0;
-            for (int i = 0; i < Ecompress; i++) {
-                final int ii = i;
-                int subSize = MS.get(i).getNumRows();
-                final int[] micros = MS.get(i).toIntArray1D();
-                final double[] weights = new double[subSize];
-                for (int r = 0; r < subSize; r++) {
-                    weights[r] = compressionResult.pmicro.get(procSize + r, 0);
-                }
-                final int finalEcompress = Ecompress;
-                final MatrixCell finalMS = MS;
-                sojournCdfs[ii] = (Double t) -> {
-                    if (t < 0) return 0.0;
-                    double cdfSum = 0.0;
-                    for (int r = 0; r < micros.length; r++) {
-                        int mi = micros[r];
-                        double surv = 1.0;
-                        for (int j = 0; j < finalEcompress; j++) {
-                            if (j == ii) continue;
-                            for (int idx = 0; idx < finalMS.get(j).getNumRows(); idx++) {
-                                int ds = (int) finalMS.get(j).get(idx, 0);
-                                Function<Double, Double> tcdf = transitionCdfs[mi][ds];
-                                if (tcdf != null) {
-                                    surv *= 1.0 - tcdf.apply(t);
-                                }
-                            }
-                        }
-                        double Fr = 1.0 - surv;
-                        cdfSum += weights[r] * Fr;
-                    }
-                    return cdfSum;
-                };
-                procSize += subSize;
-            }
-            this.sojournCdfs     = sojournCdfs;
-            this.sojournCdfsUtil = Arrays.copyOf(sojournCdfs, sojournCdfs.length);
-
-            // Update transition CDFs computation for compressed environment
-            @SuppressWarnings("unchecked")
-            Function<Double, Double>[][] macroTransitionCdfs = new Function[Ecompress][Ecompress];
-            procSize = 0;
-            for (int i = 0; i < Ecompress; i++) {
-                final int subSize = MS.get(i).getNumRows();
-                final int[] micros = new int[subSize];
-                for (int r = 0; r < subSize; r++) {
-                    micros[r] = (int) MS.get(i).get(r, 0);
-                }
-
-                final double[] weights = new double[subSize];
-                for (int r = 0; r < subSize; r++) {
-                    weights[r] = compressionResult.pmicro.get(procSize + r, 0);
-                }
-
-                for (int j = 0; j < Ecompress; j++) {
-                    if (i == j) continue;
-
-                    final int macroI = i;
-                    final int macroJ = j;
-
-                    MatrixCell finalMS1 = MS;
-                    macroTransitionCdfs[macroI][macroJ] = (Double t) -> {
-                        if (t < 0) return 0.0;
-                        double total = 0.0;
-
-                        for (int r = 0; r < micros.length; r++) {
-                            int m = micros[r];
-                            double wm = weights[r];
-
-                            double survival = 1.0;
-                            for (int h = 0; h < Ecompress; h++) {
-                                if (h == macroJ) continue;
-                                for (double dstMicro : Matrix.columnMatrixToDoubleArray(finalMS1.get(h))) {
-                                    int f = (int) dstMicro;
-                                    Function<Double, Double> F_mf = envObj.env[m][f] == null ? null : envObj.env[m][f]::evalCDF;
-                                    if (F_mf != null) {
-                                        survival *= (1.0 - F_mf.apply(t));
-                                    }
-                                }
-                            }
-
-                            double toJ = 0.0;
-                            for (double dstMicro : Matrix.columnMatrixToDoubleArray(finalMS1.get(macroJ))) {
-                                int e = (int) dstMicro;
-                                Function<Double, Double> F_me = envObj.env[m][e] == null ? null : envObj.env[m][e]::evalCDF;
-                                if (F_me != null) {
-                                    toJ += F_me.apply(t);
-                                }
-                            }
-
-                            total += wm * survival * toJ;
-                        }
-
-                        return total;
-                    };
-                }
-
-                procSize += subSize;
-            }
-            this.transitionCdfs = macroTransitionCdfs;
-
-            // Build macro‐state networks for the compressed environment
-            Network[] macroEnsemble = new Network[Ecompress];
-            NetworkSolver[] macroSolvers = new NetworkSolver[Ecompress];
-            NetworkStruct[] macroSn = new NetworkStruct[Ecompress];
-            procSize = 0;
-            for (int i = 0; i < Ecompress; i++) {
-                Network CompressedNetwork = ((Network) envModels[i]).copy();
-                for (int m = 0; m < sn[0].nstations; m++) {
-                    for (int k = 0; k < sn[0].nclasses; k++) {
-                        double rateSum = 0.0;
-                        // Sum rates weighted by micro‐state probabilities
-                        for (int r = 0; r < MS.get(i).getNumRows(); r++) {
-                            int microIdx = (int) MS.get(i).get(r, 0);
-                            double w = compressionResult.pmicro.get(procSize + r, 0);
-                            rateSum += w * sn[microIdx].rates.get(m, k);
-                        }
-                        JobClass jobclass = CompressedNetwork.getClasses().get(k);
-                        Station st = CompressedNetwork.getStations().get(m);
-                        if (st instanceof jline.lang.nodes.Queue) {
-                            ((jline.lang.nodes.Queue) st).setService(jobclass, new Exp(rateSum));
-                        } else if (st instanceof ServiceStation) {
-                            ((ServiceStation) st).setService(jobclass, new Exp(rateSum));
-                        }
-                        CompressedNetwork.refreshRates(null, null);
-                    }
-                }
-                macroEnsemble[i] = CompressedNetwork;
-                macroSolvers[i]  = new SolverFluid(CompressedNetwork, envSolvers[i].options);
-                macroSn[i]       = CompressedNetwork.getStruct(true);
-                procSize += MS.get(i).getNumRows();
-            }
-            this.ensemble = macroEnsemble;
-            this.solvers  = macroSolvers;
-            this.sn       = macroSn;
-            dtmcP = new Matrix(Ecompress, Ecompress);
-
-            ServerNum = new MatrixCell(K);
-            SRates = new MatrixCell(K);
-            E = getNumberOfModels();
-            for (int k = 0; k < K; k++) {
-                Matrix serverNumPerClass = new Matrix(M, E);
-                Matrix ratesPerClass = new Matrix(M, E);
-                for (int e = 0; e < E; e++) {
-                    for (int m = 0; m < M; m++) {
-                        serverNumPerClass.set(m, e, sn[e].nservers.get(m, 0));
-                        ratesPerClass.set(m, e, sn[e].rates.get(m, k));
-                    }
-                }
-                ServerNum.set(k, serverNumPerClass);
-                SRates.set(k, ratesPerClass);
-            }
-        }
-    }
-
-    private static Matrix getHoldTime(int E, Function<Double, Double>[] sojournCdfs) {
-        Matrix holdTime = new Matrix(1, E);
-        for (int k = 0; k < E; k++) {
-            int kk = k;
-            UnivariateFunction surv = t -> 1 - sojournCdfs[kk].apply(t);
-            UnivariateIntegrator integrator = new SimpsonIntegrator(1e-8, 1e-8, 3, 64);
-            // compute the upper limit of the sojourn time
-            double upperLimit = 10;
-            while (surv.value(upperLimit) > 1e-8) {
-                upperLimit *= 2;
-            }
-            double h_k = integrator.integrate(10000, surv, 0, upperLimit);
-            holdTime.set(0, k, h_k);
-        }
-        return holdTime;
     }
 
     // Numerical integration for sojourn time using discrete time points
@@ -1169,6 +894,9 @@ public class SolverENV extends EnsembleSolver {
 
         if (it == 1) {
             for (int e = 0; e < E; e++) {
+                if (!(envSolvers[e] instanceof SolverFluid) && !(envModels[e] instanceof LayeredNetwork)) {
+                    roundStageState(e);
+                }
                 try {
                     if (isInf(this.envSolvers[e].options.timespan[1])) {
                         solverAvgOf(this.envSolvers[e]);
@@ -1247,36 +975,38 @@ public class SolverENV extends EnsembleSolver {
             // exponentials leave the exit TIME independent of which destination
             // won, so the exit average does not depend on h -- h enters only
             // through the reset applied on the way in. Weighting by
-            // `proc[e][h]` read the transient over the mean of ONE risk rather
-            // than of their minimum: on renv_twostages_repairmen, whose Stage2
-            // competes a 0.5 self arc with a 0.5 arc back, that is a mean of 2
-            // against the sojourn's 1, and it reported Queue1 QLen 0.55879
-            // against MATLAB's 0.55550.
+            // `proc[e][h]` reads the transient over the mean of ONE risk rather
+            // than of their minimum: a stage competing a 0.5 self arc with a 0.5
+            // arc back has a mean of 2 per risk against the sojourn's 1.
             // COPIED because map_normalize rescales IN PLACE, and holdTime is
             // the environment's own, read again by every later iteration.
-            Matrix D0 = envObj.holdTime[e].get(0).copy();
-            Matrix D1 = envObj.holdTime[e].get(1).copy();
-            map_normalize(D0, D1);
             // The weight lives on the sojourn scale, so the grid summed over
             // has to as well; see refineForCdf. The stage carries ONE grid
             // for every (i,r), so it is refined once here.
-            CdfGrid grid = refineForCdf(resultE.t, D0, D1);
+            boolean smpStage = envObj.isSemiMarkovStage(e);
+            Matrix D0 = null;
+            Matrix D1 = null;
+            CdfGrid grid;
+            if (smpStage) {
+                grid = refineForCdf(resultE.t, envObj.holdTimeMean(e));
+            } else {
+                D0 = envObj.holdTime[e].get(0).copy();
+                D1 = envObj.holdTime[e].get(1).copy();
+                map_normalize(D0, D1);
+                grid = refineForCdf(resultE.t, D0, D1);
+            }
             // THE WEIGHT IS LOOP-INVARIANT, so it is built ONCE PER STAGE: it
             // reads D0, D1 and the grid, and not one of those depends on the
             // station, the class or the DESTINATION -- which is what the note
-            // above says about the exit time. It used to be rebuilt inside the
-            // (i, r) loop, which evaluated the sojourn CDF M*K times per (e, h)
-            // per sweep for one answer, and then still once per (e, h), which is
-            // E times per sweep for the same answer. That second hoist is not a
-            // micro-optimisation: refineForCdf always returns CdfGrid.NINTERP =
-            // 5000 instants and map_cdf runs one Fox-Glynn uniformization per
-            // instant, so a 24-stage environment paid 24 x 2 x 5000 of them per
-            // stage per sweep. renv_container_terminal's load-dependent FES
-            // blend took over 17 minutes that way and 41s once hoisted, which is
-            // what pushed RandomEnvExamples past the example runner's 20-minute
-            // guard. stageExitCov and the transient twin below already hoist to
-            // the stage; post() was the one that stopped at the (i, r) loop.
+            // above says about the exit time. Do not move it into the (i, r) or
+            // the (e, h) loop: refineForCdf always returns CdfGrid.NINTERP = 5000
+            // instants and map_cdf runs one Fox-Glynn uniformization per instant,
+            // so each extra rebuild of one answer costs 2 x 5000 of them.
+            // stageExitCov and the transient twin below hoist to the stage too.
             Matrix wE = new Matrix(1, 1);
+            if (smpStage) {
+                wE = smpHoldWeights(e, grid.t);
+            } else {
             Matrix cdf1 =
                     map_cdf(
                             D0, D1,
@@ -1295,6 +1025,7 @@ public class SolverENV extends EnsembleSolver {
             Matrix cdfDiff = cdf1.sub(1, cdf2); // probability of leaving stage e to h, which is also \pi
             cdfDiff = cdfDiff.transpose();
             wE = Matrix.concatRows(wE, cdfDiff, null);
+            }
             // TODO: refactor from blending method
 //            int tR = results.get(it).get(e).t.getNumRows();
 //
@@ -1347,6 +1078,9 @@ public class SolverENV extends EnsembleSolver {
                 QExit[e][h] = qE.copy();
                 UExit[e][h] = uE.copy();
                 TExit[e][h] = tE.copy();
+            }
+            if (destResolved(e)) {
+                exitByDestination(e, resultE, grid, isExtStation, steady, QExit[e], UExit[e], TExit[e]);
             }
         }
 
@@ -1484,6 +1218,140 @@ public class SolverENV extends EnsembleSolver {
     }
 
     /**
+     * The sojourn weights [0, F(t_2)-F(t_1), ...]' of semi-Markov stage e on the column of instants t, F its
+     * holding-time CDF (Environment.holdTimeCdf).
+     */
+    private Matrix smpHoldWeights(int e, Matrix t) {
+        double[] tv = CdfGrid.vectorValues(t);
+        double[] F = envObj.holdTimeCdf(e, tv);
+        Matrix w = Matrix.dense(tv.length, 1);
+        for (int j = 1; j < tv.length; j++) {
+            w.set(j, 0, F[j] - F[j - 1]);
+        }
+        return w.toSparse();
+    }
+
+    /**
+     * Whether stage e's exit has to be averaged per destination. Only under 'smp', and only where the exit time
+     * depends on the destination: a stage with two or more successors whose transitions are not all competing
+     * exponentials. With competing exponentials the race leaves the exit time independent of where the switch goes,
+     * and the destination-free average is exact.
+     */
+    private boolean destResolved(int e) {
+        if (!SMPMethod) {
+            return false;
+        }
+        int succ = 0;
+        for (int h = 0; h < envObj.probEmb.getNumCols(); h++) {
+            if (envObj.probEmb.get(e, h) > 0) {
+                succ++;
+            }
+        }
+        if (succ < 2) {
+            return false;
+        }
+        if (envObj.isKernelStage(e)) {
+            return true;
+        }
+        for (Distribution arc : envObj.getStageArcs(e)) {
+            if (arc != null && !(arc instanceof Exp)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Exit metrics of stage e for each destination h, averaged over the cumulative incidence CIF_eh of Smp_stage_cif
+     * rather than over the holding-time CDF: in a semi-Markov stage a switch to h happens at the times the e-&gt;h
+     * transition wins, so the state it hands over is the transient read at those times. The weights of all
+     * destinations add up to the holding-time weight, so the probEmb-mixture of these exits is the destination-free
+     * average. A destination with no weight keeps the stage's steady state (MATLAB exitByDestination_).
+     */
+    private void exitByDestination(int e, SolverResult resE, CdfGrid grid, boolean[] isExtStation, Matrix[] steady,
+                                   Matrix[] Qx, Matrix[] Ux, Matrix[] Tx) {
+        int E = getNumberOfModels();
+        int M = sn[0].nstations;
+        int K = sn[0].nclasses;
+        Distribution[] arcs = envObj.getStageArcs(e);
+        double[] probs = envObj.getStageKernelProbs(e);
+        double[] tv = CdfGrid.vectorValues(grid.t);
+        int nt = tv.length;
+        if (nt < 2) {
+            return;
+        }
+        double[][] C = jline.api.mc.Smp_stage_cif.smp_stage_cif(arcs, probs, tv).C;
+        for (int h = 0; h < E; h++) {
+            if (!(envObj.probEmb.get(e, h) > 0)) {
+                continue;
+            }
+            Matrix w = Matrix.dense(nt, 1);
+            double wSum = 0;
+            boolean nan = false;
+            for (int j = 1; j < nt; j++) {
+                double v = C[h][j] - C[h][j - 1];
+                nan = nan || Double.isNaN(v);
+                w.set(j, 0, v);
+                wSum += v;
+            }
+            Qx[h] = steady[0].copy();
+            Ux[h] = steady[1].copy();
+            Tx[h] = steady[2].copy();
+            if (nan || !(wSum > 0)) {
+                continue;
+            }
+            w = w.toSparse();
+            for (int i = 0; i < M; i++) {
+                if (isExtStation[i]) continue;
+                for (int r = 0; r < K; r++) {
+                    Qx[h].set(i, r, grid.on(resE.QNt[i][r]).transpose().mult(w, null).value() / wSum);
+                    Ux[h].set(i, r, grid.on(resE.UNt[i][r]).transpose().mult(w, null).value() / wSum);
+                    Tx[h].set(i, r, grid.on(resE.TNt[i][r]).transpose().mult(w, null).value() / wSum);
+                }
+            }
+        }
+    }
+
+    /**
+     * A stage model is shared by every solver built over the Environment, so a mean-field run (ENV over FLD) leaves the
+     * fractional entry marginals it handed to initFromMarginal in the stages. A discrete stage solver then starts from a
+     * state no integer chain contains and CTMC refuses it ("Initial state not contained in the state space"). The marginal
+     * is rounded preserving the closed populations, as every later handoff already does (MATLAB roundStageState_).
+     *
+     * @param e stage index
+     */
+    private void roundStageState(int e) {
+        Network stage = (Network) envModels[e];
+        NetworkStruct snE = stage.getStruct(true);
+        int M = snE.nstations;
+        int K = snE.nclasses;
+        Matrix Q0 = new Matrix(M, K);
+        boolean fractional = false;
+        for (int i = 0; i < M; i++) {
+            int isf = (int) snE.stationToStateful.get(i);
+            Matrix st = snE.state.get(snE.stateful.get(isf));
+            if (st == null) {
+                continue;
+            }
+            for (int j = 0; j < st.getNumElements(); j++) {
+                if (Math.abs(st.get(j) - Math.rint(st.get(j))) > GlobalConstants.FineTol) {
+                    fractional = true;
+                }
+            }
+            Matrix nir = jline.lang.state.ToMarginal.toMarginal(snE, (int) snE.stationToNode.get(i), st,
+                    null, null, null, null, null).nir;
+            for (int k = 0; k < K; k++) {
+                Q0.set(i, k, nir.get(0, k));
+            }
+        }
+        if (fractional) {
+            roundMarginalForDiscreteSolver(Q0, sn[e]);
+            initFromMarginalOf(envModels[e], Q0);
+            envSolvers[e].reset();
+        }
+    }
+
+    /**
      * Round fractional queue lengths to integers using the largest remainder method,
      * preserving closed chain populations exactly. Modifies Q in-place.
      */
@@ -1562,20 +1430,33 @@ public class SolverENV extends EnsembleSolver {
         if (resE == null || resE.t == null || resE.QNt == null) {
             return C;
         }
-        Matrix D0 = envObj.holdTime[e].get(0).copy();
-        Matrix D1 = envObj.holdTime[e].get(1).copy();
-        map_normalize(D0, D1);
         // ONE grid for the whole stage: the exit moment multiplies station-class means by one
         // another, so they must be read at the same instants. Same refinement the exit MEAN
         // uses, which is what makes the mean inside this sum equal the one post() reports.
-        CdfGrid grid = refineForCdf(resE.t, D0, D1);
+        boolean smpStage = envObj.isSemiMarkovStage(e);
+        Matrix D0 = null;
+        Matrix D1 = null;
+        CdfGrid grid;
+        if (smpStage) {
+            grid = refineForCdf(resE.t, envObj.holdTimeMean(e));
+        } else {
+            D0 = envObj.holdTime[e].get(0).copy();
+            D1 = envObj.holdTime[e].get(1).copy();
+            map_normalize(D0, D1);
+            grid = refineForCdf(resE.t, D0, D1);
+        }
         int nt = grid.t.getNumRows();
         if (nt < 2) {
             return C;
         }
-        Matrix tLater = Matrix.extractRows(grid.t, 1, nt, null);
-        Matrix tEarlier = Matrix.extractRows(grid.t, 0, nt - 1, null);
-        Matrix cdfDiff = map_cdf(D0, D1, tLater).sub(1, map_cdf(D0, D1, tEarlier)).transpose();
+        Matrix cdfDiff;
+        if (smpStage) {
+            cdfDiff = Matrix.extractRows(smpHoldWeights(e, grid.t), 1, nt, null);
+        } else {
+            Matrix tLater = Matrix.extractRows(grid.t, 1, nt, null);
+            Matrix tEarlier = Matrix.extractRows(grid.t, 0, nt - 1, null);
+            cdfDiff = map_cdf(D0, D1, tLater).sub(1, map_cdf(D0, D1, tEarlier)).transpose();
+        }
         double[] w = new double[nt];
         double wSum = 0;
         for (int j = 0; j < nt - 1; j++) {
@@ -1811,7 +1692,7 @@ public class SolverENV extends EnsembleSolver {
     public Matrix getAvgQLenCov() {
         getEnsembleAvg();
         if (envQCov == null) {
-            throw new RuntimeException("getAvgQLenCov needs options.method='meancov'; the other "
+            throw new LineUnsupportedException(ErrorId.unsupported("Analysis"), "getAvgQLenCov needs options.method='meancov'; the other "
                     + "ENV couplings carry a first moment only.");
         }
         return envQCov;
@@ -1856,12 +1737,21 @@ public class SolverENV extends EnsembleSolver {
             }
 
             // Get holdTime MAP for stage e: D0 = holdTime[e].get(0), D1 = holdTime[e].get(1)
-            Matrix D0 = envObj.holdTime[e].get(0);
-            Matrix D1 = envObj.holdTime[e].get(1);
-            map_normalize(D0, D1);
-            // Same refinement as post(): the sum runs over the grid the weight
-            // can see, not over the one the integrator chose for the horizon.
-            CdfGrid grid = refineForCdf(resE.t, D0, D1);
+            boolean smpStage = envObj.isSemiMarkovStage(e);
+            Matrix D0 = null;
+            Matrix D1 = null;
+            CdfGrid grid;
+            if (smpStage) {
+                // the semi-Markov holding-time law (Environment.holdTimeCdf), on the same refinement
+                grid = refineForCdf(resE.t, envObj.holdTimeMean(e));
+            } else {
+                D0 = envObj.holdTime[e].get(0);
+                D1 = envObj.holdTime[e].get(1);
+                map_normalize(D0, D1);
+                // Same refinement as post(): the sum runs over the grid the weight
+                // can see, not over the one the integrator chose for the horizon.
+                grid = refineForCdf(resE.t, D0, D1);
+            }
 
             // THE WEIGHT IS LOOP-INVARIANT, so it is built ONCE per stage: it
             // reads D0, D1 and the grid, and not one of those depends on the
@@ -1876,6 +1766,10 @@ public class SolverENV extends EnsembleSolver {
 
             // Compute CDF weights: w = [0, cdf(t2)-cdf(t1), cdf(t3)-cdf(t2), ...]
             // matching MATLAB: w{e} = [0, map_cdf(holdTime{e}, t(2:end)) - map_cdf(holdTime{e}, t(1:end-1))]'
+            Matrix w;
+            if (smpStage) {
+                w = smpHoldWeights(e, grid.t);
+            } else {
             Matrix tLater = Matrix.extractRows(grid.t, 1, tR, null);
             Matrix tEarlier = Matrix.extractRows(grid.t, 0, tR - 1, null);
             Matrix cdfLater = map_cdf(D0, D1, tLater);
@@ -1884,10 +1778,11 @@ public class SolverENV extends EnsembleSolver {
             cdfDiff = cdfDiff.transpose();
 
             // Prepend 0 for t=0
-            Matrix w = new Matrix(tR, 1);
+            w = new Matrix(tR, 1);
             w.set(0, 0, 0.0);
             for (int j = 0; j < tR - 1; j++) {
                 w.set(j + 1, 0, cdfDiff.get(j, 0));
+            }
             }
 
             // A degenerate or NaN weight left every (i, r) untouched when the
@@ -2044,7 +1939,7 @@ public class SolverENV extends EnsembleSolver {
             if (ts != null && ts.length >= 2 && Double.isFinite(ts[1]) && ts[1] > 0) {
                 time[e] = ts[1];
             } else {
-                time[e] = 20.0 * map_mean(envObj.holdTime[e].get(0), envObj.holdTime[e].get(1));
+                time[e] = 20.0 * envObj.holdTimeMean(e);
             }
         }
 
@@ -2291,6 +2186,17 @@ public class SolverENV extends EnsembleSolver {
         return "SolverENV";
     }
 
+    /** The (D0,D1) process of the arc e-&gt;h; the generator exists only for Markovian arcs. */
+    private MatrixCell arcProcess(int e, int h) {
+        Distribution d = envObj.env[e][h];
+        if (!(d instanceof Markovian)) {
+            throw new LineUnsupportedException(ErrorId.unsupported("NonMarkovian"), String.format(
+                    "The environment transition from stage %d to %d is a %s, which has no (D0,D1) process, so the "
+                            + "environment has no generator.", e + 1, h + 1, d.getClass().getSimpleName()));
+        }
+        return ((Markovian) d).getProcess();
+    }
+
     public EnvGeneratorResult getGenerator() {
         int E = getNumberOfModels();
         Matrix[] stageInfGen =  new Matrix[E];
@@ -2305,7 +2211,7 @@ public class SolverENV extends EnsembleSolver {
                 stageEvents[e] = ((SolverCTMC) envSolvers[e]).getGenerator().ev;
             }
             else {
-                throw new RuntimeException(
+                throw new LineUnsupportedException(ErrorId.unsupported("StageSolver"),
                         "This method requires SolverENV to be instantiated with the CTMC solver.");
             }
         }
@@ -2358,23 +2264,23 @@ public class SolverENV extends EnsembleSolver {
                         D0 = new Matrix(new int[] {0});
                     }
                     else {
-                        D0 = envObj.env[e][h].getProcess().get(0);
+                        D0 = arcProcess(e, h).get(0);
                     }
                     renvInfGen[e].set(e, renvInfGen[e].get(e).krons(D0));
 
                     Matrix pie, D1;
-                    if (envObj.env[h][e] == null || map_pie(envObj.env[h][e].getProcess()).hasNaN()) {
+                    if (envObj.env[h][e] == null || map_pie(arcProcess(h, e)).hasNaN()) {
                         pie = new Matrix((int) nphases.get(h, e), 1);
                         pie.fill(1.0);
                     }
                     else {
-                        pie = map_pie(envObj.env[h][e].getProcess());
+                        pie = map_pie(arcProcess(h, e));
                     }
                     if (envObj.env[e][h] == null) {
                         D1 = new Matrix(new int[] {0});
                     }
                     else {
-                        D1 = envObj.env[e][h].getProcess().get(1);
+                        D1 = arcProcess(e, h).get(1);
                     }
                     Matrix onePhase = Matrix.ones((int) nphases.get(e, h), 1);
                     onePhase.multEq(pie);
@@ -2389,12 +2295,12 @@ public class SolverENV extends EnsembleSolver {
                     for (int f = 0; f < E; f++) {
                         if (f != h && f != e) {
                             Matrix pie_fh;
-                            if (envObj.env[f][h] == null || map_pie(envObj.env[f][h].getProcess()).hasNaN()) {
+                            if (envObj.env[f][h] == null || map_pie(arcProcess(f, h)).hasNaN()) {
                                 pie_fh = new Matrix((int) nphases.get(f, h), 1);
                                 pie_fh.fill(1.0);
                             }
                             else {
-                                pie_fh = map_pie(envObj.env[f][h].getProcess());
+                                pie_fh = map_pie(arcProcess(f, h));
                             }
                             Matrix oneVec = new Matrix((int) nphases.get(e, h), 1);
                             oneVec.fill(1.0);
@@ -2703,7 +2609,7 @@ public class SolverENV extends EnsembleSolver {
                 solverLDES.sn = sn_des;
                 stageResult = solverLDES.runMethodSpecificAnalyzer();
             } else {
-                throw new UnsupportedOperationException(
+                throw new LineUnsupportedException(ErrorId.unsupported("StageSolver"),
                     "getSamplePathTable requires SolverFluid or SolverLDES as stage solver, got: " +
                     envSolvers[e].getClass().getSimpleName());
             }
@@ -2762,10 +2668,12 @@ public class SolverENV extends EnsembleSolver {
             solveEnvLimit();
             return;
         }
-        // 'blend' is a spelling of "default" SINCE 2026-09-13 and named the
-        // state-vector coupling before that, so it must NOT be matched here:
-        // falling through to the mean-field analyzer is what this branch now
-        // means for it, deliberately, where it used to be the defect. Only
+        if (options != null && "occupation".equalsIgnoreCase(options.method)) {
+            solveEnvOccupation();
+            return;
+        }
+        // 'blend' is a spelling of "default", so it must NOT be matched here:
+        // falling through to the mean-field analyzer is deliberate. Only
         // "statevec" selects the state-vector analyzer, in all four codebases.
         this.statevecMethod = options != null && options.method != null
                 && options.method.equalsIgnoreCase("statevec");
@@ -2775,7 +2683,7 @@ public class SolverENV extends EnsembleSolver {
             // single generator, so it is supported only by the mean-field path.
             for (int e = 0; e < getNumberOfModels(); e++) {
                 if (envModels[e] instanceof LayeredNetwork) {
-                    throw new RuntimeException(String.format(
+                    throw new LineUnsupportedException(ErrorId.unsupported("LayeredNetwork"), String.format(
                         "The state-vector (statevec) analyzer does not support LayeredNetwork stages (stage %d): "
                         + "an LQN has no single stage generator. Use the default mean-field analyzer.", e));
                 }
@@ -2949,6 +2857,345 @@ public class SolverENV extends EnsembleSolver {
             this.result.XN.set(0, k, Tval.get((int) sn[0].refstat.get(k, 0), k));
         }
         this.result.runtime = (System.nanoTime() - startTime) / 1000000000.0;
+    }
+
+    /**
+     * Stages weighted by their expected occupation (options.method='occupation').
+     *
+     * <p>Solves each stage in steady state, as 'dec' does, but weights it by the time the environment is expected to
+     * spend there from the initial stage law options.config.env_init (default: the first stage), so the environment
+     * may be ABSORBING:
+     * <ul>
+     * <li>timespan [0,T], T finite: occupation int_0^T pi0*exp(A*t) dt and weights occupation/T, the time-averaged
+     * stage law over the horizon (A the environment generator, exponential arcs).</li>
+     * <li>T = Inf, absorbing stages: occupation pi0_t*(-A_tt)^-1 of the transient stages, and the weights are the
+     * absorption probabilities, i.e. the limit of the stage law.</li>
+     * <li>T = Inf, no absorbing stage: weights probEnv, as 'dec'.</li>
+     * </ul>
+     * The T = Inf cases read the embedded chain and mean holding times only, so they hold for a semi-Markov
+     * environment too. Stages that share one model object are solved once; LayeredNetwork stages are read over their
+     * LQN elements (SolverLN.getEnsembleAvg, nidx x 1), which a zero-capacity stage shares with the others while its
+     * layers do not.
+     *
+     * <p>Mirrors matlab/src/solvers/@SolverENV/SolverENV.m solveEnvOccupation().
+     */
+    private void solveEnvOccupation() {
+        startTime = System.nanoTime();
+        refuseOccupation();
+        init();
+        int E = getNumberOfModels();
+        int M = sn[0].nstations;
+        int K = sn[0].nclasses;
+        if (envModels[0] instanceof LayeredNetwork) {
+            // LayeredNetwork stages are read over their LQN elements (SolverLN.getEnsembleAvg), one column
+            M = ((LayeredNetwork) envModels[0]).getStruct().nidx;
+            K = 1;
+        }
+        Matrix[] ow = stageOccupation();
+        Matrix occ = ow[0];
+        Matrix w = ow[1];
+        Matrix Qval = new Matrix(M, K);
+        Matrix Uval = new Matrix(M, K);
+        Matrix Tval = new Matrix(M, K);
+        int[] done = new int[E]; // stage whose solve stage e reuses, -1 if none
+        Arrays.fill(done, -1);
+        Matrix[][] stageAvg = new Matrix[E][];
+        for (int e = 0; e < E; e++) {
+            if (w.get(0, e) == 0) {
+                continue;
+            }
+            for (int f = 0; f < E; f++) {
+                if (done[f] >= 0 && envModels[f] == envModels[e]) {
+                    done[e] = f;
+                    break;
+                }
+            }
+            if (done[e] >= 0) {
+                stageAvg[e] = stageAvg[done[e]];
+            } else {
+                done[e] = e;
+                Solver se = envSolvers[e];
+                if (se.result != null) { // Solver.reset dereferences it, and a SolverLN has none before its first solve
+                    se.reset();
+                }
+                if (envModels[e] instanceof LayeredNetwork) {
+                    // a LayeredNetwork answers over its own LQN elements, which a zero-capacity stage shares with the
+                    // others while its layers do not
+                    jline.solvers.LayeredNetworkAvgTable at =
+                            (jline.solvers.LayeredNetworkAvgTable) ((SolverLN) se).getEnsembleAvg();
+                    stageAvg[e] = new Matrix[]{elementColumn(at.getQLen(), M), elementColumn(at.getUtil(), M),
+                            elementColumn(at.getTput(), M)};
+                } else {
+                    SolverResult re = ((NetworkSolver) se).getAvg();
+                    stageAvg[e] = new Matrix[]{re.QN, re.UN, re.TN};
+                }
+            }
+            accumulateFinite(Qval, stageAvg[e][0], w.get(0, e));
+            accumulateFinite(Uval, stageAvg[e][1], w.get(0, e));
+            accumulateFinite(Tval, stageAvg[e][2], w.get(0, e));
+        }
+        this.result = new SolverResult();
+        this.result.QN = Qval;
+        this.result.UN = Uval;
+        this.result.TN = Tval;
+        if (envModels[0] instanceof Network) {
+            this.result.XN = new Matrix(1, K);
+            for (int k = 0; k < K; k++) {
+                this.result.XN.set(0, k, Tval.get((int) sn[0].refstat.get(k, 0), k));
+            }
+        }
+        this.occupation = occ;
+        this.occupationWeight = w;
+        this.result.runtime = (System.nanoTime() - startTime) / 1000000000.0;
+    }
+
+    /** Stage occupation and weights returned by {@link #getStageOccupation()}. */
+    public static class StageOccupation {
+        /** occupation(e): expected time spent in stage e over the horizon (Inf for a stage the environment ends in
+         *  when T = Inf), 1 x E */
+        public final Matrix occupation;
+        /** weight(e): the weight of stage e in getAvg, 1 x E */
+        public final Matrix weight;
+
+        public StageOccupation(Matrix occupation, Matrix weight) {
+            this.occupation = occupation;
+            this.weight = weight;
+        }
+    }
+
+    /**
+     * Method 'occupation': the expected time spent in each stage over the horizon and the weight of each stage in
+     * getAvg. Runs the analysis if it has not run.
+     *
+     * @return the stage occupation and weights
+     */
+    public StageOccupation getStageOccupation() {
+        if (options == null || !"occupation".equalsIgnoreCase(options.method)) {
+            throw new LineUnsupportedException(ErrorId.input("Method"),
+                    "getStageOccupation is defined for SolverENV method 'occupation'.");
+        }
+        if (this.result == null || this.result.QN == null || this.result.QN.isEmpty() || this.occupation == null) {
+            getEnsembleAvg();
+        }
+        return new StageOccupation(this.occupation, this.occupationWeight);
+    }
+
+    /** The occupation {OCC, W} of each stage (1 x E each); see solveEnvOccupation. */
+    private Matrix[] stageOccupation() {
+        int E = getNumberOfModels();
+        double[] pi0 = envInitProb();
+        double T = envHorizon();
+        Matrix occ = new Matrix(1, E);
+        Matrix w = new Matrix(1, E);
+        if (Double.isFinite(T)) {
+            Matrix big = new Matrix(2 * E, 2 * E);
+            for (int i = 0; i < E; i++) {
+                for (int j = 0; j < E; j++) {
+                    big.set(i, j, Eutil.get(i, j) * T);
+                }
+                big.set(i, E + i, T);
+            }
+            Matrix Z = big.expm();
+            for (int j = 0; j < E; j++) {
+                double v = 0;
+                for (int i = 0; i < E; i++) {
+                    v += pi0[i] * Z.get(i, E + j);
+                }
+                occ.set(0, j, v);
+                w.set(0, j, v / T);
+            }
+            return new Matrix[]{occ, w};
+        }
+        double[] lambda = new double[E];
+        boolean[] absorb = new boolean[E];
+        boolean anyAbsorb = false;
+        for (int e = 0; e < E; e++) {
+            lambda[e] = 1.0 / envObj.holdMean.get(0, e);
+            absorb[e] = lambda[e] == 0;
+            anyAbsorb = anyAbsorb || absorb[e];
+        }
+        if (!anyAbsorb) {
+            for (int e = 0; e < E; e++) {
+                w.set(0, e, envObj.probEnv.get(e));
+                occ.set(0, e, w.get(0, e) == 0 ? 0 : Double.POSITIVE_INFINITY);
+            }
+            return new Matrix[]{occ, w};
+        }
+        // mean-equivalent generator A = diag(lambda) * (probEmb - I)
+        Matrix A = new Matrix(E, E);
+        for (int e = 0; e < E; e++) {
+            for (int h = 0; h < E; h++) {
+                A.set(e, h, lambda[e] * (envObj.probEmb.get(e, h) - (e == h ? 1.0 : 0.0)));
+            }
+        }
+        List<Integer> tr = new ArrayList<Integer>();
+        for (int e = 0; e < E; e++) {
+            if (!absorb[e]) {
+                tr.add(e);
+            }
+        }
+        int nt = tr.size();
+        Matrix N = new Matrix(nt, nt);
+        for (int a = 0; a < nt; a++) {
+            for (int b = 0; b < nt; b++) {
+                N.set(a, b, -A.get(tr.get(a), tr.get(b)));
+            }
+        }
+        Matrix Ninv = null;
+        try {
+            Ninv = N.inv();
+        } catch (RuntimeException ex) {
+            Ninv = null;
+        }
+        if (Ninv == null || rcond1(N, Ninv) < GlobalConstants.FineTol) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Structure"), "Method 'occupation' with "
+                    + "timespan(2) = Inf needs every non-absorbing stage to reach an absorbing one: some stages form a "
+                    + "closed class. Set a finite horizon, timespan [0,T].");
+        }
+        for (int b = 0; b < nt; b++) {
+            double v = 0;
+            for (int a = 0; a < nt; a++) {
+                v += pi0[tr.get(a)] * Ninv.get(a, b);
+            }
+            occ.set(0, tr.get(b), v);
+        }
+        for (int e = 0; e < E; e++) {
+            if (!absorb[e]) {
+                continue;
+            }
+            double v = pi0[e];
+            for (int a = 0; a < nt; a++) {
+                v += occ.get(0, tr.get(a)) * A.get(tr.get(a), e);
+            }
+            w.set(0, e, v);
+            if (v > 0) {
+                occ.set(0, e, Double.POSITIVE_INFINITY);
+            }
+        }
+        return new Matrix[]{occ, w};
+    }
+
+    /** Reciprocal condition number of N in the 1-norm, given its inverse (cf. MATLAB rcond). */
+    private static double rcond1(Matrix N, Matrix Ninv) {
+        double nN = 0;
+        double nI = 0;
+        for (int b = 0; b < N.getNumCols(); b++) {
+            double cN = 0;
+            double cI = 0;
+            for (int a = 0; a < N.getNumRows(); a++) {
+                cN += Math.abs(N.get(a, b));
+                cI += Math.abs(Ninv.get(a, b));
+            }
+            nN = Math.max(nN, cN);
+            nI = Math.max(nI, cI);
+        }
+        double rc = 1.0 / (nN * nI);
+        return Double.isNaN(rc) ? 0 : rc;
+    }
+
+    /** Initial stage law, options.config.env_init (default: the first stage). */
+    private double[] envInitProb() {
+        int E = getNumberOfModels();
+        if (options != null && options.config != null && options.config.env_init != null
+                && options.config.env_init.length > 0) {
+            return options.config.env_init.clone();
+        }
+        double[] pi0 = new double[E];
+        if (E > 0) {
+            pi0[0] = 1;
+        }
+        return pi0;
+    }
+
+    /** Length of options.timespan, Inf when unbounded. */
+    private double envHorizon() {
+        if (options != null && options.timespan != null && options.timespan.length >= 2) {
+            double[] ts = options.timespan;
+            if (Double.isFinite(ts[0]) && Double.isFinite(ts[1])) {
+                return ts[1] - ts[0];
+            }
+        }
+        return Inf;
+    }
+
+    /**
+     * Method 'occupation' rules (MATLAB SolverENV.occupationRefusal_). A finite horizon integrates exp(A*t), which
+     * only an environment of exponential arcs has; T = Inf reads the embedded chain and mean holding times, which any
+     * semi-Markov stage has. The initial stage law must be a distribution over the stages.
+     *
+     * @return the reason the method refuses this environment, or null
+     */
+    private String occupationRefusal() {
+        int E = getNumberOfModels();
+        if (Double.isFinite(envHorizon())) {
+            for (int e = 0; e < E; e++) {
+                if (envObj.isKernelStage(e)) {
+                    return String.format("Stage %d has kernel transitions, but method 'occupation' over a finite "
+                            + "timespan needs exponential transitions to integrate the stage law. Use "
+                            + "timespan(2) = Inf.", e + 1);
+                }
+                for (int h = 0; h < E; h++) {
+                    Distribution arc = envObj.env[e][h];
+                    if (h == e || arc == null || arc instanceof jline.lang.processes.Disabled || arc instanceof Exp) {
+                        continue;
+                    }
+                    return String.format("The environment transition from stage %d to %d is a %s: method "
+                            + "'occupation' over a finite timespan needs exponential transitions. Expand it into "
+                            + "exponential stages, or use timespan(2) = Inf.", e + 1, h + 1,
+                            arc.getClass().getSimpleName());
+                }
+            }
+        }
+        double[] pi0 = envInitProb();
+        boolean ok = pi0.length == E;
+        double sum = 0;
+        for (double p : pi0) {
+            ok = ok && p >= 0;
+            sum += p;
+        }
+        if (!ok || Math.abs(sum - 1) > GlobalConstants.CoarseTol) {
+            return String.format("options.config.env_init must be a probability vector over the %d stages of the "
+                    + "environment.", E);
+        }
+        return null;
+    }
+
+    private void refuseOccupation() {
+        String why = occupationRefusal();
+        if (why != null) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Structure"), why);
+        }
+    }
+
+    /**
+     * dest += weight * src over their common leading block, a non-finite entry of src counting as zero: a NaN or Inf
+     * cell is an ABSENT metric (no such station or class in a stage), not a number, and must not propagate into the
+     * occupation-weighted sum. Mirrors MATLAB local_absent_zero.
+     */
+    /** An LQN per-element column (nidx x 1) from a LayeredNetworkAvgTable column. */
+    private static Matrix elementColumn(List<Double> col, int nidx) {
+        Matrix m = new Matrix(nidx, 1);
+        for (int i = 0; i < Math.min(nidx, col.size()); i++) {
+            Double v = col.get(i);
+            m.set(i, 0, v == null ? Double.NaN : v);
+        }
+        return m;
+    }
+
+    private static void accumulateFinite(Matrix dest, Matrix src, double weight) {
+        if (src == null || src.isEmpty()) {
+            return;
+        }
+        int m = Math.min(dest.getNumRows(), src.getNumRows());
+        int k = Math.min(dest.getNumCols(), src.getNumCols());
+        for (int i = 0; i < m; i++) {
+            for (int r = 0; r < k; r++) {
+                double v = src.get(i, r);
+                if (Double.isFinite(v)) {
+                    dest.set(i, r, dest.get(i, r) + weight * v);
+                }
+            }
+        }
     }
 
     /**
@@ -3762,74 +4009,69 @@ public class SolverENV extends EnsembleSolver {
     protected SolverResult analyze(int it, int e) {
         // Matching MATLAB SolverENV.analyze(): simply reset solver and get transient averages.
         // Initial state is set by pre() (iteration 1) or post() (subsequent iterations)
-        // via initFromMarginal() on the ensemble model.
+        // via initFromMarginal() on the ensemble model. A stage failure propagates, as there:
+        // an empty stage result would be blended as if the stage held no jobs.
+        this.envSolvers[e].reset();
+        // Clear stale init_sol from previous FLD run. In MATLAB, solver_fluid_analyzer
+        // receives options by value, so init_sol modifications are local. In JAR, the FCFS
+        // convergence loop modifies this.options.init_sol directly. Without clearing,
+        // initSol() would be skipped and the updated model state (from initFromMarginal)
+        // would not be read.
+        this.envSolvers[e].options.init_sol = new Matrix(0, 0);
+
+        // Note: timespan is NOT adjusted here - getTranAvg() uses 30/minrate
+        // when timespan is unset, matching MATLAB's getTranAvg.m behavior.
+        //
+        // ASK FOR THE POINTS THE SOJOURN WEIGHT NEEDS, as MATLAB's analyze_
+        // and the native-python twin do. refineForCdf below still resamples
+        // whatever grid comes back, but reading the quadrature grid off a
+        // LINEAR interpolation of the integrator's steps is a first-order
+        // error its own dense output does not have: it left this engine
+        // 3.7e-4 from MATLAB on renv_fourstages_repairmen's Queue1 QLen
+        // while every other codebase agreed to 1e-4. Set for THIS stage
+        // solve and put back, since a stage solver's own getters must not
+        // inherit it.
+        double[] savedTranpoints = this.envSolvers[e].options.tranpoints;
+        this.envSolvers[e].options.tranpoints = stageCdfGrid(e);
         try {
-            this.envSolvers[e].reset();
-            // Clear stale init_sol from previous FLD run. In MATLAB, solver_fluid_analyzer
-            // receives options by value, so init_sol modifications are local. In JAR, the FCFS
-            // convergence loop modifies this.options.init_sol directly. Without clearing,
-            // initSol() would be skipped and the updated model state (from initFromMarginal)
-            // would not be read.
-            this.envSolvers[e].options.init_sol = new Matrix(0, 0);
+            solverTranAvgOf(this.envSolvers[e]);
+        } finally {
+            this.envSolvers[e].options.tranpoints = savedTranpoints;
+        }
 
-            // Note: timespan is NOT adjusted here - getTranAvg() uses 30/minrate
-            // when timespan is unset, matching MATLAB's getTranAvg.m behavior.
-            //
-            // ASK FOR THE POINTS THE SOJOURN WEIGHT NEEDS, as MATLAB's analyze_
-            // and the native-python twin do. refineForCdf below still resamples
-            // whatever grid comes back, but reading the quadrature grid off a
-            // LINEAR interpolation of the integrator's steps is a first-order
-            // error its own dense output does not have: it left this engine
-            // 3.7e-4 from MATLAB on renv_fourstages_repairmen's Queue1 QLen
-            // while every other codebase agreed to 1e-4. Set for THIS stage
-            // solve and put back, since a stage solver's own getters must not
-            // inherit it.
-            double[] savedTranpoints = this.envSolvers[e].options.tranpoints;
-            this.envSolvers[e].options.tranpoints = stageCdfGrid(e);
-            try {
-                solverTranAvgOf(this.envSolvers[e]);
-            } finally {
-                this.envSolvers[e].options.tranpoints = savedTranpoints;
-            }
+        // 'meancov' needs the WITHIN-STAGE covariance on top of the means. The fluid
+        // methods that integrate one report it on the SAME grid as the mean, so it is
+        // read off the result just produced rather than asked for again. A stage solver
+        // that carries a first moment only says so through supportsTransientVariance,
+        // and the coupling then keeps the timing variance of the sojourn alone.
+        cacheStageQCov(e);
 
-            // 'meancov' needs the WITHIN-STAGE covariance on top of the means. The fluid
-            // methods that integrate one report it on the SAME grid as the mean, so it is
-            // read off the result just produced rather than asked for again. A stage solver
-            // that carries a first moment only says so through supportsTransientVariance,
-            // and the coupling then keeps the timing variance of the sojourn alone.
-            cacheStageQCov(e);
+        // see _kb/06-solver-catalog.md (JAR-only implementation notes: per-iteration result deep copy)
+        SolverResult stageResult = this.envSolvers[e].result.deepCopy();
 
-            // see _kb/06-solver-catalog.md (JAR-only implementation notes: per-iteration result deep copy)
-            SolverResult stageResult = this.envSolvers[e].result.deepCopy();
-
-            // Set QN/UN/TN to entry state (first time point) for convergence checking.
-            // Matching MATLAB converged(): compares Qik.metric(1) which is the t=0 value.
-            int M = sn[0].nstations;
-            int K = sn[0].nclasses;
-            if (stageResult.QNt != null) {
-                stageResult.QN = new Matrix(M, K);
-                stageResult.UN = new Matrix(M, K);
-                stageResult.TN = new Matrix(M, K);
-                for (int i = 0; i < M; i++) {
-                    for (int k = 0; k < K; k++) {
-                        if (stageResult.QNt[i] != null && stageResult.QNt[i][k] != null) {
-                            stageResult.QN.set(i, k, stageResult.QNt[i][k].get(0, 0));
-                        }
-                        if (stageResult.UNt != null && stageResult.UNt[i] != null && stageResult.UNt[i][k] != null) {
-                            stageResult.UN.set(i, k, stageResult.UNt[i][k].get(0, 0));
-                        }
-                        if (stageResult.TNt != null && stageResult.TNt[i] != null && stageResult.TNt[i][k] != null) {
-                            stageResult.TN.set(i, k, stageResult.TNt[i][k].get(0, 0));
-                        }
+        // Set QN/UN/TN to entry state (first time point) for convergence checking.
+        // Matching MATLAB converged(): compares Qik.metric(1) which is the t=0 value.
+        int M = sn[0].nstations;
+        int K = sn[0].nclasses;
+        if (stageResult.QNt != null) {
+            stageResult.QN = new Matrix(M, K);
+            stageResult.UN = new Matrix(M, K);
+            stageResult.TN = new Matrix(M, K);
+            for (int i = 0; i < M; i++) {
+                for (int k = 0; k < K; k++) {
+                    if (stageResult.QNt[i] != null && stageResult.QNt[i][k] != null) {
+                        stageResult.QN.set(i, k, stageResult.QNt[i][k].get(0, 0));
+                    }
+                    if (stageResult.UNt != null && stageResult.UNt[i] != null && stageResult.UNt[i][k] != null) {
+                        stageResult.UN.set(i, k, stageResult.UNt[i][k].get(0, 0));
+                    }
+                    if (stageResult.TNt != null && stageResult.TNt[i] != null && stageResult.TNt[i][k] != null) {
+                        stageResult.TN.set(i, k, stageResult.TNt[i][k].get(0, 0));
                     }
                 }
             }
-            return stageResult;
-        } catch (Exception ex) {
-            // Skip analysis for stages where transient analysis fails
-            SolverResult emptyResult = new SolverResult();
-            return emptyResult;
         }
+        return stageResult;
     }
 
     private void sanityCheck(SolverResult iterativeResult, int e) {
@@ -4029,8 +4271,9 @@ public class SolverENV extends EnsembleSolver {
                     if (QN.get(i, k) + UN.get(i, k) + TN.get(i, k) > 0) {
                         Qval.add(QN.get(i, k));
                         Uval.add(UN.get(i, k));
-                        Residval.add(0.0);
-                        ArvR.add(0.0);
+                        // ENV computes neither, as MATLAB getEnsembleAvg returns R and A as NaN: a 0 here read as a measured value.
+                        Residval.add(Double.NaN);
+                        ArvR.add(Double.NaN);
                         Tval.add(TN.get(i, k));
                         if (TN.get(i, k) == 0 && QN.get(i, k) == 0) {
                             respTVal.add(0.0);
@@ -4131,6 +4374,10 @@ public class SolverENV extends EnsembleSolver {
         }
         line_debug(options.verbose, String.format("ENV runAnalyzer: method=%s, iter_max=%d",
             options.method != null ? options.method : "default", options.iter_max));
+        if ("occupation".equalsIgnoreCase(options.method)) {
+            solveEnvOccupation();
+            return;
+        }
         iterate();
         harvestCacheResults();
     }
@@ -4209,87 +4456,240 @@ public class SolverENV extends EnsembleSolver {
      * @return Array of method names
      */
     public String[] listValidMethods() {
-        // SolverENV.m verbatim. Each name selects a COUPLING -- what crosses an
-        // environment switch -- and each is dispatched in this class or its
-        // analyzers: 'default'/'meanfield'/'mean'/'blend'/'blending' carry the marginal
-        // means, 'meancov' the same coupling carrying a COVARIANCE beside the
-        // mean (the exit second moment over the sojourn law, mixed over the
-        // origins of a switch by the law of total variance, handed on as
-        // options.config.init_qlen / init_qcov), 'statevec' the whole joint
-        // distribution, 'smp' lifts the Markovian-arc check, 'statedep' makes
-        // the transition depend on the state it leaves, and 'avg'/'dec' are the
-        // closed-form fast/slow environment limits. The list used to name only
-        // "default", so six dispatched methods were reachable only by reading
-        // the source.
-        //
-        // 'blend' NAMES THE MEAN-FIELD COUPLING SINCE 2026-09-13. It is kept as
-        // a spelling of "default" so an existing script still runs, but it no
-        // longer reaches blendingStatevec() and the numbers it returns move:
-        // ask for "statevec" by name to carry the joint distribution.
-        return new String[]{"default", "meanfield", "mean", "meancov", "blend", "blending", "smp", "statedep",
-                "statevec", "avg", "dec"};
+        // The names and their order are this solver's row of the method registry
+        // (doc/line-methods.json, MethodRegistry).
+        return MethodRegistry.methods("ENV").toArray(new String[0]);
     }
 
-    private MatrixCell findBestPartition(Matrix E0) {
-        double thetaMin = 0.01 * E0.elementMax();
+    /**
+     * MATLAB applyCompression: replace the environment by its Courtois macro-state aggregate when a partition merges
+     * stages. Each macro stage is a copy of its first micro network at pmicro-weighted average rates, and macro arcs
+     * are exponential at the aggregated rates, as C++ env_compress builds them.
+     */
+    private void applyCompression() {
         int E = getNumberOfModels();
-        double bestEps = Inf;
-        MatrixCell bestMS = null;
-        for (int e = 2; e < E; e++) {
-            List<int[]> rgs = new ArrayList<>();
-            generatePartitionsRG(0, E, e, new int[E], -1, rgs);
-            for (int[] rg : rgs) {
-                boolean valid = true;
-                MatrixCell MS = msFromRG(rg, e);
-                for (int i = 0; i < MS.size(); i++) {
-                    Matrix mi = MS.get(i);
-                    Matrix subE0 = E0.getSubMatrix(mi, mi);
-                    subE0.absEq();
-                    if (subE0.elementMin() < thetaMin) {
-                        valid = false;
-                        break;
+        Matrix rates = new Matrix(E, E);
+        for (int i = 0; i < E; i++) {
+            for (int j = 0; j < E; j++) {
+                Distribution d = envObj.env[i][j];
+                rates.set(i, j, (d instanceof Markovian) ? ((Markovian) d).getRate() : 0.0);
+            }
+        }
+        Matrix Q = ctmc_makeinfgen(rates);
+        MatrixCell MS = choosePartition(E, Q);
+        if (MS == null || MS.size() >= E) {
+            Ecompress = E;
+            return; // no merge: keep the exact chain, the Courtois vector of a singleton partition is approximate
+        }
+        int Ec = MS.size();
+        Ecompress = Ec;
+        Compression_result cr = ctmc_decompose(Q, MS, options);
+        if (cr.eps > cr.epsMax) {
+            line_warning("SolverENV", "Environment cannot be effectively compressed (eps > epsMax).");
+        }
+        double[] pMacro = new double[Ec];
+        double[] pmicro = new double[E];
+        for (int i = 0; i < Ec; i++) {
+            int[] blk = MS.get(i).toIntArray1D();
+            for (int s : blk) pMacro[i] += cr.p.get(s);
+            for (int s : blk) pmicro[s] = pMacro[i] > 0 ? cr.p.get(s) / pMacro[i] : 0.0;
+        }
+        double[][] macroRate = new double[Ec][Ec];
+        for (int i = 0; i < Ec; i++) {
+            for (int j = 0; j < Ec; j++) {
+                for (int mi : MS.get(i).toIntArray1D()) {
+                    for (int mj : MS.get(j).toIntArray1D()) {
+                        macroRate[i][j] += pmicro[mi] * rates.get(mi, mj);
                     }
                 }
-                if (!valid) continue;
-                Compression_result cr = ctmc_decompose(E0, MS, options);
-                if (cr.eps < bestEps) {
-                    bestEps = cr.eps;
-                    bestMS = MS;
-                    this.Ecompress = e;
+            }
+        }
+        Matrix newEmbweight = new Matrix(Ec, Ec);
+        for (int e = 0; e < Ec; e++) {
+            double sum = 0.0;
+            for (int h = 0; h < Ec; h++) {
+                if (h != e) sum += pMacro[h] * macroRate[h][e];
+            }
+            for (int k = 0; k < Ec; k++) {
+                if (k != e && sum > 0) newEmbweight.set(k, e, pMacro[k] * macroRate[k][e] / sum);
+            }
+        }
+
+        int M = sn[0].nstations;
+        int K = sn[0].nclasses;
+        Environment envC = new Environment(envObj.getName() + "-compressed", Ec);
+        Model[] macroModels = new Model[Ec];
+        Solver[] macroSolvers = new Solver[Ec];
+        for (int i = 0; i < Ec; i++) {
+            int[] blk = MS.get(i).toIntArray1D();
+            int first = blk[0];
+            Network net = ((Network) envModels[first]).copy();
+            for (int m = 0; m < M; m++) {
+                Station st = net.getStations().get(m);
+                if (!(st instanceof jline.lang.nodes.Queue) && !(st instanceof jline.lang.nodes.Delay)) continue;
+                for (int k = 0; k < K; k++) {
+                    double rateSum = 0.0;
+                    for (int s : blk) rateSum += pmicro[s] * sn[s].rates.get(m, k);
+                    if (rateSum > 0) ((ServiceStation) st).setService(net.getClasses().get(k), new Exp(rateSum));
+                }
+            }
+            net.refreshStruct(true);
+            macroModels[i] = net;
+            macroSolvers[i] = stageSolverLike(envSolvers[first], net);
+            envC.addStage(i, envObj.getStageName(first) + "+", envObj.getStageType(first), net);
+        }
+        for (int i = 0; i < Ec; i++) {
+            int fi = MS.get(i).toIntArray1D()[0];
+            for (int j = 0; j < Ec; j++) {
+                if (i != j && macroRate[i][j] > 0) {
+                    int fj = MS.get(j).toIntArray1D()[0];
+                    Environment.ResetQueueLengthsFunction rq = resetFromMarginal[fi][fj] != null ? resetFromMarginal[fi][fj] : q -> q;
+                    envC.addTransition(i, j, new Exp(macroRate[i][j]), rq, resetEnvRates[fi][fj]);
+                }
+            }
+        }
+        envC.init();
+        envC.probEnv = new Matrix(pMacro).transpose(); // a row, as Environment.init leaves it
+        envC.probOrig = newEmbweight;
+        cr.pMacro = new Matrix(pMacro).transpose();
+        compressionResult = cr;
+
+        uncompressed = new Object[]{envObj, envModels, envSolvers, ensemble, solvers, sn, resetFromMarginal, resetEnvRates};
+        envObj = envC;
+        envModels = macroModels;
+        envSolvers = macroSolvers;
+        ensemble = envC.getEnsemble().toArray(new Network[0]);
+        solvers = new NetworkSolver[Ec];
+        sn = new NetworkStruct[Ec];
+        resetFromMarginal = new Environment.ResetQueueLengthsFunction[Ec][Ec];
+        resetEnvRates = new Environment.ResetEnvRatesFunction[Ec][Ec];
+        for (int e = 0; e < Ec; e++) {
+            sn[e] = envStructOf(envModels[e]);
+            System.arraycopy(envC.resetQLFun[e], 0, resetFromMarginal[e], 0, Ec);
+            System.arraycopy(envC.resetEnvRatesFun[e], 0, resetEnvRates[e], 0, Ec);
+        }
+    }
+
+    /** A stage solver of the same class and options as proto, for a macro-state network. */
+    private static Solver stageSolverLike(Solver proto, Network net) {
+        try {
+            return proto.getClass().getConstructor(Network.class, SolverOptions.class).newInstance(net, proto.options);
+        } catch (ReflectiveOperationException ex) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Structure"),
+                    "SolverENV compression: cannot rebuild a " + proto.getClass().getSimpleName() + " for a macro-state network.");
+        }
+    }
+
+    /** Partition search of MATLAB applyCompression; null when no merge improves on the singletons. */
+    private MatrixCell choosePartition(int E, Matrix E0) {
+        MatrixCell MS;
+        if (E <= 10) {
+            MS = findBestPartition(E0);
+        } else {
+            int B = 3;
+            // Alpha parameter for Courtois decomposition - controls the coupling threshold
+            // Smaller values allow weaker coupling between groups (default: 0.01)
+            double alpha = (options.config != null && options.config.env_alpha != null) ?
+                           options.config.env_alpha : 0.01;
+            List<MatrixCell> beam = new ArrayList<>();
+            {
+                MatrixCell singletons = new MatrixCell(E);
+                for (int i = 0; i < E; i++) {
+                    singletons.set(i, new Matrix(new int[]{i}));
+                }
+                beam.add(singletons);
+            }
+            MatrixCell bestSeen = beam.get(0);
+            double bestEps = ctmc_decompose(E0, bestSeen, options).eps;
+
+            for (int depth = 1; depth < E; depth++) {
+                List<Pair<MatrixCell, Double>> candidates = new ArrayList<>();
+                for (MatrixCell ms : beam) {
+                    List<Set<Integer>> blocks = new ArrayList<>();
+                    for (int b = 0; b < ms.size(); b++) {
+                        double[][] rows = ms.get(b).toArray2D();
+                        Set<Integer> s = new HashSet<>();
+                        for (double[] row : rows) {
+                            s.add((int) row[0]);
+                        }
+                        blocks.add(s);
+                    }
+                    for (int i = 0; i < blocks.size(); i++) {
+                        for (int j = i + 1; j < blocks.size(); j++) {
+                            List<Set<Integer>> trial = new ArrayList<>();
+                            for (int k = 0; k < blocks.size(); k++) {
+                                if (k == i) {
+                                    Set<Integer> merged = new HashSet<>(blocks.get(i));
+                                    merged.addAll(blocks.get(j));
+                                    trial.add(merged);
+                                } else if (k != j) {
+                                    trial.add(new HashSet<>(blocks.get(k)));
+                                }
+                            }
+                            MatrixCell child = new MatrixCell(trial.size());
+                            for (int k = 0; k < trial.size(); k++) {
+                                int[] idx = trial.get(k).stream().mapToInt(x -> x).toArray();
+                                child.set(k, new Matrix(idx));
+                            }
+                            Compression_result cr = ctmc_decompose(E0, child, options);
+                            double epsChild = cr.eps;
+                            double epsMaxChild = cr.epsMax;
+
+                            double cost = epsChild - epsMaxChild + alpha * depth;
+                            if (epsChild == 0) {
+                                continue;
+                            }
+                            candidates.add(new Pair<>(child, cost));
+                            if (cost < bestEps) {
+                                bestEps  = cost;
+                                bestSeen = child;
+                            }
+                        }
+                    }
+                }
+                candidates.sort(Comparator.comparingDouble(Pair::getRight));
+                beam.clear();
+                for (int i = 0; i < Math.min(B, candidates.size()); i++) {
+                    beam.add(candidates.get(i).getLeft());
+                }
+            }
+            MS = bestSeen;
+        }
+
+        return MS;
+    }
+
+    /** MATLAB findBestPartition: the single pairwise merge that most lowers the NCD index, or null when none does. */
+    private MatrixCell findBestPartition(Matrix E0) {
+        int E = getNumberOfModels();
+        MatrixCell singletons = new MatrixCell(E);
+        for (int i = 0; i < E; i++) {
+            singletons.set(i, new Matrix(new int[]{i}));
+        }
+        double bestEps = ctmc_decompose(E0, singletons, options).eps;
+        MatrixCell bestMS = null;
+        if (Double.isNaN(bestEps)) {
+            return null;
+        }
+        for (int i = 0; i < E; i++) {
+            for (int j = i + 1; j < E; j++) {
+                MatrixCell testMS = new MatrixCell(E - 1);
+                int idx = 0;
+                for (int k = 0; k < E; k++) {
+                    if (k == i) {
+                        testMS.set(idx++, new Matrix(new int[]{i, j}));
+                    } else if (k != j) {
+                        testMS.set(idx++, new Matrix(new int[]{k}));
+                    }
+                }
+                double testEps = ctmc_decompose(E0, testMS, options).eps;
+                if (!Double.isNaN(testEps) && testEps < bestEps) {
+                    bestEps = testEps;
+                    bestMS = testMS;
                 }
             }
         }
         return bestMS;
-    }
-
-    private MatrixCell msFromRG(int[] rg, int k) {
-        MatrixCell MS = new MatrixCell(k);
-        for (int block = 0; block < k; block++) {
-            List<Integer> members = new ArrayList<>();
-            for (int i = 0; i < rg.length; i++) {
-                if (rg[i] == block) {
-                    members.add(i);
-                }
-            }
-            // turn that list into a int[] and wrap in a Matrix
-            int[] idx = members.stream().mapToInt(Integer::intValue).toArray();
-            MS.set(block, new Matrix(idx));
-        }
-        return MS;
-    }
-
-    private void generatePartitionsRG(int pos, int n, int k, int[] a, int currentMax, List<int[]> out) {
-        if (pos == n) {
-            if (currentMax == k - 1) {
-                out.add(a.clone());
-            }
-            return;
-        }
-        int limit = min(currentMax + 1, k - 1);
-        for (int label = 0; label <= limit; label++) {
-            a[pos] = label;
-            generatePartitionsRG(pos + 1, n, k, a, max(currentMax, label), out);
-        }
     }
 
     public static Compression_result ctmc_courtois(Matrix Q, MatrixCell MS, double q) {
@@ -4561,7 +4961,7 @@ public class SolverENV extends EnsembleSolver {
                 break;
             }
             default:
-                throw new RuntimeException("Unknown decomposition method: " + method);
+                throw new LineUnsupportedException(ErrorId.unsupported("Method"), "Unknown decomposition method: " + method);
         }
 
         // Recompute pMacro and pmicro from the refined p (consistent with MATLAB)
@@ -4763,10 +5163,15 @@ public class SolverENV extends EnsembleSolver {
         Matrix span = new Matrix(2, 1);
         span.set(0, 0, ts[0]);
         span.set(1, 0, ts[1]);
-        Matrix D0 = envObj.holdTime[e].get(0).copy();
-        Matrix D1 = envObj.holdTime[e].get(1).copy();
-        map_normalize(D0, D1);
-        Matrix fine = refineForCdf(span, D0, D1).t;
+        Matrix fine;
+        if (envObj.isSemiMarkovStage(e)) {
+            fine = refineForCdf(span, envObj.holdTimeMean(e)).t;
+        } else {
+            Matrix D0 = envObj.holdTime[e].get(0).copy();
+            Matrix D1 = envObj.holdTime[e].get(1).copy();
+            map_normalize(D0, D1);
+            fine = refineForCdf(span, D0, D1).t;
+        }
         if (fine == null || fine.getNumRows() < 2) {
             return null;
         }
@@ -4783,9 +5188,17 @@ public class SolverENV extends EnsembleSolver {
         if (n < 2) {
             return new CdfGrid(t, null);
         }
+        return refineForCdf(t, map_mean(D0, D1));
+    }
+
+    /** The grid {@code t} refined for a sojourn of mean {@code meanSojourn}, of a MAP or of a semi-Markov stage. */
+    private static CdfGrid refineForCdf(Matrix t, double meanSojourn) {
+        int n = (t == null) ? 0 : t.getNumRows();
+        if (n < 2) {
+            return new CdfGrid(t, null);
+        }
         double t0 = t.get(0, 0);
         double tEnd = t.get(n - 1, 0);
-        double meanSojourn = map_mean(D0, D1);
         if (!(meanSojourn > 0) || Double.isInfinite(meanSojourn) || Double.isNaN(meanSojourn)) {
             meanSojourn = (tEnd - t0) / 10.0;
         }

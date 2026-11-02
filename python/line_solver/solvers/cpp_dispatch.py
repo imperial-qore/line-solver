@@ -42,7 +42,10 @@ import numpy as np
 from .jar_dispatch import (_JavaAvgResult, _extract_json_object, _forward_if_overridden,
                            _get_model, _resolve_struct, avg_matrices_from_results,
                            _LN_COLS, _NATIVE_DEFAULT_ITER_MAX, _NATIVE_DEFAULT_ITER_TOL,
-                           _NATIVE_DEFAULT_TOL, station_col_ranges_from_widths)
+                           _NATIVE_DEFAULT_TOL, station_col_ranges_from_widths,
+                           node_space_width_from_widths)
+from line_solver.api.io.errors import LineExternalError, LineUnsupportedError
+from line_solver.api.io.error_bridge import foreign_line_error
 
 
 class LineCliNotAvailable(RuntimeError):
@@ -90,10 +93,7 @@ def _cpp_solver_name(solver):
     """
     name = None
     if hasattr(solver, 'getName'):
-        try:
-            name = solver.getName()
-        except Exception:
-            name = None
+        name = solver.getName()
     if name is None:
         name = type(solver).__name__
     name = str(name)
@@ -105,12 +105,12 @@ def _cpp_token(solver):
     name = _cpp_solver_name(solver)
     token = _CPP_SOLVER_TOKENS.get(str(name).upper())
     if token is None:
-        raise RuntimeError(
+        raise LineUnsupportedError(
             "lang='cpp' is not available for solver '%s': the C++ model-solving path serves "
             "%s here. The LQNS and LDES wrappers are already subprocess clients of the same "
             "external programs, so lang='cpp' would name the backend they are on; and a "
             "LayeredNetwork goes through the layered path instead. Use lang='python' or "
-            "lang='java'." % (name, ', '.join(sorted(set(_CPP_SOLVER_TOKENS.values())))))
+            "lang='java'." % (name, ', '.join(sorted(set(_CPP_SOLVER_TOKENS.values())))), error_id='LINE:unsupported:Lang')
     return token
 
 
@@ -134,9 +134,9 @@ def cpp_unsupported(solver, method, reason):
       to be returned at all -- which is the one thing `lang='cpp'` may not do.
     """
     name = _cpp_solver_name(solver)
-    raise RuntimeError(
+    raise LineUnsupportedError(
         "lang='cpp' cannot serve %s%s: %s. Use lang='python' or lang='java' for it."
-        % (('Solver%s.' % name) if name else '', method, reason))
+        % (('Solver%s.' % name) if name else '', method, reason), error_id='LINE:unsupported:Lang')
 
 
 # Kept as the old name so a caller that still imports it gets the same refusal
@@ -158,13 +158,13 @@ def _payload(results, analysis):
     into wrong numbers instead of an error.
     """
     if not isinstance(results, dict) or analysis not in results:
-        raise RuntimeError(
+        raise LineExternalError(
             "line-cli did not answer -a %s (keys: %s)."
-            % (analysis, list(results.keys()) if isinstance(results, dict) else type(results)))
+            % (analysis, list(results.keys()) if isinstance(results, dict) else type(results)), error_id='LINE:external:Cpp')
     p = results[analysis]
     if not isinstance(p, dict):
-        raise RuntimeError("line-cli's -a %s payload is not an object (got %s)."
-                           % (analysis, type(p)))
+        raise LineExternalError("line-cli's -a %s payload is not an object (got %s)."
+                           % (analysis, type(p)), error_id='LINE:external:Cpp')
     return p
 
 
@@ -207,13 +207,13 @@ def _assert_default_state(solver, what):
         if (prior is not None and np.asarray(prior).size > 1) or rows > 1:
             named.append(str(getattr(node, 'name', '?')))
     if named:
-        raise RuntimeError(
+        raise LineUnsupportedError(
             "lang='cpp' cannot serve %s on a model whose initial state is a distribution over "
             "several states (%s): the C++ reader takes a one-row state space as the initial "
             "state and rebuilds the default marking for any other, so it would answer for one "
             "state under a question about a mixture. The reference weights the analysis over "
             "the prior's support; use lang='python' or lang='java' for it."
-            % (what, ', '.join(named)))
+            % (what, ', '.join(named)), error_id='LINE:unsupported:Lang')
 
 
 def analysis_via_cpp(solver, analysis, timeout=None, flags=None):
@@ -308,14 +308,14 @@ def _extract_line_cli(zip_path, exdir):
 
     with open(zip_path, 'rb') as fh:
         if fh.read(4) != b'PK\x03\x04':
-            raise RuntimeError(
-                "the download is not a zip archive (the server may have served an error page)")
+            raise LineExternalError(
+                "the download is not a zip archive (the server may have served an error page)", error_id='LINE:external:Cpp')
 
     with zipfile.ZipFile(zip_path) as zf:
         members = [n for n in zf.namelist() if os.path.basename(n) == exe]
         if not members:
-            raise RuntimeError("the archive holds no '%s' entry (found: %s)"
-                               % (exe, ', '.join(zf.namelist())))
+            raise LineExternalError("the archive holds no '%s' entry (found: %s)"
+                               % (exe, ', '.join(zf.namelist())), error_id='LINE:external:Cpp')
         return zf.extract(members[0], exdir)
 
 
@@ -351,11 +351,8 @@ def _download_line_cli(tag):
     os.makedirs(cache, exist_ok=True)
 
     version = None
-    try:
-        from ..constants import GlobalConstants
-        version = GlobalConstants.Version
-    except Exception:
-        pass
+    from ..constants import GlobalConstants
+    version = GlobalConstants.Version
 
     names = []
     if version:
@@ -375,7 +372,7 @@ def _download_line_cli(tag):
             urllib.request.urlretrieve(url, tmp)
             size = os.path.getsize(tmp)
             if size == 0:
-                raise RuntimeError("download completed but the file is empty")
+                raise LineExternalError("download completed but the file is empty", error_id='LINE:external:Cpp')
             if name.endswith('.zip'):
                 exdir = tempfile.mkdtemp(prefix='line-cli-unzip-', dir=cache)
                 src = _extract_line_cli(tmp, exdir)
@@ -388,7 +385,7 @@ def _download_line_cli(tag):
             os.replace(src, target)
             print("Installed line-cli at %s" % target)
             return target
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - per-mirror failure collected; all of them are raised after the loop
             errors.append("%s: %s" % (url, e))
         finally:
             if os.path.exists(tmp):
@@ -399,7 +396,7 @@ def _download_line_cli(tag):
             if exdir is not None and os.path.isdir(exdir):
                 shutil.rmtree(exdir, ignore_errors=True)
 
-    raise RuntimeError("; ".join(errors))
+    raise LineExternalError("; ".join(errors), error_id='LINE:external:Cpp')
 
 
 def find_line_cli():
@@ -449,14 +446,14 @@ def find_line_cli():
     try:
         return _download_line_cli(tag)
     except Exception as e:
-        raise RuntimeError(
+        raise LineExternalError(
             "lang='cpp' requires the 'line-cli' binary, but it was not found and the "
             "download failed.\nError: %s\nOptions:\n"
             "  1. Set LINE_CLI_BINARY to the path of line-cli\n"
             "  2. Build it: cpp/make.sh -O\n"
             "  3. Download manually: %s/line-cli-%s\n"
             "  4. Use native solving (lang='python'), which needs no binary"
-            % (e, _LINE_CLI_URL_BASE, tag))
+            % (e, _LINE_CLI_URL_BASE, tag), error_id='LINE:external:Cpp') from e
 
 
 def _run_line_cli(binary, cmd, timeout=None):
@@ -484,16 +481,17 @@ def _run_line_cli(binary, cmd, timeout=None):
         # missing feature rather than an out-of-date build, and this harness hit
         # it the first time it ran against the tree's `common/line-cli`.
         if 'prints only -o readable' in stderr:
-            raise RuntimeError(
+            raise LineExternalError(
                 "'%s' is a STALE line-cli: it predates the -o json output path this "
                 "wrapper needs. Rebuild it (`cmake --build <builddir> --target line-cli`) "
                 "and refresh the copy this wrapper resolves to, or point LINE_CLI_BINARY "
-                "at the fresh one." % binary)
+                "at the fresh one." % binary, error_id='LINE:external:Cpp')
         # exit 2 is line-cli's `line::Error` channel: a refusal by name, with the
         # construct in the message. It is relayed verbatim rather than
-        # translated, because the message IS the port's contract with a caller.
-        raise RuntimeError(
-            "line-cli exited with code %d.\nstderr:\n%s" % (proc.returncode, stderr.strip()))
+        # translated, because the message IS the port's contract with a caller. Its
+        # [LINE:...] id is carried over, so the refusal stays a refusal on this side.
+        raise foreign_line_error(
+            "line-cli exited with code %d.\nstderr:\n%s" % (proc.returncode, stderr.strip()), stderr, 'Cpp')
     if stderr.strip():
         import warnings
         warnings.warn("line-cli: %s" % stderr.strip())
@@ -507,14 +505,14 @@ def _run_line_cli(binary, cmd, timeout=None):
         # emits a table with no brace in it, so the failure surfaces here as an
         # unparseable answer rather than as the out-of-date build it is.
         if 'Station' in stdout and 'JobClass' in stdout and '{' not in stdout:
-            raise RuntimeError(
+            raise LineExternalError(
                 "'%s' answered -o json with the READABLE table, which means it predates the "
                 "shared JSON emitter for the -s ssa and -s fluid arms. Rebuild it "
                 "(`cpp/make.sh`, or `cmake --build <builddir> --target line-cli`) and point "
-                "LINE_CLI_BINARY at the fresh one." % binary)
-        raise RuntimeError(
+                "LINE_CLI_BINARY at the fresh one." % binary, error_id='LINE:external:Cpp') from e
+        raise LineExternalError(
             "could not parse line-cli JSON output: %s\nstdout:\n%s\nstderr:\n%s"
-            % (e, stdout.strip(), stderr.strip()))
+            % (e, stdout.strip(), stderr.strip()), error_id='LINE:external:Cpp') from e
 
 
 def _qrf_params_json(qp):
@@ -541,6 +539,125 @@ def _qrf_params_json(qp):
     if F is not None and len(np.asarray(F).ravel()) > 0:
         doc['F'] = np.asarray(F, dtype=int).ravel().tolist()
     return json.dumps(doc)
+
+
+def _cpp_config_get(cfg, key):
+    """options.config[key] for a dict or attribute config, None when absent."""
+    if cfg is None:
+        return None
+    return cfg.get(key) if isinstance(cfg, dict) else getattr(cfg, key, None)
+
+
+def _scalar_pstar(v):
+    arr = np.atleast_1d(np.asarray(v, dtype=float)).ravel()
+    if arr.size == 0 or not np.all(arr == arr[0]):
+        return None
+    return ['--pstar', repr(float(arr[0]))]
+
+
+_CPP_TRAN = ('tran', 'tranprob', 'tranreward')
+_NOT_ENV = lambda t, a, m: t not in ('ba', 'env')  # noqa: E731
+# options.config key -> (does THIS call read it, its line-cli argv or None when no flag carries it).
+# A key whose first test is False is one the native solver would not read for this call either.
+# The flags and their token/analysis gates are line-cli's own (cpp/src/cli/line_cli.cpp).
+_CPP_CONFIG = {
+    'fork_join': (lambda t, a, m: t in ('mva', 'nc'), lambda v: ['--fork-join', str(v)]),
+    'map_env': (_NOT_ENV, lambda v: ['--map-env', str(v)]),
+    'map_env_method': (_NOT_ENV, lambda v: ['--map-env-method', str(v)]),
+    'map_env_maxstages': (_NOT_ENV, lambda v: ['--map-env-maxstages', str(int(v))]),
+    'pstar': (lambda t, a, m: t in ('fluid', 'fld'), _scalar_pstar),
+    # the C++ analyzers that run sn_nonmarkov_toph; auto passes it on to the chosen one that does
+    'nonmkv': (lambda t, a, m: t in ('ctmc', 'mam', 'fluid', 'fld', 'ag', 'auto'), lambda v: ['--nonmkv', str(v)]),
+    'slotted': (lambda t, a, m: t == 'nc', lambda v: ['--slotted'] if v else []),
+    'slotlength': (lambda t, a, m: t in ('nc', 'mam'), lambda v: ['--slotlength', repr(float(v))]),
+    'timescale': (lambda t, a, m: t == 'mam', lambda v: ['--timescale', str(v)]),
+    'fj_accuracy': (lambda t, a, m: t == 'mam', lambda v: ['--fj-accuracy', str(int(v))]),
+    'fj_tmode': (lambda t, a, m: t == 'mam', lambda v: ['--fj-tmode', str(v)]),
+    'sync_phases': (lambda t, a, m: t == 'mam' and str(m).startswith('sync.'),
+                    lambda v: ['--sync-phases', str(int(v))]),
+    'mapmsg_quantization': (lambda t, a, m: t == 'mam' and str(m) in ('default', 'retrial'),
+                            lambda v: ['--mapmsg-quantization', str(int(v))]),
+    'symbolic': (lambda t, a, m: t in ('fluid', 'fld', 'ctmc'), None),
+    'transient_method': (lambda t, a, m: t == 'ctmc' and a in _CPP_TRAN,
+                         lambda v: ['--transient-method', str(v)]),
+    'fau_epsilon': (lambda t, a, m: t == 'ctmc' and a in _CPP_TRAN, lambda v: ['--fau-epsilon', repr(float(v))]),
+    'fau_delta': (lambda t, a, m: t == 'ctmc' and a in _CPP_TRAN, lambda v: ['--fau-delta', repr(float(v))]),
+    'rate_sched': (lambda t, a, m: t == 'ctmc' and a in _CPP_TRAN, None),
+    'ctmc_tv_ngrid': (lambda t, a, m: t == 'ctmc' and a in _CPP_TRAN, None),
+    'algorithm': (lambda t, a, m: t == 'nc' and a == 'cdf', lambda v: ['--cdf-algorithm', str(v)]),
+    'passage_method': (lambda t, a, m: t == 'ctmc' and a == 'firstpasst',
+                       lambda v: ['--passage-method', str(v)]),
+    'mdd_tol': (lambda t, a, m: t == 'ctmc' and m == 'mdd', lambda v: ['--mdd-tol', repr(float(v))]),
+    'mdd_maxiter': (lambda t, a, m: t == 'ctmc' and m == 'mdd', lambda v: ['--mdd-maxiter', str(int(v))]),
+    'warmupfrac': (lambda t, a, m: t == 'ssa', lambda v: ['--warmupfrac', repr(float(v))]),
+    'replications': (lambda t, a, m: t == 'jmt', lambda v: ['--jmt-replications', str(int(v))]),
+    'remote': (lambda t, a, m: t in ('jmt', 'lqns'), None),
+    'remote_url': (lambda t, a, m: t in ('jmt', 'lqns'), None),
+    # forwarded by solve_via_cpp's own code above, where a call reads them
+    'multiserver': (lambda t, a, m: True, 'forwarded'),
+    'qrf_params': (lambda t, a, m: t in ('ba', 'ctmc'), None),
+    'qrf_alpha': (lambda t, a, m: t in ('ba', 'ctmc'), None),
+    'maxStates': (lambda t, a, m: t == 'ag', 'forwarded'),
+}
+# Keys a flag carries for SOME of the calls that read them: symbolic for the fluid Jacobian only, qrf_*
+# for -s ba only (forwarded above, hence the empty argv); None means no flag carries it for this call.
+_CPP_GATED = {'symbolic': lambda t, a, m, v: ['--symbolic', str(v)] if t in ('fluid', 'fld') and a == 'jacobian'
+              else None,
+              'qrf_params': lambda t, a, m, v: [] if t == 'ba' else None,
+              'qrf_alpha': lambda t, a, m, v: [] if t == 'ba' else None}
+
+
+def _cpp_config_args(solver, opts, token, analysis):
+    """line-cli argv for options.config, refusing a non-default key no flag carries for this call.
+
+    The config is first validated against the schema's cpp column. A key line-cli has a flag for is
+    forwarded when this call reads it; one the call does not read is left, as the native solver
+    leaves it; every other key at a non-default value is refused rather than dropped.
+    """
+    from .config_validate import lookup, refuse_unforwarded, validate_options, config_items
+    if opts is None:
+        return []
+    name = solver.getName() if hasattr(solver, 'getName') else None
+    validate_options(opts, solver=name, lang='cpp')
+    cfg = opts.get('config') if isinstance(opts, dict) else getattr(opts, 'config', None)
+    method = str((opts.get('method') if isinstance(opts, dict) else getattr(opts, 'method', None))
+                 or 'default').lower()
+    args, carried = [], []
+    for key, value in config_items(cfg):
+        canonical = lookup(str(key))[0]
+        entry = _CPP_CONFIG.get(canonical)
+        if entry is None:
+            continue
+        reads, to_args = entry
+        if not reads(token, analysis, method):
+            carried.append(canonical)
+            continue
+        if to_args == 'forwarded':
+            carried.append(canonical)
+            continue
+        if value is None:
+            carried.append(canonical)
+            continue
+        if canonical in _CPP_GATED:
+            out = _CPP_GATED[canonical](token, analysis, method, value)
+        else:
+            out = to_args(value) if to_args is not None else None
+        if out is None:
+            continue
+        if _cpp_is_default(canonical, value, name):
+            carried.append(canonical)
+            continue
+        args += out
+        carried.append(canonical)
+    refuse_unforwarded(cfg, carried, "line-cli command line (lang='cpp')", solver=name,
+                       hint="Use lang='python' for it.")
+    return args
+
+
+def _cpp_is_default(canonical, value, solver_name):
+    """True when *value* is the schema default, so no flag needs to carry it."""
+    from .config_validate import _is_default, lookup
+    return _is_default(canonical, lookup(canonical)[1], value, solver_name, None)
 
 
 def solve_via_cpp(solver, analysis='avg', timeout=None, arith=None, flags=None):
@@ -643,7 +760,7 @@ def solve_via_cpp(solver, analysis='avg', timeout=None, arith=None, flags=None):
             if c is not None:
                 try:
                     c = float(np.max(np.asarray(c, dtype=float)))
-                except Exception:
+                except (TypeError, ValueError):  # non-numeric cutoff: no bound sent
                     c = None
                 if c is not None and c > 0:
                     cutoff = c
@@ -710,12 +827,19 @@ def solve_via_cpp(solver, analysis='avg', timeout=None, arith=None, flags=None):
             _exec = _cfg.get('exec') if isinstance(_cfg, dict) else getattr(
                 _cfg, 'exec', None) if _cfg is not None else None
             if _exec is not None and str(_exec) and str(_exec).lower() != 'serial':
-                raise RuntimeError(
+                raise LineUnsupportedError(
                     "lang='cpp' cannot serve SolverAG with config['exec']='%s': line-cli exposes "
                     "no execution-backend flag, so the port always sweeps the agents serially. "
                     "The backends produce the SAME iterates, so this refuses only the placement "
                     "of the work, not an answer: use lang='python' or lang='java' when the pool "
-                    "or the remote workers are the point." % str(_exec))
+                    "or the remote workers are the point." % str(_exec), error_id='LINE:unsupported:Lang')
+        # After the refusals above, which say more than the generic one about their own keys.
+        cmd += _cpp_config_args(solver, opts, token, analysis)
+        if token == 'ssa' and _cpp_config_get(_cfg, 'warmupfrac') is None:
+            # the native SSA spells it top-level; the C++ engine reads it through --warmupfrac
+            _wf = getattr(opts, 'warmupfrac', None) if opts is not None else None
+            if _wf is not None:  # unset leaves line-cli to the shared open-model default; explicit 0 crosses
+                cmd += ['--warmupfrac', repr(float(_wf))]
         if samples is not None and samples > 0:
             cmd += ['--samples', str(samples)]
         if seed is not None:
@@ -743,7 +867,8 @@ def station_matrices_via_cpp(solver, sn, timeout=None):
 
 
 _ENV_STAGE_TOKENS = {'SolverFluid': 'fluid', 'SolverFLD': 'fluid', 'Fluid': 'fluid',
-                     'FLD': 'fluid', 'SolverCTMC': 'ctmc', 'CTMC': 'ctmc'}
+                     'FLD': 'fluid', 'SolverCTMC': 'ctmc', 'CTMC': 'ctmc',
+                     'SolverMVA': 'mva', 'MVA': 'mva', 'SolverNC': 'nc', 'NC': 'nc'}
 
 
 def _env_stage_solver(solver):
@@ -813,6 +938,11 @@ def env_avg_via_cpp(solver, timeout=None, arith=None):
     method = opts.get('method') if isinstance(opts, dict) else getattr(opts, 'method', None)
     if arith is None:
         arith = opts.get('arith') if isinstance(opts, dict) else getattr(opts, 'arith', None)
+    from .config_validate import refuse_unforwarded, validate_options
+    validate_options(opts, solver='ENV', lang='cpp')
+    refuse_unforwarded(opts.get('config') if isinstance(opts, dict) else getattr(opts, 'config', None), ('env_init',),
+                       "line-cli environment command line (lang='cpp')", solver='ENV',
+                       hint="Use lang='python' for it.")
 
     tmpdir = tempfile.mkdtemp(prefix='line_cpp_env_')
     model_path = os.path.join(tmpdir, 'model.json')
@@ -826,6 +956,12 @@ def env_avg_via_cpp(solver, timeout=None, arith=None):
         # SolverENV.stage_timespan); left unstated the engine integrates to its
         # own default 100 and the exit averages are a different quadrature.
         ts = solver.stage_timespan()
+        occupation = str(method).lower() == 'occupation'
+        if occupation:
+            # 'occupation' solves each stage in steady state; --tspan is the ENVIRONMENT's horizon
+            ts, env_init = _env_occupation_args(solver)
+            if env_init is not None:
+                cmd += ['--env-init', ','.join(repr(float(p)) for p in env_init)]
         if ts is not None:
             cmd += ['--tspan', '%r:%r' % (float(ts[0]), float(ts[1]))]
         # WHICH SOLVER RUNS EACH STAGE, which model.json does not carry: the
@@ -849,7 +985,40 @@ def env_avg_via_cpp(solver, timeout=None, arith=None):
 
     sn = stage.getStruct() if hasattr(stage, 'getStruct') else stage.get_struct()
     mats = avg_matrices_from_results(results, sn, source='line-cli')
+    if occupation:
+        solver._delegated_occupation = _env_occupation_result(results, 'line-cli')
     return mats['QN'], mats['UN'], mats['TN']
+
+
+def _env_occupation_args(solver):
+    """(horizon, env_init) of SolverENV method 'occupation', as the engines' CLIs take them.
+
+    The horizon is the ENV solver's OWN options.timespan (None when unbounded), not the stage horizon:
+    occupation solves every stage in steady state. env_init is options.config.env_init, or None.
+    """
+    T = solver._env_horizon()
+    ts = None
+    if np.isfinite(T):
+        t0 = float(np.asarray(solver.options.get('timespan'), dtype=float).ravel()[0])
+        ts = (t0, t0 + T)
+    cfg = solver.options.get('config')
+    v = cfg.get('env_init') if isinstance(cfg, dict) else getattr(cfg, 'env_init', None)
+    env_init = None if v is None or np.size(v) == 0 else np.asarray(v, dtype=float).ravel()
+    return ts, env_init
+
+
+def _env_occupation_result(results, source):
+    """(occupation, weight) an engine returns for method 'occupation', the getStageOccupation pair."""
+    def vec(key):
+        v = None
+        if isinstance(results, dict):
+            v = results.get(key)
+            if v is None and isinstance(results.get('avg'), dict):
+                v = results['avg'].get(key)
+        if v is None:
+            raise RuntimeError("%s returned no '%s' for SolverENV method 'occupation'." % (source, key))
+        return np.array([np.inf if x == 'Infinity' else (np.nan if x is None else float(x)) for x in v])
+    return vec('Occupation'), vec('OccupationWeight')
 
 
 _CACHE_PROB_KEYS = (('actualhitprob', 'HitProb'),
@@ -960,24 +1129,18 @@ def populate_cpp_result(solver, timeout=None):
     _t0 = time.time()
     sn = _resolve_struct(solver)
     for attr in ('_sn', 'sn'):
-        try:
-            setattr(solver, attr, sn)
-        except Exception:
-            pass
+        setattr(solver, attr, sn)
 
-    try:
-        classnames = [str(x) for x in list(sn.classnames)]
-        node_to_station = np.asarray(sn.nodeToStation).flatten()
-        nodenames = [str(x) for x in list(sn.nodenames)]
-        station_names = [''] * int(sn.nstations)
-        for node_idx, nm in enumerate(nodenames):
-            st = int(node_to_station[node_idx]) if node_idx < len(node_to_station) else -1
-            if 0 <= st < len(station_names):
-                station_names[st] = nm
-        solver.class_names = classnames
-        solver.station_names = station_names
-    except Exception:
-        pass
+    classnames = [str(x) for x in list(sn.classnames)]
+    node_to_station = np.asarray(sn.nodeToStation).flatten()
+    nodenames = [str(x) for x in list(sn.nodenames)]
+    station_names = [''] * int(sn.nstations)
+    for node_idx, nm in enumerate(nodenames):
+        st = int(node_to_station[node_idx]) if node_idx < len(node_to_station) else -1
+        if 0 <= st < len(station_names):
+            station_names[st] = nm
+    solver.class_names = classnames
+    solver.station_names = station_names
 
     mats = station_matrices_via_cpp(solver, sn, timeout=timeout)
     container = _JavaAvgResult(mats['QN'], mats['UN'], mats['RN'], mats['TN'],
@@ -992,10 +1155,7 @@ def populate_cpp_result(solver, timeout=None):
     container.__dict__['converged'] = bool(_cv) if _cv is not None else None
     container.__dict__['_solver'] = solver
     for attr in ('_result', 'result'):
-        try:
-            setattr(solver, attr, container)
-        except Exception:
-            pass
+        setattr(solver, attr, container)
     # Cache nodes: the hit/miss class-switch throughput lives only on the Cache
     # node's output edge, so the station-level results cannot carry it.
     _inject_cache_hitprob_via_cpp(solver, sn, mats.get('_cache'))
@@ -1025,9 +1185,9 @@ def _dense_from_triplets(payload, n, key_from='From', key_to='To', key_rate='Rat
     cols = payload.get(key_to) or []
     vals = payload.get(key_rate) or []
     if not (len(rows) == len(cols) == len(vals)):
-        raise RuntimeError(
+        raise LineExternalError(
             "line-cli sent %d row indices, %d column indices and %d rates for one sparse "
-            "matrix; the triplets must be of one length." % (len(rows), len(cols), len(vals)))
+            "matrix; the triplets must be of one length." % (len(rows), len(cols), len(vals)), error_id='LINE:external:Cpp')
     for k in range(len(vals)):
         M[int(rows[k]), int(cols[k])] = float(vals[k])
     return M
@@ -1054,9 +1214,9 @@ def generator_via_cpp(solver, timeout=None):
     if space.size == 0:
         space = np.zeros((0, 0))
     if space.shape[0] != n:
-        raise RuntimeError(
+        raise LineExternalError(
             "line-cli returned a %d-state generator and a %d-row state space for the same "
-            "model; they cannot be paired." % (n, space.shape[0]))
+            "model; they cannot be paired." % (n, space.shape[0]), error_id='LINE:external:Cpp')
     space_aggr = np.atleast_2d(np.asarray(st.get('spaceAggr') or [], dtype=float))
     pi = np.asarray(st.get('pi') or [], dtype=float).reshape(-1)
     filt = []
@@ -1078,6 +1238,7 @@ def generator_via_cpp(solver, timeout=None):
         # `NodeWidths` is where one stateful node's block of a state row ends and
         # the next begins; the native getters cut the row with it.
         'station_col_ranges': station_col_ranges_from_widths(solver, st.get('NodeWidths')),
+        'node_space_width': node_space_width_from_widths(solver, st.get('NodeWidths')),
     }
 
 
@@ -1167,7 +1328,7 @@ def prob_marg_via_cpp(solver, ist, jobclass=None, states=None, timeout=None):
         if int(e['station']) + 1 != int(ist):
             continue
         return (np.asarray(e['P'], dtype=float), np.asarray(e['logP'], dtype=float))
-    raise RuntimeError("line-cli's -a marg answer carries no curve for station %d" % int(ist))
+    raise LineExternalError("line-cli's -a marg answer carries no curve for station %d" % int(ist), error_id='LINE:external:Cpp')
 
 
 def mam_cdf_respt_via_cpp(solver, timeout=None):
@@ -1186,10 +1347,10 @@ def mam_cdf_respt_via_cpp(solver, timeout=None):
     rows = [i for i in range(int(sn.nstations))
             if str(getattr(sn.sched[i], 'name', sn.sched[i])).upper() in wanted]
     if len(rows) != 1:
-        raise RuntimeError(
+        raise LineUnsupportedError(
             "the C++ MAM response-time law is defined for a Source and ONE queue, and this "
             "model has %d stations scheduling FCFS, HOL, FCFSPRPRIO or PS, so the curve "
-            "line-cli sent could not be placed" % len(rows))
+            "line-cli sent could not be placed" % len(rows), error_id='LINE:unsupported:Lang')
     p = analysis_via_cpp(solver, 'cdf', timeout=timeout)
     out = []
     for e in (p.get('respt') or []):
@@ -1242,10 +1403,10 @@ def statevec_via_cpp(solver, timeout=None):
     """
     p = analysis_via_cpp(solver, 'statevec', timeout=timeout)
     if p.get('labelled') is False:
-        raise RuntimeError(
+        raise LineExternalError(
             "line-cli returned an ODE state vector whose coordinates it could not label as "
             "(station, class, phase); the passage-time getters index by that layout, so the "
-            "vector cannot be read positionally. Use lang='python' or lang='java' for it.")
+            "vector cannot be read positionally. Use lang='python' or lang='java' for it.", error_id='LINE:external:Cpp')
     xv = np.asarray(p.get('xvec') or [], dtype=float)
     if xv.ndim == 2 and 1 in xv.shape:
         xv = xv.reshape(-1)
@@ -1341,13 +1502,13 @@ def _avg_reward_locally(solver, timeout=None):
     pi = np.asarray(law.get('pi'), dtype=float).reshape(-1)
     space_aggr = law.get('space_aggr')
     if pi.size == 0 or space_aggr is None or space_aggr.size == 0:
-        raise RuntimeError(
+        raise LineExternalError(
             "line-cli returned no stationary law for this model, so the reward(s) defined by a "
-            "bare callable cannot be evaluated against it.")
+            "bare callable cannot be evaluated against it.", error_id='LINE:external:Cpp')
     if space_aggr.shape[0] != pi.size:
-        raise RuntimeError(
+        raise LineExternalError(
             "line-cli returned a %d-entry stationary law over a %d-row aggregated state space; "
-            "a reward cannot be paired with it." % (pi.size, space_aggr.shape[0]))
+            "a reward cannot be paired with it." % (pi.size, space_aggr.shape[0]), error_id='LINE:external:Cpp')
     saved = getattr(solver, '_result', None)
     try:
         solver._result = _CppLaw(pi, law.get('space'), space_aggr)
@@ -1479,9 +1640,9 @@ def tran_reward_via_cpp(solver, rewards_dict, name=None, timeout=None):
     ts = getattr(getattr(solver, 'options', None), 'timespan', None)
     ts = np.asarray(ts, dtype=float).ravel() if ts is not None else np.asarray([])
     if ts.size != 2 or not np.all(np.isfinite(ts)) or not (ts[0] < ts[1]):
-        raise RuntimeError(
+        raise LineUnsupportedError(
             "getTranReward under lang='cpp' needs a finite horizon: set options.timespan = "
-            "[t0, t1] with t0 < t1 (for example CTMC(model, timespan=[0, 5])).")
+            "[t0, t1] with t0 < t1 (for example CTMC(model, timespan=[0, 5])).", error_id='LINE:unsupported:Lang')
     span = ['--tspan', '%r:%r' % (float(ts[0]), float(ts[1]))]
 
     names = list(rewards_dict.keys())
@@ -1491,13 +1652,13 @@ def tran_reward_via_cpp(solver, rewards_dict, name=None, timeout=None):
         pit = np.atleast_2d(np.asarray(p.get('pitAggr') or [], dtype=float))
         space = np.atleast_2d(np.asarray(p.get('labelsAggr') or [], dtype=float))
         if t.size == 0 or pit.size == 0 or space.size == 0:
-            raise RuntimeError(
+            raise LineExternalError(
                 "line-cli returned no transient law for this model, so the reward(s) defined by "
-                "a bare callable cannot be evaluated against it.")
+                "a bare callable cannot be evaluated against it.", error_id='LINE:external:Cpp')
         if pit.shape[1] != space.shape[0]:
-            raise RuntimeError(
+            raise LineExternalError(
                 "line-cli returned a %d-column transient law over a %d-row aggregated state "
-                "space; a reward cannot be paired with it." % (pit.shape[1], space.shape[0]))
+                "space; a reward cannot be paired with it." % (pit.shape[1], space.shape[0]), error_id='LINE:external:Cpp')
         names, Rmat = solver.reward_matrix_over(space, rewards_dict, space.shape[0])
         metrics = pit @ Rmat.T                      # (ntimes x nrewards)
         Rt = [{'t': t, 'metric': np.asarray(metrics[:, ri]).ravel(), 'name': names[ri]}
@@ -1508,9 +1669,9 @@ def tran_reward_via_cpp(solver, rewards_dict, name=None, timeout=None):
         E = [np.asarray(row, dtype=float).ravel() for row in (p.get('E') or [])]
         wire = [str(x) for x in (p.get('Reward') or [])]
         if len(wire) != len(E):
-            raise RuntimeError(
+            raise LineExternalError(
                 "line-cli answered -a tranreward with %d names and %d trajectories."
-                % (len(wire), len(E)))
+                % (len(wire), len(E)), error_id='LINE:external:Cpp')
         # THE WIRE SORTS THE REWARDS; THE MODEL DOES NOT -- the same rotation
         # `avg_reward_via_cpp` undoes, and for the same reason: the examples pair
         # the answer with their own declaration list.
@@ -1545,9 +1706,9 @@ def tran_prob_via_cpp(solver, t, node=None, timeout=None):
     """
     t = float(t)
     if not (t > 0.0):
-        raise RuntimeError(
+        raise LineUnsupportedError(
             "getTranProb* under lang='cpp' needs a positive horizon (got %r): pi(t) on an "
-            "unstated or empty span is not a quantity, and line-cli refuses --tspan 0:0." % t)
+            "unstated or empty span is not a quantity, and line-cli refuses --tspan 0:0." % t, error_id='LINE:unsupported:Lang')
     flags = ['--tspan', '0:%s' % repr(t)]
     if node is not None:
         flags += ['--node', str(int(node) + 1)]
@@ -1586,9 +1747,9 @@ def tran_avg_via_cpp(solver, timeout=None):
     ts = getattr(getattr(solver, 'options', None), 'timespan', None)
     ts = np.asarray(ts, dtype=float).ravel() if ts is not None else np.asarray([])
     if ts.size != 2 or not np.all(np.isfinite(ts)) or not (ts[0] < ts[1]):
-        raise RuntimeError(
+        raise LineUnsupportedError(
             "getTranAvg under lang='cpp' needs a finite horizon: set options.timespan = "
-            "[t0, t1] with t0 < t1 (for example Fluid(model, timespan=[0, 50])).")
+            "[t0, t1] with t0 < t1 (for example Fluid(model, timespan=[0, 50])).", error_id='LINE:unsupported:Lang')
     p = analysis_via_cpp(solver, 'tran', timeout=timeout,
                          flags=['--tspan', '%r:%r' % (float(ts[0]), float(ts[1]))])
 
@@ -1644,7 +1805,7 @@ def sample_path_via_cpp(solver, numEvents, node=None, seed=None, timeout=None):
     return out
 
 
-_CACHE_COLS = ['Node', 'JobClass', 'List', 'ListCap', 'Items', 'HitProb',
+_CACHE_COLS = ['Node', 'JobClass', 'Item', 'List', 'ListCap', 'Items', 'HitProb',
                'DelayedHitProb', 'MissProb', 'HitRate', 'DelayedHitRate',
                'MissRate', 'ArvR', 'ResidT', 'ListCost']
 _ITEM_COLS = ['Node', 'Item', 'List', 'ListCap', 'Size', 'Prob', 'Cost',
@@ -1661,9 +1822,9 @@ def _table_via_cpp(solver, analysis, cols, timeout=None):
 
     p = analysis_via_cpp(solver, analysis, timeout=timeout)
     if cols[0] not in p:
-        raise RuntimeError(
+        raise LineExternalError(
             "line-cli did not return a structured '%s' table (keys: %s)."
-            % (analysis, sorted(p.keys())))
+            % (analysis, sorted(p.keys())), error_id='LINE:external:Cpp')
     n = len(p.get(cols[0]) or [])
     df = pd.DataFrame([{c: (p.get(c) or [None] * n)[i] for c in cols} for i in range(n)],
                       columns=cols)
@@ -1714,7 +1875,7 @@ def export_odes_via_cpp(solver, notation='scalar', timeout=None):
                          flags=['--notation', str(notation)])
     tex = p.get('latex')
     if not isinstance(tex, str) or not tex.strip():
-        raise RuntimeError("line-cli's -a odes payload carries no LaTeX document.")
+        raise LineExternalError("line-cli's -a odes payload carries no LaTeX document.", error_id='LINE:external:Cpp')
     return tex
 
 
@@ -1740,6 +1901,10 @@ def export_odes_via_cpp(solver, notation='scalar', timeout=None):
 
 _LN_DEFAULT_ITER_MAX = 200
 _LN_DEFAULT_ITER_TOL = 5e-3
+# The LN method names line-cli's layered path takes (its layered knob check).
+_LN_CLI_METHODS = ('moment3', 'mw.upper', 'mw.lower', 'srvn', 'srvn.ph', 'srvn.cs', 'flat',
+                   'flat.cs', 'flat.ph', 'srvncs', 'ph', 'cs', 'flatcs', 'flatph', 'squashed',
+                   'squashed.ph')
 
 
 def _ln_layer_solver(solver):
@@ -1747,12 +1912,11 @@ def _ln_layer_solver(solver):
     Resolve the C++ `--layer-solver` value from the layer solvers the native
     SolverLN actually built, refusing anything the port has no layer engine for.
 
-    The C++ layered path runs its layers under SolverMVA, SolverNC, SolverFluid
-    or SolverSSA (`solve_layer_*` in cpp/include/line/solvers/ln/solver_ln.h),
-    whereas the native factory may also hand back CTMC or LDES. Those are
-    REFUSED BY NAME rather than served with MVA layers: the layer solver is what
-    the fixed point is a fixed point of, so substituting it answers a different
-    question. NC was refused here long after the C++ engine gained
+    The C++ layered path runs its layers under SolverMVA, SolverNC, SolverFluid,
+    SolverSSA, SolverMAM, SolverCTMC, SolverLDES or SolverJMT (`solve_layer_*` in
+    cpp/include/line/solvers/ln/solver_ln.h). Anything else is REFUSED BY NAME
+    rather than served with MVA layers: the layer solver is what the fixed point
+    is a fixed point of, so substituting it answers a different question. NC was refused here long after the C++ engine gained
     `--layer-solver nc`, and the stale refusal, not a missing engine, is why
     lqn_twotasks and lqn_ofbiz reported no table at all on the P2C row.
     """
@@ -1769,10 +1933,7 @@ def _ln_layer_solver(solver):
         nm = None
         getname = getattr(probe, 'getName', None)
         if getname is not None:
-            try:
-                nm = getname()
-            except Exception:
-                nm = None
+            nm = getname()
         names.append(nm if nm else type(probe).__name__)
     # No layers built yet -- the normal case here, since a delegated solve never
     # enters iterate(). Ask the solver to name what its FACTORY produces before
@@ -1782,7 +1943,9 @@ def _ln_layer_solver(solver):
     if not names:
         probe = getattr(solver, 'probe_layer_solver_name', None)
         probed = probe() if probe is not None else None
-        names.append(probed if probed else 'MVA')
+        # What the FACTORY produces is a declaration, so a MAM or CTMC factory is
+        # an ensemble-wide choice here, not the per-layer substitution below.
+        return _ln_resolve_one(probed if probed else 'MVA')
 
     resolved = set()
     for nm in names:
@@ -1804,21 +1967,32 @@ def _ln_layer_solver(solver):
             resolved.add('nc')
         elif n == 'SSA':
             resolved.add('ssa')
+        elif n == 'LDES':
+            resolved.add('ldes')
+        elif n == 'JMT':
+            resolved.add('jmt')
         else:
-            raise RuntimeError(
-                "lang='cpp' runs the LQN layers under SolverMVA, SolverNC, SolverFluid "
-                "or SolverSSA; this SolverLN builds a '%s' layer solver, which the C++ "
+            raise LineUnsupportedError(
+                "lang='cpp' runs the LQN layers under SolverMVA, SolverNC, SolverFluid, "
+                "SolverSSA, SolverMAM, SolverCTMC, SolverLDES or SolverJMT; this SolverLN builds a '%s' "
+                "layer solver, which the C++ "
                 "port has no layered engine for. Solve it with lang='python' (or "
                 "lang='java'), or build the SolverLN with one of those layer "
-                "factories." % nm)
+                "factories." % nm, error_id='LINE:unsupported:Lang')
     if len(resolved) > 1:
-        raise RuntimeError(
+        raise LineUnsupportedError(
             "lang='cpp' takes ONE layer solver for the whole ensemble (the C++ "
             "--layer-solver knob is per-ensemble, like the reference's factory argument), "
-            "but this SolverLN mixes %s across layers." % sorted(resolved))
-    # Every layer was an automatic substitution, so the ensemble knob keeps its
-    # default; the C++ re-derives the same per-layer choice itself.
-    return resolved.pop() if resolved else 'mva'
+            "but this SolverLN mixes %s across layers." % sorted(resolved), error_id='LINE:unsupported:Lang')
+    if resolved:
+        return resolved.pop()
+    # Every built layer is CTMC or MAM. Ask the FACTORY: a SolverCTMC/SolverMAM
+    # factory is the caller's ensemble-wide choice, while one that substitutes
+    # them per layer names its own engine on the other layers. Neither answer
+    # leaves the C++ re-deriving a different per-layer choice.
+    probe = getattr(solver, 'probe_layer_solver_name', None)
+    probed = probe() if probe is not None else None
+    return _ln_resolve_one(probed) if probed else 'mva'
 
 
 def _ln_resolve_one(nm):
@@ -1832,11 +2006,51 @@ def _ln_resolve_one(nm):
         return 'nc'
     if n == 'SSA':
         return 'ssa'
-    raise RuntimeError(
-        "lang='cpp' runs the LQN layers under SolverMVA, SolverNC, SolverFluid or "
-        "SolverSSA; this SolverLN builds a '%s' layer solver, which the C++ port has no "
+    if n == 'MAM':
+        return 'mam'
+    if n == 'CTMC':
+        return 'ctmc'
+    if n == 'LDES':
+        return 'ldes'
+    if n == 'JMT':
+        return 'jmt'
+    raise LineUnsupportedError(
+        "lang='cpp' runs the LQN layers under SolverMVA, SolverNC, SolverFluid, SolverSSA, "
+        "SolverMAM, SolverCTMC, SolverLDES or SolverJMT; this SolverLN builds a '%s' layer solver, which the C++ port has no "
         "layered engine for. Solve it with lang='python' (or lang='java'), or build the "
-        "SolverLN with one of those layer factories." % nm)
+        "SolverLN with one of those layer factories." % nm, error_id='LINE:unsupported:Lang')
+
+
+def _ln_sim_flags(solver):
+    """
+    `--samples` / `--seed` for a SIMULATED layer engine: the run length is the
+    FACTORY's (the layer solver's own options.samples), the stream SolverLN's own
+    seed, which line-cli schedules per layer and iteration as the native solver's
+    rm/crn seed control does.
+    """
+    flags = []
+    samples = None
+    factory = getattr(solver, 'solver_factory', None)
+    for layer in (getattr(solver, 'ensemble', None) or []):
+        if layer is None or factory is None:
+            continue
+        try:
+            probe = factory(layer)
+        except (ValueError, NotImplementedError, RuntimeError):
+            continue
+        samples = getattr(getattr(probe, 'options', None), 'samples', None)
+        break
+    if samples is not None:
+        try:
+            samples = int(round(float(samples)))
+        except (TypeError, ValueError):
+            samples = None
+    if samples is not None and samples > 0:
+        flags += ['--samples', str(samples)]
+    seed = getattr(getattr(solver, 'options', None), 'seed', None)
+    if seed is not None and int(seed) > 0:
+        flags += ['--seed', str(int(seed))]
+    return flags
 
 
 def _lqnx_lossy_tasks(solver):
@@ -1877,7 +2091,7 @@ def _lqnx_lossy_tasks(solver):
             getter = getattr(mean_or_dist, 'getMean', getattr(mean_or_dist, 'get_mean', None))
             try:
                 mean = float(getter()) if getter is not None else 0.0
-            except Exception:
+            except (TypeError, ValueError):  # mean not a scalar number
                 mean = 0.0
         if mean > 0 and not solver._is_ref_task(idx):
             offenders.append(solver._get_hashname(idx))
@@ -1889,10 +2103,10 @@ def _ln_knobs(solver):
     Translate the native SolverLN options into layered-path CLI flags, refusing
     every setting the flag set cannot carry.
 
-    A knob with no CLI counterpart is an error and not a silent drop: `relax`,
-    `relax_factor` and `layering` all change the fixed point the native solver
-    converges to, so running without them would answer a different question
-    under the caller's `lang`.
+    A knob with no CLI counterpart is an error and not a silent drop: `relax` and
+    `relax_factor` change the fixed point the native solver converges to, so
+    running without them would answer a different question under the caller's
+    `lang`. `layering` has no flag either, but folds into `--method` exactly.
     """
     args = []
     opts = getattr(solver, 'options', None)
@@ -1901,15 +2115,46 @@ def _ln_knobs(solver):
 
     method = getattr(opts, 'method', None)
     method = str(method).lower() if method is not None else 'default'
-    if method not in ('', 'default'):
-        # --method is refused by line-cli on the layered path (it names an
-        # algorithm inside a Network solver), and the native LN methods that are
-        # not 'default' -- 'nc', the 'mw.*' bounds -- are separate engines
-        # rather than options of this one.
-        raise RuntimeError(
-            "lang='cpp' serves the layered solver's default method only; options.method='%s' "
-            "selects a different layered engine (the C++ layered path takes no --method). Use "
-            "lang='python' for it." % method)
+    if method == '':
+        method = 'default'
+    cfg0 = getattr(solver, '_caller_config', None) or getattr(opts, 'config', None)
+    try:
+        layering = cfg0.get('layering', 'srvn') if cfg0 is not None else 'srvn'
+    except AttributeError:
+        layering = getattr(cfg0, 'layering', 'srvn')
+    layering = str(layering or 'srvn').lower()
+    # --method on the layered path names the LN METHOD: line-cli takes every name
+    # SolverLN.listValidMethods lists plus the aliases ln_requested_method folds,
+    # and C++ SolverLN::build_layers resolves them as the native build does.
+    # line-cli has no config['layering'], so a flat layering is folded into the
+    # method here exactly as the native build folds it: every srvn request becomes
+    # flat.cs, srvn.ph is refused, and the flat.* names stand as given.
+    if layering not in ('srvn', 'flat', 'squashed'):
+        raise LineUnsupportedError(
+            "Unknown layering strategy '%s', use 'srvn' or 'flat'." % layering,
+            error_id='LINE:input:Option')
+    if layering != 'srvn' and method not in ('mw.upper', 'mw.lower'):
+        from .solver_ln.solver_ln import ln_requested_method
+        req = ln_requested_method(method)
+        if req in ('srvn', 'srvn.cs'):
+            method = 'flat.cs'
+        elif req == 'srvn.ph':
+            raise LineUnsupportedError(
+                "method='srvn.ph' requires the srvn layering, because it replaces each server by "
+                "a submodel of its own; got '%s'. Use method='srvn.cs' for that layering." % layering,
+                error_id='LINE:unsupported:Method')
+        elif req not in ('flat.cs', 'flat.ph'):
+            raise LineUnsupportedError(
+                "lang='cpp' squashes the servers only under the flat.cs and flat.ph methods, and has "
+                "no flat variant of options.method='%s'. Use lang='python' for it." % method,
+                error_id='LINE:unsupported:Lang')
+    if method != 'default':
+        if method not in _LN_CLI_METHODS:
+            raise LineUnsupportedError(
+                "lang='cpp' forwards the LN methods (srvn*, flat*, moment3, mw.upper, mw.lower) "
+                "to line-cli; options.method='%s' is none of them. Use lang='python' for it."
+                % method, error_id='LINE:unsupported:Lang')
+        args += ['--method', method]
 
     iter_tol = _forward_if_overridden(getattr(opts, 'iter_tol', None), _LN_DEFAULT_ITER_TOL)
     if iter_tol is not None:
@@ -1924,6 +2169,8 @@ def _ln_knobs(solver):
             args += ['--iter_max', str(im)]
 
     cfg = getattr(opts, 'config', None)
+    # SolverLN's srvn.ph build turns interlocking off on a copy; line-cli takes that decision itself.
+    cfg = getattr(solver, '_caller_config', None) or cfg
     if cfg is not None:
         def _cfg(key, default):
             try:
@@ -1934,27 +2181,40 @@ def _ln_knobs(solver):
 
         if not bool(_cfg('interlocking', True)):
             args.append('--no-interlocking')
-        layering = str(_cfg('layering', 'srvn')).lower()
-        if layering != 'srvn':
-            raise RuntimeError(
-                "lang='cpp' implements the 'srvn' layering (one submodel per server); "
-                "config['layering']='%s' builds a different layer decomposition, which the "
-                "C++ port does not carry. Use lang='python' for it." % layering)
         relax = str(_cfg('relax', 'fixed')).lower()
         if relax != 'fixed':
-            raise RuntimeError(
+            raise LineUnsupportedError(
                 "lang='cpp' runs the C++ layered solver's fixed under-relaxation; "
                 "config['relax']='%s' has no CLI counterpart and changes the iterate, so it "
-                "cannot be honoured here. Use lang='python' for it." % relax)
+                "cannot be honoured here. Use lang='python' for it." % relax, error_id='LINE:unsupported:Lang')
         try:
             relax_factor = float(_cfg('relax_factor', 0.5))
         except (TypeError, ValueError):
             relax_factor = 0.5
         if abs(relax_factor - 0.5) > 1e-12:
-            raise RuntimeError(
+            raise LineUnsupportedError(
                 "lang='cpp' cannot forward config['relax_factor']=%g (the layered CLI exposes "
                 "no relaxation flag), and the C++ solver would relax by 0.5 instead. Use "
-                "lang='python' for it." % relax_factor)
+                "lang='python' for it." % relax_factor, error_id='LINE:unsupported:Lang')
+        # the interlock knobs line-cli carries, sent only when they differ from its own defaults
+        for key, flag, default in (('interlock_method', '--interlock-method', 'ilrate'),
+                                   ('interlock_maxpaths', '--interlock-maxpaths', 32),
+                                   ('interlock_refpath_scope', '--interlock-refpath-scope', 'merging')):
+            v = _cfg(key, default)
+            if str(v).lower() != str(default).lower():
+                args += [flag, str(v)]
+    # After the refusals above, which say more about their own keys than the generic one does.
+    from .config_validate import refuse_unforwarded, validate_options
+    from .solver_ln.solver_ln import SolverLNOptions
+    ln_defaults = SolverLNOptions().config
+    validate_options(opts, solver='LN', defaults=ln_defaults, lang='cpp')
+    # ln_transient* select the transient coupling, which this avg-only path never runs (nor would the
+    # native solver for an average); the rest are carried by the flags above.
+    refuse_unforwarded(cfg, ('interlocking', 'layering', 'relax', 'relax_factor', 'interlock_method',
+                             'interlock_maxpaths', 'interlock_refpath_scope', 'ln_transient',
+                             'ln_transient_channels'),
+                       "line-cli layered command line (lang='cpp')", solver='LN', defaults=ln_defaults,
+                       hint="Use lang='python' for it.")
     return args
 
 
@@ -1984,9 +2244,9 @@ def solve_lqn_via_cpp(solver, timeout=None, arith=None):
     if arith and layer_solver == 'fluid' and str(arith) != 'double':
         # line-cli refuses this itself; naming it here says which of the two
         # settings has to change instead of surfacing a bare CLI refusal.
-        raise RuntimeError(
+        raise LineUnsupportedError(
             "the C++ fluid layer solver is double-precision only; arith='%s' cannot be "
-            "combined with Fluid layers." % arith)
+            "combined with Fluid layers." % arith, error_id='LINE:unsupported:Lang')
 
     tmpdir = tempfile.mkdtemp(prefix='line_cpp_lqn_')
     try:
@@ -2009,6 +2269,8 @@ def solve_lqn_via_cpp(solver, timeout=None, arith=None):
         if arith:
             cmd += ['--arith', str(arith)]
         cmd += _ln_knobs(solver)
+        if layer_solver in ('ssa', 'ldes', 'jmt'):
+            cmd += _ln_sim_flags(solver)
         return _run_line_cli(binary, cmd, timeout=timeout)
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
@@ -2038,9 +2300,9 @@ def ln_avg_table_via_cpp(solver, timeout=None):
     results = solve_lqn_via_cpp(solver, timeout=timeout)
     rows = results.get('rows') if isinstance(results, dict) else None
     if not isinstance(rows, list):
-        raise RuntimeError(
+        raise LineExternalError(
             "line-cli did not return a layered AvgTable (keys: %s)."
-            % (list(results.keys()) if isinstance(results, dict) else type(results)))
+            % (list(results.keys()) if isinstance(results, dict) else type(results)), error_id='LINE:external:Cpp')
     # The layered fixed point may stop on iter_max; mirror the flag onto the
     # native solver so a delegated solve cannot report convergence it never
     # reached, and record the iteration count the same way iterate() does.
@@ -2070,16 +2332,16 @@ def ln_avg_table_via_cpp(solver, timeout=None):
         if kind != native_kind:
             # The two ports disagree on what this element IS, which is a
             # structural difference in how the model was read, not a numeric one.
-            raise RuntimeError(
+            raise LineExternalError(
                 "line-cli reports element '%s' as a %s where the native struct has a %s; "
-                "the two ports read the .lqnx differently." % (name, kind, native_kind))
+                "the two ports read the .lqnx differently." % (name, kind, native_kind), error_id='LINE:external:Cpp')
         out.append({'Node': name, 'NodeType': native_kind,
                     'QLen': r.get('QLen'), 'Util': r.get('Util'), 'RespT': r.get('RespT'),
                     'ResidT': r.get('ResidT'), 'ArvR': np.nan, 'Tput': r.get('Tput')})
     if missing:
-        raise RuntimeError(
+        raise LineExternalError(
             "line-cli returned no row for LQN element(s) %s; the .lqnx interchange did not "
-            "carry the whole model." % ', '.join(missing))
+            "carry the whole model." % ', '.join(missing), error_id='LINE:external:Cpp')
     df = pd.DataFrame(out, columns=_LN_COLS)
     # A JSON null is an undefined metric and must read as NaN, as in the native
     # table; left alone it arrives as None and types the column as object.

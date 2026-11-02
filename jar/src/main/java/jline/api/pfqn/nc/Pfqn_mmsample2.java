@@ -11,12 +11,25 @@ import org.apache.commons.math3.util.FastMath;
 
 import jline.io.Ret;
 import jline.util.Maths;
+import jline.util.RandomManager;
 import jline.util.matrix.Matrix;
 
 public final class Pfqn_mmsample2 {
     private Pfqn_mmsample2() {}
 
     public static Ret.pfqnNc pfqn_mmsample2(Matrix L, Matrix N, Matrix Z, int samples) {
+        // MATLAB draws from the session's global stream, which the solver seeds from
+        // options.seed; the thread stream of RandomManager is that stream here.
+        return pfqn_mmsample2(L, N, Z, samples, RandomManager.getThreadRandomAsRandom());
+    }
+
+    /** As {@link #pfqn_mmsample2(Matrix, Matrix, Matrix, int)}, reproducible from a fixed seed. */
+    public static Ret.pfqnNc pfqn_mmsample2(Matrix L, Matrix N, Matrix Z, int samples, long seed) {
+        return pfqn_mmsample2(L, N, Z, samples, new Random(seed));
+    }
+
+    /** As {@link #pfqn_mmsample2(Matrix, Matrix, Matrix, int)}, drawing from (and advancing) the caller's generator. */
+    public static Ret.pfqnNc pfqn_mmsample2(Matrix L, Matrix N, Matrix Z, int samples, Random rand) {
         Matrix L_local = L.copy();
         Matrix Z_local = Z.copy();
         int R = N.getNumElements();
@@ -30,7 +43,6 @@ public final class Pfqn_mmsample2 {
         double[] v = new double[numSamples1 + numSamples2];
         double[] du = new double[numSamples1 + numSamples2];
 
-        Random rand = new Random();
         for (int i = 0; i < numSamples1; i++) {
             v[i] = rand.nextDouble();
         }

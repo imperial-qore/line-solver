@@ -97,7 +97,7 @@ TraceIdiResult<T> trace_idi(const std::vector<T>& S, const std::vector<long>& k_
         }
         const T mu = trace_mean(Sk);
         if (mu == num_traits<T>::from_int(0))
-            throw NumericError("trace_idi: the aggregated samples have zero mean");
+            throw NumericError(ErrorKind{"Degenerate"}, "trace_idi: the aggregated samples have zero mean");
         out.idi.push_back(num_traits<T>::from_int(k) * trace_var(Sk) / (mu * mu));
         out.support.push_back(support);
     }

@@ -8,7 +8,7 @@
  % @brief Computes ODE dynamics for RRM mean-field cache model
  %
  % @details
- % This function defines the ODE system for the Random Replacement Model (RRM)
+ % Defines the ODE system for the Random Replacement Model (RRM)
  % mean-field cache dynamics.
  %
  % @par Syntax:

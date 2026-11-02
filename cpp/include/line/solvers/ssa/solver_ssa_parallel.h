@@ -214,7 +214,7 @@ SsaParallelSolution<T> solver_ssa_parallel_analyzer(const qn::NetworkStruct<T>& 
     if constexpr (!std::is_same<T, double>::value) {
         (void)sn;
         (void)opt;
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_ssa_parallel: an SSA sample path is generated from exponential clocks, which "
             "are logarithms of uniform draws; there is no exact value to compute and a wider "
             "float carries no information the Monte Carlo error does not swamp. Rerun with "
@@ -230,7 +230,7 @@ SsaParallelSolution<T> solver_ssa_parallel_analyzer(const qn::NetworkStruct<T>& 
                       "arithmetic");
 
         if (opt.eventcache)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Option"},
                 "SolverSSA(method='parallel'): options.config.eventcache is set. The memo itself "
                 "is ported (ssa::SsaEventCache, which the reference builds per replica via "
                 "EventCache.create) and is verified against recomputation, but SsaSerialEngine "
@@ -365,13 +365,13 @@ SsaParallelSolution<T> solver_ssa_parallel(const qn::NetworkStruct<T>& sn,
     if (m == "para" || m == "pana" || m == "parallel" || m == "default")
         return solver_ssa_parallel_analyzer(sn, opt);
     if (m == "serial" || m == "ssa")
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Method"},
             "SolverSSA(parallel): the '" + m +
             "' method is ONE run of the serial engine, not the mean of " +
             std::to_string(opt.nreplicas) +
             " independent replicas, and the two report the same quantity at different variances. "
             "Call solver_ssa_serial for it");
-    throw UnsupportedError("SolverSSA(parallel): '" + m +
+    throw UnsupportedError(ErrorKind{"Method"}, "SolverSSA(parallel): '" + m +
                            "' is not a method this entry accepts; it implements 'para' and "
                            "'parallel' and the 'default' alias that reaches them");
 }

@@ -1,5 +1,7 @@
 package jline.solvers.ctmc.handlers;
 
+import jline.io.LineUnsupportedException;
+import jline.io.ErrorId;
 import jline.io.Ret;
 import jline.lang.NetworkStruct;
 import jline.lang.Sync;
@@ -81,10 +83,12 @@ public final class Solver_ctmc_fcr_waitq {
 
         // feature gates
         if (sn.gsync != null && !sn.gsync.isEmpty()) {
-            throw new RuntimeException("WAITQ finite capacity regions are not supported together with stochastic Petri net transitions in SolverCTMC.");
+            throw new LineUnsupportedException(ErrorId.unsupported("Transition"),
+                    "WAITQ finite capacity regions are not supported together with stochastic Petri net transitions in SolverCTMC.");
         }
         if (sn.fjsync != null && !sn.fjsync.isEmpty()) {
-            throw new RuntimeException("WAITQ finite capacity regions are not supported together with fork-join in SolverCTMC.");
+            throw new LineUnsupportedException(ErrorId.unsupported("Fork"),
+                    "WAITQ finite capacity regions are not supported together with fork-join in SolverCTMC.");
         }
         // State-dependent routing (RROBIN/WRROBIN/JSQ/SQ/SDR): the routing closure reads the pre-event state and the ACTIVE
         // node's post-event pointer, never the passive node's, so it is evaluated on the would-be move whether the region
@@ -378,7 +382,9 @@ public final class Solver_ctmc_fcr_waitq {
                             }
                         }
                     }
-                    final boolean sdrA = anySdr && sn.isstatedep.get(node_a, 2) != 0.0;
+                    // per synchronization, not per node: a node may route one class state-dependently and another by probability
+                    final boolean sdrA = anySdr && sn.isstatedep.get(node_a, 2) != 0.0
+                            && syncA.passive.get(0).getProbFun() != null;
                     Map<Node, Matrix> newCellA = null;
                     double prob_p;
                     if (sdrA) {

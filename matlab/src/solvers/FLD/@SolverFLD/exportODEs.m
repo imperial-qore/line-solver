@@ -34,25 +34,11 @@ switch notation
     case {'scalar','matrix'}
         % valid
     otherwise
-        line_error(mfilename, sprintf('Unknown notation ''%s''. Valid notations: scalar, matrix.', notation));
+        line_error('LINE:input:Argument', mfilename, sprintf('Unknown notation ''%s''. Valid notations: scalar, matrix.', notation));
 end
 
-% lang='cpp' exports the drift from line-cli (-a odes), with --notation
-% reaching the C++ exporter so 'matrix' returns the matrix document and not
-% the scalar one under another name. SYS is the structural description
-% solver_fluid_symodes builds on this side; the CLI sends the document only,
-% so SYS is empty rather than reconstructed from another engine's numbers.
-if isfield(self.options,'lang') && strcmp(self.options.lang,'cpp')
-    tex = CPPLINE.exportODEs(self.name, self.model, self.options, notation);
-    sys = struct([]);
-    if ~isempty(filename)
-        fid = fopen(filename, 'w');
-        if fid < 0
-            line_error(mfilename, sprintf('could not open ''%s'' for writing.', filename));
-        end
-        fprintf(fid, '%s', tex);
-        fclose(fid);
-    end
+[served, tex, sys] = LineBackend.serve(self, 'fldExportODEs', filename, notation);
+if served
     return
 end
 

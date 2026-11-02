@@ -20,6 +20,7 @@ import numpy as np
 
 from line_solver.lib.thirdparty.iltcme import matlab_ilt, matlab_ilt_matrix
 from line_solver.api.mam.map_analysis import map_lambda, map_pie, map_prob
+from line_solver.api.io.errors import LineUnsupportedError, LineUnsupportedValueError
 
 
 # ---------------------------------------------------------------------------
@@ -610,17 +611,17 @@ def solver_mam_transient_qbd(sn, options):
     M = sn.nstations
     K = sn.nclasses
     if K != 1:
-        raise ValueError("Transient QBD method requires a single-class model.")
+        raise LineUnsupportedValueError("Transient QBD method requires a single-class model.", error_id='LINE:unsupported:MultiClass')
     njobs = np.asarray(sn.njobs).flatten()
     if not np.isinf(njobs[0]):
-        raise ValueError("Transient QBD method requires an open model.")
+        raise LineUnsupportedValueError("Transient QBD method requires an open model.", error_id='LINE:unsupported:ClosedClass')
 
     source_idx, queue_idx = _find_source_queue(sn)
     if source_idx is None or queue_idx is None:
-        raise ValueError("Transient QBD method requires exactly one Source and one FCFS Queue.")
+        raise LineUnsupportedValueError("Transient QBD method requires exactly one Source and one FCFS Queue.", error_id='LINE:unsupported:Structure')
     nservers = np.asarray(sn.nservers).flatten()
     if int(nservers[queue_idx]) != 1:
-        raise ValueError("Transient QBD (Laplace) method supports single-server queues only.")
+        raise LineUnsupportedValueError("Transient QBD (Laplace) method supports single-server queues only.", error_id='LINE:unsupported:MultiServer')
 
     Da0, Da1 = _read_map(_proc_ph_entry(sn, source_idx))
     Ds0, Ds1 = _read_map(_proc_ph_entry(sn, queue_idx))

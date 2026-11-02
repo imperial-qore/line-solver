@@ -15,18 +15,20 @@
  * forms are degenerate there. Otherwise every exact solution is enumerated
  * with amap2_fitall_gamma, normalized, and the first is returned.
  *
- * Not ported: the reference's approximate branch, which calls
- * amap2_adjust_gamma to relax (M2, M3, GAMMA) into the feasible region. All
- * four of its methods are driven by patternsearch / PSwarm / fmincon, so there
- * is no closed form to port. When no exact solution exists this port takes the
- * same final fallback as the in-tree MATLAB does when adjustment fails: a
- * Poisson process matching the mean, flagged through Amap2FitGammaResult.
+ * When no exact solution exists the characteristics are relaxed into the
+ * feasible region with amap2_adjust_gamma at the reference default (method 3:
+ * priority M2 > M3 > GAMMA, closed form through aph2_adjust and the GAMMA
+ * bounds) and refitted. As in the reference, those approximate solutions are
+ * not passed through map_normalize. Only when the refit is empty as well does
+ * the Poisson process matching the mean come back, flagged through
+ * Amap2FitGammaResult::poisson_fallback.
  *
  * Gated on transcendental arithmetic through amap2_fitall_gamma.
  */
 
 #include <vector>
 
+#include "line/api/mam/amap2_adjust_gamma.h"
 #include "line/api/mam/amap2_fitall_gamma.h"
 #include "line/api/mam/map_moment.h"
 #include "line/api/mam/map_transform.h"
@@ -39,8 +41,9 @@ namespace mam {
 template <class T>
 struct Amap2FitGammaResult {
     Map<T> amap;                ///< the selected fit
-    std::vector<Map<T>> amaps;  ///< every exact solution found
-    bool poisson_fallback;      ///< true when no exact AMAP(2) exists (or SCV == 1)
+    std::vector<Map<T>> amaps;  ///< every solution found (of the adjusted characteristics when adjusted)
+    bool adjusted;              ///< true when the fit is of characteristics relaxed by amap2_adjust_gamma
+    bool poisson_fallback;      ///< true when SCV == 1, or no AMAP(2) exists even after adjustment
 };
 
 /**
@@ -54,6 +57,7 @@ Amap2FitGammaResult<T> amap2_fit_gamma(const T& M1, const T& M2, const T& M3, co
                   "amap2_fit_gamma requires transcendental arithmetic");
     const T two = num_traits<T>::from_int(2);
     Amap2FitGammaResult<T> r;
+    r.adjusted = false;
     r.poisson_fallback = false;
 
     if (num_abs(T(M2 - two * M1 * M1)) < cvtol) {
@@ -66,6 +70,13 @@ Amap2FitGammaResult<T> amap2_fit_gamma(const T& M1, const T& M2, const T& M3, co
     std::vector<Map<T>> all = amap2_fitall_gamma(M1, M2, M3, GAMMA);
     for (std::size_t j = 0; j < all.size(); ++j) all[j] = map_normalize(all[j]);
     r.amaps = all;
+
+    if (r.amaps.empty()) {
+        // approximate fit of the nearest feasible characteristics (reference default method 3)
+        const Amap2AdjustGammaResult<T> adj = amap2_adjust_gamma(M1, M2, M3, GAMMA);
+        r.amaps = amap2_fitall_gamma(M1, adj.M2a, adj.M3a, adj.GAMMAa);
+        r.adjusted = true;
+    }
 
     if (r.amaps.empty()) {
         r.amap = map_exponential_mean(M1);

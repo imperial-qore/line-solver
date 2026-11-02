@@ -5,6 +5,8 @@
 
 package jline.solvers.fluid.analyzers;
 
+import jline.io.LineUnsupportedException;
+import jline.io.ErrorId;
 import java.util.Map;
 import java.util.function.DoubleUnaryOperator;
 
@@ -109,10 +111,10 @@ public class QsysLimitAnalyzer implements FluidAnalyzer {
         // dispatch that guarantees it; these methods are selected by NAME, so
         // the check has to live here.
         if (src < 0 || qi < 0) {
-            throw new RuntimeException("the single-station fluid limits need a Source and a queueing station");
+            throw new LineUnsupportedException(ErrorId.unsupported("Structure"), "the single-station fluid limits need a Source and a queueing station");
         }
         if (K != 1 || sn.nclosedjobs > 0) {
-            throw new RuntimeException("the '" + this.method + "' method is a single-station limit: "
+            throw new LineUnsupportedException(ErrorId.unsupported("Structure"), "the '" + this.method + "' method is a single-station limit: "
                     + "it needs one open class through one Source and one queueing station");
         }
 
@@ -227,7 +229,7 @@ public class QsysLimitAnalyzer implements FluidAnalyzer {
             transient_(result, sn, qi, src, Vq, res.get("times"), busy, scale(busy, 1.0 / nserv),
                     scale(busy, mu), res.get("arrivalRate"));
         } else {
-            throw new RuntimeException("the '" + this.method + "' method is not a single-station fluid limit");
+            throw new LineUnsupportedException(ErrorId.unsupported("Method"), "the '" + this.method + "' method is not a single-station fluid limit");
         }
         result.method = m;
         xvecIt = Matrix.zeros(1, 1);
@@ -240,14 +242,14 @@ public class QsysLimitAnalyzer implements FluidAnalyzer {
 
     private static void requirePatience(SnPatienceHandles.Handles h, String method) {
         if (h == null) {
-            throw new RuntimeException("the '" + method + "' method needs a reneging patience law "
+            throw new LineUnsupportedException(ErrorId.unsupported("Structure"), "the '" + method + "' method needs a reneging patience law "
                     + "on the queue (Queue.setPatience)");
         }
     }
 
     private static void requireFiniteServers(double nserv, String method) {
         if (!Double.isFinite(nserv) || nserv < 1) {
-            throw new RuntimeException("the '" + method + "' method needs a finite number of servers");
+            throw new LineUnsupportedException(ErrorId.unsupported("InfiniteServer"), "the '" + method + "' method needs a finite number of servers");
         }
     }
 

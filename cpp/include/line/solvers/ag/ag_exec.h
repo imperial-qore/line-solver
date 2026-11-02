@@ -116,7 +116,7 @@ void ag_sweep_cluster(std::size_t n, AgWorkerPool& workers, const std::vector<T>
                       std::vector<Matrix<T>>& Q, std::vector<std::vector<T>>& pi) {
     if constexpr (!std::is_same<T, double>::value) {
         (void)workers; (void)x; (void)payload;
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "ag: the 'cluster' execution backend is double only, because the ag-worker "
             "protocol is JSON and an exact or high-precision value would have to be rounded "
             "to send it; rerun with --arith double, or use exec 'serial' or 'parallel'");

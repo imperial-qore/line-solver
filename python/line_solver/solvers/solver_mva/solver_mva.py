@@ -21,7 +21,9 @@ from ...api.io.logging import line_debug, line_warning
 from ..base import NetworkSolver, avg_table_drop_empty_rows, method_type
 from ..fork_join_driver import ForkJoinDriverMixin
 from ..transform_driver import TransformSolveMixin
+from ..config_validate import validate_options
 from ...indexed_table import IndexedTable
+from line_solver.api.io.errors import LineUnsupportedError, LineUnsupportedValueError
 
 # The single-station closed forms solver_mva_qsys_analyzer answers on the open
 # Source -> Queue -> Sink shape, and the twin of qsys_serves_method.m minus
@@ -64,22 +66,7 @@ def _sn_declares_state_dependence(sn):
     return False
 
 
-class OptionsDict(dict):
-    """A dict that supports attribute-style access."""
-    def __getattr__(self, name):
-        try:
-            return self[name]
-        except KeyError:
-            raise AttributeError(f"'OptionsDict' object has no attribute '{name}'")
-
-    def __setattr__(self, name, value):
-        self[name] = value
-
-    def __delattr__(self, name):
-        try:
-            del self[name]
-        except KeyError:
-            raise AttributeError(f"'OptionsDict' object has no attribute '{name}'")
+from .._solver_base import OptionsDict  # noqa: E402  (one definition, shared)
 
 
 def _amva_needs_amvald(sn):
@@ -139,6 +126,25 @@ def _qsys_queue_visits(sn, queue_ist, chain=0, class_idx=0):
     if isf >= V.shape[0] or class_idx >= V.shape[1]:
         return 1.0
     return float(V[isf, class_idx])
+
+
+def _qsys_insensitive_cs(sn, queue_ist, ca, cs, k):
+    """Service CV the single-queue closed forms should read for this discipline.
+
+    The qsys formulas (M/G/1, G/G/k, ...) are FCFS results. Under Poisson
+    arrivals PS (and single-class DPS/GPS, which reduce to it) with any number
+    of servers, and LCFS-PR with one server, are insensitive: the mean sojourn
+    time depends on the service law only through its mean, so the M/M/1 or
+    M/M/k value is exact and cs is reported as 1. Mirrors the same override in
+    solver_mva_qsys_analyzer.m and Solver_mva_qsys_analyzer.java.
+    """
+    if ca != 1.0 or sn.sched is None or not hasattr(sn.sched, 'get'):
+        return cs
+    sched = sn.sched.get(queue_ist)
+    sname = sched.name if hasattr(sched, 'name') else str(sched)
+    if sname in ('PS', 'DPS', 'GPS') or (sname == 'LCFSPR' and k == 1):
+        return 1.0
+    return cs
 
 
 def _bmap_batch_moments(proc):
@@ -215,7 +221,7 @@ def _ph_from_proc(sn, station_idx, class_idx=0):
                 pie = np.asarray(_map_pie(a0, a1)).flatten()
                 return pie, a0
         return None, None
-    except Exception:
+    except (ValueError, TypeError, np.linalg.LinAlgError):
         return None, None
 
 
@@ -244,7 +250,7 @@ def _gm1_lst_sojourn(sn, station_idx, mu, class_idx=0):
             if fv[gi] * fv[gi + 1] < 0.0:
                 sigma = brentq(f, grid[gi], grid[gi + 1])
                 return 1.0 / (mu * (1.0 - sigma))
-    except Exception:
+    except (ValueError, ArithmeticError):
         return None
     return None
 
@@ -278,6 +284,17 @@ class SolverMVAOptions:
     # fraction. What it buys through this option is a solve with no rounding in
     # the middle of it.
     arith: Optional[str] = None
+
+    # iter_max is the canonical name (MATLAB, the JAR, the manual) and the one the analyzers read; this solver stores
+    # it as max_iter. Without the alias the analyzers fell back to their own caps (100 for AMVA), so iter_max=2 was
+    # accepted and ignored, and the MATLAB default of 1000 never reached AMVA.
+    @property
+    def iter_max(self):
+        return self.max_iter
+
+    @iter_max.setter
+    def iter_max(self, value):
+        self.max_iter = value
 
 
 class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
@@ -357,6 +374,7 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         if 'iter_max' in kwargs:
             kwargs.setdefault('max_iter', kwargs.pop('iter_max'))
         self.options = SolverMVAOptions(method=self.method, **kwargs)
+        validate_options(self.options, 'MVA')
 
         # Extract network structure
         self._extract_network_params()
@@ -571,8 +589,8 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
                             if mean_val > 0:
                                 self.rates[station_idx, c] = 1.0 / mean_val
                                 self.demands[station_idx, c] = mean_val
-                    except:
-                        pass
+                    except (AttributeError, NotImplementedError):
+                        pass  # a node kind with no per-class service (Router, Fork, ...)
 
                 # Get number of servers
                 if hasattr(node, 'number_of_servers'):
@@ -595,10 +613,7 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         """
         sn = getattr(self, '_sn', None)
         if sn is None:
-            try:
-                sn = self.model.getStruct()
-            except Exception:
-                return False
+            sn = self.model.getStruct()
         sched = getattr(sn, 'sched', None)
         if sched is None:
             return False
@@ -617,10 +632,7 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         """
         sn = getattr(self, '_sn', None)
         if sn is None:
-            try:
-                sn = self.model.getStruct()
-            except Exception:
-                return False
+            sn = self.model.getStruct()
         sched = getattr(sn, 'sched', None)
         if sched is None:
             return False
@@ -862,7 +874,7 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         """
         Compute and store cache hit/miss probabilities after MVA analysis.
 
-        This method computes hit probabilities using cache analysis (cache_mva)
+        Computes hit probabilities using cache analysis (cache_mva)
         based on the cache's gamma matrix and capacity. The probabilities are
         stored in both the Cache node (via set_result_hit_prob) and in the
         nodeparam structure for use by getAvgNode.
@@ -937,33 +949,28 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
             missprob = np.zeros(len(missclass))
 
             if cache_node is not None and hasattr(cache_node, 'get_gamma_matrix'):
-                try:
-                    # Get gamma matrix and cache parameters
-                    gamma = cache_node.get_gamma_matrix(self.nclasses)
-                    # Use item_level_cap which contains the capacity per cache level
-                    m_levels = cache_node._item_level_cap if hasattr(cache_node, '_item_level_cap') else np.array([1])
+                # Get gamma matrix and cache parameters
+                gamma = cache_node.get_gamma_matrix(self.nclasses)
+                # Use item_level_cap which contains the capacity per cache level
+                m_levels = cache_node._item_level_cap if hasattr(cache_node, '_item_level_cap') else np.array([1])
 
-                    # Run cache FPI to get miss probabilities (works for large caches)
-                    xi, pi0, pij, it = cache_xi_fp(gamma, m_levels)
+                # Run cache FPI to get miss probabilities (works for large caches)
+                xi, pi0, pij, it = cache_xi_fp(gamma, m_levels)
 
-                    # overall cache hit rate = 1 - weighted (by access probability) average miss probability pi0.
-                    access_probs = np.sum(gamma, axis=1)
-                    access_probs = access_probs / np.sum(access_probs)  # Normalize
+                # overall cache hit rate = 1 - weighted (by access probability) average miss probability pi0.
+                access_probs = np.sum(gamma, axis=1)
+                access_probs = access_probs / np.sum(access_probs)  # Normalize
 
-                    # Overall hit rate
-                    overall_hit_rate = np.sum(access_probs * (1 - pi0))
+                # Overall hit rate
+                overall_hit_rate = np.sum(access_probs * (1 - pi0))
 
-                    # For each requesting class that has hit/miss classes, set the probability
-                    for k in range(len(hitclass)):
-                        h = hitclass[k]
-                        m = missclass[k]
-                        if h >= 0 and m >= 0:
-                            hitprob[k] = overall_hit_rate
-                            missprob[k] = 1 - overall_hit_rate
-
-                except Exception as e:
-                    # If cache analysis fails, fall back to default
-                    pass
+                # For each requesting class that has hit/miss classes, set the probability
+                for k in range(len(hitclass)):
+                    h = hitclass[k]
+                    m = missclass[k]
+                    if h >= 0 and m >= 0:
+                        hitprob[k] = overall_hit_rate
+                        missprob[k] = 1 - overall_hit_rate
 
             # Store probabilities in cache node
             if cache_node is not None and hasattr(cache_node, 'set_result_hit_prob'):
@@ -1154,8 +1161,11 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
             if polling_par == 1:
                 W = polling_qsys_1limited(arvMAPs, svcMAPs, switchMAPs)
             else:
-                # For K > 1, fall back to approximation
-                return None
+                # No polling analysis exists for K > 1, and the fallback this
+                # used to take answered an ordinary queue (QLen 0.25 against a
+                # simulated 1.48). Refused by name, as in MATLAB and the JAR.
+                raise LineUnsupportedError('MVA method unavailable for K-limited polling with K>1.',
+                                           error_id='LINE:unsupported:SchedStrategy_POLLING')
         elif polling_type_val == PollingType.DECREMENTING or polling_type_val == PollingType.DECREMENTING.value:
             W = polling_qsys_decrementing(arvMAPs, svcMAPs, switchMAPs)
         else:
@@ -1230,12 +1240,9 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         has_sink = any(nt == NodeType.SINK for nt in nodetype)
         if not (has_source and has_queue and has_sink):
             return None
-        # Match by NAME, never by value: the two Python SchedStrategy enums
-        # DISAGREE above 35 (lang.base has FSP=36, PAS=37, OI=38, then the
-        # size-based names appended at 39-42; constants has PSJF=36, FB=37,
-        # LAS=38, LRPT=39), and _normalize_sched_strategy reconciles them by
-        # name. A value comparison read a stored PSJF as LRPT and missed FB
-        # entirely, which then fell through to the size-blind AMVA path.
+        # Match by NAME, never by value: a raw int (e.g. from JSON) and a
+        # SchedStrategy member compare equal only by name across codebases.
+        # LAS is an alias of FB, so a LAS station's name already reads 'FB'.
         sized = ('SRPT', 'PSJF', 'FB', 'LAS', 'LRPT', 'SETF')
         sched = self._sn.sched
         if sched is None:
@@ -1438,9 +1445,10 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
             MATLAB: solver_mva_cacheqn_analyzer.m lines 77-91
         """
         from ...api.sn.network_struct import NodeType
-        from ...api.cache import cache_xi_fp, cache_gamma_lp, cache_miss_fpi
-        from ...api.mc.dtmc import dtmc_stochcomp
-        from ...api.sn.transforms import sn_refresh_visits
+        from ...api.da import da_cacheqn
+        from ...api.cache import cache_mva, cache_miss_fpi
+        from ...lang.base import ReplacementStrategy
+        from ...api.solvers.mva.analyzers import solver_mva_analyzer
 
         sn = self._sn
         if sn is None:
@@ -1458,146 +1466,89 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         if not cache_indices:
             return
 
-        # Get model nodes and classes
-        model_nodes = self.model.get_nodes() if hasattr(self.model, 'get_nodes') else []
-        model_classes = self.model.get_classes() if hasattr(self.model, 'get_classes') else []
-
-        # Make a copy of rtnodes to modify
-        rtnodes = sn.rtnodes.copy() if sn.rtnodes is not None else None
-        if rtnodes is None:
+        if sn.rtnodes is None:
             return
 
-        # Compute hit/miss probabilities for each cache and update routing
-        for ind in cache_indices:
+        # Get model nodes
+        model_nodes = self.model.get_nodes() if hasattr(self.model, 'get_nodes') else []
+
+        # MATLAB solver_mva_cacheqn_analyzer: the isolated-cache miss routine is
+        # the exact one (cache_mva) for method 'exact' and the FPI approximation
+        # (cache_miss_fpi) otherwise; the network is re-solved by the MVA analyzer
+        # inside the da_cacheqn fixed point on the read rates lambda.
+        def miss_exact(gamma, m, lambda_cache, ch):
+            # cache_mva is the exact law of RR/FIFO only, as in the single-cache analyzer
+            if getattr(ch, 'replacestrat', None) not in (ReplacementStrategy.RR, ReplacementStrategy.FIFO):
+                raise LineUnsupportedError('MVA does not support exact solution of the specified cache replacement policy.',
+                                           error_id='LINE:unsupported:Cache')
+            u = lambda_cache.shape[0]
+            pij = np.atleast_2d(np.asarray(cache_mva(gamma, m)[2], dtype=float))
+            pij = np.hstack([np.abs(1.0 - np.sum(pij, axis=1)).reshape(-1, 1), pij])
+            missrate = np.zeros(u)
+            for v in range(u):
+                missrate[v] = float(lambda_cache[v, :, 0] @ pij[:, 0])
+            return missrate
+
+        def miss_fpi(gamma, m, lambda_cache, ch):
+            # FPI is the RR/FIFO fixed point; LRU and h-LRU take the TTL approximations
+            # of the single-cache analyzer, any other policy is refused
+            strat = getattr(ch, 'replacestrat', None)
+            if strat in (ReplacementStrategy.RR, ReplacementStrategy.FIFO):
+                return np.asarray(cache_miss_fpi(gamma, m, lambda_cache)[1], dtype=float).ravel()
+            if strat == ReplacementStrategy.LRU:
+                from ...api.cache import cache_ttl_lrua
+                from ...api.da.cacheqn import _cache_routing_costs
+                u, n, h1 = lambda_cache.shape
+                pij = cache_ttl_lrua(lambda_cache, _cache_routing_costs(ch, u, n, h1 - 1), m)
+            elif strat == ReplacementStrategy.HLRU:
+                from ...api.cache import cache_ttl_hlru
+                pij = cache_ttl_hlru(lambda_cache, m)
+            else:
+                raise LineUnsupportedError('MVA does not support approximate solution of the specified cache replacement policy.',
+                                           error_id='LINE:unsupported:Cache')
+            pij = np.atleast_2d(np.asarray(pij, dtype=float))
+            return np.array([float(lambda_cache[v, :, 0] @ pij[:, 0]) for v in range(lambda_cache.shape[0])])
+
+        def netsolve(snit):
+            return solver_mva_analyzer(snit, self.options)
+
+        missfun = miss_exact if str(self.method).lower() == 'exact' else miss_fpi
+        _res, hitprob_pc, missprob_pc, it, sn, cacheinfo = da_cacheqn(sn, missfun, netsolve, self.options)
+        self._cacheinfo = cacheinfo
+        self._cacheqn_iter = it
+
+        for cIdx, ind in enumerate(cache_indices):
             cache_node = model_nodes[ind] if ind < len(model_nodes) else None
-            if cache_node is None:
-                continue
-
             ch = sn.nodeparam.get(ind) if sn.nodeparam else None
-            if ch is None:
-                continue
-
-            hitclass = getattr(ch, 'hitclass', None)
-            missclass = getattr(ch, 'missclass', None)
-            if hitclass is None or missclass is None:
-                continue
-
-            # Find input classes (classes that have hit/miss mappings)
-            input_classes = []
-            for r in range(K):
-                if r < len(hitclass) and r < len(missclass):
-                    hc = int(hitclass[r]) if hitclass[r] >= 0 else -1
-                    mc = int(missclass[r]) if missclass[r] >= 0 else -1
-                    if hc >= 0 and mc >= 0:
-                        input_classes.append(r)
-
-            if not input_classes:
-                continue
-
-            # Compute hit/miss probabilities using FPI (like MATLAB lines 68-71)
-            try:
-                if hasattr(cache_node, 'get_gamma_matrix'):
-                    gamma = cache_node.get_gamma_matrix(K)
-                    m_levels = cache_node._item_level_cap if hasattr(cache_node, '_item_level_cap') else np.array([1])
-
-                    # Use cache_miss_fpi to compute miss rates (MATLAB line 70)
-                    # For now, use cache_xi_fp and derive hit/miss from pi0
-                    xi, pi0, pij, it_fp = cache_xi_fp(gamma, m_levels)
-                    access_probs = np.sum(gamma, axis=1)
-                    total = np.sum(access_probs)
-                    if total > 0:
-                        access_probs = access_probs / total
-                    overall_hit_rate = np.sum(access_probs * (1 - pi0))
-                    overall_miss_rate = 1 - overall_hit_rate
-                else:
-                    # Default probabilities
-                    overall_hit_rate = 0.5
-                    overall_miss_rate = 0.5
-            except Exception:
-                overall_hit_rate = 0.5
-                overall_miss_rate = 0.5
-
-            hitprob = np.zeros(K)
-            missprob = np.zeros(K)
-            for r in input_classes:
-                hitprob[r] = overall_hit_rate
-                missprob[r] = overall_miss_rate
-
-            # Update routing matrix (MATLAB lines 78-86)
-            # For each input class, route from Cache to connected nodes with hit/miss probabilities
-            for r in input_classes:
-                hc = int(hitclass[r])
-                mc = int(missclass[r])
-
-                # Zero out the row for input class at cache
-                rtnodes[(ind) * K + r, :] = 0
-
-                # Find connected nodes
-                for jnd in range(I):
-                    if sn.connmatrix is not None and ind < sn.connmatrix.shape[0] and jnd < sn.connmatrix.shape[1]:
-                        if sn.connmatrix[ind, jnd]:
-                            # Route to hit class with hit probability
-                            rtnodes[(ind) * K + r, (jnd) * K + hc] = hitprob[r]
-                            # Route to miss class with miss probability
-                            rtnodes[(ind) * K + r, (jnd) * K + mc] = missprob[r]
-
+            hitprob = hitprob_pc[cIdx, :].copy()
+            missprob = missprob_pc[cIdx, :].copy()
             # Set hit/miss probs on cache node for result reporting
-            if hasattr(cache_node, 'set_result_hit_prob'):
+            if cache_node is not None and hasattr(cache_node, 'set_result_hit_prob'):
                 cache_node.set_result_hit_prob(hitprob)
                 cache_node.set_result_miss_prob(missprob)
-
             # exact hit/miss probs stored in sn.nodeparam so getAvgNode avoids stale values from a previous run (MATLAB sn is value-type, so python-only need).
-            ch.actualhitprob = hitprob.copy()
-            ch.actualmissprob = missprob.copy()
-
-        # Update sn.rtnodes
-        sn.rtnodes = rtnodes
-
-        # Recompute sn.rt using stochastic complement (MATLAB line 87)
-        stateful_nodes = np.where(sn.isstateful)[0] if sn.isstateful is not None else np.arange(I)
-        stateful_nodes_classes = []
-        for sf_idx in stateful_nodes:
-            for k in range(K):
-                stateful_nodes_classes.append(sf_idx * K + k)
-        stateful_nodes_classes = np.array(stateful_nodes_classes, dtype=int)
-
-        try:
-            new_rt = dtmc_stochcomp(rtnodes, stateful_nodes_classes)
-            sn.rt = new_rt
-            # CRITICAL: Also update rt_visits since sn_refresh_visits uses it
-            # (if it exists) instead of sn.rt
-            if hasattr(sn, 'rt_visits') and sn.rt_visits is not None:
-                sn.rt_visits = new_rt.copy()
-        except Exception:
-            pass
-
-        # Refresh visits (MATLAB line 89)
-        try:
-            sn_refresh_visits(sn)
-        except Exception:
-            pass
+            if ch is not None:
+                ch.actualhitprob = hitprob.copy()
+                ch.actualmissprob = missprob.copy()
 
         # Recompute self.demands with updated visits
         # This replicates the logic from __init__ lines 185-200
-        try:
-            # Reset demands to 1/rates
-            nonzero = self.rates > 0
-            self.demands = np.zeros_like(self.rates)
-            self.demands[nonzero] = 1.0 / self.rates[nonzero]
+        # Reset demands to 1/rates
+        nonzero = self.rates > 0
+        self.demands = np.zeros_like(self.rates)
+        self.demands[nonzero] = 1.0 / self.rates[nonzero]
 
-            # Apply visits to demands (D = V / mu)
-            if hasattr(sn, 'visits') and sn.visits is not None:
-                visits_combined = np.zeros_like(self.demands)
-                stationToStateful = np.asarray(sn.stationToStateful, dtype=int).flatten()
-                for chain_id, visits_chain in sn.visits.items():
-                    if isinstance(visits_chain, np.ndarray):
-                        for station_idx in range(self.nstations):
-                            stateful_idx = stationToStateful[station_idx]
-                            if stateful_idx < visits_chain.shape[0]:
-                                visits_combined[station_idx, :] += visits_chain[stateful_idx, :]
-                self.demands = self.demands * visits_combined
-        except Exception:
-            pass
+        # Apply visits to demands (D = V / mu)
+        if hasattr(sn, 'visits') and sn.visits is not None:
+            visits_combined = np.zeros_like(self.demands)
+            stationToStateful = np.asarray(sn.stationToStateful, dtype=int).flatten()
+            for chain_id, visits_chain in sn.visits.items():
+                if isinstance(visits_chain, np.ndarray):
+                    for station_idx in range(self.nstations):
+                        stateful_idx = stationToStateful[station_idx]
+                        if stateful_idx < visits_chain.shape[0]:
+                            visits_combined[station_idx, :] += visits_chain[stateful_idx, :]
+            self.demands = self.demands * visits_combined
 
     def _run_cache_qn_analysis(self):
         """
@@ -1647,60 +1598,42 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
     def _compute_cache_item_prob(self, cache_indices):
         """Populate per-item cache occupancy on cache nodes for getAvgItemTable.
 
-        LRU uses the scalable TTL algorithm; RR/FIFO use the exact product-form
-        recursion, skipped (NaN, with a warning) for more than 10 items.
+        MATLAB solver_mva_cacheqn_analyzer: itemprob = da_cacheqn_itemprob(cacheinfo, ci)
+        on the CONVERGED isolated-cache inputs (lambda_cache, Rcost, gamma) of
+        da_cacheqn. LRU uses the scalable TTL algorithm; RR/FIFO use the exact
+        product-form recursion, skipped (NaN, with a warning) for more than 10 items.
         """
-        from ...api.cache import cache_gamma_lp, cache_ttl_lrua, cache_prob_erec
-        from ...lang.base import ReplacementStrategy
+        from ...api.da import da_cacheqn_itemprob
         sn = self._sn
+        cacheinfo = getattr(self, '_cacheinfo', None)
+        if cacheinfo is None:
+            return
         model_nodes = self.model.get_nodes() if hasattr(self.model, 'get_nodes') else []
-        for ind in cache_indices:
+        for ci, ind in enumerate(cacheinfo['node']):
             cache_node = model_nodes[ind] if ind < len(model_nodes) else None
             ch = sn.nodeparam.get(ind) if sn.nodeparam else None
-            if cache_node is None or ch is None:
+            item_prob = da_cacheqn_itemprob(cacheinfo, ci)
+            if item_prob is None:
                 continue
-            cap_raw = getattr(ch, 'itemcap', None)
-            if cap_raw is None:
-                cap_raw = getattr(ch, 'cap', [1])
-            if np.isscalar(cap_raw) or (isinstance(cap_raw, np.ndarray) and cap_raw.ndim == 0):
-                m = np.array([int(cap_raw)])
-            else:
-                m = np.asarray(cap_raw).ravel()
-            n = int(getattr(ch, 'nitems', 0))
-            h = len(m)
-            if n <= 0 or h <= 0:
-                continue
-            replacestrat = getattr(ch, 'replacestrat', ReplacementStrategy.RR)
-            pread = getattr(ch, 'pread', None)
-            # Build read-rate tensor [R x n x (h+1)]; occupancy is scale-invariant
-            # so a unit reference rate is sufficient.
-            R = self.nclasses
-            lambd = np.zeros((R, n, h + 1))
-            for v in range(R):
-                if pread is not None and v < len(pread) and pread[v] is not None:
-                    pread_v = np.asarray(pread[v]).ravel()
-                    for k in range(min(n, len(pread_v))):
-                        for l in range(h + 1):
-                            lambd[v, k, l] = pread_v[k]
-            Rcost = getattr(ch, 'accost', None)
-            if Rcost is None:
-                def _default_routing(h):
-                    mat = np.diag(np.ones(h), 1)
-                    mat[h, h] = 1.0
-                    return mat
-                Rcost = [[_default_routing(h) for _ in range(n)] for _ in range(R)]
-            if replacestrat == ReplacementStrategy.LRU:
-                item_prob = cache_ttl_lrua(lambd, Rcost, m)
-            elif n > 10:
-                line_warning('solver_mva_cacheqn_analyzer',
-                             'Per-item cache occupancy (getAvgItemTable) requires the exact algorithm for RR/FIFO and is skipped for caches with more than 10 items (%d items); reporting NaN.' % n)
-                item_prob = np.full((n, h + 1), np.nan)
-            else:
-                gamma, _, _, _, _ = cache_gamma_lp(lambd, Rcost)
-                item_prob = cache_prob_erec(gamma, m)
-            if hasattr(cache_node, 'set_result_item_prob'):
+            if cache_node is not None and hasattr(cache_node, 'set_result_item_prob'):
                 cache_node.set_result_item_prob(item_prob)
-            ch.actualitemprob = item_prob
+            if ch is not None:
+                ch.actualitemprob = item_prob
+
+    def _print_completion_banner(self, result):
+        """Print the completion banner for an analyzer that returns before the common tail of runAnalyzer.
+
+        MATLAB's PythonBackend suppresses its own banner because the native solver prints one, so a
+        silent early return leaves a lang='python' result table with no solver header at all.
+        """
+        if not self.options.verbose:
+            return
+        from ..base import method_label
+        from line_solver.solvers.base import print_solver_banner
+        label = method_label(self.options.method, result.get('method'))
+        py_version = '%d.%d.%d' % sys.version_info[:3]
+        print_solver_banner(f"MVA analysis [method: {label}; type: {method_type('MVA', label)}; lang: python; "
+                            f"env: {py_version}] completed in {result.get('runtime', 0.0):.6f}s.")
 
     def _run_retrieval_analysis(self):
         """Run FPI analysis for a delayed-hit cache with a retrieval system."""
@@ -1742,17 +1675,23 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
                     if hasattr(node, 'set_result_residt'):
                         node.set_result_residt(res.expected_latency[0, :])
                 break
-        M = self.nstations
+        # AN from the flows; a zero matrix reported ArvR 0 at every station of a retrieval model. The open analyzer
+        # folds every fetch into the read-class column, which sn.rt does not route, so it returns its own fetch AN
+        AN = getattr(res, 'AN', None)
+        if AN is None:
+            from ...api.sn.getters import sn_get_arvr_from_tput
+            AN = sn_get_arvr_from_tput(self._sn, res.TN, res.TN)
         self._result = {
             'QN': res.QN, 'UN': res.UN, 'RN': res.RN, 'TN': res.TN,
             'CN': res.RN.copy(), 'XN': np.asarray(res.XN).ravel(),
-            'AN': np.zeros((M, self.nclasses)), 'WN': res.RN.copy(),
+            'AN': AN, 'WN': res.RN.copy(),
             'lG': res.lG, 'runtime': res.runtime, 'iter': 1, 'method': 'fpi'
         }
         return self._result
 
     def _run_cache_analysis(self):
         """Run specialized cache analysis for Source-Cache-Sink models."""
+        t0 = time.time()
         from ...api.sn.network_struct import NodeType
         from ...api.cache import cache_prob_fpi, cache_ttl_lrua, cache_gamma_lp
         from ...lang.base import ReplacementStrategy
@@ -1832,8 +1771,8 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         # Compute gamma using cache_gamma_lp
         try:
             gamma, _, _, _, _ = cache_gamma_lp(lambd, Rcost)
-        except Exception:
-            # Fall back to simple gamma computation
+        except ValueError:
+            # access structure is not a tree; fall back to simple gamma computation
             gamma = np.zeros((n, h))
             for k in range(n):
                 for l in range(h):
@@ -1841,60 +1780,52 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
 
         # Choose algorithm based on replacement strategy
         pij = None
-        try:
-            if replacestrat in (ReplacementStrategy.RR, ReplacementStrategy.FIFO):
-                # Use Fixed Point Iteration method
-                pij = cache_prob_fpi(gamma, m)
-            elif replacestrat == ReplacementStrategy.LRU:
-                # MMAP: per-mark MAPs make requests non-IRM, LRU(m)-MAP TTL (Gast-Van Houdt 2017); i.i.d. sequence-exact TTL; mirrors solver_mva_cache_analyzer.
-                D0c = None
-                markidx = getattr(sn, 'markidx', None)
-                if (markidx is not None and source_ist < markidx.shape[0]
-                        and np.any(markidx[source_ist, :] > 0)):
-                    carrier = int(np.where(markidx[source_ist, :] > 0)[0][0])
-                    Dcell = sn.proc[source_ist][carrier]
-                    D0 = np.atleast_2d(np.asarray(Dcell[0], dtype=float))
-                    D1agg = np.atleast_2d(np.asarray(Dcell[1], dtype=float))
-                    d = D0.shape[0]
-                    allmarked = True
-                    D0c, D1c = [], []
-                    for k in range(n):
-                        D1k = np.zeros((d, d))
-                        for v in range(R):
-                            if pread is not None and v < len(pread) and pread[v] is not None:
-                                pv = np.asarray(pread[v]).ravel()
-                                pk = float(pv[k]) if k < len(pv) else 0.0
-                                if markidx[source_ist, v] > 0:
-                                    Dm = np.atleast_2d(np.asarray(
-                                        Dcell[1 + int(markidx[source_ist, v])], dtype=float))
-                                    D1k = D1k + pk * Dm
-                                elif source_rate[v] > 0 and pk > 0:
-                                    allmarked = False  # unmarked reader mixed in
-                        D0c.append(D0 + D1agg - D1k)
-                        D1c.append(D1k)
-                    if not allmarked:
-                        D0c = None
-                if D0c is not None:
-                    from ...api.cache import cache_ttl_lrum_map
-                    pij, _ = cache_ttl_lrum_map(D0c, D1c, m)
-                else:
-                    # Use TTL-based LRU approximation
-                    pij = cache_ttl_lrua(lambd, Rcost, m)
-            elif replacestrat == ReplacementStrategy.HLRU:
-                # h-LRU / LRU(m) characteristic-time approximation (linear
-                # list topology; mirrors MATLAB solver_mva_cache_analyzer)
-                from ...api.cache import cache_ttl_hlru
-                pij = cache_ttl_hlru(lambd, m)
+        if replacestrat in (ReplacementStrategy.RR, ReplacementStrategy.FIFO):
+            # Use Fixed Point Iteration method
+            pij = cache_prob_fpi(gamma, m)
+        elif replacestrat == ReplacementStrategy.LRU:
+            # MMAP: per-mark MAPs make requests non-IRM, LRU(m)-MAP TTL (Gast-Van Houdt 2017); i.i.d. sequence-exact TTL; mirrors solver_mva_cache_analyzer.
+            D0c = None
+            markidx = getattr(sn, 'markidx', None)
+            if (markidx is not None and source_ist < markidx.shape[0]
+                    and np.any(markidx[source_ist, :] > 0)):
+                carrier = int(np.where(markidx[source_ist, :] > 0)[0][0])
+                Dcell = sn.proc[source_ist][carrier]
+                D0 = np.atleast_2d(np.asarray(Dcell[0], dtype=float))
+                D1agg = np.atleast_2d(np.asarray(Dcell[1], dtype=float))
+                d = D0.shape[0]
+                allmarked = True
+                D0c, D1c = [], []
+                for k in range(n):
+                    D1k = np.zeros((d, d))
+                    for v in range(R):
+                        if pread is not None and v < len(pread) and pread[v] is not None:
+                            pv = np.asarray(pread[v]).ravel()
+                            pk = float(pv[k]) if k < len(pv) else 0.0
+                            if markidx[source_ist, v] > 0:
+                                Dm = np.atleast_2d(np.asarray(
+                                    Dcell[1 + int(markidx[source_ist, v])], dtype=float))
+                                D1k = D1k + pk * Dm
+                            elif source_rate[v] > 0 and pk > 0:
+                                allmarked = False  # unmarked reader mixed in
+                    D0c.append(D0 + D1agg - D1k)
+                    D1c.append(D1k)
+                if not allmarked:
+                    D0c = None
+            if D0c is not None:
+                from ...api.cache import cache_ttl_lrum_map
+                pij, _ = cache_ttl_lrum_map(D0c, D1c, m)
             else:
-                # Default to FPI
-                pij = cache_prob_fpi(gamma, m)
-        except Exception:
-            # Fall back to simple approximation
-            total_cap = np.sum(m)
-            hit_prob = min(total_cap / n, 1.0) if n > 0 else 0.0
-            pij = np.zeros((n, h + 1))
-            pij[:, 0] = 1 - hit_prob  # miss probability
-            pij[:, 1:] = hit_prob / h if h > 0 else 0
+                # Use TTL-based LRU approximation
+                pij = cache_ttl_lrua(lambd, Rcost, m)
+        elif replacestrat == ReplacementStrategy.HLRU:
+            # h-LRU / LRU(m) characteristic-time approximation (linear
+            # list topology; mirrors MATLAB solver_mva_cache_analyzer)
+            from ...api.cache import cache_ttl_hlru
+            pij = cache_ttl_hlru(lambd, m)
+        else:
+            raise LineUnsupportedError('MVA does not support approximate solution of the specified cache replacement policy.',
+                                       error_id='LINE:unsupported:Cache')
 
         # Compute miss rates per class
         miss_rate = np.zeros(R)
@@ -1989,9 +1920,12 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
             'AN': AN,
             'WN': WN,
             'lG': np.nan,
-            'runtime': 0.0,
+            'runtime': time.time() - t0,
             'iter': 1,
-            'method': 'cache'
+            # the label solver_mva_cache_analyzer.m reports: fpi for RR/FIFO, ttl for LRU
+            'method': ('fpi' if replacestrat in (ReplacementStrategy.RR, ReplacementStrategy.FIFO)
+                       else 'ttl' if replacestrat == ReplacementStrategy.LRU
+                       else self.options.method)
         }
 
         return self._result
@@ -2096,8 +2030,8 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         Nchain = np.asarray(dem.Nchain, dtype=float).ravel()
         SCVchain = np.asarray(dem.SCVchain, dtype=float).reshape(M, C)
         if np.any(np.isinf(Nchain)):
-            raise ValueError('SJN scheduling is supported by SolverMVA only in closed models, '
-                             'the open case has no population recursion.')
+            raise LineUnsupportedValueError('SJN scheduling is supported by SolverMVA only in closed models, '
+                             'the open case has no population recursion.', error_id='LINE:unsupported:OpenClass')
 
         sched = self.sched
         rows = []
@@ -2115,8 +2049,8 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
                 continue
             if code == SchedStrategy.SJF.value:
                 if nsrv != 1:
-                    raise ValueError('SJN scheduling at station %d requires a single server, the '
-                                     'response time equation is a single-server one.' % (i + 1))
+                    raise LineUnsupportedValueError('SJN scheduling at station %d requires a single server, the '
+                                     'response time equation is a single-server one.' % (i + 1), error_id='LINE:unsupported:MultiServer')
                 sjnrows.append(len(rows))
             elif code in (SchedStrategy.PS.value, SchedStrategy.FCFS.value,
                           SchedStrategy.SIRO.value, SchedStrategy.LCFSPR.value):
@@ -2125,8 +2059,8 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
                                      'remaining stations with the single-server MVA equation.'
                                      % (i + 1, nsrv))
             else:
-                raise ValueError('The SJN analyzer does not support %s scheduling at the other '
-                                 'stations.' % str(sv))
+                raise LineUnsupportedValueError('The SJN analyzer does not support %s scheduling at the other '
+                                 'stations.' % str(sv), error_id='LINE:unsupported:Scheduling')
             rows.append(i)
 
         L = STchain[rows, :] * Vchain[rows, :]
@@ -2549,6 +2483,11 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
 
     def runAnalyzer(self):
         """Run the MVA analysis."""
+        # a non-Markovian reneging patience is refused by name, also with checks off
+        from ...api.sn.patience import sn_patience_refusal
+        _pat_why = sn_patience_refusal(self.model.getStruct()) if hasattr(self.model, 'getStruct') else ''
+        if _pat_why:
+            raise LineUnsupportedError(_pat_why, error_id='LINE:unsupported:Structure')
         # MODEL TRANSFORMATION, opt-in through options.config['transform']. The
         # strategy rewrites the model into subproblems, TransformSolveMixin
         # solves each with an instance of THIS solver and maps the metrics back,
@@ -2558,9 +2497,12 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
             return self._result
         # A fresh analysis invalidates any prior unstable-utilization cap.
         self._unstable_util_capped = False
+        # concrete closed form the exact open qsys arm used (mm1, mmk, ...), reported as the resolved method like
+        # MATLAB solver_mva_qsys_analyzer's actualmethod; None everywhere else
+        _qsys_actual = None
         # last AMVA iteration count, published as result['iter']; None for non-iterative (exact) paths, which is not an error.
         self._lastiter = None
-        # iteration budget the handler used (not always options.iter_max, e.g. hardcoded linearizer maxiter=1000); None if unknown, convergence check skipped.
+        # iteration budget the handler used (the linearizers count their nested sweeps against options.iter_max); None if unknown, convergence check skipped.
         self._lastiterbudget = None
         # authoritative convergence flag overrides the count-vs-budget heuristic; see _kb/06-solver-catalog.md MVA AMVA convergence flag vs iteration count.
         self._lastconverged = None
@@ -2570,11 +2512,11 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
             if np.any(np.isinf(np.asarray(self.njobs, dtype=float))):
                 # without the rejection the generic AMVA path would silently solve the station as
                 # if it were size-blind, which is not what SJF means
-                raise ValueError(
+                raise LineUnsupportedValueError(
                     'SolverMVA supports shortest-job-next (SJF) scheduling only in closed models, '
                     'the conditional waiting time equation being a population recursion. Use '
                     'SolverLDES, or SolverMVA with SRPT or PSJF for the preemptive size-based '
-                    'open queue.')
+                    'open queue.', error_id='LINE:unsupported:OpenClass')
             return self._run_sjn()
         # Marie aggregation-decomposition for closed FCFS Coxian service; see _kb/06-solver-catalog.md MVA method='marie' section.
         _m0 = str(getattr(self.options, 'method', 'default')).lower()
@@ -2659,11 +2601,11 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
                         _hit = _nm
                         break
                 if _hit is not None:
-                    raise RuntimeError(
+                    raise LineUnsupportedError(
                         "SolverMVA does not support the %s process used by this "
                         "model (not in the MVA feature set). Use SolverMAM for "
                         "MAP/Gamma service, or SolverCTMC/SolverSSA. This matches "
-                        "MATLAB SolverMVA." % _hit)
+                        "MATLAB SolverMVA." % _hit, error_id='LINE:unsupported:Process')
 
         # QNA (two-moment decomposition) is reachable only by explicit request;
         # solver_mva_analyzer routes it the same way in MATLAB and the JAR.
@@ -2693,6 +2635,7 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
                 'runtime': getattr(ret, 'runtime', 0.0),
                 'method': 'qna', 'iter': getattr(ret, 'it', 1),
             }
+            self._print_completion_banner(self._result)
             return self._result
 
         # RQT (robust queueing theory) is reachable only by explicit request;
@@ -2723,6 +2666,7 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
                 'runtime': getattr(ret, 'runtime', 0.0),
                 'method': 'rqt', 'iter': getattr(ret, 'it', 1),
             }
+            self._print_completion_banner(self._result)
             return self._result
 
         # RQNA auto-selected for multi-queue bursty open nets; single-queue Source-Queue-Sink routes to qsys path (gm1/gig1), matching MATLAB/JAR dispatch.
@@ -2762,6 +2706,7 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
                 'runtime': getattr(ret, 'runtime', 0.0),
                 'method': 'rqna', 'iter': 1,
             }
+            self._print_completion_banner(self._result)
             return self._result
 
         noi_idx, oi_exact = self._resolve_oi_path(_method)
@@ -2785,6 +2730,7 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
                 'runtime': result.get('runtime', 0.0),
                 'method': result.get('method', 'oi'), 'iter': result.get('iter', 1),
             }
+            self._print_completion_banner(self._result)
             return self._result
 
         # Check for delayed-hit cache with a retrieval system (FPI algorithms + latency)
@@ -2793,6 +2739,7 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
             line_debug("Delayed-hit retrieval cache, routing to retrieval_analyzer", options=self.options)
             result = self._run_retrieval_analysis()
             if result is not None:
+                self._print_completion_banner(result)
                 return result
 
         # Check for cache-only networks and handle specially
@@ -2800,6 +2747,7 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
             line_debug("Non-reentrant cache (Source-Cache-Sink), routing to cache_analyzer", options=self.options)
             result = self._run_cache_analysis()
             if result is not None:
+                self._print_completion_banner(result)
                 return result
 
         # Check for cache networks with class switching (hit/miss classes)
@@ -2817,6 +2765,7 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
                        "qsys_sizebased_analyzer", options=self.options)
             result = self._run_sizebased_analysis()
             if result is not None:
+                self._print_completion_banner(result)
                 return result
 
         # Check for polling systems and handle specially
@@ -2824,6 +2773,7 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
             line_debug("Multiclass open polling system, routing to polling_analyzer", options=self.options)
             result = self._run_polling_analysis()
             if result is not None:
+                self._print_completion_banner(result)
                 return result
             # Fall through to standard analysis if polling handling failed
 
@@ -3103,6 +3053,11 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
                             and (self._sn is None or _sn_has_pf(self._sn))
                             and np.all(N == np.floor(N))):
                         method = 'exact'
+                    elif (_cd is None and _jd is None and len(N) > 0 and np.all(np.isinf(N))
+                            and (self._sn is None or _sn_has_pf(self._sn))):
+                        # open product-form LD network: independent birth-death queues, exact for free, while AMVA
+                        # reads alpha at the mean queue length (M/M/3 as alpha=[1,2,3] gave 4.0, exact 4.989).
+                        method = 'exact'
                     else:
                         method = 'amva'
                 elif (self.network_type == 'open' and M == 1 and R >= 2
@@ -3208,6 +3163,21 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
                 AN = TN.copy()
                 used_chain_deaggregation = True
 
+            elif method == 'mvablo':
+                # Akyildiz MVABLO for a closed single-class BAS network; mirrors MATLAB solver_mvablo.m
+                line_debug("Using MVABLO method, calling solver_mvablo", options=self.options)
+                from ...api.solvers.mva.mvablo import solver_mvablo
+                _im = getattr(self.options, 'iter_max', None) or getattr(self.options, 'max_iter', None) or 1000
+                result = solver_mvablo(self._sn, tol=float(self.options.tol), iter_max=int(_im))
+                QN, UN, RN, TN = result.Q, result.U, result.R, result.T
+                XN = np.asarray(result.X).flatten()
+                AN = TN.copy()
+                # solver_mvablo warns itself on a non-converged population; its count spans
+                # every population, so the count-vs-budget test must not apply
+                self._lastiter = result.it
+                self._lastconverged = True
+                used_chain_deaggregation = True
+
             elif method in ('sum', 'esum'):
                 # summation method (SUM/ESUM) for closed, closing method for open/mixed; mirrors MATLAB solver_mva_sum.m.
                 from ...api.sn import sn_get_demands_chain, sn_deaggregate_chain_results
@@ -3249,7 +3219,7 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
                         scv_sensitive.append(sval in (SchedStrategy.FCFS.value,
                                                       SchedStrategy.SIRO.value))
                     else:
-                        raise ValueError('The summation method does not support this scheduling strategy.')
+                        raise LineUnsupportedValueError('The summation method does not support this scheduling strategy.', error_id='LINE:unsupported:Scheduling')
 
                 rows = np.asarray(rows, dtype=int)
                 L = STchain[rows, :] * Vchain[rows, :]
@@ -3606,6 +3576,7 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
                     mu = float(self.rates[q_idx, 0])
                     nserv = mi[0] if len(mi) > 0 else 1.0
                     k = 1 if not np.isfinite(nserv) else int(nserv)
+                    cs = _qsys_insensitive_cs(self._sn, q_idx, ca, cs, k)
 
                     from ...constants import ProcessType as _PT
                     is_bmap = (src_idx is not None and self._sn.procid is not None
@@ -3619,13 +3590,18 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
                         result = {'W': W_x}
                         lambda_r = lambda_batch * E_X  # effective job arrival rate
                         src_rate = lambda_r
+                        _qsys_actual = 'mxm1'
                     elif ca == 1.0 and cs == 1.0 and k == 1:
                         result = qsys_mm1(lambda_r, mu)
+                        _qsys_actual = 'mm1'
                     elif ca == 1.0 and cs == 1.0 and k > 1:
                         result = qsys_mmk(lambda_r, mu, k)
+                        _qsys_actual = 'mmk'
                     elif ca == 1.0 and k == 1:
                         result = qsys_mg1(lambda_r, mu, cs)
+                        _qsys_actual = 'mg1'
                     elif cs == 1.0 and k == 1:
+                        _qsys_actual = 'gm1'
                         # exact PH/M/1 only when sn.proc holds the arrival law itself; a non-Markovian arrival gets an Erlang-n SCV fit, so falls to the exact LST sigma-root.
                         result = None
                         _src_is_markovian = (src_idx is not None
@@ -3643,7 +3619,7 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
                                     'Wq': res_ph['mean_waiting_time'],
                                     'rho': res_ph['utilization'],
                                 }
-                        except Exception:
+                        except (ValueError, ArithmeticError, np.linalg.LinAlgError):
                             result = None
                         if result is None:
                             # general exact G/M/1 sigma-root via the arrival's LST (sn.lst); falls to qsys_gg1 only absent an LST.
@@ -3658,11 +3634,13 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
                         from ...api.qsys import qsys_gigk_approx
                         _Wg, _ = qsys_gigk_approx(lambda_r, mu, ca, cs, k)
                         result = {'W': _Wg}
+                        _qsys_actual = 'gigk'
                     else:
                         # G/G/1 KLB approximation (matches MATLAB default 'gig1.klb')
                         from ...api.qsys import qsys_gig1_approx_klb
                         _Wg, _ = qsys_gig1_approx_klb(lambda_r, mu, ca, cs)
                         result = {'W': _Wg}
+                        _qsys_actual = 'gig1.klb'
 
                     # RespT/QLen are per-visit, the system throughput is the external
                     # arrival rate and the queue throughput the effective one; mirrors
@@ -3783,7 +3761,7 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
                         pf_params = sn_get_product_form_chain_params(self._sn)
                         L_pf = pf_params.D  # Queue demands only (Mq x C)
                         N_pf = pf_params.N.flatten()  # Chain populations
-                        Z_pf = pf_params.Z.flatten() if pf_params.Z.ndim > 1 else pf_params.Z  # Delay demands
+                        Z_pf = np.sum(np.atleast_2d(pf_params.Z), axis=0) if pf_params.Z.ndim > 1 else pf_params.Z  # Delay demands (Mz x C summed over delays)
                         S_pf = pf_params.S.flatten()  # Servers at queues
                         lambda_pf = pf_params.lambda_vec.flatten()
 
@@ -3814,10 +3792,10 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
                         else:
                             Qchain_out, Uchain_out, Wchain_out, Tchain_out, Cchain_out, Xchain_out, iters = pfqn_linearizermx(
                                 lambda_pf, L_pf, N_pf, Z_pf, S_pf, sched_list,
-                                tol=1e-4, maxiter=1000, method='egflin'
+                                tol=self.options.tol, maxiter=int(self.options.max_iter), method='egflin'
                             )
                             self._lastiter = iters
-                            self._lastiterbudget = 1000
+                            self._lastiterbudget = int(self.options.max_iter)
 
                         # Build full station chain results
                         Qchain = np.zeros((self.nstations, C_chains))
@@ -3995,10 +3973,10 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
                         lambda_chain = np.zeros(C_chains)
                         Qchain_out, Uchain_out, Wchain_out, Tchain_out, Cchain_out, Xchain_out, iters = pfqn_linearizermx(
                             lambda_chain, L_chain_queues, Nchain, Z_chain, S_queue, sched_list,
-                            tol=1e-4, maxiter=1000, method='egflin'
+                            tol=self.options.tol, maxiter=int(self.options.max_iter), method='egflin'
                         )
                         self._lastiter = iters
-                        self._lastiterbudget = 1000
+                        self._lastiterbudget = int(self.options.max_iter)
 
                         # Build full station chain results
                         Qchain = np.zeros((self.nstations, C_chains))
@@ -4314,9 +4292,9 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
                 # correction; MATLAB solver_amva.m:160 rejects multiserver here.
                 from ...api.pfqn import pfqn_aql
                 if self._amva_multiserver_rule(mi)[0] > 1:
-                    raise ValueError(
+                    raise LineUnsupportedValueError(
                         "AQL cannot handle multi-server stations. "
-                        "Try with the 'default' or 'lin' methods.")
+                        "Try with the 'default' or 'lin' methods.", error_id='LINE:unsupported:MultiServer')
                 _aql_tol = getattr(self.options, 'tol', None) or 1e-7
                 _aql_imax = getattr(self.options, 'iter_max', None) or 1000
                 XN_out, _aqlCN, QN_out, UN_out, RN_out, TN_out, _aqlAN = pfqn_aql(
@@ -4338,9 +4316,9 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
                 from ...api.pfqn import pfqn_qsa
                 from ...lang.base import SchedStrategy as _SchedBase
                 if self._amva_multiserver_rule(mi)[0] > 1:
-                    raise ValueError(
+                    raise LineUnsupportedValueError(
                         "QSA cannot handle multi-server stations. "
-                        "Try with the 'default' or 'lin' methods.")
+                        "Try with the 'default' or 'lin' methods.", error_id='LINE:unsupported:MultiServer')
                 _qsa_sched = [self.sched[q_idx] if (self.sched is not None and q_idx in self.sched)
                               else _SchedBase.PS for q_idx in queue_indices]
                 _qsa_tol = getattr(self.options, 'tol', None) or 1e-10
@@ -4675,9 +4653,41 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
                                 has_class_switching_lin = True
                                 break
 
-                    if has_class_switching_lin:
-                        # For class-switching networks, use chain-level approach
-                        # MATLAB uses chain aggregation + solver_amvald + disaggregation
+                    _mi_fin = np.asarray(mi, dtype=float).ravel() if mi is not None else np.array([1.0])
+                    _mi_fin = _mi_fin[np.isfinite(_mi_fin)]
+                    _il = self._interlock_matrix()
+                    if (has_class_switching_lin and (_mi_fin.size == 0 or np.max(_mi_fin) <= 1)
+                            and (_il is None or np.size(_il) == 0)):
+                        # MATLAB solver_amva.m runs the linearizer family on the
+                        # CHAIN-aggregated product-form parameters when the queues
+                        # are single-server, class switching or not; only a
+                        # multiserver default rule, class/joint dependence or an
+                        # interlock goes to solver_amvald. Sending every
+                        # class-switching network there returned the qd answer
+                        # under the linearizer's name: an LN layer read 0.49027
+                        # against MATLAB's 0.49183 (51-replication, BUG-103).
+                        from ...api.solvers.mva.analyzers import solver_amva as _api_amva
+                        from ...api.solvers.mva.handler import SolverMVAOptions as _ApiOpts
+                        _o = _ApiOpts()
+                        _o.method = method
+                        _o.tol = self.options.tol
+                        _o.iter_tol = self.options.iter_tol
+                        _o.iter_max = self.options.max_iter
+                        _o.init_sol = getattr(self.options, 'init_sol', None)
+                        _o.config = getattr(self.options, 'config', None)
+                        _r = _api_amva(self._sn, _o)
+                        self._lastiter = getattr(_r, 'it', None)
+                        self._lastiterbudget = None
+                        QN = np.asarray(_r.Q, dtype=float)
+                        UN = np.asarray(_r.U, dtype=float)
+                        RN = np.asarray(_r.R, dtype=float)
+                        TN = np.asarray(_r.T, dtype=float)
+                        XN = np.asarray(_r.X, dtype=float).flatten()
+                        AN = TN.copy()
+                        used_chain_deaggregation = True
+                    elif has_class_switching_lin:
+                        # Multiserver, class/joint-dependent or interlocked: MATLAB
+                        # takes solver_amvald on the chain basis here too.
                         from ...api.solvers.mva.amvald import solver_amvald, AmvaldOptions
                         from ...api.sn import sn_get_demands_chain, sn_deaggregate_chain_results
 
@@ -4760,17 +4770,17 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
                                 if np.isfinite(N_arr[r]):
                                     alphaM[r] = 0.6 + 1.4 * np.exp(-8 * np.exp(-0.8 * N_arr[r]))
                             result = pfqn_egflinearizer(L, N, Z, sched_type,
-                                                        self.options.tol, 1000, alphaM)
+                                                        self.options.tol, int(self.options.max_iter), alphaM)
                         elif method == 'gflin':
                             result = pfqn_gflinearizer(L, N, Z, sched_type,
-                                                       self.options.tol, 1000, 2.0)
+                                                       self.options.tol, int(self.options.max_iter), 2.0)
                         else:  # lin
                             result = pfqn_linearizer(L, N, Z, sched_type,
-                                                     self.options.tol, 1000)
+                                                     self.options.tol, int(self.options.max_iter))
 
                         QN_out, UN_out, WN_out, TN_out, CN_out, XN_out, iters = result
                         self._lastiter = iters
-                        self._lastiterbudget = 1000
+                        self._lastiterbudget = int(self.options.max_iter)
 
                         for idx, q_idx in enumerate(queue_indices):
                             QN[q_idx, :] = QN_out[idx, :]
@@ -4943,7 +4953,7 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
             else:
                 # Default to exact MVA
                 result = pfqn_mva(L, N, Z, mi)
-                XN_out, CN_out, QN_out, UN_out, RN_out, TN_out, AN_out = result
+                XN_out, CN_out, QN_out, UN_out, RN_out, TN_out, AN_out = result[:7]
 
                 for idx, q_idx in enumerate(queue_indices):
                     QN[q_idx, :] = QN_out[idx, :]
@@ -4996,6 +5006,7 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
                 sn_scv = self._sn.scv if self._sn.scv is not None else np.ones((self.nstations, R))
                 ca = np.sqrt(sn_scv[source_indices[0], 0]) if len(source_indices) > 0 and sn_scv[source_indices[0], 0] > 0 else 1.0
                 cs = np.sqrt(sn_scv[queue_indices[0], 0]) if sn_scv[queue_indices[0], 0] > 0 else 1.0
+                cs = _qsys_insensitive_cs(self._sn, queue_indices[0], ca, cs, k)
 
                 # Method selection with default resolution (matches MATLAB)
                 if method == 'default':
@@ -5049,7 +5060,7 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
                             if pie_p is not None and D0p is not None:
                                 res_ph = qsys_phm1(pie_p, D0p, mu)
                                 Rscalar = res_ph['mean_sojourn_time']
-                        except Exception:
+                        except (ValueError, ArithmeticError, np.linalg.LinAlgError):
                             Rscalar = None
                     if Rscalar is None:
                         Rscalar = _gm1_lst_sojourn(self._sn, src_idx, mu)
@@ -5108,9 +5119,14 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
                         from ...api.qsys import qsys_erlanga, qsys_mgisrgi_whitt
                         h = sn_patience_handles(self._sn, qi0, 0)
                         if h is None:
-                            raise RuntimeError(
-                                "method '%s' needs a reneging patience law on the queue" % method)
-                        if method == 'erlanga' or h['isExponential']:
+                            raise LineUnsupportedError(
+                                "method '%s' needs a reneging patience law on the queue" % method, error_id='LINE:unsupported:Structure')
+                        if method == 'erlanga':
+                            # Erlang A is defined for an exponential patience only, never its mean rate
+                            why = SolverMVA.erlanga_patience_reason(self._sn)
+                            if why:
+                                raise LineUnsupportedError(why, error_id='LINE:unsupported:Structure')
+                        if h['isExponential']:
                             a = qsys_erlanga(lambda_r, mu, h['rate'], k, room)
                         else:
                             a = qsys_mgisrgi_whitt(lambda_r, mu, k, room, h['hazard'])
@@ -5329,6 +5345,8 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
 
         # Store results
         runtime = time.time() - start_time
+        if _qsys_actual is not None:
+            method = _qsys_actual
         self._result = {
             'QN': QN,
             'UN': UN,
@@ -5398,46 +5416,32 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         nodeToStation = np.asarray(self._sn.nodeToStation).flatten() if hasattr(self._sn, 'nodeToStation') else np.arange(self.nstations)
         nodenames = list(self._sn.nodenames) if hasattr(self._sn, 'nodenames') and self._sn.nodenames else []
 
-        # Build table data - iterate over nodes (not stations) to match MATLAB format
-        rows = []
-        for node_idx in range(nnodes):
-            station_idx = int(nodeToStation[node_idx]) if node_idx < len(nodeToStation) else -1
-            node_name = nodenames[node_idx] if node_idx < len(nodenames) else f'Node{node_idx}'
+        valid_nodes = [
+            node_idx for node_idx in range(nnodes)
+            if node_idx < len(nodeToStation) and 0 <= int(nodeToStation[node_idx]) < self.nstations
+        ]
+        station_indices = [int(nodeToStation[n]) for n in valid_nodes]
+        node_names = [nodenames[n] if n < len(nodenames) else f'Node{n}' for n in valid_nodes]
+        class_names = [self.class_names[r] if r < len(self.class_names) else f'Class{r}' for r in range(self.nclasses)]
 
-            for r in range(self.nclasses):
-                class_name = self.class_names[r] if r < len(self.class_names) else f'Class{r}'
-
-                # If this node is a station, use station results; otherwise use zeros
-                if station_idx >= 0 and station_idx < self.nstations:
-                    rows.append({
-                        'Station': node_name,
-                        'JobClass': class_name,
-                        'QLen': self._result['QN'][station_idx, r],
-                        'Util': self._result['UN'][station_idx, r],
-                        'RespT': self._result['RN'][station_idx, r],
-                        'ResidT': WN[station_idx, r],
-                        'ArvR': self._result['AN'][station_idx, r],
-                        'Tput': self._result['TN'][station_idx, r],
-                    })
-                else:
-                    # Non-station node (e.g., Fork) - include with zeros
-                    rows.append({
-                        'Station': node_name,
-                        'JobClass': class_name,
-                        'QLen': 0.0,
-                        'Util': 0.0,
-                        'RespT': 0.0,
-                        'ResidT': 0.0,
-                        'ArvR': 0.0,
-                        'Tput': 0.0,
-                    })
-
-        df = pd.DataFrame(rows)
-
-        df = avg_table_drop_empty_rows(df)
+        from ..base import build_avg_table
+        if station_indices:
+            df = build_avg_table(
+                node_names,
+                class_names,
+                self._result['QN'][station_indices],
+                self._result['UN'][station_indices],
+                self._result['RN'][station_indices],
+                WN[station_indices],
+                self._result['AN'][station_indices],
+                self._result['TN'][station_indices],
+            )
+        else:
+            df = pd.DataFrame(columns=['Station', 'JobClass', 'QLen', 'Util',
+                                       'RespT', 'ResidT', 'ArvR', 'Tput'])
 
         # Wrap in IndexedTable for consistent formatting
-        result = IndexedTable(df)
+        result = IndexedTable(df, copy=False)
 
         if not self._table_silent:
             print(result)
@@ -5521,6 +5525,11 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
             >>> states, probs = solver.getProbMarg(1, 1)
             >>> print(f"P(n=2 at station 1, class 1) = {probs[2]}")
         """
+        # Accept station and class objects, as getProbAggr does: resolve to the 1-based indices used below.
+        if not isinstance(ist, (int, np.integer)):
+            ist = ist.get_station_index0() + 1
+        if not isinstance(jobclass, (int, np.integer)):
+            jobclass = jobclass.get_index0() + 1
         if getattr(self.options, 'lang', 'python') == 'java':
             from ..jar_dispatch import prob_via_jar
             _p = prob_via_jar(self, 'prob-marg', ist=ist, jclass=jobclass, kind='vector', onebased=True, raw_station=True)
@@ -5533,6 +5542,7 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         class ResultAdapter:
             def __init__(self, result_dict):
                 self.Q = result_dict.get('QN')
+                self.U = result_dict.get('UN')
                 self.prob = None
 
         result_adapter = ResultAdapter(self._result)
@@ -5898,19 +5908,16 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         # Get alpha weights from sn_get_demands_chain
         if hasattr(self, '_sn') and self._sn is not None:
             from ...api.sn.demands import sn_get_demands_chain
-            try:
-                demands = sn_get_demands_chain(self._sn)
-                alpha = demands.alpha
+            demands = sn_get_demands_chain(self._sn)
+            alpha = demands.alpha
 
-                for c, chain_classes in enumerate(chains):
-                    if chain_classes:
-                        # Weighted sum: sum(R[:, inchain] * alpha[:, inchain], axis=1)
-                        RN_chain[:, c] = np.sum(R[:, chain_classes] * alpha[:, chain_classes], axis=1)
-                # Clean up tiny values (numerical noise) to exactly 0
-                RN_chain[np.abs(RN_chain) < 1e-10] = 0.0
-                return RN_chain
-            except Exception:
-                pass
+            for c, chain_classes in enumerate(chains):
+                if chain_classes:
+                    # Weighted sum: sum(R[:, inchain] * alpha[:, inchain], axis=1)
+                    RN_chain[:, c] = np.sum(R[:, chain_classes] * alpha[:, chain_classes], axis=1)
+            # Clean up tiny values (numerical noise) to exactly 0
+            RN_chain[np.abs(RN_chain) < 1e-10] = 0.0
+            return RN_chain
 
         # Fallback: use simple mean if alpha computation fails
         for c, chain_classes in enumerate(chains):
@@ -5940,19 +5947,16 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         # Try to compute proper residence times using visit ratios
         if hasattr(self, '_sn') and self._sn is not None:
             from ...api.sn.transforms import sn_get_residt_from_respt
-            try:
-                # Compute per-class residence times from response times
-                WN = sn_get_residt_from_respt(self._sn, R, None)
+            # Compute per-class residence times from response times
+            WN = sn_get_residt_from_respt(self._sn, R, None)
 
-                # Aggregate by chain (sum per-class residence times)
-                for c, chain_classes in enumerate(chains):
-                    if chain_classes:
-                        WN_chain[:, c] = np.sum(WN[:, chain_classes], axis=1)
-                # Clean up tiny values (numerical noise) to exactly 0
-                WN_chain[np.abs(WN_chain) < 1e-10] = 0.0
-                return WN_chain
-            except Exception:
-                pass
+            # Aggregate by chain (sum per-class residence times)
+            for c, chain_classes in enumerate(chains):
+                if chain_classes:
+                    WN_chain[:, c] = np.sum(WN[:, chain_classes], axis=1)
+            # Clean up tiny values (numerical noise) to exactly 0
+            WN_chain[np.abs(WN_chain) < 1e-10] = 0.0
+            return WN_chain
 
         # Fallback: return response times if residence time computation fails
         # (getAvgRespTChain already has cleanup)
@@ -6014,29 +6018,20 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         QN, UN, RN, WN, AN, TN = self.getAvgChain()
 
         nstations, nchains = QN.shape
-        rows = []
 
         # Get station names (use actual names if available)
         station_names = getattr(self, 'station_names', None)
         if station_names is None or len(station_names) != nstations:
             station_names = [f'Station{i}' for i in range(nstations)]
+        chain_names = [f'Chain{c + 1}' for c in range(nchains)]
 
-        for i in range(nstations):
-            for c in range(nchains):
-                rows.append({
-                    'Station': station_names[i],
-                    'Chain': f'Chain{c + 1}',  # 1-based to match MATLAB
-                    'QLen': QN[i, c],
-                    'Util': UN[i, c],
-                    'RespT': RN[i, c],
-                    'ResidT': WN[i, c],
-                    'ArvR': AN[i, c],
-                    'Tput': TN[i, c],
-                })
-
-        # five SIGNIFICANT digits like MATLAB's table, not pandas' five decimals
+        from ..base import build_avg_table
         from line_solver.indexed_table import IndexedTable
-        return IndexedTable(pd.DataFrame(rows))
+        df = build_avg_table(
+            station_names, chain_names, QN, UN, RN, WN, AN, TN,
+            col0_name='Station', col1_name='Chain', drop_empty=False,
+        )
+        return IndexedTable(df, copy=False)
 
     def getAvgNode(self) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """
@@ -6109,20 +6104,17 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
 
                             # Use proper cache analysis if gamma matrix available
                             if cache_node is not None and hasattr(cache_node, 'get_gamma_matrix'):
-                                try:
-                                    from ...api.cache import cache_xi_fp
-                                    gamma = cache_node.get_gamma_matrix(R)
-                                    m_levels = cache_node._item_level_cap if hasattr(cache_node, '_item_level_cap') else np.array([cap])
+                                from ...api.cache import cache_xi_fp
+                                gamma = cache_node.get_gamma_matrix(R)
+                                m_levels = cache_node._item_level_cap if hasattr(cache_node, '_item_level_cap') else np.array([cap])
 
-                                    # Use FPI method which works for large caches
-                                    xi, pi0, pij, it = cache_xi_fp(gamma, m_levels)
+                                # Use FPI method which works for large caches
+                                xi, pi0, pij, it = cache_xi_fp(gamma, m_levels)
 
-                                    access_probs = np.sum(gamma, axis=1)
-                                    access_probs = access_probs / np.sum(access_probs) if np.sum(access_probs) > 0 else access_probs
-                                    hit_prob = np.sum(access_probs * (1 - pi0))
-                                    miss_prob = 1.0 - hit_prob
-                                except Exception:
-                                    pass  # Fall back to uniform
+                                access_probs = np.sum(gamma, axis=1)
+                                access_probs = access_probs / np.sum(access_probs) if np.sum(access_probs) > 0 else access_probs
+                                hit_prob = np.sum(access_probs * (1 - pi0))
+                                miss_prob = 1.0 - hit_prob
 
                             hitclass = getattr(cache_param, 'hitclass', np.array([]))
                             nclasses = len(hitclass) if hasattr(hitclass, '__len__') else R
@@ -6211,37 +6203,10 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         QNn, UNn, RNn, WNn, ANn, TNn = self.getAvgNode()
 
         sn = self._sn
-        nodenames = list(sn.nodenames) if hasattr(sn, 'nodenames') and sn.nodenames else []
-
         from ..cache_table import retrieval_hidden_classes
+        from ..base import build_node_avg_table
         hidden = retrieval_hidden_classes(sn)
-
-        rows = []
-        for node_idx in range(sn.nnodes):
-            node_name = nodenames[node_idx] if node_idx < len(nodenames) else f'Node{node_idx}'
-
-            for r in range(sn.nclasses):
-                if r in hidden:
-                    continue  # auxiliary retrieval class - omit from node table
-                class_name = self.class_names[r] if r < len(self.class_names) else f'Class{r}'
-
-                # Filter out all-zero rows
-                if abs(QNn[node_idx, r]) < 1e-10 and abs(UNn[node_idx, r]) < 1e-10 and \
-                   abs(RNn[node_idx, r]) < 1e-10 and abs(ANn[node_idx, r]) < 1e-10 and abs(TNn[node_idx, r]) < 1e-10:
-                    continue
-
-                rows.append({
-                    'Node': node_name,
-                    'JobClass': class_name,
-                    'QLen': QNn[node_idx, r],
-                    'Util': UNn[node_idx, r],
-                    'RespT': RNn[node_idx, r],
-                    'ResidT': WNn[node_idx, r],
-                    'ArvR': ANn[node_idx, r],
-                    'Tput': TNn[node_idx, r],
-                })
-
-        df = pd.DataFrame(rows)
+        df = build_node_avg_table(sn, self.class_names, QNn, UNn, RNn, WNn, ANn, TNn, hidden=hidden)
 
         if not self._table_silent:
             print(df.to_string(index=False))
@@ -6275,38 +6240,6 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
 
     get_avg_item_table = getAvgItemTable
     avg_item_table = getAvgItemTable
-
-    def getAvgNodeChain(self) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-        """Get average metrics by node and chain."""
-        return self.getAvgChain()
-
-    def getAvgNodeChainTable(self) -> pd.DataFrame:
-        """Get average metrics by node and chain as DataFrame."""
-        return self.getAvgChainTable()
-
-    def getAvgNodeQLenChain(self) -> np.ndarray:
-        """Get average queue lengths by node aggregated by chain."""
-        return self.getAvgQLenChain()
-
-    def getAvgNodeUtilChain(self) -> np.ndarray:
-        """Get average utilizations by node aggregated by chain."""
-        return self.getAvgUtilChain()
-
-    def getAvgNodeRespTChain(self) -> np.ndarray:
-        """Get average response times by node aggregated by chain."""
-        return self.getAvgRespTChain()
-
-    def getAvgNodeResidTChain(self) -> np.ndarray:
-        """Get average residence times by node aggregated by chain."""
-        return self.getAvgResidTChain()
-
-    def getAvgNodeTputChain(self) -> np.ndarray:
-        """Get average throughputs by node aggregated by chain."""
-        return self.getAvgTputChain()
-
-    def getAvgNodeArvRChain(self) -> np.ndarray:
-        """Get average arrival rates by node aggregated by chain."""
-        return self.getAvgArvRChain()
 
     def getAvgSys(self) -> Tuple[np.ndarray, np.ndarray]:
         """Get system-level average metrics."""
@@ -6347,31 +6280,22 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
                If None, uses results from runAnalyzer()
 
         Returns:
-            RD: List of dicts, one per (station, class) pair with service
-                Each dict contains:
-                - 'station': Station index (1-based)
-                - 'class': Job class (1-based)
-                - 't': Time points (100 points from 0.001 to 0.999 quantile)
-                - 'p': CDF values at each time point
+            RD[i][r], an (n, 2) array whose columns are [F, t] on 100 points
+            from the 0.001 to the 0.999 quantile, or None for a pair with zero
+            response time (MATLAB's cell shape, ``cdf_cell``).
 
         Notes:
             - Uses exponential approximation for single-class exponential service
             - For multi-phase or non-exponential, this is approximate
-            - Returns empty list for stations with zero response time
 
         Example:
-            >>> cdf_list = solver.getCdfRespT()
-            >>> for cdf_data in cdf_list:
-            ...     station = cdf_data['station']
-            ...     class_id = cdf_data['class']
-            ...     print(f"Station {station}, Class {class_id}")
-            ...     # Access t and p arrays for plotting
-            ...     t = cdf_data['t']
-            ...     p = cdf_data['p']
+            >>> RD = solver.getCdfRespT()
+            >>> F, t = RD[1][0][:, 0], RD[1][0][:, 1]
         """
+        from ..base import solver_cdf_cell
         if getattr(self.options, 'lang', 'python') == 'java':
             from ..jar_dispatch import cdf_respt_via_jar
-            return cdf_respt_via_jar(self)
+            return solver_cdf_cell(self, cdf_respt_via_jar(self))
         if self._result is None:
             self._ensureAvgResults()
 
@@ -6408,7 +6332,7 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
                     'p': cdf_vals,
                 })
 
-        return RD
+        return solver_cdf_cell(self, RD)
 
     def getPerctRespT(
         self,
@@ -6469,7 +6393,8 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         percentiles_normalized = percentiles / 100.0  # Convert to [0, 1]
 
         # Get CDFs
-        cdf_list = self.getCdfRespT()
+        from ..base import cdf_cells
+        RD = self.getCdfRespT()
 
         PercRT = []
         rows = []
@@ -6477,9 +6402,9 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         # Create column names for DataFrame
         perc_col_names = [f'P{int(p)}' for p in percentiles]
 
-        for cdf_data in cdf_list:
-            station = cdf_data['station']
-            class_id = cdf_data['class']
+        for ci, cr, _F, _t in cdf_cells(RD):
+            station = ci + 1
+            class_id = cr + 1
 
             # Only include specified class if filter is set
             if jobclass is not None and class_id != jobclass:
@@ -6550,129 +6475,62 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
             >>> print(f"Available methods: {methods}")
             >>> # Can then call: solver.method = 'amva.lin'
         """
-        methods = []
-
-        # Base methods - always available
-        methods.extend(['default', 'mva', 'exact', 'sum', 'esum'])
-
-        # MVAC (exact mean value analysis by chain, pfqn_mvac): closed
-        # single-server product-form networks only; rejects open/mixed and
-        # multiserver at solve time. The gate is FULLY CLOSED, as
-        # SolverMVA.m:80's ~any(isinf(njobs)) is -- not merely 'has a closed
-        # class'. Testing network_type != 'open' also admitted a MIXED model,
-        # which solver_mvac then refused again, so the list named a method the
-        # model could not run.
-        if self.network_type == 'closed':
-            methods.append('mvac')
-
-        # SJN (shortest-job-next, pfqn_mvasjn / pfqn_amvasjn): the conditional
-        # waiting time equation is a population recursion, so the family runs on
-        # a CLOSED model with an SJF station and nowhere else -- the dispatcher
-        # rejects an open one by name. Advertised only there, for the reason
-        # 'sqni' is gated: a name on this list is a name a caller is invited to
-        # ask for, and the JAR gates `checkDeclaredMethod` on exactly this list.
-        if self.network_type == 'closed' and self._has_sjn_station():
-            methods.extend(['sjn.mva', 'sjn.amva'])
-
-        # AMVA and variants - available for closed/mixed networks
-        methods.extend([
-            'amva',
-            'bs', 'amva.bs',
-            'aql', 'amva.aql',
-            'qsa', 'amva.qsa',
-            'sqni',
-            'tay', 'amva.tay',
-            'scat', 'amva.scat',
-            'lcp', 'amva.lcp',
-            'chow', 'amva.chow',
-            'pamb', 'amva.pamb',
-            'pami', 'amva.pami',
-            'pamt', 'amva.pamt',
-            'clust', 'amva.clust',
-            'dmlin', 'amva.dmlin',
-            'lin', 'amva.lin',
-            'gflin',
-            'egflin',
-            'schmidt', 'amva.schmidt',
-            'schmidt-ext', 'amva.schmidt-ext',
-            'ab', 'amva.ab',
-            'qd', 'amva.qd',
-            'qdlin', 'amva.qdlin',
-            'qli', 'amva.qli',
-            'fli', 'amva.fli',
-        ])
-
-        # SQD (Smith Queue Decomposition) is only valid for closed single-chain
-        # Blocking-After-Service networks; solver_sqd returns EMPTY results on
-        # anything else, so listing it unconditionally named a method that
-        # cannot run. Mirrors SolverMVA.m and the C++ runner.
+        # The names and their order are SolverMVA's row of the method registry
+        # (doc/line-methods.json, line_solver.solvers.method_registry); this only
+        # drops the names the model cannot run.
+        from line_solver.solvers import method_registry
+        drop = set()
+        # MVAC: closed single-server product-form networks only. The gate is
+        # FULLY CLOSED, as SolverMVA.m's ~any(isinf(njobs)) is.
+        if self.network_type != 'closed':
+            drop.add('mvac')
+        # SJN: a population recursion, so a CLOSED model with an SJF station only.
+        if not (self.network_type == 'closed' and self._has_sjn_station()):
+            drop.update(['sjn.mva', 'sjn.amva'])
         from ...api.solvers.mva.analyzers import _is_bas_model
-        if _is_bas_model(self._sn):
-            methods.append('sqd')
-
-        # SQNI (pfqn_sqni) is a closed form for one queueing station with a
-        # delay; listing it elsewhere named a method that cannot run.
+        if not _is_bas_model(self._sn):
+            drop.add('sqd')
+        # MVABLO: offered on a BAS model inside its scope (mvablo_scope_reason)
+        from ...api.solvers.mva.mvablo import mvablo_scope_reason
+        if not _is_bas_model(self._sn) or mvablo_scope_reason(self._sn)[0]:
+            drop.add('mvablo')
         _, _sqni_queues = self._get_queueing_demands()
         if self.nstations != 2 or len(_sqni_queues) != 1:
-            methods.remove('sqni')
-
-        # AQL (pfqn_aql), QSA (pfqn_qsa) and Tay (pfqn_tay) reject multiserver
-        # stations at solve time, so they are only advertised for single-server
-        # models.
+            drop.add('sqni')
         _ns = np.asarray(self.nservers, dtype=float).ravel()
         if np.any(_ns[np.isfinite(_ns)] > 1):
-            for _m in ('aql', 'amva.aql', 'qsa', 'amva.qsa', 'tay', 'amva.tay'):
-                if _m in methods:
-                    methods.remove(_m)
-
-        # QNA and RQNA for open networks (RQNA: robust queueing network
-        # analyzer, indices of dispersion, for non-renewal MAP/MMPP arrivals)
-        if self.network_type == 'open':
-            methods.append('qna')
-            methods.append('rqna')
-            methods.append('rqt')
-
-        # Marie withheld for open models and for class-dependent routing: the
-        # aggregation-decomposition is exact only when every class traverses the
-        # network alike. _run_marie has always dispatched it; not listing it
-        # hid a working method. Mirrors SolverMVA.m, SolverMVA.java and the C++
-        # runner.
+            drop.update(['aql', 'amva.aql', 'qsa', 'amva.qsa', 'tay', 'amva.tay', 'sqni'])
+        if self.network_type != 'open':
+            drop.update(['qna', 'rqna', 'rqt'])
+        # Marie withheld for open models and for class-dependent routing.
         from ...api.solvers.mva.analyzers import _has_classdep_routing
-        if self.network_type != 'open' and not _has_classdep_routing(self._sn):
-            methods.extend(['marie', 'amva.marie'])
-
+        if not (self.network_type != 'open' and not _has_classdep_routing(self._sn)):
+            drop.update(['marie', 'amva.marie'])
         # amva.mapqn: the horizontal-cut MVA for one exponential delay and one
         # FCFS MAP queue; offered only on that shape, which mva_mapqn_reason
         # judges for the list, the report and the run alike.
         from ...api.solvers.mva.mapqn import mva_mapqn_reason
-        if not mva_mapqn_reason(self._sn):
-            methods.append('amva.mapqn')
-
+        if mva_mapqn_reason(self._sn):
+            drop.add('amva.mapqn')
         # priomva: preemptive-resume priority arm (Chandy-Lakshmi [ChaL83]),
-        # offered only when a station actually uses FCFSPRPRIO. Mirrors
-        # SolverMVA.m; the arm itself lives in solver_amvald's forward step.
-        if self._has_prs_prio_station():
-            methods.extend(['priomva', 'amva.priomva'])
-
-        # bound methods (aba/bjb/gb/sb/pb/mw/...) moved to SolverBA and are rejected here; use SolverBA.listValidMethods for the bound catalogue.
-
-        # Queueing system formulas for 2-station open networks
-        if self.network_type == 'open' and self.nstations == 2 and self.nclasses == 1:
-            methods.extend([
-                'mm1', 'mmk', 'mg1', 'mgi1', 'gm1', 'gig1', 'gim1',
+        # offered only when a station actually uses FCFSPRPRIO.
+        if not self._has_prs_prio_station():
+            drop.update(['priomva', 'amva.priomva'])
+        # Bound methods (aba/bjb/gb/sb/pb/mw/...) belong to SolverBA.
+        # Queueing-system formulas for 2-station open networks; the two
+        # abandonment methods only when the station actually reneges.
+        qsys = ['mm1', 'mmk', 'mg1', 'mgi1', 'gm1', 'gig1', 'gim1',
                 'gig1.kingman', 'gigk', 'gigk.kingman_approx',
                 'gig1.gelenbe', 'gig1.heyman', 'gig1.kimura',
                 'gig1.allen', 'gig1.kobayashi', 'gig1.klb', 'gig1.marchal',
-                # Whitt family. The two abandonment methods are listed only
-                # when the station actually reneges: they have nothing to say
-                # about a queue nobody leaves, and listing them there would
-                # name a method that cannot run.
-                'gigk.whitt', 'qed', 'gig1.extremal', 'gigk.diffusion',
-            ])
-            if self._resolve_abandonment_method() is not None:
-                methods.extend(['erlanga', 'mgisrgi'])
-
-        return methods
+                'gigk.whitt', 'qed', 'gig1.extremal', 'gigk.diffusion']
+        if not (self.network_type == 'open' and self.nstations == 2 and self.nclasses == 1):
+            drop.update(qsys + ['erlanga', 'mgisrgi'])
+        elif self._resolve_abandonment_method() is None:
+            drop.update(['erlanga', 'mgisrgi'])
+        elif SolverMVA.erlanga_patience_reason(self._sn):
+            drop.add('erlanga')  # Erlang A needs an exponential patience
+        return [m for m in method_registry.methods('MVA') if m not in drop]
 
     def resolveMethod(self, options):
         """Feature-driven resolution of method='default': a bursty single-class
@@ -6682,14 +6540,11 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         analyzer's default->RQNA dispatch below."""
         method = getattr(options, 'method', 'default')
         if method == 'default' and self._sn is not None:
-            try:
-                from ...api.sn import sn_has_bursty_arrival
-                if (self._sn.nclasses == 1
-                        and np.all(np.isinf(self._sn.njobs))
-                        and sn_has_bursty_arrival(self._sn)):
-                    return 'rqna'
-            except Exception:
-                pass
+            from ...api.sn import sn_has_bursty_arrival
+            if (self._sn.nclasses == 1
+                    and np.all(np.isinf(self._sn.njobs))
+                    and sn_has_bursty_arrival(self._sn)):
+                return 'rqna'
             # A single-class open station with reneging: resolve to the
             # abandonment method BEFORE the feature gate runs, which is what
             # lets the gate see a method whose featset admits Reneging. The
@@ -6777,7 +6632,7 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
             feats -= {'LoadDependence', 'ClassDependence', 'JointDependence'}
         if method in set(MVA_CLOSED_POPULATION_METHODS) | {
                 'sum', 'esum', 'mvac', 'qli', 'fli', 'gflin', 'egflin',
-                'qna', 'rqna', 'rqt'}:
+                'qna', 'rqna', 'rqt', 'mvablo'}:
             feats -= {'LoadDependence', 'ClassDependence', 'JointDependence'}
         elif method in ('mva', 'exact'):
             feats -= {'ClassDependence', 'JointDependence'}
@@ -6798,6 +6653,24 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
             # every other discipline by name.
             feats.discard('OpenClass')
             feats -= set(MVA_NON_BCMP_SCHED_FEATURES)
+        elif method == 'exact':
+            # the exact cache recursion (cache_mva) is the RR/FIFO one: the cache
+            # analyzer refuses LRU and h-LRU by name and the cache-in-network miss
+            # callback runs it whatever the policy, so neither may be admitted
+            feats -= {'ReplacementStrategy_LRU', 'ReplacementStrategy_HLRU'}
+        elif method == 'marie':
+            # the Marie analyzer folds INF stations into the think time and isolates
+            # FCFS, PS and LCFS-PR queues from chain demands and SCVs alone: closed
+            # networks, no cache, no fork-join (MATLAB SolverMVA.getMethodFeatureSet)
+            feats -= {'OpenClass', 'Source', 'Sink', 'Fork', 'Forker', 'Join', 'Joiner', 'JoinPartial',
+                      'Cache', 'CacheClassSwitcher', 'CacheRetrieval', 'SchedStrategy_SIRO'}
+            feats -= set(MVA_NON_BCMP_SCHED_FEATURES)
+        elif method in ('sjn.mva', 'sjn.amva'):
+            # a closed model whose SJF station and other single-server BCMP stations
+            # enter Kant's recursion through chain demands and SCVs
+            feats -= {'OpenClass', 'Source', 'Sink', 'Fork', 'Forker', 'Join', 'Joiner', 'JoinPartial',
+                      'Cache', 'CacheClassSwitcher', 'CacheRetrieval'}
+            feats -= set(MVA_NON_BCMP_SCHED_FEATURES) - {'SchedStrategy_SJF'}
         if method == 'qna':
             # round-robin dispatching enters as a deterministic traffic split
             # (npfqn_traffic_split_rr), which the exact-MVA paths have no
@@ -6840,6 +6713,12 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
             # a synchronisation term to put in its place. QNA keeps Fork/Join --
             # its station loop has an explicit Join arm.
             feats -= {'Fork', 'Forker', 'Join', 'Joiner', 'JoinPartial'}
+            # Both decompose the network into FCFS queues and read no discipline, and
+            # neither has a cache arm: the cache-in-network branch would hand them the
+            # relabelled network and they would refuse it by class count.
+            feats -= {'SchedStrategy_PS', 'SchedStrategy_SIRO', 'SchedStrategy_LCFSPR',
+                      'Cache', 'CacheClassSwitcher', 'CacheRetrieval'}
+            feats -= set(MVA_NON_BCMP_SCHED_FEATURES)
         elif method in ('erlanga', 'mgisrgi'):
             # The ONLY MVA methods that accept abandonment. Reneging is added
             # here rather than to the base envelope on purpose: the base set
@@ -6849,14 +6728,14 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
             feats.discard('ClosedClass')
             feats.discard('SelfLoopingClass')
         # MULTISERVER (registry name since 2026-09-05). The single-server
-        # recursions: AQL, QSA and Tay (mva_supports_closed_population), MVAC's
+        # recursions: AQL, QSA, Tay and SQNI (mva_supports_closed_population), MVAC's
         # SSFR chain recursion (mva_supports_mvac), RQNA's GI/G/1 workload
         # (mva_supports_single_class_open), Kant's SJN recursion and the
         # single-server closed forms of the queueing-system analyzer, every
         # M/G/1, G/M/1 and G/G/1 name. Each predicate stays, wording the refusal
         # for the run; the delta is what makes it nameable. RQT, QNA, M/M/k,
         # G/G/k and the rest of the envelope carry a server count.
-        if (method in ('aql', 'qsa', 'tay', 'mvac', 'rqna', 'sjn.mva', 'sjn.amva',
+        if (method in ('aql', 'qsa', 'tay', 'sqni', 'mvac', 'rqna', 'sjn.mva', 'sjn.amva',
                        'mm1', 'mg1', 'mgi1', 'gm1', 'gim1')
                 or method.startswith('gig1')):
             feats.discard('MultiServer')
@@ -6868,7 +6747,7 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         # Blocking-After-Service arm. The single-station M/M/1/K with tail drop
         # is judged on the MODEL because no name can carry it, 'exact' excepted
         # since the closed form is exact at scv=1 only.
-        if method in ('default', 'sqd'):
+        if method in ('default', 'sqd', 'mvablo'):
             feats.add('FiniteCapacity')
         elif method != 'exact':
             model = getattr(self, 'model', None)
@@ -6890,6 +6769,35 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
             mva_base_method, mva_supports_closed_population,
             mva_supports_single_class_open, mva_supports_mvac,
             mva_supports_schmidt_ext)
+        model = getattr(self, 'model', None)
+        # A non-Markovian reneging patience is refused by name for every method,
+        # ahead of the feature set (which would only say "Reneging"); it is never
+        # replaced by an exponential of the same mean.
+        if model is not None and hasattr(model, 'getStruct'):
+            from ...api.sn.patience import sn_patience_refusal
+            why = sn_patience_refusal(model.getStruct())
+            if why:
+                return False, why
+        # 'default' on a reneging station is not the base envelope: the run resolves
+        # it to 'erlanga' or 'mgisrgi' (resolveMethod), so the gate answers for THAT
+        # method, offering 'default' where it applies and refusing with its reason
+        # otherwise (MATLAB SolverMVA.supportsModelMethod).
+        if method == 'default' and model is not None and hasattr(model, 'getStruct'):
+            from types import SimpleNamespace
+            resolved = self.resolveMethod(SimpleNamespace(method='default'))
+            if resolved in ('erlanga', 'mgisrgi'):
+                return self.supportsModelMethod(resolved)
+        if method == 'erlanga' and model is not None and hasattr(model, 'getStruct'):
+            why = SolverMVA.erlanga_patience_reason(model.getStruct())
+            if why:
+                return False, why
+        if method == 'mvablo' and model is not None and hasattr(model, 'getStruct'):
+            # MVABLO's scope is judged first so that a model outside it is refused
+            # with the reason (and the CTMC/JMT redirect), not the generic feature list
+            from ...api.solvers.mva.mvablo import mva_supports_mvablo
+            ok, reason = mva_supports_mvablo(model.getStruct(), method)
+            if not ok:
+                return ok, reason
         ok, reason = super(SolverMVA, self).supportsModelMethod(method)
         model = getattr(self, 'model', None)
         if ok and model is not None and hasattr(model, 'getStruct'):
@@ -6918,6 +6826,22 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         return ok, reason
 
     supports_model_method = supportsModelMethod
+
+    @staticmethod
+    def erlanga_patience_reason(sn):
+        """Why method 'erlanga' cannot answer this model's patience, or ''.
+
+        Erlang A is the M/M/s/r+M chain: it is defined for an EXPONENTIAL
+        patience and reads only its rate, so an Erlang, HyperExp or PH law would
+        be answered as an exponential of the same mean; 'mgisrgi' takes it. The
+        gate and the analyzer ask this same predicate (MATLAB
+        SolverMVA.supportsQueueingSystem).
+        """
+        from ...api.sn.patience import sn_patience_exp_refusal
+        why = sn_patience_exp_refusal(sn) if sn is not None else ''
+        if not why:
+            return ''
+        return why + " Use method 'mgisrgi', which takes any Markovian patience."
 
     @staticmethod
     def supportsExactness(model, method):
@@ -7041,49 +6965,46 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
             ...     print("Model not supported by MVA")
         """
         from ..base import SolverFeatureSet
-        try:
-            # Registry-based inclusion check (MATLAB SolverMVA.supports):
-            # every feature the model uses must be in the MVA supported set.
-            if hasattr(model, 'get_used_lang_features') or hasattr(model, 'getUsedLangFeatures'):
-                if hasattr(model, 'get_used_lang_features'):
-                    feat_used = model.get_used_lang_features()
-                else:
-                    feat_used = model.getUsedLangFeatures()
-                feat_supported = SolverFeatureSet()
-                feat_supported.set_true(list(SolverMVA.getFeatureSet()))
-                # RQNA extends the base MVA feature set with the MAP family only while the RQNA dispatch is active.
-                if extra_features:
-                    feat_supported.set_true(list(extra_features))
-                if not SolverFeatureSet.supports(feat_supported, feat_used):
-                    return False
-
-                # finite station/class cap rejected structurally (no registry name); closed models where cap can't bind (>=population) exempt, as BAS ('sqd')/Cache.
-                ok, reason = SolverMVA.supportsFiniteCapacity(model)
-                if not ok:
-                    line_warning('SolverMVA', reason)
-                    return False
-                return True
-
-            # Fallback (NetworkStruct input): basic sanity check only
-            if hasattr(model, 'nstations'):
-                nstations = model.nstations
-            elif hasattr(model, 'getNumberOfStations'):
-                nstations = model.getNumberOfStations()
+        # Registry-based inclusion check (MATLAB SolverMVA.supports):
+        # every feature the model uses must be in the MVA supported set.
+        if hasattr(model, 'get_used_lang_features') or hasattr(model, 'getUsedLangFeatures'):
+            if hasattr(model, 'get_used_lang_features'):
+                feat_used = model.get_used_lang_features()
             else:
+                feat_used = model.getUsedLangFeatures()
+            feat_supported = SolverFeatureSet()
+            feat_supported.set_true(list(SolverMVA.getFeatureSet()))
+            # RQNA extends the base MVA feature set with the MAP family only while the RQNA dispatch is active.
+            if extra_features:
+                feat_supported.set_true(list(extra_features))
+            if not SolverFeatureSet.supports(feat_supported, feat_used):
                 return False
 
-            if hasattr(model, 'nclasses'):
-                nclasses = model.nclasses
-            elif hasattr(model, 'getNumberOfClasses'):
-                nclasses = model.getNumberOfClasses()
-            else:
+            # finite station/class cap rejected structurally (no registry name); closed models where cap can't bind (>=population) exempt, as BAS ('sqd')/Cache.
+            ok, reason = SolverMVA.supportsFiniteCapacity(model)
+            if not ok:
+                line_warning('SolverMVA', reason)
                 return False
+            return True
 
-            # Basic validation
-            return nstations > 0 and nclasses > 0
-
-        except Exception:
+        # Fallback (NetworkStruct input): basic sanity check only
+        if hasattr(model, 'nstations'):
+            nstations = model.nstations
+        elif hasattr(model, 'getNumberOfStations'):
+            nstations = model.getNumberOfStations()
+        else:
             return False
+
+        if hasattr(model, 'nclasses'):
+            nclasses = model.nclasses
+        elif hasattr(model, 'getNumberOfClasses'):
+            nclasses = model.getNumberOfClasses()
+        else:
+            return False
+
+        # Basic validation
+        return nstations > 0 and nclasses > 0
+
 
     @staticmethod
     def defaultOptions() -> Dict[str, Any]:
@@ -7147,31 +7068,31 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
             >>> # This will raise NotImplementedError
             >>> solver.sample(1, 1000)
         """
-        raise NotImplementedError(
+        raise LineUnsupportedError(
             "Sampling not supported by SolverMVA (analytical solver). "
             "Use SolverSSA, SolverLDES, or SolverJMT for sampling-based analysis."
-        )
+        , error_id='LINE:unsupported:Analysis')
 
     def sampleAggr(self, node: int, numEvents: int) -> np.ndarray:
         """Aggregate sampling (not supported by MVA)."""
-        raise NotImplementedError(
+        raise LineUnsupportedError(
             "sampleAggr() not supported by SolverMVA. "
             "Use simulation-based solvers (SSA, LDES, JMT)."
-        )
+        , error_id='LINE:unsupported:Analysis')
 
     def sampleSys(self, numEvents: int) -> np.ndarray:
         """System-level sampling (not supported by MVA)."""
-        raise NotImplementedError(
+        raise LineUnsupportedError(
             "sampleSys() not supported by SolverMVA. "
             "Use simulation-based solvers (SSA, LDES, JMT)."
-        )
+        , error_id='LINE:unsupported:Analysis')
 
     def sampleSysAggr(self, numEvents: int) -> np.ndarray:
         """Aggregate system-level sampling (not supported by MVA)."""
-        raise NotImplementedError(
+        raise LineUnsupportedError(
             "sampleSysAggr() not supported by SolverMVA. "
             "Use simulation-based solvers (SSA, LDES, JMT)."
-        )
+        , error_id='LINE:unsupported:Analysis')
 
     def getCdfPassT(self, R: Optional[np.ndarray] = None) -> List[Dict]:
         """
@@ -7189,10 +7110,10 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         Recommendation:
             Use simulation-based solvers for detailed path analysis.
         """
-        raise NotImplementedError(
+        raise LineUnsupportedError(
             "getCdfPassT() not supported by SolverMVA. "
             "Passage time analysis requires simulation-based solvers."
-        )
+        , error_id='LINE:unsupported:Analysis')
 
     def getTranCdfRespT(self, R: Optional[np.ndarray] = None) -> List[Dict]:
         """
@@ -7209,17 +7130,17 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         Recommendation:
             Use SolverCTMC (Markov chain) or simulation solvers for transient.
         """
-        raise NotImplementedError(
+        raise LineUnsupportedError(
             "getTranCdfRespT() not supported by SolverMVA. "
             "Transient analysis available via SolverCTMC or SolverLDES."
-        )
+        , error_id='LINE:unsupported:Analysis')
 
     def getTranCdfPassT(self, R: Optional[np.ndarray] = None) -> List[Dict]:
         """Transient passage time CDF (not supported by MVA)."""
-        raise NotImplementedError(
+        raise LineUnsupportedError(
             "getTranCdfPassT() not supported by SolverMVA. "
             "Use simulation-based or CTMC solvers for transient analysis."
-        )
+        , error_id='LINE:unsupported:Analysis')
 
     def getTranAvg(self) -> np.ndarray:
         """
@@ -7230,11 +7151,11 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         Raises:
             NotImplementedError: Transient analysis not available
         """
-        raise NotImplementedError(
+        raise LineUnsupportedError(
             "getTranAvg() not supported by SolverMVA. "
             "MVA computes steady-state metrics only. "
             "Use SolverCTMC for transient analysis."
-        )
+        , error_id='LINE:unsupported:Analysis')
 
     # ============================================================================
     # Introspection and Sampling Aliases
@@ -7292,31 +7213,20 @@ class SolverMVA(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
     # Node-level aliases
     GetAvgNode = getAvgNode
     GetAvgNodeTable = getAvgNodeTable
-    GetAvgNodeChain = getAvgNodeChain
-    GetAvgNodeChainTable = getAvgNodeChainTable
-    GetAvgNodeQLenChain = getAvgNodeQLenChain
-    GetAvgNodeUtilChain = getAvgNodeUtilChain
-    GetAvgNodeRespTChain = getAvgNodeRespTChain
-    GetAvgNodeResidTChain = getAvgNodeResidTChain
-    GetAvgNodeTputChain = getAvgNodeTputChain
-    GetAvgNodeArvRChain = getAvgNodeArvRChain
     GetAvgSys = getAvgSys
     GetAvgSysTable = getAvgSysTable
 
     # Short aliases (MATLAB compatibility)
     aNT = getAvgNodeTable
     aCT = getAvgChainTable
-    aNCT = getAvgNodeChainTable
     aST = getAvgSysTable
     nodeAvgT = getAvgNodeTable
     chainAvgT = getAvgChainTable
-    nodeChainAvgT = getAvgNodeChainTable
     sysAvgT = getAvgSysTable
 
     # Snake case aliases
     avg_node_table = getAvgNodeTable
     avg_chain_table = getAvgChainTable
-    avg_node_chain_table = getAvgNodeChainTable
     avg_sys_table = getAvgSysTable
     avg_qlen = getAvgQLen
     avg_util = getAvgUtil

@@ -18,7 +18,7 @@ public final class Map_prob {
     /**
      * Computes the equilibrium distribution of the underlying continuous-time Markov chain for a MAP.
      *
-     * This function calculates the steady-state probabilities of the continuous-time Markov chain
+     * Calculates the steady-state probabilities of the continuous-time Markov chain
      * underlying a Markovian Arrival Process (MAP). The equilibrium distribution is computed
      * by solving the system Q*pi = 0, where Q = D0 + D1 is the infinitesimal generator matrix.
      *
@@ -32,7 +32,7 @@ public final class Map_prob {
     /**
      * Computes the equilibrium distribution of the underlying continuous-time Markov chain for a MAP.
      *
-     * This function calculates the steady-state probabilities of the continuous-time Markov chain
+     * Calculates the steady-state probabilities of the continuous-time Markov chain
      * underlying a Markovian Arrival Process (MAP) given the D0 and D1 matrices directly.
      *
      * @param D0 The hidden transition matrix of the MAP

@@ -14,6 +14,7 @@ import org.ejml.data.DMatrixRMaj;
 import jline.api.pfqn.mva.Pfqn_bs;
 import jline.io.Ret;
 import jline.util.Maths;
+import jline.util.RandomManager;
 import jline.util.matrix.Matrix;
 
 public final class Pfqn_mci {
@@ -44,14 +45,58 @@ public final class Pfqn_mci {
      * @return the normalizing constant and its logarithm
      */
     public static Ret.pfqnNc pfqn_mci(Matrix D, Matrix N, Matrix Z, int I, String variant) {
+        // MATLAB draws from the session's global stream, which the solver seeds from
+        // options.seed; the thread stream of RandomManager is that stream here.
+        return pfqn_mci(D, N, Z, I, variant, RandomManager.getThreadRandomAsRandom());
+    }
+
+    /**
+     * Monte Carlo integration for the normalizing constant from a fixed seed, so that
+     * a fixed seed reproduces the estimate exactly (the SolverNC path passes options.seed).
+     *
+     * @param D       service demand matrix (M x R)
+     * @param N       population vector (1 x R)
+     * @param Z       think time vector (1 x R)
+     * @param I       number of samples
+     * @param variant sampling variant
+     * @param seed    seed of the generator the draws are taken from
+     * @return the normalizing constant and its logarithm
+     */
+    public static Ret.pfqnNc pfqn_mci(Matrix D, Matrix N, Matrix Z, int I, String variant, long seed) {
+        return pfqn_mci(D, N, Z, I, variant, new Random(seed));
+    }
+
+    /**
+     * Monte Carlo integration for the normalizing constant drawing from the caller's
+     * generator, which the call advances.
+     *
+     * @param D       service demand matrix (M x R)
+     * @param N       population vector (1 x R)
+     * @param Z       think time vector (1 x R)
+     * @param I       number of samples
+     * @param variant sampling variant
+     * @param rand    generator the uniforms are drawn from
+     * @return the normalizing constant and its logarithm
+     */
+    public static Ret.pfqnNc pfqn_mci(Matrix D, Matrix N, Matrix Z, int I, String variant, Random rand) {
         int M = D.getNumRows();
         int R = D.getNumCols();
 
         double lGn;
         if (D.isEmpty() || D.elementSum() < 1e-4) {
-            lGn = -N.factln().elementSum() + N.scale(Math.log(Z.elementSum())).elementSum();
+            // MATLAB: lGn = -sum(factln(N)) + sum(N.*log(sum(Z,1))), per-class think times
+            lGn = -N.factln().elementSum();
+            for (int r = 0; r < N.length(); r++) {
+                if (N.get(r) > 0) {
+                    double zr = 0.0;
+                    for (int zi = 0; zi < Z.getNumRows(); zi++) zr += Z.get(zi, r);
+                    lGn += N.get(r) * Math.log(zr);
+                }
+            }
             double G = FastMath.exp(lGn);
-            return new Ret.pfqnNc(G, lGn);
+            Ret.pfqnNc degenerate = new Ret.pfqnNc(G, lGn);
+            degenerate.lZ = new Matrix(0, 0);
+            return degenerate;
         }
 
         Matrix tput = new Matrix(1, R);
@@ -76,6 +121,9 @@ public final class Pfqn_mci {
                 }
             }
         } else if (variantLower.equals("rm")) {
+            // Balanced job bound with the per-class column maximum over stations,
+            // tput_r = N_r/(sum_i D(i,r) + Z_r + max_i D(i,r)*(sum(N)-1)), as in MATLAB,
+            // python and C++ (see _kb/07-cross-language-parity.md).
             for (int r = 0; r < R; r++) {
                 Matrix Dr = D.getColumn(r);
                 tput.set(r, N.get(r) / (Dr.elementSum() + Z.get(r) + Dr.elementMax() * (N.elementSum() - 1)));
@@ -89,7 +137,8 @@ public final class Pfqn_mci {
                 }
             }
         } else {
-            util = D.mult(tput.transpose());
+            // MATLAB errors here (gamma undefined for an unknown variant)
+            throw new IllegalArgumentException("pfqn_mci: unknown variant '" + variant + "'");
         }
 
         // see _kb/03-api-layer.md for rationale
@@ -103,7 +152,6 @@ public final class Pfqn_mci {
         }
 
         // see _kb/03-api-layer.md for rationale
-        Random rand = new Random();
         DMatrixRMaj Vdense = new DMatrixRMaj(I, M);
         if (variantLower.equals("amci")) {
             // Antithetic pairs (u, 1-u), the Ross-Wang construction
@@ -171,7 +219,13 @@ public final class Pfqn_mci {
         lZ.subEq(logfact.elementSum());
         lZ.addEq(N.mult(new Matrix(logVDZ).transpose()));
         double lG = Maths.logmeanexp(lZ);
+        if (Double.isInfinite(lG)) {
+            // Floating-point range exception, Monte Carlo integration returns an approximation
+            lG = lZ.elementMax();
+        }
 
-        return new Ret.pfqnNc(FastMath.exp(lG), lG);
+        Ret.pfqnNc ret = new Ret.pfqnNc(FastMath.exp(lG), lG);
+        ret.lZ = lZ;
+        return ret;
     }
 }

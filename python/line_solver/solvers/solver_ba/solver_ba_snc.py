@@ -25,6 +25,7 @@ Calculus. IEEE Communications Surveys and Tutorials 17(1), 92-105.
 """
 
 import numpy as np
+from ...api.io.errors import LineInputError, LineUnsupportedValueError
 
 from ...api.snc import (
     snc_env_poisson, snc_env_map, snc_srv_exp,
@@ -116,8 +117,8 @@ def snc_envelopes(sn):
     # ----- model gates -----
     njobs = np.asarray(sn.njobs, dtype=float).ravel()
     if np.any(np.isfinite(njobs)):
-        raise ValueError("Method 'snc.upper' supports fully open networks only "
-                         "(no closed classes).")
+        raise LineUnsupportedValueError("Method 'snc.upper' supports fully open networks only "
+                         "(no closed classes).", error_id='LINE:unsupported:ClosedClass')
     sched_dict = sn.sched if sn.sched else {}
     nservers = np.asarray(sn.nservers, dtype=float).ravel()
     isSource = np.zeros(M, dtype=bool)
@@ -126,13 +127,13 @@ def snc_envelopes(sn):
     srcList = np.where(isSource)[0]
     qstat = np.where(~isSource)[0]
     if srcList.size == 0:
-        raise ValueError("Method 'snc.upper' requires an open network with a Source station.")
+        raise LineUnsupportedValueError("Method 'snc.upper' requires an open network with a Source station.", error_id='LINE:unsupported:ClosedClass')
     for i in qstat:
         if sched_dict.get(int(i), SchedStrategy.FCFS) == SchedStrategy.INF:
-            raise ValueError("Method 'snc.upper' does not support delay (infinite-server) "
-                             "stations: the service envelope is that of a single busy server.")
+            raise LineUnsupportedValueError("Method 'snc.upper' does not support delay (infinite-server) "
+                             "stations: the service envelope is that of a single busy server.", error_id='LINE:unsupported:Delay')
         if nservers[int(i)] > 1:
-            raise ValueError("Method 'snc.upper' does not support multi-server stations.")
+            raise LineUnsupportedValueError("Method 'snc.upper' does not support multi-server stations.", error_id='LINE:unsupported:MultiServer')
 
     # ----- station-space routing, with the Source absorbed into the injections -----
     rtst = np.asarray(sn_rt_stations(sn)[0], dtype=float)
@@ -167,7 +168,7 @@ def snc_envelopes(sn):
     lam_all = np.linalg.solve(np.eye(npairs) - P.T, lambda0)
     keep = np.where(lam_all > 1e-12 * max(1.0, float(lam_all.max())))[0]
     if keep.size == 0:
-        raise ValueError("The model carries no open traffic.")
+        raise LineInputError("The model carries no open traffic.", error_id='LINE:input:Model')
     lam = lam_all[keep]
     inject = inject[keep, :]
     P = P[np.ix_(keep, keep)]
@@ -180,25 +181,25 @@ def snc_envelopes(sn):
         i, r = int(pair_station[a]), int(pair_class[a])
         mu[a] = rates[i, r]
         if not np.isfinite(mu[a]) or mu[a] <= 0:
-            raise ValueError("Station %d has no service rate for class %d but carries "
-                             "its traffic." % (i + 1, r + 1))
+            raise LineInputError("Station %d has no service rate for class %d but carries "
+                             "its traffic." % (i + 1, r + 1), error_id='LINE:input:Model')
         if sn.procid[i, r] != ProcessType.EXP:
-            raise ValueError("Method 'snc.upper' requires exponential service: station %d "
-                             "class %d is %s." % (i + 1, r + 1, sn.procid[i, r]))
+            raise LineUnsupportedValueError("Method 'snc.upper' requires exponential service: station %d "
+                             "class %d is %s." % (i + 1, r + 1, sn.procid[i, r]), error_id='LINE:unsupported:Distribution')
 
     # ----- routing restrictions: no split downstream of the Source -----
     for a in range(nk):
         succ = np.where(P[a, :] > _TOL)[0]
         if succ.size > 1:
-            raise ValueError(
+            raise LineUnsupportedValueError(
                 "Method 'snc.upper' requires deterministic routing downstream of the "
                 "Source: station %d class %d splits its flow over %d destinations."
-                % (pair_station[a] + 1, pair_class[a] + 1, succ.size))
+                % (pair_station[a] + 1, pair_class[a] + 1, succ.size), error_id='LINE:unsupported:Routing')
         if succ.size == 1 and abs(P[a, succ[0]] - 1.0) > 1e-8:
-            raise ValueError(
+            raise LineUnsupportedValueError(
                 "Method 'snc.upper' requires deterministic routing downstream of the "
                 "Source: station %d class %d routes onward with probability %g."
-                % (pair_station[a] + 1, pair_class[a] + 1, P[a, succ[0]]))
+                % (pair_station[a] + 1, pair_class[a] + 1, P[a, succ[0]]), error_id='LINE:unsupported:Routing')
 
     # A Source that splits is exact only when its process is Poisson, since a
     # Bernoulli thinning of a Poisson stream is again Poisson.
@@ -207,20 +208,20 @@ def snc_envelopes(sn):
             continue
         dest = np.where(inject[:, col] > _TOL)[0]
         if dest.size > 1 and sn.procid[s, r0] != ProcessType.EXP:
-            raise ValueError(
+            raise LineUnsupportedValueError(
                 "Method 'snc.upper' can split only a Poisson Source: source %d class %d "
                 "is %s and feeds %d stations."
-                % (s + 1, r0 + 1, sn.procid[s, r0], dest.size))
+                % (s + 1, r0 + 1, sn.procid[s, r0], dest.size), error_id='LINE:unsupported:Distribution')
 
     # ----- one service rate per station, and a feed-forward station graph -----
     stations_used = list(dict.fromkeys(int(x) for x in pair_station))
     for i in stations_used:
         r_at = mu[pair_station == i]
         if r_at.max() - r_at.min() > 1e-8 * max(1.0, float(r_at.max())):
-            raise ValueError(
+            raise LineUnsupportedValueError(
                 "Method 'snc.upper' requires the classes sharing a station to have equal "
                 "service rates: station %d carries rates in [%g, %g]."
-                % (i + 1, r_at.min(), r_at.max()))
+                % (i + 1, r_at.min(), r_at.max()), error_id='LINE:unsupported:Structure')
 
     ns = len(stations_used)
     st_idx = {i: a for a, i in enumerate(stations_used)}
@@ -232,9 +233,9 @@ def snc_envelopes(sn):
         adj[st_idx[int(pair_station[a])], st_idx[int(pair_station[succ[0]])]] = True
     order = _topo_order(adj)
     if order is None:
-        raise ValueError(
+        raise LineUnsupportedValueError(
             "Method 'snc.upper' requires a feed-forward network: the station graph has a "
-            "cycle, so a station's cross traffic is not determined upstream of it.")
+            "cycle, so a station's cross traffic is not determined upstream of it.", error_id='LINE:unsupported:Structure')
 
     # ----- envelope propagation, station by station in feed-forward order -----
     arvH = [None] * nk
@@ -256,8 +257,8 @@ def snc_envelopes(sn):
                 if P[b, a] > _TOL:
                     parts.append(outH[b])
             if not parts:
-                raise ValueError("Station %d class %d carries traffic with no identifiable "
-                                 "source." % (i + 1, pair_class[a] + 1))
+                raise LineUnsupportedValueError("Station %d class %d carries traffic with no identifiable "
+                                 "source." % (i + 1, pair_class[a] + 1), error_id='LINE:unsupported:Structure')
             arvH[a] = _make_sum(parts)
         for a in here:
             cross = [arvH[b] for b in here if b != a]

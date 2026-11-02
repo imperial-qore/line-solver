@@ -49,125 +49,91 @@ classdef SolverMVA < NetworkSolver
             %
             % @brief Returns cell array of valid MVA methods for the current model
             % @return allMethods Cell array of method names available for this model
+            %
+            % The names and their order are SolverMVA's row of the method
+            % registry (doc/line-methods.json, lineMethodRegistry); this method
+            % only drops the names the model cannot run.
 
             sn = self.model.getStruct;
-            % base set of methods
-            allMethods = {'default',...
-                'mva','exact','amva', ...
-                'sum','esum', ...
-                'qdlin','amva.qdlin', ...
-                'bs','amva.bs', ...
-                'aql','amva.aql', ...
-                'qsa','amva.qsa', ...
-                'sqni', ...
-                'qd','amva.qd', ...
-                'qli','amva.qli', ...
-                'fli','amva.fli', ...
-                'ab','amva.ab', ...
-                'schmidt','amva.schmidt', ...
-                'schmidt-ext','amva.schmidt-ext', ...
-                'tay','amva.tay', ...
-                'scat','amva.scat', ...
-                'lcp','amva.lcp', ...
-                'chow','amva.chow', ...
-                'pamb','amva.pamb', ...
-                'pami','amva.pami', ...
-                'pamt','amva.pamt', ...
-                'clust','amva.clust', ...
-                'dmlin','amva.dmlin'};
-
+            allMethods = lineMethodRegistry('MVA');
+            drop = {};
             % SQNI (pfqn_sqni) is a closed form for one queueing station with a
             % delay; listing it elsewhere named a method that cannot run.
             if ~(sn.nstations==2 && sum(sn.sched==SchedStrategy.INF)==1)
-                allMethods(strcmp(allMethods,'sqni')) = [];
+                drop = [drop, {'sqni'}];
             end
-
             % AQL (pfqn_aql), QSA (pfqn_qsa) and Tay (pfqn_tay) reject
             % multiserver stations at solve time (solver_amva.m), so they are
             % only advertised for single-server models.
             if sn_has_multi_server(sn)
-                allMethods(strcmp(allMethods,'aql')) = [];
-                allMethods(strcmp(allMethods,'amva.aql')) = [];
-                allMethods(strcmp(allMethods,'qsa')) = [];
-                allMethods(strcmp(allMethods,'amva.qsa')) = [];
-                allMethods(strcmp(allMethods,'tay')) = [];
-                allMethods(strcmp(allMethods,'amva.tay')) = [];
+                drop = [drop, {'aql','amva.aql','qsa','amva.qsa','tay','amva.tay','sqni'}];
             end
-
             % QNA/RQNA/RQT advertised for fully open models only; see
             % _kb/06-solver-catalog.md (MVA section) for the default-dispatch rules
-            if sn_is_open_model(sn)
-                allMethods = [allMethods(1:4), {'qna','rqna','rqt'}, allMethods(5:end)];
+            if ~sn_is_open_model(sn)
+                drop = [drop, {'qna','rqna','rqt'}];
             end
-
             % SQD (Smith Queue Decomposition) is only valid for closed
-            % single-chain Blocking-After-Service networks; kept at this
-            % position to preserve BAS regression-baseline ordering.
-            if sn_is_bas_model(sn)
-                allMethods{end+1} = 'sqd'; %#ok<AGROW>
+            % single-chain Blocking-After-Service networks.
+            if ~sn_is_bas_model(sn)
+                drop = [drop, {'sqd'}];
             end
-
+            % MVABLO (Akyildiz transfer-blocking MVA, pfqn_mvablo): offered on a
+            % BAS model inside its scope, which mvablo_scope_reason states.
+            if ~sn_is_bas_model(sn) || ~isempty(mvablo_scope_reason(sn))
+                drop = [drop, {'mvablo'}];
+            end
             % MVAC (exact mean value analysis by chain, pfqn_mvac): closed
             % single-server product-form networks only; rejects open/mixed and
             % multiserver at solve time.
-            if ~any(isinf(sn.njobs))
-                allMethods{end+1} = 'mvac'; %#ok<AGROW>
+            if any(isinf(sn.njobs))
+                drop = [drop, {'mvac'}];
             end
-
             % SJN (shortest-job-next, pfqn_mvasjn / pfqn_amvasjn): the
             % conditional waiting time equation is a population recursion, so
             % the family runs on a CLOSED model with an SJF station and nowhere
             % else -- mvaDispatch rejects an open one by name.
-            % Advertised only there, for the reason 'sqni' is gated above.
-            if ~any(isinf(sn.njobs)) && any(sn.sched == SchedStrategy.SJF)
-                allMethods = [allMethods, {'sjn.mva','sjn.amva'}]; %#ok<AGROW>
+            if ~(~any(isinf(sn.njobs)) && any(sn.sched == SchedStrategy.SJF))
+                drop = [drop, {'sjn.mva','sjn.amva'}];
             end
-
             % Marie withheld for open models and for class-dependent routing;
             % see _kb/06-solver-catalog.md (MVA section) for the rationale
-            if ~sn_is_open_model(sn) && ~sn_has_classdep_routing(sn)
-                allMethods = [allMethods, {'marie','amva.marie'}]; %#ok<AGROW>
+            if sn_is_open_model(sn) || sn_has_classdep_routing(sn)
+                drop = [drop, {'marie','amva.marie'}];
             end
-
             % amva.mapqn: the horizontal-cut MVA for one exponential delay and one
             % FCFS MAP queue (mapqn_amva); offered only on that shape, which
             % mva_mapqn_reason judges for the list, the report and the run
-            if isempty(mva_mapqn_reason(sn))
-                allMethods = [allMethods, {'amva.mapqn'}]; %#ok<AGROW>
+            if ~isempty(mva_mapqn_reason(sn))
+                drop = [drop, {'amva.mapqn'}];
             end
-
             % priomva: preemptive-resume priority arm (Chandy-Lakshmi [ChaL83]),
             % offered only when a station actually uses FCFSPRPRIO.
-            if any(sn.sched == SchedStrategy.FCFSPRPRIO)
-                allMethods = [allMethods, {'priomva','amva.priomva'}]; %#ok<AGROW>
+            if ~any(sn.sched == SchedStrategy.FCFSPRPRIO)
+                drop = [drop, {'priomva','amva.priomva'}];
             end
-
-            allMethods = {allMethods{:}, ...
-                'lin','egflin','gflin','amva.lin'}; %#ok<CCAT>
-
-            % Bound methods (aba/bjb/gb/pb/sb/mw) are NOT listed here: they
-            % moved to SolverBA, and runAnalyzer raises line_error for the whole
-            % family. Listing them made this a false claim, since every listed
-            % name errored when run. See SolverBA.listValidMethods.
-
-            if sn_is_open_model(sn) && sn.nstations == 2 && sn.nclasses == 1
-                % methods to add for queueing systems
-                qsys = {'mm1','mmk','mg1','mgi1','gm1','gig1','gim1','gig1.kingman', ...
-                    'gigk','gigk.kingman_approx', ...
-                    'gig1.gelenbe','gig1.heyman','gig1.kimura','gig1.allen', ...
-                    'gig1.kobayashi','gig1.klb','gig1.marchal', ...
-                    'gigk.whitt','qed','gig1.extremal','gigk.diffusion'};
-                % The two abandonment methods are listed only when the station
-                % actually reneges: they have nothing to say about a queue
-                % nobody walks away from, and listing them there would name a
-                % method that cannot run.
+            % Bound methods (aba/bjb/gb/pb/sb/mw) are not SolverMVA's: they moved
+            % to SolverBA, and runAnalyzer raises line_error for the whole family.
+            % The queueing-system closed forms, for one open class through one
+            % queue; the two abandonment methods only when the station actually
+            % reneges, since they have nothing to say about a queue nobody walks
+            % away from.
+            qsys = {'mm1','mmk','mg1','mgi1','gm1','gig1','gim1','gig1.kingman', ...
+                'gigk','gigk.kingman_approx', ...
+                'gig1.gelenbe','gig1.heyman','gig1.kimura','gig1.allen', ...
+                'gig1.kobayashi','gig1.klb','gig1.marchal', ...
+                'gigk.whitt','qed','gig1.extremal','gigk.diffusion'};
+            if ~(sn_is_open_model(sn) && sn.nstations == 2 && sn.nclasses == 1)
+                drop = [drop, qsys, {'erlanga','mgisrgi'}];
+            else
                 queue_ist = sn.nodeToStation(sn.nodetype == NodeType.Queue);
-                if ~isempty(queue_ist) && ~isempty(sn_patience_handles(sn, queue_ist, 1))
-                    qsys = {qsys{:}, 'erlanga', 'mgisrgi'}; %#ok<CCAT>
+                if isempty(queue_ist) || isempty(sn_patience_handles(sn, queue_ist, 1))
+                    drop = [drop, {'erlanga','mgisrgi'}];
+                elseif ~isempty(sn_patience_exp_refusal(sn, queue_ist, 1))
+                    drop = [drop, {'erlanga'}];  % Erlang A needs an exponential patience
                 end
-                % append, keeping original order and avoiding duplicates
-                allMethods = {allMethods{:}, qsys{:}}; %#ok<CCAT>
             end
+            allMethods = allMethods(~ismember(allMethods, drop));
         end
 
         function method = resolveMethod(self, options)
@@ -247,7 +213,7 @@ classdef SolverMVA < NetworkSolver
             end
             if any(strcmp(method, [SolverMVA.closedPopulationMethods(), ...
                     {'sum','esum','mvac','qli','fli','gflin','egflin','qna','rqna','rqt', ...
-                    'priomva','sqd','marie','sjn.mva','sjn.amva'}]))
+                    'priomva','sqd','mvablo','marie','sjn.mva','sjn.amva'}]))
                 featSupported.setFalse({'LoadDependence','ClassDependence','JointDependence'});
             elseif any(strcmp(method, {'mva','exact'}))
                 featSupported.setFalse({'ClassDependence','JointDependence'});
@@ -382,7 +348,7 @@ classdef SolverMVA < NetworkSolver
                     'Cache','CacheClassSwitcher','CacheRetrieval'}, SolverMVA.nonBcmpSchedFeatures()]);
             end
             % MULTISERVER (registry name since 2026-09-05). The single-server
-            % recursions: AQL, QSA and Tay (SUPPORTSCLOSEDPOPULATION), MVAC's
+            % recursions: AQL, QSA, Tay and SQNI (SUPPORTSCLOSEDPOPULATION), MVAC's
             % SSFR chain recursion (SUPPORTSMVAC), RQNA's GI/G/1 workload
             % (SUPPORTSSINGLECLASSOPEN), Kant's SJN recursion (SUPPORTSSJN) and
             % the single-server closed forms of the queueing-system analyzer,
@@ -390,7 +356,7 @@ classdef SolverMVA < NetworkSolver
             % predicate stays, wording the refusal for the run; the delta is
             % what makes it nameable. RQT, QNA, M/M/k, G/G/k and the rest of
             % the envelope carry a server count.
-            if any(strcmp(method, {'aql','qsa','tay','mvac','rqna','sjn.mva','sjn.amva', ...
+            if any(strcmp(method, {'aql','qsa','tay','sqni','mvac','rqna','sjn.mva','sjn.amva', ...
                     'mm1','mg1','mgi1','gm1','gim1'})) || strncmp(method, 'gig1', 4)
                 featSupported.setFalse({'MultiServer'});
             end
@@ -405,7 +371,7 @@ classdef SolverMVA < NetworkSolver
             % name on that shape (it ORs sn_is_mm1k_loss into the single-station
             % test), 'exact' excepted since the branch is exact at scv=1 only;
             % that grant is judged on the model because no name can carry it.
-            if any(strcmp(method, {'default','sqd'}))
+            if any(strcmp(method, {'default','sqd','mvablo'}))
                 featSupported.setTrue({'FiniteCapacity'});
             elseif ~strcmp(method, 'exact') && isa(self.model, 'Network') ...
                     && sn_is_mm1k_loss(self.model.getStruct())
@@ -419,6 +385,38 @@ classdef SolverMVA < NetworkSolver
             % structural capacity check on top of it, otherwise MVA silently
             % returns the unconstrained product-form answer for models built
             % with setCapacity / a finite classCap (BUG-39).
+            % MVABLO's scope is judged first so that a model outside it is
+            % refused with the reason (and the CTMC/JMT redirect) rather than
+            % with the generic feature list.
+            % A non-Markovian reneging patience is refused by name for every
+            % method, ahead of the feature set (which would only say "Reneging"):
+            % erlanga/mgisrgi read its (D0,D1) pair, and it is never replaced
+            % by an exponential of the same mean.
+            if isa(self.model, 'Network')
+                reason = sn_patience_refusal(self.model.getStruct());
+                if ~isempty(reason)
+                    bool = false;
+                    return
+                end
+            end
+            % 'default' on a reneging station is not the base envelope: the run
+            % resolves it to 'erlanga' or 'mgisrgi' (RESOLVEMETHOD), so the gate
+            % answers for THAT method, offering 'default' where it applies and
+            % refusing with its reason otherwise, never "this model uses job
+            % reneging" for a model the run solves.
+            if strcmp(method, 'default') && isa(self.model, 'Network')
+                resolved = self.resolveMethod(struct('method', 'default'));
+                if any(strcmp(resolved, {'erlanga','mgisrgi'}))
+                    [bool, reason] = self.supportsModelMethod(resolved);
+                    return
+                end
+            end
+            if strcmp(method, 'mvablo') && isa(self.model, 'Network')
+                [bool, reason] = SolverMVA.supportsMvablo(self.model.getStruct(), method);
+                if ~bool
+                    return
+                end
+            end
             [bool, reason] = supportsModelMethod@NetworkSolver(self, method);
             if bool && isa(self.model, 'Network')
                 [bool, reason] = SolverMVA.supportsFiniteCapacity(self.model, method);
@@ -675,6 +673,22 @@ classdef SolverMVA < NetworkSolver
                 'network with one customer of that class tagged, so it needs every class to ' ...
                 'hold at least one customer; class %d holds none. Use ''schmidt'' for the ' ...
                 'uncorrected recursion.'], r);
+        end
+
+        function [bool, reason] = supportsMvablo(sn, method)
+            % [BOOL, REASON] = SUPPORTSMVABLO(SN, METHOD)
+            % MVABLO (Akyildiz, IEEE TSE 1988) solves a closed single-class
+            % network of single-server FCFS exponential queues and INF delays
+            % under Blocking-After-Service. Most of that has no registry
+            % feature name, so the whole scope is the structural predicate
+            % mvablo_scope_reason, which SOLVER_MVABLO calls at run time too.
+            bool = true;
+            reason = '';
+            if ~strcmpi(method, 'mvablo')
+                return
+            end
+            reason = mvablo_scope_reason(sn);
+            bool = isempty(reason);
         end
 
         function [bool, reason] = supportsMvac(sn, method)
@@ -1066,6 +1080,16 @@ classdef SolverMVA < NetworkSolver
                 reason = sprintf('method ''%s'' needs a reneging patience law on the queue.', method);
                 return
             end
+            % Erlang A is the M/M/s/r+M chain: it is defined for an EXPONENTIAL
+            % patience and read only its rate, so an Erlang, HyperExp or PH law
+            % was answered as an exponential of the same mean. 'mgisrgi' takes it.
+            if strcmp(method, 'erlanga')
+                why = sn_patience_exp_refusal(sn, queue_ist, 1);
+                if ~isempty(why)
+                    reason = [why ' Use method ''mgisrgi'', which takes any Markovian patience.'];
+                    return
+                end
+            end
             % 'exact' resolves to M/M/1, M/M/k, M/G/1 or G/M/1 (or the MX/M/1
             % branch on a batch Poisson source) and has nothing for a G/G/k, or
             % a G/G/1 with both laws non-exponential.
@@ -1183,6 +1207,11 @@ classdef SolverMVA < NetworkSolver
             snbas = model.getStruct();
             if sn_is_bas_model(snbas) && any(strcmp(method, {'default','sqd'})) ...
                     && isempty(snbas.lldscaling) && isempty(snbas.cdscaling) && isempty(snbas.jdscaling)
+                return
+            end
+            % MVABLO honours BAS buffers on its own scope, which supportsMvablo
+            % has already enforced with its own refusal.
+            if strcmp(method, 'mvablo')
                 return
             end
             % Single-station M/M/1/K with tail drop is handled by the

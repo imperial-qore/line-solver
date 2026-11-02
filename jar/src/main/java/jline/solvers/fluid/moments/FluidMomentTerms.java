@@ -189,14 +189,14 @@ public class FluidMomentTerms {
             eventIdx[e] = (int) eventIdxMat.get(e, 0);
         }
 
-        // THE MOMENT CLOSURE READS THE SAME REDUCED EVENT SET AS EVERY OTHER ROUTE. It used to
-        // refuse the reduction, on the grounds that it needs the untransformed event set; what it
-        // actually needs is to be able to say which (station,class) each event is a completion of,
-        // and Emap carries exactly that across the composition -- an event folded through an
-        // immediate coordinate keeps a row with weight on every original event it stands for,
-        // including the two completions a pass-through realises at once. The diffusion D*diag(r)*D'
-        // is then the diffusion of the reduced process, which is the right one: the eliminated
-        // coordinate holds O(1/InfRate) mass and contributes noise of the same order.
+        // THE MOMENT CLOSURE READS THE SAME REDUCED EVENT SET AS EVERY OTHER ROUTE. It does not
+        // need the untransformed event set; what it needs is to be able to say which
+        // (station,class) each event is a completion of, and Emap carries exactly that across the
+        // composition -- an event folded through an immediate coordinate keeps a row with weight on
+        // every original event it stands for, including the two completions a pass-through realises
+        // at once. The diffusion D*diag(r)*D' is then the diffusion of the reduced process, which
+        // is the right one: the eliminated coordinate holds O(1/InfRate) mass and contributes noise
+        // of the same order.
         Matrix emap = ode.getImmediateEmap();
         Matrix origEventIdxMat = ode.getOriginalEventIdx();
         if (origEventIdxMat == null) {

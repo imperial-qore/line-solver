@@ -15,6 +15,7 @@ from typing import Any, Optional, Dict, List, Tuple
 from dataclasses import dataclass
 
 from ..mam import map_mean, map_scv
+from line_solver.api.io.errors import LineNumericalError, LineUnsupportedError
 
 
 def qn2line(sn: Any, model_name: str = 'model') -> Dict[str, Any]:
@@ -134,7 +135,7 @@ def qn2line(sn: Any, model_name: str = 'model') -> Dict[str, Any]:
                     try:
                         scv_ik = map_scv(PH[ist][k])
                         mean_ik = map_mean(PH[ist][k])
-                    except Exception:
+                    except (ValueError, TypeError, IndexError):  # malformed PH entry: no moments to convert
                         continue
 
                     sched = sn.sched[ist] if hasattr(sn, 'sched') else None
@@ -321,6 +322,7 @@ def qn2lqn(model: Any) -> Any:
                         PA[c][i][r].on(RT[c]).synch_call(E[i][r])
 
     # Build OR-fork precedences from routing matrix
+    forks = [[] for _ in range(nChains)]  # (pre activity, posts, probs), emitted below
     for c in range(nChains):
         inchain = sn.inchain[c]
         if hasattr(inchain, 'flatten'):
@@ -356,8 +358,33 @@ def qn2lqn(model: Any) -> Any:
                                                 orfork_prob.append(pr)
 
                     if orfork_prec and PA[c][i][r] is not None:
-                        RT[c].add_precedence(
-                            ActivityPrecedence.OrFork(PA[c][i][r], orfork_prec, orfork_prob))
+                        forks[c].append((PA[c][i][r], orfork_prec, orfork_prob))
+
+    # lqns admits an activity in the post list of ONE precedence only, so a target
+    # reached from several forks (two queues feeding a third, or two classes
+    # switching into one) is entered through a stub per fork and an OR-join of the stubs.
+    for c in range(nChains):
+        nin = {}
+        for _, posts, _ in forks[c]:
+            for a in posts:
+                nin[a.name] = nin.get(a.name, 0) + 1
+        stubs = {}
+        targets = {}
+        for pre, posts, probs in forks[c]:
+            out = []
+            for a in posts:
+                if nin[a.name] > 1:
+                    st = stubs.setdefault(a.name, [])
+                    targets[a.name] = a
+                    stub = Activity(lqn, f'In_{a.name}_{len(st) + 1}', Immediate.getInstance())
+                    stub.on(RT[c])
+                    st.append(stub)
+                    out.append(stub)
+                else:
+                    out.append(a)
+            RT[c].add_precedence(ActivityPrecedence.OrFork(pre, out, probs))
+        for name, st in stubs.items():
+            RT[c].add_precedence(ActivityPrecedence.OrJoin(st, targets[name]))
 
     return lqn
 
@@ -488,17 +515,17 @@ def map2renv(model: Any, options: Optional[Dict] = None):
     sn = model.getStruct() if hasattr(model, 'getStruct') else model.get_struct()
     mods = sn_map_modulation(sn)
     if not mods:
-        raise RuntimeError('The model declares no MAP, MMPP2 or MMAP process, '
-                           'so it has no random-environment image.')
+        raise LineUnsupportedError('The model declares no MAP, MMPP2 or MMAP process, '
+                           'so it has no random-environment image.', error_id='LINE:unsupported:Process')
 
     orders = [int(m['order']) for m in mods]
     nstages = int(np.prod(orders))
     is_mmpp = all(m['is_mmpp'] for m in mods)
     if nstages > max_stages:
-        raise RuntimeError(
+        raise LineNumericalError(
             'The random-environment image of this model has %d stages (phase orders %s), above the '
             "options.config['map_env_maxstages'] cap of %d. Reduce the order of the modulating "
-            'processes or raise the cap.' % (nstages, orders, max_stages))
+            'processes or raise the cap.' % (nstages, orders, max_stages), error_id='LINE:numerical:StateSpace')
 
     # Stage s enumerates the phase tuples in column-major order.
     P = len(mods)
@@ -568,11 +595,11 @@ def _build_map_stage(model: Any, mods, phases, stage_name: str, zero: float):
                     station.clear_marked_arrival()
             else:
                 if rate <= zero:
-                    raise RuntimeError(
+                    raise LineNumericalError(
                         'Phase %d of the service process of class %d at station %d has zero completion rate: '
                         'the station never empties while the environment sits in that stage, so the stage has '
                         'no steady state and the random-environment image is not defined. Model the stalled '
-                        'server as a breakdown stage instead.' % (int(phases[p]) + 1, r + 1, mod['ist'] + 1))
+                        'server as a breakdown stage instead.' % (int(phases[p]) + 1, r + 1, mod['ist'] + 1), error_id='LINE:numerical:Instability')
                 station.set_service(classes[r], Exp(rate))
     stage_net.refresh_struct()
     return stage_net
@@ -636,12 +663,9 @@ def _validate_and_extract_mmpp(model: Any, sn: Any) -> Optional[MMPP2Params]:
         classes = model.get_classes() if hasattr(model, 'get_classes') else (model.classes if hasattr(model, 'classes') else [])
         if hasattr(node, 'get_service') and classes:
             for job_class in classes:
-                try:
-                    dist = node.get_service(job_class)
-                    if dist is not None:
-                        distributions.append(dist)
-                except Exception:
-                    pass
+                dist = node.get_service(job_class)
+                if dist is not None:
+                    distributions.append(dist)
 
         # Wrapper style: server.serviceProcess
         elif hasattr(node, 'server') and hasattr(node.server, 'serviceProcess'):
@@ -912,10 +936,7 @@ def _build_stage_network(model: Any, stage_name: str, exp_rate: float) -> Any:
     # PASS 5: Setup routing
     route_nodes = [node_map[n.name] for n in orig_nodes if n.name in node_map]
     if len(route_nodes) >= 2:
-        try:
-            stage_net.link(Network.serial_routing(*route_nodes))
-        except Exception:
-            pass
+        stage_net.link(Network.serial_routing(*route_nodes))
 
     return stage_net
 

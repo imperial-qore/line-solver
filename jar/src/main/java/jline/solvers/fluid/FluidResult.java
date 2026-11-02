@@ -118,6 +118,9 @@ public class FluidResult extends SolverResult {
     /** Outer (mean, covariance) iterations performed by the moment-closure methods. */
     public int momentOuterIters;
 
+    /** The 1/N correction of 'refined', a state-coordinate column; null for every other method. */
+    public Matrix momentRefinement;
+
     /**
      * State coordinates of each (station,class) in {@link #momentSigma}, flattened
      * as {@code i*nclasses+k}. Null for every first-order method. Needed to read a
@@ -148,18 +151,28 @@ public class FluidResult extends SolverResult {
     /** Node index of each entry in {@link #momentCacheSigma}. */
     public int[] momentCacheNode;
 
-    // ---- the 'dae' route ------------------------------------------------
-    // What the SIMULTANEOUS solve did, which the substitution route has no
-    // counterpart for: it stops at outer_max with no indication either way,
-    // which is the failure mode the DAE form replaces.
-
-    /** Infinity norm of the residual the simultaneous closure solve stopped at. */
     /**
      * What the Petri route computes that the station table has no column for: the marking and its
      * variance, the per-mode firing flows, the invariants and which capacities bound. Null on
      * every model that is not a stochastic Petri net.
      */
     public jline.solvers.fluid.petri.PetriSolver.PetriReport petri;
+
+    /** The Petri transient's state trajectory (npoints x nstate), on the grid of {@code t}; MATLAB xvec.petriTrajectory. */
+    public Matrix petriTrajectory;
+
+    /** The Petri transient's marking covariance per point of {@link #petriTvar}; null when not integrated. */
+    public Matrix[] petriSigmat;
+
+    /** The time points of {@link #petriSigmat}. */
+    public Matrix petriTvar;
+
+    // ---- the 'dae' route ------------------------------------------------
+    // What the SIMULTANEOUS solve did, which the substitution route has no
+    // counterpart for: it stops at outer_max with no indication either way,
+    // which is the failure mode the DAE form replaces.
+
+    /** Infinity norm of the residual the simultaneous closure solve stopped at. */
     public double daeResidual;
 
     /** Whether that residual reached {@code options.tol}. */

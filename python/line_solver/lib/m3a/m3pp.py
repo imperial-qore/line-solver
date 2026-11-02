@@ -54,15 +54,23 @@ def m3pp2m_interleave(m3pps: List[List[np.ndarray]]) -> List[np.ndarray]:
     """
     L = len(m3pps)
 
+    # a one-phase component is a marked Poisson flow (what m3pp2m_fitc returns when
+    # the flow is not overdispersed): it switches no level and fires at every level
+    deg = [np.atleast_2d(m3pp[0]).shape[0] == 1 for m3pp in m3pps]
+    if all(deg):
+        marks = [np.atleast_2d(np.asarray(m3pp[2 + j], dtype=float))
+                 for m3pp in m3pps for j in range(len(m3pp) - 2)]
+        D1 = sum(marks)
+        return [-D1, D1] + marks
+
     # Compute off-diagonal rates
     r = np.zeros((2, L))
-    r[0, L - 1] = m3pps[L - 1][0][0, 1]
-    for i in range(L - 2, -1, -1):
-        r[0, i] = m3pps[i][0][0, 1] - np.sum(r[0, i + 1:])
-
-    r[1, 0] = m3pps[0][0][1, 0]
-    for i in range(1, L):
-        r[1, i] = m3pps[i][0][1, 0] - np.sum(r[1, :i])
+    for i in range(L - 1, -1, -1):
+        if not deg[i]:
+            r[0, i] = m3pps[i][0][0, 1] - np.sum(r[0, i + 1:])
+    for i in range(L):
+        if not deg[i]:
+            r[1, i] = m3pps[i][0][1, 0] - np.sum(r[1, :i])
 
     # Total number of classes
     M = sum(len(m3pp) - 2 for m3pp in m3pps)
@@ -91,8 +99,8 @@ def m3pp2m_interleave(m3pps: List[List[np.ndarray]]) -> List[np.ndarray]:
         for j in range(m):
             D1c = np.zeros((n, n))
             for h in range(n):
-                if h <= i:
-                    D1c[h, h] = m3pps[i][2 + j][0, 0]
+                if h <= i or deg[i]:
+                    D1c[h, h] = np.atleast_2d(m3pps[i][2 + j])[0, 0]
                 else:
                     D1c[h, h] = m3pps[i][2 + j][1, 1]
             s[2 + c] = D1c
@@ -215,7 +223,8 @@ def _m3pp_split_solve(coeffs, ai: np.ndarray, target: np.ndarray,
     if abs(S1 - S2) > 1e-6 * max(1.0, abs(S1), abs(S2)):
         raise ValueError('m3pp2m_fitc_approx: the two phase-normalization rows '
                          'disagree, so the split has no solution')
-    S = 0.5 * (S1 + S2)
+    # the row of larger |q_x|, the one m3pp2m_fitc_approx.m keeps (and QP pivots on)
+    S = S1 if abs(q1_x) >= abs(q2_x) else S2
 
     lo = np.full(m, -np.inf)
     hi = np.full(m, np.inf)
@@ -502,7 +511,7 @@ def m3pp2m_fitc_theoretical(mmap: List[np.ndarray], method: str = 'approx_delta'
 
     Args:
         mmap: the MMAP(n,m) to fit, as ``[D0, D1, D1_1, ..., D1_m]``.
-        method: 'exact_delta', 'approx_delta' or 'approx_cov'.
+        method: 'exact_delta', 'approx_delta', 'approx_cov' or 'approx_ag'.
         t: optional finite time scale (if given, t1=t2=t3=t).
         tinf: optional near-infinite time scale.
 
@@ -560,6 +569,15 @@ def m3pp2m_fitc_theoretical(mmap: List[np.ndarray], method: str = 'approx_delta'
         # fit underlying MMPP(2), then the M3PP(2,2) covariance match
         fit_mmpp = mmpp2_fitc_approx(a, bt1, bt2, binf, m3t2, t1, t2)
         return m3pp22_fitc_approx_cov_multiclass(list(fit_mmpp), ai, st3, t3)
+    elif method == 'approx_ag':
+        from line_solver.api.mam.mmap_ops import mmap_count_mcov
+        gt3 = np.zeros(m)
+        for i in range(m):
+            mmap2 = [mmap[0], mmap[1], mmap[2 + i], D1 - np.asarray(mmap[2 + i], dtype=float)]
+            v2t3 = np.ravel(mmap_count_var(mmap2, t3))
+            s2t3 = np.asarray(mmap_count_mcov(mmap2, t3), dtype=float)
+            gt3[i] = v2t3[0] + s2t3[0, 1]
+        return m3pp2m_fitc_approx_ag(a, bt1, bt2, binf, m3t2, t1, t2, ai, gt3, t3)
     else:
         raise ValueError("Invalid method '%s'" % method)
 

@@ -18,6 +18,7 @@ import numpy as np
 from scipy.optimize import linear_sum_assignment
 
 from .base import PermSolver, require_full_support
+from line_solver.api.io.errors import LineNumericalError, LineNumericalValueError
 
 
 class AdaPartSampler(PermSolver):
@@ -568,12 +569,12 @@ class HuberLawSampler(PermSolver):
         while max_row_error > self.alpha2 or max_col_error > self.alpha2:
             sweeps += 1
             if sweeps > self.maximum_sinkhorn:
-                raise ValueError(
+                raise LineNumericalValueError(
                     "The doubly stochastic rescaling did not converge in " +
                     str(self.maximum_sinkhorn) + " sweeps (row error " +
                     str(max_row_error) + ", column error " + str(max_col_error) +
                     " against a tolerance of " + str(self.alpha2) + "). The "
-                    "usual cause is a matrix without total support.")
+                    "usual cause is a matrix without total support.", error_id='LINE:numerical:NonConvergence')
             col_sums = result.sum(axis=0)
             for j in range(n):
                 if col_sums[j] > 0:

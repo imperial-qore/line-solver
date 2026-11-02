@@ -63,4 +63,33 @@ public final class CtmcSignalLossy {
         }
         return lossy;
     }
+
+    /**
+     * Classes that may renege (abandon while waiting) at station {@code ist}.
+     * A reneging job leaves without a service completion exactly as a signal
+     * victim does, so the arrival-based utilization estimator counts offered
+     * rather than carried load there. On an M/M/1 with lambda = 0.8, mu = 1 and
+     * Exp(0.5) patience the arrival estimator gave 0.8 against the busy
+     * probability 0.595 that T * E[S] and LDES report.
+     *
+     * @param sn  network structure
+     * @param ist station index (0-based)
+     * @return per-class flags, true when the class reneges at that station
+     */
+    public static boolean[] renegingClasses(NetworkStruct sn, int ist) {
+        int K = sn.nclasses;
+        boolean[] lossy = new boolean[K];
+        if (sn.impatienceClass == null || sn.stations == null || ist >= sn.stations.size()) {
+            return lossy;
+        }
+        java.util.Map<jline.lang.JobClass, jline.lang.constant.ImpatienceType> m =
+                sn.impatienceClass.get(sn.stations.get(ist));
+        if (m == null) {
+            return lossy;
+        }
+        for (int r = 0; r < K; r++) {
+            lossy[r] = m.get(sn.jobclasses.get(r)) == jline.lang.constant.ImpatienceType.RENEGING;
+        }
+        return lossy;
+    }
 }

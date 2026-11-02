@@ -4,6 +4,8 @@
  */
 package jline.solvers.ba.analyzers;
 
+import jline.io.LineUnsupportedException;
+import jline.io.ErrorId;
 import jline.api.spn.Spn_lpbnd;
 import jline.lang.NetworkStruct;
 import jline.lang.constant.NodeType;
@@ -85,7 +87,7 @@ public final class Solver_ba_spnlp_analyzer {
             markovian = false;
             side = 0;
         } else {
-            throw new RuntimeException("solver_ba_spnlp_analyzer: unknown SPN bound method '"
+            throw new LineUnsupportedException(ErrorId.unsupported("Method"), "solver_ba_spnlp_analyzer: unknown SPN bound method '"
                     + method + "'. Valid: spnlp2.upper, spnlp2.lower, spnlp1.upper, "
                     + "spnlp1.lower.");
         }
@@ -103,7 +105,7 @@ public final class Solver_ba_spnlp_analyzer {
             }
         }
         if (!hasTransition) {
-            throw new RuntimeException("solver_ba_spnlp_analyzer: method '" + method
+            throw new LineUnsupportedException(ErrorId.unsupported("Structure"), "solver_ba_spnlp_analyzer: method '" + method
                     + "' bounds a stochastic Petri net; this model has no Transition node. Use "
                     + "the queueing-network bound families, or SolverMVA/SolverNC.");
         }
@@ -114,7 +116,7 @@ public final class Solver_ba_spnlp_analyzer {
             int ist = (int) sn.nodeToStation.get(i);
             if (ist >= 0 && sn.sched != null
                     && sn.sched.get(sn.stations.get(ist)) != SchedStrategy.INF) {
-                throw new RuntimeException("solver_ba_spnlp_analyzer: method '" + method
+                throw new LineUnsupportedException(ErrorId.unsupported("QueueingPlace"), "solver_ba_spnlp_analyzer: method '" + method
                         + "' does not support queueing places: place " + sn.nodenames.get(i)
                         + " serves under a non-INF discipline, and the relaxation carries one "
                         + "variable per (place, class) marking with no notion of an embedded "

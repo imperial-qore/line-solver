@@ -756,12 +756,12 @@ public final class FluidClosures {
      * <p>Unlike the DPS ratio closure the expansion is NOT perturbative in
      * sigma: as sigma_k -&gt; 0 the probability tends to a step at x_k = 1 and its
      * derivative phi(.)/sigma_k diverges, so the Jacobian stiffens at low
-     * variance. vk = 0 falls back to the hard indicator with zero derivative,
-     * which is the correct mean-field starting point for the outer iteration.</p>
+     * variance. vk = 0 falls back to the first-order closure min(x_k,1), the
+     * mean-field starting point for the outer iteration.</p>
      *
      * @param xk      per-class populations at the station (K x 1)
      * @param wk      per-class GPS weights, normalised internally (K x 1)
-     * @param vk      per-class population variances; 0 selects the hard indicator
+     * @param vk      per-class population variances; 0 selects the first-order closure min(x_k,1)
      * @param wantJac whether to build the (K x K) Jacobian ds_r/dx_m
      * @return the expected shares, summing to 1 - P(station empty), and their Jacobian
      */
@@ -798,12 +798,24 @@ public final class FluidClosures {
         for (int k = 0; k < K; k++) {
             if (vk.get(k, 0) > 0) {
                 double sd = FastMath.sqrt(vk.get(k, 0));
-                double z = (xk.get(k, 0) - 0.5) / sd;
+                double xv = xk.get(k, 0);
+                double z = (xv - 0.5) / sd;
                 p[k] = normcdf(z);
                 dp[k] = normpdf(z) / sd;
+                // Markov: P(N_k >= 1) <= E[N_k]. Unbounded, the normal tail left a class
+                // a positive departure rate at x_k = 0, which drove it negative and
+                // left the integrator chattering at the empty boundary
+                if (xv < p[k]) {
+                    p[k] = FastMath.max(xv, 0.0);
+                    dp[k] = xv > 0 ? 1.0 : 0.0;
+                }
             } else {
-                p[k] = xk.get(k, 0) > 0 ? 1.0 : 0.0;
-                dp[k] = 0.0;
+                // first-order closure of the indicator min(N_k,1), as min(n,c) closes to
+                // min(x,c) at PS; the hard step 1{x_k>0} made a draining class leave at a
+                // rate that stays w_k/W down to x_k=0, so an open fixed point chattered
+                double xv = xk.get(k, 0);
+                p[k] = FastMath.min(FastMath.max(xv, 0.0), 1.0);
+                dp[k] = (xv > 0 && xv < 1) ? 1.0 : 0.0;
             }
         }
 

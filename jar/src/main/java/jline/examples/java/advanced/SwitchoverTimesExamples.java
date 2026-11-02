@@ -8,7 +8,7 @@ import java.util.Scanner;
 /**
  * Examples demonstrating switchover times in queueing systems.
  * 
- * This class provides Java implementations corresponding to the example notebooks
+ * Provides Java implementations corresponding to the example notebooks
  * in jline.examples.java.advanced.switchoverTimes package.
  */
 public class SwitchoverTimesExamples {

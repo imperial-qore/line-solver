@@ -59,7 +59,7 @@ namespace ag {
  */
 template <class T>
 mva::MvaSolution<T> solver_ag_autocat(const qn::NetworkStruct<T>&, const AgOptions&) {
-    throw UnsupportedError(
+    throw UnsupportedError(ErrorKind{"Method"},
         "SolverAG: solver_ag_autocat is not ported. It is dead in the reference -- "
         "SolverMAM.listValidMethods dropped 'exact' when autocat moved to line-legacy.git, "
         "solver_mam_analyzer never calls it, and solver_mam_ag's 'exact' case warns and falls "

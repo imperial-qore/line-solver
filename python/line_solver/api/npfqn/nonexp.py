@@ -18,10 +18,11 @@ from typing import Optional, Dict, Any
 from dataclasses import dataclass
 
 from ..sn import NetworkStruct, SchedStrategy
+from ...constants import GlobalConstants
 
 
-# Fine tolerance for numerical comparisons
-FINE_TOL = 1e-12
+# Fine tolerance for numerical comparisons (MATLAB GlobalConstants.FineTol)
+FINE_TOL = GlobalConstants.FineTol
 
 
 @dataclass
@@ -50,11 +51,12 @@ def npfqn_nonexp_approx(
     """
     Approximates non-product-form queueing networks using the specified method.
 
-    This function adjusts service times and other parameters to account for
+    Adjusts service times and other parameters to account for
     non-exponential service time distributions in product-form analysis.
 
     Args:
-        method: Approximation method ("default", "none", "hmva", "interp")
+        method: Approximation method ("default", "none", "hvmva", "interp");
+            as in MATLAB, every method other than "interp" is a no-op
         sn: Network structure
         ST: Service time matrix (M x K)
         V: Visit ratios matrix (M x K), optional
@@ -66,9 +68,6 @@ def npfqn_nonexp_approx(
 
     Returns:
         NpfqnNonexpApproxResult with updated matrices
-
-    Raises:
-        ValueError: If unknown approximation method is specified
     """
     M = sn.nstations
 
@@ -91,8 +90,9 @@ def npfqn_nonexp_approx(
     if nservers_local.ndim > 1:
         nservers_local = nservers_local.flatten()
 
-    if method in ["default", "none", "hmva"]:
-        # No-op - just return initialized values
+    if method != "interp":
+        # MATLAB: 'default', 'none', 'hvmva' and any other method string fall
+        # through the switch without changes - no-op, no error
         return NpfqnNonexpApproxResult(
             ST=ST_local,
             gamma=gamma_local,
@@ -145,12 +145,10 @@ def npfqn_nonexp_approx(
 
                         scva[ist] = 1.0
 
-                        # Weighted average SCV of service
+                        # Weighted average SCV of service (MATLAB: no guard on sum(T))
                         T_sum = np.sum(T_nnz)
-                        if T_sum > 0:
+                        with np.errstate(divide='ignore', invalid='ignore'):
                             scvs[ist] = np.dot(SCV_nnz, T_nnz) / T_sum
-                        else:
-                            scvs[ist] = 1.0
 
                         # Compute gamma correction factor
                         gamma_local[ist] = (pow(rho[ist], nservers_local[ist]) + rho[ist]) / 2
@@ -161,10 +159,8 @@ def npfqn_nonexp_approx(
                             eta[ist] = rho[ist]
                         else:
                             denom = scvs[ist] + scva[ist] * rho[ist]
-                            if denom > 0:
-                                eta[ist] = exp(-2 * (1 - rho[ist]) / denom)
-                            else:
-                                eta[ist] = 1.0
+                            with np.errstate(divide='ignore', invalid='ignore'):
+                                eta[ist] = np.exp(-2 * (1 - rho[ist]) / denom)
 
                         # Apply service time correction
                         order = 8
@@ -178,8 +174,8 @@ def npfqn_nonexp_approx(
                                     # Interpolate between original ST and adjusted ST
                                     term1 = max(0, 1 - ai) * ST_local[ist, k]
                                     term2 = ai * (bi * eta[ist] + max(0, 1 - bi) * gamma_local[ist])
-                                    if T_sum > 0:
-                                        term2 *= nservers_local[ist] / T_sum
+                                    with np.errstate(divide='ignore', invalid='ignore'):
+                                        term2 = term2 * (nservers_local[ist] / T_sum)
                                     ST_local[ist, k] = term1 + term2
 
                         # Adjust server count
@@ -194,9 +190,6 @@ def npfqn_nonexp_approx(
             scvs=scvs,
             eta=eta
         )
-
-    else:
-        raise ValueError(f"Unknown approximation method: {method}")
 
 
 __all__ = [

@@ -5,6 +5,10 @@
 
 package jline.lang.nodes;
 
+import jline.io.ErrorId;
+import jline.io.LineUnsupportedException;
+import jline.lang.FluidFlowDependence;
+import jline.lang.FluidRateDependence;
 import jline.lang.JobClass;
 import jline.lang.Mode;
 import jline.lang.Network;
@@ -23,6 +27,9 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import static jline.io.InputOutput.line_error;
+import static jline.io.InputOutput.mfilename;
+
 /**
  * Transition as in a stochastic Petri net model
  */
@@ -34,6 +41,13 @@ public class Transition extends ServiceNode {
     public Map<Mode, Distribution> distributions;
     // Marking-dependent firing-rate multiplier g_mode(marking); absent == unit.
     public Map<Mode, SerializableFunction<Matrix, Double>> firingRateDependence;
+    // Fluid arcs (FSPN) per mode, rows with 0-based place node indices: flows [node, rate per running server],
+    // guards [node, sgn (+1 '>=', -1 '<='), threshold], impulses [node, delta]; dependences node -> h(level).
+    public Map<Mode, Matrix> fluidRates;
+    public Map<Mode, Matrix> fluidGuards;
+    public Map<Mode, Matrix> fluidImpulses;
+    public Map<Mode, List<FluidRateDependence>> fluidRateDependence;
+    public Map<Mode, List<FluidFlowDependence>> fluidFlowDependence;
     public Matrix firingPriorities;
     public Matrix firingWeights;
     List<Mode> modes;
@@ -59,6 +73,11 @@ public class Transition extends ServiceNode {
         this.distributions = new HashMap<>();
         this.firingOutcomes = new HashMap<>();
         this.firingRateDependence = new HashMap<>();
+        this.fluidRates = new HashMap<>();
+        this.fluidGuards = new HashMap<>();
+        this.fluidImpulses = new HashMap<>();
+        this.fluidRateDependence = new HashMap<>();
+        this.fluidFlowDependence = new HashMap<>();
         this.numberOfServers = new HashMap<>();
         this.timingStrategies = new HashMap<>();
         this.firingPriorities = new Matrix(0, 0);
@@ -118,6 +137,11 @@ public class Transition extends ServiceNode {
         }
         this.distributions.put(mode, new Exp(1));
         this.firingOutcomes.put(mode, new Matrix(nnodes, nclasses));
+        this.fluidRates.put(mode, new Matrix(0, 2));
+        this.fluidGuards.put(mode, new Matrix(0, 3));
+        this.fluidImpulses.put(mode, new Matrix(0, 2));
+        this.fluidRateDependence.put(mode, new ArrayList<FluidRateDependence>());
+        this.fluidFlowDependence.put(mode, new ArrayList<FluidFlowDependence>());
     }
 
     public Distribution getFiringDistribution(Mode m) {
@@ -164,10 +188,10 @@ public class Transition extends ServiceNode {
     public void setFiringRateDependence(Mode mode, SerializableFunction<Matrix, Double> g) {
         if (g != null) {
             if (this.timingStrategies.get(mode) == TimingStrategy.IMMEDIATE) {
-                throw new RuntimeException("Firing-rate dependence is not supported for IMMEDIATE modes; use setFiringWeights for immediate transitions.");
+                throw new LineUnsupportedException(ErrorId.unsupported("FiringRateDependence"), "Firing-rate dependence is not supported for IMMEDIATE modes; use setFiringWeights for immediate transitions.");
             }
             if (!(this.distributions.get(mode) instanceof Exp)) {
-                throw new RuntimeException("Firing-rate dependence is supported only for exponentially distributed (memoryless) firing; set an Exp distribution on the mode first.");
+                throw new LineUnsupportedException(ErrorId.unsupported("FiringRateDependence"), "Firing-rate dependence is supported only for exponentially distributed (memoryless) firing; set an Exp distribution on the mode first.");
             }
         }
         this.firingRateDependence.put(mode, g);
@@ -175,6 +199,223 @@ public class Transition extends ServiceNode {
 
     public SerializableFunction<Matrix, Double> getFiringRateDependence(Mode mode) {
         return this.firingRateDependence.get(mode);
+    }
+
+    /**
+     * Fluid flow of a TIMED mode into (rate &gt; 0) or out of (rate &lt; 0) the fluid place, per running
+     * server: while the marking keeps k servers of the mode running, the level moves at k*rate. For a
+     * single-server mode this is the classical FSPN rule "fluid flows while the transition is enabled".
+     * A flow stops at the place's bounds: an empty place supplies no outflow beyond its inflow, a full
+     * place admits no inflow beyond its outflow. A rate of 0 removes the arc.
+     */
+    public void setFluidRate(Mode mode, Place place, double rate) {
+        int ind = fluidPlaceIndex(place);
+        if (!Double.isFinite(rate)) {
+            line_error(mfilename(new Object() {
+            }), "The fluid rate must be a finite scalar.");
+        }
+        this.fluidRates.put(mode, setRow(this.fluidRates.get(mode), ind, rate));
+    }
+
+    /**
+     * Enables the mode only while the level of the fluid place satisfies {@code level op threshold},
+     * with op "&gt;=" or "&lt;=". A mode carries at most one guard per fluid place and all of them must
+     * hold. A null or empty op removes the guard.
+     */
+    public void setFluidGuard(Mode mode, Place place, String op, double threshold) {
+        int ind = fluidPlaceIndex(place);
+        Matrix G = dropRows(this.fluidGuards.get(mode), ind, 3);
+        if (op == null || op.isEmpty()) {
+            this.fluidGuards.put(mode, G);
+            return;
+        }
+        double sgn;
+        if (">=".equals(op)) {
+            sgn = 1;
+        } else if ("<=".equals(op)) {
+            sgn = -1;
+        } else {
+            line_error(mfilename(new Object() {
+            }), "The fluid guard operator must be '>=' or '<='.");
+            return;
+        }
+        if (!Double.isFinite(threshold) || threshold < 0) {
+            line_error(mfilename(new Object() {
+            }), "The fluid guard threshold must be a finite non-negative scalar.");
+        }
+        this.fluidGuards.put(mode, appendRow(G, new double[]{ind, sgn, threshold}));
+    }
+
+    /**
+     * Every firing of the mode moves the level of the fluid place by delta at once (a deposit for
+     * delta &gt; 0, a withdrawal for delta &lt; 0). The jump is truncated at the place's bounds; the
+     * firing itself is never blocked. A delta of 0 removes the impulse.
+     */
+    public void setFluidImpulse(Mode mode, Place place, double delta) {
+        int ind = fluidPlaceIndex(place);
+        if (!Double.isFinite(delta)) {
+            line_error(mfilename(new Object() {
+            }), "The fluid impulse must be a finite scalar.");
+        }
+        this.fluidImpulses.put(mode, setRow(this.fluidImpulses.get(mode), ind, delta));
+    }
+
+    /**
+     * Fluid-dependent firing rate of a TIMED, exponentially distributed mode: its rate is multiplied by
+     * h(level), a non-negative function of the level of the fluid place. Several places multiply. A null
+     * h removes the dependence on the place. Memoryless firing is required for the same reason as in
+     * {@link #setFiringRateDependence}.
+     */
+    public void setFluidRateDependence(Mode mode, Place place, SerializableFunction<Double, Double> h) {
+        int ind = fluidPlaceIndex(place);
+        List<FluidRateDependence> D = new ArrayList<FluidRateDependence>();
+        for (FluidRateDependence d : this.fluidRateDependence.get(mode)) {
+            if (d.node != ind) {
+                D.add(d);
+            }
+        }
+        if (h != null) {
+            if (this.timingStrategies.get(mode) == TimingStrategy.IMMEDIATE) {
+                throw new LineUnsupportedException(ErrorId.unsupported("Transition"), "Fluid rate dependence is not supported for IMMEDIATE modes.");
+            }
+            if (!(this.distributions.get(mode) instanceof Exp)) {
+                throw new LineUnsupportedException(ErrorId.unsupported("Distribution"), "Fluid rate dependence is supported only for exponentially distributed (memoryless) firing; set an Exp distribution on the mode first.");
+            }
+            D.add(new FluidRateDependence(ind, h));
+        }
+        this.fluidRateDependence.put(mode, D);
+    }
+
+    /**
+     * Marking-dependent fluid flow: the flow of the mode into or out of the fluid place becomes
+     * k*rate*phi(M), with k the running servers and rate the one set by {@link #setFluidRate}. phi is a
+     * function of the (nnodes x nclasses) marking matrix M returning a non-negative scalar, as for
+     * {@link #setFiringRateDependence}. M carries the token places readPlaces and holds every other row
+     * at 0; with readPlaces null or empty it carries the input places of the mode, the marking
+     * setFiringRateDependence reads. A null phi removes the dependence.
+     */
+    public void setFluidFlowDependence(Mode mode, Place place, SerializableFunction<Matrix, Double> phi,
+                                       List<Place> readPlaces) {
+        int ind = fluidPlaceIndex(place);
+        List<FluidFlowDependence> D = new ArrayList<FluidFlowDependence>();
+        for (FluidFlowDependence d : this.fluidFlowDependence.get(mode)) {
+            if (d.node != ind) {
+                D.add(d);
+            }
+        }
+        if (phi != null) {
+            java.util.TreeSet<Integer> read = new java.util.TreeSet<Integer>();
+            if (readPlaces != null) {
+                for (Place p : readPlaces) {
+                    if (p == null) {
+                        line_error(mfilename(new Object() {
+                        }), "The places a fluid flow dependence reads must be Place nodes.");
+                    }
+                    read.add(p.getNodeIndex());
+                }
+            }
+            int[] r = new int[read.size()];
+            int i = 0;
+            for (Integer v : read) {
+                r[i++] = v;
+            }
+            D.add(new FluidFlowDependence(ind, phi, r));
+        }
+        this.fluidFlowDependence.put(mode, D);
+    }
+
+    /** Marking-dependent fluid flow reading the input places of the mode; see the four-argument form. */
+    public void setFluidFlowDependence(Mode mode, Place place, SerializableFunction<Matrix, Double> phi) {
+        setFluidFlowDependence(mode, place, phi, null);
+    }
+
+    /** @return the marking-dependent flow multipliers of the mode */
+    public List<FluidFlowDependence> getFluidFlowDependence(Mode mode) {
+        return this.fluidFlowDependence.get(mode);
+    }
+
+    /** @return the (F x 2) flow rows [place node index, rate] of the mode */
+    public Matrix getFluidRates(Mode mode) {
+        return this.fluidRates.get(mode);
+    }
+
+    /** @return the (G x 3) guard rows [place node index, sgn, threshold] of the mode */
+    public Matrix getFluidGuards(Mode mode) {
+        return this.fluidGuards.get(mode);
+    }
+
+    /** @return the (F x 2) impulse rows [place node index, delta] of the mode */
+    public Matrix getFluidImpulses(Mode mode) {
+        return this.fluidImpulses.get(mode);
+    }
+
+    /** @return the fluid rate dependences of the mode */
+    public List<FluidRateDependence> getFluidRateDependence(Mode mode) {
+        return this.fluidRateDependence.get(mode);
+    }
+
+    /** @return true when any mode declares a flow, guard, impulse, fluid rate or flow dependence */
+    public boolean hasFluidArcs() {
+        for (Mode m : this.modes) {
+            Matrix r = this.fluidRates.get(m);
+            Matrix g = this.fluidGuards.get(m);
+            Matrix i = this.fluidImpulses.get(m);
+            List<FluidRateDependence> d = this.fluidRateDependence.get(m);
+            List<FluidFlowDependence> fd = this.fluidFlowDependence.get(m);
+            if ((r != null && r.getNumRows() > 0) || (g != null && g.getNumRows() > 0)
+                    || (i != null && i.getNumRows() > 0) || (d != null && !d.isEmpty())
+                    || (fd != null && !fd.isEmpty())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private int fluidPlaceIndex(Place place) {
+        if (place == null) {
+            line_error(mfilename(new Object() {
+            }), "A fluid arc must name a Place.");
+        }
+        return place.getNodeIndex();
+    }
+
+    private static Matrix dropRows(Matrix A, int ind, int ncols) {
+        int keep = 0;
+        for (int r = 0; r < A.getNumRows(); r++) {
+            if ((int) A.get(r, 0) != ind) {
+                keep++;
+            }
+        }
+        Matrix B = new Matrix(keep, ncols);
+        int k = 0;
+        for (int r = 0; r < A.getNumRows(); r++) {
+            if ((int) A.get(r, 0) != ind) {
+                for (int c = 0; c < ncols; c++) {
+                    B.set(k, c, A.get(r, c));
+                }
+                k++;
+            }
+        }
+        return B;
+    }
+
+    private static Matrix appendRow(Matrix A, double[] row) {
+        Matrix B = new Matrix(A.getNumRows() + 1, row.length);
+        for (int r = 0; r < A.getNumRows(); r++) {
+            for (int c = 0; c < row.length; c++) {
+                B.set(r, c, A.get(r, c));
+            }
+        }
+        for (int c = 0; c < row.length; c++) {
+            B.set(A.getNumRows(), c, row[c]);
+        }
+        return B;
+    }
+
+    // Replace the [node, value] row of ind, dropping it when val is 0.
+    private static Matrix setRow(Matrix A, int ind, double val) {
+        Matrix B = dropRows(A, ind, 2);
+        return val != 0 ? appendRow(B, new double[]{ind, val}) : B;
     }
 
     public void setEnablingConditions(Mode mode, JobClass jobclass, Place inputPlace, int enablingCondition) {

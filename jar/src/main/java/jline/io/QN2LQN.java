@@ -17,8 +17,11 @@ import jline.util.matrix.Matrix;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import static jline.io.InputOutput.line_error;
@@ -165,6 +168,10 @@ public class QN2LQN {
 
         // Build OR-fork / AND-fork precedences from routing matrix
         int[][] usedInORFork = new int[nNodes][nClasses];
+        List<List<ForkRec>> forks = new ArrayList<List<ForkRec>>();
+        for (int c = 0; c < nChains; c++) {
+            forks.add(new ArrayList<ForkRec>());
+        }
         for (int c = 0; c < nChains; c++) {
             Matrix inchainMat = sn.inchain.get(c);
             for (int i = 0; i < nNodes; i++) {
@@ -213,31 +220,66 @@ public class QN2LQN {
                     }
 
                     if (!orforkPrec.isEmpty() && PA[c][i][r] != null) {
-                        if (nodeTypeI == NodeType.Fork) {
-                            // Fork node: AND-Fork (all branches taken simultaneously)
-                            List<String> preActs = new ArrayList<String>();
-                            preActs.add(PA[c][i][r].getName());
-                            RT[c].addPrecedence(
-                                    new ActivityPrecedence(preActs, orforkPrec,
-                                            ActivityPrecedenceType.PRE_SEQ,
-                                            ActivityPrecedenceType.POST_AND));
-                        } else {
-                            // OR-Fork (probabilistic choice)
-                            Matrix probMatrix = new Matrix(1, orforkPrec.size(), orforkPrec.size());
-                            for (int k = 0; k < orforkProb.size(); k++) {
-                                probMatrix.set(0, k, orforkProb.get(k));
-                            }
-                            List<String> preActs = new ArrayList<String>();
-                            preActs.add(PA[c][i][r].getName());
-                            RT[c].addPrecedence(
-                                    new ActivityPrecedence(preActs, orforkPrec,
-                                            ActivityPrecedenceType.PRE_SEQ,
-                                            ActivityPrecedenceType.POST_OR,
-                                            null, probMatrix));
-                        }
+                        forks.get(c).add(new ForkRec(PA[c][i][r].getName(), orforkPrec, orforkProb,
+                                nodeTypeI == NodeType.Fork));
                         usedInORFork[i][r]++;
                     }
                 }
+            }
+        }
+
+        // lqns admits an activity in the post list of ONE precedence only, so a target
+        // reached from several forks (two queues feeding a third, or two classes switching
+        // into one) is entered through a stub per fork and an OR-join of the stubs.
+        for (int c = 0; c < nChains; c++) {
+            Map<String, Integer> nin = new HashMap<String, Integer>();
+            for (ForkRec f : forks.get(c)) {
+                for (String t : f.posts) {
+                    Integer n = nin.get(t);
+                    nin.put(t, n == null ? 1 : n + 1);
+                }
+            }
+            Map<String, List<String>> stubs = new LinkedHashMap<String, List<String>>();
+            for (ForkRec f : forks.get(c)) {
+                List<String> posts = new ArrayList<String>();
+                for (String t : f.posts) {
+                    if (nin.get(t) > 1) {
+                        List<String> st = stubs.get(t);
+                        if (st == null) {
+                            st = new ArrayList<String>();
+                            stubs.put(t, st);
+                        }
+                        Activity stub = new Activity(lqn, "In_" + t + "_" + (st.size() + 1), Immediate.getInstance());
+                        stub.on(RT[c]);
+                        st.add(stub.getName());
+                        posts.add(stub.getName());
+                    } else {
+                        posts.add(t);
+                    }
+                }
+                List<String> preActs = new ArrayList<String>();
+                preActs.add(f.pre);
+                if (f.and) {
+                    // Fork node: AND-Fork (all branches taken simultaneously)
+                    RT[c].addPrecedence(
+                            new ActivityPrecedence(preActs, posts,
+                                    ActivityPrecedenceType.PRE_SEQ,
+                                    ActivityPrecedenceType.POST_AND));
+                } else {
+                    // OR-Fork (probabilistic choice)
+                    Matrix probMatrix = new Matrix(1, posts.size(), posts.size());
+                    for (int k = 0; k < f.probs.size(); k++) {
+                        probMatrix.set(0, k, f.probs.get(k));
+                    }
+                    RT[c].addPrecedence(
+                            new ActivityPrecedence(preActs, posts,
+                                    ActivityPrecedenceType.PRE_SEQ,
+                                    ActivityPrecedenceType.POST_OR,
+                                    null, probMatrix));
+                }
+            }
+            for (Map.Entry<String, List<String>> e : stubs.entrySet()) {
+                RT[c].addPrecedence(ActivityPrecedence.OrJoin(e.getValue(), e.getKey()));
             }
         }
 
@@ -289,6 +331,21 @@ public class QN2LQN {
         }
 
         return lqn;
+    }
+
+    /** A fork out of one pseudo-activity, held until every fork is known. */
+    private static final class ForkRec {
+        final String pre;
+        final List<String> posts;
+        final List<Double> probs;
+        final boolean and;
+
+        ForkRec(String pre, List<String> posts, List<Double> probs, boolean and) {
+            this.pre = pre;
+            this.posts = posts;
+            this.probs = probs;
+            this.and = and;
+        }
     }
 
     /**

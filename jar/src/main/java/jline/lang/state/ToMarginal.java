@@ -21,7 +21,7 @@ public class ToMarginal implements Serializable {
     /**
      * Computes marginal statistics for a stateful node in a Stochastic Petri Net.
      * 
-     * This method extracts marginal statistics from the global state space, focusing on
+     * Extracts marginal statistics from the global state space, focusing on
      * a specific node and computing its local state information including job populations,
      * server allocations, and phase distributions. It handles different node types
      * (transitions, places, caches) and their specific state representations.
@@ -403,7 +403,7 @@ public class ToMarginal implements Serializable {
     /**
      * Computes aggregated marginal statistics for a stateful node using specified aggregation weights.
      * 
-     * This method is a specialized variant of {@link #toMarginal} that applies aggregation weights
+     * Specialized variant of {@link #toMarginal} that applies aggregation weights
      * to compute weighted marginal statistics. It is particularly useful in event processing
      * where multiple state configurations need to be combined with specific probabilities or
      * weights, such as during transition enabling calculations or place token aggregation.

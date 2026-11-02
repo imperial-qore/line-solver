@@ -8,7 +8,7 @@
  % @brief Builds a MAP approximation of the departure process for a MAP/MAP/1 FCFS queue
  %
  % @details
- % This function constructs a finite-state MAP {D0, D1} representation of the
+ % Constructs a finite-state MAP {D0, D1} representation of the
  % departure process from a MAP/MAP/1 queue with FCFS discipline, using ETAQA
  % truncation at QBD level n. The resulting MAP captures both the SCV (squared
  % coefficient of variation) and autocorrelation structure of inter-departure

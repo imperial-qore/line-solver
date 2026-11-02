@@ -20,12 +20,6 @@ from typing import Dict, List, Any, Optional, Set
 from collections import defaultdict
 from dataclasses import dataclass, field
 
-try:
-    import networkx as nx
-    HAS_NETWORKX = True
-except ImportError:
-    HAS_NETWORKX = False
-
 from .variables import DecisionVariable
 from .objectives import Objective, Constraint
 from .results import OptimizationResult, SubProblemResult, WorkflowResult

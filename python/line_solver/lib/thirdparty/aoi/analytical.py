@@ -152,10 +152,16 @@ def aoi_fcfs_dm1(d: float, mu: float) -> Tuple[float, float, float]:
     def sigma_eq(sig):
         return np.exp(-mu * d * (1 - sig)) - sig
 
-    try:
-        sigma = brentq(sigma_eq, 0.001, 0.999)
-    except:
-        sigma = rho  # Fallback approximation
+    # MATLAB: sigma = fzero(sigma_func, [0.001, 0.999]), which errors when the
+    # root is not bracketed; no silent fallback (sigma = rho is not the root).
+    f_lo = sigma_eq(0.001)
+    f_hi = sigma_eq(0.999)
+    if np.sign(f_lo) == np.sign(f_hi):
+        raise ValueError(
+            'The function values at the interval endpoints must differ in sign: '
+            'sigma = exp(-mu*tau*(1-sigma)) has no root bracketed by [0.001, 0.999] '
+            f'for tau={d:g}, mu={mu:g} (rho={rho:.4f}).')
+    sigma = brentq(sigma_eq, 0.001, 0.999, xtol=2e-16, rtol=4 * np.finfo(float).eps)
 
     # Mean delay
     E_D = 1 / (mu * (1 - sigma))

@@ -36,7 +36,7 @@ fjmodel = model.copy();
 fjmodel.allowReplace = true;
 P = fjmodel.getLinkedRoutingMatrix;
 if isempty(P)
-    line_error(mfilename,'The native CTMC/SSA fork-join implementation requires the routing topology to be generated using Network.link.');
+    line_error('LINE:unsupported:Structure', mfilename,'The native CTMC/SSA fork-join implementation requires the routing topology to be generated using Network.link.');
 end
 fjmodel.resetNetwork(true);
 fjmodel.resetStruct();
@@ -82,7 +82,7 @@ for f=forkIndexes
         end
         B = length(branchheads);
         if B < 2
-            line_error(mfilename,'Degenerate forks with a single output link are not supported by the native CTMC/SSA fork-join implementation.');
+            line_error('LINE:unsupported:Fork', mfilename,'Degenerate forks with a single output link are not supported by the native CTMC/SSA fork-join implementation.');
         end
         % branch discovery: class-r BFS closure from each head up to the join
         branchsets = cell(1,B);
@@ -92,20 +92,20 @@ for f=forkIndexes
             while ~isempty(frontier)
                 cn = frontier(1); frontier(1) = [];
                 if sn.nodetype(cn) == NodeType.Fork
-                    line_error(mfilename,'Nested fork-join is not supported by the native CTMC/SSA fork-join implementation.');
+                    line_error('LINE:unsupported:Fork', mfilename,'Nested fork-join is not supported by the native CTMC/SSA fork-join implementation.');
                 end
                 if sn.nodetype(cn) == NodeType.Join && cn ~= j
-                    line_error(mfilename,'Overlapping fork-join pairs are not supported by the native CTMC/SSA fork-join implementation.');
+                    line_error('LINE:unsupported:Fork', mfilename,'Overlapping fork-join pairs are not supported by the native CTMC/SSA fork-join implementation.');
                 end
                 % see _kb/12-interfaces-and-docs.md (@ModelAdapter: JMT export helpers) for rationale
                 if cn > Ip
-                    line_error(mfilename,'Class switching between fork and join is not supported by the native CTMC/SSA fork-join implementation.');
+                    line_error('LINE:unsupported:Fork', mfilename,'Class switching between fork and join is not supported by the native CTMC/SSA fork-join implementation.');
                 end
                 for jnd=1:I
                     for s=1:K
                         if sn.rtnodes((cn-1)*K+r,(jnd-1)*K+s) > 0
                             if s ~= r
-                                line_error(mfilename,'Class switching between fork and join is not supported by the native CTMC/SSA fork-join implementation.');
+                                line_error('LINE:unsupported:Fork', mfilename,'Class switching between fork and join is not supported by the native CTMC/SSA fork-join implementation.');
                             end
                             if jnd ~= j && ~ismember(jnd, visitset)
                                 visitset(end+1) = jnd; %#ok<AGROW>
@@ -133,7 +133,7 @@ for f=forkIndexes
                 end
             end
             if ~all(ismember(visitset, canreach))
-                line_error(mfilename,'Fork branches from which the Join is unreachable are not supported by the native CTMC/SSA fork-join implementation.');
+                line_error('LINE:unsupported:Fork', mfilename,'Fork branches from which the Join is unreachable are not supported by the native CTMC/SSA fork-join implementation.');
             end
             branchsets{b} = visitset;
         end
@@ -144,7 +144,7 @@ for f=forkIndexes
         c = find(sn.chains(:,r), 1);
         T = round(sum(sn.njobs(sn.chains(c,:))));
         if ~isfinite(T)
-            line_error(mfilename,'Chains with infinite population routed through a Fork are not supported by the native CTMC/SSA fork-join implementation.');
+            line_error('LINE:unsupported:Fork', mfilename,'Chains with infinite population routed through a Fork are not supported by the native CTMC/SSA fork-join implementation.');
         end
         auxmatrix = zeros(B,T);
         for t=1:T

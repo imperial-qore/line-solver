@@ -19,7 +19,7 @@ import java.util.Scanner;
 /**
  * Mixed queueing network examples mirroring the example notebooks in mixedQN.
  * <p>
- * This class contains Java implementations that mirror the example notebooks
+ * Contains Java implementations that mirror the example notebooks
  * found in jar/src/main/java/jline/examples/java/basic/mixedQN/. Each method
  * demonstrates a specific mixed queueing network concept using models from the basic package.
  * <p>

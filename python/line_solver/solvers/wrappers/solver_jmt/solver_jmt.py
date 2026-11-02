@@ -26,22 +26,7 @@ from ....api.sn.transforms import sn_get_residt_from_respt
 from ....api.io.logging import line_debug, line_warning, line_ack
 
 
-class OptionsDict(dict):
-    """A dict that supports attribute-style access."""
-    def __getattr__(self, name):
-        try:
-            return self[name]
-        except KeyError:
-            raise AttributeError(f"'OptionsDict' object has no attribute '{name}'")
-
-    def __setattr__(self, name, value):
-        self[name] = value
-
-    def __delattr__(self, name):
-        try:
-            del self[name]
-        except KeyError:
-            raise AttributeError(f"'OptionsDict' object has no attribute '{name}'")
+from ..._solver_base import OptionsDict  # noqa: E402  (one definition, shared)
 from dataclasses import dataclass, field, fields as _dc_fields, replace
 from ....constants import default_verbose
 
@@ -53,6 +38,8 @@ from ....api.solvers.jmt.handler import (
     _get_jmt_jar_path,
 )
 from ...base import NetworkSolver, method_label, method_type
+from ...config_validate import validate_options
+from line_solver.api.io.errors import LineInputError, LineUnsupportedError
 
 #: The refusal for the removed 'replication' method, worded as in MATLAB Solver.m.
 JMT_REPLICATION_REMOVED = ("the 'replication' method was removed: use a finite timespan with "
@@ -133,6 +120,30 @@ def jmt_method_refusal(sn, method, options=None, engine=None):
         # Removed: the transient ensemble is 'default' on a finite timespan, sized by
         # options.config.replications. An error, not an alias, so a caller learns the new spelling.
         return JMT_REPLICATION_REMOVED
+    if asked_by_jmt and sn is not None:
+        why = jmt_polling_refusal(sn)
+        if why:
+            return why
+        # An EDD or EDF station whose served classes carry no due date: JSIM aborts on such a job.
+        # JSIM only, since the JMVA feature set withdraws EDD/EDF outright.
+        if not method.lower().startswith('jmva'):
+            from ....api.solvers.jmt.handler import jmt_deadline_refusal, jmt_cache_promotion
+            why = jmt_deadline_refusal(sn)
+            if why:
+                return why
+            # every Cache the JSIM writer would refuse (FIFO above capacity 1, access graphs
+            # JMT cannot carry, policies it lacks), so the gate and the writer agree
+            from ....api.sn import NodeType
+            nodetype = getattr(sn, 'nodetype', None)
+            for ind, nt in enumerate(nodetype if nodetype is not None else []):
+                if nt == NodeType.CACHE and getattr(sn.nodeparam[ind], 'nitems', None) is not None:
+                    _, why = jmt_cache_promotion(sn, ind)
+                    if why:
+                        return why
+        # no JMT region carries An <= b: the constraint was silently dropped (A, B both admitted, no loss)
+        lincon = getattr(sn, 'regionlincon', None) or []
+        if any(lc is not None for lc in lincon):
+            return ('SolverJMT does not support linear admission constraints on a finite capacity region (setLinearConstraints): no JMT region carries them, so the region would be simulated without its A*n <= b limit. Use SolverCTMC, SolverNC or SolverLDES.')
     if jmva_is_closed_only(method):
         # JMVA implements these seven algorithms for SINGLE-SERVER stations
         # only, which is why the JMVA writer refuses the model rather than
@@ -145,7 +156,106 @@ def jmt_method_refusal(sn, method, options=None, engine=None):
             ns = ns[np.isfinite(ns)]
             if ns.size and float(np.max(ns)) > 1.0:
                 return '%s does not support multi-server stations.' % method
+    # JMVA's multiclass CoMoM answers a different model every run: when its BTF system is singular,
+    # SolverMultiClosedCoMoM perturbs every demand with an unseeded MersenneTwister, re-solves, and
+    # reports the result as an exact CoMoM solution. Keyed on the chain count, as in MATLAB
+    # jmtMethodRefusal, because the singular case cannot be predicted from the demands; a
+    # single-chain model runs SolverSingleClosedRECAL and stays exact. An open or mixed model is
+    # left to the OpenClass refusal of getMethodFeatureSet: the closed-only CoMoM never runs on it.
+    nchains = int(getattr(sn, 'nchains', 0) or 0) if sn is not None else 0
+    njobs = np.asarray(getattr(sn, 'njobs', [np.inf]) if sn is not None else [np.inf], dtype=float).ravel()
+    if method.lower() in ('jmva.comom', 'jmt.jmva.comom') and nchains > 1 and np.all(np.isfinite(njobs)):
+        return ("%s is refused on a model with %d chains: JMT's multiclass CoMoM "
+                "engine silently re-solves a randomly perturbed model whenever its exact linear "
+                "system is singular, and reports that as an exact CoMoM solution, so the answer is "
+                "wrong and different on every run. Use 'jmva.recal', which is exact and "
+                "reproducible on the same document, 'jmva'/'jmva.mva' for exact MVA, or "
+                "SolverNC for a LINE-native normalizing constant." % (method, nchains))
+    why = jmt_jmva_document_refusal(sn, method, engine)
+    if why:
+        return why
     return jmt_buffer_capacity_refusal(sn, method)
+
+
+def jmt_jmva_document_refusal(sn, method, engine=None):
+    """What the JMVA document cannot state; '' otherwise (MATLAB jmtMethodRefusal, isJmva arm).
+
+    The document carries a station type, a mean demand and a visit count per chain and nothing else.
+    A FCFS station whose classes have different mean service times is not BCMP, and the engine answers
+    for the PS station with the same demands (3+2 jobs, rates 2 and 0.5: QLen 1.99/1.76 against the
+    exact 2.42/1.65); that rule is keyed on the jmva* NAME, since SolverLQNS's qnsolver methods read
+    the same document with their own FCFS approximations. Fork-join and a non-exponential law at a
+    FCFS/SIRO/LCFS station are keyed on the ENGINE, as in MATLAB.
+    """
+    if sn is None:
+        return ''
+    m = str(method or '').lower()
+    named_jmva = m.startswith('jmva') or m.startswith('jmt.jmva')
+    if not (named_jmva or str(engine or '').lower() == 'jmva'):
+        return ''
+    from ....api.sn import sn_has_fork_join, sn_has_multi_class_heter_fcfs
+    from ....constants import GlobalConstants, SchedStrategy
+    if named_jmva and sn_has_multi_class_heter_fcfs(sn):
+        return ("%s requires a product-form model, but a FCFS station serves its classes with "
+                "different mean service times, and the JMVA engine would answer for the "
+                "processor-sharing station with the same demands. Use SolverJMT 'jsim', SolverMVA "
+                "(whose FCFS correction handles it), SolverCTMC or SolverLDES." % method)
+    if sn_has_fork_join(sn):
+        return ("The JMVA document has no fork or join element, so the analytical engine would "
+                "solve the model without the synchronisation. Use a simulator (SolverJMT 'jsim', "
+                "SolverLDES) or SolverMVA, which approximates fork-join.")
+    rates = np.asarray(sn.rates, dtype=float)
+    scv = np.asarray(sn.scv, dtype=float)
+    sensitive = {int(SchedStrategy.FCFS), int(SchedStrategy.SIRO), int(SchedStrategy.LCFS)}
+    for ist in range(int(sn.nstations)):
+        sc = sn.sched[ist]
+        if int(sc) not in sensitive:
+            continue
+        for r in range(int(sn.nclasses)):
+            if np.isfinite(rates[ist, r]) and rates[ist, r] > 0 and np.isfinite(scv[ist, r]) \
+                    and abs(scv[ist, r] - 1.0) > GlobalConstants.FineTol:
+                return ("Station %s serves class %s under %s with a non-exponential law (SCV %.4g). "
+                        "The JMVA document carries the mean demand only, so the analytical engine "
+                        "would answer for the exponential law. Use a simulator (SolverJMT 'jsim', "
+                        "SolverLDES), SolverMVA, whose AMVA corrections read the SCV, or SolverCTMC "
+                        "or SolverSSA." % (sn.nodenames[int(sn.stationToNode[ist])], sn.classnames[r],
+                                            SchedStrategy(int(sc)).name, scv[ist, r]))
+    return ''
+
+
+def jmt_polling_refusal(sn):
+    """EXHAUSTIVE and K-LIMITED polling, which JMT's engine mis-simulates; '' otherwise.
+
+    The export is JMT's own (ExhaustivePollingServer/LimitedPollingServer with
+    the matching polling get strategy, as JMT's XMLWriter writes them), but the
+    engine reports a queue length that grows without bound next to a sane
+    response time, and a throughput below the arrival rate: on two classes at
+    0.3/s, service Exp(1.5) and switchover Exp(1), QLen 2674 and Tput 0.283
+    against the exact 0.883 and 0.3 (MVA, LDES and SSA agree), and still QLen
+    704 with a 0.1 switchover. GATED polling is simulated correctly.
+    """
+    from ....constants import PollingType
+    sched = getattr(sn, 'sched', None)
+    nodeparam = getattr(sn, 'nodeparam', None)
+    if sched is None or nodeparam is None:
+        return ''
+    for ist in range(int(sn.nstations)):
+        sc = sched.get(ist) if isinstance(sched, dict) else sched[ist]
+        if getattr(sc, 'name', '') != 'POLLING':
+            continue
+        npm = nodeparam.get(int(sn.stationToNode[ist])) if isinstance(nodeparam, dict) else None
+        if not npm:
+            continue
+        for par in npm.values():
+            pt = par.get('pollingType') if isinstance(par, dict) else None
+            pv = getattr(pt, 'value', pt)
+            if pv is not None and int(pv) in (int(PollingType.EXHAUSTIVE.value), int(PollingType.KLIMITED.value)):
+                return ('SolverJMT does not support %s polling: JMT\'s polling server for it reports '
+                        'a queue length that grows without bound and a throughput below the arrival '
+                        'rate on a stable station. Use SolverMVA, SolverLDES or SolverSSA; JMT '
+                        'simulates GATED polling correctly.'
+                        % ('EXHAUSTIVE' if int(pv) == int(PollingType.EXHAUSTIVE.value) else 'K-LIMITED'))
+    return ''
 
 
 def jmt_buffer_capacity_refusal(sn, method):
@@ -186,6 +296,12 @@ def jmt_buffer_capacity_refusal(sn, method):
     is_jmva = name.startswith('jmva')
     if not is_jmva and name not in ('default', 'jsim'):
         return ''
+    if getattr(sn, 'isbasdestination', None) is None:
+        # Derived, and the native struct refresh does not build it: populate it
+        # exactly as the JSIM writer does, so _jmt_station_cap_assert sees a BAS
+        # declared on the UPSTREAM station here as it does there (BUG-83).
+        from ....api.state.ctmc_ssg import _populate_isbasblocking
+        _populate_isbasblocking(sn)
     cap = getattr(sn, 'cap', None)
     if cap is None:
         return ''
@@ -267,6 +383,9 @@ class SolverJMTOptions:
     # timespan (replication k uses seed + k - 1). No effect on a steady-state run.
     replications: int = JMT_DEFAULT_REPLICATIONS
     conf_int: float = 0.99
+    # options.confint: report the half-widths of JMT's intervals next to the means (avg table *CI columns).
+    # False/0 off, True = 95%, a number in (0, 1) the level; when set it is also the level JMT runs at.
+    confint: Any = False
     max_rel_err: float = 0.03
     verbose: bool = field(default_factory=default_verbose)
     keep: bool = False  # Keep temp files after execution
@@ -276,6 +395,9 @@ class SolverJMTOptions:
     # image used when no local JVM exists. Both empty means the local JVM.
     rest_url: Optional[str] = None
     container: Optional[str] = None
+    # options.config, kept rather than dropped so it is validated against the schema and visible to
+    # the caller; 'replications' is ALSO lifted into the field above, which is what the runner reads.
+    config: Dict[str, Any] = field(default_factory=dict)
     # THIS FIELD WAS MISSING, and its absence is why `SolverJMT(model,
     # lang='cpp')` looked wired and was not: the kwarg went into **kwargs, was
     # never read, and every `options.lang` test in this file saw None. The
@@ -283,6 +405,22 @@ class SolverJMTOptions:
     # wrapper drives it, this one or `line-cli -s jmt`, so the two can be
     # compared. Same default resolution as every other solver.
     lang: str = field(default_factory=lambda: os.environ.get('LINE_SOLVER_LANG', 'python'))
+
+
+def jmt_structural_refusal_id(sn, reason):
+    """'LINE:unsupported:Cache' when REASON is one of the JSIM writer's cache refusals
+    (jmt_cache_promotion), else 'LINE:unsupported:Structure' (MATLAB/JAR jmtStructuralRefusalId)."""
+    if not reason or sn is None:
+        return 'LINE:unsupported:Structure'
+    from ....api.solvers.jmt.handler import jmt_cache_promotion
+    from ....api.sn import NodeType
+    nodetype = getattr(sn, 'nodetype', None)
+    for ind, nt in enumerate(nodetype if nodetype is not None else []):
+        if nt == NodeType.CACHE and getattr(sn.nodeparam[ind], 'nitems', None) is not None:
+            why = jmt_cache_promotion(sn, ind)[1]
+            if why and why in reason:
+                return 'LINE:unsupported:Cache'
+    return 'LINE:unsupported:Structure'
 
 
 class SolverJMT(NetworkSolver):
@@ -371,12 +509,28 @@ class SolverJMT(NetworkSolver):
         if self.method == 'replication':
             raise ValueError(JMT_REPLICATION_REMOVED)
 
+        # An unknown keyword is an error, as for MVA/CTMC/SSA: it used to be
+        # dropped silently, so a misspelt option ran as if never given.
+        import dataclasses as _dc
+        _known = {'samples', 'seed', 'verbose', 'keep', 'conf_int', 'confint', 'max_rel_err',
+                  'timespan', 'max_simulated_time', 'replications', 'timeout', 'rest_url',
+                  'container', 'lang', 'config', 'method'}
+        _known |= {f.name for f in _dc.fields(SolverJMTOptions)}
+        from ..._solver_base import generic_option_keys
+        _known |= generic_option_keys()
+        for _key in kwargs:
+            if _key not in _known:
+                raise TypeError("SolverJMT got an unexpected keyword argument '%s'" % _key)
+
         # Parse options
         samples = kwargs.get('samples', 10000)
         seed = kwargs.get('seed', 23000)
         verbose = kwargs.get('verbose', default_verbose())
         keep = kwargs.get('keep', False)
-        conf_int = kwargs.get('conf_int', kwargs.get('confint', 0.99))
+        from ...base import parse_confint
+        confint = kwargs.get('confint', False)
+        ci_on, ci_level = parse_confint(confint)
+        conf_int = kwargs.get('conf_int', ci_level if ci_on else 0.99)
         max_rel_err = kwargs.get('max_rel_err', 0.03)
         timespan = kwargs.get('timespan')
         max_simulated_time = kwargs.get('max_simulated_time',
@@ -396,14 +550,19 @@ class SolverJMT(NetworkSolver):
             max_simulated_time=max_simulated_time,
             replications=replications,
             conf_int=conf_int,
+            confint=confint,
             max_rel_err=max_rel_err,
             verbose=verbose,
             keep=keep,
             timeout=timeout,
             rest_url=rest_url,
-            container=container
+            container=container,
+            config=dict(kwargs['config']) if isinstance(kwargs.get('config'), dict) else (kwargs.get('config') or {})
         )
+        validate_options(self.options, 'JMT')
 
+        # JSIM event budget written as <sim maxEvents>; -1 is unlimited (the sample* methods set it)
+        self.maxEvents = -1
         self._result: Optional[SolverJMTReturn] = None
         self._sn = None
 
@@ -500,7 +659,7 @@ class SolverJMT(NetworkSolver):
         # own sentence rather than a JMT stack trace.
         structural = jmt_method_refusal(self._sn, self.options.method, self.options)
         if structural:
-            raise RuntimeError(structural)
+            raise LineUnsupportedError(structural, error_id=jmt_structural_refusal_id(self._sn, structural))
 
         method = self.options.method
         if method == 'default' and np.isfinite(float(self.options.max_simulated_time)):
@@ -517,13 +676,18 @@ class SolverJMT(NetworkSolver):
         else:
             line_debug("JMT: using method: %s", method, options=self.options)
 
-        if self.options.samples < 5000:
-            line_debug("JMT: sample size adjusted to minimum 5000", options=self.options)
+        samples = self.options.samples
+        if samples < 5000:
+            # JSIM's dynamic analyzer refuses a smaller budget with a raw IllegalArgumentException; it used to be
+            # passed through unchanged after a debug message claiming otherwise. MATLAB runAnalyzer.m raises it.
+            line_warning('SolverJMT', 'JMT requires at least 5000 samples for each metric, the current value is %d. '
+                         'Starting the simulation with 5000 samples.' % samples)
+            samples = 5000
 
         # Convert options to handler format
         handler_options = _SolverJMTOptions(
             method=self.options.method,
-            samples=self.options.samples,
+            samples=samples,
             seed=self.options.seed,
             max_simulated_time=self.options.max_simulated_time,
             conf_int=self.options.conf_int,
@@ -532,11 +696,13 @@ class SolverJMT(NetworkSolver):
             keep=self.options.keep,
             timeout=getattr(self.options, 'timeout', float('inf')),
             rest_url=getattr(self.options, 'rest_url', None),
-            container=getattr(self.options, 'container', None)
+            container=getattr(self.options, 'container', None),
+            max_events=self.maxEvents
         )
 
         # Call the handler (pass model for FCR region support)
         self._result = solver_jmt(self._sn, handler_options, self.model)
+        self._apply_cache_hit_probs()
 
         # Print completion message (matches MATLAB verbose guard)
         if self.options.verbose:
@@ -548,6 +714,31 @@ class SolverJMT(NetworkSolver):
 
         return self
 
+    def _apply_cache_hit_probs(self):
+        """Store JMT's simulated cache hit/miss split on each Cache and re-route at it.
+
+        MATLAB runAnalyzer.m sets setResultHitProb/setResultMissProb and the
+        struct's actualhitprob/actualmissprob from the Cache Hit Rate measure;
+        the read class is then re-routed in place at that split and the visits
+        refreshed, so the node and cache tables read the simulated split rather
+        than the nominal one the routing was linked with.
+        """
+        hits = getattr(self._result, 'cacheHitProb', None)
+        if not hits:
+            return
+        from line_solver.api.sn.transforms import sn_refresh_cacheqn_visits
+        nodes = self.model.get_nodes() if self.model is not None else []
+        for ind, hp in hits.items():
+            hp = np.asarray(hp, dtype=float).copy()
+            mp = 1.0 - hp
+            param = self._sn.nodeparam[ind]
+            param.actualhitprob = hp
+            param.actualmissprob = mp
+            if ind < len(nodes) and hasattr(nodes[ind], 'set_result_hit_prob'):
+                nodes[ind].set_result_hit_prob(hp)
+                nodes[ind].set_result_miss_prob(mp)
+        sn_refresh_cacheqn_visits(self._sn)
+
     def getAvgTable(self) -> pd.DataFrame:
         """
         Get average performance metrics as a DataFrame.
@@ -555,6 +746,9 @@ class SolverJMT(NetworkSolver):
         Returns:
             DataFrame with columns: Station, Class, QLen, Util, RespT, Tput, ArvR
         """
+        tran = self._tran_avg_table()  # a finite timespan reports the averages at its end, as MATLAB
+        if tran is not None:
+            return tran
         if self._result is None:
             self._ensureAvgResults()
 
@@ -642,6 +836,17 @@ class SolverJMT(NetworkSolver):
 
         df = pd.DataFrame(rows)
 
+        from ...base import parse_confint, append_ci_columns
+        if parse_confint(getattr(self.options, 'confint', False))[0]:
+            res = self._result
+            ci = {'Q': res.QNCI, 'U': res.UNCI, 'R': res.RNCI, 'T': res.TNCI, 'A': res.ANCI}
+            # ResidT is RespT scaled by the visit ratio, so its half-width scales the same way
+            if res.RNCI is not None and res.R is not None:
+                with np.errstate(divide='ignore', invalid='ignore'):
+                    ci['W'] = np.where(np.asarray(res.R) > 0, np.asarray(res.RNCI) * np.asarray(WN) / np.asarray(res.R),
+                                       np.nan)
+            df = append_ci_columns(df, station_names, list(classnames), ci)
+
         if not getattr(self, '_table_silent', False):
             print(df.to_string(index=False))
 
@@ -708,91 +913,7 @@ class SolverJMT(NetworkSolver):
         return np.vstack([blk('Qfcr', zero), nan, blk('Rfcr', zero),
                           blk('Wfcr', zero), nan, blk('Tfcr', zero)])
 
-    def getAvgChainTable(self) -> pd.DataFrame:
-        """
-        Get average performance metrics aggregated by chain.
-
-        Returns:
-            DataFrame with columns: Chain, QLen, Util, RespT, Tput
-        """
-        if self._result is None:
-            self._ensureAvgResults()
-
-        # Get chain information from model structure
-        nchains = self._sn.nchains if hasattr(self._sn, 'nchains') else self._sn.nclasses
-        inchain = self._sn.inchain if hasattr(self._sn, 'inchain') else None
-
-        rows = []
-        for c in range(nchains):
-            chain_name = f'Chain{c+1}'
-
-            # Get classes in this chain
-            if inchain is not None and c in inchain:
-                chain_classes = inchain[c].flatten().astype(int)
-            else:
-                chain_classes = [c]  # Single class per chain
-
-            # Aggregate metrics across stations and classes in chain
-            total_qlen = 0.0
-            total_util = 0.0
-            total_respt = 0.0
-            total_tput = 0.0
-
-            M = self._sn.nstations
-            for i in range(M):
-                for k in chain_classes:
-                    if k < self._result.Q.shape[1]:
-                        total_qlen += self._result.Q[i, k] if not np.isnan(self._result.Q[i, k]) else 0.0
-                        total_util += self._result.U[i, k] if not np.isnan(self._result.U[i, k]) else 0.0
-                        total_respt += self._result.R[i, k] if not np.isnan(self._result.R[i, k]) else 0.0
-                        total_tput = max(total_tput, self._result.T[i, k] if not np.isnan(self._result.T[i, k]) else 0.0)
-
-            rows.append({
-                'Chain': chain_name,
-                'QLen': total_qlen,
-                'Util': total_util,
-                'RespT': total_respt,
-                'Tput': total_tput,
-            })
-
-        # five SIGNIFICANT digits like MATLAB's table, not pandas' five decimals
-        from line_solver.indexed_table import IndexedTable
-        return IndexedTable(pd.DataFrame(rows))
-
-    def getAvgSysTable(self) -> pd.DataFrame:
-        """
-        Get system-level average performance metrics.
-
-        Returns:
-            DataFrame with columns: Chain, SysRespT, SysTput
-        """
-        if self._result is None:
-            self._ensureAvgResults()
-
-        chain_table = self.getAvgChainTable()
-        CN = []
-        XN = []
-        for _, row in chain_table.iterrows():
-            CN.append(row['RespT'])
-            XN.append(row['Tput'])
-        return self._make_sys_table(CN, XN)
-
-    def getAvgSysRespT(self) -> np.ndarray:
-        """Get system response times (1 x K)."""
-        if self._result is None:
-            self._ensureAvgResults()
-        # Sum response times across all stations for each class
-        if self._result.R is not None:
-            return np.nansum(self._result.R, axis=0, keepdims=True)
-        return np.array([[]])
-
-    def getAvgSysTput(self) -> np.ndarray:
-        """Get system throughputs (1 x K)."""
-        if self._result is None:
-            self._ensureAvgResults()
-        return self._result.X if self._result.X is not None else np.array([[]])
-
-    def sampleSysAggr(self, num_events: Optional[int] = None) -> Optional[Dict[str, Any]]:
+    def sampleSysAggr(self, num_events: Optional[int] = None):
         """Sample system-wide aggregated state trajectories via JMT logging.
 
         Faithful port of MATLAB SolverJMT.sampleSysAggr: all non-Source stations
@@ -804,7 +925,7 @@ class SolverJMT(NetworkSolver):
             num_events: Number of events to sample (default: uses options.samples)
 
         Returns:
-            Dict with 't' (common timeline), 'state' (list of per-station
+            SamplePath (fields also readable as keys) with 't' (common timeline), 'state' (list of per-station
             len(t) x nclasses matrices; Source stations = [[inf]]), 'handle',
             'event' (chronological event list) and 'isaggregate'=True.
         """
@@ -832,7 +953,8 @@ class SolverJMT(NetworkSolver):
             if not _is_source(ind):
                 is_node_logged[ind] = True
 
-        model_copy, log_path = self._run_logged_copy(is_node_logged, num_events)
+        # the initial state counts as an event (MATLAB sampleSysAggr: numEvents - 1)
+        model_copy, log_path = self._run_logged_copy(is_node_logged, num_events - 1)
         class_names = [sn.classnames[r] for r in range(K)] if sn.classnames is not None else None
 
         stat_t = [None] * M
@@ -894,13 +1016,8 @@ class SolverJMT(NetworkSolver):
         handles = [self.model.get_stations()[ist] if hasattr(self.model, 'get_stations')
                    else ist for ist in range(M)]
         self._cleanup_log_dir(log_path)
-        return {
-            'handle': handles,
-            't': t_union,
-            'state': state_list,
-            'event': all_events,
-            'isaggregate': True,
-        }
+        from line_solver.solvers.solver_ssa.solver_ssa import SamplePath
+        return SamplePath(handle=handles, t=t_union, state=state_list, event=all_events, isaggregate=True)
 
     def getProbSysAggr(self) -> float:
         """Get system state probability via simulation sampling.
@@ -991,14 +1108,17 @@ class SolverJMT(NetworkSolver):
 
         return 0.0
 
-    def getProbAggr(self, station: int) -> float:
-        """Get the aggregated state probability at a station.
+    def getProbAggr(self, station, state_a=None) -> float:
+        """Probability of a per-class job distribution at a station, estimated by simulation.
 
-        Under lang='cpp' this is `-s jmt -a prob`: one logged JSIM run,
-        dwell-weighted over the time the station holds its declared state. The
-        native path here has no equivalent -- JSIM reports means and not state
-        occupancies to this wrapper -- and returns an empty array, which is what
-        it has always done.
+        Port of MATLAB @SolverJMT/getProbAggr.m: the fraction of simulated time the
+        station's logged per-class counts (sampleAggr) equal `state_a`, which defaults
+        to the station's declared state. Under lang='cpp' this is `-s jmt -a prob`,
+        the same dwell-weighted estimate from one logged JSIM run.
+
+        Args:
+            station: station object, or its 0-based station index
+            state_a: per-class job counts, e.g. [2, 1]; default the declared state
         """
         if getattr(self.options, 'lang', 'python') == 'cpp':
             import warnings
@@ -1012,10 +1132,20 @@ class SolverJMT(NetworkSolver):
                 warnings.warn("station %d's state was not seen in the simulation, "
                               "so its probability is reported as 0" % ist)
             return float(r['probAggr'][ist])
-        if self._result is None:
-            self._ensureAvgResults()
-        # Not supported in simulation - return empty
-        return np.array([])
+        from ....api.state.marginal import toMarginal
+        sn = self.model.getStruct()
+        ist = int(station) if isinstance(station, (int, np.integer)) else station.get_station_index0()
+        ind = int(np.asarray(sn.stationToNode).flatten()[ist])
+        if state_a is None:
+            isf = int(np.asarray(sn.nodeToStateful).flatten()[ind])
+            _, nir, _, _ = toMarginal(sn, ind, np.asarray(sn.state[isf], dtype=float).flatten())
+            state_a = np.asarray(nir, dtype=float).reshape(-1)[:int(sn.nclasses)]
+        path = self.sampleAggr(self.model.get_nodes()[ind])
+        states = np.atleast_2d(np.asarray(path['state'], dtype=float))
+        t = np.asarray(path['t'], dtype=float).reshape(-1)
+        dt = np.append(np.diff(t), 0.0)
+        rows = np.all(np.isclose(states, np.asarray(state_a, dtype=float).reshape(1, -1)), axis=1)
+        return float(dt[rows].sum() / dt.sum()) if dt.sum() > 0 else 0.0
 
     def getRuntime(self) -> float:
         """Get solver runtime in seconds."""
@@ -1031,13 +1161,10 @@ class SolverJMT(NetworkSolver):
 
     def listValidMethods(self) -> List[str]:
         """List valid methods for this solver."""
-        return [
-            # 'default' on a finite timespan runs the transient ensemble (options.config.replications)
-            'default', 'jsim',
-            'jmva', 'jmva.mva', 'jmva.amva', 'jmva.recal',
-            'jmva.comom', 'jmva.chow', 'jmva.bs', 'jmva.aql',
-            'jmva.lin', 'jmva.dmlin'
-        ]
+        # the names and their order are this solver's row of the method registry
+        # (doc/line-methods.json, line_solver.solvers.method_registry)
+        from line_solver.solvers import method_registry
+        return method_registry.methods('JMT')
 
     def isStochasticMethod(self, method):
         """Simulation-based methods (default, jsim) return
@@ -1083,30 +1210,34 @@ class SolverJMT(NetworkSolver):
             'SchedStrategy_HOL', 'SchedStrategy_PSPRIO', 'SchedStrategy_DPSPRIO',
             'SchedStrategy_GPSPRIO', 'SchedStrategy_LCFS', 'SchedStrategy_LCFSPR',
             'SchedStrategy_LCFSPRIO', 'SchedStrategy_LCFSPRPRIO',
-            # LCFSPI is emitted by the writer (QueuePutStrategies.LCFSPIStrategy)
-            # and was not declared. The FCFS preemptive family is NOT added: this
-            # writer has no FCFSPRStrategy/FCFSPIStrategy branch, unlike MATLAB,
-            # the JAR and C++, so declaring it would promise an export that then
-            # falls through to the non-preemptive tail.
-            'SchedStrategy_LCFSPI',
+            # LCFSPI is emitted by the writer (QueuePutStrategies.LCFSPIStrategy).
+            # The FCFS preemptive family and the priority variants are emitted
+            # since the writer gained MATLAB's FCFSPR/FCFSPI(Priority) and
+            # LCFSPIPriority branches and the PreemptiveServer promotion.
+            'SchedStrategy_LCFSPI', 'SchedStrategy_LCFSPIPRIO',
+            'SchedStrategy_FCFSPR', 'SchedStrategy_FCFSPI',
+            'SchedStrategy_FCFSPRPRIO', 'SchedStrategy_FCFSPIPRIO', 'SchedStrategy_FCFSPRIO',
             'SchedStrategy_SEPT', 'SchedStrategy_SRPT', 'SchedStrategy_SRPTPRIO', 'SchedStrategy_LEPT',
             'SchedStrategy_SJF', 'SchedStrategy_LJF', 'SchedStrategy_LPS',
             'SchedStrategy_POLLING', 'SchedStrategy_EXT',
+            # EDD and EDF are REAL in JMT 1.2.x (EDDStrategy/EDFStrategy order the buffer by the due
+            # dates the writer emits as <classSoftDeadlines>); a served class without a deadline aborts
+            # JSIM, so jmt_deadline_refusal gates it (MATLAB SolverJMT.getFeatureSet).
+            'SchedStrategy_EDD', 'SchedStrategy_EDF',
             'RoutingStrategy_PROB', 'RoutingStrategy_RAND',
             'RoutingStrategy_RROBIN', 'RoutingStrategy_WRROBIN',
             'RoutingStrategy_JSQ',
-            'RoutingStrategy_SQ',
+            # RoutingStrategy_SQ not declared: JMT's PowerOfK draws d DISTINCT candidates (JSQ once d >= #outputs), LINE's SQ(d) draws with replacement.
             'ClosedClass', 'SelfLoopingClass', 'OpenClass',
-            # Cache, CacheClassSwitcher and the four replacement strategies are
-            # NOT declared here, and this port is the only one that withholds
-            # them. MATLAB (saveCacheStrategy.m), the JAR (SaveHandlers) and C++
-            # (jmt_writer.h) all serialize a Cache node; this writer has no
-            # cache branch at all -- its module header says so -- so it emits
-            # <node name="Cache"/> with no sections and jsim dies inside JMT
-            # with "Cannot invoke NodeSection.updateVisitPath ... inputSection
-            # is null". Declaring a name the writer cannot emit promises an
-            # export that is not there, which is the same rule that keeps the
-            # FCFS preemptive family out above.
+            # Exported by _write_cache_node (port of MATLAB saveCacheStrategy.m);
+            # JMT's Cache Hit Rate measure gives the simulated hit/miss split.
+            # FIFO/SFIFO export only where JMT's in-list reorder is a no-op (the
+            # writer refuses the rest by name); CLIMB reaches the writer already
+            # rewritten as FIFO on unit lists, which is that case.
+            'Cache', 'CacheClassSwitcher',
+            'ReplacementStrategy_RR', 'ReplacementStrategy_FIFO',
+            'ReplacementStrategy_SFIFO', 'ReplacementStrategy_LRU',
+            'ReplacementStrategy_CLIMB',
             'Region',
             # Limited load dependence reaches JMT only as a SERVER COUNT: the
             # JSIM writer exports max(nservers, max(alpha)) and the JMVA writer
@@ -1169,10 +1300,13 @@ class SolverJMT(NetworkSolver):
 
         The DISTRIBUTIONS are deliberately kept: JMVA consumes a mean service
         demand, so any renewal law with a finite mean is admissible, exactly as
-        it is for SolverMVA and SolverNC. Cache is absent from this port's JSIM
-        set already and so does not appear here either.
+        it is for SolverMVA and SolverNC. Cache has no JMVA element either.
         """
         return SolverJMT.getFeatureSet() - {
+            'Cache', 'CacheClassSwitcher',
+            'ReplacementStrategy_RR', 'ReplacementStrategy_FIFO',
+            'ReplacementStrategy_SFIFO', 'ReplacementStrategy_LRU',
+            'ReplacementStrategy_CLIMB',
             'Fork', 'Join', 'Forker', 'Joiner', 'JoinPartial',
             'ForkFanoutVector', 'ForkFanoutRandom', 'ForkBranchProbability',
             'Place', 'Transition', 'Enabling', 'Inhibiting', 'Timing',
@@ -1190,6 +1324,7 @@ class SolverJMT(NetworkSolver):
             'SchedStrategy_SJF', 'SchedStrategy_LJF',
             'SchedStrategy_SRPT', 'SchedStrategy_SRPTPRIO',
             'SchedStrategy_LPS', 'SchedStrategy_POLLING',
+            'SchedStrategy_EDD', 'SchedStrategy_EDF',
             'RoutingStrategy_RROBIN', 'RoutingStrategy_WRROBIN',
             'RoutingStrategy_JSQ', 'RoutingStrategy_SQ',
             # the JMVA document has no capacity element at all
@@ -1234,6 +1369,14 @@ class SolverJMT(NetworkSolver):
 
     get_method_feature_set = getMethodFeatureSet
 
+    def resolveMethod(self, options):
+        """'default' runs as 'jsim', the simulator; every other name as itself.
+        MATLAB SolverJMT.resolveMethod."""
+        method = getattr(options, 'method', 'default') if options is not None else 'default'
+        return 'jsim' if str(method).lower() == 'default' else method
+
+    resolve_method = resolveMethod
+
     def supportsModelMethod(self, method):
         """Structural gate for what no registry name can state.
 
@@ -1277,6 +1420,12 @@ class SolverJMT(NetworkSolver):
 
     supports_model_method = supportsModelMethod
 
+    def unsupported_refusal_id(self, method, reason):
+        """A cache refusal keeps the id the JSIM writer throws for it; else the base rule."""
+        if jmt_structural_refusal_id(self._sn, reason) == 'LINE:unsupported:Cache':
+            return 'LINE:unsupported:Cache'
+        return super().unsupported_refusal_id(method, reason)
+
     @staticmethod
     def supports(model) -> bool:
         """Check if this solver supports the given model.
@@ -1286,7 +1435,14 @@ class SolverJMT(NetworkSolver):
         cannot represent (e.g. FCFSPR).
         """
         from ...base import supports_via_featureset
-        return supports_via_featureset(SolverJMT, model)
+        from ....lang.network import Network
+        if not supports_via_featureset(SolverJMT, model):
+            return False
+        # The structural rules the analyzer refuses for the default (JSIM) method, so a
+        # model this answers True for is one JMT will run (MATLAB SolverJMT.supports).
+        if isinstance(model, Network):
+            return not jmt_method_refusal(model.getStruct(), 'default', SolverJMT.defaultOptions())
+        return True
 
     @staticmethod
     def defaultOptions() -> OptionsDict:
@@ -1444,6 +1600,7 @@ class SolverJMT(NetworkSolver):
             max_simulated_time=self.options.max_simulated_time,
             conf_int=self.options.conf_int,
             max_rel_err=self.options.max_rel_err,
+            max_events=self.maxEvents,
         )
         _write_jsim_file(sn, outputFileName, handler_options, model=self.model)
         return outputFileName
@@ -1488,18 +1645,18 @@ class SolverJMT(NetworkSolver):
         """
         if (self._resultStore() is None and self.options.method == 'default'
                 and np.isfinite(float(self.options.max_simulated_time))):
-            raise RuntimeError(
+            raise LineUnsupportedError(
                 "SolverJMT 'default' on a finite timespan runs the transient ensemble "
                 "(options.config.replications), which has no steady-state averages: use "
-                "getTranAvg, method 'jsim' for one run over the horizon, or an infinite timespan.")
+                "getTranAvg, method 'jsim' for one run over the horizon, or an infinite timespan.", error_id='LINE:unsupported:Analysis')
         return super()._ensureAvgResults()
 
     def _require_finite_timespan(self, what):
         """Raise unless options.timespan is finite: a transient at an unstated horizon is not a quantity."""
         if not np.isfinite(float(self.options.max_simulated_time)):
-            raise RuntimeError(
+            raise LineInputError(
                 "%s in SolverJMT requires to specify a finite timespan T, e.g., "
-                "SolverJMT(model, timespan=[0, T])." % what)
+                "SolverJMT(model, timespan=[0, T])." % what, error_id='LINE:input:Option')
 
     def _sample_replications(self):
         """The transient ensemble: ``options.replications`` seeded system trajectories.
@@ -1519,7 +1676,7 @@ class SolverJMT(NetworkSolver):
                 self.options.seed = init_seed + it - 1
                 try:
                     path = self.sampleSysAggr()
-                except Exception as exc:
+                except Exception as exc:  # noqa: BLE001 - reported via line_warning, replication skipped
                     line_warning("SolverJMT", "Replication %d failed (%s), skipping.", it, exc)
                     continue
                 if not path or path.get('t') is None or len(path['t']) == 0:
@@ -1549,8 +1706,9 @@ class SolverJMT(NetworkSolver):
             node: Node object, or a 0-based station index.
 
         Returns:
-            Dict with 't' (grid), 'prob' (len(t) x nstates), 'states' (unique aggregate
-            states, one row each, one column per class) and 'Pi_t' ([t, prob], MATLAB's layout).
+            TranProbResult (Pi_t, SSnode_a): Pi_t is [t, prob] with prob len(t) x nstates, and
+            SSnode_a the unique aggregate states, one row each, one column per class. The parts
+            also read by name: 't', 'prob', 'states', 'Pi_t'.
         """
         from ....lang.base import NodeType
         self._require_finite_timespan('getTranProbAggr')
@@ -1595,7 +1753,8 @@ class SolverJMT(NetworkSolver):
                     pi_t[t_idx, j] += 1.0
             # over the REQUESTED count, as MATLAB divides by iter_max: a failed replication is not dropped silently
             pi_t /= reps
-        return {'t': tu, 'prob': pi_t, 'states': ss, 'Pi_t': np.column_stack([tu, pi_t])}
+        from ....constants import TranProbResult
+        return TranProbResult(np.column_stack([tu, pi_t]), ss)
 
     def _runTransientReplications(self):
         """Transient averages over the ensemble of ``options.replications`` seeded JSIM runs.
@@ -1761,6 +1920,8 @@ class SolverJMT(NetworkSolver):
 
         return 0.0
 
+    prob = getProb
+
     def getProbSys(self):
         """Get joint system state probability.
 
@@ -1823,10 +1984,13 @@ class SolverJMT(NetworkSolver):
         """
         from ....api.solvers.jmt.handler import _is_jmva_method
         if not _is_jmva_method(self.method):
-            raise NotImplementedError(
+            raise LineUnsupportedError(
                 "getProbNormConstAggr() is not supported by SolverJMT with method='%s'. "
                 "Use an analytical method (SolverJMT 'jmva'), SolverNC or SolverCTMC "
-                "for normalizing constant computation." % self.method)
+                "for normalizing constant computation." % self.method, error_id='LINE:unsupported:Analysis')
+        if str(self.method).lower() in ('jmva', 'jmt.jmva'):
+            # JMVA's plain MVA algorithm writes logValue="NaN"; RECAL is exact and computes G, as in MATLAB.
+            return SolverJMT(self.model, method='jmva.recal', verbose=False).getProbNormConstAggr()
         if self._result is None:
             self._ensureAvgResults()
         return getattr(self._result, 'logNormConstAggr', float('nan'))
@@ -1844,7 +2008,7 @@ class SolverJMT(NetworkSolver):
             numEvents: Number of events to sample.
 
         Returns:
-            Dict with 't' (time vector) and 'state' (per-class counts).
+            SamplePath (as sampleAggr): .t, .state; also readable as sp['t'].
         """
         return self.sampleAggr(node, numEvents)
 
@@ -1902,10 +2066,7 @@ class SolverJMT(NetworkSolver):
         # JMT cannot cap events per node; scale the total event budget as MATLAB
         # does (numEvents * nnodes * nclasses) so each node yields ~numEvents.
         if numEvents and numEvents > 0:
-            try:
-                jmt.maxEvents = int(numEvents) * sn.nnodes * sn.nclasses
-            except Exception:
-                pass
+            jmt.maxEvents = int(numEvents) * sn.nnodes * sn.nclasses
         jmt.runAnalyzer()
         return model_copy, log_path
 
@@ -1914,14 +2075,11 @@ class SolverJMT(NetworkSolver):
         from ....api.sn.transforms import sn_get_state_aggr
         sn = self._sn if self._sn is not None else self.model.get_struct()
         preload = np.zeros(K)
-        try:
-            preload_map = sn_get_state_aggr(sn)
-            isf = int(sn.nodeToStateful[node_idx]) if sn.nodeToStateful is not None else -1
-            if isf in preload_map and preload_map[isf] is not None:
-                pl = np.ravel(np.asarray(preload_map[isf], dtype=float))
-                preload[:min(K, len(pl))] = pl[:min(K, len(pl))]
-        except Exception:
-            pass
+        preload_map = sn_get_state_aggr(sn)
+        isf = int(sn.nodeToStateful[node_idx]) if sn.nodeToStateful is not None else -1
+        if isf in preload_map and preload_map[isf] is not None:
+            pl = np.ravel(np.asarray(preload_map[isf], dtype=float))
+            preload[:min(K, len(pl))] = pl[:min(K, len(pl))]
         return preload
 
     def sampleAggr(self, node, numEvents: int = 1000):
@@ -1936,7 +2094,7 @@ class SolverJMT(NetworkSolver):
             numEvents: Desired number of sampled events at the node.
 
         Returns:
-            Dict with keys 'handle', 't' (event-boundary times), 'state'
+            SamplePath (fields also readable as keys) with 'handle', 't' (event-boundary times), 'state'
             (len x nclasses per-class counts), 'event' (chronological event
             list) and 'isaggregate'=True.
         """
@@ -1994,13 +2152,8 @@ class SolverJMT(NetworkSolver):
             })
 
         self._cleanup_log_dir(log_path)
-        return {
-            'handle': node,
-            't': t_out,
-            'state': qlen,
-            'event': events,
-            'isaggregate': True,
-        }
+        from line_solver.solvers.solver_ssa.solver_ssa import SamplePath
+        return SamplePath(handle=node, t=t_out, state=qlen, event=events, isaggregate=True)
 
     def sampleSys(self, numEvents: int = 1000):
         """Sample system-wide state trajectory.
@@ -2009,7 +2162,7 @@ class SolverJMT(NetworkSolver):
             numEvents: Number of events to sample.
 
         Returns:
-            Dict with 't' (time vector) and 'states' (list of per-node state matrices).
+            SamplePath (as sampleSysAggr): .t, .state; also readable as sp['t'].
         """
         return self.sampleSysAggr(num_events=numEvents)
 
@@ -2059,14 +2212,6 @@ class SolverJMT(NetworkSolver):
         W = self.getAvgResidT()
         return Q, U, R, T, A, W
 
-    def getAvgSys(self):
-        """Get system-level average metrics.
-
-        Returns:
-            Tuple of (CN, XN) - system response times and throughputs
-        """
-        return self.getAvgSysRespT(), self.getAvgSysTput()
-
     def getAvgNode(self):
         """Get average metrics per node.
 
@@ -2100,13 +2245,32 @@ class SolverJMT(NetworkSolver):
                 RNn[ind, :] = RN[ist, :]
                 WNn[ind, :] = WN[ist, :]
                 TNn[ind, :] = TN[ist, :]
-                ANn[ind, :] = AN[ist, :]
+        ANn, TNn = self._node_flows(sn, TN, AN)
         return QNn, UNn, RNn, WNn, ANn, TNn
+
+    @staticmethod
+    def _node_flows(sn, TN, AN):
+        """Node arrival and throughput rates, by MATLAB's generic NetworkSolver/getAvgNode.m rule.
+
+        SolverJMT has no getAvgNode of its own in MATLAB, so its node table is the generic one:
+        sn_get_node_arvr_from_tput, then sn_get_node_tput_from_tput, then the cache post-pass. The
+        latter routes each node's arrivals along rtnodes, so a ClassSwitch reports the class it
+        sends out (not the class that arrived, as Tput == ArvR did) and a Cache its hit/miss split.
+        JMT leaves a class it never measured at a station as NaN where MATLAB getResults.m leaves 0;
+        a closed chain then sums NaN over TN(refstat, inchain) and loses every non-station node of
+        the chain, so the node flows read the MATLAB convention.
+        """
+        from line_solver.api.sn import sn_get_node_arvr_from_tput
+        from line_solver.api.sn.getters import sn_get_node_tput_from_tput, _cache_downstream_arvr
+        TN0 = np.nan_to_num(TN, nan=0.0)
+        ANn = sn_get_node_arvr_from_tput(sn, TN0, None, AN)
+        TNn = sn_get_node_tput_from_tput(sn, TN0, None, ANn)
+        return _cache_downstream_arvr(sn, ANn, TNn, TN0, None)
 
     def getCdfRespT(self, R=None):
         """Get response time CDF via transient simulation with logging.
 
-        This method runs JMT twice:
+        Runs JMT twice:
         1. First run: Get steady-state queue lengths to initialize state
         2. Second run: Run with logging enabled to collect response time samples
 
@@ -2195,7 +2359,7 @@ class SolverJMT(NetworkSolver):
         if init_from_steady and n is not None:
             try:
                 cdfmodel.init_from_marginal(n)
-            except Exception:
+            except (ValueError, NotImplementedError):
                 pass  # May not be supported for all models
 
         # Step 4: Run JMT on logged model (second JMT run)
@@ -2318,10 +2482,6 @@ class SolverJMT(NetworkSolver):
     avg_tput = getAvgTput
     avg_arv_r = getAvgArvR
     avg_fcr = getAvgFcr
-    avg_chain_table = getAvgChainTable
-    avg_sys_table = getAvgSysTable
-    avg_sys_resp_t = getAvgSysRespT
-    avg_sys_tput = getAvgSysTput
     run_analyzer = runAnalyzer
     get_runtime = getRuntime
     get_method = getMethod
@@ -2343,8 +2503,8 @@ class SolverJMT(NetworkSolver):
         Per-node average performance metrics. Mirrors MATLAB and JAR output by
         including non-station nodes (Source, Sink, Router, ClassSwitch) alongside
         station rows. Per-node arrival rates are computed via
-        sn_get_node_arvr_from_tput; passthrough nodes get Tput == ArvR; Sink Tput
-        is 0; queue/delay rows reuse the station-level metrics.
+        sn_get_node_arvr_from_tput and throughputs via sn_get_node_tput_from_tput
+        (see _node_flows); queue/delay rows reuse the station-level metrics.
         """
         if self._result is None:
             self._ensureAvgResults()
@@ -2362,30 +2522,8 @@ class SolverJMT(NetworkSolver):
         TN = self._result.T if self._result.T is not None else np.zeros((sn.nstations, K))
         # see _kb/06-solver-catalog.md (Wrappers: "JMT python wrapper: export/import internals")
         AN = self._result.A if self._result.A is not None else TN.copy()
-        ANn = sn_get_node_arvr_from_tput(sn, TN, None, AN)
-
-        # Per-node Tput: for stations, use station Tput; for passthrough nodes,
-        # equate to per-node ArvR; Sinks get 0.
-        TNn = np.zeros((I, K))
+        ANn, TNn = self._node_flows(sn, TN, AN)
         stationToNode = np.asarray(sn.stationToNode).flatten() if sn.stationToNode is not None else np.array([])
-        for ist in range(sn.nstations):
-            ind = int(stationToNode[ist]) if ist < len(stationToNode) else ist
-            if 0 <= ind < I:
-                TNn[ind, :] = TN[ist, :]
-        for ind in range(I):
-            if ind >= len(nodetype):
-                continue
-            nt = nodetype[ind]
-            nt_val = int(nt) if not hasattr(nt, 'value') else int(nt.value)
-            sink_val = NodeType.SINK.value if hasattr(NodeType.SINK, 'value') else int(NodeType.SINK)
-            source_val = NodeType.SOURCE.value if hasattr(NodeType.SOURCE, 'value') else int(NodeType.SOURCE)
-            queue_val = NodeType.QUEUE.value if hasattr(NodeType.QUEUE, 'value') else int(NodeType.QUEUE)
-            delay_val = NodeType.DELAY.value if hasattr(NodeType.DELAY, 'value') else int(NodeType.DELAY)
-            if nt_val == sink_val:
-                TNn[ind, :] = 0.0
-            elif nt_val not in (source_val, queue_val, delay_val):
-                # Router, ClassSwitch, Join, Cache, etc.: passthrough flow
-                TNn[ind, :] = ANn[ind, :]
 
         # Build rows: stations first (with full Q/U/R/ResidT) then non-station nodes
         if sn.visits and self._result.R is not None:
@@ -2468,6 +2606,20 @@ class SolverJMT(NetworkSolver):
 
     avg_node_table = getAvgNodeTable
     get_avg_node_table = getAvgNodeTable
+
+    def getAvgCacheTable(self) -> pd.DataFrame:
+        """Per-class cache hit/miss table from JMT's Cache Hit Rate measures (see cache_table).
+
+        MATLAB reaches it through the generic NetworkSolver.getAvgCacheTable; the
+        split is the simulated one _apply_cache_hit_probs stored on the struct.
+        """
+        if self._result is None:
+            self._ensureAvgResults()
+        from ...cache_table import build_cache_avg_table
+        return build_cache_avg_table(self)
+
+    get_avg_cache_table = getAvgCacheTable
+    avg_cache_table = getAvgCacheTable
     get_file_name = getFileName
     get_file_path = getFilePath
     get_jmt_jar_path = getJMTJarPath

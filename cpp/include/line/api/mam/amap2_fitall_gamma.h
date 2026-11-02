@@ -80,7 +80,7 @@ std::vector<Map<T>> amap2_fitall_gamma(const T& M1, const T& M2, const T& M3, co
     const T tmp1 = three * num_sqrt(tmp0);
     const T tmp2 = M3 - three * M1 * M2;
     const T tmp3 = num_traits<T>::from_int(6) * M2 - num_traits<T>::from_int(12) * M1 * M1;
-    if (tmp3 == zero) throw NumericError("amap2_fitall_gamma: degenerate moment set (M2 = 2 M1^2)");
+    if (tmp3 == zero) throw NumericError(ErrorKind{"Degenerate"}, "amap2_fitall_gamma: degenerate moment set (M2 = 2 M1^2)");
 
     const std::size_t n = (tmp0 == zero) ? 1u : 2u;
     std::vector<T> h1v(n, zero), h2v(n, zero);

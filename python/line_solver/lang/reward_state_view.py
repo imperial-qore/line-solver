@@ -1,3 +1,4 @@
+from line_solver.api.io.errors import LineInputError
 """
 RewardStateView - View of reward state subset with aggregation operations.
 
@@ -102,10 +103,10 @@ class RewardStateView:
             ValueError: If this is not a station view
         """
         if self._station_idx == -1:
-            raise ValueError(
+            raise LineInputError(
                 "at_class() is only valid for station views "
                 "(created by state.at(station)). "
-                "Use state.at(station, class) directly instead.")
+                "Use state.at(station, class) directly instead.", error_id='LINE:input:Argument')
         return self._parent_state.at(self._station_idx, jobclass)
 
     def at_station(self, station):
@@ -123,10 +124,10 @@ class RewardStateView:
             ValueError: If this is not a class view
         """
         if self._class_idx == -1:
-            raise ValueError(
+            raise LineInputError(
                 "at_station() is only valid for class views "
                 "(created by state.for_class(class)). "
-                "Use state.at(station, class) directly instead.")
+                "Use state.at(station, class) directly instead.", error_id='LINE:input:Argument')
         return self._parent_state.at(station, self._class_idx)
 
     def is_station_view(self):

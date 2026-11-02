@@ -282,7 +282,7 @@ T prior_scv(const Distrib<T>& d) {
         e_mean_sq += T(g.weights[i] * m * m);
     }
     if (!(e_mean > num_traits<T>::from_int(0)))
-        throw NumericError("prior_scv: the prior-weighted mean is not positive");
+        throw NumericError(ErrorKind{"Degenerate"}, "prior_scv: the prior-weighted mean is not positive");
     const T total_var = T(e_var + (e_mean_sq - e_mean * e_mean));
     return T(total_var / (e_mean * e_mean));
 }

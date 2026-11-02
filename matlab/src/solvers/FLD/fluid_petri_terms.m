@@ -36,6 +36,11 @@ function terms = fluid_petri_terms(sn, options)
 %             closed cycle with Erlang(2) firing the count form reads 1.4564
 %             against the exact 1.4531, the distribution form 1.4357.
 %
+%   f(c)      the LEVEL of fluid place c (FSPN), one coordinate per fluid place,
+%             appended after the phase block. A fluid place holds one real
+%             level and no tokens; it moves only by the flows of the modes that
+%             run and by the impulses of the modes that fire.
+%
 % There is no Source coordinate: an exogenous arrival is a CONSTANT-propensity
 % event depositing one token, as it is in the NRM SPN runner, which is the
 % correct exogenous Poisson event once the source pool is projected away (see
@@ -54,6 +59,12 @@ function terms = fluid_petri_terms(sn, options)
 %           the marking.
 %   kind 3  an exogenous arrival, constant rate lambda*p, +1 token.
 %   kind 4  a firing of an IMMEDIATE mode, at the algebraic flow phi_j.
+%   kind 6  the FLUID FLOW of mode j into (or out of) fluid place c, a unit
+%           column on f(c) signed by the direction of the flow. It is
+%           DETERMINISTIC: it enters the drift and its Jacobian but not the
+%           diffusion, as a server latch and an immediate flow do not. An
+%           impulse is not a column of its own -- it is the fluid entry of the
+%           mode's firing column, so it is a stochastic jump.
 %
 % THE RATES:
 %
@@ -62,9 +73,12 @@ function terms = fluid_petri_terms(sn, options)
 %   kind 2     = theta_j * z(j,h) * D0_j(h,h')
 %   kind 3     = lambda * p
 %   kind 4     = phi_j
+%   kind 6     = |r_jc| * theta_j(x)       one flow per running server
 %
 % with the many-argument min closed by FLUID_MINMULTI_CLOSURE and the inhibitor
-% indicator 1{m_b < thr} closed by the normal CDF Phi((thr-m_b)/sigma_b), which
+% indicator 1{m_b < thr} closed by the normal CDF Phi((thr-m_b)/sigma_b) -- and
+% a fluid guard 1{f_c >= tau} (or <=) by Phi(+-(f_c-tau)/sigma_c) the same way --
+% which
 % collapses to the hard indicator at sigma = 0 exactly as FLUID_MIN_CLOSURE
 % does, so the first-order limit needs no second code path. For a single-phase
 % mode z is absent and theta_j is the running-server count itself.
@@ -93,6 +107,14 @@ I = sn.nnodes;
 
 places = find(sn.nodetype == NodeType.Place);
 places = places(:)';
+% Fluid places carry a level, not a token count per class, so they take no
+% marking coordinate; their level coordinate is appended after the phase block.
+isfluid = false(1, I);
+for ind = places
+    isfluid(ind) = sn_is_fluid_place(sn, ind);
+end
+fluidPlaces = places(isfluid(places));
+places = places(~isfluid(places));
 transitions = find(sn.nodetype == NodeType.Transition);
 transitions = transitions(:)';
 
@@ -103,7 +125,7 @@ for ind = places
     [~, nir] = State.toMarginalAggr(sn, ind, sn.state{isf});
     for k = 1:K
         if isinf(nir(k))
-            line_error(mfilename, sprintf('Place %s holds an infinite initial marking of class %d.', sn.nodenames{ind}, k));
+            line_error('LINE:input:Model', mfilename, sprintf('Place %s holds an infinite initial marking of class %d.', sn.nodenames{ind}, k));
         end
         m0full(ind, k) = nir(k);
     end
@@ -167,7 +189,9 @@ end
 % ---- the modes, and the phase coordinates of the multi-phase ones
 modes = struct('node',{},'mode',{},'timing',{},'arcSlot',{},'arcW',{},'inhSlot',{}, ...
     'inhThr',{},'c',{},'nph',{},'D0',{},'D1',{},'d1',{},'pie',{},'dep',{},'prio',{}, ...
-    'weight',{},'Cvec',{},'zblk',{},'closable',{},'label',{});
+    'weight',{},'Cvec',{},'zblk',{},'closable',{},'label',{}, ...
+    'flowSlot',{},'flowRate',{},'guardSlot',{},'guardSgn',{},'guardThr',{}, ...
+    'fdepSlot',{},'fdepFun',{},'flowDepFun',{},'flowDepRead',{});
 nstate = nm;
 for ind = transitions
     np = sn.nodeparam{ind};
@@ -192,12 +216,78 @@ for j = 1:numel(modes)
     end
 end
 
+% ---- the fluid levels, one coordinate per fluid place after the phase block
+nf = numel(fluidPlaces);
+fidx = zeros(I,1);
+fluidSlot = zeros(nf,1);
+fluidCap = inf(nf,1);
+fluidInit = zeros(nf,1);
+for q = 1:nf
+    ind = fluidPlaces(q);
+    fidx(ind) = nstate + q;
+    fluidSlot(q) = nstate + q;
+    fluidCap(q) = sn.nodeparam{ind}.fluidcap;
+    fluidInit(q) = sn.nodeparam{ind}.fluidinit;
+end
+nstate = nstate + nf;
+% Every column grows to the full width, and the fluid arcs of each mode are
+% resolved to level coordinates: an impulse is the fluid entry of the firing
+% column, a flow and a guard and a fluid rate dependence are read by index.
+for j = 1:numel(modes)
+    if numel(modes(j).Cvec) < nstate
+        modes(j).Cvec(nstate,1) = 0;
+    end
+    np = sn.nodeparam{modes(j).node};
+    m = modes(j).mode;
+    if isfield(np,'fluidimpulse') && numel(np.fluidimpulse) >= m
+        imp = np.fluidimpulse{m};
+        for t = 1:size(imp,1)
+            modes(j).Cvec(fidx(imp(t,1))) = modes(j).Cvec(fidx(imp(t,1))) + imp(t,2);
+        end
+    end
+    if isfield(np,'fluidrate') && numel(np.fluidrate) >= m
+        fr = np.fluidrate{m};
+        fld = struct('node',{},'fun',{},'read',{});
+        if isfield(np,'fluidflowdep') && numel(np.fluidflowdep) >= m
+            fld = np.fluidflowdep{m};
+        end
+        for t = 1:size(fr,1)
+            modes(j).flowSlot(end+1) = fidx(fr(t,1));
+            modes(j).flowRate(end+1) = fr(t,2);
+            modes(j).flowDepFun{end+1} = [];
+            modes(j).flowDepRead{end+1} = zeros(1,0);
+            for u = 1:numel(fld)
+                if fld(u).node == fr(t,1)
+                    modes(j).flowDepFun{end} = fld(u).fun;
+                    modes(j).flowDepRead{end} = fld(u).read;
+                end
+            end
+        end
+    end
+    if isfield(np,'fluidguard') && numel(np.fluidguard) >= m
+        gd = np.fluidguard{m};
+        for t = 1:size(gd,1)
+            modes(j).guardSlot(end+1) = fidx(gd(t,1));
+            modes(j).guardSgn(end+1) = gd(t,2);
+            modes(j).guardThr(end+1) = gd(t,3);
+        end
+    end
+    if isfield(np,'fluiddep') && numel(np.fluiddep) >= m
+        fd = np.fluiddep{m};
+        for t = 1:numel(fd)
+            modes(j).fdepSlot(end+1) = fidx(fd(t).node);
+            modes(j).fdepFun{end+1} = fd(t).fun;
+        end
+    end
+end
+
 timedIdx = find([modes.timing] == TimingStrategy.TIMED);
 immIdx = find([modes.timing] == TimingStrategy.IMMEDIATE);
 
 % ---- the event columns
 D = zeros(nstate, 0);
 rateBase = zeros(0,1);
+evFlow = zeros(0,1);
 evKind = zeros(0,1); evMode = zeros(0,1); evPhase = zeros(0,1); evTo = zeros(0,1);
 evStation = zeros(0,1); evClass = zeros(0,1);
 for j = timedIdx
@@ -270,7 +360,7 @@ for a = 1:size(srcArr,1)
     snd = srcArr(a,1); r = srcArr(a,2); qnd = srcArr(a,3); l = srcArr(a,4);
     ist = sn.nodeToStation(snd);
     if isfield(sn,'procid') && sn.procid(ist, r) ~= ProcessType.EXP
-        line_error(mfilename, sprintf(['Source %s has a non-exponential arrival for class %d. The fluid ' ...
+        line_error('LINE:unsupported:Distribution', mfilename, sprintf(['Source %s has a non-exponential arrival for class %d. The fluid ' ...
             'Petri route models an arrival as a constant-propensity event, which a renewal stream with ' ...
             'memory is not; use SolverCTMC, SolverJMT or SolverSSA.'], sn.nodenames{snd}, r));
     end
@@ -281,7 +371,22 @@ for a = 1:size(srcArr,1)
     evKind(end+1,1) = 3; evMode(end+1,1) = 0; evPhase(end+1,1) = 0; evTo(end+1,1) = 0; %#ok<AGROW>
     evStation(end+1,1) = ist; evClass(end+1,1) = r; %#ok<AGROW>
 end
+% One flow column per (timed mode, fluid place): a unit jump on the level,
+% signed by the direction of the flow, at |rate| per running server.
+for j = timedIdx
+    md = modes(j);
+    for t = 1:numel(md.flowSlot)
+        col = zeros(nstate,1);
+        col(md.flowSlot(t)) = sign(md.flowRate(t));
+        D(:,end+1) = col; %#ok<AGROW>
+        rateBase(end+1,1) = abs(md.flowRate(t)); %#ok<AGROW>
+        evFlow(numel(rateBase),1) = t;
+        evKind(end+1,1) = 6; evMode(end+1,1) = j; evPhase(end+1,1) = 0; evTo(end+1,1) = 0; %#ok<AGROW>
+        evStation(end+1,1) = 0; evClass(end+1,1) = 0; %#ok<AGROW>
+    end
+end
 nev = size(D,2);
+evFlow(end+1:nev,1) = 0;
 
 % ---- which Sigma entries the closure reads
 % One unknown per (a,b) the drift actually looks at, and no more: the input
@@ -303,6 +408,11 @@ for j = 1:numel(modes)
     if md.timing == TimingStrategy.TIMED
         for b = 1:numel(md.inhSlot)
             [covPairs, pairKey] = i_addpair(covPairs, pairKey, md.inhSlot(b), md.inhSlot(b));
+        end
+        % a fluid guard is smoothed by the marginal of its level, as an
+        % inhibitor gate is by the marginal of its place
+        for b = 1:numel(md.guardSlot)
+            [covPairs, pairKey] = i_addpair(covPairs, pairKey, md.guardSlot(b), md.guardSlot(b));
         end
     end
 end
@@ -343,6 +453,7 @@ x0 = zeros(nstate,1);
 for s = 1:nm
     x0(s) = m0full(coordNode(s), coordClass(s));
 end
+x0(fluidSlot) = fluidInit;
 for j = 1:numel(modes)
     md = modes(j);
     if md.nph > 1
@@ -361,6 +472,14 @@ end
 terms = struct();
 terms.M = M; terms.K = K; terms.I = I;
 terms.places = places; terms.transitions = transitions;
+terms.fluidPlaces = fluidPlaces; terms.nf = nf; terms.fidx = fidx;
+terms.fluidSlot = fluidSlot; terms.fluidCap = fluidCap; terms.fluidInit = fluidInit;
+terms.fluidStation = zeros(nf,1);
+terms.fluidName = cell(nf,1);
+for q = 1:nf
+    terms.fluidStation(q) = sn.nodeToStation(fluidPlaces(q));
+    terms.fluidName{q} = sn.nodenames{fluidPlaces(q)};
+end
 terms.namesNode = sn.nodenames;
 terms.nstate = nstate; terms.nm = nm;
 terms.pidx = pidx;
@@ -369,12 +488,17 @@ terms.modes = modes; terms.timedIdx = timedIdx; terms.immIdx = immIdx;
 terms.D = D; terms.rateBase = rateBase; terms.nev = nev;
 terms.evKind = evKind; terms.evMode = evMode; terms.evPhase = evPhase; terms.evTo = evTo;
 terms.evStation = evStation; terms.evClass = evClass;
+terms.evFlow = evFlow;   % kind 6: the flow's position in its mode's flowSlot
 terms.immCol = find(evKind == 4);
 terms.latchCol = find(evKind == 5);
 % The DIFFUSION counts the stochastic events only: an immediate flow and a
 % server latch are both the limit of an infinitely fast mechanism whose
 % fluctuation is slaved, not a Poisson stream with an intensity.
-terms.stochCol = find(evKind ~= 4 & evKind ~= 5);
+% A fluid flow is deterministic given the marking, so it has no noise of its own
+% either: the level inherits its fluctuation from the marking through the drift
+% Jacobian, and from the impulses carried on the firing columns.
+terms.stochCol = find(evKind ~= 4 & evKind ~= 5 & evKind ~= 6);
+terms.flowCol = find(evKind == 6);
 terms.latchMode = zeros(1,0);
 for j = timedIdx
     if modes(j).nph > 1
@@ -392,7 +516,7 @@ end
 terms.covIdx = (1:nstate)';
 terms.covPairs = covPairs; terms.npair = npair;
 % (a,b) -> unknown index, symmetric, so the closure reads one Sigma entry in O(1)
-terms.pairIndex = sparse(nm, nm);
+terms.pairIndex = sparse(nstate, nstate);
 for t = 1:npair
     terms.pairIndex(covPairs(t,1), covPairs(t,2)) = t;
     terms.pairIndex(covPairs(t,2), covPairs(t,1)) = t;
@@ -415,7 +539,9 @@ function rec = i_buildmode(sn, np, ind, m, pidx, nm, I, K)
 % process that times it.
 rec = struct('node',ind,'mode',m,'timing',np.timing(m),'arcSlot',[],'arcW',[], ...
     'inhSlot',[],'inhThr',[],'c',1,'nph',1,'D0',[],'D1',[],'d1',[],'pie',1, ...
-    'dep',[],'prio',1,'weight',1,'Cvec',zeros(nm,1),'zblk',[],'closable',false,'label','');
+    'dep',[],'prio',1,'weight',1,'Cvec',zeros(nm,1),'zblk',[],'closable',false,'label','', ...
+    'flowSlot',zeros(1,0),'flowRate',zeros(1,0),'guardSlot',zeros(1,0),'guardSgn',zeros(1,0), ...
+    'guardThr',zeros(1,0),'fdepSlot',zeros(1,0),'fdepFun',{{}},'flowDepFun',{{}},'flowDepRead',{{}});
 rec.label = sprintf('%s.%s', sn.nodenames{ind}, i_modename(np, m));
 
 en = i_pad(np.enabling{m}, I, K, 0);
@@ -428,11 +554,11 @@ for t = 1:numel(pr)
     p = pr(t); k = cr(t);
     w = en(p,k);
     if ~isfinite(w)
-        line_error(mfilename, sprintf(['Mode %s has a non-finite enabling arc weight at %s. An arc that ' ...
+        line_error('LINE:input:Model', mfilename, sprintf(['Mode %s has a non-finite enabling arc weight at %s. An arc that ' ...
             'no marking can satisfy disables the mode; declare a finite multiplicity.'], rec.label, sn.nodenames{p}));
     end
     if pidx(p,k) == 0
-        line_error(mfilename, sprintf('Mode %s takes an enabling arc from %s, which is not a Place.', rec.label, sn.nodenames{p}));
+        line_error('LINE:input:Model', mfilename, sprintf('Mode %s takes an enabling arc from %s, which is not a Place.', rec.label, sn.nodenames{p}));
     end
     rec.arcSlot(end+1) = pidx(p,k); %#ok<AGROW>
     rec.arcW(end+1) = w; %#ok<AGROW>
@@ -484,7 +610,7 @@ if rec.timing == TimingStrategy.IMMEDIATE
 end
 
 if isempty(np.firingproc{m}) || isnan(np.firingphases(m))
-    line_error(mfilename, sprintf(['Mode %s has no Markovian firing process. SN_NONMARKOV_TOPH converts the ' ...
+    line_error('LINE:unsupported:Distribution', mfilename, sprintf(['Mode %s has no Markovian firing process. SN_NONMARKOV_TOPH converts the ' ...
         'renewal families to phase type before the solver runs, so this is a distribution the fluid ' ...
         'Petri route cannot time; use SolverCTMC or SolverLDES.'], rec.label));
 end

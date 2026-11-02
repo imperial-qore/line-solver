@@ -15,12 +15,14 @@ function Pn = getProbSysAggr_impl(self)
 % GETPROBSYSAGGR_IMPL Implementation of GETPROBSYSAGGR; see the wrapper above.
 
 
-% lang='cpp' answers this from -a prob; a state prior over several rows is
-% refused there by name. See CPPLINE.assertSingleState.
-if isfield(self.options,'lang') && strcmp(self.options.lang,'cpp')
-    CPPLINE.assertSingleState(self.name, 'getProbSysAggr', self.model);
-    Pn = CPPLINE.probAggr(self.name, self.model, self.options).ProbSysAggr;
+[served, Pn] = LineBackend.serve(self, 'ncGetProbSysAggr');
+if served
     return
+end
+% Normalizing constants are defined on CLOSED populations: an open class carried its infinite
+% population into the recursion and failed with 'NaN and Inf not allowed', naming no requirement.
+if any(isinf(self.model.getNumberOfJobs()))
+    line_error('LINE:unsupported:OpenClass', mfilename, 'getProbSysAggr in SolverNC is defined on a CLOSED network; this model has an open class. Use SolverCTMC, SolverSSA or SolverLDES for state probabilities with open classes.');
 end
 
 if GlobalConstants.DummyMode
@@ -29,7 +31,9 @@ if GlobalConstants.DummyMode
 end
 
 T0 = tic;
-sn = self.getStruct;
+% getStruct(true) syncs the node states into sn.state, as getProb does: the cached struct of a
+% model never given an initial state carried empty blocks and failed in toMarginal.
+sn = self.model.getStruct(true);
 % now compute marginal probability
 options = self.getOptions;
 Solver.resetRandomGeneratorSeed(options.seed);

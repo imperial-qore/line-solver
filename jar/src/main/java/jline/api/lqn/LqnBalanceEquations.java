@@ -666,7 +666,7 @@ public final class LqnBalanceEquations {
      * AND-fork row summing above one returns the branching expectation. Call arcs
      * leave the block and drop out.</p>
      */
-    private static double[] actVisits(LayeredNetworkStruct lqn) {
+    static double[] actVisits(LayeredNetworkStruct lqn) {
         double[] v = new double[lqn.nidx + 1];
         Matrix G = joinScaledGraph(lqn);
         int n = G.getNumRows();
@@ -797,7 +797,7 @@ public final class LqnBalanceEquations {
      * activity shared by two entries is attributed to the first, matching how
      * actVisits accumulates its visit counts.
      */
-    private static int entryOfActivity(LayeredNetworkStruct lqn, int aidx) {
+    static int entryOfActivity(LayeredNetworkStruct lqn, int aidx) {
         int tidx = (int) at(lqn.parent, aidx);
         for (int eidx : entriesOf(lqn, tidx)) {
             List<Integer> as = lqn.actsof.get(eidx);
@@ -1026,7 +1026,7 @@ public final class LqnBalanceEquations {
         return (e == null) ? new ArrayList<Integer>() : e;
     }
 
-    private static double refThinkTime(LayeredNetworkStruct lqn, int tidx) {
+    static double refThinkTime(LayeredNetworkStruct lqn, int tidx) {
         if (at(lqn.isref, tidx) == 0) {
             return 0.0;
         }

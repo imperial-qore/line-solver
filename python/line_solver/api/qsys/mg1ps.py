@@ -54,6 +54,7 @@ References:
 import numpy as np
 
 from scipy.linalg import expm
+from line_solver.api.io.errors import LineNumericalError
 
 __all__ = ["qsys_mg1_ps"]
 
@@ -300,7 +301,7 @@ def _root(s, lam, bhat, rho):
         if abs(taunew - tau) <= 1e-14 * max(1.0, abs(taunew)):
             return taunew
         tau = taunew
-    raise RuntimeError("qsys_mg1_ps: the dominant root iteration did not converge")
+    raise LineNumericalError("qsys_mg1_ps: the dominant root iteration did not converge", error_id='LINE:numerical:NonConvergence')
 
 
 def _denom_ph(s, x, lam, rho, db, nb):
@@ -315,7 +316,7 @@ def _denom_ph(s, x, lam, rho, db, nb):
     A = np.convolve(np.array([1.0 - rho, s * rho, 0.0], dtype=complex), dbc) \
         - np.concatenate(([0.0], np.convolve(np.array([1.0 - rho, s], dtype=complex), lam * dm)))
     if np.linalg.norm(A[-2:]) > 1e-6 * max(1.0, np.linalg.norm(A)):
-        raise RuntimeError("qsys_mg1_ps: the double pole at the origin did not cancel")
+        raise LineNumericalError("qsys_mg1_ps: the double pole at the origin did not cancel", error_id='LINE:numerical:Instability')
     Ahat = A[:n + 1]
     r = np.roots(P)
     scale = float(np.max(r.real))

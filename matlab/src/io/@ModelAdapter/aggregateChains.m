@@ -4,7 +4,7 @@ function [chainModel, alpha, deaggInfo] = aggregateChains(model, suffix)
 % [chainModel, alpha, deaggInfo] = AGGREGATECHAINS(model)
 % [chainModel, alpha, deaggInfo] = AGGREGATECHAINS(model, suffix)
 %
-% This function transforms a queueing network model with multiple classes
+% Transforms a queueing network model with multiple classes
 % into a stochastically equivalent model where each chain becomes a single
 % class. Classes belonging to the same chain (i.e., classes that can switch
 % into each other) are merged into one aggregate class.
@@ -156,7 +156,7 @@ for c = 1:C
         refStationIdx = refstatchain(c);
         refStation = stationMap{refStationIdx};
         if isempty(refStation)
-            line_error(mfilename, sprintf('Reference station %d for chain %d not found in aggregated model.', refStationIdx, c));
+            line_error('LINE:internal:Invariant', mfilename, sprintf('Reference station %d for chain %d not found in aggregated model.', refStationIdx, c));
         end
         chainClass{c} = ClosedClass(chainModel, chainClassName, Nchain(c), refStation);
     end

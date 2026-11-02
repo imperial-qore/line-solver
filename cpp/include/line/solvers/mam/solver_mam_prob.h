@@ -64,19 +64,24 @@ namespace prob_detail {
 
 /** The reference's queue-station count, and the gate both accessors share. */
 template <class T>
-void require_single_queue(const qn::NetworkStruct<T>& L, const char* fn) {
+void require_single_queue(const qn::NetworkStruct<T>& L, std::size_t ist, const char* fn) {
     std::size_t nq = 0;
     for (std::size_t i = 0; i < L.nstations; ++i)
         if (L.stations[i].nodetype == qn::NodeType::Queue) ++nq;
     if (nq > 1)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Topology"},
             std::string(fn) +
             " is not supported for networks with multiple queues in SolverMAM. The MAM solver "
             "uses QBD (quasi-birth-death) analysis, which is fundamentally a single-queue "
             "method. Use SolverCTMC or SolverSSA for networks with multiple queues");
     if (nq == 0)
-        throw UnsupportedError(std::string(fn) +
+        throw UnsupportedError(ErrorKind{"Topology"}, std::string(fn) +
                                ": the model does not contain any queue stations");
+    // The QBD describes the one queue of the model, so any other station (e.g. a Delay) is refused by name
+    if (L.stations[ist - 1].nodetype != qn::NodeType::Queue)
+        throw UnsupportedError(ErrorKind{"Topology"},
+            std::string(fn) + " in SolverMAM analyzes the queue station of the model; station " +
+            L.stations[ist - 1].name + " is not a queue. Use SolverCTMC or SolverSSA for its probabilities");
 }
 
 /**
@@ -227,7 +232,7 @@ template <class T>
 ProbTable<T> solver_mam_getprob(const qn::NetworkStruct<T>& L, const MamOptions& opt,
                                 std::size_t node, const mva::AvgResult<T>& avg) {
     if constexpr (!num_traits<T>::has_transcendental) {
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "getProb: the queue-length distribution comes from the MMAP[K]/PH[K]/1 age process, "
             "whose first-return matrix is a tolerance-terminated Riccati doubling; rerun with "
             "--arith double or --arith real");
@@ -237,7 +242,7 @@ ProbTable<T> solver_mam_getprob(const qn::NetworkStruct<T>& L, const MamOptions&
         throw InputError("getProb: node number exceeds the number of nodes in the model");
     const std::size_t ist = L.nodes[node - 1].station;
     if (ist == 0) throw InputError("getProb: the specified node is not a station");
-    prob_detail::require_single_queue(L, "getProb");
+    prob_detail::require_single_queue(L, ist, "getProb");
 
     const std::size_t K = L.nclasses;
     std::vector<PhService<T>> svc;
@@ -317,7 +322,7 @@ std::vector<T> solver_mam_getprobmarg(const qn::NetworkStruct<T>& L, const MamOp
                                       std::size_t ist, std::size_t jobclass,
                                       const mva::AvgResult<T>& avg) {
     if constexpr (!num_traits<T>::has_transcendental) {
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "getProbMarg: the queue-length distribution comes from the MMAP[K]/PH[K]/1 age "
             "process, whose first-return matrix is a tolerance-terminated Riccati doubling; "
             "rerun with --arith double or --arith real");
@@ -327,7 +332,7 @@ std::vector<T> solver_mam_getprobmarg(const qn::NetworkStruct<T>& L, const MamOp
         throw InputError("getProbMarg: station number exceeds the number of stations");
     if (jobclass == 0 || jobclass > L.nclasses)
         throw InputError("getProbMarg: job class index exceeds the number of classes");
-    prob_detail::require_single_queue(L, "getProbMarg");
+    prob_detail::require_single_queue(L, ist, "getProbMarg");
 
     std::vector<PhService<T>> svc;
     std::vector<T> classLambda;
@@ -347,7 +352,7 @@ std::vector<T> solver_mam_getprobmarg(const qn::NetworkStruct<T>& L, const MamOp
 
     const double Nr = L.classes[jobclass - 1].population;
     if (!(Nr > 0.0))
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Population"},
             "getProbMarg: class " + std::to_string(jobclass) +
             " has zero population, so it has no marginal queue-length distribution");
     const std::size_t Nk = static_cast<std::size_t>(std::llround(Nr));
@@ -376,7 +381,7 @@ std::vector<T> solver_mam_getprobmarg(const qn::NetworkStruct<T>& L, const MamOp
 template <class T>
 qsys::BmapM1Result<T> solver_mam_getmamresult(const qn::NetworkStruct<T>& L) {
     if constexpr (!num_traits<T>::has_transcendental) {
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "getMAMResult: qsys_bmapm1 runs a functional iteration for G and an adaptive level "
             "truncation, both tolerance-terminated; rerun with --arith double or --arith real");
     } else {
@@ -386,25 +391,25 @@ qsys::BmapM1Result<T> solver_mam_getmamresult(const qn::NetworkStruct<T>& L) {
         if (nt == qn::NodeType::Source) src = i;
         else if (nt == qn::NodeType::Queue) {
             if (q != 0)
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Topology"},
                     "getMAMResult exposes the matrix-analytic internals of a single-queue model "
                     "only");
             q = i;
         }
     }
     if (src == 0 || q == 0)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"ClosedClass"},
             "getMAMResult requires an open model with one Source and one Queue");
     if (L.nclasses > 1)
         throw UnsupportedError(
             "getMAMResult exposes the matrix-analytic internals of a single-class model only");
     if (L.stations[q - 1].nservers != 1.0)
-        throw UnsupportedError("getMAMResult requires a single-server queue");
+        throw UnsupportedError(ErrorKind{"MultiServer"}, "getMAMResult requires a single-server queue");
 
     const Map<T> arv = lang::dist_to_map(L.service[src - 1][0]);
     const Map<T> svc = lang::dist_to_map(L.service[q - 1][0]);
     if (svc.D0.rows() != 1)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"NonExponential"},
             "getMAMResult exposes the M/G/1-type internals for exponential service only; the "
             "queue has a multi-phase service process");
     const T mu = T(-svc.D0(0, 0));

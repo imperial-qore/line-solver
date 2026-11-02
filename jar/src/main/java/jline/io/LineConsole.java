@@ -71,6 +71,11 @@ public class LineConsole {
     private static long clock = 0L;           // console clock, restarted per run
     // legacy completion lines held until the run closes
     private static final List<String> pending = new ArrayList<String>();
+    // The caller's global verbosity per open run, LIFO. A solver copies its own options.verbose into
+    // GlobalConstants.Verbose while it runs; closeRun hands the caller's level back, so an inner SILENT
+    // solve (an LN layer, an AUTO probe) cannot silence everything the program prints afterwards.
+    // Deliberately NOT cleared by reset(): an enclosing muted run still owes its pop.
+    private static final java.util.ArrayDeque<jline.VerboseLevel> savedVerbose = new java.util.ArrayDeque<jline.VerboseLevel>();
 
     // routed line_debug bookkeeping
     private static String detailLast = "";
@@ -177,10 +182,10 @@ public class LineConsole {
      * that a failed analysis still reports what it had reached.</p>
      *
      * @param solver  the solver about to run (read for its model and result)
-     * @param options its options
      * @return true when this call opened the outermost run
      */
     public static synchronized boolean beginRun(Object solver, SolverOptions options) {
+        savedVerbose.push(jline.GlobalConstants.getVerbose());
         if (depth == 0 && !wanted(options)) {
             // A run that must stay silent MUTES the console for its whole
             // duration, so that nothing it triggers leaks out at depth 0.
@@ -211,6 +216,16 @@ public class LineConsole {
      * @param solver the solver whose result is reported, or null
      */
     public static synchronized void closeRun(Object solver) {
+        try {
+            closeRunBody(solver);
+        } finally {
+            if (!savedVerbose.isEmpty()) {
+                jline.GlobalConstants.setVerbose(savedVerbose.pop());
+            }
+        }
+    }
+
+    private static void closeRunBody(Object solver) {
         if (depth <= 0) {
             if (muted > 0) {
                 muted--;

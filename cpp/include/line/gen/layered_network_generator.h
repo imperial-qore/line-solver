@@ -20,11 +20,10 @@
  * so a task of level l is called by a task of level l-1, and the tasks are
  * spread over the processors in contiguous blocks.
  *
- * THIS ONE IS SAMPLE-PATH IDENTICAL TO THE JAR, unlike its flat twin
- * `NetworkGenerator`. Every draw the reference makes goes through the ONE
- * `java.util.Random` that `setSeed` replaces -- there is no `randGraph` and no
- * `Collections.shuffle` on a separate source here -- and `rng::JavaRandom` is a
- * bit-exact reproduction of that generator. The draw ORDER is preserved too:
+ * SAMPLE-PATH IDENTICAL TO MATLAB AFTER `rng(seed)`, and so to the JAR and
+ * native Python, which draw the same `MatlabRng` stream (see matlab_rng.h):
+ * `rand` is MATLAB's `rand`, an integer range is `randi`, and a seeded
+ * generator builds MATLAB's model draw for draw. The draw ORDER is preserved too:
  * the builder needs a processor before the task that sits on it, and a task
  * before its entry, where the reference creates the objects first and wires
  * them afterwards, so the PARAMETERS are drawn in the reference's order into
@@ -51,7 +50,7 @@
 #include "line/lang/lang_types.h"
 #include "line/lang/lqn/lqn_builder.h"
 #include "line/util/error.h"
-#include "line/util/rng_ssj.h"
+#include "line/gen/matlab_rng.h"
 
 namespace line {
 namespace gen {
@@ -80,7 +79,7 @@ class LayeredNetworkGenerator {
     explicit LayeredNetworkGenerator(long long seed) : rng_(seed) {}
 
     /** Reseed the single stream every draw comes from. */
-    void set_seed(long long seed) { rng_.set_seed(seed); }
+    void set_seed(long long seed) { rng_.reseed(seed); }
 
     /** The `name` of the generated model. `lnw` is the reference's. */
     void set_model_name(const std::string& nm) { model_name_ = nm; }
@@ -332,12 +331,12 @@ class LayeredNetworkGenerator {
         if (upper < lower)
             throw InputError("LayeredNetworkGenerator: an integer range rounds inwards to an "
                              "empty interval");
-        return lower + rng_.next_int(upper - lower + 1);
+        return rng_.randi(lower, upper);
     }
 
-    double sample_real(const Range& r) { return r.lo + (r.hi - r.lo) * rng_.next_double(); }
+    double sample_real(const Range& r) { return r.lo + (r.hi - r.lo) * rng_.rand(); }
 
-    bool choose_boolean(double probability) { return rng_.next_double() < probability; }
+    bool choose_boolean(double probability) { return rng_.rand() < probability; }
 
     /**
      * `length` strictly positive integers summing to `sum`: one each, then the
@@ -353,7 +352,7 @@ class LayeredNetworkGenerator {
             throw InputError("LayeredNetworkGenerator: makeIntegerVector cannot reach a sum below "
                              "its length");
         std::vector<int> v(static_cast<std::size_t>(length), 1);
-        for (int s = 0; s < sum - length; ++s) ++v[std::size_t(rng_.next_int(length))];
+        for (int s = 0; s < sum - length; ++s) ++v[std::size_t(rng_.randi(1, length) - 1)];
         return v;
     }
 
@@ -367,7 +366,7 @@ class LayeredNetworkGenerator {
     // State
     // -----------------------------------------------------------------------
 
-    rng::JavaRandom rng_;
+    MatlabRng rng_;
     std::string model_name_ = "lnw";
     Range population_range_ = Range(1.0, 1.0);
     Range think_time_range_ = Range(1.0, 1.0);

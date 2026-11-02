@@ -10,6 +10,8 @@ import jline.util.matrix.Matrix;
 import java.util.ArrayList;
 import java.util.List;
 
+import jline.io.ErrorId;
+import jline.io.LineNumericalException;
 /**
  * Mean busy period of order n for a subnetwork, after H. Daduna, "Busy Periods
  * for Subnetworks in Stochastic Networks: Mean Value Analysis", J. ACM 35(3),
@@ -254,7 +256,7 @@ public final class Pfqn_busyp {
             }
             K = 2 * K;
             if (K > 1e6) {
-                throw new IllegalArgumentException(
+                throw new LineNumericalException(ErrorId.numerical("NonConvergence"),
                         "The open busy period sum did not converge, the subnetwork is nearly saturated.");
             }
         }

@@ -8,7 +8,7 @@
  % @brief Computes gamma parameters for cache models
  %
  % @details
- % This function computes item popularity probabilities at each cache level
+ % Computes item popularity probabilities at each cache level
  % using a linear programming approach based on arrival rates and routing
  % probabilities.
  %

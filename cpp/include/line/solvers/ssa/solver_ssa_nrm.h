@@ -454,11 +454,6 @@ private:
         if (ni <= c || !urgent(n, r)) return n;
         return prio_group(n, r);
     }
-    /**
-     * `cdfac`: the class-r entry of eta_i(n) .* beta_{i,r}(n), evaluated on the
-     * station's per-class population at firing time, as `State.afterEventInit`
-     * folds the joint handle into the class one. 1 when neither is declared.
-     */
     /** Utilization at a dependent station is T*S/peak, so a peak must be declared. */
     void check_peaks() const {
         for (std::size_t ist = 0; ist < M_; ++ist) {
@@ -480,6 +475,11 @@ private:
         }
     }
 
+    /**
+     * `cdfac`: the class-r entry of eta_i(n) .* beta_{i,r}(n), evaluated on the
+     * station's per-class population at firing time, as `State.afterEventInit`
+     * folds the joint handle into the class one. 1 when neither is declared.
+     */
     double cdfac(std::size_t ist, const std::vector<double>& n, std::size_t r) const {
         if (ist == npos) return 1.0;
         const auto& st = sn_.stations[ist];
@@ -692,7 +692,7 @@ void NrmEngine<T>::build_layout() {
                              std::string(lang::sched_to_text(sched_[i])) +
                              " scheduling with non-positive total weight");
         if (sn_.stations[i].nservers > 1.0)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"MultiServer"},
                 "solver_ssa_nrm: multi-server " + std::string(lang::sched_to_text(sched_[i])) +
                 " at station '" + sn_.stations[i].name +
                 "' is not supported; the reference's State.afterEventStation rejects it too");
@@ -704,15 +704,6 @@ void NrmEngine<T>::build_layout() {
     for (std::size_t r = 0; r < K_; ++r) classprio_[r] = sn_.classes[r].prio;
 }
 
-/**
- * The stoichiometry and the reaction list, `solver_ssa_nrm.m` lines 190-355.
- *
- * A departure is the ABSORPTION of the phase-type service process, so it fires
- * at the D1 row sum of the phase it leaves and the job re-enters its
- * destination in an entry phase drawn from pie -- which is why the destination
- * weight is the product of the routing probability and the entry probability. A
- * phase change is an off-diagonal of D0 and never leaves the node.
- */
 /**
  * `fcrPrecompute`: the finite capacity regions, field for field.
  *
@@ -749,7 +740,7 @@ void NrmEngine<T>::build_regions() {
             const qn::DropStrategy d = rg.rule[r];
             if (d == qn::DropStrategy::BAS || d == qn::DropStrategy::BBS ||
                 d == qn::DropStrategy::RSRD)
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Region"},
                     "solver_ssa_nrm: finite capacity region '" + rg.name + "' declares a "
                     "blocking rule for class '" + sn_.classes[r].name + "'; only DROP and WAITQ "
                     "are region rules in any codebase's NRM");
@@ -1003,6 +994,15 @@ std::size_t NrmEngine<T>::fcr_release_cascade(std::vector<double>& X,
     return released;
 }
 
+/**
+ * The stoichiometry and the reaction list, `solver_ssa_nrm.m` lines 190-355.
+ *
+ * A departure is the ABSORPTION of the phase-type service process, so it fires
+ * at the D1 row sum of the phase it leaves and the job re-enters its
+ * destination in an entry phase drawn from pie -- which is why the destination
+ * weight is the product of the routing probability and the entry probability. A
+ * phase change is an off-diagonal of D0 and never leaves the node.
+ */
 template <class T>
 void NrmEngine<T>::build_reactions() {
     rx_.clear();
@@ -1029,7 +1029,7 @@ void NrmEngine<T>::build_reactions() {
             // A read class that is its own hit or miss class would read again on
             // the spot: the reference NRM livelocks there, so it is refused.
             if (hc == r + 1 || mc == r + 1)
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Cache"},
                     "solver_ssa_nrm: class '" + sn_.classes[r].name + "' at Cache '" +
                     sn_.nodes[ind].name + "' is its own hit or miss class, so the NRM's cache "
                     "read would fire again at once; ask for method='serial'");
@@ -1107,7 +1107,7 @@ void NrmEngine<T>::build_reactions() {
         poll_info_[ind] = qn::polling_info(sn_, ind + 1);
         for (std::size_t r = 0; r < K_; ++r)
             if (nph_[ind][r] > 1)
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"SchedStrategy_POLLING"},
                     "solver_ssa_nrm: polling station '" + sn_.stations[to_station_[ind]].name +
                     "' serves class '" + sn_.classes[r].name + "' with phase-type service. The "
                     "NRM polling controller supports exponential service only, as the reference's "
@@ -1313,8 +1313,8 @@ void NrmEngine<T>::build_state_dependent_dest(Rx& x) {
  *            reports a skew the policy does not have.
  *   SQ(d)    the power-of-d-choices rule, NOT "shortest queue": sample d
  *            candidates uniformly WITH replacement and join the smallest of
- *            those, ties by first occurrence in the sampled tuple. `d` defaults
- *            to 2, this port carrying no per-node override for it.
+ *            those, ties by first occurrence in the sampled tuple. `d` is the
+ *            node's `routing_param`, 2 when unset, as `sub_sq` reads `nodeparam.d`.
  *   RROBIN   a pointer advanced once per firing, kept per (SOURCE NODE, CLASS)
  *            and NOT per reaction: a phase-type service splits one dispatcher
  *            across several reactions, and a pointer each would let the phases
@@ -1346,7 +1346,9 @@ std::size_t NrmEngine<T>::resolve_state_dependent_dest(std::size_t kfire,
         pick = amins[std::min(amins.size() - 1,
                               std::size_t(rng_.uniform() * double(amins.size())))];
     } else if (x.sd_strategy == lang::RoutingStrategy::SQ) {
-        const std::size_t dsample = std::min<std::size_t>(2, nd);
+        const std::vector<int>& rp = sn_.nodes[x.node].routing_param;
+        const int dp = rp.size() > x.cls ? rp[x.cls] : 0;
+        const std::size_t dsample = std::max<std::size_t>(1, std::min<std::size_t>(dp > 0 ? dp : 2, nd));
         double best = 0.0;
         for (std::size_t t = 0; t < dsample; ++t) {
             const std::size_t cand =
@@ -1676,7 +1678,7 @@ double NrmEngine<T>::propensity(std::size_t j, const std::vector<double>& X,
             // is the total increment over the positions that eject class r.
             return pas_rate(ist, bufs[ind], r);
         default:
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"SchedStrategy"},
                 "solver_ssa_nrm: the scheduling policy '" +
                 std::string(lang::sched_to_text(sched_[ist])) + "' at station '" +
                 sn_.stations[ist].name + "' has no NRM rate law in this port");
@@ -1721,7 +1723,7 @@ std::size_t NrmEngine<T>::pick_from_buffer(const std::vector<std::size_t>& buf, 
             return buf.size() - 1;
         }
         default:
-            throw UnsupportedError("solver_ssa_nrm: '" +
+            throw UnsupportedError(ErrorKind{"SchedStrategy"}, "solver_ssa_nrm: '" +
                                    std::string(lang::sched_to_text(sched_[ist])) +
                                    "' is not a buffered policy this port promotes from");
     }
@@ -1752,7 +1754,7 @@ bool NrmEngine<T>::capacity_loss(const std::vector<double>& X, std::size_t slot)
     if (dr == qn::DropStrategy::WAITQ) return false;  // cutoff-only, or unset
     if (dr == qn::DropStrategy::BAS || dr == qn::DropStrategy::BBS ||
         dr == qn::DropStrategy::RSRD)
-        throw UnsupportedError("solver_ssa_nrm: station '" + sn_.stations[ist].name +
+        throw UnsupportedError(ErrorKind{"FiniteCapacity"}, "solver_ssa_nrm: station '" + sn_.stations[ist].name +
                                "' declares the blocking drop rule for class '" +
                                sn_.classes[dst].name +
                                "'; blocking-after-service is not ported to the C++ NRM");
@@ -1931,7 +1933,7 @@ void NrmEngine<T>::cache_fire(const Rx& x, std::vector<double>& X, std::size_t& 
         tot += w[j];
     }
     if (!(tot > 0.0))
-        throw NumericError("solver_ssa_nrm: the READ of class '" + sn_.classes[r].name +
+        throw NumericError(ErrorKind{"Degenerate"}, "solver_ssa_nrm: the READ of class '" + sn_.classes[r].name +
                            "' at Cache '" + sn_.nodes[ind].name + "' has no enabled outcome");
     const std::vector<T>& nx = o.space[rng_.draw(w)];
     X[x.from] -= 1.0;
@@ -2130,7 +2132,22 @@ SsaSolution NrmEngine<T>::run() {
     line::util::LineConsole::loop("drawing the sample path: %zu samples requested",
                                   static_cast<std::size_t>(opt_.samples));
     const std::size_t console_every = std::max<std::size_t>(1, opt_.samples / 20);
+    // Warmup discard (`ssa_resolve_warmupfrac`): the tallies restart once
+    // `n_warm` firings have been drawn, so the initial transient enters no
+    // estimate; the path itself runs on, as `solver_ssa_nrm.m` does.
+    const std::size_t n_warm = ssa_warmup_firings(opt_.warmupfrac, opt_.samples);
     for (; n < opt_.samples; ++n) {
+        if (n == n_warm && n_warm > 0) {
+            out.QN = Matrix<double>(M_, K_, 0.0);
+            out.UN = Matrix<double>(M_, K_, 0.0);
+            out.TN = Matrix<double>(M_, K_, 0.0);
+            total_time = 0.0;
+            start_cnt_ = Matrix<double>(M_, K_, 0.0);
+            preempt_cnt_ = Matrix<double>(M_, K_, 0.0);
+            block_cnt_ = Matrix<double>(M_, K_, 0.0);
+            cache_prod_ = Matrix<double>(I_, K_, 0.0);
+            cache_dly_ = Matrix<double>(I_, K_, 0.0);
+        }
         if ((n + 1) % console_every == 0)
             line::util::LineConsole::iter(
                 static_cast<long>((n + 1) / console_every),
@@ -2146,7 +2163,7 @@ SsaSolution NrmEngine<T>::run() {
                 kfire = k;
             }
         if (std::isinf(dt))
-            throw NumericError(
+            throw NumericError(ErrorKind{"Degenerate"},
                 "solver_ssa_nrm: deadlock -- every reaction has propensity zero, so the sample "
                 "path cannot advance");
         total_time += dt;
@@ -2383,7 +2400,7 @@ SsaSolution NrmEngine<T>::run() {
                         goon = nb[c.pos - 1] > c.ctr;
                         break;
                     default:
-                        throw UnsupportedError("solver_ssa_nrm: unsupported polling type");
+                        throw UnsupportedError(ErrorKind{"SchedStrategy_POLLING"}, "solver_ssa_nrm: unsupported polling type");
                 }
                 if (goon) {
                     c = poll_land(ind, c.pos, 1, ctrnext);

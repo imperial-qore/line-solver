@@ -392,13 +392,10 @@ public class Ensemble extends Model {
                         }
                         JobClass newClass = currentClassMap.get(oldClass.getName());
 
-                        try {
-                            Distribution dist = oldStation.getServiceProcess(oldClass);
-                            if (dist != null && !(dist instanceof Disabled)) {
-                                newStation.setService(newClass, dist);
-                            }
-                        } catch (Exception e) {
-                            // Service not defined for this class, skip
+                        // getServiceProcess answers Disabled for a class the station does not serve
+                        Distribution dist = oldStation.getServiceProcess(oldClass);
+                        if (dist != null && !(dist instanceof Disabled)) {
+                            newStation.setService(newClass, dist);
                         }
                     }
                 }

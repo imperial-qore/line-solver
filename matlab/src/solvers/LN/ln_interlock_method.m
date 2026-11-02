@@ -39,7 +39,7 @@ if isfield(config,'interlock_method') && ~isempty(config.interlock_method)
     ilm = lower(char(config.interlock_method));
 end
 if ~any(strcmp(ilm, {'ilrate','refpath','none'}))
-    line_error(mfilename, sprintf(['Unknown config.interlock_method ''%s'', use ' ...
+    line_error('LINE:input:Option', mfilename, sprintf(['Unknown config.interlock_method ''%s'', use ' ...
         '''ilrate'', ''refpath'' or ''none''.'], ilm));
 end
 

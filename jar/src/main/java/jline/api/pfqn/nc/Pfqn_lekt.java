@@ -53,7 +53,7 @@ public final class Pfqn_lekt {
      * a think time the LE branch integrates the radius exactly as Gamma(N+M) while KT
      * Laplaces it, so the two differ by the constant (1-log(2 pi)/2) - r(N+M); the
      * common estimator is defined as the KT value, and the LE side here carries
-     * M(1-log(2 pi)/2) - r(N+M) rather than pfqn_ble's (M-1)(1-log(2 pi)/2).
+     * M(1-log(2 pi)/2) - r(N+M) rather than pfqn_ble's M(1-log(2 pi)/2) - r(M).
      * See _kb/03-api-layer.md.
      */
     public static Ret.pfqnNc pfqn_lekt(Matrix L, Matrix N, Matrix Z) {
@@ -63,17 +63,17 @@ public final class Pfqn_lekt {
         }
         Ret.pfqnNc base = Pfqn_ble.pfqn_ble(L, N, Zc);
         if (L.isEmpty() || N.isEmpty() || N.elementSum() == 0.0
-                || L.elementSum() < GlobalConstants.CoarseTol) {
+                || L.elementSum() < 1e-4) {
             return base; // pfqn_ble's degenerate branch: the delay term is exact
         }
         boolean noDelay = Zc.elementSum() < GlobalConstants.Zero;
         if (!noDelay) {
             return base;
         }
-        // the Z = 0 branch of pfqn_ble counts M-1 directions; the common estimator
+        // the Z = 0 branch of pfqn_ble carries M kappa - r(M); the common estimator
         // carries M kappa - r(N+M)
         double eta = N.elementSum() + L.getNumRows();
-        double lGn = base.lG + Pfqn_ble.BLE_CORRECTION - r(eta);
+        double lGn = base.lG + r(L.getNumRows()) - r(eta);
         return new Ret.pfqnNc(Double.valueOf(FastMath.exp(lGn)), Double.valueOf(lGn));
     }
 

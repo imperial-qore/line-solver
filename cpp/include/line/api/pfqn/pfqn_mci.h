@@ -12,7 +12,9 @@
  * product-form network (Ross, Wang and Yao; MonteQueue 2.0).
  *
  * Templated port of matlab/src/api/pfqn/pfqn_mci.m, cross-checked against
- * jar/src/main/java/jline/api/pfqn/nc/Pfqn_mci.java.
+ * jar/src/main/java/jline/api/pfqn/nc/Pfqn_mci.java and
+ * python/line_solver/api/pfqn/asymptotic.py. Variants: mci, imci, amci,
+ * lhsmci, rm.
  *
  * The McKenna-Mitra integral form of the constant,
  *
@@ -31,35 +33,48 @@
  * variant. Overshooting rates make the estimator heavy-tailed, which is why
  * the reference clamps them.
  *
- * Deviations from the reference, both deliberate:
+ * The deviates come from the caller's generator, one draw per station per
+ * sample. (MATLAB used to cache its uniforms in a persistent across calls; that
+ * cache was removed on 2026-07-28, so MATLAB now redraws per call as this port,
+ * the JAR and python do.)
  *
- *  - MATLAB caches the uniform matrix in a PERSISTENT variable VL and reuses
- *    it across calls (slicing VL(1:I,1:M)), so two successive calls with the
- *    same shape return the SAME estimate and a call with a larger I silently
- *    reuses the old columns. That is global hidden state; here the deviates
- *    come from the caller's generator, one draw per station per sample.
+ * Variant notes:
  *
- *  - The 'rm' variant is REFUSED for M > 1 rather than reproduced. Its rate
- *    line, tput = N./(sum(D,1)+Z+max(D,1)*(sum(N)-1)), broadcasts a (1 x R)
- *    row against the (M x R) matrix max(D,1) and yields an (M x R) "throughput"
- *    whose product D*tput' is (M x M); the subsequent loop then reads gamma
- *    off the wrong axis. The expression is only dimensionally meaningful for a
- *    single station, which is the repairman model the variant is named for, so
- *    that is the only shape accepted here. See the report accompanying this
- *    port; nothing has been substituted for the M > 1 case.
+ *  - The 'rm' variant reads the balanced-job-bound rate with the COLUMN maximum
+ *    of the demands, tput_r = N_r / (sum_i D(i,r) + Z_r + max_i D(i,r) (sum N - 1)),
+ *    for every M, as MATLAB (max(D,[],1)), the JAR and python do. Before
+ *    2026-10-21 MATLAB wrote max(D,1), the elementwise maximum with the scalar 1,
+ *    which for M > 1 built the rates from the FIRST station's clamped demands
+ *    only, and the JAR copied those numbers. Only the proposal, hence the
+ *    variance, was affected: every reading targets the same constant.
+ *
+ *  - 'amci' and 'lhsmci' use the 'imci' tilt and differ only in the sampler.
+ *    'amci' draws antithetic pairs (u, 1-u) in rows s and ceil(I/2)+s, and
+ *    'lhsmci' stratifies each station's uniforms by a Latin hypercube. Both fill
+ *    the uniforms STATION-MAJOR (all draws for station 1, then station 2, ...),
+ *    in the order of MATLAB's column-major rand(Ih,M) and of the JAR; the
+ *    hypercube draws its Fisher-Yates permutation (as the JAR does, by
+ *    mc_uniform_int) before the I jitters of that station. The plain samplers
+ *    ('mci', 'imci', 'rm') keep the sample-major order this port has always
+ *    used, so their seeded outputs are unchanged.
  *
  * Arithmetic: INEXACT BY CONSTRUCTION. The value is a random variable, the
  * integrand is evaluated through logs, and the proposal rates come from a
  * tolerance-stopped Bard-Schweitzer solve; all three require transcendental
  * arithmetic.
  *
- * RNG contract: see pfqn_mc_common.h. Comparable to MATLAB only in
- * distribution, never stream for stream; reproducible within this port only
- * when the generator is passed in the same state.
+ * RNG contract: see pfqn_mc_common.h. Comparable to MATLAB, the JAR and python
+ * only in distribution, never stream for stream (MATLAB's rand/randperm,
+ * java.util.Random and numpy's legacy generator are three different streams);
+ * reproducible within this port only when the generator is passed in the same
+ * state. The cross-codebase check is therefore statistical: the mean of
+ * independent replications must sit within its own standard error of the
+ * exact constant (line-test.git cpp/tests/test_pfqn_mci_variants.cpp).
  */
 
 #include <cmath>
 #include <cstddef>
+#include <limits>
 #include <vector>
 
 #include "line/api/pfqn/pfqn_bs.h"
@@ -76,7 +91,9 @@ namespace pfqn {
 enum class MciVariant {
     Imci,  ///< gamma = max(0.01, 1 - U), the MonteQueue 2.0 recommendation
     Mci,   ///< gamma = 1/sqrt(max N) where U > 0.9, else 1 - U
-    Rm     ///< repairman: a single station, rates from the balanced bound
+    Rm,    ///< repairman: rates from the balanced job bound, column-max reading
+    Amci,  ///< the Imci tilt, antithetic uniform pairs (u, 1-u) (Ross and Wang)
+    Lhsmci ///< the Imci tilt, Latin hypercube stratified uniforms per station
 };
 
 /**
@@ -127,26 +144,30 @@ NcResult<T> pfqn_mci(const Matrix<T>& D, const std::vector<int>& N, const std::v
     // ---- proposal rates ---------------------------------------------------
     std::vector<double> gamma(M);
     if (variant == MciVariant::Rm) {
-        if (M != 1)
-            throw UnsupportedError(
-                "pfqn_mci: the 'rm' variant is defined only for a single station; for M > 1 the "
-                "reference's rate expression broadcasts a (1 x R) row against an (M x R) matrix "
-                "and reads gamma off the wrong axis, so nothing faithful can be computed");
         long Ntot = 0;
         int Nmax = 0;
         for (int n : N) {
             Ntot += n;
             if (n > Nmax) Nmax = n;
         }
-        T util = zero;
+        std::vector<T> tput(R, zero);
         for (std::size_t r = 0; r < R; ++r) {
-            const T dmax = D(0, r) > num_traits<T>::from_int(1) ? D(0, r) : num_traits<T>::from_int(1);
-            const T den = D(0, r) + Zv[r] + dmax * num_traits<T>::from_int(Ntot - 1);
-            if (den == zero) throw NumericError("pfqn_mci: zero denominator in the 'rm' bound");
-            util += D(0, r) * (num_traits<T>::from_int(N[r]) / den);
+            T dsumr = zero;
+            T dmax = D(0, r);
+            for (std::size_t i = 0; i < M; ++i) {
+                dsumr += D(i, r);
+                if (D(i, r) > dmax) dmax = D(i, r);
+            }
+            const T den = dsumr + Zv[r] + dmax * num_traits<T>::from_int(Ntot - 1);
+            if (den == zero) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_mci: zero denominator in the 'rm' bound");
+            tput[r] = num_traits<T>::from_int(N[r]) / den;
         }
-        const double u = num_traits<T>::to_double(util);
-        gamma[0] = u > 0.9 ? 1.0 / std::sqrt(static_cast<double>(Nmax)) : 1.0 - u;
+        for (std::size_t i = 0; i < M; ++i) {
+            T util = zero;
+            for (std::size_t r = 0; r < R; ++r) util += D(i, r) * tput[r];
+            const double u = num_traits<T>::to_double(util);
+            gamma[i] = u > 0.9 ? 1.0 / std::sqrt(static_cast<double>(Nmax)) : 1.0 - u;
+        }
     } else {
         std::vector<T> Nt(R), Zt(R);
         for (std::size_t r = 0; r < R; ++r) {
@@ -161,7 +182,7 @@ NcResult<T> pfqn_mci(const Matrix<T>& D, const std::vector<int>& N, const std::v
             T util = zero;
             for (std::size_t r = 0; r < R; ++r) util += D(i, r) * bs.XN[r];
             const double u = num_traits<T>::to_double(util);
-            if (variant == MciVariant::Imci) {
+            if (variant != MciVariant::Mci) {  // Imci, Amci and Lhsmci share the tilt
                 gamma[i] = 1.0 - u > 0.01 ? 1.0 - u : 0.01;
             } else {
                 gamma[i] = u > 0.9 ? 1.0 / std::sqrt(static_cast<double>(Nmax)) : 1.0 - u;
@@ -170,7 +191,7 @@ NcResult<T> pfqn_mci(const Matrix<T>& D, const std::vector<int>& N, const std::v
     }
     for (std::size_t i = 0; i < M; ++i)
         if (!(gamma[i] > 0.0))
-            throw NumericError(
+            throw NumericError(ErrorKind{"Instability"},
                 "pfqn_mci: a proposal rate is non-positive, the station is saturated beyond what "
                 "the variant's clamp covers");
 
@@ -179,14 +200,52 @@ NcResult<T> pfqn_mci(const Matrix<T>& D, const std::vector<int>& N, const std::v
     for (std::size_t i = 0; i < M; ++i) lconst -= std::log(gamma[i]);
     for (std::size_t r = 0; r < R; ++r) lconst -= mc_log_factorial<T>(N[r]);
 
+    // ---- exponential draws V(s,i) = -log(u)/gamma_i -------------------------
+    const double tiny = 1.0 / 9007199254740992.0;  // keeps log(u) finite at u = 0
+    std::vector<double> Vd(samples * M);            // row-major: sample s, station i
+    if (variant == MciVariant::Amci) {
+        const std::size_t Ih = (samples + 1) / 2;
+        for (std::size_t i = 0; i < M; ++i) {
+            for (std::size_t s = 0; s < Ih; ++s) {
+                double u = mc_uniform01(rng);
+                if (u <= 0.0) u = tiny;
+                Vd[s * M + i] = -std::log(u) / gamma[i];
+                if (Ih + s < samples) Vd[(Ih + s) * M + i] = -std::log(1.0 - u) / gamma[i];
+            }
+        }
+    } else if (variant == MciVariant::Lhsmci) {
+        std::vector<std::size_t> perm(samples);
+        for (std::size_t i = 0; i < M; ++i) {
+            for (std::size_t s = 0; s < samples; ++s) perm[s] = s;
+            for (std::size_t s = samples - 1; s > 0; --s) {
+                const std::size_t k = static_cast<std::size_t>(mc_uniform_int(rng, s + 1));
+                const std::size_t t = perm[s];
+                perm[s] = perm[k];
+                perm[k] = t;
+            }
+            for (std::size_t s = 0; s < samples; ++s) {
+                double u = (static_cast<double>(perm[s]) + mc_uniform01(rng)) /
+                           static_cast<double>(samples);
+                if (u <= 0.0) u = tiny;
+                Vd[s * M + i] = -std::log(u) / gamma[i];
+            }
+        }
+    } else {
+        for (std::size_t s = 0; s < samples; ++s) {
+            for (std::size_t i = 0; i < M; ++i) {
+                double u = mc_uniform01(rng);
+                if (u <= 0.0) u = tiny;
+                Vd[s * M + i] = -std::log(u) / gamma[i];
+            }
+        }
+    }
+
     std::vector<double> lZ(samples);
     std::vector<T> V(M);
     for (std::size_t s = 0; s < samples; ++s) {
         double lz = lconst;
         for (std::size_t i = 0; i < M; ++i) {
-            double u = mc_uniform01(rng);
-            if (u <= 0.0) u = 1.0 / 9007199254740992.0;
-            const double v = -std::log(u) / gamma[i];
+            const double v = Vd[s * M + i];
             V[i] = num_traits<T>::from_double(v);
             lz -= (1.0 - gamma[i]) * v;
         }

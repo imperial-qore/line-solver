@@ -23,6 +23,11 @@ classdef Sink < Node
             self@Node(name);            
             if model.isMatlabNative()
                 if model ~= 0
+                    % sn carries ONE sink node: link refused a second one, so refuse it where it is made
+                    if any(cellfun(@(nd) isa(nd,'Sink'), model.getNodes()))
+                        line_error('LINE:input:Model', mfilename, ['Network ''%s'' already has a Sink; a network holds ' ...
+                            'at most one. Route every open class to that Sink.'], model.getName());
+                    end
                     self.input = '';
                     self.output = '';
                     self.server = Section('JobSink');

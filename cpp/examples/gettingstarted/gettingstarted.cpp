@@ -5,12 +5,14 @@
 
 /**
  * `matlab/examples/gettingstarted/` and `python/examples/gettingstarted/`: the
- * fourteen tutorials, in the order and with the block structure they carry.
+ * tutorials tut01 to tut17, in the order and with the block structure they carry.
+ * The reference trees number TWO tutorials 15 (tut15_bound_analysis and
+ * tut15_loss_network); both are ported under those names.
  *
  * A TUTORIAL'S VALUE IS ITS COMMENTARY, so the block headings ("Block 1: nodes")
  * and the explanatory lines are kept where the reference puts them; only the
  * plotting is dropped, and where it is, the quantity the plot was of is printed
- * instead. There is no tut07: neither reference tree has one.
+ * instead.
  *
  * WHERE A TUTORIAL IS LED BY A SOLVER THIS PORT CANNOT REACH -- tut11's LQNS
  * among them -- the model is kept and that block is answered with `na()`;
@@ -50,7 +52,9 @@
 #include "line/solvers/fluid/fluid_runner.h"
 #include "line/solvers/ln/solver_ln.h"
 #include "line/solvers/mam/solver_mam_runner.h"
+#include "line/solvers/mva/solver_mva_retrieval.h"
 #include "line/solvers/mva/solver_mva_runner.h"
+#include "line/solvers/nc/solver_nc_retrieval.h"
 #include "line/solvers/nc/solver_nc_runner.h"
 #include "line/solvers/ssa/ssa_dispatch.h"
 #include "line/solvers/uq/solver_uq.h"
@@ -81,25 +85,6 @@ mva::AvgResult<double> ctmc_avg(const Sn& sn, const ctmc::CtmcOptions& opt,
     const ctmc::CtmcAnySolution<double> a = ctmc::solver_ctmc_analyzer_any(sn, opt);
     if (states) *states = a.sol.chain.space.size();
     return ctmc::solver_ctmc_avg_table(sn, a.sol, opt.method);
-}
-
-/**
- * `getAvgSysTable`: the per-chain system response time and throughput.
- *
- * `AvgResult::CN` and `XN` are the reference's `getAvgSys` pair; the label says
- * which index space the runner filled them in, since a class-switching model
- * has fewer chains than classes and the two must not be confused.
- */
-void print_avg_sys(const Sn& sn, const mva::AvgResult<double>& r) {
-    const bool by_chain = r.XN.size() == sn.nchains && sn.nchains != sn.nclasses;
-    std::printf("%-16s %14s %14s\n", by_chain ? "Chain" : "JobClass", "SysRespT", "SysTput");
-    for (std::size_t c = 0; c < r.XN.size(); ++c) {
-        const std::string label =
-            by_chain ? ("Chain" + std::to_string(c + 1))
-                     : (c < sn.nclasses ? sn.classes[c].name : std::to_string(c + 1));
-        std::printf("%-16s %14.6g %14.6g\n", label.c_str(), c < r.CN.size() ? r.CN[c] : 0.0,
-                    r.XN[c]);
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -382,21 +367,21 @@ LINE_EXAMPLE(kGroup, tut04_lb_routing);
  * throughput counts all three passages; turning the flag off on the first two
  * leaves only the third, which is the rate a user would call the job rate.
  *
- * There is no `set_completes` on the builder -- nothing on the model.json wire
- * carries the flag -- so it is written on the raw struct, which is where the
- * builder itself would write it.
+ * The flag is set with `JobClass::set_completes`, as the primer teaches; nothing
+ * on the model.json wire carries it, so it exists only on the in-memory model.
+ * The system table is the facade's `avg_sys_table()`, which goes through
+ * `solver_get_avg_sys` and so honours the flag; the runner's own CN/XN do not.
  */
 void tut05_completes_flag() {
     Net model("RL");
     Queue queue(model, "Queue", SchedStrategy::FCFS);
     const std::size_t K = 3;
     const double N[3] = {1.0, 0.0, 0.0};
-    std::vector<std::size_t> jobclass;
+    std::vector<ClosedClass> jobclass;
     for (std::size_t k = 0; k < K; ++k) {
-        jobclass.push_back(
-            model.add_closed_class("Class" + std::to_string(k + 1), N[k], queue));
+        jobclass.emplace_back(model, "Class" + std::to_string(k + 1), N[k], queue);
         queue.set_service(jobclass[k],
-                          lang::erlang_fit_mean_order<double>(1.0 + static_cast<double>(k), 2));
+                          Erlang::fit_mean_and_order(1.0 + static_cast<double>(k), 2));
     }
     Routing P;
     P.set(jobclass[0], jobclass[1], queue, queue, 1.0);
@@ -410,31 +395,18 @@ void tut05_completes_flag() {
     print_avg(model.get_struct(), r1);
 
     note("\nSystem metrics, every class completing:");
-    print_avg_sys(model.get_struct(), r1);
+    SolverNC(model).avg_sys_table().print();
 
-    // jobclass[0].completes = False; jobclass[1].completes = False
-    model.raw_struct().classes[jobclass[0] - 1].completes = false;
-    model.raw_struct().classes[jobclass[1] - 1].completes = false;
-    const mva::AvgResult<double> r2 =
-        nc::solver_nc_run_analyzer(model.get_struct(), nc::NcSolverOptions());
+    jobclass[0].set_completes(false);
+    jobclass[1].set_completes(false);
     note("\nSystem metrics, only Class3 completing:");
-    print_avg_sys(model.get_struct(), r2);
+    SolverNC(model).avg_sys_table().print();
 }
 LINE_EXAMPLE(kGroup, tut05_completes_flag);
 
 // ---------------------------------------------------------------------------
 // tut06_cache_lru_zipf
 // ---------------------------------------------------------------------------
-
-/** The Zipf(s, n) popularity pmf, p_i = i^-s / H(s, n), over the item ranks. */
-std::vector<double> zipf_pmf(double s, std::size_t n) {
-    double h = 0.0;
-    for (std::size_t k = 1; k <= n; ++k) h += std::pow(static_cast<double>(k), -s);
-    std::vector<double> p;
-    p.reserve(n);
-    for (std::size_t k = 1; k <= n; ++k) p.push_back(std::pow(static_cast<double>(k), -s) / h);
-    return p;
-}
 
 /**
  * A closed model around an LRU cache of 50 items out of 1000, read under a
@@ -448,18 +420,19 @@ void tut06_cache_lru_zipf() {
     ch.nitems = 1000;
     ch.itemcap = std::vector<int>{50};
     ch.replacestrat = lang::ReplacementStrategy::LRU;
-    // Block 2's read/hit/miss wiring, which the CacheParam has to carry before
-    // the node exists: ClientClass reads, HitClass and MissClass do not.
-    ch.pread = std::vector<std::vector<double> >{zipf_pmf(1.4, 1000), {}, {}};
-    ch.hitclass = std::vector<std::size_t>{2, 0, 0};
-    ch.missclass = std::vector<std::size_t>{3, 0, 0};
-    const std::size_t cache_node = model.add_cache("Cache", ch);
+    Cache cache_node(model, "Cache", ch);
     Delay cache_delay(model, "CacheDelay");
 
     // Block 2: classes
     ClosedClass client_class(model, "ClientClass", 1.0, client_delay, 0);
     ClosedClass hit_class(model, "HitClass", 0.0, client_delay, 0);
     ClosedClass miss_class(model, "MissClass", 0.0, client_delay, 0);
+
+    // The read/hit/miss wiring, by class handle: ClientClass reads under Zipf(1.4)
+    // over the 1000 items, and leaves as HitClass or MissClass.
+    cache_node.set_read(client_class, D::zipf(1.4, 1000));
+    cache_node.set_hit_class(client_class, hit_class);
+    cache_node.set_miss_class(client_class, miss_class);
 
     client_delay.set_service(client_class, Immediate());
     cache_delay.set_service(hit_class, D::exp_mean(0.2));
@@ -497,6 +470,69 @@ void tut06_cache_lru_zipf() {
     print_avg_sim(model.get_struct(), r, &snw, &snw);
 }
 LINE_EXAMPLE(kGroup, tut06_cache_lru_zipf);
+
+// ---------------------------------------------------------------------------
+// tut07_delayed_hit_cache
+// ---------------------------------------------------------------------------
+
+/**
+ * Delayed-hit cache with a processor-sharing retrieval queue.
+ *
+ * A miss is fetched by the PS queue and the request then returns to the cache,
+ * so a request for an item already being fetched is a DELAYED hit. The
+ * reference reads the hit and miss ratios (and, after MVA, the retrieval
+ * latency) back off the Cache node, entry 1 being the read class. This port has
+ * no node to write back into, so each figure is read from the analyzer that
+ * produced it: `solver_nc_retrieval_analyzer` for NC and the cache outputs of
+ * `solver_mva_retrieval_analyzer` for MVA, which are the analyzers the
+ * reference's NC and MVA dispatch to on this model.
+ */
+void tut07_delayed_hit_cache() {
+    const double w[7] = {49, 49, 49, 49, 7, 1, 1};
+    std::vector<double> access_prob(7, 0.0);
+    for (std::size_t i = 0; i < 7; ++i) access_prob[i] = w[i] / 205.0;
+    Net model("Retrieval");
+    Source source(model, "Source");
+    qn::CacheParam<double> ch;
+    ch.nitems = access_prob.size();
+    ch.itemcap = std::vector<int>{6};
+    ch.replacestrat = lang::ReplacementStrategy::RR;
+    Cache cache_node(model, "Cache", ch);
+    Queue queue(model, "Queue", SchedStrategy::PS);
+    Sink sink(model, "Sink");
+
+    OpenClass request(model, "InitClass", 0);
+    OpenClass hit(model, "HitClass", 0);
+    OpenClass miss(model, "MissClass", 0);
+    source.set_arrival(request, Exp(1.0));
+    cache_node.set_read(request, access_prob);
+    cache_node.set_hit_class(request, hit);
+    cache_node.set_miss_class(request, miss);
+    queue.set_service(request, Exp(1.0));
+    model.set_retrieval_system(cache_node, request, miss, std::vector<std::size_t>{queue});
+
+    Routing P;
+    P.set(request, request, source, cache_node, 1.0);
+    P.set(request, request, cache_node, queue, 1.0);
+    P.set(request, request, queue, cache_node, 1.0);
+    P.set(hit, hit, cache_node, sink, 1.0);
+    P.set(miss, miss, cache_node, sink, 1.0);
+    model.link(P);
+
+    const Sn& sn = model.get_struct();
+    const std::size_t r = static_cast<std::size_t>(request) - 1;
+
+    // The cache getters return one entry per class; entry 1 is the read class
+    const nc::NcRetrievalSolution<double> ncr =
+        nc::solver_nc_retrieval_analyzer(sn, nc::NcSolverOptions());
+    std::printf("NC cache results: hit %.6f, miss %.6f\n", ncr.hitprob[r], ncr.missprob[r]);
+
+    mva::MvaRetrievalCacheOutputs<double> mvac;
+    (void)mva::solver_mva_retrieval_analyzer(sn, mva::MvaOptions(), &mvac);
+    std::printf("MVA cache results: hit %.6f, miss %.6f, retrieval latency %.6f\n",
+                mvac.hitprob[r], mvac.missprob[r], mvac.latency[r]);
+}
+LINE_EXAMPLE(kGroup, tut07_delayed_hit_cache);
 
 // ---------------------------------------------------------------------------
 // tut08_respt_cdf
@@ -1414,6 +1450,187 @@ void tut15_bound_analysis() {
                 pfqn::pfqn_minclasses<double>(1.6, 2, 3));
 }
 LINE_EXAMPLE(kGroup, tut15_bound_analysis);
+
+// ---------------------------------------------------------------------------
+// tut15_loss_network
+// ---------------------------------------------------------------------------
+
+/**
+ * Two-class finite-capacity loss network.
+ *
+ * The SECOND tutorial the reference trees number 15. Two open classes visit an
+ * infinite-server Delay inside a finite capacity region that admits at most 5
+ * jobs in total and 3 of each class, dropping an arrival that finds it full.
+ * `region.setGlobalMaxJobs` / `setClassMaxJobs` / `setDropRule` are the three
+ * arguments of `add_region` here. NC answers it with the loss-network analyzer
+ * (exact by default, Monte Carlo integration under 'mci'), and LDES simulates
+ * the drops directly.
+ */
+void tut15_loss_network() {
+    Net model("LossNetwork");
+    Source source(model, "Source");
+    Delay delay(model, "Delay");
+    Sink sink(model, "Sink");
+
+    OpenClass class1(model, "Class1");
+    OpenClass class2(model, "Class2");
+    source.set_arrival(class1, Exp(0.3));
+    source.set_arrival(class2, Exp(0.2));
+    delay.set_service(class1, Exp(1.0));
+    delay.set_service(class2, Exp(0.8));
+
+    Routing P;
+    P.set(class1, class1, source, delay, 1.0);
+    P.set(class1, class1, delay, sink, 1.0);
+    P.set(class2, class2, source, delay, 1.0);
+    P.set(class2, class2, delay, sink, 1.0);
+    model.link(P);
+
+    model.add_region(std::vector<std::size_t>{delay}, std::vector<double>{3.0, 3.0}, 5.0,
+                     std::vector<DropStrategy>{DropStrategy::DROP, DropStrategy::DROP});
+
+    section("NC");
+    print_avg(solve_avg("NC", model));
+
+    section("NC (mci)", "NC");
+    SolverOpts mci;
+    mci.method = "mci";
+    mci.samples = 100000;
+    mci.seed = 23000;
+    print_avg(solve_avg("NC", model, mci));
+
+    section("LDES");
+    print_avg(model.get_struct(), ldes_avg(model, sim_opts(23000, 100000)));
+}
+LINE_EXAMPLE(kGroup, tut15_loss_network);
+
+// ---------------------------------------------------------------------------
+// tut16_queueing_petri_net
+// ---------------------------------------------------------------------------
+
+/**
+ * Closed queueing Petri net.
+ *
+ * CPU and Think are QUEUEING places: `Place(model, name, sched)` declares the
+ * embedded queue's discipline and `set_service` its service law, and the two
+ * immediate transitions move one token per firing between them. The net is the
+ * queueing-Petri-net rendering of a Delay + FCFS closed network, which is the
+ * product-form reference MVA solves exactly below.
+ */
+void tut16_queueing_petri_net() {
+    const double population = 4.0;
+    Net model("QueueingPetriNet");
+    Place cpu(model, "CPU", SchedStrategy::FCFS);
+    Place think(model, "Think", SchedStrategy::INF);
+    ClosedClass jobs(model, "Jobs", population, think, 0);
+    cpu.set_service(jobs, Exp(1.5));
+    think.set_service(jobs, Exp(0.5));
+
+    Transition to_cpu(model, "toCPU");
+    const std::size_t mode1 = to_cpu.add_mode("m1");
+    to_cpu.set_timing_strategy(mode1, lang::TimingStrategy::IMMEDIATE);
+    to_cpu.set_enabling_conditions(mode1, jobs, think, 1);
+    to_cpu.set_firing_outcome(mode1, jobs, cpu, 1);
+
+    Transition to_think(model, "toThink");
+    const std::size_t mode2 = to_think.add_mode("m2");
+    to_think.set_timing_strategy(mode2, lang::TimingStrategy::IMMEDIATE);
+    to_think.set_enabling_conditions(mode2, jobs, cpu, 1);
+    to_think.set_firing_outcome(mode2, jobs, think, 1);
+
+    Routing P;
+    P.set(jobs, jobs, think, to_cpu, 1.0);
+    P.set(jobs, jobs, to_cpu, cpu, 1.0);
+    P.set(jobs, jobs, cpu, to_think, 1.0);
+    P.set(jobs, jobs, to_think, think, 1.0);
+    model.link(P);
+    think.set_initial_marking(std::vector<double>{population});
+    cpu.set_initial_marking(std::vector<double>{0.0});
+
+    section("LDES");
+    print_avg(model.get_struct(), ldes_avg(model, sim_opts(23000, 200000)));
+
+    // Product-form reference: the same closed network without the transitions
+    Net reference("Reference");
+    Delay ref_delay(reference, "Think");
+    Queue ref_queue(reference, "CPU", SchedStrategy::FCFS);
+    ClosedClass ref_jobs(reference, "Jobs", population, ref_delay, 0);
+    ref_delay.set_service(ref_jobs, Exp(0.5));
+    ref_queue.set_service(ref_jobs, Exp(1.5));
+    reference.link(reference.serial_routing({ref_delay, ref_queue}));
+    section("MVA");
+    print_avg(solve_avg("MVA", reference));
+}
+LINE_EXAMPLE(kGroup, tut16_queueing_petri_net);
+
+// ---------------------------------------------------------------------------
+// tut17_colored_gspn
+// ---------------------------------------------------------------------------
+
+/**
+ * Colored generalized stochastic Petri net.
+ *
+ * Two token colors share a Buffer and a Server place. `admit` is IMMEDIATE with
+ * one mode per color, held off by inhibitor arcs on BOTH colors so only one
+ * token is in service, and its firing weights choose gold twice as often as
+ * silver; `serve` is TIMED with one exponential mode per color. CTMC solves the
+ * net exactly (the immediate transition is eliminated) and SSA re-runs it as a
+ * sample path.
+ */
+void tut17_colored_gspn() {
+    Net model("ColoredGSPN");
+    Place buffer(model, "Buffer");
+    Place server(model, "Server");
+    Transition admit(model, "admit");
+    Transition serve(model, "serve");
+    ClosedClass gold(model, "Gold", 2.0, buffer, 0);
+    ClosedClass silver(model, "Silver", 2.0, buffer, 0);
+
+    // Immediate admission: gold is chosen twice as often as silver, and only one token is in service
+    const ClosedClass* token_classes[2] = {&gold, &silver};
+    const char* names[2] = {"gold", "silver"};
+    const double weights[2] = {2.0, 1.0};
+    const double rates[2] = {3.0, 1.5};
+    for (int k = 0; k < 2; ++k) {
+        const std::size_t mode = admit.add_mode(names[k]);
+        admit.set_timing_strategy(mode, lang::TimingStrategy::IMMEDIATE);
+        admit.set_enabling_conditions(mode, *token_classes[k], buffer, 1);
+        admit.set_inhibiting_conditions(mode, gold, server, 1);
+        admit.set_inhibiting_conditions(mode, silver, server, 1);
+        admit.set_firing_outcome(mode, *token_classes[k], server, 1);
+        admit.set_firing_weights(mode, weights[k]);
+    }
+
+    // Timed service, one exponential mode per color
+    for (int k = 0; k < 2; ++k) {
+        const std::size_t mode = serve.add_mode(names[k]);
+        serve.set_distribution(mode, Exp(rates[k]));
+        serve.set_enabling_conditions(mode, *token_classes[k], server, 1);
+        serve.set_firing_outcome(mode, *token_classes[k], buffer, 1);
+    }
+
+    Routing P;
+    for (int k = 0; k < 2; ++k) {
+        P.set(*token_classes[k], *token_classes[k], buffer, admit, 1.0);
+        P.set(*token_classes[k], *token_classes[k], admit, server, 1.0);
+        P.set(*token_classes[k], *token_classes[k], server, serve, 1.0);
+        P.set(*token_classes[k], *token_classes[k], serve, buffer, 1.0);
+    }
+    model.link(P);
+    buffer.set_initial_marking(std::vector<double>{2.0, 2.0});
+    server.set_initial_marking(std::vector<double>{0.0, 0.0});
+
+    section("CTMC");
+    SolverOpts ctmc;
+    ctmc.cutoff = 4;
+    print_avg(solve_avg("CTMC", model, ctmc));
+    section("SSA");
+    SolverOpts ssa;
+    ssa.samples = 200000;
+    ssa.seed = 23000;
+    print_avg(solve_avg("SSA", model, ssa));
+}
+LINE_EXAMPLE(kGroup, tut17_colored_gspn);
 
 // ---------------------------------------------------------------------------
 // example_fluid_momentclosure

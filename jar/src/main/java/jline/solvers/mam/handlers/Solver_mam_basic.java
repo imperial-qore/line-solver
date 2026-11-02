@@ -1,5 +1,8 @@
 package jline.solvers.mam.handlers;
 
+import jline.io.LineException;
+import jline.io.LineUnsupportedException;
+import jline.io.ErrorId;
 import jline.api.mam.Mam_is_renewal_map;
 import jline.api.mam.Map_acf;
 import jline.api.mam.Map_exponential;
@@ -26,6 +29,8 @@ import jline.api.qsys.Qsys_dmc;
 import jline.api.qsys.Qsys_mapdc;
 import jline.api.qsys.Qsys_mapmc;
 import jline.api.qsys.Qsys_mapphc;
+import jline.api.qsys.Qsys_mapmapc;
+import jline.api.qsys.Qsys_mmapmap1;
 import jline.api.qsys.Qsys_mmapgk1;
 import jline.api.qsys.Qsys_mdc_crommelin;
 import jline.api.qsys.Qsys_phmc;
@@ -80,13 +85,6 @@ public final class Solver_mam_basic {
     }
 
     /**
-     * True if the service process of any class at this station is a
-     * matrix-exponential (ME) or rational-arrival-process (RAP)
-     * representation. Neither is phase-type, so MMAPPH1FCFS -- which reads the
-     * service only through the (pie, D0) phase-type pair -- returns the wrong
-     * numbers for them and the RAP/RAP/1 QBD must be used instead.
-     */
-    /**
      * Render a server count the way MATLAB and Python %g do, so that a warning
      * assembled here is byte-identical to the one the other two codebases
      * assemble. Java's %g always keeps six significant digits and would print
@@ -101,14 +99,6 @@ public final class Solver_mam_basic {
         return String.format("%g", nservers);
     }
 
-    /**
-     * True if station {@code jst}'s class-0 process is renewal. Returns false
-     * when no usable (D0, D1) pair is present, which is the conservative side:
-     * callers use this to decide whether a marginal-only closed form may be
-     * applied, and applying one to a process whose correlation structure could
-     * not be established is the failure this guard exists to prevent. Mirrors
-     * MATLAB {@code mam_srcproc_is_renewal.m}.
-     */
     /**
      * True when the station carries a finite buffer, which takes precedence over
      * every infinite-buffer closed form. An unbounded queue reaches the JAR as
@@ -147,6 +137,86 @@ public final class Solver_mam_basic {
     }
 
     /**
+     * Classes whose MAP service at {@code ist} is CORRELATED: a MAP or MMPP2 that is not
+     * renewal, so successive service times are autocorrelated and any marginal analysis
+     * (MMAPPH1FCFS, MMAP[K]/G[K]/1, the PH/c chain) would discard that. ME and RAP own
+     * the RAP/RAP/1 route. Scaling by 1/c leaves renewal-ness unchanged. Mirrors MATLAB
+     * {@code mam_corr_service_classes}.
+     */
+    static boolean[] corrServiceClasses(NetworkStruct sn, int ist, int K,
+                                        Map<Station, Map<JobClass, MatrixCell>> PH) {
+        final boolean[] corr = new boolean[K];
+        final Map<JobClass, ProcessType> classMap = sn.procid.get(sn.stations.get(ist));
+        final Map<JobClass, MatrixCell> stMap = PH.get(sn.stations.get(ist));
+        if (classMap == null || stMap == null) return corr;
+        for (int k = 0; k < K; k++) {
+            final ProcessType pt = classMap.get(sn.jobclasses.get(k));
+            if (pt != ProcessType.MAP && pt != ProcessType.MMPP2) continue;
+            final MatrixCell svc = stMap.get(sn.jobclasses.get(k));
+            if (svc == null || svc.size() < 2 || svc.get(0).hasNaN()) continue;
+            corr[k] = !Mam_is_renewal_map.mam_is_renewal_map(svc.get(0), svc.get(1));
+        }
+        return corr;
+    }
+
+    static boolean anyTrue(boolean[] v) {
+        for (boolean b : v) if (b) return true;
+        return false;
+    }
+
+    static String corrClassNames(NetworkStruct sn, boolean[] corr) {
+        final StringBuilder sb = new StringBuilder();
+        for (int k = 0; k < corr.length; k++) {
+            if (!corr[k]) continue;
+            if (sb.length() > 0) sb.append(", ");
+            sb.append(sn.jobclasses.get(k).getName());
+        }
+        return sb.toString();
+    }
+
+    /**
+     * Name the approximations left at a carried-phase station: c &gt; 1 runs on the
+     * single-fast-server surrogate, and a class DECLARING a non-phase-type law is read
+     * through its fit. Mirrors MATLAB {@code mam_warn_carried}.
+     */
+    static void warnCarried(NetworkStruct sn, int ist, int K, boolean[] corr) {
+        final String name = sn.stations.get(ist).getName();
+        final String corrNames = corrClassNames(sn, corr);
+        final double c = sn.nservers.get(ist);
+        if (c > 1 && K == 1) {
+            line_warning_always("mam_warn_carried",
+                    "Station %s has a correlated MAP service (class %s) at %s servers, and its exact MAP/MAP/c "
+                            + "chain is too large. MAM carries the service phase on the single-fast-server surrogate, "
+                            + "which is an approximation.", name, corrNames, fmtServers(c));
+        } else if (c > 1) {
+            line_warning_always("mam_warn_carried",
+                    "Station %s has a correlated MAP service (class %s) at %s servers with %d classes. "
+                            + "No exact multiclass multiserver analysis exists, so MAM carries each class's service phase "
+                            + "across its services on the single-fast-server surrogate, which is an approximation.",
+                    name, corrNames, fmtServers(c), K);
+        }
+        final StringBuilder fitted = new StringBuilder();
+        for (int k = 0; k < K; k++) {
+            if (corr[k]) continue;
+            final Distribution d = sn.stations.get(ist).getServer().getServiceDistribution(sn.jobclasses.get(k));
+            if (d == null) continue;
+            final ProcessType pt = ProcessType.fromText(d.getName());
+            if (pt == ProcessType.DET || pt == ProcessType.UNIFORM || pt == ProcessType.GAMMA
+                    || pt == ProcessType.PARETO || pt == ProcessType.WEIBULL
+                    || pt == ProcessType.LOGNORMAL || pt == ProcessType.ME) {
+                if (fitted.length() > 0) fitted.append(", ");
+                fitted.append(sn.jobclasses.get(k).getName());
+            }
+        }
+        if (fitted.length() > 0) {
+            line_warning_always("mam_warn_carried",
+                    "Station %s mixes a correlated MAP service (class %s) with the non-phase-type service of class %s, "
+                            + "which is read through its phase-type fit: MMAP[K]/G[K]/1 admits only independent service times.",
+                    name, corrNames, fitted.toString());
+        }
+    }
+
+    /**
      * True when station {@code ist} should be answered by MMAP[K]/G[K]/1.
      *
      * The generic MMAPPH1FCFS path reads the service law out of {@code sn.proc},
@@ -169,7 +239,8 @@ public final class Solver_mam_basic {
                 // replaced the service by its phase-type surrogate and retagged
                 // procid APH/ME/MAP, so procid no longer names the law whose
                 // transform this path exists to use. Only DET survives that
-                // retagging, which left the branch unreachable for the other five.
+                // retagging, so reading procid leaves the branch unreachable for
+                // the other five.
                 Distribution d = sn.stations.get(ist).getServer()
                         .getServiceDistribution(sn.jobclasses.get(k));
                 if (d == null) return false;
@@ -180,12 +251,21 @@ public final class Solver_mam_basic {
                     anyNonPh = true;
                 }
             }
-        } catch (Exception e) {
+        } catch (IllegalArgumentException e) {
+            // ProcessType.fromText: a law with no ProcessType name is not one of the G[K] laws above
             return false;
         }
         return anyNonPh;
     }
 
+    /**
+     * True if station {@code jst}'s class-0 process is renewal. Returns false
+     * when no usable (D0, D1) pair is present, which is the conservative side:
+     * callers use this to decide whether a marginal-only closed form may be
+     * applied, and applying one to a process whose correlation structure could
+     * not be established is the failure this guard exists to prevent. Mirrors
+     * MATLAB {@code mam_srcproc_is_renewal.m}.
+     */
     private static boolean srcProcIsRenewal(NetworkStruct sn, int jst) {
         if (jst < 0 || jst >= sn.nstations) return false;
         Map<JobClass, MatrixCell> procMap = sn.proc.get(sn.stations.get(jst));
@@ -226,12 +306,7 @@ public final class Solver_mam_basic {
         if (jst < 0 || jst >= M || ist < 0 || ist >= M || jst == ist) return false;
         if (sn.nodetype.get((int) sn.stationToNode.get(jst)) != NodeType.Source) return false;
 
-        Matrix rtst;
-        try {
-            rtst = SnRtStations.snRtStations(sn).getLeft();
-        } catch (Exception e) {
-            return false;
-        }
+        Matrix rtst = SnRtStations.snRtStations(sn).getLeft(); // no try, as in MATLAB mam_source_feeds_station
         if (rtst == null || rtst.getNumRows() < M * K) return false;
         double tol = GlobalConstants.FineTol;
 
@@ -333,6 +408,13 @@ public final class Solver_mam_basic {
         return out;
     }
 
+    /**
+     * True if the service process of any class at this station is a
+     * matrix-exponential (ME) or rational-arrival-process (RAP)
+     * representation. Neither is phase-type, so MMAPPH1FCFS -- which reads the
+     * service only through the (pie, D0) phase-type pair -- returns the wrong
+     * numbers for them and the RAP/RAP/1 QBD must be used instead.
+     */
     private static boolean isMEorRAPService(NetworkStruct sn, int stationIdx) {
         Station station = sn.stations.get(stationIdx);
         Map<JobClass, ProcessType> classMap = sn.procid.get(station);
@@ -362,7 +444,8 @@ public final class Solver_mam_basic {
                 ProcessType pt = ProcessType.fromText(d.getName());
                 if (pt == ProcessType.RAP || pt == ProcessType.ME) return true;
             }
-        } catch (Exception e) {
+        } catch (IllegalArgumentException e) {
+            // ProcessType.fromText: no ProcessType name for the declared law, so read the lowered procid instead
             return isMEorRAPService(sn, stationIdx);
         }
         return false;
@@ -392,7 +475,7 @@ public final class Solver_mam_basic {
         try {
             rapResult = Qbd_raprap1.qbd_raprap1(arrivalProc, serviceRAP);
         } catch (RuntimeException e) {
-            throw new RuntimeException("RAP/RAP/1 analysis failed at station " + stationIdx
+            throw LineException.create(LineException.errorIdOf(e), "RAP/RAP/1 analysis failed at station " + stationIdx
                     + ", which has a matrix-exponential or rational service process: "
                     + e.getMessage(), e);
         }
@@ -435,12 +518,7 @@ public final class Solver_mam_basic {
     }
 
     private static int getSpaceMax(Object config) {
-        try {
-            java.lang.reflect.Field f = config.getClass().getField("space_max");
-            return ((Number) f.get(config)).intValue();
-        } catch (Exception e) {
-            return 0;
-        }
+        return (config == null) ? 0 : ((SolverOptions.Config) config).space_max;
     }
 
     @SuppressWarnings({"unchecked", "rawtypes"})
@@ -489,6 +567,8 @@ public final class Solver_mam_basic {
 
         // see _kb/06-solver-catalog.md for rationale
         Set<Integer> meWarned = new HashSet<Integer>();
+        // carried-phase approximations, named once per station
+        Set<Integer> carWarned = new HashSet<Integer>();
 
         Map<Station, Map<JobClass, MatrixCell>> PH = sn.proc;
         int I = sn.nnodes;
@@ -965,6 +1045,16 @@ public final class Solver_mam_basic {
                             SchedStrategy schedStrat = sn.sched.get(sn.stations.get(ist));
                             if ((schedStrat == SchedStrategy.HOL || schedStrat == SchedStrategy.FCFSPRIO
                                     || schedStrat == SchedStrategy.FCFSPRPRIO) && !priorityAnalysis.isIdentical) {
+                                boolean[] corrSvcP = corrServiceClasses(sn, ist, K, PH);
+                                if (anyTrue(corrSvcP) && carWarned.add(ist)) {
+                                    // The carried-phase lifting splits a class into one mark per
+                                    // (start, landing) pair, and the priority analyses rank marks
+                                    line_warning_always(mfilename(new Object() {}),
+                                            "Station %s has a correlated MAP service (class %s) under class priorities. "
+                                                    + "The priority analysis reads it through its renewal marginal, which discards "
+                                                    + "the autocorrelation; SolverCTMC carries it exactly.",
+                                            sn.stations.get(ist).getName(), corrClassNames(sn, corrSvcP));
+                                }
                                 if (priorityAnalysis.isAllDistinct) {
                                     Map<Double, Integer> priorityMap = new LinkedHashMap<Double, Integer>();
                                     for (int k = 0; k < K; k++) {
@@ -1024,7 +1114,7 @@ public final class Solver_mam_basic {
                                         }
                                     }
                                 } else {
-                                    throw new RuntimeException(priorityAnalysis.message);
+                                    throw new LineUnsupportedException(ErrorId.unsupported("Priority"), priorityAnalysis.message);
                                 }
                             } else {
                                 Matrix sn_rates_ist_k = new Matrix(1, K, K);
@@ -1163,7 +1253,8 @@ public final class Solver_mam_basic {
                                                         alphaVec, Tmat, muQ, cServ);
                                                 Qret.put(0, Matrix.singleton(res.getMeanQueueLength()));
                                                 mapdcStations[ist] = true;
-                                            } catch (Exception e) {
+                                            } catch (jline.io.LineNumericalException | jline.io.LineUnsupportedException e) {
+                                                // qsys_phmc refuses (rho >= 1, singular T or I-R): use the general path, as MATLAB's catch
                                                 isPhM1 = false;
                                             }
                                         } else {
@@ -1289,7 +1380,8 @@ public final class Solver_mam_basic {
                                             jline.api.qsys.DmcResult res = Qsys_dmc.qsys_dmc(lamD, muQ, numServers);
                                             Qret.put(0, Matrix.singleton(res.getMeanQueueLength()));
                                             mapdcStations[ist] = true;
-                                        } catch (Exception e) {
+                                        } catch (jline.io.LineNumericalException | jline.io.LineUnsupportedException e) {
+                                            // exact solver refused (load >= 1, chain too large) or hit a singular matrix: fall back as MATLAB's LINE:* catch does
                                             Map<Integer, Matrix> pieMap = new HashMap<Integer, Matrix>();
                                             Map<Integer, Matrix> d0Map = new HashMap<Integer, Matrix>();
                                             MatrixCell pieCell = pie.get(ist);
@@ -1324,7 +1416,8 @@ public final class Solver_mam_basic {
                                                         Qsys_mapdc.qsys_mapdc(D0_arr, D1_arr, detServiceTime, numServers);
                                                 Qret.put(0, Matrix.singleton(mapdcResult.getMeanQueueLength()));
                                             }
-                                        } catch (Exception e) {
+                                        } catch (jline.io.LineNumericalException | jline.io.LineUnsupportedException e) {
+                                            // exact solver refused (load >= 1, chain too large) or hit a singular matrix: fall back as MATLAB's LINE:* catch does
                                             Map<Integer, Matrix> pieMap = new HashMap<Integer, Matrix>();
                                             Map<Integer, Matrix> d0Map = new HashMap<Integer, Matrix>();
                                             MatrixCell pieCell = pie.get(ist);
@@ -1347,7 +1440,8 @@ public final class Solver_mam_basic {
                                                     arrivalMAP.get(0), arrivalMAP.get(1), muQ, numServers);
                                             Qret.put(0, Matrix.singleton(mapmcResult.getMeanQueueLength()));
                                             mapdcStations[ist] = true;
-                                        } catch (Exception e) {
+                                        } catch (jline.io.LineNumericalException | jline.io.LineUnsupportedException e) {
+                                            // exact solver refused (load >= 1, chain too large) or hit a singular matrix: fall back as MATLAB's LINE:* catch does
                                             Map<Integer, Matrix> pieMap = new HashMap<Integer, Matrix>();
                                             Map<Integer, Matrix> d0Map = new HashMap<Integer, Matrix>();
                                             MatrixCell pieCell = pie.get(ist);
@@ -1379,7 +1473,8 @@ public final class Solver_mam_basic {
                                                     numServers, 500, 1, null);
                                             Qret.put(0, Matrix.singleton(res.getMeanQueueLength()));
                                             mapdcStations[ist] = true;
-                                        } catch (Exception e) {
+                                        } catch (jline.io.LineNumericalException | jline.io.LineUnsupportedException e) {
+                                            // exact solver refused (load >= 1, chain too large) or hit a singular matrix: fall back as MATLAB's LINE:* catch does
                                             Map<Integer, Matrix> pieMap = new HashMap<Integer, Matrix>();
                                             Map<Integer, Matrix> d0Map = new HashMap<Integer, Matrix>();
                                             MatrixCell pieCell = pie.get(ist);
@@ -1423,7 +1518,54 @@ public final class Solver_mam_basic {
                                             double acf1 = Map_acf.map_acf(svcMap.get(0), svcMap.get(1), 1).get(0);
                                             useMapMap1 = Math.abs(acf1) > GlobalConstants.CoarseTol;
                                         }
-                                        if (useRapRap1) {
+                                        // Correlated MAP services: MMAPPH1FCFS and MMAP[K]/G[K]/1 read a class's
+                                        // service as i.i.d., so they would silently drop the autocorrelation.
+                                        boolean[] corrSvc = (useRapRap1 || useMapMap1) ? new boolean[K]
+                                                : corrServiceClasses(sn, ist, K, PH);
+                                        boolean carDone = false;
+                                        if (anyTrue(corrSvc)) {
+                                            final double cSrv = sn.nservers.get(ist);
+                                            if (K == 1 && Double.isFinite(cSrv) && cSrv > 1
+                                                    && !isFiniteCapStation(sn, ist)) {
+                                                // Exact MAP/MAP/c over (current, landing) pairs with the
+                                                // carried phase; PH holds the service divided by c.
+                                                MatrixCell arvMap = Mmap_shorten.mmap_shorten(aggrArrivalAtNode);
+                                                MatrixCell svcTrue = Map_scale.map_scale(svcMap, S.get(ist, 0));
+                                                try {
+                                                    jline.api.qsys.QsysMapPhcResult res = Qsys_mapmapc.qsys_mapmapc(
+                                                            arvMap.get(0), arvMap.get(1), svcTrue.get(0), svcTrue.get(1),
+                                                            (int) cSrv, 500, 1);
+                                                    Qret = new HashMap<Integer, Matrix>();
+                                                    Qret.put(0, Matrix.singleton(res.getMeanQueueLength()));
+                                                    mapdcStations[ist] = true;
+                                                    carDone = true;
+                                                } catch (jline.io.LineNumericalException | jline.io.LineUnsupportedException e) {
+                                                    carDone = false;  // chain too large: carried surrogate below
+                                                }
+                                            }
+                                            if (!carDone) {
+                                                if (carWarned.add(ist)) {
+                                                    warnCarried(sn, ist, K, corrSvc);
+                                                }
+                                                // MMAP[K]/MAP[K]/1 with every correlated class's phase carried
+                                                // across its own services: exact at one server; at c > 1 on the
+                                                // 1/c surrogate plus the surrogate delay, as warned above.
+                                                List<MatrixCell> svcK = new ArrayList<MatrixCell>();
+                                                for (int kk = 0; kk < K; kk++) {
+                                                    svcK.add(PH.get(sn.stations.get(ist)).get(sn.jobclasses.get(kk)));
+                                                }
+                                                Qsys_mmapmap1.Result car = Qsys_mmapmap1.qsys_mmapmap1(
+                                                        Mmap_shorten.mmap_shorten(aggrArrivalAtNode), svcK, corrSvc);
+                                                Qret = new HashMap<Integer, Matrix>();
+                                                for (int kk = 0; kk < K; kk++) {
+                                                    Qret.put(kk, Matrix.singleton(car.meanQueueLength.get(0, kk)));
+                                                }
+                                                carDone = true;
+                                            }
+                                        }
+                                        if (carDone) {
+                                            // solved above
+                                        } else if (useRapRap1) {
                                             MatrixCell arvMap = Mmap_shorten.mmap_shorten(aggrArrivalAtNode);
                                             MatrixCell arvRAP = new MatrixCell(2);
                                             arvRAP.set(0, arvMap.get(0));
@@ -1474,7 +1616,8 @@ public final class Solver_mam_basic {
                                                     }
                                                     mapdcStations[ist] = true;
                                                     gkDone = true;
-                                                } catch (Exception e) {
+                                                } catch (jline.io.LineNumericalException | jline.io.LineUnsupportedException e) {
+                                                    // exact solver refused (load >= 1, chain too large) or hit a singular matrix: fall back as MATLAB's LINE:* catch does
                                                     gkDone = false;
                                                 }
                                             }
@@ -1493,6 +1636,18 @@ public final class Solver_mam_basic {
                                             }
                                         }
                                     } else {
+                                        // The closed truncation needs each class's DISTRIBUTION, which the
+                                        // carried-phase marks do not give: a correlated service is read
+                                        // through its marginal here, and said so by name.
+                                        boolean[] corrSvcC = corrServiceClasses(sn, ist, K, PH);
+                                        if (anyTrue(corrSvcC) && carWarned.add(ist)) {
+                                            line_warning_always(mfilename(new Object() {}),
+                                                    "Station %s has a correlated MAP service (class %s) in a closed chain. "
+                                                            + "The closed decomposition reads it through its renewal marginal, which "
+                                                            + "discards the autocorrelation; method 'ldqbd' carries it exactly on a "
+                                                            + "single-class Delay+Queue model, and SolverCTMC on any model.",
+                                                    sn.stations.get(ist).getName(), corrClassNames(sn, corrSvcC));
+                                        }
                                         Matrix finite_N = N.copy();
                                         finite_N.removeInfinite();
                                         double maxLevel = finite_N.elementMax() + 1;
@@ -1523,42 +1678,31 @@ public final class Solver_mam_basic {
                                                 double betascv = 1.0;
                                                 for (int k = 0; k < K; k++) {
                                                     JobClass jobClass = sn.jobclasses.get(k);
-                                                    Object setupDist = ((Queue) station).getSetupTime(jobClass);
-                                                    Object delayOffDist = ((Queue) station).getDelayOffTime(jobClass);
+                                                    Distribution setupDist = ((Queue) station).getSetupTime(jobClass);
+                                                    Distribution delayOffDist = ((Queue) station).getDelayOffTime(jobClass);
                                                     if (setupDist != null && delayOffDist != null) {
-                                                        try {
-                                                            java.lang.reflect.Method getMean = setupDist.getClass().getMethod("getMean");
-                                                            java.lang.reflect.Method getSCV = setupDist.getClass().getMethod("getSCV");
-                                                            alpharate = 1.0 / ((Number) getMean.invoke(setupDist)).doubleValue();
-                                                            betarate = 1.0 / ((Number) getMean.invoke(delayOffDist)).doubleValue();
-                                                            betascv = ((Number) getSCV.invoke(delayOffDist)).doubleValue();
-                                                        } catch (Exception ex) {
-                                                            // ignore
-                                                        }
+                                                        alpharate = 1.0 / setupDist.getMean();
+                                                        betarate = 1.0 / delayOffDist.getMean();
+                                                        betascv = delayOffDist.getSCV();
                                                         break;
                                                     }
                                                 }
 
-                                                // THE CLOSED VACATION QUEUE, SOLVED. What stood here was
-                                                // the per-instance cold-start race
-                                                // R = p_cold*E[setup] + S: it raced the delay-off against
-                                                // the per-instance idle time and carried NO queueing term,
-                                                // so it described a serverless instance pool rather than a
-                                                // single-server vacation queue and reported the SAME
-                                                // response time across a tenfold change in the setup mean
+                                                // THE CLOSED VACATION QUEUE, SOLVED. Do not
+                                                // use the per-instance cold-start race
+                                                // R = p_cold*E[setup] + S here: it races the
+                                                // delay-off against the per-instance idle
+                                                // time and carries NO queueing term, so it
+                                                // describes a serverless instance pool, not
+                                                // a single-server vacation queue, and its
+                                                // response time ignores the setup mean
                                                 // (BUG-78). Qbd_setupdelayoff_closed solves the finite
                                                 // level-dependent chain the simulator walks.
                                                 double alphascvClosed = 1.0;
                                                 for (int k = 0; k < K; k++) {
-                                                    Object setupClosed = ((Queue) station).getSetupTime(sn.jobclasses.get(k));
+                                                    Distribution setupClosed = ((Queue) station).getSetupTime(sn.jobclasses.get(k));
                                                     if (setupClosed != null) {
-                                                        try {
-                                                            java.lang.reflect.Method gs =
-                                                                    setupClosed.getClass().getMethod("getSCV");
-                                                            alphascvClosed = ((Number) gs.invoke(setupClosed)).doubleValue();
-                                                        } catch (Exception ex) {
-                                                            // ignore: SCV 1 is the exponential default
-                                                        }
+                                                        alphascvClosed = setupClosed.getSCV();
                                                         break;
                                                     }
                                                 }
@@ -1857,14 +2001,13 @@ public final class Solver_mam_basic {
                     // QN/UN/RN/TN are (nstations x nclasses) and CN/XN are
                     // (1 x nclasses), so column c is whichever class happens to
                     // share the chain's index -- the same class only when there
-                    // is no class switching. Note the loop just above already
-                    // writes through inchain; this block used to switch
-                    // convention ten lines later. On a chain-1={C1,C2},
-                    // chain-2={C3} model with N(C3)=0 it wiped class 2, which
-                    // belongs to the OTHER chain, and the chain renormalization
-                    // then piled that class's jobs onto class 1, so the chain
-                    // population was no longer conserved. Mirrors
-                    // solver_mam_basic.m and the python handler.
+                    // is no class switching, matching the loop just above, which
+                    // also writes through inchain. On a chain-1={C1,C2},
+                    // chain-2={C3} model with N(C3)=0, indexing by chain number
+                    // would wipe class 2, which belongs to the OTHER chain, and
+                    // the chain renormalization would then break population
+                    // conservation. Mirrors solver_mam_basic.m and the python
+                    // handler.
                     for (int j = 0; j < inchain.length(); j++) {
                         int cls = (int) inchain.get(j);
                         for (int k = 0; k < QN.getNumRows(); k++) QN.set(k, cls, 0);

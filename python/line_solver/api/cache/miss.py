@@ -349,9 +349,10 @@ def cache_mva_miss(p: np.ndarray, m: np.ndarray,
     w = np.zeros((n, h))
 
     for j in range(h):
-        # Compute miss rates with reduced capacity at level j
+        # Compute miss rates with reduced capacity at level j (MATLAB oner(m,j):
+        # m(j)-1, which may go negative and reach the min(m)<0 base case)
         m_reduced = m.copy()
-        m_reduced[j] = max(0, m_reduced[j] - 1)
+        m_reduced[j] = m_reduced[j] - 1
         _, Mj = cache_mva_miss(p, m_reduced, R)
 
         for k in range(n):
@@ -359,17 +360,18 @@ def cache_mva_miss(p: np.ndarray, m: np.ndarray,
             R_prod = np.prod(R[:j+1, k])
             w[k, j] = R_prod * (p[k] ** (j + 1)) * np.abs(Mj[k])
 
-    # Compute x
+    # Compute x (MATLAB: x(j) = 1/sum(abs(w(:,j))), Inf when the sum is zero)
     x = np.zeros(h)
-    for j in range(h):
-        w_sum = np.sum(np.abs(w[:, j]))
-        x[j] = 1.0 / w_sum if w_sum > 0 else 0.0
+    with np.errstate(divide='ignore'):
+        for j in range(h):
+            x[j] = 1.0 / np.sum(np.abs(w[:, j]))
 
     # Compute per-item miss rates
     Mk = np.ones(n)
-    for k in range(n):
-        for j in range(h):
-            Mk[k] -= x[j] * m[j] * w[k, j]
+    with np.errstate(invalid='ignore'):
+        for k in range(n):
+            for j in range(h):
+                Mk[k] -= x[j] * m[j] * w[k, j]
 
     Mk = np.abs(Mk)
     M = np.dot(p, Mk)

@@ -30,6 +30,9 @@ import jline.api.fj.FJ_tail_ordstat;
 import jline.io.MAPQN2RENV;
 import jline.solvers.env.SolverENV;
 import jline.io.LineCitations;
+import jline.io.ErrorId;
+import jline.io.LineException;
+import jline.io.LineUnsupportedException;
 import jline.lang.processes.DistributionScaling;
 import jline.lang.nodes.Cache;
 import jline.lang.nodes.Node;
@@ -80,7 +83,7 @@ import static jline.util.Utils.isInf;
 /**
  * Abstract base class for solvers applicable to queueing network models.
  * <p>
- * This class provides the core functionality for analyzing queueing networks using various
+ * Provides the core functionality for analyzing queueing networks using various
  * solution algorithms. It manages performance metrics computation including queue lengths,
  * utilizations, response times, throughputs, and arrival rates at both steady-state and
  * transient conditions.
@@ -748,19 +751,21 @@ public abstract class NetworkSolver extends Solver {
     }
 
     /**
-     * Computes and returns average station metrics at steady-state.
-     * This is the main method for obtaining steady-state performance metrics.
-     *
-     * @return solver result containing station-level average metrics
-     * @throws RuntimeException if unable to compute results
-     */
-    /**
      * True if station index {@code ist} uses a batch Markovian service process
      * (a BMAP or BMMAPt assigned as service, i.e. bulk/BMSP service). For such stations
      * the scalar {@code sn.rates} is the per-event service rate, not the per-job
      * capacity {@code rate*E[batch]}, so throughput-based stability heuristics
      * that divide by {@code sn.rates} do not apply.
      */
+    /** The fault a reflectively invoked method raised, unwrapped so it surfaces as itself. */
+    static RuntimeException invocationCause(java.lang.reflect.InvocationTargetException e) {
+        Throwable c = e.getCause();
+        if (c instanceof Error) {
+            throw (Error) c;
+        }
+        return (c instanceof RuntimeException) ? (RuntimeException) c : new RuntimeException(c);
+    }
+
     private static boolean isBatchServiceStation(NetworkStruct sn, int ist) {
         if (sn == null || sn.procid == null || sn.stations == null
                 || ist < 0 || ist >= sn.stations.size()) {
@@ -819,8 +824,10 @@ public abstract class NetworkSolver extends Solver {
             // has neither (e.g. AUTO, LN) is never intercepted.
             try {
                 featSupported = (FeatureSet) this.getClass().getMethod("getFeatureSet").invoke(null);
-            } catch (Exception e) {
+            } catch (NoSuchMethodException | IllegalAccessException e) {
                 return false;
+            } catch (java.lang.reflect.InvocationTargetException e) {
+                throw invocationCause(e);
             }
         }
         if (featSupported == null) {
@@ -897,38 +904,8 @@ public abstract class NetworkSolver extends Solver {
             // The visits that carry the hit and miss classes are DERIVED from
             // the split, so the struct must be rebuilt before any node-level
             // throughput is reconstructed. This is what a native cache solve does.
+            // refreshLocalVars reads the solved split back off the node into nodeparam.
             net.refreshStruct(true);
-            // The JAR's refreshLocalVars builds a FRESH CacheNodeParam and never
-            // reads it back off the node, unlike MATLAB and Python, so the split
-            // has to be pushed into the struct AFTER the refresh; before it, the
-            // node table is silently stale. Mirrors SolverNC's own loop.
-            NetworkStruct snRefreshed = net.getStruct(false);
-            for (int ind = 0; ind < snRefreshed.nnodes; ind++) {
-                if (snRefreshed.nodetype.get(ind) != NodeType.Cache) {
-                    continue;
-                }
-                Cache cacheNode = (Cache) net.getNodes().get(ind);
-                CacheNodeParam cacheParam = (CacheNodeParam) snRefreshed.nodeparam.get(cacheNode);
-                if (cacheParam == null) {
-                    continue;
-                }
-                Matrix hitProb = cacheNode.getHitRatio();
-                Matrix missProb = cacheNode.getMissRatio();
-                Matrix delayedProb = cacheNode.getDelayedHitRatio();
-                Matrix hitProbList = cacheNode.getHitRatioByList();
-                if (hitProb != null && !hitProb.isEmpty()) {
-                    cacheParam.actualhitprob = hitProb;
-                }
-                if (missProb != null && !missProb.isEmpty()) {
-                    cacheParam.actualmissprob = missProb;
-                }
-                if (delayedProb != null && !delayedProb.isEmpty()) {
-                    cacheParam.actualdelayedhitprob = delayedProb;
-                }
-                if (hitProbList != null && !hitProbList.isEmpty()) {
-                    cacheParam.actualhitproblist = hitProbList;
-                }
-            }
         }
         return applied;
     }
@@ -1118,6 +1095,13 @@ public abstract class NetworkSolver extends Solver {
         return image.maxHoldTime >= tauSys ? "dec" : "avg";
     }
 
+    /**
+     * Computes and returns average station metrics at steady-state.
+     * This is the main method for obtaining steady-state performance metrics.
+     *
+     * @return solver result containing station-level average metrics
+     * @throws RuntimeException if unable to compute results
+     */
     public SolverResult getAvg() {
 
         if (this.avgHandles == null || this.avgHandles.Q == null || this.avgHandles.U == null || this.avgHandles.R == null ||
@@ -1127,7 +1111,7 @@ public abstract class NetworkSolver extends Solver {
         this.avgHandles = model.getAvgHandles();
 
         if (!isInf(options.timespan[1]) && !Double.isNaN(options.timespan[1])) {
-            throw new RuntimeException(
+            throw new LineUnsupportedException(ErrorId.unsupported("Analysis"),
                     "The getAvg method does not support the timespan option, use the getTranAvg method instead.");
         } else {
             this.options.timespan[0] = Inf;
@@ -1146,7 +1130,15 @@ public abstract class NetworkSolver extends Solver {
                 // rather than rejected; every other unsupported feature keeps its
                 // rejection in runAnalyzer. see _kb/05-solvers-overview.md
                 checkDeclaredMethod(this.options);
-                if (needsMapEnv(this.options)) {
+                // A closed chain visiting a station with zero servers is trapped there; see SnZeroCapacity
+                NetworkStruct snz = model.getStruct(false);
+                jline.api.sn.SnZeroCapacity.Result zc = jline.api.sn.SnZeroCapacity.snZeroCapacity(snz);
+                if (zc.reason != null) {
+                    throw new LineUnsupportedException(ErrorId.unsupported("Structure"), zc.reason);
+                }
+                if (zc.anyTrapped()) {
+                    getAvgZeroCapacity(snz, zc.deadstat);
+                } else if (needsMapEnv(this.options)) {
                     mapEnvApprox(this.options);
                 } else {
                     runAnalyzer();
@@ -1162,8 +1154,11 @@ public abstract class NetworkSolver extends Solver {
             } catch (IOException e) {
                 line_error(mfilename(new Object() {
                 }), "IOException upon running runAnalyzer(): " + e.getMessage(), e);
+            } catch (LineException e) {
+                // already reported by line_error where it arose: re-wrapping would log it again under a longer message
+                throw e;
             } catch (RuntimeException e) {
-                line_error(mfilename(new Object() {
+                line_error(LineException.errorIdOf(e), mfilename(new Object() {
                 }), "RuntimeException upon running runAnalyzer(): " + e.getMessage(), e);
             } finally {
                 jline.io.LineConsole.closeRun(this);
@@ -1266,6 +1261,14 @@ public abstract class NetworkSolver extends Solver {
 
         if (!this.avgHandles.W.isEmpty()) {
             WNclass = snGetResidTFromRespT(sn, RNclass, this.avgHandles.W);
+        }
+
+        // A JSQ/SQ dispatcher's routing row holds only the static split, so the
+        // stations it feeds take their arrival rate (and residence time) from flow balance.
+        if (ANclass != null && !ANclass.isEmpty() && TNclass != null && !TNclass.isEmpty()) {
+            Matrix[] bal = jline.api.sn.SnArvRStateDependentBalance.apply(sn, ANclass, TNclass, WNclass);
+            ANclass = bal[0];
+            WNclass = bal[1];
         }
 
         if (!UNclass.isEmpty()) {
@@ -1394,6 +1397,128 @@ public abstract class NetworkSolver extends Solver {
         this.result.WN = WNclass;
         this.result.runtime = runtime;
         return this.result;
+    }
+
+    /**
+     * Solves the model without the chains trapped at a zero-capacity station, whose jobs hold no other resource, then
+     * parks each trapped population there: the chain population at the dead station split by visits, X = U = A = 0
+     * for the chain everywhere, R = W = Inf at the dead station for its visiting classes, chain X 0 and C Inf. When
+     * every class is trapped nothing is solved. The model is restored before returning, on an exception too.
+     *
+     * <p>Mirrors getAvgZeroCapacity in matlab/src/solvers/@NetworkSolver/getAvg.m.
+     *
+     * @param sn       the struct of the unmodified model
+     * @param deadstat per chain, the station trapping it or -1 (SnZeroCapacity)
+     */
+    private void getAvgZeroCapacity(NetworkStruct sn, int[] deadstat)
+            throws IllegalAccessException, ParserConfigurationException, IOException {
+        int M = sn.nstations;
+        int K = sn.nclasses;
+        List<Integer> trapped = new ArrayList<Integer>();
+        TreeSet<Integer> trappedCls = new TreeSet<Integer>();
+        TreeSet<Integer> deadSt = new TreeSet<Integer>();
+        for (int c = 0; c < deadstat.length; c++) {
+            if (deadstat[c] < 0) {
+                continue;
+            }
+            trapped.add(c);
+            for (int r = 0; r < K; r++) {
+                if (sn.chains.get(c, r) > 0) {
+                    trappedCls.add(r);
+                }
+            }
+            if (sn.nservers.get(deadstat[c], 0) == 0) { // a rate-zero station keeps its servers
+                deadSt.add(deadstat[c]);
+            }
+        }
+        if (trappedCls.size() == K) {
+            Matrix Z = new Matrix(M, K);
+            this.setAvgResults(Z, Z.copy(), Z.copy(), Z.copy(), Z.copy(), Z.copy(), new Matrix(1, K), new Matrix(1, K),
+                    0, this.options.method, 0);
+        } else {
+            List<JobClass> classes = model.getClasses();
+            List<Station> stations = model.getStations();
+            double[] pop = new double[K];
+            for (int r : trappedCls) {
+                pop[r] = sn.njobs.get(r);
+            }
+            try {
+                for (int r : trappedCls) {
+                    ((jline.lang.ClosedClass) classes.get(r)).setPopulation(0);
+                }
+                for (int i : deadSt) {
+                    stations.get(i).setNumberOfServers(1); // no remaining chain visits it
+                }
+                model.resetStruct();
+                // a solver whose analyzer reads the struct it holds, not the model's, must see the reduced model
+                this.sn = model.getStruct(true);
+                if (needsMapEnv(this.options)) {
+                    mapEnvApprox(this.options);
+                } else {
+                    runAnalyzer();
+                }
+            } finally {
+                for (int r : trappedCls) {
+                    ((jline.lang.ClosedClass) classes.get(r)).setPopulation(pop[r]);
+                }
+                for (int i : deadSt) {
+                    stations.get(i).setNumberOfServers(0);
+                }
+                model.resetStruct();
+                this.sn = model.getStruct(false);
+            }
+        }
+        SolverResult res = this.result;
+        Matrix[] perStation = new Matrix[]{res.QN, res.UN, res.TN, res.AN, res.RN, res.WN};
+        for (int c : trapped) {
+            int i = deadstat[c];
+            int isf = (int) sn.stationToStateful.get(i);
+            List<Integer> inchain = new ArrayList<Integer>();
+            double vsum = 0;
+            double nsum = 0;
+            for (int r = 0; r < K; r++) {
+                if (sn.chains.get(c, r) > 0) {
+                    inchain.add(r);
+                    vsum += sn.visits.get(c).get(isf, r);
+                    nsum += sn.njobs.get(r);
+                }
+            }
+            for (Matrix F : perStation) {
+                if (F == null || F.isEmpty()) {
+                    continue;
+                }
+                for (int ist = 0; ist < F.getNumRows(); ist++) {
+                    for (int r : inchain) {
+                        F.set(ist, r, 0);
+                    }
+                }
+            }
+            for (int r : inchain) {
+                double v = sn.visits.get(c).get(isf, r);
+                res.QN.set(i, r, nsum * v / vsum);
+                if (v > 0) {
+                    if (res.RN != null && !res.RN.isEmpty()) {
+                        res.RN.set(i, r, Double.POSITIVE_INFINITY);
+                    }
+                    if (res.WN != null && !res.WN.isEmpty()) {
+                        res.WN.set(i, r, Double.POSITIVE_INFINITY);
+                    }
+                }
+            }
+            if (res.XN != null && res.XN.length() == K) {
+                for (int r : inchain) {
+                    res.XN.set(r, 0);
+                    if (res.CN != null && res.CN.length() == K) {
+                        res.CN.set(r, Double.POSITIVE_INFINITY);
+                    }
+                }
+            } else if (res.XN != null && res.XN.length() == sn.nchains) {
+                res.XN.set(c, 0);
+                if (res.CN != null && res.CN.length() == sn.nchains) {
+                    res.CN.set(c, Double.POSITIVE_INFINITY);
+                }
+            }
+        }
     }
 
     /**
@@ -1532,7 +1657,7 @@ public abstract class NetworkSolver extends Solver {
                 chainResult = getAvgChain();
             }
         } catch (Exception e) {
-            line_error(mfilename(new Object() {
+            line_error(LineException.errorIdOf(e), mfilename(new Object() {
             }), "Unable to compute results for AvgChainTable: " + e.getMessage());
             return null;
         }
@@ -1720,7 +1845,7 @@ public abstract class NetworkSolver extends Solver {
                 chainResult = getAvgChain();
             }
         } catch (Exception e) {
-            line_error(mfilename(new Object() {
+            line_error(LineException.errorIdOf(e), mfilename(new Object() {
             }), "Unable to compute results for AvgChainTable: " + e.getMessage());
             return null;
         }
@@ -2066,7 +2191,7 @@ public abstract class NetworkSolver extends Solver {
 
     /**
      * Computes average performance metrics at steady-state for all nodes.
-     * This method aggregates station-level metrics to node-level metrics.
+     * Aggregates station-level metrics to node-level metrics.
      *
      * @return solver result containing node-level average metrics
      */
@@ -2106,35 +2231,56 @@ public abstract class NetworkSolver extends Solver {
         Matrix ANn = snGetNodeArvRFromTput(sn, result.TN, T, result.AN);
         Matrix TNn = snGetNodeTputFromTput(sn, result.TN, T, ANn);
 
-        // Fix arrival rates for ClassSwitch and Sink nodes for cache hit/miss
-        // classes: the arrival rate at these nodes for a hit/miss class equals the
-        // Cache throughput of that class.
-        for (int cacheInd = 0; cacheInd < I; cacheInd++) {
-            if (sn.nodetype.get(cacheInd) == NodeType.Cache) {
+        // A cache leaves its hit/miss routing as NaN until it is solved, so the node visits split the read flow
+        // evenly; re-derive the arrivals at the non-station nodes a cache feeds (ClassSwitch, Sink, a further
+        // Cache) from its solved hit/miss throughput along rtnodes, then the node throughputs from those
+        // arrivals. A cache feeding a cache needs one pass per level, so iterate to the fixed point.
+        for (int pass = 0; pass < I; pass++) {
+            boolean changed = false;
+            for (int cacheInd = 0; cacheInd < I; cacheInd++) {
+                if (sn.nodetype.get(cacheInd) != NodeType.Cache) continue;
                 CacheNodeParam cnp = (CacheNodeParam) sn.nodeparam.get(sn.nodes.get(cacheInd));
                 for (int ind = 0; ind < I; ind++) {
-                    if (sn.nodetype.get(ind) == NodeType.ClassSwitch || sn.nodetype.get(ind) == NodeType.Sink) {
-                        for (int classIdx = 0; classIdx < R; classIdx++) {
-                            // A class is a hit/miss class if some jobin class maps to it.
-                            // Only positive entries are real assignments: the unset
-                            // sentinel is 0 for hitclass and -1 for missclass, and the
-                            // read class (index 0) is never a hit/miss class.
-                            boolean isHit = false, isMiss = false;
-                            if (cnp.hitclass != null) {
-                                for (int oc = 0; oc < cnp.hitclass.length(); oc++) {
-                                    if (cnp.hitclass.get(oc) > 0 && cnp.hitclass.get(oc) == classIdx) { isHit = true; break; }
-                                }
-                            }
-                            if (cnp.missclass != null) {
-                                for (int oc = 0; oc < cnp.missclass.length(); oc++) {
-                                    if (cnp.missclass.get(oc) > 0 && cnp.missclass.get(oc) == classIdx) { isMiss = true; break; }
-                                }
-                            }
-                            if (isHit || isMiss) {
-                                ANn.set(ind, classIdx, TNn.get(cacheInd, classIdx));
+                    if (ind == cacheInd || sn.nodeToStation.get(ind) >= 0) continue;
+                    for (int s = 0; s < R; s++) {
+                        double arv = 0;
+                        boolean fed = false;
+                        for (int c = 0; c < R; c++) {
+                            // hit/miss classes are 0-based, -1 = unset
+                            boolean isOut = (cnp.hitclass != null && !cnp.hitclass.findNumber((double) c).isEmpty())
+                                    || (cnp.missclass != null && !cnp.missclass.findNumber((double) c).isEmpty());
+                            if (!isOut) continue;
+                            double p = sn.rtnodes.get(cacheInd * R + c, ind * R + s);
+                            if (p > 0) {
+                                arv += TNn.get(cacheInd, c) * p;
+                                fed = true;
                             }
                         }
+                        if (fed && Math.abs(ANn.get(ind, s) - arv) > GlobalConstants.FineTol * Math.max(1.0, arv)) {
+                            ANn.set(ind, s, arv);
+                            changed = true;
+                        }
                     }
+                }
+            }
+            if (!changed) break;
+            TNn = snGetNodeTputFromTput(sn, result.TN, T, ANn);
+        }
+        // The station arrivals were derived from routing that still split each read evenly; with the node
+        // throughputs settled, re-derive them by flow balance into each station.
+        if (sn.nodetype.contains(NodeType.Cache)) {
+            for (int ist = 0; ist < sn.nstations; ist++) {
+                int ind = (int) sn.stationToNode.get(ist);
+                if (sn.nodetype.get(ind) == NodeType.Source) continue;
+                for (int r = 0; r < R; r++) {
+                    double arv = 0;
+                    for (int j = 0; j < I; j++) {
+                        for (int s = 0; s < R; s++) {
+                            double p = sn.rtnodes.get(j * R + s, ind * R + r);
+                            if (p > 0) arv += TNn.get(j, s) * p;
+                        }
+                    }
+                    ANn.set(ind, r, arv);
                 }
             }
         }
@@ -2213,7 +2359,8 @@ public abstract class NetworkSolver extends Solver {
         res.TN = this.getAvgNodeTputChain();
         res.AN = this.getAvgNodeArvRChain();
         res.WN = this.getAvgNodeResidTChain();
-        this.result = res;
+        // NOT stored in this.result: that holds the (station x class) solution every other getter reads, and
+        // overwriting it with (node x chain) matrices broke a later getAvgNodeTable or getAvgTable
         return res;
     }
 
@@ -2242,25 +2389,26 @@ public abstract class NetworkSolver extends Solver {
         int M = sn.nstations;
         int C = sn.nchains;
 
+        SolverResult chainres = this.result;
         try {
             if (!isInf(options.timespan[1]) && !Double.isNaN(options.timespan[1])) {
                 this.tranHandles = model.getTranHandles();
                 //getTranAvg();
             } else {
-                getAvgNodeChain();
+                chainres = getAvgNodeChain();
             }
         } catch (Exception e) {
-            line_error(mfilename(new Object() {
+            line_error(LineException.errorIdOf(e), mfilename(new Object() {
             }), "Unable to compute results for AvgNodeChainTable: " + e.getMessage());
             return null;
         }
 
-        Matrix QN = this.result.QN;
-        Matrix UN = this.result.UN;
-        Matrix RN = this.result.RN;
-        Matrix TN = this.result.TN;
-        Matrix AN = this.result.AN;
-        Matrix WN = this.result.WN;
+        Matrix QN = chainres.QN;
+        Matrix UN = chainres.UN;
+        Matrix RN = chainres.RN;
+        Matrix TN = chainres.TN;
+        Matrix AN = chainres.AN;
+        Matrix WN = chainres.WN;
 
         if (QN == null || QN.isEmpty()) {
             line_error(mfilename(new Object() {
@@ -2429,25 +2577,26 @@ public abstract class NetworkSolver extends Solver {
         int M = sn.nnodes;
         int C = sn.nchains;
 
+        SolverResult chainres = this.result;
         try {
             if (!isInf(options.timespan[1]) && !Double.isNaN(options.timespan[1])) {
                 this.tranHandles = model.getTranHandles();
                 //getTranAvg();
             } else {
-                getAvgNodeChain();
+                chainres = getAvgNodeChain();
             }
         } catch (Exception e) {
-            line_error(mfilename(new Object() {
+            line_error(LineException.errorIdOf(e), mfilename(new Object() {
             }), "Unable to compute results for AvgNodeChainTable: " + e.getMessage());
             return null;
         }
 
-        Matrix QN = this.result.QN;
-        Matrix UN = this.result.UN;
-        Matrix RN = this.result.RN;
-        Matrix TN = this.result.TN;
-        Matrix AN = this.result.AN;
-        Matrix WN = this.result.WN;
+        Matrix QN = chainres.QN;
+        Matrix UN = chainres.UN;
+        Matrix RN = chainres.RN;
+        Matrix TN = chainres.TN;
+        Matrix AN = chainres.AN;
+        Matrix WN = chainres.WN;
 
         if (QN == null || QN.isEmpty()) {
             line_error(mfilename(new Object() {
@@ -2787,14 +2936,15 @@ public abstract class NetworkSolver extends Solver {
         int C = sn.nchains;
         Matrix WNclass = getAvgNode().WN;
         Matrix WN = new Matrix(sn.nnodes, C);
-        Matrix alpha = snGetDemandsChain(sn).alpha;
         for (int c = 0; c < C; c++) {
             Matrix inchain = sn.inchain.get(c);
             for (int i = 0; i < sn.nnodes; i++) {
                 for (int k1 = 0; k1 < inchain.length(); k1++) {
                     int k = (int) inchain.get(k1);
+                    // a residence time already carries the visits, so the chain's is the plain sum over its
+                    // classes, as in getAvgResidTChain; weighting it by alpha counted the visits twice
                     if (sn.isstation.get(i) == 1)
-                        WN.set(i, c, WN.get(i, c) + WNclass.get(i, k) * alpha.get(i, k));
+                        WN.set(i, c, WN.get(i, c) + WNclass.get(i, k));
                 }
             }
         }
@@ -2816,8 +2966,9 @@ public abstract class NetworkSolver extends Solver {
             for (int i = 0; i < sn.nnodes; i++) {
                 for (int k1 = 0; k1 < inchain.length(); k1++) {
                     int k = (int) inchain.get(k1);
+                    // alpha is station-indexed: a Router or ClassSwitch ahead of a station shifts the two index spaces
                     if (sn.isstation.get(i) == 1)
-                        RN.set(i, c, RN.get(i, c) + RNclass.get(i, k) * alpha.get(i, k));
+                        RN.set(i, c, RN.get(i, c) + RNclass.get(i, k) * alpha.get((int) sn.nodeToStation.get(i), k));
                 }
             }
         }
@@ -2872,7 +3023,7 @@ public abstract class NetworkSolver extends Solver {
                 noderesult = getAvgNode();
             }
         } catch (Exception e) {
-            line_error(mfilename(new Object() {
+            line_error(LineException.errorIdOf(e), mfilename(new Object() {
             }), "Unable to compute results for AvgNodeTable: " + e.getMessage());
             return null;
         }
@@ -3061,7 +3212,7 @@ public abstract class NetworkSolver extends Solver {
                 noderesult = getAvgNode();
             }
         } catch (Exception e) {
-            line_error(mfilename(new Object() {
+            line_error(LineException.errorIdOf(e), mfilename(new Object() {
             }), "Unable to compute results for AvgNodeTable: " + e.getMessage());
             return null;
         }
@@ -3173,6 +3324,7 @@ public abstract class NetworkSolver extends Solver {
         List<Double> HitProb = new ArrayList<>(), DelayedHitProb = new ArrayList<>(), MissProb = new ArrayList<>();
         List<Double> HitRate = new ArrayList<>(), DelayedHitRate = new ArrayList<>(), MissRate = new ArrayList<>();
         List<Double> ArvR = new ArrayList<>(), Latency = new ArrayList<>(), Cost = new ArrayList<>();
+        List<Double> Item = new ArrayList<>();
         List<String> nodeName = new ArrayList<>(), className = new ArrayList<>();
 
         boolean anyCache = false;
@@ -3205,7 +3357,7 @@ public abstract class NetworkSolver extends Solver {
                     for (int l = 0; l < listcost.length(); l++) totcost += listcost.get(l);
                 }
                 for (int r = 0; r < K; r++) {
-                    if (hitclass == null || r >= hitclass.length() || hitclass.get(r) <= 0) continue;
+                    if (hitclass == null || r >= hitclass.length() || hitclass.get(r) < 0) continue; // -1 = not a reader
                     double ph = nanGetAt(hitp, r), pm = nanGetAt(missp, r), pd = nanGetAt(dhitp, r);
                     if (Double.isNaN(ph) && Double.isNaN(pm) && Double.isNaN(pd)) continue;
                     if (Double.isNaN(ph)) ph = 0; if (Double.isNaN(pm)) pm = 0; if (Double.isNaN(pd)) pd = 0;
@@ -3213,24 +3365,31 @@ public abstract class NetworkSolver extends Solver {
                     // throughput (every read request enters the cache). Robust across
                     // solvers, including simulators where delayed hits are not folded
                     // into the cache hit/miss throughput.
+                    // A CLOSED read class has no source row: its requests are the cache's departures in the hit and miss classes.
                     double arvr = 0;
-                    if (TNnode != null && srcNode >= 0 && srcNode < TNnode.getNumRows() && r < TNnode.getNumCols()) {
-                        arvr = TNnode.get(srcNode, r);
+                    if (TNnode != null && Double.isInfinite(sn.njobs.get(r))) {
+                        if (srcNode >= 0 && srcNode < TNnode.getNumRows() && r < TNnode.getNumCols()) {
+                            arvr = TNnode.get(srcNode, r);
+                        }
+                    } else if (TNnode != null) {
+                        int hc = (int) hitclass.get(r);
+                        int mc = (missclass != null && r < missclass.length()) ? (int) missclass.get(r) : -1;
+                        arvr = (hc >= 0 ? TNnode.get(ind, hc) : 0) + (mc >= 0 ? TNnode.get(ind, mc) : 0);
                     }
                     double latr = nanGetAt(lat, r);
-                    // total row (List = 0). ArvR is the retrieval-system throughput
-                    // arvr*(missprob+delayedprob) = MissRate + DelayedHitRate, i.e. the rate
-                    // of requests that enter the retrieval system (a miss or a delayed hit).
-                    // This is the arrival rate that is Little-consistent with ResidT = Z (the
-                    // delayed-hit expected latency, eq:latency tot / retrieval_fpi_latency):
-                    // ArvR*ResidT = sum_i(phi_i+d_i), the mean number of requests in the
-                    // retrieval system (fetch job included).
-                    double arvrRetr = arvr * (pm + pd);
+                    // total row (List = 0). ArvR is the read-class arrival rate arvr itself,
+                    // HitRate + DelayedHitRate + MissRate. ResidT = Z (the delayed-hit expected
+                    // latency, eq:latency tot / retrieval_fpi_latency) is averaged over ALL read
+                    // requests, hits waiting 0, so ArvR*ResidT = sum_i(phi_i+d_i), the mean number
+                    // of requests in the retrieval system (fetch job included), by Little's law.
+                    Integer itemr = (np.classitem == null) ? null : np.classitem.get(r);
+                    double itemOf = (itemr == null) ? 0 : itemr;
+                    Item.add(itemOf);
                     nodeName.add(sn.nodenames.get(ind)); className.add(model.getClasses().get(r).getName());
                     List_.add(0.0); ListCap.add(totcap); Items.add((double) nitems);
                     HitProb.add(ph); DelayedHitProb.add(pd); MissProb.add(pm);
                     HitRate.add(arvr * ph); DelayedHitRate.add(arvr * pd); MissRate.add(arvr * pm);
-                    ArvR.add(arvrRetr); Latency.add(latr); Cost.add(totcost);
+                    ArvR.add(arvr); Latency.add(latr); Cost.add(totcost);
                     // per-list rows (only when a multi-list breakdown is available)
                     boolean haveList = h > 1 && hitplist != null && r < hitplist.getNumRows();
                     if (haveList) {
@@ -3241,6 +3400,7 @@ public abstract class NetworkSolver extends Solver {
                                 double phl = (l < hitplist.getNumCols()) ? hitplist.get(r, l) : Double.NaN;
                                 if (Double.isNaN(phl)) phl = 0;
                                 double capl = (l < itemcap.length()) ? itemcap.get(l) : Double.NaN;
+                                Item.add(itemOf);
                                 nodeName.add(sn.nodenames.get(ind)); className.add(model.getClasses().get(r).getName());
                                 List_.add((double) (l + 1)); ListCap.add(capl); Items.add((double) nitems);
                                 HitProb.add(phl); DelayedHitProb.add(Double.NaN); MissProb.add(Double.NaN);
@@ -3256,7 +3416,7 @@ public abstract class NetworkSolver extends Solver {
         }
 
         NetworkAvgCacheTable t = new NetworkAvgCacheTable(List_, ListCap, Items, HitProb, DelayedHitProb,
-                MissProb, HitRate, DelayedHitRate, MissRate, ArvR, Latency, Cost);
+                MissProb, HitRate, DelayedHitRate, MissRate, ArvR, Latency, Cost, Item);
         t.setOptions(this.options);
         t.setNodeNames(nodeName);
         t.setClassNames(className);
@@ -3761,6 +3921,79 @@ public abstract class NetworkSolver extends Solver {
     }
 
     /**
+     * Fork-join section metrics, one row per Fork/Join pair of the model (the
+     * nonzeros of sn.fj, ordered by fork node and then join node) and one column
+     * per job class: FJRespT, the mean time from a class-r job's arrival at the
+     * Fork to its departure from the matching Join; FJTput, the class-r throughput
+     * through the pair; FJQLen, the mean number of class-r jobs inside the section.
+     *
+     * <p>Computed by MVA, NC and Fluid (from the MMT/HT fork-join fixed point, with
+     * FJQLen = FJTput .* FJRespT exactly), JMT (the 'Fork Join Response Time' and
+     * 'Fork Join Number of Customers' measures, FJTput being the Join throughput)
+     * and LDES (measured per fork job on the sample path, FJQLen = FJTput .*
+     * FJRespT). Every other solver, and any model without a Fork/Join pair,
+     * returns an empty holder. Triggers the solve if no result is available.</p>
+     *
+     * @return the section metrics; {@link FJResult#isEmpty()} when absent
+     */
+    public FJResult getAvgFJ() {
+        if (!this.hasResults()) {
+            this.getAvg();
+        }
+        if (this.result == null || this.result.fj == null) {
+            return new FJResult();
+        }
+        return this.result.fj;
+    }
+
+    /**
+     * Table of the fork-join section metrics FJQLen, FJRespT and FJTput, one row
+     * per Fork/Join pair and job class where any of the three is positive.
+     *
+     * <p>Separate from getAvgTable, whose layout is unchanged on fork-join models.
+     * Empty for a model without Fork/Join pairs and for a solver that does not
+     * compute these metrics. See {@link #getAvgFJ()}.</p>
+     *
+     * @return the fork-join table
+     */
+    public NetworkAvgFJTable getAvgFJTable() {
+        return jline.io.LineResultRecorder.around(this, "fj", () -> getAvgFJTableImpl());
+    }
+
+    /** Body of {@link #getAvgFJTable()}, split out for {@link jline.io.LineResultRecorder}. */
+    protected NetworkAvgFJTable getAvgFJTableImpl() {
+        FJResult fj = getAvgFJ();
+        NetworkStruct snl = this.model.getStruct(false);
+        List<String> forkNames = new ArrayList<String>();
+        List<String> joinNames = new ArrayList<String>();
+        List<String> classNames = new ArrayList<String>();
+        List<Double> qlen = new ArrayList<Double>();
+        List<Double> respt = new ArrayList<Double>();
+        List<Double> tput = new ArrayList<Double>();
+        for (int p = 0; p < fj.getNumPairs(); p++) {
+            for (int r = 0; r < fj.QLen.getNumCols(); r++) {
+                double q = fj.QLen.get(p, r);
+                double x = fj.RespT.get(p, r);
+                double t = fj.Tput.get(p, r);
+                if (q > 0 || x > 0 || t > 0) {
+                    forkNames.add(snl.nodenames.get(fj.forks[p]));
+                    joinNames.add(snl.nodenames.get(fj.joins[p]));
+                    classNames.add(snl.classnames.get(r));
+                    qlen.add(q);
+                    respt.add(x);
+                    tput.add(t);
+                }
+            }
+        }
+        NetworkAvgFJTable table = new NetworkAvgFJTable(qlen, respt, tput);
+        table.setForkNames(forkNames);
+        table.setJoinNames(joinNames);
+        table.setClassNames(classNames);
+        table.setOptions(this.options);
+        return table;
+    }
+
+    /**
      * Returns a table of loss (drop) metrics for every station-class pair that
      * receives offered traffic: offered arrival rate, carried throughput, loss
      * rate (ArvR - Tput) and loss ratio (LossRate / ArvR). Only pairs with
@@ -4032,14 +4265,17 @@ public abstract class NetworkSolver extends Solver {
      */
     public void getAvgSys() {
 
-        this.sn = model.getStruct(true);
-
         this.getAvg();
+        // Read the struct only AFTER the solve: a Cache's hit/miss routing is set by the analyzer, and a struct taken
+        // before it carries NaN in the cache rows of sn.rt (MATLAB getAvgSys; Tutorial 6 SysTput 0 / SysRespT Inf)
+        this.sn = model.getStruct(true);
+        // sn.rt is indexed by stateful node: absorb the non-station ones (e.g. a Cache) so rows/columns are station indexed like TN
+        Matrix rtst = jline.api.sn.SnRtStations.snRtStations(sn).getLeft();
 
         // Fork-join support for system response time computation
         if (this.model.hasFork() || this.model.hasJoin()) {
             if (this.model.hasOpenClasses()) {
-                line_error(mfilename(new Object() {
+                line_error(ErrorId.unsupported("Fork"), mfilename(new Object() {
                         }),
                         "System response time computation not yet supported with open classes in the presence of fork/join nodes.");
                 this.result.RN.fill(Double.NaN);
@@ -4205,7 +4441,7 @@ public abstract class NetworkSolver extends Solver {
                                             0,
                                             c,
                                             this.result.XN.get(0, c)
-                                                    + sn.rt.get(i * sn.nclasses + r, ref * sn.nclasses + s)
+                                                    + rtst.get(i * sn.nclasses + r, ref * sn.nclasses + s)
                                                     * this.result.TN.get(i, r));
                                 }
                             }
@@ -4216,7 +4452,7 @@ public abstract class NetworkSolver extends Solver {
                                             0,
                                             c,
                                             this.result.XN.get(0, c)
-                                                    + sn.rt.get(i * sn.nclasses + r, ref * sn.nclasses + s)
+                                                    + rtst.get(i * sn.nclasses + r, ref * sn.nclasses + s)
                                                     * this.result.TN.get(i, r));
                                 }
                             }
@@ -4226,22 +4462,22 @@ public abstract class NetworkSolver extends Solver {
             }
 
             // If this is a closed chain we simply apply Little's law
-            int nJobsChain = 0;
+            // double, not int: an open chain's population is +Inf, which an int sum truncated to Integer.MAX_VALUE
+            double nJobsChain = 0;
             for (int i = 0; i < sn.chains.getNumCols(); i++) {
                 if (sn.chains.get(c, i) > 0) {
                     nJobsChain += sn.njobs.get(i);
                 }
             }
 
-            if (this.model.hasFork() && this.model.hasJoin()) {
-                // In this case, CN is unreliable as it sums the contribution across all stations,
-                // which would include also forked tasks, we use Little's law instead
+            if (!isInf(nJobsChain)) {
+                // Closed chain: Little's law, as MATLAB getAvgSys (the alpha-weighted station sum below gave 0 on Tutorial 6)
                 this.result.CN.set(0, c, nJobsChain / this.result.XN.get(0, c));
             } else {
                 // Standard chain response time computation for non-fork-join networks
                 if (isInf(nJobsChain)) {
                     if (inchain.length() != completingClasses.length()) {
-                        throw new RuntimeException(
+                        throw new LineUnsupportedException(ErrorId.unsupported("Structure"),
                                 "Edge-based chain definition not yet supported for open queueing networks.");
                     }
                 }
@@ -4297,9 +4533,9 @@ public abstract class NetworkSolver extends Solver {
      */
     public Matrix getAvgSysRespT() {
         // Unconditionally, as MATLAB @NetworkSolver/getAvgSysRespT.m is one line of getAvgSys.
-        // Guarding on hasResults() made the shape depend on CALL ORDER: an analyzer leaves a
-        // per-CLASS XN/CN in result, so after getAvgTable() this returned (1,nclasses) class
-        // rates, and only a prior getAvgSys() replaced them with the (1,nchains) chain pair.
+        // Guarding on hasResults() would make the shape depend on CALL ORDER: an analyzer leaves
+        // a per-CLASS XN/CN in result, so after getAvgTable() this would return (1,nclasses)
+        // class rates, and only a prior getAvgSys() replaces them with the (1,nchains) pair.
         this.getAvgSys();
         return this.result.CN;
     }
@@ -4488,7 +4724,7 @@ public abstract class NetworkSolver extends Solver {
      * @return matrix of system throughputs by chain
      */
     public Matrix getAvgSysTput() {
-        // Unconditionally; see getAvgSysRespT above for why the hasResults() guard was wrong.
+        // Unconditionally; see getAvgSysRespT above for why a hasResults() guard is wrong.
         this.getAvgSys();
         return this.result.XN;
     }
@@ -4507,6 +4743,14 @@ public abstract class NetworkSolver extends Solver {
      * sees what the getter RETURNED. The JAVA cross-codebase parity row is
      * measured from that rather than from what an example printed.
      */
+    private static double lastTranPoint(Matrix[][] series, int i, int k) {
+        if (series == null || i >= series.length || series[i] == null || k >= series[i].length) {
+            return 0.0;
+        }
+        Matrix m = series[i][k];
+        return (m == null || m.isEmpty()) ? 0.0 : m.get(m.getNumRows() - 1, 0);
+    }
+
     protected NetworkAvgTable getAvgTableImpl() {
 
         this.sn = model.getStruct(true);
@@ -4524,8 +4768,10 @@ public abstract class NetworkSolver extends Solver {
             } else {
                 getAvg();
             }
+        } catch (LineException e) {
+            throw e;
         } catch (Exception e) {
-            line_error(mfilename(new Object() {
+            line_error(LineException.errorIdOf(e), mfilename(new Object() {
             }), "Unable to compute results and therefore unable to print AvgTable: " + e.getMessage());
             return null;
         }
@@ -4543,6 +4789,24 @@ public abstract class NetworkSolver extends Solver {
         Matrix WN = this.result.WN;
         Matrix TN = this.result.TN;
         Matrix AN = this.result.AN;
+
+        // MATLAB getAvgTable.m reads the LAST point of the transient series, so a solver whose getTranAvg leaves QN empty
+        // (CTMC) still tabulates; column 0 of each QNt/UNt/TNt cell is the metric in every solver.
+        if (Double.isFinite(options.timespan[1]) && this.result.QNt != null && this.result.QNt.length == M) {
+            QN = new Matrix(M, K);
+            UN = new Matrix(M, K);
+            TN = new Matrix(M, K);
+            RN = new Matrix(M, K);
+            WN = new Matrix(M, K);
+            AN = new Matrix(M, K);
+            for (int i = 0; i < M; i++) {
+                for (int k = 0; k < K; k++) {
+                    QN.set(i, k, lastTranPoint(this.result.QNt, i, k));
+                    UN.set(i, k, lastTranPoint(this.result.UNt, i, k));
+                    TN.set(i, k, lastTranPoint(this.result.TNt, i, k));
+                }
+            }
+        }
 
         // For transient analysis, RN/WN/AN may not be computed (e.g., FLD passes empty WN).
         // Match MATLAB getAvgTable.m line 114: [RN, WN, AN] = deal(zeros(size(QN)))
@@ -4692,6 +4956,86 @@ public abstract class NetworkSolver extends Solver {
     }
 
     /**
+     * Returns the table of average station queue lengths: the Station, JobClass and
+     * QLen columns of {@link #getAvgTable()}, row for row (MATLAB getAvgQLenTable).
+     *
+     * @return the per-metric view of the average table
+     */
+    public NetworkAvgTable getAvgQLenTable() {
+        return getAvgTable().metricView("QLen");
+    }
+
+    /**
+     * Returns the table of average station queue lengths, see {@link #getAvgQLenTable()}.
+     *
+     * @param keepDisabled whether to keep the station-class rows with all-zero metrics
+     * @return the per-metric view of the average table
+     */
+    public NetworkAvgTable getAvgQLenTable(boolean keepDisabled) {
+        return getAvgTable(keepDisabled).metricView("QLen");
+    }
+
+    /**
+     * Returns the table of average station utilizations: the Station, JobClass and
+     * Util columns of {@link #getAvgTable()}, row for row (MATLAB getAvgUtilTable).
+     *
+     * @return the per-metric view of the average table
+     */
+    public NetworkAvgTable getAvgUtilTable() {
+        return getAvgTable().metricView("Util");
+    }
+
+    /**
+     * Returns the table of average station utilizations, see {@link #getAvgUtilTable()}.
+     *
+     * @param keepDisabled whether to keep the station-class rows with all-zero metrics
+     * @return the per-metric view of the average table
+     */
+    public NetworkAvgTable getAvgUtilTable(boolean keepDisabled) {
+        return getAvgTable(keepDisabled).metricView("Util");
+    }
+
+    /**
+     * Returns the table of average station response times: the Station, JobClass and
+     * RespT columns of {@link #getAvgTable()}, row for row (MATLAB getAvgRespTTable).
+     *
+     * @return the per-metric view of the average table
+     */
+    public NetworkAvgTable getAvgRespTTable() {
+        return getAvgTable().metricView("RespT");
+    }
+
+    /**
+     * Returns the table of average station response times, see {@link #getAvgRespTTable()}.
+     *
+     * @param keepDisabled whether to keep the station-class rows with all-zero metrics
+     * @return the per-metric view of the average table
+     */
+    public NetworkAvgTable getAvgRespTTable(boolean keepDisabled) {
+        return getAvgTable(keepDisabled).metricView("RespT");
+    }
+
+    /**
+     * Returns the table of average station throughputs: the Station, JobClass and
+     * Tput columns of {@link #getAvgTable()}, row for row (MATLAB getAvgTputTable).
+     *
+     * @return the per-metric view of the average table
+     */
+    public NetworkAvgTable getAvgTputTable() {
+        return getAvgTable().metricView("Tput");
+    }
+
+    /**
+     * Returns the table of average station throughputs, see {@link #getAvgTputTable()}.
+     *
+     * @param keepDisabled whether to keep the station-class rows with all-zero metrics
+     * @return the per-metric view of the average table
+     */
+    public NetworkAvgTable getAvgTputTable(boolean keepDisabled) {
+        return getAvgTable(keepDisabled).metricView("Tput");
+    }
+
+    /**
      * Returns a table of average station metrics organized by job classes with keepDisabled option.
      *
      * @param keepDisabled whether to include disabled metrics in the table
@@ -4721,8 +5065,10 @@ public abstract class NetworkSolver extends Solver {
             } else {
                 getAvg();
             }
+        } catch (LineException e) {
+            throw e;
         } catch (Exception e) {
-            line_error(mfilename(new Object() {
+            line_error(LineException.errorIdOf(e), mfilename(new Object() {
             }), "Unable to compute results and therefore unable to print AvgTable: " + e.getMessage());
             return null;
         }
@@ -5133,7 +5479,10 @@ public abstract class NetworkSolver extends Solver {
                 if (!isInf(Np.get(r)) && !Double.isNaN(Np.get(r))) {
                     Nc[c] += Np.get(r);
                 }
-                lambdac[c] += lambda.get(r);
+                // a class reached only by class switching has no source rate (NaN): it adds no external arrivals
+                if (!Double.isNaN(lambda.get(r))) {
+                    lambdac[c] += lambda.get(r);
+                }
             }
         }
 
@@ -5337,7 +5686,6 @@ public abstract class NetworkSolver extends Solver {
      * Installs a service process at a station-class and refreshes the model, so that
      * the cached structure carries the perturbed rate.
      *
-     * @param station  the station
      * @param jobclass the job class
      * @param distrib  the service process to install
      */
@@ -5374,7 +5722,6 @@ public abstract class NetworkSolver extends Solver {
     /**
      * MATLAB's isfinite for a rate: false for both NaN and an infinite rate.
      *
-     * @param rate the rate
      * @return true if the rate is a finite number
      */
     private static boolean isFiniteRate(double rate) {
@@ -5548,7 +5895,7 @@ public abstract class NetworkSolver extends Solver {
             momMethod = "";
         }
         if (!"".equals(momMethod) && !"exact".equals(momMethod) && !"momlin".equals(momMethod)) {
-            throw new RuntimeException("getMomentTable: unknown moment method '" + method
+            throw new LineUnsupportedException(ErrorId.unsupported("Method"), "getMomentTable: unknown moment method '" + method
                     + "'. Supported: \"\" (auto), 'exact', 'momlin'.");
         }
         int maxOrder = order[order.length - 1];
@@ -5556,6 +5903,15 @@ public abstract class NetworkSolver extends Solver {
         NetworkStruct snl = model.getStruct();
         int R = snl.nclasses;
         Matrix N = snl.njobs;
+
+        // Same refusal as getMomentStationTable/getMomentChainTable (product-form identity Cov = L dQ/dL).
+        if (!snHasProductForm(snl)) {
+            line_error(mfilename(new Object() {
+            }), "getMomentTable requires a product-form model: the moment identity "
+                    + "Cov[n,n] = L dQ/dL holds only under product form, so no correct value "
+                    + "exists here. Use SolverCTMC (exact distribution) or SolverLDES with "
+                    + "setReward for the moments of a non-product-form model.");
+        }
 
         Ret.snGetProductFormParams pf = snGetProductFormParams(snl);
         Matrix lambda = pf.lambda;
@@ -5646,7 +6002,7 @@ public abstract class NetworkSolver extends Solver {
             //   Cov[n(i,r),n(i,s)] = E[n_i]*(delta_rs*p_r - p_r*p_s) + p_r*p_s*Var[n_i]
             for (int i = 0; i < Ssrv.length(); i++) {
                 if (Ssrv.get(i) > 1) {
-                    line_error(mfilename(new Object() {
+                    line_error(ErrorId.unsupported("MultiServer"), mfilename(new Object() {
                     }), "getMomentTable does not support multiserver stations in a purely open "
                             + "model: the queue-length law is not geometric there. Add a closed "
                             + "class, or use a single-server model.");
@@ -5666,7 +6022,7 @@ public abstract class NetworkSolver extends Solver {
                     ri += rho.get(ist, r);
                 }
                 if (ri >= 1) {
-                    line_error(mfilename(new Object() {
+                    line_error(ErrorId.numerical("Instability"), mfilename(new Object() {
                     }), String.format("Station %s is unstable (utilization %.4f >= 1); its "
                                     + "queue-length moments do not exist.",
                             snl.nodenames.get(queueIndices.get(ist).intValue()), ri));
@@ -7159,6 +7515,11 @@ public abstract class NetworkSolver extends Solver {
     public NetworkAvgOrbitTable aOT() { return getAvgOrbitTable(); }
     public NetworkAvgOrbitTable getAvgOrbitT() { return getAvgOrbitTable(); }
 
+    // getAvgFJTable
+    public NetworkAvgFJTable fjAvgT() { return getAvgFJTable(); }
+    public NetworkAvgFJTable aFJT() { return getAvgFJTable(); }
+    public NetworkAvgFJTable getAvgFJT() { return getAvgFJTable(); }
+
     // getAvgLossTable
     public NetworkLossTable lossAvgT() { return getAvgLossTable(); }
     public NetworkLossTable aLT() { return getAvgLossTable(); }
@@ -7188,7 +7549,7 @@ public abstract class NetworkSolver extends Solver {
                 getAvg();
             }
         } catch (Exception e) {
-            line_error(mfilename(new Object() {
+            line_error(LineException.errorIdOf(e), mfilename(new Object() {
             }), "Unable to compute results and therefore unable to get deadline table: " + e.getMessage());
             return null;
         }
@@ -7233,12 +7594,6 @@ public abstract class NetworkSolver extends Solver {
         return deadlineTable;
     }
 
-    /**
-     * Computes and returns average throughputs at steady-state.
-     * If results are not available, triggers solver execution.
-     *
-     * @return matrix of average throughputs [stations x classes]
-     */
     /**
      * Third-party libraries this solver will use on the given model, named once
      * per session by {@link #showLibraryAttribution}.
@@ -7328,6 +7683,23 @@ public abstract class NetworkSolver extends Solver {
             }
         } catch (Exception e) {
             // a model that cannot report its topology contributes no token
+        }
+        // the delayed-hit (retrieval-system) cache analyzers, when the model has one: both
+        // MVA paths (open and closed) run the FPI, while NC evaluates the exact constant
+        if ((family.equals("mva") || family.equals("nc")) && this.model instanceof Network) {
+            try {
+                NetworkStruct snr = ((Network) this.model).getStruct();
+                int ciCache = snr.nodetype.indexOf(NodeType.Cache);
+                if (ciCache >= 0) {
+                    jline.lang.NodeParam np = snr.nodeparam.get(snr.nodes.get(ciCache));
+                    if (np instanceof CacheNodeParam
+                            && ((CacheNodeParam) np).retrievalSystemCapacity > 0) {
+                        tokens.add(family.equals("mva") ? "retrieval.fpi" : "retrieval.exact");
+                    }
+                }
+            } catch (Exception e) {
+                // a model that cannot report its topology contributes no token
+            }
         }
         // THE DAE ROUTE CARRIES THREE METHODS BESIDE ITS CLOSURE, and a user writing
         // the run up needs all three: the Rosenbrock integrator that takes the
@@ -7469,9 +7841,8 @@ public abstract class NetworkSolver extends Solver {
         // not of the method name the user asked for. pfqn_mvams sends a model that
         // has an open class AND a multiserver station to pfqn_mvaldms, i.e. to
         // Bruell-Balbo-Afshari's effective-capacity recursion; everything else
-        // reaches Reiser-Lavenberg. Without this the open multiserver route --
-        // which dispatch takes on its own since 2026-09-12 -- would be written up
-        // under the wrong reference.
+        // reaches Reiser-Lavenberg. Without this the open multiserver route, which
+        // dispatch takes on its own, would be written up under the wrong reference.
         if ("mva".equals(family)) {
             boolean isExact = false;
             for (int t = 0; t < tokens.size(); t++) {
@@ -7608,6 +7979,16 @@ public abstract class NetworkSolver extends Solver {
         jline.lang.GlobalConstants.setLibraryAttributionShown(true);
     }
 
+    /** Percentile extraction method of the last getPerctRespT call, for citations(). */
+    protected String lastPerctMethod = "";
+
+    /**
+     * Permanent engine of the last getProbSysMarg call ("exact", "bethe", ...),
+     * so that citations() reports the estimator that produced the number rather
+     * than only the identity behind the metric.
+     */
+    protected String lastPermEngine = "";
+
     /**
      * Predicts fork-join request response time percentiles with the ForkTail
      * approximation.
@@ -7631,20 +8012,10 @@ public abstract class NetworkSolver extends Solver {
      * @return matrix [classes x percentiles] of predicted request response times,
      *         with NaN rows for classes that do not traverse the fork
      */
-    /** Percentile extraction method of the last getPerctRespT call, for citations(). */
-    protected String lastPerctMethod = "";
-
-    /**
-     * Permanent engine of the last getProbSysMarg call ("exact", "bethe", ...),
-     * so that citations() reports the estimator that produced the number rather
-     * than only the identity behind the metric.
-     */
-    protected String lastPermEngine = "";
-
     public Matrix getPerctRespT(double[] percentiles, String method) {
         this.lastPerctMethod = method == null ? "" : method.toLowerCase();
         if (method == null || !"forktail".equalsIgnoreCase(method)) {
-            throw new IllegalArgumentException(
+            throw new LineUnsupportedException(ErrorId.unsupported("Method"),
                 "Unsupported percentile method '" + method + "'; only 'forktail' is available here.");
         }
         NetworkStruct sn = this.model.getStruct(false);
@@ -7656,7 +8027,7 @@ public abstract class NetworkSolver extends Solver {
             }
         }
         if (forks.isEmpty()) {
-            throw new RuntimeException("The forktail method requires a model with a Fork node.");
+            throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("Structure"), "The forktail method requires a model with a Fork node.");
         }
         if (forks.size() > 1) {
             throw new RuntimeException(
@@ -7736,6 +8107,12 @@ public abstract class NetworkSolver extends Solver {
         return out;
     }
 
+    /**
+     * Computes and returns average throughputs at steady-state.
+     * If results are not available, triggers solver execution.
+     *
+     * @return matrix of average throughputs [stations x classes]
+     */
     public Matrix getAvgTput() {
         if (!this.hasResults()) {
             this.getAvg();
@@ -7866,7 +8243,7 @@ public abstract class NetworkSolver extends Solver {
      * @throws RuntimeException if not implemented by the concrete solver
      */
     public DistributionResult getCdfPassT(AvgHandle R) {
-        throw new RuntimeException("getCdfPassT is not supported by " + this.getClass().getSimpleName());
+        throw new LineUnsupportedException(ErrorId.unsupported("Analysis"), "getCdfPassT is not supported by " + this.getClass().getSimpleName());
     }
 
     /**
@@ -7998,7 +8375,7 @@ public abstract class NetworkSolver extends Solver {
      * @throws RuntimeException if not implemented by the concrete solver
      */
     public ProbabilityResult getProb(int node, Matrix state) {
-        throw new RuntimeException("getProb is not supported by " + this.getClass().getSimpleName());
+        throw new LineUnsupportedException(ErrorId.unsupported("Analysis"), "getProb is not supported by " + this.getClass().getSimpleName());
     }
 
     /**
@@ -8026,7 +8403,7 @@ public abstract class NetworkSolver extends Solver {
      * @throws RuntimeException if not implemented by the concrete solver
      */
     public ProbabilityResult getProbAggr(int node, Matrix state_a) {
-        throw new RuntimeException("getProbAggr is not supported by " + this.getClass().getSimpleName());
+        throw new LineUnsupportedException(ErrorId.unsupported("Analysis"), "getProbAggr is not supported by " + this.getClass().getSimpleName());
     }
 
     /**
@@ -8058,7 +8435,7 @@ public abstract class NetworkSolver extends Solver {
      * @throws RuntimeException if not implemented by the concrete solver
      */
     public ProbabilityResult getProbMarg(int node, int jobclass, Matrix state_m) {
-        throw new RuntimeException("getProbMarg is not supported by " + this.getClass().getSimpleName());
+        throw new LineUnsupportedException(ErrorId.unsupported("Analysis"), "getProbMarg is not supported by " + this.getClass().getSimpleName());
     }
 
     /**
@@ -8085,7 +8462,7 @@ public abstract class NetworkSolver extends Solver {
      * @throws RuntimeException if not implemented by the concrete solver
      */
     public ProbabilityResult getProbNormConstAggr() {
-        throw new RuntimeException("getProbNormConstAggr is not supported by " + this.getClass().getSimpleName());
+        throw new LineUnsupportedException(ErrorId.unsupported("Analysis"), "getProbNormConstAggr is not supported by " + this.getClass().getSimpleName());
     }
 
     /**
@@ -8096,7 +8473,7 @@ public abstract class NetworkSolver extends Solver {
      * @throws RuntimeException if not implemented by the concrete solver
      */
     public ProbabilityResult getProbSys() {
-        throw new RuntimeException("getProbSys is not supported by " + this.getClass().getSimpleName());
+        throw new LineUnsupportedException(ErrorId.unsupported("Analysis"), "getProbSys is not supported by " + this.getClass().getSimpleName());
     }
 
     /**
@@ -8107,7 +8484,7 @@ public abstract class NetworkSolver extends Solver {
      * @throws RuntimeException if not implemented by the concrete solver
      */
     public ProbabilityResult getProbSysAggr() {
-        throw new RuntimeException("getProbSysAggr is not supported by " + this.getClass().getSimpleName());
+        throw new LineUnsupportedException(ErrorId.unsupported("Analysis"), "getProbSysAggr is not supported by " + this.getClass().getSimpleName());
     }
 
     /**
@@ -8121,7 +8498,7 @@ public abstract class NetworkSolver extends Solver {
      * @throws RuntimeException if not implemented by the concrete solver
      */
     public ProbabilityResult getProbSysMarg(Matrix nvec) {
-        throw new RuntimeException("getProbSysMarg is not supported by " + this.getClass().getSimpleName());
+        throw new LineUnsupportedException(ErrorId.unsupported("Analysis"), "getProbSysMarg is not supported by " + this.getClass().getSimpleName());
     }
 
     /**
@@ -8134,7 +8511,7 @@ public abstract class NetworkSolver extends Solver {
      * @throws RuntimeException if not implemented by the concrete solver
      */
     public ProbabilityResult getProbSysMarg(Matrix nvec, String engine) {
-        throw new RuntimeException("getProbSysMarg is not supported by " + this.getClass().getSimpleName());
+        throw new LineUnsupportedException(ErrorId.unsupported("Analysis"), "getProbSysMarg is not supported by " + this.getClass().getSimpleName());
     }
 
     /**
@@ -8177,7 +8554,16 @@ public abstract class NetworkSolver extends Solver {
     options.method = "closing";*/
 
         sn = model.getStruct(true);
-        double minRate = sn.rates.elementMin();
+        // MATLAB min(sn.rates(isfinite(sn.rates))): a Petri net's places carry NaN rates, which elementMin propagates
+        double minRate = Double.POSITIVE_INFINITY;
+        for (int i = 0; i < sn.rates.getNumRows(); i++) {
+            for (int j = 0; j < sn.rates.getNumCols(); j++) {
+                double rv = sn.rates.get(i, j);
+                if (Double.isFinite(rv)) {
+                    minRate = Math.min(minRate, rv);
+                }
+            }
+        }
         if (!hasTranResults()) {
             if (isInf(options.timespan[0]) && isInf(options.timespan[1])) {
                 options.timespan[0] = 0;
@@ -8228,7 +8614,7 @@ public abstract class NetworkSolver extends Solver {
      * @throws RuntimeException if not implemented by the concrete solver
      */
     public DistributionResult getTranCdfPassT(AvgHandle R) {
-        throw new RuntimeException("getTranCdfPassT is not supported by " + this.getClass().getSimpleName());
+        throw new LineUnsupportedException(ErrorId.unsupported("Analysis"), "getTranCdfPassT is not supported by " + this.getClass().getSimpleName());
     }
 
     /**
@@ -8251,7 +8637,7 @@ public abstract class NetworkSolver extends Solver {
      * @throws RuntimeException if not implemented by the concrete solver
      */
     public DistributionResult getTranCdfRespT(AvgHandle R) {
-        throw new RuntimeException("getTranCdfRespT is not supported by " + this.getClass().getSimpleName());
+        throw new LineUnsupportedException(ErrorId.unsupported("Analysis"), "getTranCdfRespT is not supported by " + this.getClass().getSimpleName());
     }
 
     /**
@@ -8351,7 +8737,7 @@ public abstract class NetworkSolver extends Solver {
 
     /**
      * Initializes performance metric handles from the model.
-     * This method retrieves and sets both average and transient handles.
+     * Retrieves and sets both average and transient handles.
      */
     protected void initHandles() {
         this.avgHandles = model.getAvgHandles();
@@ -8367,7 +8753,7 @@ public abstract class NetworkSolver extends Solver {
 
     /**
      * Detailed print function that displays all contents of the NetworkSolver.
-     * This function prints actual values, not reference addresses, and includes ALL fields
+     * Prints actual values, not reference addresses, and includes ALL fields
      * from both NetworkSolver and its parent Solver class for comprehensive comparison.
      */
     public void print() {
@@ -8512,17 +8898,28 @@ public abstract class NetworkSolver extends Solver {
             // A solver that can SAY something about the name says it instead.
             // This gate sits above every dispatcher, so without the ask it
             // silently outranks them: SolverMAM's "the inap method moved to
-            // SolverAG, use new SolverAG(model, \"inap\")" never reached a
-            // caller, who was told only that the method was unsupported and
-            // left to find SolverAG on their own.
+            // SolverAG, use new SolverAG(model, \"inap\")" would never reach a
+            // caller, who would be told only that the method was unsupported.
             String moved = unsupportedMethodReason(options.method);
             if (moved != null && !moved.trim().isEmpty()) {
-                line_error(mfilename(new Object() {
+                line_error(ErrorId.unsupported("Method"), mfilename(new Object() {
                 }), moved);
                 return;
             }
-            line_error(mfilename(new Object() {
-            }), "The '" + options.method + "' method is unsupported by this solver.");
+            // a registered name dropped for THIS model is not an unknown name: say why it does not apply
+            String regName = getName().replaceFirst("^Solver", "");
+            if (MethodRegistry.solvers().contains(regName) && MethodRegistry.methods(regName).contains(options.method)) {
+                String why = supportsModelMethod(options.method);
+                if (why == null || why.trim().isEmpty()) {
+                    why = "listValidMethods names the methods that do.";
+                }
+                line_error(ErrorId.unsupported("Method"), mfilename(new Object() {
+                }), "The '" + options.method + "' method does not apply to this model. " + why);
+                return;
+            }
+            line_error(ErrorId.unsupported("Method"), mfilename(new Object() {
+            }), "The '" + options.method + "' method is unsupported by this solver. Valid methods: "
+                    + String.join(", ", declared) + ".");
         }
     }
 
@@ -8571,8 +8968,11 @@ public abstract class NetworkSolver extends Solver {
                 return (List<String>) own;
             }
             return null;
-        } catch (Exception e) {
+        } catch (NoSuchMethodException | IllegalAccessException e) {
+            // the solver publishes no such list
             return null;
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            throw invocationCause(e);
         }
     }
 
@@ -8596,8 +8996,8 @@ public abstract class NetworkSolver extends Solver {
     /**
      * The same lookup for any solver instance, so that SolverAUTO can build the
      * union over its candidates without repeating the {@code String[]} versus
-     * {@code List<String>} normalisation (it used to cast every candidate's
-     * answer to {@code String[]}, which throws for the List-returning half).
+     * {@code List<String>} normalisation (casting every candidate's answer to
+     * {@code String[]} throws for the List-returning half).
      *
      * @param solver the solver to interrogate
      * @return the declared method names, or null when the solver declares none
@@ -8617,8 +9017,11 @@ public abstract class NetworkSolver extends Solver {
                 return (List<String>) own;
             }
             return null;
-        } catch (Exception e) {
+        } catch (NoSuchMethodException | IllegalAccessException e) {
+            // the solver publishes no such list
             return null;
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            throw invocationCause(e);
         }
     }
 
@@ -8647,8 +9050,11 @@ public abstract class NetworkSolver extends Solver {
                 return (List<String>) own;
             }
             return null;
-        } catch (Exception e) {
+        } catch (NoSuchMethodException | IllegalAccessException e) {
+            // the solver publishes no such list
             return null;
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            throw invocationCause(e);
         }
     }
 
@@ -8662,7 +9068,7 @@ public abstract class NetworkSolver extends Solver {
      * @throws RuntimeException if not implemented by the concrete solver
      */
     public SampleResult sample(int node, int numEvents) {
-        throw new RuntimeException("sample is not supported by " + this.getClass().getSimpleName());
+        throw new LineUnsupportedException(ErrorId.unsupported("Analysis"), "sample is not supported by " + this.getClass().getSimpleName());
     }
 
     /**
@@ -8675,7 +9081,7 @@ public abstract class NetworkSolver extends Solver {
      * @throws RuntimeException if not implemented by the concrete solver
      */
     public SampleResult sampleAggr(int node, int numEvents) {
-        throw new RuntimeException("sampleAggr is not supported by " + this.getClass().getSimpleName());
+        throw new LineUnsupportedException(ErrorId.unsupported("Analysis"), "sampleAggr is not supported by " + this.getClass().getSimpleName());
     }
 
     /**
@@ -8687,7 +9093,7 @@ public abstract class NetworkSolver extends Solver {
      * @throws RuntimeException if not implemented by the concrete solver
      */
     public SampleResult sampleSys(int numEvents) {
-        throw new RuntimeException("sampleSys is not supported by " + this.getClass().getSimpleName());
+        throw new LineUnsupportedException(ErrorId.unsupported("Analysis"), "sampleSys is not supported by " + this.getClass().getSimpleName());
     }
 
     /**
@@ -8699,34 +9105,19 @@ public abstract class NetworkSolver extends Solver {
      * @throws RuntimeException if not implemented by the concrete solver
      */
     public SampleResult sampleSysAggr(int numEvents) {
-        throw new RuntimeException("sampleSysAggr is not supported by " + this.getClass().getSimpleName());
+        throw new LineUnsupportedException(ErrorId.unsupported("Analysis"), "sampleSysAggr is not supported by " + this.getClass().getSimpleName());
     }
 
-    /**
-     * Stores computed average metrics at steady-state in the solver result.
-     *
-     * @param Q       queue length matrix [stations x classes]
-     * @param U       utilization matrix [stations x classes]
-     * @param R       response time matrix [stations x classes]
-     * @param T       throughput matrix [stations x classes]
-     * @param A       arrival rate matrix [stations x classes]
-     * @param W       residence time matrix [stations x classes]
-     * @param C       system response time vector [chains]
-     * @param X       system throughput vector [chains]
-     * @param runtime computation time in seconds
-     * @param method  solution algorithm used
-     * @param iter    number of iterations performed
-     */
     /**
      * Zeroes every Source row of a station-by-class metric, in place.
      *
      * A Source holds no jobs and occupies no server, so its queue length and
      * utilization are zero BY DISCIPLINE, not by sign. Applied at the single
      * sink for SolverResult so a caller reading result.QN directly sees what
-     * the average table shows. MATLAB solvers were measured leaving arbitrary
-     * values in that row on an open M/M/1 (NC U=1, MAM Q=1, CTMC Q=Inf), which
-     * the table layer only ever suppressed incidentally, via a threshold on
-     * RESPONSE TIME. Twin of MATLAB NetworkSolver.zeroSourceMetrics.
+     * the average table shows. Individual solvers may leave arbitrary values in
+     * that row (e.g. Q=Inf), which the table layer would suppress only
+     * incidentally, via a threshold on RESPONSE TIME. Twin of MATLAB
+     * NetworkSolver.zeroSourceMetrics.
      *
      * @param M station-by-class metric, possibly null or empty
      * @return the same matrix, with Source rows set to zero
@@ -8754,8 +9145,33 @@ public abstract class NetworkSolver extends Solver {
         return M;
     }
 
+    /**
+     * Stores computed average metrics at steady-state in the solver result.
+     *
+     * @param Q       queue length matrix [stations x classes]
+     * @param U       utilization matrix [stations x classes]
+     * @param R       response time matrix [stations x classes]
+     * @param T       throughput matrix [stations x classes]
+     * @param A       arrival rate matrix [stations x classes]
+     * @param W       residence time matrix [stations x classes]
+     * @param C       system response time vector [chains]
+     * @param X       system throughput vector [chains]
+     * @param runtime computation time in seconds
+     * @param method  solution algorithm used
+     * @param iter    number of iterations performed
+     */
     public void setAvgResults(Matrix Q, Matrix U, Matrix R, Matrix T, Matrix A, Matrix W, Matrix C, Matrix X,
                               double runtime, String method, int iter) {
+        storeAvgResults(Q, U, R, T, A, W, C, X, runtime, method, iter);
+        printAvgBanner(iter);
+    }
+
+    /**
+     * Stores the steady-state averages exactly as {@link #setAvgResults} does, without printing the completion banner:
+     * for an intermediate store that the caller completes with a setAvgResults of its own, so one solve prints one line.
+     */
+    protected void storeAvgResults(Matrix Q, Matrix U, Matrix R, Matrix T, Matrix A, Matrix W, Matrix C, Matrix X,
+                                   double runtime, String method, int iter) {
         this.result.solver = this.getName();
         this.result.QN = zeroSourceMetrics(Q.copy());
         this.result.UN = zeroSourceMetrics(U.copy());
@@ -8767,11 +9183,10 @@ public abstract class NetworkSolver extends Solver {
         this.result.XN = X.copy();
         this.result.runtime = runtime;
         this.result.method = method;
-        // The iteration count was previously used only for the printout below,
-        // leaving SolverResult.iter at 0 for API callers. MATLAB stores it as
-        // result.Avg.iter; store it here too so the count is readable, not just
-        // printable -- it is what distinguishes a converged AMVA solve from one
-        // that exhausted options.iter_max.
+        // Store the iteration count on SolverResult.iter, as MATLAB does in
+        // result.Avg.iter, so API callers can read it and not only see it printed:
+        // it is what distinguishes a converged AMVA solve from one that exhausted
+        // options.iter_max.
         this.result.iter = iter;
         // A Join row's loss is NOT ArvR - Tput: the two rates are in sibling and in
         // parent units. Derive the sibling-drop rate for any solver that did not
@@ -8784,7 +9199,9 @@ public abstract class NetworkSolver extends Solver {
                         this.result.AN);
             }
         }
+    }
 
+    private void printAvgBanner(int iter) {
         // with the console on this line is held until after DONE
         if (this.options.verbose != VerboseLevel.SILENT) {
             if (iter <= 1) {
@@ -8827,11 +9244,11 @@ public abstract class NetworkSolver extends Solver {
 
     /**
      * Sets the language for solver execution.
-     * This method configures the solver to use either MATLAB or Java backend.
+     * Configures the solver to use either MATLAB or Java backend.
      */
     protected void setLang() {
         // Java implementation always uses Java backend
-        // This method is provided for consistency with MATLAB interface
+        // Provided for consistency with the MATLAB interface
     }
 
     /**
@@ -8921,45 +9338,6 @@ public abstract class NetworkSolver extends Solver {
     }
 
     /**
-     * Shared structural gate for finite station capacity (setCapacity) and
-     * finite per-class buffers (setClassCap), used by the product-form solvers
-     * (MVA, NC). A product-form solver has no representation of a finite
-     * buffer, so without this gate it silently returns the UNCONSTRAINED
-     * answer (e.g. QLen=4 instead of the M/M/1/2 value 0.8525). There is no
-     * registry feature name for plain capacity, hence the structural test;
-     * this mirrors the MATLAB NetworkSolver.checkBindingCapacity and the
-     * native-Python check in solvers/solver_mva/solver_mva.py.
-     * <p>
-     * The test reads the node-level capacity set by the user, NOT sn.cap /
-     * sn.classcap: refreshCapacity derives a FINITE sn.classcap (the chain
-     * population) for every closed model, so an sn-level test would reject
-     * every closed model.
-     * <p>
-     * Only a capacity that can actually BIND is rejected. A closed model whose
-     * station capacity is at least the total population can never block a job,
-     * so the declaration is a no-op and the product-form answer stays exact (a
-     * common idiom: setCap(N) on an order-independent station of an N-job
-     * closed model). njobs is Inf for an open class, so any finite capacity
-     * reachable by an open class binds.
-     * <p>
-     * Cache models are exempt: Cache builds retrieval queues that legitimately
-     * carry a per-class capacity of 1, and MVA/NC solve those through their
-     * dedicated cache/retrieval analyzers rather than as a buffer constraint.
-     *
-     * @param model      - the network model
-     * @param sn         - the network structure (for njobs)
-     * @param solverName - solver name used in the returned message
-     * @return null if no capacity can bind, otherwise the reason naming the
-     *         offending station
-     */
-    /**
-     * Whether station {@code i} has a buffer that bounds its queue: its own finite
-     * capacity, a finite per-class capacity, or membership of a finite capacity
-     * region. Such a station cannot be unstable no matter how heavily it is
-     * offered, which is what the saturation guard in {@link #getAvg()} needs to
-     * know before reporting an infinite queue length.
-     */
-    /**
      * Whether any class at station {@code i} declares reneging, i.e. a waiting
      * job may abandon. Such a station has a bounded queue at every offered load,
      * so the saturation test in getAvg does not apply to it.
@@ -8985,6 +9363,13 @@ public abstract class NetworkSolver extends Solver {
         return false;
     }
 
+    /**
+     * Whether station {@code i} has a buffer that bounds its queue: its own finite
+     * capacity, a finite per-class capacity, or membership of a finite capacity
+     * region. Such a station cannot be unstable no matter how heavily it is
+     * offered, which is what the saturation guard in {@link #getAvg()} needs to
+     * know before reporting an infinite queue length.
+     */
     public static boolean hasBoundedBuffer(NetworkStruct sn, int i) {
         if (sn == null) {
             return false;
@@ -9034,6 +9419,14 @@ public abstract class NetworkSolver extends Solver {
     }
 
     /**
+     * Shared structural gate for finite station capacity (setCapacity) and
+     * finite per-class buffers (setClassCap), used by the product-form solvers
+     * (MVA, NC). A product-form solver has no representation of a finite
+     * buffer, so without this gate it silently returns the UNCONSTRAINED
+     * answer (e.g. QLen=4 instead of the M/M/1/2 value 0.8525). This mirrors
+     * the MATLAB NetworkSolver.checkBindingCapacity and the
+     * native-Python check in solvers/solver_mva/solver_mva.py.
+     * <p>
      * THE TEST ITSELF IS {@code Network.findBindingCapacity}, one predicate with
      * two callers: this gate, which words the refusal, and
      * {@code Network.getUsedLangFeatures}, which marks the registry name
@@ -9044,8 +9437,12 @@ public abstract class NetworkSolver extends Solver {
      * documented on the helper, which reads the class populations from the class
      * objects rather than from {@code sn}.
      *
+     * @param model      - the network model
      * @param sn - unused; kept so that the call sites, which all pass the model's
      *             own struct, need not change
+     * @param solverName - solver name used in the returned message
+     * @return null if no capacity can bind, otherwise the reason naming the
+     *         offending station
      */
     public static String bindingCapacityReason(Network model, NetworkStruct sn, String solverName) {
         Network.BindingCapacity binding = model.findBindingCapacity();

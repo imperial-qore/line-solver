@@ -74,6 +74,17 @@ public final class Solver_nc_margaggr {
             }
         }
 
+        // A load-dependent station scales its rate by lldscaling(n) on top of the server count, as
+        // State.afterEventStation applies it; without it these were the load-INDEPENDENT network's probabilities.
+        if (sn.lldscaling != null && !sn.lldscaling.isEmpty()) {
+            int lw = sn.lldscaling.getNumCols();
+            for (int i0 = 0; i0 < mu.getNumRows() && i0 < sn.lldscaling.getNumRows(); i0++) {
+                for (int j0 = 0; j0 < mu.getNumCols(); j0++) {
+                    mu.set(i0, j0, mu.get(i0, j0) * sn.lldscaling.get(i0, FastMath.min(j0, lw - 1)));
+                }
+            }
+        }
+
         double lG_val;
         if (lG != null) {
             lG_val = lG.doubleValue();
@@ -145,13 +156,11 @@ public final class Solver_nc_margaggr {
         double runtime = (double) (endTimeMillis - startTimeMillis) / 1000000000.0;
 
         // lG is an OUTPUT as well as an input, as in solver_nc_margaggr.m, whose
-        // last line is lG = log(G). Returning a sentinel when the caller supplied
-        // none made the constant it just computed unreachable: SolverNC caches this
-        // field and hands it back on the next query, so every state after the first
-        // was evaluated at lG = MIN_VALUE, i.e. UNNORMALIZED. That is what made the
-        // enumeration in getProbMarg sum unnormalized terms and renormalize them
-        // against the wrong total (a delay marginal of [1/6, 5/12, 5/12] where the
-        // product form gives [1/5, 2/5, 2/5]).
+        // last line is lG = log(G). Do not return a sentinel when the caller
+        // supplied none: SolverNC caches this field and hands it back on the next
+        // query, so every later state would be evaluated at lG = MIN_VALUE, i.e.
+        // UNNORMALIZED, and the enumeration in getProbMarg would renormalize
+        // unnormalized terms against the wrong total.
         return new SolverNC.SolverNCMargReturn(Pr, G, lG_val, runtime);
     }
 }

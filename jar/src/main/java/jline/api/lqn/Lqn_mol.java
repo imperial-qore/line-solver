@@ -21,6 +21,8 @@ import jline.lang.constant.SchedStrategy;
 import jline.lang.layered.LayeredNetworkStruct;
 import jline.util.matrix.Matrix;
 
+import jline.io.ErrorId;
+import jline.io.LineUnsupportedException;
 /**
  * Method of Layers on the SRVN decomposition of a layered queueing network whose entries carry no
  * activity graph.
@@ -591,7 +593,7 @@ public final class Lqn_mol {
             List<Integer> acts = lsn.actsof.get(eidx);
             int n = (acts == null) ? 0 : acts.size();
             if (n != 1) {
-                throw new UnsupportedOperationException(String.format(
+                throw new LineUnsupportedException(ErrorId.unsupported("Activity"), String.format(
                         "lqn_mol: entry %s binds %d activities. lqn_mol solves entry-only models; "
                                 + "use SolverLN for an activity graph.",
                         lsn.hashnames.get(eidx), n));
@@ -603,7 +605,7 @@ public final class Lqn_mol {
             // is the ordinary binding every entry-only model has.
             for (int b = 0; b < lsn.nacts; b++) {
                 if (lsn.graph.get(aidx, lsn.ashift + b) != 0) {
-                    throw new UnsupportedOperationException(String.format(
+                    throw new LineUnsupportedException(ErrorId.unsupported("Activity"), String.format(
                             "lqn_mol: activity %s has an activity precedence. lqn_mol solves "
                                     + "entry-only models; use SolverLN for an activity graph.",
                             lsn.hashnames.get(aidx)));
@@ -611,7 +613,7 @@ public final class Lqn_mol {
             }
             if (lsn.actphase != null && a < lsn.actphase.length()
                     && (int) lsn.actphase.get(a) != 1) {
-                throw new UnsupportedOperationException(String.format(
+                throw new LineUnsupportedException(ErrorId.unsupported("MultiPhase"), String.format(
                         "lqn_mol: activity %s is in phase %d. lqn_mol supports phase 1 only.",
                         lsn.hashnames.get(aidx), (int) lsn.actphase.get(a)));
             }
@@ -619,30 +621,30 @@ public final class Lqn_mol {
         for (int c = 0; c < lsn.ncalls; c++) {
             CallType ct = lsn.calltype.get(c);
             if (ct != CallType.SYNC) {
-                throw new UnsupportedOperationException(String.format(
+                throw new LineUnsupportedException(ErrorId.unsupported("AsyncCall"), String.format(
                         "lqn_mol: call %s is %s. lqn_mol supports synchronous calls only.",
                         lsn.callhashnames.get(c), String.valueOf(ct)));
             }
         }
         for (int idx = 0; idx < lsn.tshift + lsn.ntasks; idx++) {
             if (lsn.iscache != null && idx < lsn.iscache.length() && lsn.iscache.get(idx) != 0) {
-                throw new UnsupportedOperationException(String.format(
+                throw new LineUnsupportedException(ErrorId.unsupported("CacheTask"), String.format(
                         "lqn_mol: %s is a cache task, which lqn_mol does not model.",
                         lsn.hashnames.get(idx)));
             }
             if (lsn.hassetup != null && idx < lsn.hassetup.length()
                     && lsn.hassetup.get(idx) != 0) {
-                throw new UnsupportedOperationException(String.format(
+                throw new LineUnsupportedException(ErrorId.unsupported("SetupDelayOff"), String.format(
                         "lqn_mol: %s has a setup time, which lqn_mol does not model.",
                         lsn.hashnames.get(idx)));
             }
             if (lsn.repl != null && idx < lsn.repl.length() && lsn.repl.get(idx) != 1.0) {
-                throw new UnsupportedOperationException(String.format(
+                throw new LineUnsupportedException(ErrorId.unsupported("Replication"), String.format(
                         "lqn_mol: %s is replicated %d times, which lqn_mol does not model.",
                         lsn.hashnames.get(idx), (int) lsn.repl.get(idx)));
             }
             if (lsn.lincon != null && lsn.lincon.get(idx) != null) {
-                throw new UnsupportedOperationException(String.format(
+                throw new LineUnsupportedException(ErrorId.unsupported("AdmissionConstraint"), String.format(
                         "lqn_mol: %s carries an admission constraint, which lqn_mol does not "
                                 + "model.", lsn.hashnames.get(idx)));
             }
@@ -651,19 +653,19 @@ public final class Lqn_mol {
                     || s == SchedStrategy.INF
                     || (idx >= lsn.nhosts && s == SchedStrategy.REF));
             if (!ok) {
-                throw new UnsupportedOperationException(String.format(
+                throw new LineUnsupportedException(ErrorId.unsupported("SchedStrategy"), String.format(
                         "lqn_mol: %s is scheduled %s, which lqn_mol does not model.",
                         lsn.hashnames.get(idx), String.valueOf(s)));
             }
         }
         if (lsn.callgroups != null && !lsn.callgroups.isEmpty()) {
-            throw new UnsupportedOperationException(
+            throw new LineUnsupportedException(ErrorId.unsupported("CallGroup"),
                     "lqn_mol: this model uses routed call groups, which lqn_mol does not model.");
         }
         if (lsn.arrival != null) {
             for (int eidx = lsn.eshift; eidx < lsn.eshift + lsn.nentries; eidx++) {
                 if (lsn.arrival.get(eidx) != null) {
-                    throw new UnsupportedOperationException(String.format(
+                    throw new LineUnsupportedException(ErrorId.unsupported("OpenClass"), String.format(
                             "lqn_mol: entry %s has an open arrival. lqn_mol solves closed models "
                                     + "only.", lsn.hashnames.get(eidx)));
                 }

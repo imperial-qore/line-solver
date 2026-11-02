@@ -63,13 +63,13 @@ clear; oqn_cs_routing; fprintf(1,'Pausing...'); pause(3.0);
 fprintf(1,'\n\nExample: <strong>oqn_trace_driven</strong>\n');
 clear; oqn_trace_driven; fprintf(1,'Pausing...'); pause(3.0);
 fprintf(1,'\n\nExample: <strong>oqn_vsinks</strong>\n');
-fprintf(1,' This model examplifies how to specify models with multiple sinks (virtual sinks).\n');
+fprintf(1,' This model exemplifies how to specify models with multiple sinks (virtual sinks).\n');
 clear; oqn_vsinks; fprintf(1,'Pausing...'); pause(3.0);
 fprintf(1,'\n\nExample: <strong>oqn_fourqueues</strong>\n');
-fprintf(1,' This model examplifies a large multiclass open model.\n');
+fprintf(1,' This model exemplifies a large multiclass open model.\n');
 clear; oqn_fourqueues; fprintf(1,'Pausing...'); pause(3.0);
 fprintf(1,'\n\nExample: <strong>mam_transient_mapmap1</strong>\n');
-fprintf(1,' This model examplifies transient analysis of a MAP/MAP/1 queue.\n');
+fprintf(1,' This model exemplifies transient analysis of a MAP/MAP/1 queue.\n');
 clear; mam_transient_mapmap1; fprintf(1,'Pausing...'); pause(3.0);
 
 %%
@@ -98,12 +98,12 @@ end
 
 %%
 fprintf(1,'\n<strong>RUNNING: basic/prioModel examples</strong>');
-fprintf(1,' This model examplifies how to specify priorities.\n');
+fprintf(1,' This model exemplifies how to specify priorities.\n');
 clear; prio_hol_open; fprintf(1,'Pausing...'); pause(3.0);
-fprintf(1,' Another model that examplifies how to specify priorities.\n');
+fprintf(1,' Another model that exemplifies how to specify priorities.\n');
 clear; prio_hol_closed; fprintf(1,'Pausing...'); pause(3.0);
 fprintf(1,'\n\nExample: <strong>prio_identical</strong>\n');
-fprintf(1,' This model examplifies identical priority classes.\n');
+fprintf(1,' This model exemplifies identical priority classes.\n');
 clear; prio_identical; fprintf(1,'Pausing...'); pause(3.0);
 
 %%
@@ -213,6 +213,30 @@ fprintf(1,'\n\nExample: <strong>cqn_mmpp2_service</strong>\n');
 fprintf(1,'This example shows that LINE automatically checks if a solver is feasible for a given model.\n');
 fprintf(1,'If not, an empty result set is returned.\n');
 clear; cqn_mmpp2_service; fprintf(1,'Pausing...'); pause(3.0);
+
+%%
+fprintf(1,'\n<strong>RUNNING: basic/wfnet examples</strong>');
+fprintf(1,'\n\nExample: <strong>wfnet_serial</strong>\n');
+fprintf(1,'This example computes the exact cycle time of a serial workflow net.\n');
+clear; wfnet_serial; fprintf(1,'Pausing...'); pause(3.0);
+fprintf(1,'\n\nExample: <strong>wfnet_and_xor</strong>\n');
+fprintf(1,'This example analyses AND and XOR blocks and compiles them to a fork-join network.\n');
+clear; wfnet_and_xor; fprintf(1,'Pausing...'); pause(3.0);
+fprintf(1,'\n\nExample: <strong>wfnet_nonsp_sound</strong>\n');
+fprintf(1,'This example analyses a sound workflow net that is not block-structured.\n');
+clear; wfnet_nonsp_sound; fprintf(1,'Pausing...'); pause(3.0);
+fprintf(1,'\n\nExample: <strong>wfnet_unsound</strong>\n');
+fprintf(1,'This example shows the soundness report of three unsound workflow nets.\n');
+clear; wfnet_unsound; fprintf(1,'Pausing...'); pause(3.0);
+fprintf(1,'\n\nExample: <strong>wfnet_resource</strong>\n');
+fprintf(1,'This example shows tasks sharing a resource under an open stream of cases.\n');
+clear; wfnet_resource; fprintf(1,'Pausing...'); pause(3.0);
+fprintf(1,'\n\nExample: <strong>wfnet_closed</strong>\n');
+fprintf(1,'This example shows a fixed number of concurrent cases.\n');
+clear; wfnet_closed; fprintf(1,'Pausing...'); pause(3.0);
+fprintf(1,'\n\nExample: <strong>wfnet_pnml</strong>\n');
+fprintf(1,'This example writes a workflow net to PNML and reads it back.\n');
+clear; wfnet_pnml; fprintf(1,'Pausing...'); pause(3.0);
 
 %%
 fprintf(1,'\n<strong>RUNNING: discrete examples</strong>');

@@ -22,6 +22,14 @@ public class LQNS extends SolverLQNS {
         super(model);
     }
 
+    public LQNS(LayeredNetwork model, String method) {
+        super(model, method);
+    }
+
+    public LQNS(LayeredNetwork model, Object... varargin) {
+        super(model, varargin);
+    }
+
     public LQNS(Network model) {
         super(model);
     }

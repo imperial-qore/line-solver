@@ -32,18 +32,27 @@ public final class Mmap_backward_moment {
         Matrix neg_D0 = MMAP.get(0).copy();
         neg_D0.scaleEq(-1.0);
         Matrix M = neg_D0.inv();
+        // pie*M^j by repeated vector-matrix products, shared by every class, instead of a matrix power per (class, order)
+        java.util.List<Matrix> piePow = new java.util.ArrayList<Matrix>();
+        piePow.add(pie);
 
         for (int a = 0; a < C; a++) {
             double pa;
             if (NORM == 1) {
-                pa = pie.mult(M.mult(MMAP.get(2 + a))).elementSum();
+                while (piePow.size() < 2) {
+                    piePow.add(piePow.get(piePow.size() - 1).mult(M));
+                }
+                pa = piePow.get(1).mult(MMAP.get(2 + a)).elementSum();
             } else {
                 pa = 1.0;
             }
             for (int h = 0; h < ORDERS.length(); h++) {
                 int k = (int) ORDERS.get(h);
                 double fk = (double) CombinatoricsUtils.factorial(k);
-                MOMENTS.set(a, h, fk / pa * pie.mult(Matrix.pow(M, k + 1)).mult(MMAP.get(2 + a)).elementSum());
+                while (piePow.size() < k + 2) {
+                    piePow.add(piePow.get(piePow.size() - 1).mult(M));
+                }
+                MOMENTS.set(a, h, fk / pa * piePow.get(k + 1).mult(MMAP.get(2 + a)).elementSum());
             }
         }
         return MOMENTS;

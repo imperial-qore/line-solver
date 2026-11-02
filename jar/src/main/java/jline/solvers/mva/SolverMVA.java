@@ -5,6 +5,10 @@
 
 package jline.solvers.mva;
 
+import jline.solvers.MethodRegistry;
+
+import jline.io.LineUnsupportedException;
+import jline.io.ErrorId;
 import jline.GlobalConstants;
 import jline.api.sn.SnHasBurstyArrival;
 import jline.api.sn.SnIsMm1kLoss;
@@ -19,6 +23,7 @@ import jline.solvers.NetworkSolver;
 import jline.solvers.Solver;
 import jline.solvers.SolverOptions;
 import jline.io.Ret.ProbabilityResult;
+import jline.solvers.mva.handlers.Solver_mvablo;
 import jline.solvers.mva.handlers.MVARunner;
 import jline.solvers.mva.handlers.Solver_mapqn;
 import jline.solvers.mva.analyzers.Solver_mva_analyzer;
@@ -31,6 +36,8 @@ import jline.lang.nodes.StatefulNode;
 import jline.util.matrix.Matrix;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Set;
+import java.util.HashSet;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Map;
@@ -254,20 +261,18 @@ public class SolverMVA extends NetworkSolver {
         //
         // THE QUEUEING-SYSTEM CLOSED FORMS READ ONE SERVICE RATE. Each takes
         // mu = rates.get(queue_ist) and knows no lattice, so on a station
-        // declaring lldscaling, cdscaling or jdscaling they returned the
-        // UNSCALED queue under the caller's name. They used to keep the base
-        // envelope on the grounds that MVARunner intercepts the shape upstream
-        // -- true, and the interception was the silent answer. It now stands
-        // aside for such a station, so these names have to be refused here;
-        // "default" and "exact" are not among them and keep the three features,
-        // being general names that reach the load-dependent analyzer.
+        // declaring lldscaling, cdscaling or jdscaling they would return the
+        // UNSCALED queue under the caller's name. MVARunner stands aside for
+        // such a station, so these names have to be refused here; "default" and
+        // "exact" are not among them and keep the three features, being general
+        // names that reach the load-dependent analyzer.
         if (MVARunner.qsysServesMethod(method)
                 && !"default".equals(method) && !"exact".equals(method)) {
             featSupported.setFalse(new String[]{"LoadDependence", "ClassDependence", "JointDependence"});
         }
         List<String> ldRefused = new ArrayList<String>(CLOSED_POPULATION_METHODS);
         ldRefused.addAll(Arrays.asList("sum", "esum", "mvac", "qli", "fli",
-                "gflin", "egflin", "qna", "rqna", "rqt"));
+                "gflin", "egflin", "qna", "rqna", "rqt", "mvablo"));
         if (ldRefused.contains(method)) {
             featSupported.setFalse(new String[]{"LoadDependence", "ClassDependence", "JointDependence"});
         } else if ("mva".equals(method) || "exact".equals(method)) {
@@ -299,10 +304,31 @@ public class SolverMVA extends NetworkSolver {
             featSupported.setFalse(new String[]{"ClosedClass", "SelfLoopingClass"});
             // Solver_qna's station loop has an arm for INF, PS and FCFS and none
             // for anything else, so on a SIRO, LCFS-PR, HOL or priority station it
-            // left that row of Q, U, R and T at zero and reported the table as a
-            // solution.
+            // would leave that row of Q, U, R and T at zero and report the table as
+            // a solution.
             featSupported.setFalse(new String[]{"SchedStrategy_SIRO", "SchedStrategy_LCFSPR"});
             featSupported.setFalse(NON_BCMP_SCHED_FEATURES);
+        } else if ("exact".equals(method)) {
+            // the exact cache recursion (cache_mva) is the RR/FIFO one: the cache analyzer refuses
+            // LRU and h-LRU by name and the cache-in-network miss callback runs it whatever the
+            // policy, so neither may be admitted under "exact"
+            featSupported.setFalse(new String[]{"ReplacementStrategy_LRU", "ReplacementStrategy_HLRU"});
+        } else if ("marie".equals(method)) {
+            // Solver_mva_marie_analyzer folds INF stations into the think time and isolates FCFS,
+            // PS and LCFS-PR queues from chain demands and SCVs alone: closed networks, no cache,
+            // no fork-join, no scaling.
+            featSupported.setFalse(new String[]{"OpenClass", "Source", "Sink", "Fork", "Forker", "Join",
+                    "Joiner", "JoinPartial", "Cache", "CacheClassSwitcher", "CacheRetrieval",
+                    "SchedStrategy_SIRO"});
+            featSupported.setFalse(NON_BCMP_SCHED_FEATURES);
+        } else if ("sjn.mva".equals(method) || "sjn.amva".equals(method)) {
+            // Solver_mva_sjn_analyzer: a closed model whose SJF station and other single-server
+            // BCMP stations enter Kant's recursion through chain demands and SCVs.
+            featSupported.setFalse(new String[]{"OpenClass", "Source", "Sink", "Fork", "Forker", "Join",
+                    "Joiner", "JoinPartial", "Cache", "CacheClassSwitcher", "CacheRetrieval"});
+            List<String> nonBcmpButSjf = new ArrayList<String>(Arrays.asList(NON_BCMP_SCHED_FEATURES));
+            nonBcmpButSjf.remove("SchedStrategy_SJF");
+            featSupported.setFalse(nonBcmpButSjf.toArray(new String[0]));
         } else if ("rqna".equals(method)) {
             featSupported.setTrue(new String[]{"MAP", "MMPP2", "MMAP", "MPH", "RAP"});
             featSupported.setFalse(new String[]{"ClosedClass", "SelfLoopingClass"});
@@ -338,16 +364,21 @@ public class SolverMVA extends NetworkSolver {
             // synchronisation term to put in its place. QNA keeps Fork/Join -- its
             // station loop has an explicit Join arm.
             featSupported.setFalse(new String[]{"Fork", "Forker", "Join", "Joiner", "JoinPartial"});
+            // Both decompose the network into FCFS queues (GI/G/1 workload for RQNA, the worst-case
+            // G/G/k system time for RQT) and read no discipline, and neither has a cache arm.
+            featSupported.setFalse(new String[]{"SchedStrategy_PS", "SchedStrategy_SIRO", "SchedStrategy_LCFSPR",
+                    "Cache", "CacheClassSwitcher", "CacheRetrieval"});
+            featSupported.setFalse(NON_BCMP_SCHED_FEATURES);
         }
-        // MULTISERVER (registry name since 2026-09-05). The single-server
-        // recursions: AQL, QSA and Tay (closedPopulationReason), MVAC's SSFR
+        // MULTISERVER (registry name). The single-server
+        // recursions: AQL, QSA, Tay and SQNI (closedPopulationReason), MVAC's SSFR
         // chain recursion (mvacReason), RQNA's GI/G/1 workload
         // (singleClassOpenReason), Kant's SJN recursion and the single-server
         // closed forms of the queueing-system analyzer, every M/G/1, G/M/1 and
         // G/G/1 name. Each predicate stays, wording the refusal for the run;
         // the delta is what makes it nameable. RQT, QNA, M/M/k, G/G/k and the
         // rest of the envelope carry a server count.
-        if ("aql".equals(method) || "qsa".equals(method) || "tay".equals(method)
+        if ("aql".equals(method) || "qsa".equals(method) || "tay".equals(method) || "sqni".equals(method)
                 || "mvac".equals(method) || "rqna".equals(method)
                 || "sjn.mva".equals(method) || "sjn.amva".equals(method)
                 || "mm1".equals(method) || "mg1".equals(method) || "mgi1".equals(method)
@@ -355,13 +386,13 @@ public class SolverMVA extends NetworkSolver {
                 || method.startsWith("gig1")) {
             featSupported.setFalse(new String[]{"MultiServer"});
         }
-        // FINITECAPACITY (registry name since 2026-09-05) is NOT in the base
+        // FINITECAPACITY (registry name) is NOT in the base
         // envelope: the product-form recursions solve a buffer away, which is
         // what finiteCapacityReason refuses. The names that honour one are
         // granted it here, and the structural predicate keeps the shape half of
         // each rule: "default" and "sqd" reach Solver_sqd, the one
         // Blocking-After-Service arm.
-        if ("default".equals(method) || "sqd".equals(method)) {
+        if ("default".equals(method) || "sqd".equals(method) || "mvablo".equals(method)) {
             featSupported.setTrue(new String[]{"FiniteCapacity"});
         }
         return featSupported;
@@ -516,7 +547,7 @@ public class SolverMVA extends NetworkSolver {
 
     /**
      * Runs the MVA analyzer to solve the queueing network.
-     * This method executes the Mean Value Analysis algorithm and stores
+     * Executes the Mean Value Analysis algorithm and stores
      * the results in the solver's result object.
      *
      * @throws IllegalAccessException if there are access issues during analysis
@@ -532,10 +563,15 @@ public class SolverMVA extends NetworkSolver {
 
         // see _kb/06-solver-catalog.md for rationale
         if (sn.nregions > 0) {
-            throw new RuntimeException("This model uses a Finite Capacity Region (addRegion), "
+            throw new LineUnsupportedException(ErrorId.unsupported("Region"), "This model uses a Finite Capacity Region (addRegion), "
                     + "which is not supported by SolverMVA (the region's aggregate job limit "
-                    + "would be silently ignored). Use SolverJMT, or setCapacity for a "
+                    + "would be silently ignored). Use SolverCTMC, SolverSSA, SolverLDES or SolverJMT, or setCapacity for a "
                     + "single-station limit.");
+        }
+        // a non-Markovian reneging patience is refused by name, also with checks off
+        String patWhy = SnPatienceHandles.refusal(sn);
+        if (!patWhy.isEmpty()) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Structure"), patWhy);
         }
 
         // see _kb/06-solver-catalog.md for rationale
@@ -577,6 +613,7 @@ public class SolverMVA extends NetworkSolver {
         }
         line_debug(options.verbose, String.format("MVA solver completed: method=%s, iter=%d", resultMethod, ret.iter));
         this.setAvgResults(ret.QN, ret.UN, ret.RN, ret.TN, ret.AN, ret.WN, ret.CN, ret.XN, ret.runtime, resultMethod, ret.iter);
+        this.result.fj = ret.fj; // fork-join section metrics, see getAvgFJ
         // setAvgResults copies only the metrics the base container declares, so the
         // MVA-specific fields have to be carried over explicitly: this.result is a
         // DIFFERENT MVAResult from the analyzer's. Without this the convergence flag
@@ -624,6 +661,39 @@ public class SolverMVA extends NetworkSolver {
      */
     @Override
     public String supportsModelMethod(String method) {
+        // A non-Markovian reneging patience is refused by name for every method,
+        // ahead of the feature set (which would only say "Reneging"); it is never
+        // replaced by an exponential of the same mean.
+        if (this.model instanceof Network) {
+            String patWhy = SnPatienceHandles.refusal(((Network) this.model).getStruct(false));
+            if (!patWhy.isEmpty()) {
+                return patWhy;
+            }
+        }
+        // 'default' on a reneging station is not the base envelope: the run resolves
+        // it to 'erlanga' or 'mgisrgi' (resolveMethod), so the gate answers for THAT
+        // method, offering 'default' where it applies and refusing with its reason
+        // otherwise (MATLAB SolverMVA.supportsModelMethod).
+        if ("default".equals(method) && this.model instanceof Network) {
+            String resolved = resolveMethodForStruct(((Network) this.model).getStruct(false), method);
+            if ("erlanga".equals(resolved) || "mgisrgi".equals(resolved)) {
+                return supportsModelMethod(resolved);
+            }
+        }
+        if ("erlanga".equals(method) && this.model instanceof Network) {
+            String why = erlangaPatienceReason(((Network) this.model).getStruct(false));
+            if (!why.isEmpty()) {
+                return why;
+            }
+        }
+        // MVABLO's scope is judged first so that a model outside it is refused with
+        // the reason (and the CTMC/JMT redirect) rather than the generic feature list
+        if ("mvablo".equals(method) && this.model instanceof Network) {
+            String[] why = Solver_mvablo.scopeReason(((Network) this.model).getStruct(false));
+            if (why != null) {
+                return why[0];
+            }
+        }
         String reason = super.supportsModelMethod(method);
         if (!reason.isEmpty()) {
             return reason;
@@ -671,6 +741,24 @@ public class SolverMVA extends NetworkSolver {
     }
 
     /**
+     * Why method 'erlanga' cannot answer this model's patience, or "". Erlang A
+     * is the M/M/s/r+M chain: it is defined for an EXPONENTIAL patience and reads
+     * only its rate, so an Erlang, HyperExp or PH law would be answered as an
+     * exponential of the same mean; 'mgisrgi' takes it. The gate and the
+     * analyzer ask this same predicate (MATLAB SolverMVA.supportsQueueingSystem).
+     *
+     * @param sn the network struct
+     * @return empty string if 'erlanga' may run, else the refusal
+     */
+    public static String erlangaPatienceReason(NetworkStruct sn) {
+        String why = SnPatienceHandles.expRefusal(sn);
+        if (why.isEmpty()) {
+            return "";
+        }
+        return why + " Use method 'mgisrgi', which takes any Markovian patience.";
+    }
+
+    /**
      * {@link #schmidtExtReason} asked about a struct: it rebuilds the population
      * vector and per-station discipline that Solver_amva's schmidt-ext arm hands
      * the kernel, so the report and the run ask the same question of the same
@@ -678,7 +766,7 @@ public class SolverMVA extends NetworkSolver {
      *
      * <p>That arm recurs on the CHAIN populations under class switching and on the
      * class ones otherwise, which is the vector the kernel is handed; this asks
-     * about the same one. All four codebases now agree on that basis.</p>
+     * about the same one. All four codebases agree on that basis.</p>
      *
      * @param sn     the network struct
      * @param method the requested method name
@@ -890,13 +978,11 @@ public class SolverMVA extends NetworkSolver {
         if (!snHasProductForm(sn)) {
             return "MVAC requires a product-form model.";
         }
-        int nq = 0;
         for (int ist = 0; ist < sn.nstations; ist++) {
             SchedStrategy ss = sn.sched.get(sn.stations.get(ist));
             if (ss == SchedStrategy.INF || ss == SchedStrategy.EXT) {
                 continue;
             }
-            nq++;
             // An infinite count is refused here too, as the reference does: a
             // station scheduled FCFS with infinitely many servers is not an IS
             // centre to MVAC, and infSET is built from the DISCIPLINE, not the count.
@@ -906,15 +992,9 @@ public class SolverMVA extends NetworkSolver {
                         + "multiserver stations.";
             }
         }
-        if (nq == 0) {
-            // Pfqn_mvac recurs on the queueing centres and is handed a zero-row
-            // demand matrix without one. MATLAB and native python answer the
-            // degenerate pure-delay network from the delay closed form instead of
-            // refusing it; the JAR and the C++ port refuse, and this gate says so
-            // rather than letting the report offer a row the analyzer throws on.
-            return "MVAC recurs on the queueing centers and needs at least one; this model has "
-                    + "only delay stations.";
-        }
+        // A pure-delay network is answered, as MATLAB solver_mvac.m does: Pfqn_mvac
+        // runs on the IS centers alone (J1 = 0) and the delay rows follow from
+        // Little's law.
         return "";
     }
 
@@ -922,8 +1002,8 @@ public class SolverMVA extends NetworkSolver {
      * Refusal reason for QNA's station update, empty when every station has an arm.
      *
      * The update has an arm for INF, PS and FCFS and none for any other discipline,
-     * so a SIRO, LCFS, LCFS-PR, HOL or priority station used to leave its whole row
-     * of Q, U, R and T at zero and the table was returned as a solution. The
+     * so a SIRO, LCFS, LCFS-PR, HOL or priority station would leave its whole row
+     * of Q, U, R and T at zero and the table would be returned as a solution. The
      * registry expresses this as well (methodFeatureSet drops the disciplines from
      * QNA's envelope); this is the analyzer's half of it.
      *
@@ -1008,6 +1088,11 @@ public class SolverMVA extends NetworkSolver {
                 && ("default".equals(m) || "sqd".equals(m))) {
             return null;
         }
+        // MVABLO honours BAS buffers on its own scope, which supportsModelMethod
+        // has already enforced with its own refusal
+        if ("mvablo".equals(m) && Solver_mvablo.scopeReason(sn) == null) {
+            return null;
+        }
         // Single-station M/M/1/K with tail drop is answered by the moment-based
         // (MacGregor Smith) Qsys_mg1k_loss_mgs branch of
         // Solver_mva_qsys_analyzer, exact only at scv=1. It is an approximation
@@ -1063,10 +1148,10 @@ public class SolverMVA extends NetworkSolver {
                     return new ProbabilityResult(exactResult.logNormConstAggr, true);
                 }
             } catch (Exception e) {
-                throw new RuntimeException("getProbNormConstAggr: exact method not supported for this model", e);
+                throw new LineUnsupportedException(ErrorId.unsupported("Analysis"), "getProbNormConstAggr: exact method not supported for this model", e);
             }
 
-            throw new RuntimeException("getProbNormConstAggr: solver must be run first or exact method not supported");
+            throw new LineUnsupportedException(ErrorId.unsupported("Analysis"), "getProbNormConstAggr: solver must be run first or exact method not supported");
         }
     }
 
@@ -1345,127 +1430,79 @@ public class SolverMVA extends NetworkSolver {
      * @return array of valid method names
      */
     public String[] listValidMethods() {
-        // Base set of methods
-        List<String> allMethods = new ArrayList<String>(Arrays.asList(
-                "default", "mva", "exact", "amva",
-                "sum", "esum",
-                "qdlin", "amva.qdlin",
-                "bs", "amva.bs",
-                "aql", "amva.aql",
-                "qsa", "amva.qsa",
-                "sqni",
-                "qd", "amva.qd",
-                "qli", "amva.qli",
-                "fli", "amva.fli",
-                "lin", "egflin", "gflin", "amva.lin",
-                "schmidt", "amva.schmidt", "schmidt-ext", "amva.schmidt-ext",
-                "tay", "amva.tay",
-                "scat", "amva.scat",
-                "ab", "amva.ab",
-                "lcp", "amva.lcp",
-                "chow", "amva.chow",
-                "pamb", "amva.pamb",
-                "pami", "amva.pami",
-                "pamt", "amva.pamt",
-                "clust", "amva.clust",
-                "dmlin", "amva.dmlin"
-        ));
+        // The names and their order are SolverMVA's row of the method registry
+        // (doc/line-methods.json, MethodRegistry); this only drops the names the
+        // model cannot run.
+        List<String> allMethods = new ArrayList<String>(MethodRegistry.methods("MVA"));
+        Set<String> drop = new HashSet<String>();
 
-        // SQNI (pfqn_sqni) is a closed form for one queueing station with a
-        // delay; listing it elsewhere named a method that cannot run.
         int nInfSqni = 0;
         for (Station st : this.sn.stations) {
             if (this.sn.sched.get(st) == SchedStrategy.INF) nInfSqni++;
         }
         if (this.sn.nstations != 2 || nInfSqni != 1) {
-            allMethods.remove("sqni");
+            drop.add("sqni");
         }
 
-        // AQL (pfqn_aql), QSA (pfqn_qsa) and Tay (pfqn_tay) reject multiserver stations at solve
-        // time, so they are only advertised for single-server models.
         if (hasMultiServerStations()) {
-            allMethods.remove("aql");
-            allMethods.remove("amva.aql");
-            allMethods.remove("qsa");
-            allMethods.remove("amva.qsa");
-            allMethods.remove("tay");
-            allMethods.remove("amva.tay");
+            drop.addAll(Arrays.asList("aql", "amva.aql", "qsa", "amva.qsa", "tay", "amva.tay", "sqni"));
         }
 
-        // see _kb/06-solver-catalog.md for rationale
-        if (snIsOpenModel(this.sn)) {
-            allMethods.addAll(4, Arrays.asList("qna", "rqna", "rqt"));
+        if (!snIsOpenModel(this.sn)) {
+            drop.addAll(Arrays.asList("qna", "rqna", "rqt"));
         }
 
-        // MVAC (exact mean value analysis by chain, pfqn_mvac): closed
-        // single-server product-form networks only; rejects open/mixed and
-        // multiserver at solve time.
         boolean anyOpen = false;
         for (int i = 0; i < this.sn.njobs.getNumCols(); i++) {
             if (Double.isInfinite(this.sn.njobs.get(i))) { anyOpen = true; break; }
         }
-        if (!anyOpen) {
-            allMethods.add("mvac");
+        if (anyOpen) {
+            drop.add("mvac");
         }
 
-        // SJN (shortest-job-next, pfqn_mvasjn / pfqn_amvasjn): the conditional
-        // waiting time equation is a population recursion, so the family runs on
-        // a CLOSED model with an SJF station and nowhere else -- MVARunner
-        // rejects an open one by name. Advertised only there, for the reason
-        // 'sqni' is gated above: a name on the list is a name a caller is
-        // invited to ask for. Withholding them entirely was worse than either,
-        // because `checkDeclaredMethod` gates on this list, so `sjn.mva` was
-        // dispatched by MVARunner and refused before it ever got there.
-        if (!anyOpen && snHasSjn(this.sn)) {
-            allMethods.addAll(Arrays.asList("sjn.mva", "sjn.amva"));
+        if (!(!anyOpen && snHasSjn(this.sn))) {
+            drop.addAll(Arrays.asList("sjn.mva", "sjn.amva"));
         }
 
-        // SQD (Smith Queue Decomposition) is only valid for closed single-chain
-        // Blocking-After-Service networks; Solver_sqd returns empty results on
-        // anything else, so listing it unconditionally named a method that
-        // cannot run. Mirrors SolverMVA.m and the C++ runner.
-        if (Solver_mva_analyzer.isBasModel(this.sn)) {
-            allMethods.add("sqd");
+        if (!Solver_mva_analyzer.isBasModel(this.sn)) {
+            drop.add("sqd");
+        }
+        // MVABLO: offered on a BAS model inside its scope (Solver_mvablo.scopeReason)
+        if (!Solver_mva_analyzer.isBasModel(this.sn) || Solver_mvablo.scopeReason(this.sn) != null) {
+            drop.add("mvablo");
         }
 
-        // see _kb/06-solver-catalog.md for rationale
-        if (!snIsOpenModel(this.sn) && !snHasClassdepRouting(this.sn)) {
-            allMethods.addAll(Arrays.asList("marie", "amva.marie"));
+        if (snIsOpenModel(this.sn) || snHasClassdepRouting(this.sn)) {
+            drop.addAll(Arrays.asList("marie", "amva.marie"));
         }
 
-        // amva.mapqn: the horizontal-cut MVA for one exponential delay and one FCFS
-        // MAP queue (Mapqn_amva); offered only on that shape, which
-        // Solver_mapqn.mapqnReason judges for the list, the report and the run
-        if (Solver_mapqn.mapqnReason(this.sn).isEmpty()) {
-            allMethods.add("amva.mapqn");
+        if (!Solver_mapqn.mapqnReason(this.sn).isEmpty()) {
+            drop.add("amva.mapqn");
         }
 
-        // priomva: preemptive-resume priority arm (Chandy-Lakshmi [ChaL83]),
-        // offered only when a station actually uses FCFSPRPRIO. The arm itself
-        // lives in Solver_amvald's forward step. Mirrors SolverMVA.m.
-        if (hasPrsPrioStation()) {
-            allMethods.addAll(Arrays.asList("priomva", "amva.priomva"));
+        if (!hasPrsPrioStation()) {
+            drop.addAll(Arrays.asList("priomva", "amva.priomva"));
         }
 
-        // Add queueing system methods for open single-class 2-station models
-        if (snIsOpenModel(this.sn) && this.sn.nstations == 2 && this.sn.nclasses == 1) {
-            allMethods.addAll(Arrays.asList(
-                    "mm1", "mmk", "mg1", "mgi1", "gm1", "gig1", "gim1", "gig1.kingman",
-                    "gigk", "gigk.kingman_approx",
-                    "gig1.gelenbe", "gig1.heyman", "gig1.kimura", "gig1.allen",
-                    "gig1.kobayashi", "gig1.klb", "gig1.marchal",
-                    "gigk.whitt", "qed", "gig1.extremal", "gigk.diffusion"
-            ));
-            // The two abandonment methods are listed only when the station
-            // actually reneges: they have nothing to say about a queue nobody
-            // walks away from, and listing them there would name a method that
-            // cannot run.
+        List<String> qsys = Arrays.asList(
+                "mm1", "mmk", "mg1", "mgi1", "gm1", "gig1", "gim1", "gig1.kingman",
+                "gigk", "gigk.kingman_approx",
+                "gig1.gelenbe", "gig1.heyman", "gig1.kimura", "gig1.allen",
+                "gig1.kobayashi", "gig1.klb", "gig1.marchal",
+                "gigk.whitt", "qed", "gig1.extremal", "gigk.diffusion");
+        if (!(snIsOpenModel(this.sn) && this.sn.nstations == 2 && this.sn.nclasses == 1)) {
+            drop.addAll(qsys);
+            drop.addAll(Arrays.asList("erlanga", "mgisrgi"));
+        } else {
             int qiList = queueStationIndex(this.sn);
-            if (qiList >= 0 && SnPatienceHandles.snPatienceHandles(this.sn, qiList, 0) != null) {
-                allMethods.addAll(Arrays.asList("erlanga", "mgisrgi"));
+            if (!(qiList >= 0 && SnPatienceHandles.snPatienceHandles(this.sn, qiList, 0) != null)) {
+                drop.addAll(Arrays.asList("erlanga", "mgisrgi"));
+            } else if (!erlangaPatienceReason(this.sn).isEmpty()) {
+                drop.add("erlanga"); // Erlang A needs an exponential patience
             }
         }
 
+        allMethods.removeAll(drop);
         return allMethods.toArray(new String[0]);
     }
 

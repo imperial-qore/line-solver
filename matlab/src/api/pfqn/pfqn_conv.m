@@ -113,6 +113,7 @@ for ist = 1:M
             end
             n = pprod(n, N);
         end
+        pfqn_conv_check_product_form(Xm{ist}, L(ist,:), N, cdscaling{ist}, ist);
     end
 end
 
@@ -238,4 +239,39 @@ for r = 1:R
     end
 end
 f = exp(f);
+end
+
+function pfqn_conv_check_product_form(Xm, Lrow, N, cdh, ist)
+% The recursion above walks each population vector along its FIRST busy class. It is
+% the station's product-form factor only if every other class gives the same value,
+% i.e. if the scaled rates satisfy Kolmogorov's criterion. A joint scaling such as
+% eta(n) = min(n_A, c) does not: it is zero whenever no class-A job is present, and the
+% class-B jobs alone were then never served (QLen 0 with Tput 2). Refuse instead.
+R = numel(N);
+n = pprod(N);
+while n(1) >= 0
+    tot = sum(n);
+    if tot > 0
+        idx = hashpop(n, N);
+        bval = cdh(n);
+        for r = 1:R
+            if n(r) > 0 && Lrow(r) > 0
+                if numel(bval) > 1, beta = bval(r); else, beta = bval; end
+                if ~(beta > 0)
+                    line_error('LINE:unsupported:ClassDependence', mfilename, sprintf(['The class/joint dependence at station %d ' ...
+                        'stops class %d in the population %s (zero rate): the network has no product form, so the ' ...
+                        'normalizing constant does not apply. Use SolverCTMC, SolverSSA or SolverLDES.'], ist, r, mat2str(n)));
+                end
+                n(r) = n(r) - 1; idxp = hashpop(n, N); n(r) = n(r) + 1;
+                cand = (tot / n(r)) * (Lrow(r) / beta) * Xm(idxp);
+                if abs(cand - Xm(idx)) > 1e-8 * max(abs(Xm(idx)), realmin)
+                    line_error('LINE:unsupported:ClassDependence', mfilename, sprintf(['The class/joint dependence at station %d ' ...
+                        'does not satisfy Kolmogorov''s criterion (population %s): the network has no product form, so the ' ...
+                        'normalizing constant does not apply. Use SolverCTMC, SolverSSA or SolverLDES.'], ist, mat2str(n)));
+                end
+            end
+        end
+    end
+    n = pprod(n, N);
+end
 end

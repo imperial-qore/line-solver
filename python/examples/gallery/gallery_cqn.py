@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Gallery Example: Single-class CQN"""
 
-import random
+import numpy as np
 from line_solver import *
 
 def gallery_cqn(M=2, use_delay=False, seed=23000):
     model = Network('Single-class CQN')
 
     # Block 1: nodes
-    random.seed(seed)
+    rng = np.random.RandomState(seed)  # legacy MT19937 reproduces MATLAB rng(seed)
     station = []
     for i in range(M):
         station.append(Queue(model, f'Queue{i+1}', SchedStrategy.PS))
@@ -17,10 +17,10 @@ def gallery_cqn(M=2, use_delay=False, seed=23000):
         station.append(Delay(model, 'Delay1'))
 
     # Block 2: classes
-    jobclass = ClosedClass(model, 'Class1', round(random.random() * M + 2), station[0], 0)
+    jobclass = ClosedClass(model, 'Class1', int(round(rng.random_sample() * M + 2)), station[0], 0)
 
     for i in range(M):
-        station[i].setService(jobclass, Exp.fit_mean(random.random() + i + 1))
+        station[i].setService(jobclass, Exp.fit_mean(rng.random_sample() + i + 1))
 
     if use_delay:
         station[-1].setService(jobclass, Exp.fit_mean(2.0))

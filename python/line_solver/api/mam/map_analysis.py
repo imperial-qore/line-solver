@@ -14,8 +14,19 @@ References:
 import math
 import numpy as np
 from numpy.linalg import LinAlgError
-from scipy import linalg, optimize
+from scipy import linalg
 from typing import Tuple, Optional, Union
+
+
+class _LazyOptimize:
+    def __getattr__(self, name):
+        from scipy import optimize as _scipy_optimize
+        globals()['optimize'] = _scipy_optimize
+        return getattr(_scipy_optimize, name)
+
+
+optimize = _LazyOptimize()
+
 
 # Import CTMC solver from mc module
 from ..mc import ctmc_solve
@@ -1296,7 +1307,8 @@ def map_count_moment(D0: np.ndarray, D1: np.ndarray, t: float,
     """
     Compute power moments of counts at resolution t.
 
-    Uses numerical differentiation of the moment generating function.
+    Differentiates the count MGF M(z) = theta*expm(D0*t + exp(z)*D1*t)*e at z=0
+    analytically, as MATLAB and C++ do (see _kb/03-api-layer.md).
 
     Args:
         D0: Hidden transition matrix
@@ -1307,6 +1319,7 @@ def map_count_moment(D0: np.ndarray, D1: np.ndarray, t: float,
     Returns:
         Power moments of counts
     """
+    from math import factorial
     D0 = np.asarray(D0, dtype=np.float64)
     D1 = np.asarray(D1, dtype=np.float64)
     orders = np.asarray(orders, dtype=int).ravel()
@@ -1315,30 +1328,21 @@ def map_count_moment(D0: np.ndarray, D1: np.ndarray, t: float,
     e = np.ones(n)
     theta = map_piq(D0, D1)
 
-    def mgfunc(z):
-        return float(theta @ linalg.expm(D0 * t + D1 * np.exp(z) * t) @ e)
-
-    # see _kb/03-api-layer.md for rationale
-    def _nth_derivative(f, x0, n, h=1e-2):
-        def stencil(hh):
-            if n == 1:
-                return (f(x0 + hh) - f(x0 - hh)) / (2 * hh)
-            if n == 2:
-                return (f(x0 + hh) - 2 * f(x0) + f(x0 - hh)) / hh ** 2
-            if n == 3:
-                return (f(x0 + 2 * hh) - 2 * f(x0 + hh) + 2 * f(x0 - hh)
-                        - f(x0 - 2 * hh)) / (2 * hh ** 3)
-            if n == 4:
-                return (f(x0 + 2 * hh) - 4 * f(x0 + hh) + 6 * f(x0)
-                        - 4 * f(x0 - hh) + f(x0 - 2 * hh)) / hh ** 4
-            raise ValueError("map_count_moment supports orders 1..4 numerically")
-        d1 = stencil(h)
-        d2 = stencil(h / 2.0)
-        return (4.0 * d2 - d1) / 3.0
+    # The exponent truncated at z^K is B(z) = (D0+D1)t + sum_j (D1 t/j!) z^j. Its block upper-triangular
+    # Toeplitz matrix G represents it faithfully mod z^(K+1), so block (0,k) of expm(G) is the z^k coefficient.
+    K = int(orders.max()) if orders.size else 0
+    G = np.zeros(((K + 1) * n, (K + 1) * n))
+    for p in range(K + 1):
+        for q in range(p, K + 1):
+            j = q - p
+            Bj = (D0 + D1) * t if j == 0 else D1 * (t / factorial(j))
+            G[p * n:(p + 1) * n, q * n:(q + 1) * n] = Bj
+    EG = linalg.expm(G)
 
     M = np.zeros(len(orders))
-    for i, order in enumerate(orders):
-        M[i] = _nth_derivative(mgfunc, 0.0, int(order))
+    for i, k in enumerate(orders):
+        k = int(k)
+        M[i] = factorial(k) * float(theta @ EG[:n, k * n:(k + 1) * n] @ e)
 
     return M
 

@@ -32,6 +32,12 @@ public final class Ctmc_uniformization {
     }
 
     /**
+     * Largest q*t per uniformization segment: exp(-q*t) must stay above the
+     * double underflow threshold (exp(-745) == 0) for the Poisson recursion.
+     */
+    private static final double MAX_QT_PER_SEGMENT = 500.0;
+
+    /**
      * Return the transient probability distribution of the CTMC via the
      * uniformization method.
      *
@@ -43,12 +49,6 @@ public final class Ctmc_uniformization {
      *                it adaptively as max(100, q*t + 10*sqrt(q*t) + 20)
      * @return Transient probability vector at time t
      */
-    /**
-     * Largest q*t per uniformization segment: exp(-q*t) must stay above the
-     * double underflow threshold (exp(-745) == 0) for the Poisson recursion.
-     */
-    private static final double MAX_QT_PER_SEGMENT = 500.0;
-
     public static Matrix ctmc_uniformization(Matrix pi0, Matrix Q, double t, double tol, int maxiter) {
         double q = 0.0;
         int n = Q.getNumCols();

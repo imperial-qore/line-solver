@@ -183,11 +183,21 @@ public:
         return Value{model.acts[i].hostdem.mean};
     }
     bool supports_sensitivity() const override { return true; }
+    // the host-layer row of the sensitivity table: Station = processor, JobClass = this activity
     std::string sensitivity_key(const lqn::LqnModel<double>& model) const override {
         const std::string processor = layered_detail::activity_processor(model, activity_);
+        return processor.empty() ? std::string() : processor + "||" + activity_;
+    }
+    // srvn.ph collapses each caller into one class named after the TASK, a coarser row serving all its activities
+    std::vector<std::string> sensitivity_keys(const lqn::LqnModel<double>& model) const override {
+        std::vector<std::string> keys;
+        const std::string key = sensitivity_key(model);
+        if (key.empty()) return keys;
+        keys.push_back(key);
         const std::string task = layered_detail::activity_task(model, activity_);
-        return processor.empty() || task.empty() ? std::string()
-                                                  : processor + "||" + task;
+        if (!task.empty() && task != activity_)
+            keys.push_back(layered_detail::activity_processor(model, activity_) + "||" + task);
+        return keys;
     }
     std::map<std::string,std::string> sensitivity_metric_targets(
         const lqn::LqnModel<double>& model) const override {

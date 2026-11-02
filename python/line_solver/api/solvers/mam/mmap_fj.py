@@ -34,7 +34,6 @@ from dataclasses import replace
 from typing import Any, Dict, List, Optional, Tuple
 
 from ...sn import NetworkStruct, NodeType, SchedStrategy, sn_is_open_model
-from ...da import da_fpi
 from ...mc.dtmc import dtmc_stochcomp
 from ...mam.map_analysis import map_acf, map_mean, map_pie
 from ...mam.mmap_ops import (
@@ -59,6 +58,7 @@ from .handler import (
     _get_visits,
     _mam_detect_mmck,
 )
+from line_solver.api.io.errors import LineUnsupportedError
 
 __all__ = [
     'solver_mam_basic_mmap',
@@ -139,8 +139,8 @@ def _proc_to_map(entry: Any) -> Optional[List[np.ndarray]]:
     D0, D1 = proc_to_map(entry)
     if D0 is not None:
         return [np.atleast_2d(D0), np.atleast_2d(D1)]
-    raise RuntimeError("solver_mam_basic_mmap: unsupported process representation %r"
-                       % type(entry))
+    raise LineUnsupportedError("solver_mam_basic_mmap: unsupported process representation %r"
+                       % type(entry), error_id='LINE:unsupported:Process')
 
 
 def _mmap_normalize_list(mmap: List[np.ndarray]) -> List[np.ndarray]:
@@ -670,7 +670,7 @@ def solver_mam_basic_mmap_inner(sn: NetworkStruct,
                             try:
                                 dep = qbd_depproc_etaqa(A, srv, etaqa_n)
                                 dep = _map_normalize_feasible(dep[0], dep[1])
-                            except Exception:
+                            except (ValueError, ArithmeticError, RuntimeError):  # ETAQA failure: LinAlgError is a ValueError
                                 dep = srv
                         else:
                             dep = srv
@@ -683,7 +683,7 @@ def solver_mam_basic_mmap_inner(sn: NetworkStruct,
                                 try:
                                     dep = qbd_depproc_etaqa_ps(A, srv, etaqa_n)
                                     dep = _map_normalize_feasible(dep[0], dep[1])
-                                except Exception:
+                                except (ValueError, ArithmeticError, RuntimeError):  # ETAQA failure: LinAlgError is a ValueError
                                     dep = srv
                             else:
                                 dep = srv
@@ -693,6 +693,8 @@ def solver_mam_basic_mmap_inner(sn: NetworkStruct,
                 for r in range(K):
                     if TN[ist, r] > 0:
                         DEP[ind][r] = _map_exponential(1.0 / TN[ist, r])
+
+    car_warned = set()  # carried-phase approximations, named once per station
 
     def mmap_dec_sweep(_x, itnum):
         # Initialize departure processes (node-indexed: DEP[ind][r])
@@ -723,6 +725,7 @@ def solver_mam_basic_mmap_inner(sn: NetworkStruct,
                     ARV[ind] = arv
 
                 finite_cap_used = False
+                exact_station = False
                 if sched in _FCFS_LIKE:
                     is_finite_cap = bool(np.isfinite(cap[ist]))
                     if is_finite_cap:
@@ -801,7 +804,40 @@ def solver_mam_basic_mmap_inner(sn: NetworkStruct,
                                            and abs(float(np.asarray(
                                                map_acf(PH[ist][0][0], PH[ist][0][1], 1)
                                            ).flatten()[0])) > GlobalConstants.CoarseTol)
-                            if use_mapmap1:
+                            # Correlated MAP services elsewhere: exact MAP/MAP/c at one class,
+                            # else each class's phase carried (qsys_mmapmap1), warned at c > 1.
+                            from .handler import _corr_service_classes, _mam_warn_carried
+                            corr = (np.zeros(K, dtype=bool) if use_mapmap1
+                                    else _corr_service_classes(sn, ist, K))
+                            use_mapmapc = False
+                            if K == 1 and corr[0] and nservers[ist] > 1:
+                                from ...qsys import qsys_mapmapc
+                                svc_true = _map_scale(PH[ist][0], ph_mean(ist, 0) * nservers[ist])
+                                try:
+                                    mmc = qsys_mapmapc(np.asarray(arv[0], dtype=np.float64),
+                                                       np.asarray(arv[2], dtype=np.float64),
+                                                       svc_true[0], svc_true[1], int(nservers[ist]),
+                                                       num_w_moms=0)
+                                    QN[ist, 0] = mmc.meanQueueLength
+                                    exact_station = True
+                                    use_mapmapc = True
+                                except (ValueError, ArithmeticError, MemoryError):
+                                    use_mapmapc = False  # chain too large: carried surrogate, warned below
+                            if np.any(corr) and not use_mapmapc and ist not in car_warned:
+                                car_warned.add(ist)
+                                _mam_warn_carried(sn, ist, K, corr)
+                            if use_mapmapc:
+                                pass  # solved above
+                            elif np.any(corr):
+                                from ...qsys import qsys_mmapmap1
+                                car = qsys_mmapmap1(
+                                    [np.asarray(D, dtype=np.float64) for D in arrival_marks(arv)],
+                                    [[np.asarray(PH[ist][k][0], dtype=np.float64),
+                                      np.asarray(PH[ist][k][1], dtype=np.float64)] for k in range(K)],
+                                    carry=corr)
+                                for k in range(K):
+                                    QN[ist, k] = float(car.meanQueueLength[k])
+                            elif use_mapmap1:
                                 from ....lib.thirdparty.qmam import (
                                     q_ct_map_map_1, MAPMAP1Options)
                                 res_mm = q_ct_map_map_1(
@@ -854,7 +890,8 @@ def solver_mam_basic_mmap_inner(sn: NetworkStruct,
                     c = nservers[ist]
                     for k in range(K):
                         UN[ist, k] = TN[ist, k] * ph_mean(ist, k)
-                        QN[ist, k] = QN[ist, k] + TN[ist, k] * (ph_mean(ist, k) * c) * (c - 1) / c
+                        if not exact_station:
+                            QN[ist, k] = QN[ist, k] + TN[ist, k] * (ph_mean(ist, k) * c) * (c - 1) / c
                         with np.errstate(divide='ignore', invalid='ignore'):
                             RN[ist, k] = QN[ist, k] / TN[ist, k]
             else:
@@ -883,6 +920,7 @@ def solver_mam_basic_mmap_inner(sn: NetworkStruct,
         return float(np.max(np.abs(xn - xr) / (xr + GlobalConstants.FineTol)))
 
     # the legacy loop tested convergence only from the third sweep
+    from ...da.fpi import da_fpi
     _, totiter, _ = da_fpi(mmap_dec_sweep, QN.copy(), options.iter_max,
                            options.iter_tol, norm=_rel_norm, miniter=3)
     if options.verbose:
@@ -1070,7 +1108,7 @@ def solver_mam_basic_mmap_closed(sn: NetworkStruct,
             r = solver_mam_basic_mmap_inner(sn, inner_options, lambda_r)
             QN, UN, RN, TN, CN, XN = r.Q, r.U, r.R, r.T, r.C, r.X
             algorithm_ok = True
-        except Exception:
+        except Exception:  # noqa: BLE001 - divergence is the bisection's overload signal; butools raises bare Exception
             # Inner algorithm diverged (typically MMAPPH1FCFS / lyap NaN under
             # saturation). Treat all chains as overloaded so the bisection drops
             # lambda on its next step.

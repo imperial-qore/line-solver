@@ -33,7 +33,7 @@ namespace snc {
  * @param C server capacity, work per slot
  */
 inline Env snc_srv_rate(double C) {
-    if (C <= 0) throw UnsupportedError("snc_srv_rate: C must be positive");
+    if (C <= 0) throw InputError(ErrorKind{"Argument"}, "snc_srv_rate: C must be positive");
     return Env{0.0, C};
 }
 
@@ -43,7 +43,7 @@ inline Env snc_srv_rate(double C) {
  * @param theta accepted and ignored, for signature compatibility
  */
 inline Env snc_srv_rate(double C, double theta) {
-    if (theta <= 0) throw UnsupportedError("snc_srv_rate: theta must be positive");
+    if (theta <= 0) throw InputError(ErrorKind{"Argument"}, "snc_srv_rate: theta must be positive");
     return snc_srv_rate(C);
 }
 

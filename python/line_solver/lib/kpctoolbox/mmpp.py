@@ -398,7 +398,7 @@ def mmpp2_fitc_approx(a: float, bt1: float, bt2: float, binf: float,
             cand = np.array([eD1[0, 0], eD1[1, 1], eD0[0, 1], eD0[1, 0]])
             if np.all(np.isfinite(cand)) and cand[0] > 0 and cand[1] > 0 and cand[2] >= 0 and cand[3] >= 0:
                 starts.append(cand)
-    except Exception:
+    except (ValueError, ArithmeticError):  # the closed-form start is optional; the fixed starts remain
         pass
     starts.append(np.array([a * 0.5, a * 2.0, 1.0, 1.0]))
     starts.append(np.array([a * 0.9, a * 1.1, 0.05, 0.05]))
@@ -412,11 +412,15 @@ def mmpp2_fitc_approx(a: float, bt1: float, bt2: float, binf: float,
         if obj0 < best_obj:
             best_obj, best_x = obj0, x0
         try:
-            result = minimize(compute_obj, x0, method='L-BFGS-B', bounds=bounds,
-                              options={'maxiter': 10000, 'ftol': 1e-12})
+            # an interior-point method, as MATLAB's solve (fmincon) is: its iterates stay
+            # strictly inside the bounds, while a projected method (L-BFGS-B) can stop ON
+            # r1 = 0 or r2 = 0, a reducible MMPP whose per-class split is undefined (on a
+            # Poisson input that is a zero-objective point it readily finds)
+            result = minimize(compute_obj, x0, method='trust-constr', bounds=bounds,
+                              options={'maxiter': 10000})
             if result.fun < best_obj:
                 best_obj, best_x = result.fun, result.x
-        except Exception:
+        except (ValueError, ArithmeticError):
             continue
 
     l1, l2, r1, r2 = best_x

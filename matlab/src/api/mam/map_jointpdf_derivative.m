@@ -8,7 +8,7 @@
  % @brief Computes partial derivative at zero of MAP joint PDF
  %
  % @details
- % This function computes the partial derivative at 0 of a MAP's joint
+ % Computes the partial derivative at 0 of a MAP's joint
  % probability density function. Based on A. Horvath et al.
  % "A Joint Moments Based Analysis of Networks of MAP/MAP/1 Queues".
  %

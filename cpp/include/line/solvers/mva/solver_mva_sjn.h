@@ -124,7 +124,7 @@ SjnAnalyzerResult<T> solver_mva_sjn_analyzer(const qn::NetworkStruct<T>& L, cons
     if constexpr (!num_traits<T>::has_transcendental) {
         (void)L;
         (void)opt;
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_mva_sjn_analyzer: the SJN conditional waiting time recursion needs "
             "transcendental arithmetic (regularized incomplete gammas on a quadrature grid); "
             "rerun this model with --arith double or --arith real");
@@ -134,7 +134,7 @@ SjnAnalyzerResult<T> solver_mva_sjn_analyzer(const qn::NetworkStruct<T>& L, cons
 
     for (std::size_t c = 0; c < C; ++c)
         if (std::isinf(d.Nchain[c]))
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"OpenClass"},
                 "SolverMVA supports shortest-job-next (SJF) scheduling only in closed models, the "
                 "conditional waiting time equation being a population recursion. Use SolverLDES, "
                 "or SolverMVA with SRPT or PSJF for the preemptive size-based open queue");
@@ -153,7 +153,7 @@ SjnAnalyzerResult<T> solver_mva_sjn_analyzer(const qn::NetworkStruct<T>& L, cons
         }
         if (s == SchedStrategy::SJF) {
             if (k != 1.0)
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"MultiServer"},
                     "solver_mva_sjn_analyzer: SJN scheduling at station " +
                     std::to_string(i + 1) +
                     " requires a single server, the response time equation is a single-server one");
@@ -164,7 +164,7 @@ SjnAnalyzerResult<T> solver_mva_sjn_analyzer(const qn::NetworkStruct<T>& L, cons
         if (s == SchedStrategy::PS || s == SchedStrategy::LCFSPR || s == SchedStrategy::FCFS ||
             s == SchedStrategy::SIRO) {
             if (k != 1.0)
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"DelayStation"},
                     "solver_mva_sjn_analyzer: station " + std::to_string(i + 1) + " has " +
                     (std::isfinite(k) ? std::to_string(static_cast<long long>(k))
                                       : std::string("infinitely many")) +
@@ -173,7 +173,7 @@ SjnAnalyzerResult<T> solver_mva_sjn_analyzer(const qn::NetworkStruct<T>& L, cons
             rows.push_back(i);
             continue;
         }
-        throw UnsupportedError("solver_mva_sjn_analyzer: the SJN analyzer does not support " +
+        throw UnsupportedError(ErrorKind{"SchedStrategy"}, "solver_mva_sjn_analyzer: the SJN analyzer does not support " +
                                std::string(lang::sched_to_text(s)) +
                                " scheduling at the other stations");
     }

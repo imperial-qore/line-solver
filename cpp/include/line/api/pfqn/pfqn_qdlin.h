@@ -217,7 +217,7 @@ QdLinResult<T> pfqn_qdlin(const Matrix<T>& L, const std::vector<T>& N, const std
         throw InputError("pfqn_qdlin: the server-count vector must have one entry per station");
     for (std::size_t r = 0; r < K; ++r)
         if (!std::isfinite(num_traits<T>::to_double(N[r])))
-            throw InputError(
+            throw InputError(ErrorKind{"Argument"},
                 "pfqn_qdlin: an infinite population is not supported, closed classes only");
 
     const T zero = num_traits<T>::from_int(0);

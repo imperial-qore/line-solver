@@ -37,7 +37,7 @@ function [Gn,lGn,route]=pfqn_lekt(L,N,Z)
 % the two differ by the constant (1-log(2*pi)/2) - r(N+M), with r the Stirling
 % remainder of a Gamma direction; the common estimator is defined as the KT
 % value, which is the better of the two on interior modes, and the LE side here
-% carries M*(1-log(2*pi)/2) - r(N+M) rather than pfqn_ble's (M-1)*(1-log(2*pi)/2).
+% carries M*(1-log(2*pi)/2) - r(N+M) rather than pfqn_ble's M*(1-log(2*pi)/2) - r(M).
 %
 % ROUTE. The KT side solves an R-dimensional convex problem and an R x R
 % determinant, the LE side an M-dimensional fixed point and an (M-1) x (M-1)
@@ -83,12 +83,12 @@ if isempty(L) || isempty(N) || sum(N)==0 || sum(L(:))<1e-4
     return % pfqn_ble's degenerate branch: the delay term is exact, nothing to shift
 end
 if sum(Z(:)) < GlobalConstants.Zero
-    % the Z=0 branch of pfqn_ble counts M-1 directions; the common estimator
+    % the Z=0 branch of pfqn_ble carries M kappa - r(M); the common estimator
     % carries M kappa - r(N+M), see the header
     eta = sum(N) + M;
-    kappa = 1 - log(2*pi)/2;
-    r = gammaln(eta) - (eta-0.5)*log(eta) + eta - 0.5*log(2*pi);
-    lGn = lGn + kappa - r;
+    rN = gammaln(eta) - (eta-0.5)*log(eta) + eta - 0.5*log(2*pi);
+    rM = gammaln(M) - (M-0.5)*log(M) + M - 0.5*log(2*pi);
+    lGn = lGn + rM - rN;
     Gn = exp(lGn);
 end
 end

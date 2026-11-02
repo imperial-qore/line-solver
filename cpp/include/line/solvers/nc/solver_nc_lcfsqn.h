@@ -100,7 +100,7 @@ NcSolution<T> solver_nc_lcfsqn(const qn::NetworkStruct<T>& sn, const NcSolverOpt
         (void)sn;
         (void)lcfsStat;
         (void)lcfsprStat;
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_nc_lcfsqn: the LCFS closed form reports lG = log(G); this backend has no "
             "transcendental arithmetic");
     } else {
@@ -111,16 +111,16 @@ NcSolution<T> solver_nc_lcfsqn(const qn::NetworkStruct<T>& sn, const NcSolverOpt
         std::vector<int> N(R, 0);
         for (std::size_t r = 0; r < R; ++r) {
             if (std::isinf(sn.classes[r].population))
-                throw UnsupportedError("solver_nc_lcfsqn: requires a closed queueing network");
+                throw UnsupportedError(ErrorKind{"OpenClass"}, "solver_nc_lcfsqn: requires a closed queueing network");
             N[r] = static_cast<int>(std::llround(sn.classes[r].population));
             if (N[r] <= 0) continue;
             const double mu_l = num_traits<T>::to_double(sn.rates(lcfsStat - 1, r));
             const double mu_p = num_traits<T>::to_double(sn.rates(lcfsprStat - 1, r));
             if (!(mu_l > 0.0) || !std::isfinite(mu_l))
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Model"},
                     "solver_nc_lcfsqn: invalid service rate at the LCFS station");
             if (!(mu_p > 0.0) || !std::isfinite(mu_p))
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Model"},
                     "solver_nc_lcfsqn: invalid service rate at the LCFS-PR station");
             alpha[r] = T(num_traits<T>::from_int(1) / sn.rates(lcfsStat - 1, r));
             beta[r] = T(num_traits<T>::from_int(1) / sn.rates(lcfsprStat - 1, r));

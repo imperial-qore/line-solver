@@ -46,14 +46,12 @@
  *       `lastfinite = max(find(isfinite(...)))` is empty, whereupon
  *       `s(ist) = lastfinite` raises "Unable to perform assignment because the
  *       left and right sides have a different number of elements". The ported
- *       pfqn_rd raises NumericError("a station has no finite load-dependent
+ *       pfqn_rd raises NumericError(ErrorKind{"Degenerate"}, "a station has no finite load-dependent
  *       rate") at the same point, which is the same condition with a diagnosis.
- *       CORRECTED, MEASURED: this note previously claimed the failure fires at
- *       the FineTol substitute for t = 0 "in every model tried", so that the
- *       heuristic could not be evaluated at t = 0 at all. That is false. For
- *       the single-delay family MATLAB returns 1.9999999767e-08 through
- *       1.9047620835e-09 at N = 1 to 5 there and the port matches every one.
- *       The condition is real but model-dependent, not universal.
+ *       The condition is model-dependent, not universal: at the FineTol
+ *       substitute for t = 0 the single-delay family evaluates fine, MATLAB
+ *       returning 1.9999999767e-08 through 1.9047620835e-09 at N = 1 to 5 and
+ *       the port matching every one.
  *
  *   (b) A class with population zero at N - e_r. Then Q1(k,s) = 0 for that
  *       class and item 2 above asks for Exp with mean 0, i.e. an infinite rate.

@@ -14,12 +14,8 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 
-import com.quantego.josqp.OSQP;
-import com.quantego.josqp.Model;
 
 import jline.io.Ret;
-import jline.GlobalConstants;
-import jline.VerboseLevel;
 import jline.util.Pair;
 import jline.util.matrix.Matrix;
 import jline.util.matrix.MatrixCell;
@@ -51,34 +47,25 @@ public final class Maph2m_fit {
         List<MatrixCell> maphs = new ArrayList<MatrixCell>();
         List<Double> errors = new ArrayList<Double>();
 
+        // MATLAB propagates the first candidate that fails, so no candidate is skipped here
         for (MatrixCell aph : aphs) {
-            try {
-                Pair<MatrixCell, Matrix> res = maph2m_fit_multiclass(aph, P, backward, null);
-                maphs.add(res.getLeft());
-                Matrix fB = res.getRight();
-                double error = 0.0;
-                for (int c = 0; c < backward.getNumRows(); c++) {
-                    double rel = fB.get(c, 0) / backward.get(c, 0) - 1.0;
-                    error += rel * rel;
-                }
-                errors.add(Double.valueOf(error));
-            } catch (RuntimeException e) {
-                // this candidate APH(2) form admits no feasible marking
-                maphs.add(null);
-                errors.add(Double.valueOf(Double.MAX_VALUE));
+            Pair<MatrixCell, Matrix> res = maph2m_fit_multiclass(aph, P, backward, null);
+            maphs.add(res.getLeft());
+            Matrix fB = res.getRight();
+            double error = 0.0;
+            for (int c = 0; c < backward.getNumRows(); c++) {
+                double rel = fB.get(c, 0) / backward.get(c, 0) - 1.0;
+                error += rel * rel;
             }
+            errors.add(Double.valueOf(error));
         }
 
-        int best = -1;
-        double bestErr = Double.MAX_VALUE;
-        for (int i = 0; i < errors.size(); i++) {
-            if (maphs.get(i) != null && errors.get(i).doubleValue() <= bestErr) {
-                bestErr = errors.get(i).doubleValue();
+        // first minimum, as MATLAB's min
+        int best = 0;
+        for (int i = 1; i < errors.size(); i++) {
+            if (errors.get(i).doubleValue() < errors.get(best).doubleValue()) {
                 best = i;
             }
-        }
-        if (best < 0) {
-            throw new RuntimeException("Fitting MAPH(2,m): feasibility could not be restored");
         }
         return maphs.get(best);
     }
@@ -103,7 +90,7 @@ public final class Maph2m_fit {
         Matrix D0 = aph.get(0);
         Matrix D1 = aph.get(1);
         if (D0.getNumRows() != 2) {
-            throw new IllegalArgumentException("Underlying APH must be of second-order");
+            throw new IllegalArgumentException("Underlying APH must be of second-order.");
         }
         if (D0.get(1, 0) != 0.0) {
             throw new IllegalArgumentException("Underlying APH must be acyclic");
@@ -248,54 +235,14 @@ public final class Maph2m_fit {
     private static double[] solveQP(double[][] H, double[] h, double[][] A, double[] b,
                                     double[][] Aeq, double[] beq, double lb, double ub) {
         int n = h.length;
-        Model.Builder builder = Model.getBuilder();
-        Model.Variable[] vars = new Model.Variable[n];
-        for (int i = 0; i < n; i++) {
-            vars[i] = builder.addVariable().lb(lb).ub(ub);
+        double[] lbv = new double[n];
+        double[] ubv = new double[n];
+        java.util.Arrays.fill(lbv, lb);
+        java.util.Arrays.fill(ubv, ub);
+        QPResult r = M3a_qp.qp(H, h, A, b, Aeq, beq, lbv, ubv);
+        if (!r.success) {
+            throw new RuntimeException("Fitting MAPH(2,m): quadratic programming solver failed");
         }
-        Model.Objective obj = builder.setObjective();
-        for (int i = 0; i < n; i++) {
-            obj.add(h[i], vars[i]);
-            for (int j = i; j < n; j++) {
-                double coeff = (i == j) ? H[i][j] : H[i][j] + H[j][i];
-                if (Math.abs(coeff) > 1e-12) {
-                    obj.add(coeff / 2.0, vars[i], vars[j]);
-                }
-            }
-        }
-        obj.minimize();
-        for (int i = 0; i < A.length; i++) {
-            Model.Constraint ctr = builder.addConstraint();
-            boolean any = false;
-            for (int j = 0; j < n; j++) {
-                if (Math.abs(A[i][j]) > 1e-12) {
-                    ctr.add(A[i][j], vars[j]);
-                    any = true;
-                }
-            }
-            if (any) ctr.leq(b[i]);
-        }
-        for (int i = 0; i < Aeq.length; i++) {
-            Model.Constraint ctr = builder.addConstraint();
-            boolean any = false;
-            for (int j = 0; j < n; j++) {
-                if (Math.abs(Aeq[i][j]) > 1e-12) {
-                    ctr.add(Aeq[i][j], vars[j]);
-                    any = true;
-                }
-            }
-            if (any) ctr.eq(beq[i]);
-        }
-        Model model = builder.build();
-        model.getParam().verbose = GlobalConstants.getVerbose() != VerboseLevel.SILENT;
-        OSQP.Status status = model.solve();
-        if (status != OSQP.Status.SOLVED) {
-            throw new RuntimeException("Fitting MAPH(2,m): quadratic programming solver failed: " + status);
-        }
-        double[] x = new double[n];
-        for (int i = 0; i < n; i++) {
-            x[i] = model.getSolution(vars[i].getIndex());
-        }
-        return x;
+        return r.solution;
     }
 }

@@ -8,6 +8,8 @@ package jline.api.mam;
 import jline.util.matrix.Matrix;
 import jline.util.matrix.MatrixCell;
 
+import jline.io.ErrorId;
+import jline.io.LineUnsupportedException;
 public final class Dmap_moment {
     private Dmap_moment() {}
 
@@ -39,7 +41,7 @@ public final class Dmap_moment {
                         - 6.0 * pi.mult(ImD0inv2).mult(e).toDouble() + m1;
             }
             default:
-                throw new IllegalArgumentException("Moments of order > 3 not implemented for DMAP");
+                throw new LineUnsupportedException(ErrorId.unsupported("MomentOrder"), "Moments of order > 3 not implemented for DMAP");
         }
     }
 

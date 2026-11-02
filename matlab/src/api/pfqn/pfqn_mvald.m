@@ -85,7 +85,8 @@ while n~=-1
     for ist=1:M
         p0 = 1-sum(pi(ist,(1:sum(n))+1,hashpop(n,N)));
         if p0<0
-            if warn
+            % a p0 within round-off of zero (all servers busy) is clamped without calling the recursion unstable
+            if warn && p0 < -GlobalConstants.Zero
                 line_warning(mfilename,'MVA-LD is numerically unstable on this model, LINE will force all probabilities to be non-negative.\n'); 
 %                N
                 warn=false;

@@ -103,11 +103,24 @@ public class Fork extends Node implements Serializable {
      * @param nTasks   the number of tasks emitted on each outgoing link
      */
     public void setTasksPerLink(JobClass jobClass, double nTasks) {
+        setTasksPerLink(jobClass, nTasks, null);
+    }
+
+    /**
+     * Sets the tasks per link for one class on ONE outgoing link, leaving the
+     * other links alone.
+     *
+     * @param jobClass the class the count applies to
+     * @param nTasks   the number of tasks emitted on the link
+     * @param destNode the destination node of the link, or null for every link
+     */
+    public void setTasksPerLink(JobClass jobClass, double nTasks, Node destNode) {
         if (nTasks != 1) {
             line_warning(mfilename(new Object() {}), "The setTasksPerLink feature is experimental and results may be inaccurate for analytical solvers.");
         }
         Forker f = (Forker) this.output;
-        f.tasksPerLinkByDest.add(new Forker.ForkOverride("", jobClass.getIndex(), nTasks));
+        String dest = (destNode == null) ? "" : destNode.getName();
+        f.tasksPerLinkByDest.add(new Forker.ForkOverride(dest, jobClass.getIndex(), nTasks));
     }
 
     /**

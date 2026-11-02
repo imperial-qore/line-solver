@@ -1248,7 +1248,7 @@ def _generate_java_code(sn: Any, model_name: str, output: TextIO, headers: bool)
                     try:
                         scv_ik = map_scv(PH[ist][k])
                         mean_ik = map_mean(PH[ist][k])
-                    except Exception:
+                    except (ValueError, TypeError, IndexError):  # malformed PH entry: no moments to emit
                         continue
                 else:
                     continue

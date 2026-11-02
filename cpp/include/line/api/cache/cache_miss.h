@@ -73,7 +73,7 @@ CacheMissResult<T> cache_miss(const Matrix<T>& gamma, const std::vector<int>& m,
 
     const T Em = cache_erec(gamma, m);
     if (Em == num_traits<T>::from_int(0))
-        throw NumericError("cache_miss: the normalizing constant is zero");
+        throw NumericError(ErrorKind{"Degenerate"}, "cache_miss: the normalizing constant is zero");
 
     CacheMissResult<T> r;
     r.M = cache_erec(gamma, ma) / Em;
@@ -105,6 +105,71 @@ CacheMissResult<T> cache_miss(const Matrix<T>& gamma, const std::vector<int>& m,
 template <class T>
 CacheMissResult<T> cache_miss(const Matrix<T>& gamma, const std::vector<int>& m) {
     return cache_miss(gamma, m, Matrix<T>());
+}
+
+/**
+ * @brief Cost-capped overload, MATLAB's cache_miss(gamma, m, lambda, sigma, cap):
+ * every normalizing constant is the cost-constrained cache_erec(gamma, m,
+ * sigma, cap), and the per-item constants drop item k from sigma as well.
+ * Empty sigma or cap falls back to the unconstrained form, as in the reference.
+ *
+ * @param sigma (n) per-item storage costs
+ * @param cap   (h) per-list storage cost caps
+ */
+template <class T>
+CacheMissResult<T> cache_miss(const Matrix<T>& gamma, const std::vector<int>& m,
+                              const Matrix<T>& lambda, const std::vector<int>& sigma,
+                              const std::vector<int>& cap) {
+    if (sigma.empty() || cap.empty()) return cache_miss(gamma, m, lambda);
+    if (gamma.cols() != m.size())
+        throw InputError("cache_miss: gamma and m disagree on the number of lists");
+    if (m.empty()) throw InputError("cache_miss: empty capacity vector");
+    if (sigma.size() != gamma.rows())
+        throw InputError("cache_miss: sigma and gamma disagree on the number of items");
+
+    std::vector<int> ma = m;
+    ma[0] += 1;
+
+    const T Em = cache_erec(gamma, m, sigma, cap);
+    if (Em == num_traits<T>::from_int(0))
+        throw NumericError(ErrorKind{"Degenerate"}, "cache_miss: the normalizing constant is zero");
+
+    CacheMissResult<T> r;
+    r.M = cache_erec(gamma, ma, sigma, cap) / Em;
+    if (lambda.empty()) return r;
+
+    const std::size_t u = lambda.rows();
+    const std::size_t n = gamma.rows();
+    if (lambda.cols() != n)
+        throw InputError("cache_miss: lambda and gamma disagree on the number of items");
+
+    r.pi0.assign(n, num_traits<T>::from_int(0));
+    for (std::size_t k = 0; k < n; ++k) {
+        std::vector<int> sigma_others;
+        sigma_others.reserve(n - 1);
+        for (std::size_t i = 0; i < n; ++i)
+            if (i != k) sigma_others.push_back(sigma[i]);
+        r.pi0[k] = cache_erec(detail::gamma_without_row(gamma, k), m, sigma_others, cap) / Em;
+    }
+
+    r.MU.assign(u, num_traits<T>::from_int(0));
+    for (std::size_t v = 0; v < u; ++v)
+        for (std::size_t k = 0; k < n; ++k) r.MU[v] += lambda(v, k) * r.pi0[k];
+
+    r.MI.assign(n, num_traits<T>::from_int(0));
+    for (std::size_t k = 0; k < n; ++k) {
+        T s = num_traits<T>::from_int(0);
+        for (std::size_t v = 0; v < u; ++v) s += lambda(v, k);
+        r.MI[k] = s * r.pi0[k];
+    }
+    return r;
+}
+
+/** Cost-capped overload without request rates. */
+template <class T>
+CacheMissResult<T> cache_miss(const Matrix<T>& gamma, const std::vector<int>& m,
+                              const std::vector<int>& sigma, const std::vector<int>& cap) {
+    return cache_miss(gamma, m, Matrix<T>(), sigma, cap);
 }
 
 }  // namespace cache

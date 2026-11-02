@@ -375,7 +375,7 @@ Cx<T> cx_scale(const Cx<T>& a, const T& s) {
 template <class T>
 Cx<T> cx_div(const Cx<T>& a, const Cx<T>& b) {
     const T d = T(b.re * b.re + b.im * b.im);
-    if (d == num_traits<T>::from_int(0)) throw NumericError("cx_div: division by zero");
+    if (d == num_traits<T>::from_int(0)) throw NumericError(ErrorKind{"Degenerate"}, "cx_div: division by zero");
     return Cx<T>(T(T(a.re * b.re + a.im * b.im) / d), T(T(a.im * b.re - a.re * b.im) / d));
 }
 

@@ -10,7 +10,7 @@ import java.util.Scanner;
 /**
  * Examples demonstrating state probability computations in queueing networks.
  * 
- * This class provides Java implementations corresponding to the example notebooks
+ * Provides Java implementations corresponding to the example notebooks
  * in jline.examples.java.advanced.stateProbabilities package.
  */
 public class StateProbabilitiesExamples {

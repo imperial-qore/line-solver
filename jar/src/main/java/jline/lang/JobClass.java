@@ -5,6 +5,9 @@
 
 package jline.lang;
 
+import jline.io.ErrorId;
+import jline.io.LineUnsupportedException;
+import jline.io.LineInputException;
 import static jline.GlobalConstants.Inf;
 
 import jline.lang.constant.BalkingStrategy;
@@ -308,6 +311,23 @@ public class JobClass extends NetworkElement implements Serializable {
     }
 
     /**
+     * The refusal of RENEGING on a CLOSED class (LINE:input:Model), one sentence for JobClass.setPatience,
+     * Station.setPatience and the struct refresh (MATLAB closedRenegingRefusal). A renege removes the waiting job from
+     * the network, which a closed population cannot do; solvers disagreed with no warning before it was refused (Delay
+     * -> FCFS, N=4, Exp(0.5) patience: CTMC dropped the transition, SSA/JMT/LDES destroyed jobs down to one).
+     *
+     * @param classname the class name
+     * @param where     "" or a location suffix such as {@code at queue "Q"} with a leading space
+     * @return the exception to throw
+     */
+    public static LineInputException closedRenegingRefusal(String classname, String where) {
+        return new LineInputException(ErrorId.input("Model"), String.format("Class \"%s\" is closed, but reneging%s "
+                + "removes a waiting job from the network, which would change a closed population. Reneging is defined for "
+                + "open classes only; model the abandonment as a routing (e.g. a probabilistic exit back to the reference "
+                + "station) or use an open class.", classname, where));
+    }
+
+    /**
      * Sets the global impatience type and distribution for this job class.
      * This applies to all queues unless overridden by a queue-specific patience setting.
      *
@@ -331,10 +351,13 @@ public class JobClass extends NetworkElement implements Serializable {
 
         // BALKING through setPatience is not supported - use setBalking() with BalkingStrategy instead
         if (impatienceType == ImpatienceType.BALKING) {
-            throw new UnsupportedOperationException(
+            throw new LineUnsupportedException(ErrorId.unsupported("Balking"), 
                 "BALKING is not supported via setPatience (timer-based). " +
                 "Use setBalking(BalkingStrategy, thresholds) for state-based balking, " +
                 "or use ImpatienceType.RENEGING for timer-based abandonment.");
+        }
+        if (impatienceType == ImpatienceType.RENEGING && this instanceof ClosedClass) {
+            throw closedRenegingRefusal(this.getName(), "");
         }
 
         // Validate distribution type

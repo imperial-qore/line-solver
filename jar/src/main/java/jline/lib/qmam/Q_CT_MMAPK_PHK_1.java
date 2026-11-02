@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
+import jline.io.InputOutput;
 import jline.lib.smc.Stat;
 import jline.util.matrix.ComplexMatrix;
 import jline.util.matrix.Matrix;
@@ -24,6 +25,8 @@ public final class Q_CT_MMAPK_PHK_1 {
         int m = D0.getNumRows();
         if (D.size() != K) throw new IllegalArgumentException("Number of D matrices must equal number of service types");
         if (S.size() != K) throw new IllegalArgumentException("Number of S matrices must equal number of service types");
+        Q_ParsePara.ctMmapk(D0, "D0", D, "D");
+        for (int i = 0; i < K; i++) Q_ParsePara.ctPh(alpha.get(i), "alpha_" + (i + 1), S.get(i), "S_" + (i + 1));
 
         int[] smk = new int[K + 1];
         smk[0] = 0;
@@ -91,21 +94,21 @@ public final class Q_CT_MMAPK_PHK_1 {
         Matrix D0eye = D0.kron(Matrix.eye(mser));
         Matrix Told = Matrix.zeros(mtot, mtot);
         Matrix Tnew = eyeTser.copy();
-        Matrix L;
+        Matrix L = null;
 
         if ("Direct".equals(options.mode)) {
             Matrix eyeD0eye = Matrix.eye(mtot).kron(D0eye);
             while (Matrix.infNorm(Told.sub(Tnew)) > 1e-10) {
                 Told = Tnew.copy();
-                Matrix kronTI = Tnew.transpose().kron(Matrix.eye(mtot));
-                Matrix system = kronTI.add(eyeD0eye);
+                // MATLAB: L=-vec(I)'*M^(-1), M=kron(Tnew',I)+eyeD0eye, i.e. M'*L'=-vec(I); then L=reshape(L,mtot,mtot)'
+                Matrix system = Tnew.transpose().kron(Matrix.eye(mtot)).add(eyeD0eye).transpose();
                 Matrix negEyeVec = new Matrix(mtot * mtot, 1);
                 for (int i = 0; i < mtot; i++) negEyeVec.set(i * mtot + i, 0, -1.0);
                 Matrix Lvec = new Matrix(mtot * mtot, 1);
                 Matrix.solve(system, negEyeVec, Lvec);
                 L = new Matrix(mtot, mtot);
                 for (int i = 0; i < mtot; i++) {
-                    for (int j = 0; j < mtot; j++) L.set(i, j, Lvec.get(j * mtot + i, 0));
+                    for (int j = 0; j < mtot; j++) L.set(i, j, Lvec.get(i * mtot + j, 0));
                 }
                 Tnew = eyeTser.add(L.mult(LM));
             }
@@ -119,10 +122,6 @@ public final class Q_CT_MMAPK_PHK_1 {
                 Tnew = eyeTser.add(L.mult(LM));
             }
         }
-
-        java.util.Map<String, ComplexMatrix> schur = Q_Sylvest.schurDecomposition(D0);
-        L = Q_Sylvest.qSylvest(Q_Sylvest.kronEye(schur.get("U"), mser),
-                Q_Sylvest.kronEye(schur.get("T"), mser), Tnew);
 
         Matrix thetaTot = new Matrix(1, mtot);
         for (int i = 0; i < K; i++) {
@@ -194,35 +193,68 @@ public final class Q_CT_MMAPK_PHK_1 {
         for (int j = 0; j < nz; j++) waitOverall.set(0, j, waitOverallFull.get(nonzIndices.get(j), 0));
         waitAlpha.add(waitOverall);
 
-        List<Double> qlTList = new ArrayList<Double>();
-        qlTList.add(1 - load);
-
-        Matrix Cn = Tnew.copy();
-        Matrix Ln = Matrix.zeros(mtot, mtot);
-        Matrix DsumEye = Dsum.sub(D0).kron(Matrix.eye(mser));
+        // Overall queue length: solve Tnew*Ln+Ln*kron(D0,I)=-Cn, with Cn=Tnew then Ln*kron(Dsum-D0,I)
+        java.util.Map<String, Matrix> hessT = Tnew.hess();
+        Matrix V = hessT.get("V");
+        Matrix NBAR = hessT.get("H");
         java.util.Map<String, ComplexMatrix> schurTotal = Q_Sylvest.schurDecomposition(D0);
         ComplexMatrix Utot = Q_Sylvest.kronEye(schurTotal.get("U"), mser);
         ComplexMatrix Trtot = Q_Sylvest.kronEye(schurTotal.get("T"), mser);
+        Matrix DsumEye = Dsum.sub(D0).kron(Matrix.eye(mser));
 
+        List<Double> qlTList = new ArrayList<Double>();
+        qlTList.add(1 - load);
+        Matrix Cn = Tnew.copy();
         int n = 1;
         double sumQl = 1 - load;
         while (sumQl < 1 - 1e-10 && n < 1 + options.maxNumComp) {
-            Ln = Q_Sylvest.qSylvest(Utot, Trtot, Cn);
+            Matrix Ln = Q_Sylvest.qSylvest(Utot, Trtot, V, NBAR, Cn);
             Cn = Ln.mult(DsumEye);
             double qlVal = -load * thetaTot.mult(Ln.sumRows()).get(0, 0);
             qlTList.add(qlVal);
             sumQl += qlVal;
             n++;
         }
+        if (n == 1 + options.maxNumComp) {
+            InputOutput.line_warning("Q_CT_MMAPK_PHK_1", "Maximum Number of Components " + (n - 1) + " reached");
+        }
 
         Matrix qlTotal = new Matrix(1, qlTList.size());
         for (int i = 0; i < qlTList.size(); i++) qlTotal.set(0, i, qlTList.get(i));
 
+        // Per-type queue length: L(0) solves Tnew*L+L*(Dsum-Dk)=-I, L(n) the same with -L(n-1)*kron(Dk,I) as RHS
         List<Matrix> qlPerType = new ArrayList<Matrix>();
         for (int t = 0; t < K; t++) {
-            double scaleFactor = lambdas[t] / lambda;
-            Matrix qlType = new Matrix(1, qlTotal.getNumCols());
-            for (int i = 0; i < qlTotal.getNumCols(); i++) qlType.set(0, i, qlTotal.get(0, i) * scaleFactor);
+            Matrix ek = Matrix.zeros(mser, 1);
+            for (int r = smk[t]; r < smk[t + 1]; r++) ek.set(r, 0, 1.0);
+            ek = Matrix.ones(m, 1).kron(ek);
+            Matrix nek = Matrix.ones(mtot, 1).sub(ek);
+            java.util.Map<String, ComplexMatrix> schurK = Q_Sylvest.schurDecomposition(Dsum.sub(D.get(t)));
+            ComplexMatrix Uk = Q_Sylvest.kronEye(schurK.get("U"), mser);
+            ComplexMatrix Trk = Q_Sylvest.kronEye(schurK.get("T"), mser);
+            Matrix DkEye = D.get(t).kron(Matrix.eye(mser));
+
+            List<Double> qlK = new ArrayList<Double>();
+            qlK.add(1 - load);
+            double sumQlK = 1 - load;
+            n = 1;
+            Cn = Tnew.copy();
+            while (sumQlK < 1 - 1e-10 && n < 1 + options.maxNumComp) {
+                Matrix Ln = Q_Sylvest.qSylvest(Uk, Trk, V, NBAR, Cn);
+                Cn = Ln.mult(DkEye);
+                Matrix thetaLn = thetaTot.mult(Ln);
+                double atN = -load * thetaLn.mult(nek).get(0, 0);
+                double atNext = -load * thetaLn.mult(ek).get(0, 0);
+                qlK.set(n - 1, qlK.get(n - 1) + atN);
+                qlK.add(atNext);
+                sumQlK += atN + atNext;
+                n++;
+            }
+            if (n == 1 + options.maxNumComp) {
+                InputOutput.line_warning("Q_CT_MMAPK_PHK_1", "Maximum Number of Components " + (n - 1) + " reached");
+            }
+            Matrix qlType = new Matrix(1, qlK.size());
+            for (int i = 0; i < qlK.size(); i++) qlType.set(0, i, qlK.get(i));
             qlPerType.add(qlType);
         }
 

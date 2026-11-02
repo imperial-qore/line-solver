@@ -4,6 +4,8 @@
  */
 package jline.solvers.nc.handlers;
 
+import jline.io.LineUnsupportedException;
+import jline.io.ErrorId;
 import jline.api.pfqn.nc.Pas_swap2order;
 import jline.api.pfqn.nc.Pfqn_pas_is;
 import jline.lang.NetworkStruct;
@@ -89,12 +91,12 @@ public final class Solver_nc_pas_is {
         // ---- reject class switching (P&S rank rates are per raw class) ------
         for (int c = 0; c < sn.nchains; c++) {
             if (sn.inchain.get(c).getNumElements() > 1) {
-                throw new RuntimeException("solver_nc_pas_is requires one class per chain (no class switching).");
+                throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("Structure"), "solver_nc_pas_is requires one class per chain (no class switching).");
             }
         }
         for (int r = 0; r < sn.njobs.getNumElements(); r++) {
             if (Double.isInfinite(sn.njobs.get(r))) {
-                throw new RuntimeException("solver_nc_pas_is requires a closed queueing network.");
+                throw new LineUnsupportedException(ErrorId.unsupported("OpenClass"), "solver_nc_pas_is requires a closed queueing network.");
             }
         }
         if (M != 2) {
@@ -111,7 +113,7 @@ public final class Solver_nc_pas_is {
         for (int ist = 0; ist < M; ist++) {
             SchedStrategy s = sn.sched.get(sn.stations.get(ist));
             if (s != SchedStrategy.PAS && s != SchedStrategy.OI) {
-                throw new RuntimeException("solver_nc_pas_is requires both stations to be OI/PAS (station " + ist + " is not).");
+                throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("Scheduling"), "solver_nc_pas_is requires both stations to be OI/PAS (station " + ist + " is not).");
             }
             Node node = sn.nodes.get((int) sn.stationToNode.get(ist));
             NodeParam np = (sn.nodeparam != null) ? sn.nodeparam.get(node) : null;

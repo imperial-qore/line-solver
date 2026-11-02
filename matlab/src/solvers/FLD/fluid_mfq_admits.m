@@ -4,10 +4,8 @@ function [bool, reason, isAoI] = fluid_mfq_admits(sn)
 % @brief Can the 'mfq' method (and its alias 'aoi') run here?
 %
 % The Markovian fluid queue answers ONE open station, Source -> Queue -> Sink.
-% SOLVER_FLUID_ANALYZER used to fall back to the matrix method on any other
-% shape, and SOLVER_MFQ_PRIO did the same inside its own branch, so a caller's
-% 'mfq' label was answered by a different algorithm under that label. A listed
-% name must run as itself, so the shapes are refused by name instead.
+% A listed name must run as itself, so any other shape is refused by name
+% rather than answered by the matrix method under the 'mfq' label.
 %
 % Three arms, tried in the analyzer's own order:
 %   the age-of-information shape (AOI_IS_AOI): one open class, one server, a
@@ -16,8 +14,7 @@ function [bool, reason, isAoI] = fluid_mfq_admits(sn)
 %     is exempt for the same reason.
 %   the priority branch (SOLVER_MFQ_PRIO), taken when the classes carry
 %     distinct priorities: a class-independent service rate, a MAP {D0,D1}
-%     arrival for every open class, at least one of them modulated. Each of
-%     those used to be a silent fallback inside the branch.
+%     arrival for every open class, at least one of them modulated.
 %   the plain branch (SOLVER_MFQ), which reads the arrival and service
 %     processes of class 1 only, so it is stated for ONE open class.
 % Closed classes are refused by the feature set (SolverFLD.getMethodFeatureSet)

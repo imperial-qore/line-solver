@@ -11,6 +11,7 @@ station s; ``T[s][i]`` is its (fsz_s, fsz_s) PH subgenerator; ``R[i]`` is the
 import numpy as np
 
 from .retrieval_fpi import retrieval_fpi
+from line_solver.api.io.errors import LineUnsupportedError
 
 
 def _ph_mean(al, Tm):
@@ -39,14 +40,14 @@ def retrieval_fpi_latency(m, lambda_, gamma, alpha, T, R, station_type):
     for s in range(S):
         st = station_type[s]
         if st not in ("IS", "PS", "SIRO", "FCFS", "LCFSPR"):
-            raise RuntimeError("retrieval_fpi_latency supports only IS, PS, SIRO, FCFS and LCFSPR stations; got %s" % st)
+            raise LineUnsupportedError("retrieval_fpi_latency supports only IS, PS, SIRO, FCFS and LCFSPR stations; got %s" % st, error_id='LINE:unsupported:Scheduling')
         if st in ("SIRO", "FCFS") and fsz[s] > 1:
-            raise RuntimeError("retrieval_fpi_latency supports SIRO/FCFS only with exponential (single-phase) service; station %d" % s)
+            raise LineUnsupportedError("retrieval_fpi_latency supports SIRO/FCFS only with exponential (single-phase) service; station %d" % s, error_id='LINE:unsupported:NonExponential')
         if st in ("SIRO", "FCFS"):
             tau0 = _ph_mean(alpha[s][0], T[s][0])
             for i in range(1, n):
                 if abs(_ph_mean(alpha[s][i], T[s][i]) - tau0) > 1e-9 * max(tau0, 1e-300):
-                    raise RuntimeError("retrieval_fpi_latency requires identical per-class rates at SIRO/FCFS station %d" % s)
+                    raise LineUnsupportedError("retrieval_fpi_latency requires identical per-class rates at SIRO/FCFS station %d" % s, error_id='LINE:unsupported:Structure')
 
     is_is = [station_type[s] == "IS" for s in range(S)]
     ps_idx = [s for s in range(S) if not is_is[s]]
@@ -108,6 +109,8 @@ def retrieval_fpi_latency(m, lambda_, gamma, alpha, T, R, station_type):
         M2 = 2.0 * float(pe @ x2)
         d[i] = phi[i] * lambda_[i] * M2 / (2 * M1)
 
+    # Paper eq. latency tot: Z averages over ALL read requests (a hit waits 0), so the
+    # denominator is the total request rate sum_i lambda_i, not the rate into the retrieval system.
     num = float(np.sum(phi + d))
-    den = float(np.sum(lambda_ * (phi + pi0)))
+    den = float(np.sum(lambda_))
     return num / den, d, phi, pi0

@@ -58,7 +58,7 @@ if M==2 && all(isinf(N))
                 idx_q = ist;
                 is_ps = true;
             otherwise
-                line_error(mfilename,'Unsupported scheduling strategy');
+                line_error('LINE:unsupported:Scheduling', mfilename,'Unsupported scheduling strategy');
         end
     end
 
@@ -106,7 +106,7 @@ if M==2 && all(isinf(N))
                 RD{idx_q,k} = [[0; Dist{k}(:)], X(:)];
             end
         else
-            line_error(mfilename,'SolverMAM requires either identical priorities or all distinct priorities');
+            line_error('LINE:unsupported:Structure', mfilename,'SolverMAM requires either identical priorities or all distinct priorities');
         end
     else
         RD = cell(M,K);
@@ -116,7 +116,7 @@ if M==2 && all(isinf(N))
             % Check that service processes are exponential (M)
             for k=1:K
                 if size(S{k},1) ~= 1
-                    line_error(mfilename,'PS queue requires exponential (Markovian) service times');
+                    line_error('LINE:unsupported:Distribution', mfilename,'PS queue requires exponential (Markovian) service times');
                 end
             end
 
@@ -158,7 +158,7 @@ if M==2 && all(isinf(N))
 
                 % Check if all service rates are equal (required for current implementation)
                 if any(abs(mu_vec - mu_vec(1)) > GlobalConstants.FineTol)
-                    line_error(mfilename,'Multi-class PS currently requires identical service rates');
+                    line_error('LINE:unsupported:SchedStrategy_PS', mfilename,'Multi-class PS currently requires identical service rates');
                 end
                 mu = mu_vec(1);
 

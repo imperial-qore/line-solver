@@ -104,7 +104,7 @@ if length(N) ~= R
     line_error(mfilename,'visit matrix and population vector have different number of classes');
 end
 if any(isinf(N))
-    line_error(mfilename,'pfqn_sens_respt requires a closed population');
+    line_error('LINE:unsupported:OpenClass', mfilename,'pfqn_sens_respt requires a closed population');
 end
 if any(b < 1)
     line_error(mfilename,'the number of servers must be at least one at every station');

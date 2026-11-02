@@ -22,6 +22,8 @@ Reference: K. Kant, "MVA approximations for SJN scheduling", Performance Evaluat
 
 import numpy as np
 from scipy.special import gammainc, gammaincc, gammaln
+from ..io.errors import LineNumericalError, LineNumericalValueError
+from line_solver.api.io.errors import LineInputError, LineNumericalError
 
 __all__ = ['pfqn_mvasjn', 'pfqn_amvasjn', 'SjnOptions', 'SjnStarvationError']
 
@@ -244,9 +246,9 @@ def _station(m, r, g, S, scv, V, st, beta, useprio, prio):
         b = 0.0
         c = 0.0
     elif slope < 0:
-        raise ValueError('the conditional waiting time at SJN station %d decreases in the job '
+        raise LineNumericalValueError('the conditional waiting time at SJN station %d decreases in the job '
                          'size, which the discipline forbids: the recursion has become '
-                         'numerically unstable.' % m)
+                         'numerically unstable.' % m, error_id='LINE:numerical:Instability')
     else:
         c = slope / b
     phi = _cumsimpson(W * g.x * g.f[:, r], g.dx)
@@ -284,8 +286,8 @@ def _cap(C, L, N, Z, sjnset, umax):
     if nsjn == 0:
         return C, X, kappa, bound
     if umax >= 1:
-        raise ValueError('the utilization cap must be strictly below one, the response time '
-                         'equation is singular at one')
+        raise LineInputError('the utilization cap must be strictly below one, the response time '
+                         'equation is singular at one', error_id='LINE:input:Argument')
 
     def rho_at(m, wq, kap):
         saved = C[m, :].copy()
@@ -354,8 +356,12 @@ def _args(L, N, Z, scv, sjnset, V, options):
     return M, R, L, N, Z, scv, sjn, V, S, options
 
 
-class SjnStarvationError(RuntimeError):
-    """The SJN waiting time equation has no solution at this population."""
+class SjnStarvationError(LineNumericalError):
+    """The SJN waiting time equation has no solution at this population.
+
+    ``LINE:numerical:SjnStarvation``; still a ``RuntimeError``, as before.
+    """
+    default_kind = 'SjnStarvation'
 
 
 def _warn_capped(umax):

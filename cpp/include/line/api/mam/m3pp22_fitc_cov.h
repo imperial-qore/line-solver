@@ -138,7 +138,7 @@ M3pp22FitcCovResult<T> m3pp22_fitc_approx_cov_multiclass(const Map<T>& mmpp,
     const T w3 = (r1 + r2) / (l2 * r1);
     const T w4 = (l1 * r2) / (l2 * r1);
     if (w2 == zero)
-        throw NumericError("m3pp22_fitc_approx_cov_multiclass: the covariance is linear in the "
+        throw NumericError(ErrorKind{"Degenerate"}, "m3pp22_fitc_approx_cov_multiclass: the covariance is linear in the "
                            "marking probability, so the reference's two-root inversion degenerates");
 
     const T inf = num_traits<T>::from_double(1.0 / 0.0);
@@ -213,7 +213,7 @@ M3pp22FitcCovResult<T> m3pp22_fitc_approx_cov_multiclass(const Map<T>& mmpp,
     }
 
     if (infeasible1 && infeasible2)
-        throw NumericError("m3pp22_fitc_approx_cov_multiclass: empty feasibility region");
+        throw NumericError(ErrorKind{"Infeasible"}, "m3pp22_fitc_approx_cov_multiclass: empty feasibility region");
 
     T sigma = zero;
     int root = 0;
@@ -241,7 +241,7 @@ M3pp22FitcCovResult<T> m3pp22_fitc_approx_cov_multiclass(const Map<T>& mmpp,
 
     const T disc = w1 * w1 - four * w2 * (w0 - sigma);
     if (disc < zero)
-        throw NumericError("m3pp22_fitc_approx_cov_multiclass: negative discriminant after "
+        throw NumericError(ErrorKind{"Infeasible"}, "m3pp22_fitc_approx_cov_multiclass: negative discriminant after "
                            "clamping the covariance");
     const T rt = num_sqrt(disc);
     T q2 = root == 1 ? T((-w1 + rt) / (two * w2)) : T((-w1 - rt) / (two * w2));
@@ -249,7 +249,7 @@ M3pp22FitcCovResult<T> m3pp22_fitc_approx_cov_multiclass(const Map<T>& mmpp,
 
     const T tol = num_traits<T>::from_double(1e-8);
     if (!(q1 >= tol && q1 <= one + tol && q2 >= tol && q2 <= one + tol))
-        throw NumericError("m3pp22_fitc_approx_cov_multiclass: the marking probabilities left "
+        throw NumericError(ErrorKind{"Infeasible"}, "m3pp22_fitc_approx_cov_multiclass: the marking probabilities left "
                            "the unit box");
     if (q1 < zero) q1 = zero;
     if (q1 > one) q1 = one;

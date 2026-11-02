@@ -41,7 +41,7 @@ template <class T>
 T fj_synch_delay(const T& lambda, const T& mu) {
     const T one = num_traits<T>::from_int(1);
     const T rho = lambda / mu;
-    if (rho >= one) throw NumericError("fj_synch_delay: unstable system, rho = lambda/mu >= 1");
+    if (rho >= one) throw NumericError(ErrorKind{"Instability"}, "fj_synch_delay: unstable system, rho = lambda/mu >= 1");
     const T R_rho = qsys::qsys_mm1(lambda, mu).W;
     return num_traits<T>::from_rational(1, 2) * (one - rho / num_traits<T>::from_int(4)) * R_rho;
 }

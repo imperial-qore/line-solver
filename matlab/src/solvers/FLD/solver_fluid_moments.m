@@ -55,7 +55,7 @@ if isfield(options,'config') && isfield(options.config,'moment_maxstate') && ~is
     maxstate = options.config.moment_maxstate;
 end
 if terms.nstate > maxstate
-    line_error(mfilename,sprintf(['The moment-closure methods solve a %dx%d Lyapunov equation, above the ' ...
+    line_error('LINE:numerical:StateSpace', mfilename,sprintf(['The moment-closure methods solve a %dx%d Lyapunov equation, above the ' ...
         'limit of %d set by options.config.moment_maxstate. Raise that limit or use ' ...
         'options.method=''closing''.'], terms.nstate, terms.nstate, maxstate));
 end
@@ -71,25 +71,16 @@ outer_max = 20;
 if isfield(options,'iter_max') && ~isempty(options.iter_max)
     outer_max = min(outer_max, max(2, options.iter_max));
 end
-% THE CLOSURE IS JUDGED AT 1e-8 RELATIVE, so it must not stop at 1e-3. This
-% loop used to converge to CoarseTol, and that is not a fixed point to two
-% hosts: measured on mqn_singleserver_ps, QLen at Queue1/OpenClass came back
-%
-%   iter_tol   picard03        picard06        cross-host relative
-%   1e-3       42.396178997    42.818762547    9.9e-03  (picard03 declined)
-%   1e-4       42.820613986    42.820611415    6.0e-08
-%   1e-6       42.820599087    42.820598896    4.5e-09
-%   1e-8       42.820599087    42.820598828    6.1e-09
-%
-% so 1e-6 is the loosest that lands inside the 1e-8 gate RUNTESTEXAMPLE holds
-% SolverFLD to, and it costs ~20% over 1e-4 on that model. MIN, not plain
+% THE CLOSURE IS JUDGED AT 1e-8 RELATIVE, so it must not stop at 1e-3: at
+% CoarseTol the fixed point differs across hosts by 1e-2 relative on
+% mqn_singleserver_ps. 1e-6 is the loosest tolerance that lands inside the 1e-8
+% gate RUNTESTEXAMPLE holds SolverFLD to, at ~20% over 1e-4. MIN, not plain
 % assignment, so a caller asking for TIGHTER still gets it, exactly as
 % OUTER_MAX above is bounded by ITER_MAX.
 %
-% It governs the INNER mean solve too, through MEANOPT below. That is not
-% incidental: the transient non-hyperbolic iterate this method used to abort on
-% was an artefact of a loosely converged inner solve, so tightening the outer
-% loop alone would leave the abort in place.
+% It governs the INNER mean solve too, through MEANOPT below: a loosely
+% converged inner solve produces spurious non-hyperbolic iterates, so tightening
+% the outer loop alone is not enough.
 mom_tol = 1e-6;
 if isfield(options,'iter_tol') && ~isempty(options.iter_tol)
     mom_tol = min(mom_tol, options.iter_tol);
@@ -111,15 +102,12 @@ covsolve = covblk;
 shareSched = terms.sched == SchedStrategy.PS | terms.sched == SchedStrategy.FCFS | ...
     terms.sched == SchedStrategy.DPS | terms.sched == SchedStrategy.GPS;
 % A DELAY STATION HAS NO min() TO CLOSE, so its variance must never reach the
-% drift -- only the report. This mask used to be applied to SIGMA2DRIFT after
-% the loop and nowhere inside it, so every mean solve of the fixed point ran
-% with the delay variance switched on. The rate factor there is mu*n, which the
+% drift -- only the report, and the mask must be applied INSIDE the loop, to
+% every mean solve of the fixed point. The delay rate factor is mu*n, which the
 % Gaussian correction turns into something that does not vanish with n: the
 % coordinate is driven NEGATIVE, the drift is conservative so another
-% coordinate grows to match, and the trajectory leaves the simplex for good. On
-% CQN_Cox_CS_9 (Delay + PS + PS(c=5), N=6) the first window past sigma2 = 0
-% moved 8.7e3 of mass and the drift norm reached 5.4e9; with NonNegative on,
-% the integrator hid the blow-up by clamping and simply never returned.
+% coordinate grows to match, and the trajectory leaves the simplex for good
+% (with NonNegative on, the integrator clamps and never returns).
 noDriftVar = false(M,1);
 for i = 1:M
     noDriftVar(i) = terms.sched(i) == SchedStrategy.INF || terms.sched(i) == SchedStrategy.EXT;
@@ -130,14 +118,9 @@ for outer = 1:outer_max
     % this iterate landed on; a fixed point that fails it is a model this
     % closure cannot answer. An INTERMEDIATE iterate that fails it is not --
     % it is a variance step that overshot, and the alternation has not finished.
-    % Letting one abort the solve threw away answers the method can reach:
-    % mqn_singleserver_ps ran iterate 1 at maxRealEig = -4.93e-03 (stable),
-    % iterate 2 at +1.07e+01 (declined here), and the fixed point the fallback
-    % then converged to was stable at -4.92e-03 -- one excursion between two
-    % stable states. Worse, which side of it an iterate lands on is decided by
-    % the host's last bits, so the SAME model answered 42.3962 on picard03 and
-    % picard06 and 42.8207 on picard09, a 1e-2 relative spread against a 1e-8
-    % gate. So an iterate that fails RETREATS toward the last variance that
+    % Letting one abort the solve throws away answers the method can reach, and
+    % which side of the excursion an iterate lands on is decided by the host's
+    % last bits. So an iterate that fails RETREATS toward the last variance that
     % succeeded, halving the step until the LNA is defined again; only a step
     % below DAMP_MIN, i.e. a failure arbitrarily close to an accepted point,
     % is the model's own non-hyperbolicity and still throws.
@@ -184,10 +167,10 @@ for outer = 1:outer_max
                     local_lyapunov(terms.jacFcn(xs, sigma2solve, covsolve), ...
                         terms.ratesFcn(xs, sigma2solve, covsolve), terms);
                 catch me
-                    if ~strcmp(me.identifier, 'LINE:FluidNonHyperbolic')
+                    if ~strcmp(me.identifier, 'LINE:numerical:FluidNonHyperbolic')
                         rethrow(me);
                     end
-                    throw(MException('LINE:FluidNonHyperbolic', ...
+                    throw(MException('LINE:numerical:FluidNonHyperbolic', ...
                         ['[%s.m] The fluid fixed point sits on the saturation kink of station %d ' ...
                         '(population equals its %g servers) and the two one-sided drift Jacobians ' ...
                         'there disagree on hyperbolicity, so which of them the linear noise ' ...
@@ -208,7 +191,7 @@ for outer = 1:outer_max
             % point. That failure IS the model's, and must cost one solve, not
             % seven -- every model that legitimately declines does so right here.
             atSeed = norm(sigma2 - sigma2ok, 1) == 0 && all(cellfun(@isempty, covblk));
-            if ~strcmp(me.identifier, 'LINE:FluidNonHyperbolic') || step <= damp_min || atSeed
+            if ~strcmp(me.identifier, 'LINE:numerical:FluidNonHyperbolic') || step <= damp_min || atSeed
                 rethrow(me);
             end
             step = step/2;
@@ -303,13 +286,18 @@ if any(strcmp(method, {'refined','fld.refined'}))
     else
         refinement = fluid_refine_meanfield(xmf, sigma2drift, Sigma, terms, covdrift);
     end
+    % the rates and factors are refined to the same order as the mean, since
+    % reading them at x* + V breaks flow balance; see FLUID_REFINE_OBSERVABLE
+    r = fluid_refine_observable(terms.ratesFcn, terms.ratesFcn(xmf, sigma2mf, cell(M,1)), ...
+        xmf, refinement, sigma2drift, Sigma, covdrift);
+    gref = fluid_refine_observable(terms.factorFcn, terms.factorFcn(xmf, sigma2mf, cell(M,1)), ...
+        xmf, refinement, sigma2drift, Sigma, covdrift);
     x = xmf + refinement;
     x(x < 0) = 0;
     % the corrected point is a correction OF the mean-field fixed point, so
-    % its rates are read with the mean-field (zero) variance
+    % anything else read at it uses the mean-field (zero) variance
     sigma2drift = sigma2mf;
     covdrift = cell(M,1);
-    r = terms.ratesFcn(x, sigma2drift, covdrift);
     for i = 1:M
         blk = terms.stationBlock{i};
         if ~isempty(blk)
@@ -321,7 +309,11 @@ else
 end
 
 % -- performance measures, read back from the event representation -----------
-gfac = terms.factorFcn(x, sigma2drift, covdrift);
+if ~isempty(refinement)
+    gfac = gref;
+else
+    gfac = terms.factorFcn(x, sigma2drift, covdrift);
+end
 
 % a load-dependent station clears alpha(n) times the nominal work, so its
 % utilization normalises by the peak scaling (T*S/peak, as in the CTMC)

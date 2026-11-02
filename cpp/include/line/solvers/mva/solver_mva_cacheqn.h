@@ -51,7 +51,7 @@ MvaSolution<T> solver_mva_cacheqn_analyzer(const qn::NetworkStruct<T>& L, const 
                                            qn::NetworkStruct<T>* refreshed_out = nullptr,
                                            MvaCacheqnCacheOutputs<T>* cache_out = nullptr) {
     if constexpr (!num_traits<T>::has_transcendental) {
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_mva_cacheqn_analyzer: the integrated caching-queueing decomposition needs "
             "transcendental arithmetic; rerun with --arith double or --arith real");
     } else {

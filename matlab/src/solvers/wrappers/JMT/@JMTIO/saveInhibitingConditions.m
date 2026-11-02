@@ -12,6 +12,8 @@ inhibitingConditionsNode.setAttribute('name', 'inhibitingConditions');
 
 sn = self.getStruct;
 inputs = [find(sn.connmatrix(:,ind))];
+arcs = jmtInhibitorOnlyArcs(sn); % places that only inhibit this transition are inputs too
+inputs = [inputs(:); setdiff(arcs(arcs(:,2) == ind, 1), inputs(:))]';
 connections = {sn.nodenames{inputs}};
 numOfInputs = length(connections);
 

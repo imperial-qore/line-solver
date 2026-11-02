@@ -50,7 +50,7 @@ switch phase
     case 'converged'
         varargout{1} = converged_(self, it);
     otherwise
-        line_error(mfilename, sprintf('Unknown statevec-analyzer phase: %s', phase));
+        line_error('LINE:internal:Invariant', mfilename, sprintf('Unknown statevec-analyzer phase: %s', phase));
 end
 end
 
@@ -74,7 +74,7 @@ for e = 1:E
     solver_e = self.solvers{e};
     opts_e = solver_e.getOptions;
     if ~isfield(opts_e, 'timespan') || ~isfinite(opts_e.timespan(2))
-        line_error(mfilename, sprintf(['The statevec analyzer requires a finite inner-solver timespan ' ...
+        line_error('LINE:input:Option', mfilename, sprintf(['The statevec analyzer requires a finite inner-solver timespan ' ...
             'for stage %d, e.g. CTMC(model,''timespan'',[0,T]).'], e));
     end
     if isa(solver_e, 'SolverCTMC')
@@ -94,7 +94,7 @@ for e = 1:E
         self.statevecData{e} = struct('backend', 'mam', 'ld', ld, ...
             'levelOf', levelOf, 'options', opts_e);
     else
-        line_error(mfilename, sprintf(['The statevec analyzer requires a SolverCTMC or SolverMAM ' ...
+        line_error('LINE:unsupported:Structure', mfilename, sprintf(['The statevec analyzer requires a SolverCTMC or SolverMAM ' ...
             'inner solver, but environment stage %d uses %s.'], e, class(solver_e)));
     end
     self.Qgen{e} = Q;
@@ -281,7 +281,7 @@ for e = 1:E
             pex = self.resetStateFun{h, e}(self.piExitDest{h}{e});
             pex = pex(:)';
             if numel(pex) ~= nstates_e
-                line_error(mfilename, sprintf(['resetStateFun{%d,%d} returned a %d-element vector but ' ...
+                line_error('LINE:input:Model', mfilename, sprintf(['resetStateFun{%d,%d} returned a %d-element vector but ' ...
                     'stage %d has %d states. Supply a resetStateFun{%d,%d} that maps the state space of ' ...
                     'stage %d onto that of stage %d.'], h, e, numel(pex), e, nstates_e, h, e, h, e));
             end

@@ -288,6 +288,15 @@ for ind = 1:I
                         end
                     end
                 end
+                % A class routed back to its own slot with probability one (a
+                % closed class that self-loops at a node without being a
+                % SelfLoopingClass) nets to a zero column, which drops the
+                % reaction out of its own dependency set: its firing time never
+                % advances and every sample is spent on it at one instant. Mark
+                % it like the isslc self-loop above; S(isinf(S))=0 clears it.
+                if Srow(fromIdx(k)) >= 0
+                    Srow(fromIdx(k)) = -Inf;
+                end
             end
             S(k,:) = Srow;
         end
@@ -446,7 +455,7 @@ for ind = 1:I
         % phase-type: its phase is carried in the controller.
         for r = 1:R
             if nph(ind,r) > 1
-                line_error(mfilename, sprintf('NRM polling supports exponential service only; station %d class %d has phase-type service. Use method=''serial''.', sn.nodeToStation(ind), r));
+                line_error('LINE:unsupported:Distribution', mfilename, sprintf('NRM polling supports exponential service only; station %d class %d has phase-type service. Use method=''serial''.', sn.nodeToStation(ind), r));
             end
         end
     end
@@ -575,7 +584,7 @@ for ind=1:I
                 if sn.nodetype(ind) == NodeType.Source
                     nir(r) = 1;
                 else
-                    line_error(mfilename, 'Infinite population error.');
+                    line_error('LINE:unsupported:OpenClass', mfilename, 'Infinite population error.');
                 end
             end
             % Spread the class population across its phases. The marginal the
@@ -824,14 +833,14 @@ for j=1:length(fromIdx)
         if istj >= 1 && any(sn.sched(istj) == weightedSched)
             wrow = sn.schedparam(istj, 1:R);
             if sum(wrow) <= 0
-                line_error(mfilename, sprintf('Station %d has %s scheduling with non-positive total weight.', istj, SchedStrategy.toText(sn.sched(istj))));
+                line_error('LINE:input:Model', mfilename, sprintf('Station %d has %s scheduling with non-positive total weight.', istj, SchedStrategy.toText(sn.sched(istj))));
             end
             wrow = wrow / sum(wrow);
             % State.afterEventStation rejects multi-server DPS/GPS, so the
             % rate law below is only defined for a single server. Fail here
             % rather than silently simulate a different station.
             if mi(ind) > 1
-                line_error(mfilename, sprintf('Multi-server %s stations are not supported yet.', SchedStrategy.toText(sn.sched(istj))));
+                line_error('LINE:unsupported:MultiServer', mfilename, sprintf('Multi-server %s stations are not supported yet.', SchedStrategy.toText(sn.sched(istj))));
             end
         end
     end
@@ -928,7 +937,7 @@ for j=1:length(fromIdx)
                 % is exactly what afterEventStationPAS enumerates.
                 muFun = sn.nodeparam{ind}.svcRateFun;
                 if isempty(muFun)
-                    line_error(mfilename, 'PAS/OI station has no service rate function mu(c); set it via setService(@(c) ...).');
+                    line_error('LINE:input:Model', mfilename, 'PAS/OI station has no service rate function mu(c); set it via setService(@(c) ...).');
                 end
                 swapG = sn.nodeparam{ind}.swapGraph;
                 a{j} = @(X, bufs, svc) oirate(muFun, swapG, bufs{ind}, fromIR(j,2));
@@ -1096,7 +1105,7 @@ lG = 0; % Not computed in SSA
 % ---------------------------------------------------------------------
 % Run SSA/NRM with direct metric computation
 % ---------------------------------------------------------------------
-[QN, UN, RN, TN, CN, XN, cacheProd, StartN, PreemptN] = next_reaction_method_direct(S, D, a, nvec0, buffers0, samples, options, sn, fromIdx, fromIR, mi, fcr, balk, isRenegeRx, sig, rr, isRetryRx, phOff, nph, nDepRx, isPhaseRx, smap, poll, isPollSwRx, pollSwNode, svcph0, isBufSvcRx, bufPHClass, bufPHNode, depPhase, phaseFrom, phaseTo, isCacheRx, cacheHitSlot, cacheMissSlot, isCacheNode, cacheRetrDest);
+[QN, UN, RN, TN, CN, XN, cacheProd, StartN, PreemptN, cacheDly] = next_reaction_method_direct(S, D, a, nvec0, buffers0, samples, options, sn, fromIdx, fromIR, mi, fcr, balk, isRenegeRx, sig, rr, isRetryRx, phOff, nph, nDepRx, isPhaseRx, smap, poll, isPollSwRx, pollSwNode, svcph0, isBufSvcRx, bufPHClass, bufPHNode, depPhase, phaseFrom, phaseTo, isCacheRx, cacheHitSlot, cacheMissSlot, isCacheNode, cacheRetrDest);
 % Write the measured hit/miss probabilities back into sn so the analyzer can set
 % them on each Cache node (State.afterEventCache convention: actualhitprob(r) =
 % hit throughput / (hit+miss) throughput at the cache, per read class r).
@@ -1104,7 +1113,9 @@ lG = 0; % Not computed in SSA
 % class over hit+miss at the cache -- exactly what cacheProd counts per produced
 % class. A retrieval completion produces the miss class, so retrieval misses are
 % counted here too, and it releases the requests merged onto that fetch, each
-% counted in its own hit class (matching the serial engine). Retrieval
+% counted in its own hit class (matching the serial engine). Those released
+% delayed hits are carved out of the hit count and reported as the delayed-hit
+% probability, from the per-read-class merge count CACHEDLY. Retrieval
 % classes (hitclass == 0) are internal and get no hit/miss probability of their
 % own.
 for ind = 1:I
@@ -1123,8 +1134,17 @@ for ind = 1:I
                 mcount = cacheProd(ind, mc);
                 tot = hcount + mcount;
                 if tot > 0
-                    np.actualhitprob(r)  = hcount / tot;
+                    % cacheProd(hc) already contains the released delayed hits,
+                    % so carve them out rather than adding a fourth share.
+                    dly = cacheDly(ind, r);
+                    np.actualhitprob(r)  = max(hcount - dly, 0) / tot;
                     np.actualmissprob(r) = mcount / tot;
+                    if dly > 0
+                        if ~isfield(np, 'actualdelayedhitprob') || numel(np.actualdelayedhitprob) < R
+                            np.actualdelayedhitprob = zeros(1, R);
+                        end
+                        np.actualdelayedhitprob(r) = dly / tot;
+                    end
                 end
             end
         end
@@ -1137,7 +1157,7 @@ end  % solver_ssa_nrm
 % ======================================================================
 % Next-Reaction Method with direct metric computation
 % ======================================================================
-function [QN, UN, RN, TN, CN, XN, cacheProd, StartN, PreemptN] = next_reaction_method_direct(S, D, a, nvec0, buffers0, samples, options, sn, fromIdx, fromIR, mi, fcr, balk, isRenegeRx, sig, rr, isRetryRx, phOff, nph, nDepRx, isPhaseRx, smap, poll, isPollSwRx, pollSwNode, svcph0, isBufSvcRx, bufPHClass, bufPHNode, depPhase, phaseFrom, phaseTo, isCacheRx, cacheHitSlot, cacheMissSlot, isCacheNode, cacheRetrDest)
+function [QN, UN, RN, TN, CN, XN, cacheProd, StartN, PreemptN, cacheDly] = next_reaction_method_direct(S, D, a, nvec0, buffers0, samples, options, sn, fromIdx, fromIR, mi, fcr, balk, isRenegeRx, sig, rr, isRetryRx, phOff, nph, nDepRx, isPhaseRx, smap, poll, isPollSwRx, pollSwNode, svcph0, isBufSvcRx, bufPHClass, bufPHNode, depPhase, phaseFrom, phaseTo, isCacheRx, cacheHitSlot, cacheMissSlot, isCacheNode, cacheRetrDest)
 
 numReactions = size(S,2);
 R = sn.nclasses;
@@ -1206,6 +1226,7 @@ t   = 0;
 buffers = buffers0; % working copy of the per-node ordered buffers
 svcph = svcph0;     % working copy of the in-service phase multiset (buffered-PH)
 cacheProd = zeros(numel(buffers0), sn.nclasses); % per (cache node, PRODUCED class) count
+cacheDly = zeros(numel(buffers0), sn.nclasses);  % per (cache node, READ class) delayed hits
 % Seed each polling controller into the auxiliary buffer of its node. The seed
 % is a member of the reachable controller space (State.pollingInit's rule): the
 % server walks from a canonical position and settles on the first tangible
@@ -1272,10 +1293,17 @@ end
 % carries a cap a closed class can actually reach. See capacityBlock.
 blk = blockPrecompute(sn, R);
 
+% Warmup discard (ssa_warmupfrac): the tallies restart once nWarm firings have
+% been drawn, so the initial transient enters no estimate. The path itself runs on.
+nWarm = ssaNrmWarmup(options, samples);
 n = 1;
 while n <= samples
+    if n == nWarm + 1 && nWarm > 0
+        QN(:) = 0; UN(:) = 0; TN(:) = 0; totalTime = 0;
+        startCount(:) = 0; preemptCount(:) = 0; blockCount(:) = 0; cacheProd(:) = 0; cacheDly(:) = 0;
+    end
     [dt, kfire] = min(tau);
-    if isinf(dt), line_error(mfilename,'Deadlock. Quitting nrm method.'); end
+    if isinf(dt), line_error('LINE:numerical:Deadlock', mfilename,'Deadlock. Quitting nrm method.'); end
 
     totalTime = totalTime + dt;
 
@@ -1402,6 +1430,10 @@ while n <= samples
                 cacheProd(cn, outClass) = cacheProd(cn, outClass) + 1;
             end
             nvec(destPos) = nvec(destPos) + 1;
+        else
+            % Counting the merge here is the only way to tell a delayed hit
+            % from a true hit, since both are produced in the hit class.
+            cacheDly(cn, rdc) = cacheDly(cn, rdc) + 1;
         end
         % OUTCLASS == 0 is a request merged onto a pending fetch: it produces
         % nothing now and waits in block B. A completing fetch releases the
@@ -1453,7 +1485,7 @@ while n <= samples
                 end
             end
             if isempty(matches)
-                line_error(mfilename, sprintf('Round-robin selected node %d, which is not a routing destination of node %d.', jnd, fromIR(kfire,1)));
+                line_error('LINE:internal:Invariant', mfilename, sprintf('Round-robin selected node %d, which is not a routing destination of node %d.', jnd, fromIR(kfire,1)));
             end
             if numel(matches) == 1
                 r = matches(1);
@@ -2143,7 +2175,7 @@ switch sn.sched(ist)
         ranks = sn.schedparam(ist, buf);
         pos = find(ranks == min(ranks), 1, 'last');
     otherwise
-        line_error(mfilename, sprintf('pickFromBuffer: unsupported buffered policy %s.', ...
+        line_error('LINE:unsupported:Scheduling', mfilename, sprintf('pickFromBuffer: unsupported buffered policy %s.', ...
             SchedStrategy.toText(sn.sched(ist))));
 end
 end
@@ -3069,18 +3101,33 @@ if ~isempty(posk)
                     var = varp;
                 end
             case ReplacementStrategy.RR
-                varp = var;
-                rpos = randi(m(inew),1,1);
-                varp(cpos(i,j)) = var(cpos(inew,rpos));
-                varp(cpos(inew,rpos)) = k;
-                var = varp;
-            case {ReplacementStrategy.LRU, ReplacementStrategy.SFIFO, ...
-                    ReplacementStrategy.HLRU, ReplacementStrategy.QLRU}
+                if inew ~= i  % staying in list i is a leaf hit: no change
+                    varp = var;
+                    rpos = randi(m(inew),1,1);
+                    varp(cpos(i,j)) = var(cpos(inew,rpos));
+                    varp(cpos(inew,rpos)) = k;
+                    var = varp;
+                end
+            case ReplacementStrategy.SFIFO
+                if inew ~= i  % staying in list i is a leaf hit: no change
+                    varp = var;
+                    varp(cpos(i,2):cpos(i,j)) = var(cpos(i,1):cpos(i,j-1));
+                    varp(cpos(i,1)) = var(cpos(inew,m(inew)));
+                    varp(cpos(inew,2):cpos(inew,m(inew))) = var(cpos(inew,1):cpos(inew,m(inew)-1));
+                    varp(cpos(inew,1)) = k;
+                    var = varp;
+                end
+            case {ReplacementStrategy.LRU, ReplacementStrategy.HLRU, ReplacementStrategy.QLRU}
                 varp = var;
                 varp(cpos(i,2):cpos(i,j)) = var(cpos(i,1):cpos(i,j-1));
-                varp(cpos(i,1)) = var(cpos(inew,m(inew)));
-                varp(cpos(inew,2):cpos(inew,m(inew))) = var(cpos(inew,1):cpos(inew,m(inew)-1));
-                varp(cpos(inew,1)) = k;
+                if inew == i
+                    % staying in list i is a leaf hit: move to position 1 of list i (Gast-Van Houdt LRU(m))
+                    varp(cpos(i,1)) = k;
+                else
+                    varp(cpos(i,1)) = var(cpos(inew,m(inew)));
+                    varp(cpos(inew,2):cpos(inew,m(inew))) = var(cpos(inew,1):cpos(inew,m(inew)-1));
+                    varp(cpos(inew,1)) = k;
+                end
                 var = varp;
         end
     else
@@ -3412,6 +3459,19 @@ imm = spnEmptyRx(); imm(1) = [];
 % per firing, unweighted -- the same depRates the CTMC accumulates from PRE
 % events), so this map drives the TN accumulator.
 consumers = cell(I, R);
+% Fluid places (FSPN): one real level each, indexed q = fq(node).
+fq = zeros(1, I);
+fl = struct('node', zeros(1,0), 'ist', zeros(1,0), 'cap', zeros(1,0), 'f0', zeros(1,0));
+for ind = 1:I
+    if sn.nodetype(ind) == NodeType.Place && sn_is_fluid_place(sn, ind)
+        fl.node(end+1) = ind;
+        fl.ist(end+1) = sn.nodeToStation(ind);
+        fl.cap(end+1) = sn.nodeparam{ind}.fluidcap;
+        fl.f0(end+1) = sn.nodeparam{ind}.fluidinit;
+        fq(ind) = numel(fl.node);
+    end
+end
+fl.nf = numel(fl.node);
 for ind = 1:I
     if sn.nodetype(ind) ~= NodeType.Transition
         continue
@@ -3419,15 +3479,15 @@ for ind = 1:I
     np = sn.nodeparam{ind};
     for m = 1:np.nmodes
         % Marking-dependent firing rates change the propensity with the marking;
-        % SolverSSA does not apply the g(marking) multiplier (unlike CTMC and
-        % LDES), so reject rather than silently simulate the nominal rate. The
-        % sentence is SSA_FIRINGDEP_REFUSAL's, which the gate and the analyzer
-        % ask first; this is the enableChecks=false path.
+        % the NRM does not apply the g(marking) multiplier (the serial engine,
+        % CTMC and LDES do), so reject rather than silently simulate the nominal
+        % rate. The sentence is SSA_FIRINGDEP_REFUSAL's, which the gate and the
+        % analyzer ask first; this is the enableChecks=false path.
         [fdOk, fdWhy] = ssa_firingdep_refusal(sn);
         if ~fdOk
-            line_error(mfilename, fdWhy);
+            line_error('LINE:unsupported:Structure', mfilename, fdWhy);
         end
-        rec = spnBuildMode(sn, ind, m, phOff, NS);
+        rec = spnBuildMode(sn, ind, m, phOff, NS, fq);
         if np.timing(m) == TimingStrategy.IMMEDIATE
             imm(end+1) = rec; %#ok<AGROW>
         else
@@ -3464,7 +3524,7 @@ for ind = 1:I
             continue
         end
         if sn.procid(ist, r) ~= ProcessType.EXP
-            line_error(mfilename, sprintf('Source %s class %d has a non-exponential arrival, which the NRM SPN path does not support; use method=''serial'' or SolverJMT.', sn.nodenames{ind}, r));
+            line_error('LINE:unsupported:Distribution', mfilename, sprintf('Source %s class %d has a non-exponential arrival, which the NRM SPN path does not support; use method=''serial'' or SolverJMT.', sn.nodenames{ind}, r));
         end
         foundPlace = false;
         for jnd = 1:I
@@ -3493,14 +3553,14 @@ for ind = 1:I
             end
         end
         if ~foundPlace
-            line_error(mfilename, sprintf('Source %s class %d does not route to any Place; the NRM SPN path needs a Source->Place arc.', sn.nodenames{ind}, r));
+            line_error('LINE:unsupported:Structure', mfilename, sprintf('Source %s class %d does not route to any Place; the NRM SPN path needs a Source->Place arc.', sn.nodenames{ind}, r));
         end
     end
 end
 
 nR = numel(rx);
 if nR == 0
-    line_error(mfilename, 'Stochastic Petri net has no timed reaction; nothing to simulate.');
+    line_error('LINE:input:Model', mfilename, 'Stochastic Petri net has no timed reaction; nothing to simulate.');
 end
 
 % Initial marking: token counts per (place, class), read straight off the
@@ -3515,7 +3575,7 @@ for ind = 1:I
     [~, nir] = State.toMarginalAggr(sn, ind, state_i);
     for c = 1:R
         if isinf(nir(c))
-            line_error(mfilename, 'Infinite marking at a Place is not supported.');
+            line_error('LINE:unsupported:Transition', mfilename, 'Infinite marking at a Place is not supported.');
         end
         nvec0(phOff(ind, c) + 1) = nir(c);
     end
@@ -3563,6 +3623,14 @@ for k = 1:nR
     depSlots{k} = find(rx(k).Svec > 0);
 end
 
+% A fluid net runs the piecewise-deterministic loop instead (SPNFLUIDRUN).
+if fl.nf > 0
+    nWarm = ssaNrmWarmup(options, samples);
+    [QN, UN, RN, TN, CN, XN] = spnFluidRun(sn, options, rx, imm, consumers, producers, nvec0, fl, ...
+        phOff, nph, pcapSlot, placeTotalCaps, hasPlaceCaps, depSlots, maxImmSteps, nWarm);
+    return
+end
+
 % ---------------------------------------------------------------------
 % Next-Reaction Method run loop
 % ---------------------------------------------------------------------
@@ -3584,11 +3652,15 @@ TN = zeros(M, K); CN = zeros(1, K); XN = zeros(1, K);
 totalTime = 0;
 NK = sn.njobs';
 
+nWarm = ssaNrmWarmup(options, samples); % warmup discard, as in the queueing-network loop
 n = 1;
 while n <= samples
+    if n == nWarm + 1 && nWarm > 0
+        QN(:) = 0; UN(:) = 0; TN(:) = 0; totalTime = 0;
+    end
     [dt, kfire] = min(tau);
     if isinf(dt)
-        line_error(mfilename, 'Deadlock: no transition is enabled. Quitting nrm method.');
+        line_error('LINE:numerical:Deadlock', mfilename, 'Deadlock: no transition is enabled. Quitting nrm method.');
     end
     totalTime = totalTime + dt;
 
@@ -3673,10 +3745,14 @@ function rec = spnEmptyRx()
 % homogeneous (MATLAB requires identical fields to concatenate).
 rec = struct('node', 0, 'mode', 0, 'Svec', [], 'enSlot', [], 'enW', [], ...
     'inhSlot', [], 'inhThr', [], 'baseRate', 0, 'nservers', 1, ...
-    'weight', 1, 'prio', 1);
+    'weight', 1, 'prio', 1, ...
+    'flowQ', zeros(1,0), 'flowRate', zeros(1,0), ...
+    'guardQ', zeros(1,0), 'guardSgn', zeros(1,0), 'guardThr', zeros(1,0), ...
+    'impQ', zeros(1,0), 'impD', zeros(1,0), 'fdepQ', zeros(1,0), 'fdepFun', {{}}, ...
+    'flowFun', {{}}, 'flowRead', {{}}, 'gdep', [], 'gdepRead', zeros(1,0));
 end
 
-function rec = spnBuildMode(sn, ind, m, phOff, NS)
+function rec = spnBuildMode(sn, ind, m, phOff, NS, fq)
 % Assemble the reaction record of transition IND mode M. Enabling/firing/
 % inhibiting are (nnodes x nclasses) matrices; find() gives linear indices
 % p+(c-1)*nnodes that decode to the (place, class) whose slot is phOff(p,c)+1.
@@ -3720,7 +3796,7 @@ rec.inhSlot = inhSlot; rec.inhThr = inhThr;
 if np.timing(m) ~= TimingStrategy.IMMEDIATE
     fK = np.firingphases(m);
     if isnan(fK) || fK ~= 1 || isempty(np.firingproc{m})
-        line_error(mfilename, sprintf('Transition %s mode %d has non-exponential firing, which the NRM SPN path does not support.', sn.nodenames{ind}, m));
+        line_error('LINE:unsupported:Transition', mfilename, sprintf('Transition %s mode %d has non-exponential firing, which the NRM SPN path does not support.', sn.nodenames{ind}, m));
     end
     D1 = np.firingproc{m}{2};
     rec.baseRate = sum(D1(:));
@@ -3732,6 +3808,38 @@ end
 rec.nservers = ns;
 rec.weight = np.fireweight(m);
 rec.prio = np.firingprio(m);
+% Fluid arcs, with each place named by its fluid index q = FQ(node).
+if nargin >= 6 && isfield(np, 'fluidrate')
+    fr = np.fluidrate{m};
+    rec.flowQ = fq(fr(:,1)); rec.flowRate = fr(:,2).';
+    gd = np.fluidguard{m};
+    rec.guardQ = fq(gd(:,1)); rec.guardSgn = gd(:,2).'; rec.guardThr = gd(:,3).';
+    im = np.fluidimpulse{m};
+    rec.impQ = fq(im(:,1)); rec.impD = im(:,2).';
+    fd = np.fluiddep{m};
+    for t = 1:numel(fd)
+        rec.fdepQ(end+1) = fq(fd(t).node);
+        rec.fdepFun{end+1} = fd(t).fun;
+    end
+    % marking-dependent flow multipliers, aligned with flowQ
+    rec.flowFun = cell(1, size(fr,1));
+    rec.flowRead = repmat({zeros(1,0)}, 1, size(fr,1));
+    if isfield(np, 'fluidflowdep')
+        fld = np.fluidflowdep{m};
+        for u = 1:numel(fld)
+            t = find(fr(:,1) == fld(u).node, 1);
+            rec.flowFun{t} = fld(u).fun;
+            rec.flowRead{t} = fld(u).read;
+        end
+    end
+    % the marking-dependent firing multiplier, read on the input places as the
+    % serial engine reads it (State.afterGlobalEvent's ep_space)
+    if np.timing(m) ~= TimingStrategy.IMMEDIATE && isfield(np, 'firingdep') ...
+            && numel(np.firingdep) >= m && ~isempty(np.firingdep{m})
+        rec.gdep = np.firingdep{m};
+        rec.gdepRead = find(any(np.enabling{m} > 0, 2)).';
+    end
+end
 end
 
 function d = spnEnDegree(nvec, rx)
@@ -3834,7 +3942,7 @@ while true
     nvec = nvec + imm(pick).Svec;
     steps = steps + 1;
     if steps > maxsteps
-        line_error(mfilename, 'Immediate-transition livelock: the vanishing-marking collapse did not reach a tangible marking.');
+        line_error('LINE:numerical:Deadlock', mfilename, 'Immediate-transition livelock: the vanishing-marking collapse did not reach a tangible marking.');
     end
 end
 end
@@ -3853,3 +3961,482 @@ if isempty(idx)
 end
 end
 
+function nWarm = ssaNrmWarmup(options, samples)
+% Firings whose tallies are discarded: floor(warmupfrac*samples), with
+% options.config.warmupfrac already resolved by ssa_warmupfrac (unset reads as 0).
+wf = 0;
+if isfield(options, 'config') && isfield(options.config, 'warmupfrac') && ~isempty(options.config.warmupfrac)
+    wf = max(0.0, min(0.99, options.config.warmupfrac));
+end
+nWarm = floor(wf * samples);
+end
+
+% ======================================================================
+% Fluid stochastic Petri net: the piecewise-deterministic loop
+%
+% Between two firings the marking is constant, so every fluid level moves
+% LINEARLY at the slope its running flows give it: a flow of a timed mode counts
+% once per running server, min(enabling degree, servers), and only while every
+% guard of the mode holds. Three things end a segment, and the first one wins:
+%
+%   a FIRING     the Gibson-Bruck clock of a timed mode runs out. A mode whose
+%                rate depends on a level has a hazard that varies along the
+%                segment; its clock is integrated exactly by quadrature and the
+%                firing epoch is a root of the cumulative hazard.
+%   a GUARD      a level reaches the threshold of a guard. Nothing fires; the
+%                guards are re-read and the immediate modes the crossing enabled
+%                fire in zero time, as after a firing.
+%   a BOUND      a level reaches 0 or its capacity. Nothing fires; from then on
+%                the slope that would carry it out is cut, so an empty place
+%                passes on exactly what it receives and a full one admits exactly
+%                what it releases.
+%
+% A firing applies the token stoichiometry and then the mode's IMPULSES, each
+% clipped at the bounds: what an impulse would carry past them is lost, as a
+% token past a place capacity is. A guard is inclusive ('>=' holds at the
+% threshold) and is read with a LOOKAHEAD at the threshold itself: it holds
+% there only if the slope keeps it holding, which is what makes a crossing
+% switch the guard at the instant of the crossing rather than an epsilon later.
+% A guarded flow that pushes its own level back across its own guard has no
+% such answer -- it is a sliding mode -- and is refused by name.
+%
+% The level reported is its time average, the outflow (TN) is everything that
+% leaves the place: running outflows, cut at the empty level to the inflow, plus
+% the part of each negative impulse that was actually there to remove.
+% ======================================================================
+function [QN, UN, RN, TN, CN, XN] = spnFluidRun(sn, options, rx, imm, consumers, producers, nvec0, fl, ...
+    phOff, nph, pcapSlot, placeTotalCaps, hasPlaceCaps, depSlots, maxImmSteps, nWarm)
+samples = options.samples;
+M = sn.nstations;
+K = sn.nclasses;
+nR = numel(rx);
+nf = fl.nf;
+isFluidSt = false(1, M);
+isFluidSt(fl.ist) = true;
+
+f = fl.f0(:);
+nvec = nvec0;
+[nvec, f] = spnCollapseFluid(nvec, f, zeros(nf,1), imm, fl, maxImmSteps);
+if hasPlaceCaps
+    nvec = applyPlaceCaps(nvec, (1:numel(nvec))', pcapSlot, placeTotalCaps);
+end
+Pk = -log(rand(1, nR));
+Tk = zeros(1, nR);
+
+QN = zeros(M, K); UN = zeros(M, K); RN = zeros(M, K);
+TN = zeros(M, K); CN = zeros(1, K); XN = zeros(1, K);
+QF = zeros(nf, 1); OF = zeros(nf, 1);
+totalTime = 0;
+NK = sn.njobs';
+zeroRun = 0;
+ndet = 0;
+gk = ones(1, nR);
+fm = cell(1, nR);
+hasMarkDep = false;
+for k = 1:nR
+    hasMarkDep = hasMarkDep || ~isempty(rx(k).gdep) || any(cellfun(@(c) ~isempty(c), rx(k).flowFun));
+end
+
+n = 1;
+while n <= samples
+    if n == nWarm + 1 && nWarm > 0
+        QN(:) = 0; UN(:) = 0; TN(:) = 0; QF(:) = 0; OF(:) = 0; totalTime = 0;
+        nWarm = 0;
+    end
+    % the marking multipliers hold for the whole segment: only a firing or an
+    % immediate collapse changes the marking, and either ends the segment
+    if hasMarkDep
+        [gk, fm] = spnFluidMarkMul(nvec, rx, phOff, nph, sn.nnodes, K);
+    end
+    [eff, v, vin, vout] = spnFluidResolve(nvec, f, rx, fl, fm);
+    a0 = zeros(1, nR);
+    for k = 1:nR
+        a0(k) = rx(k).baseRate * eff(k) * gk(k);
+    end
+
+    % the next scheduled non-firing event
+    [tdet, qdet, fdet] = spnFluidNextDet(f, v, rx, imm, fl);
+
+    % the next firing, from each clock's remaining unit-rate time
+    tau = inf(1, nR);
+    for k = 1:nR
+        if a0(k) <= 0
+            continue
+        end
+        tau(k) = spnFluidFireTime(rx(k), a0(k), f, v, Pk(k) - Tk(k), tdet);
+    end
+    [dtR, kfire] = min(tau);
+    fire = dtR <= tdet;
+    if fire
+        dt = dtR;
+    else
+        dt = tdet;
+    end
+    if isinf(dt)
+        line_error('LINE:numerical:Deadlock', mfilename, ['Deadlock: no transition is enabled and no ' ...
+            'fluid level is moving. Quitting nrm method.']);
+    end
+
+    % tallies over the segment
+    Ik = zeros(1, nR);
+    for k = 1:nR
+        if a0(k) > 0
+            Ik(k) = spnFluidHazardIntegral(rx(k), a0(k), f, v, dt);
+        end
+    end
+    totalTime = totalTime + dt;
+    for ist = 1:M
+        if isFluidSt(ist)
+            continue
+        end
+        ind = sn.stationToNode(ist);
+        for c = 1:K
+            tokens = classPop(nvec, phOff, nph, ind, c);
+            QN(ist, c) = QN(ist, c) + tokens * dt;
+            UN(ist, c) = UN(ist, c) + tokens * dt;
+            TN(ist, c) = TN(ist, c) + sum(Ik(consumers{ind, c})) + sum(Ik(producers{ind, c}));
+        end
+    end
+    for q = 1:nf
+        QF(q) = QF(q) + f(q)*dt + 0.5*v(q)*dt^2;
+        if v(q) == 0 && vin(q) < vout(q) && f(q) <= 0
+            OF(q) = OF(q) + vin(q)*dt;
+        else
+            OF(q) = OF(q) + vout(q)*dt;
+        end
+    end
+    Tk = Tk + Ik;
+    f = min(max(f + v*dt, 0), fl.cap(:));
+
+    if ~fire
+        f(qdet) = fdet;
+        ndet = ndet + 1;
+        if dt <= 0
+            zeroRun = zeroRun + 1;
+            if zeroRun > 1000
+                line_error('LINE:numerical:Deadlock', mfilename, sprintf(['The fluid level of place %s ' ...
+                    'keeps re-crossing a guard at the same instant: a guarded flow drives its own level ' ...
+                    'back across its own guard (a sliding mode), which a sample path has no value for.'], ...
+                    sn.nodenames{fl.node(qdet)}));
+            end
+        else
+            zeroRun = 0;
+        end
+        [nvec, f, OF] = spnCollapseFluid(nvec, f, v, imm, fl, maxImmSteps, OF);
+        if ndet > 1000*max(samples, 1)
+            line_error('LINE:numerical:Deadlock', mfilename, ['More than 1000 guard or bound events per ' ...
+                'firing: the fluid levels chatter. Check the guards against the flows they gate.']);
+        end
+        continue
+    end
+    zeroRun = 0;
+
+    nvec = nvec + rx(kfire).Svec;
+    if hasPlaceCaps
+        nvec = applyPlaceCaps(nvec, depSlots{kfire}, pcapSlot, placeTotalCaps);
+    end
+    [f, OF] = spnFluidImpulse(f, rx(kfire), fl, OF);
+    [nvec, f, OF] = spnCollapseFluid(nvec, f, v, imm, fl, maxImmSteps, OF);
+    Pk(kfire) = Pk(kfire) - log(rand);
+
+    n = n + 1;
+    if isfield(options, 'verbose') && options.verbose && mod(n, 1e3) == 0 && ~batchStartupOptionUsed
+        LineStatus.set('SSA samples: %d', n);
+    end
+end
+LineStatus.close();
+
+if totalTime > 0
+    QN = QN / totalTime;
+    UN = UN / totalTime;
+    TN = TN / totalTime;
+    QF = QF / totalTime;
+    OF = OF / totalTime;
+end
+for q = 1:nf
+    ist = fl.ist(q);
+    QN(ist, :) = 0; UN(ist, :) = 0; TN(ist, :) = 0;
+    QN(ist, 1) = QF(q);
+    if isfinite(fl.cap(q))
+        UN(ist, 1) = QF(q) / fl.cap(q);
+    else
+        UN(ist, 1) = QF(q);
+    end
+    TN(ist, 1) = OF(q);
+end
+for c = 1:K
+    XN(1, c) = TN(sn.refstat(c), c);
+    for ist = 1:M
+        if TN(ist, c) > 0
+            RN(ist, c) = QN(ist, c) / TN(ist, c);
+        end
+    end
+    if XN(1, c) > 0
+        CN(1, c) = NK(c) / XN(1, c);
+    end
+end
+QN(isnan(QN)) = 0; UN(isnan(UN)) = 0; RN(isnan(RN)) = 0;
+XN(isnan(XN)) = 0; TN(isnan(TN)) = 0; CN(isnan(CN)) = 0;
+end
+
+function [gk, fm] = spnFluidMarkMul(nvec, rx, phOff, nph, I, K)
+% The marking-dependent multipliers of the current marking: GK(k) the firing
+% multiplier g(m) of reaction k, FM{k} the multiplier of each of its flows (empty
+% when none of them carries one). Each function reads the (I x K) marking matrix
+% with only its declared token places filled in.
+nR = numel(rx);
+gk = ones(1, nR);
+fm = cell(1, nR);
+for k = 1:nR
+    if ~isempty(rx(k).gdep)
+        gk(k) = double(rx(k).gdep(spnMarkMat(nvec, rx(k).gdepRead, phOff, nph, I, K)));
+    end
+    for t = 1:numel(rx(k).flowFun)
+        if isempty(rx(k).flowFun{t})
+            continue
+        end
+        if isempty(fm{k})
+            fm{k} = ones(1, numel(rx(k).flowQ));
+        end
+        fm{k}(t) = double(rx(k).flowFun{t}(spnMarkMat(nvec, rx(k).flowRead{t}, phOff, nph, I, K)));
+    end
+end
+end
+
+function Mk = spnMarkMat(nvec, rows, phOff, nph, I, K)
+% The node-indexed marking matrix with the token counts of ROWS, zero elsewhere.
+Mk = zeros(I, K);
+for p = rows
+    for c = 1:K
+        Mk(p, c) = classPop(nvec, phOff, nph, p, c);
+    end
+end
+end
+
+function [eff, v, vin, vout] = spnFluidResolve(nvec, f, rx, fl, fm)
+% The running servers of every timed mode and the slope of every level, solved
+% together: a guard is read with the lookahead of the slope, and the slope sums
+% the flows of the modes whose guards hold. Starting from the inclusive reading,
+% the two are iterated to agreement; a pair that never agrees is a sliding mode.
+nR = numel(rx);
+nf = fl.nf;
+deg = zeros(1, nR);
+for k = 1:nR
+    deg(k) = min(spnEnDegree(nvec, rx(k)), rx(k).nservers);
+end
+gok = true(1, nR);
+for k = 1:nR
+    gok(k) = spnGuardHolds(rx(k), f, zeros(nf,1));
+end
+for it = 1:20
+    eff = deg .* gok;
+    [v, vin, vout] = spnFluidSlope(f, eff, rx, fl, fm);
+    gnew = true(1, nR);
+    for k = 1:nR
+        gnew(k) = spnGuardHolds(rx(k), f, v);
+    end
+    if isequal(gnew, gok)
+        return
+    end
+    gok = gnew;
+end
+line_error('LINE:numerical:Deadlock', mfilename, ['A guarded fluid flow switches its own guard on and off ' ...
+    'at the threshold (a sliding mode), which a sample path has no value for.']);
+end
+
+function [v, vin, vout] = spnFluidSlope(f, eff, rx, fl, fm)
+% The slope of every level: running inflows minus running outflows, each scaled by
+% its marking multiplier FM, cut to zero where a bound stops the level.
+nf = fl.nf;
+vin = zeros(nf, 1); vout = zeros(nf, 1);
+for k = 1:numel(rx)
+    if eff(k) <= 0
+        continue
+    end
+    for t = 1:numel(rx(k).flowQ)
+        q = rx(k).flowQ(t);
+        rt = rx(k).flowRate(t) * eff(k);
+        if ~isempty(fm{k})
+            rt = rt * fm{k}(t);
+        end
+        if rt > 0
+            vin(q) = vin(q) + rt;
+        else
+            vout(q) = vout(q) - rt;
+        end
+    end
+end
+v = vin - vout;
+for q = 1:nf
+    if (f(q) <= 0 && v(q) < 0) || (f(q) >= fl.cap(q) && v(q) > 0)
+        v(q) = 0;
+    end
+end
+end
+
+function ok = spnGuardHolds(rec, f, v)
+% Every guard of a mode, inclusive, with the lookahead of the slope V at the
+% threshold itself.
+ok = true;
+for g = 1:numel(rec.guardQ)
+    q = rec.guardQ(g);
+    sg = rec.guardSgn(g);
+    thr = rec.guardThr(g);
+    tolf = 1e-12 * max(1, abs(thr));
+    d = sg * (f(q) - thr);
+    if d > tolf
+        continue
+    elseif d >= -tolf && sg * v(q) >= 0
+        continue
+    end
+    ok = false;
+    return
+end
+end
+
+function [tdet, qdet, fdet] = spnFluidNextDet(f, v, rx, imm, fl)
+% The first guard threshold or bound a moving level reaches, and where.
+tdet = inf; qdet = 0; fdet = 0;
+for q = 1:fl.nf
+    if v(q) > 0 && isfinite(fl.cap(q))
+        t = (fl.cap(q) - f(q)) / v(q);
+        if t < tdet
+            tdet = t; qdet = q; fdet = fl.cap(q);
+        end
+    elseif v(q) < 0
+        t = f(q) / (-v(q));
+        if t < tdet
+            tdet = t; qdet = q; fdet = 0;
+        end
+    end
+end
+recs = [rx, imm];
+for k = 1:numel(recs)
+    for g = 1:numel(recs(k).guardQ)
+        q = recs(k).guardQ(g);
+        thr = recs(k).guardThr(g);
+        if v(q) == 0 || abs(f(q) - thr) <= 1e-12 * max(1, abs(thr))
+            continue
+        end
+        t = (thr - f(q)) / v(q);
+        if t > 0 && t < tdet
+            tdet = t; qdet = q; fdet = thr;
+        end
+    end
+end
+tdet = max(tdet, 0);
+end
+
+function h = spnFluidDep(rec, f, v, t)
+% The level-dependent multiplier of a mode at time T into the segment.
+h = 1;
+for i = 1:numel(rec.fdepQ)
+    q = rec.fdepQ(i);
+    h = h * rec.fdepFun{i}(max(0, f(q) + v(q)*t));
+end
+end
+
+function tf = spnFluidVarying(rec, v)
+tf = ~isempty(rec.fdepQ) && any(v(rec.fdepQ) ~= 0);
+end
+
+function I = spnFluidHazardIntegral(rec, a0, f, v, dt)
+% The cumulative hazard of a mode over [0, DT] of the segment.
+if dt <= 0
+    I = 0;
+elseif ~spnFluidVarying(rec, v)
+    I = a0 * spnFluidDep(rec, f, v, 0) * dt;
+else
+    I = a0 * integral(@(t) spnFluidDep(rec, f, v, t), 0, dt, 'ArrayValued', true, ...
+        'AbsTol', 1e-12, 'RelTol', 1e-10);
+end
+end
+
+function tau = spnFluidFireTime(rec, a0, f, v, need, horizon)
+% When the cumulative hazard of a mode reaches NEED, or Inf if not before HORIZON.
+if ~spnFluidVarying(rec, v)
+    a = a0 * spnFluidDep(rec, f, v, 0);
+    if a <= 0
+        tau = inf;
+    else
+        tau = need / a;
+    end
+    return
+end
+if isfinite(horizon)
+    hi = horizon;
+    if spnFluidHazardIntegral(rec, a0, f, v, hi) < need
+        tau = inf;
+        return
+    end
+else
+    a = max(a0 * spnFluidDep(rec, f, v, 0), realmin);
+    hi = need / a;
+    grow = 0;
+    while spnFluidHazardIntegral(rec, a0, f, v, hi) < need
+        hi = 2 * hi;
+        grow = grow + 1;
+        if grow > 200
+            tau = inf;
+            return
+        end
+    end
+end
+tau = fzero(@(t) spnFluidHazardIntegral(rec, a0, f, v, t) - need, [0, hi]);
+end
+
+function [f, OF] = spnFluidImpulse(f, rec, fl, OF)
+% The impulses of a firing, each clipped at the bounds of its place; the part of
+% a negative impulse that was there to remove is outflow.
+for t = 1:numel(rec.impQ)
+    q = rec.impQ(t);
+    fnew = min(max(f(q) + rec.impD(t), 0), fl.cap(q));
+    if nargin >= 4 && fnew < f(q)
+        OF(q) = OF(q) + (f(q) - fnew);
+    end
+    f(q) = fnew;
+end
+end
+
+function [nvec, f, OF] = spnCollapseFluid(nvec, f, v, imm, fl, maxsteps, OF)
+% SPNCOLLAPSE with the guards and impulses of the immediate modes: a guard is
+% read with the lookahead of the slope the level had coming in.
+if nargin < 7
+    OF = zeros(fl.nf, 1);
+end
+if isempty(imm)
+    return
+end
+steps = 0;
+while true
+    enabled = [];
+    for m = 1:numel(imm)
+        if spnEnDegree(nvec, imm(m)) >= 1 && spnGuardHolds(imm(m), f, v)
+            enabled(end+1) = m; %#ok<AGROW>
+        end
+    end
+    if isempty(enabled)
+        return
+    end
+    prios = zeros(1, numel(enabled));
+    for i = 1:numel(enabled)
+        prios(i) = imm(enabled(i)).prio;
+    end
+    top = enabled(prios == max(prios));
+    if numel(top) == 1
+        pick = top;
+    else
+        w = zeros(1, numel(top));
+        for i = 1:numel(top)
+            w(i) = imm(top(i)).weight;
+        end
+        pick = top(spnWeightedDraw(w));
+    end
+    nvec = nvec + imm(pick).Svec;
+    [f, OF] = spnFluidImpulse(f, imm(pick), fl, OF);
+    steps = steps + 1;
+    if steps > maxsteps
+        line_error('LINE:numerical:Deadlock', mfilename, 'Immediate-transition livelock: the vanishing-marking collapse did not reach a tangible marking.');
+    end
+end
+end

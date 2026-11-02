@@ -31,13 +31,11 @@
  * bound B_j, or the pessimistic R_j(N) of the current iterate, whichever is
  * smaller, since response time is nondecreasing in the population. Each
  * iterate lowers R^(pess), which raises the seed, which lowers R^(pess) again,
- * so the refinement is monotone and every iterate is a bound. It previously
- * refined the queue lengths through the convolution identity of Zahorjan
- * (1980), Q_jk(N - 1_c) = [X_j(N - 1_c)/X_j(N)] Q_jk(N), applied with one
- * class-level ratio at every station; that is not a per-station under-estimate,
- * so the queue lengths stopped being lower bounds, the heaps clamped to zero
- * and R^(opt) collapsed onto R^(pess). The level-0 multiple-class PBH bounds on
- * the mean response time are
+ * so the refinement is monotone and every iterate is a bound. Do not refine
+ * through Zahorjan's (1980) convolution identity Q_jk(N - 1_c) =
+ * [X_j(N - 1_c)/X_j(N)] Q_jk(N) with one class-level ratio at every station:
+ * that is not a per-station under-estimate, so the bounds are lost. The
+ * level-0 multiple-class PBH bounds on the mean response time are
  *
  *   J_j(n) = sum_k D_jk,   B_j(n) = sum_k D_jk + (sum(n) - 1) max_k D_jk,
  *
@@ -173,7 +171,7 @@ LoopingBounds<T> pfqn_looping(const Matrix<T>& L, const std::vector<T>& N,
             const T zc = Z.empty() ? zero : Z[c];
             Rpess[c] = T(Rc[c] + Vpess[c] * hp);
             const T den = T(zc + Rpess[c]);
-            if (den == zero) throw NumericError("pfqn_looping: zero pessimistic cycle time");
+            if (den == zero) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_looping: zero pessimistic cycle time");
             r.Xlo[c] = N[c] / den;
         }
         for (std::size_t c = 0; c < R; ++c) {
@@ -256,7 +254,7 @@ LoopingBounds<T> pfqn_looping(const Matrix<T>& L, const std::vector<T>& N,
         if (N[c] <= zero) continue;
         const T zc = Z.empty() ? zero : Z[c];
         const T den = T(zc + Ropt[c]);
-        if (den == zero) throw NumericError("pfqn_looping: zero optimistic cycle time");
+        if (den == zero) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_looping: zero optimistic cycle time");
         r.Xup[c] = N[c] / den;
     }
     return r;

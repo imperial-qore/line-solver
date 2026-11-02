@@ -36,6 +36,8 @@
 #include "line/api/infer/infer_mlps.h"
 #include "line/api/infer/infer_qmle.h"
 #include "line/api/infer/infer_variational.h"
+#include "line/api/pfqn/pfqn_ca.h"
+#include "line/api/pfqn/pfqn_nc.h"
 #include "line/api/sn/sn_rt_stations.h"
 #include "line/inference/sampled_metric.h"
 #include "line/lang/dist_scale_rate.h"
@@ -262,7 +264,7 @@ inline std::vector<double> nnls(const Matrix<double>& A, const std::vector<doubl
         }
         gradient();
     }
-    throw NumericError("ParamEstimator.ubr: NNLS did not converge");
+    throw NumericError(ErrorKind{"NonConvergence"}, "ParamEstimator.ubr: NNLS did not converge");
 }
 
 }  // namespace detail
@@ -430,7 +432,7 @@ class ParamEstimator {
     Matrix<double> estimate_at(const std::vector<std::size_t>& nodes) {
         const auto it = estimators_.find(options.method);
         if (it == estimators_.end())
-            throw UnsupportedError("ParamEstimator: estimator '" + options.method +
+            throw UnsupportedError(ErrorKind{"Method"}, "ParamEstimator: estimator '" + options.method +
                                    "' has no C++ adapter");
         Matrix<double> values = it->second(*this, nodes);
         const std::size_t classes = model_.raw_struct().classes.size();
@@ -471,7 +473,7 @@ class ParamEstimator {
                         case lang::ProcessType::MMPP2:
                             break;
                         default:
-                            throw UnsupportedError(
+                            throw UnsupportedError(ErrorKind{"Method"},
                                 "ParamEstimator.estimate_at: " +
                                 std::string(lang::process_to_text(current.type)) +
                                 " has no MATLAB setMean contract");
@@ -494,8 +496,8 @@ class ParamEstimator {
              "RespT (per-class) + QLen (aggregate, conditional on class arrivals). PS "
              "stations only."},
             {"ekf", "RespT (per-class) + Util (aggregate). Sequential/recursive estimation."},
-            {"mcmc", "QLen (aggregate). Gibbs sampling with MCMC. Open/mixed via closed "
-                     "equivalence."},
+            {"mcmc", "QLen (per-class, or aggregate shared equally by the classes). Gibbs "
+                     "sampling with MCMC. Open/mixed via closed equivalence."},
             {"mle", "ArvR (per-class) + RespT (per-class) + Util (aggregate)"},
             {"vi", "QLen (per-class, timeseries) at every station. Variational "
                    "inference over transition counts; noisy readings, Gamma posteriors."},
@@ -711,7 +713,7 @@ class ParamEstimator {
                        ss == lang::SchedStrategy::SIRO || ss == lang::SchedStrategy::LCFS) {
                 sched[i] = 1;
             } else {
-                throw InputError("ParamEstimator.vi: unsupported scheduling at station " +
+                throw UnsupportedError(ErrorKind{"SchedStrategy"}, "ParamEstimator.vi: unsupported scheduling at station " +
                                  std::to_string(i + 1));
             }
         }
@@ -749,7 +751,8 @@ class ParamEstimator {
             }
         }
         if (P == 0)
-            throw InputError("ParamEstimator.vi: no station-class pair with a positive rate");
+            throw InputError("ParamEstimator.vi: no station-class pair with a positive rate; the Gamma priors are "
+                             "centred on the current rates, so give each unknown service an initial guess instead of NaN");
 
         const std::size_t narcs = spec.arcs.size();
         spec.routeprob = probs;
@@ -1020,7 +1023,7 @@ class ParamEstimator {
                 const std::size_t station = sn.nodes[nodes[i] - 1].station;
                 rho[i] = util[i]->data[n] * sn.stations[station - 1].nservers;
                 if (rho[i] == 1.0)
-                    throw NumericError("ParamEstimator.ubo: utilization reaches one");
+                    throw NumericError(ErrorKind{"Instability"}, "ParamEstimator.ubo: utilization reaches one");
                 beta[i] = 1.0 / (1.0 - rho[i]);
                 for (std::size_t r = 0; r < classes; ++r) {
                     lambda_class[r] += arrivals[i][r]->data[n];
@@ -1082,7 +1085,7 @@ class ParamEstimator {
         const double busy =
             std::min(busy_sum / static_cast<double>(busy_count),
                      sn.stations[station - 1].nservers);
-        if (!(busy > 0.0)) throw NumericError("ParamEstimator.erps: zero average busy cores");
+        if (!(busy > 0.0)) throw NumericError(ErrorKind{"Degenerate"}, "ParamEstimator.erps: zero average busy cores");
         Matrix<double> out(1, classes, 0.0);
         for (std::size_t r = 0; r < classes; ++r) {
             double aa = 0.0, ab = 0.0;
@@ -1091,7 +1094,7 @@ class ParamEstimator {
                 aa += regressor * regressor;
                 ab += regressor * response[r]->data[i];
             }
-            if (!(aa > 0.0)) throw NumericError("ParamEstimator.erps: zero queue-length regressor");
+            if (!(aa > 0.0)) throw NumericError(ErrorKind{"Degenerate"}, "ParamEstimator.erps: zero queue-length regressor");
             out(0, r) = std::max(0.0, ab / aa);
         }
         return out;
@@ -1103,7 +1106,7 @@ class ParamEstimator {
         qn::NetworkStruct<double> sn = base;
         for (std::size_t r = 0; r < demand.size(); ++r) {
             if (!(demand[r] > 0.0) || !std::isfinite(demand[r]))
-                throw NumericError("ParamEstimator: a solver-backed estimate reached a "
+                throw NumericError(ErrorKind{"Degenerate"}, "ParamEstimator: a solver-backed estimate reached a "
                                    "non-positive service demand");
             sn.set_service(station, r + 1, lang::Distrib<double>::exp_mean(demand[r]));
         }
@@ -1155,6 +1158,9 @@ class ParamEstimator {
         if (!options.x0.empty()) {
             if (options.x0.size() != classes)
                 throw InputError("ParamEstimator.ekf: x0 must contain one demand per class");
+            for (const double value : options.x0)
+                if (!(value > 0.0))
+                    throw InputError("ParamEstimator.ekf: x0 must contain one positive demand per class");
             x = options.x0;
         } else {
             pfqn::McRng rng(options.random_seed);
@@ -1213,12 +1219,9 @@ class ParamEstimator {
                 double update = x[r];
                 for (std::size_t k = 0; k < classes + 1; ++k)
                     update += gain(r, k) * residual[k];
-                x[r] = std::max(0.4 * update, update);
+                // positivity guard: a step that would make a demand non-positive shrinks the previous estimate instead
+                x[r] = update > 0.0 ? update : 0.4 * x[r];
             }
-            double sum = 0.0;
-            for (const double value : x) sum += value;
-            if (sum < 0.0)
-                for (double& value : x) value = -value;
 
             Matrix<double> next(classes, classes, 0.0);
             for (std::size_t i = 0; i < classes; ++i)
@@ -1245,59 +1248,110 @@ class ParamEstimator {
         const std::size_t classes = sn.classes.size();
         std::vector<double> population, think;
         effective_population_and_think(population, think);
-        (void)population;
-        (void)think;
 
+        // Per-class samples when every class has exactly one; otherwise the aggregate, which identifies only
+        // sum_r Q(i,r) and is therefore shared equally by the classes (no sample tells them apart).
         Matrix<double> average(nodes.size(), classes, 0.0);
         std::size_t experiments = 0;
-        for (std::size_t i = 0; i < nodes.size(); ++i) {
-            require_node(nodes[i], "mcmc");
-            SampledMetric* qlen = get_aggr_qlen(nodes[i]);
-            if (qlen == nullptr || qlen->data.empty())
-                throw InputError("ParamEstimator.mcmc: aggregate queue-length data is missing for "
-                                 "node " + std::to_string(nodes[i]));
-            if (i == 0)
-                experiments = qlen->data.size();
-            else if (qlen->data.size() != experiments)
+        auto accumulate = [&](const SampledMetric* metric, std::size_t i, std::size_t r,
+                              double share) {
+            if (experiments == 0)
+                experiments = metric->data.size();
+            else if (metric->data.size() != experiments)
                 throw InputError("ParamEstimator.mcmc: sampled metrics have different sample "
                                  "counts; call interpolate first");
             double sum = 0.0;
-            for (const double value : qlen->data) {
+            for (const double value : metric->data) {
                 if (!(value >= 0.0) || !std::isfinite(value))
                     throw InputError("ParamEstimator.mcmc: queue lengths must be finite and "
                                      "non-negative");
                 sum += value;
             }
-            for (std::size_t r = 0; r < classes; ++r)
-                average(i, r) = sum / static_cast<double>(experiments);
+            average(i, r) = sum / share / static_cast<double>(experiments);
+        };
+        for (std::size_t i = 0; i < nodes.size(); ++i) {
+            require_node(nodes[i], "mcmc");
+            std::vector<const SampledMetric*> per_class(classes, nullptr);
+            bool have_per_class = true;
+            for (std::size_t r = 0; r < classes && have_per_class; ++r) {
+                const std::vector<SampledMetric*> found = get_qlen(nodes[i], r + 1);
+                if (found.size() != 1 || found[0]->data.empty())
+                    have_per_class = false;
+                else
+                    per_class[r] = found[0];
+            }
+            if (have_per_class) {
+                for (std::size_t r = 0; r < classes; ++r) accumulate(per_class[r], i, r, 1.0);
+            } else {
+                SampledMetric* qlen = get_aggr_qlen(nodes[i]);
+                if (qlen == nullptr || qlen->data.empty())
+                    throw InputError("ParamEstimator.mcmc: queue-length data is missing for "
+                                     "node " + std::to_string(nodes[i]));
+                for (std::size_t r = 0; r < classes; ++r)
+                    accumulate(qlen, i, r, static_cast<double>(classes));
+            }
         }
 
-        double maximum = 0.0;
+        // A demand cannot exceed 1/X(c) (unit utilization), and X(c) is at least (P(c)-sum_i Q(i,c))/Z(c)
+        // when the rest of the population thinks at Z(c).
+        double upper = 0.0;
         for (std::size_t i = 0; i < average.rows(); ++i)
             for (std::size_t r = 0; r < average.cols(); ++r)
-                maximum = std::max(maximum, average(i, r));
-        if (!(maximum > 0.0))
+                upper = std::max(upper, average(i, r));
+        for (std::size_t r = 0; r < classes; ++r) {
+            double column = 0.0;
+            for (std::size_t i = 0; i < nodes.size(); ++i) column += average(i, r);
+            if (think[r] > 0.0 && population[r] > column)
+                upper = std::max(upper, think[r] / (population[r] - column));
+        }
+        if (!(upper > 0.0))
             throw InputError("ParamEstimator.mcmc: at least one mean queue length must be positive");
 
-        // In the MATLAB/JAR/Python reference, pfqn_mci is evaluated at the
-        // unchanged sampleTheta for every grid point. Its normalizing constant
-        // and the uniform prior therefore cancel from this coordinate draw.
+        std::vector<int> pop(classes, 0);
+        double lattice = 1.0;
+        Matrix<double> thinkz(1, classes, 0.0);
+        for (std::size_t r = 0; r < classes; ++r) {
+            pop[r] = static_cast<int>(std::lround(population[r]));
+            lattice *= static_cast<double>(pop[r] + 1);
+            thinkz(0, r) = think[r];
+        }
+        // exact convolution while the population lattice is small, else the default pfqn_nc method
+        const bool exact_g = lattice <= 1e4;
+
+        // Gibbs sampling over a 400-step grid on [0, upper] with a uniform prior. The normalizing constant is
+        // a function of the candidate demand, so it is evaluated with theta(i,r) set to that candidate.
         const std::size_t samples_count = 100, grid_count = 400;
+        const double step = upper / static_cast<double>(grid_count);
+        const double log_prior = std::log(1.0 / static_cast<double>(grid_count));
+        const double nexp = static_cast<double>(experiments);
         std::vector<Matrix<double>> theta(samples_count + 1,
                                           Matrix<double>(nodes.size(), classes, 0.0));
         pfqn::McRng rng(options.random_seed);
+        std::vector<double> log_post(grid_count + 1, 0.0);
         for (std::size_t s = 0; s < samples_count; ++s) {
             Matrix<double> sample = theta[s];
             for (std::size_t i = 0; i < nodes.size(); ++i) {
                 for (std::size_t r = 0; r < classes; ++r) {
-                    const double exponent = static_cast<double>(experiments) * average(i, r);
-                    std::vector<double> weights(grid_count + 1, 0.0);
-                    double total = 0.0;
+                    double best = -std::numeric_limits<double>::infinity();
                     for (std::size_t k = 0; k <= grid_count; ++k) {
-                        if (k == 0 && exponent > 0.0) continue;
-                        const double ratio = static_cast<double>(k) /
-                                             static_cast<double>(grid_count);
-                        weights[k] = exponent == 0.0 ? 1.0 : std::pow(ratio, exponent);
+                        const double candidate = step * static_cast<double>(k);
+                        Matrix<double> trial = sample;
+                        trial(i, r) = candidate;
+                        const double lG = exact_g
+                                              ? pfqn::pfqn_ca(trial, pop, thinkz).lG
+                                              : pfqn::pfqn_nc(trial, pop, thinkz,
+                                                              pfqn::NcMethod::Default).lG;
+                        // 0*log(0) is taken as 0: a zero mean queue length puts no weight on the demand
+                        const double loglik = average(i, r) == 0.0
+                                                  ? 0.0
+                                                  : nexp * average(i, r) * std::log(candidate);
+                        log_post[k] = loglik - nexp * lG + log_prior;
+                        best = std::max(best, log_post[k]);
+                    }
+                    double total = 0.0;
+                    std::vector<double> weights(grid_count + 1, 0.0);
+                    for (std::size_t k = 0; k <= grid_count; ++k) {
+                        weights[k] = std::isfinite(log_post[k]) ? std::exp(log_post[k] - best) : 0.0;
                         total += weights[k];
                     }
                     double draw = pfqn::mc_uniform01(rng) * total;
@@ -1309,15 +1363,16 @@ class ParamEstimator {
                             break;
                         }
                     }
-                    sample(i, r) = maximum * static_cast<double>(picked) /
-                                   static_cast<double>(grid_count);
+                    sample(i, r) = step * static_cast<double>(picked);
                 }
             }
             theta[s + 1] = sample;
         }
 
+        // posterior mean over theta(cutoff:end) of the reference (1-based, theta(1) the zero start), divided
+        // by the visit ratios to give mean service times
         Matrix<double> out(nodes.size(), classes, 0.0);
-        const std::size_t cutoff = samples_count / 2;
+        const std::size_t cutoff = samples_count / 2 - 1;
         for (std::size_t i = 0; i < nodes.size(); ++i) {
             for (std::size_t r = 0; r < classes; ++r) {
                 double visit = 1.0;
@@ -1466,7 +1521,7 @@ class ParamEstimator {
                 known_busy[i] += busy;
             }
             if (!(aa > 0.0))
-                throw NumericError("ParamEstimator.ubr: a class has zero arrival-rate regressor");
+                throw NumericError(ErrorKind{"Degenerate"}, "ParamEstimator.ubr: a class has zero arrival-rate regressor");
             estimates(0, r) = std::max(0.0, au / aa);
         }
 

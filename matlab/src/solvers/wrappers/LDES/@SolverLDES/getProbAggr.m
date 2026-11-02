@@ -40,13 +40,13 @@ end
 
 ist = sn.nodeToStation(nodeIdx);
 if isnan(ist) || ist < 1
-    line_error(mfilename, sprintf('SolverLDES.getProbAggr: node %s is not a station; the LDES state histogram records station queue lengths only.', sn.nodenames{nodeIdx}));
+    line_error('LINE:input:Argument', mfilename, sprintf('SolverLDES.getProbAggr: node %s is not a station; the LDES state histogram records station queue lengths only.', sn.nodenames{nodeIdx}));
 end
 
 if isempty(state)
     isf = sn.nodeToStateful(nodeIdx);
     if ~iscell(sn.state) || numel(sn.state) < isf || isempty(sn.state{isf})
-        line_error(mfilename, 'SolverLDES.getProbAggr: no state was given and the model carries none for this node.');
+        line_error('LINE:input:Argument', mfilename, 'SolverLDES.getProbAggr: no state was given and the model carries none for this node.');
     end
     [~, state] = State.toMarginal(sn, nodeIdx, sn.state{isf});
 end

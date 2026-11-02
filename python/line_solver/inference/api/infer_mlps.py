@@ -5,8 +5,9 @@ from scipy.linalg import expm
 
 from line_solver import Network, Delay, Queue, Exp, ClosedClass, SchedStrategy
 from line_solver import SolverCTMC, EventType
-from line_solver.api.sn.transforms import sn_set_service
+from line_solver.api.sn.transforms import sn_set_service_coc
 from line_solver.api.solvers.ctmc import solver_ctmc, SolverCTMCOptions
+from line_solver.lang.sync import refresh_sync
 
 
 def infer_mlps(model, node, rt, cls, ql):
@@ -14,8 +15,8 @@ def infer_mlps(model, node, rt, cls, ql):
 
     Estimates service demands at a PS queue using Maximum Likelihood
     for Processor Sharing. Pre-builds augmented CTMC models for each
-    unique (tagClass, aQueue) combination, then uses sn_set_service
-    + solver_ctmc directly inside the optimization loop.
+    unique (tagClass, aQueue) combination, then uses sn_set_service_coc
+    + solver_ctmc directly inside the optimization loop (as infer_mlps.m).
 
     Args:
         model: LINE Network model
@@ -44,9 +45,19 @@ def infer_mlps(model, node, rt, cls, ql):
         if sn.sched[i] == SchedStrategy.INF or sn.sched[i] == SchedStrategy.INF.value:
             delay_idx = i
             break
+    # MATLAB: muZ(k) = sn.mu{delayIdx}{k}(1)
     mu_z = np.zeros(R)
     for k in range(R):
-        mu_z[k] = sn.rates[delay_idx, k]
+        mu_cell = None
+        if getattr(sn, 'mu', None) is not None:
+            try:
+                mu_cell = sn.mu[delay_idx][k]
+            except (KeyError, IndexError, TypeError):
+                mu_cell = None
+        if mu_cell is not None and np.size(mu_cell) > 0:
+            mu_z[k] = float(np.atleast_1d(mu_cell).ravel()[0])
+        else:
+            mu_z[k] = sn.rates[delay_idx, k]
 
     # Initial point estimate
     mean_ql = np.mean(np.sum(ql, axis=1))
@@ -105,17 +116,21 @@ def infer_mlps(model, node, rt, cls, ql):
             inf_gen, event_filt = solver.getGenerator()
             ss_aggr = solver.getStateSpaceAggr()
 
-            # Find tagged departure event indices
-            queue_node_idx = aug_model.get_node_index(aug_queue)
+            # Store the augmented sn struct for rate updates in objfun
+            aug_sn = aug_model.refreshStruct() or aug_model.getStruct()
+
+            # Find tagged departure event indices (MATLAB: ev{e}.active{1} with
+            # node == queue, class == newR, event == DEP). The CTMC handler
+            # pairs its event filtrations one-to-one with refresh_sync(sn), so
+            # the same enumeration gives the filtration indices to subtract.
+            queue_node_idx = aug_model.get_node_index(aug_queue) - 1  # 0-based, as SyncEvent.node
             tagged_dep_idx = []
-            if hasattr(solver, '_result') and hasattr(solver._result, 'event'):
-                events = solver._result.event
-                for e_idx, ev in enumerate(events):
-                    if (hasattr(ev, 'active') and ev.active
-                            and ev.active[0].node == queue_node_idx
-                            and ev.active[0].jobclass == new_r
-                            and ev.active[0].event == EventType.DEP):
-                        tagged_dep_idx.append(e_idx)
+            for e_idx, ev in enumerate(refresh_sync(aug_sn)):
+                act = ev.active
+                if (act.node == queue_node_idx
+                        and act.job_class == new_r - 1
+                        and act.event == EventType.DEP):
+                    tagged_dep_idx.append(e_idx)
 
             # Find subset where tagged job is at Queue
             queue_st_idx = aug_queue.getStationIndex() - 1  # 0-based
@@ -126,9 +141,7 @@ def infer_mlps(model, node, rt, cls, ql):
             queue_cols = slice(queue_st_idx * new_r, queue_st_idx * new_r + new_r)
             ss_queue = ss_aggr[subset][:, queue_cols]
 
-            # Store the augmented sn struct for rate updates in objfun
-            aug_sn = aug_model.refreshStruct() or aug_model.getStruct()
-            queue_st_idx_0 = aug_queue.getStationIndex() - 1  # 0-based for sn_set_service
+            queue_st_idx_0 = aug_queue.getStationIndex() - 1  # 0-based for sn_set_service_coc
 
             cache_key = (int(tc), tuple(aq.astype(int)))
             prebuilt[cache_key] = {
@@ -150,10 +163,11 @@ def infer_mlps(model, node, rt, cls, ql):
             tc_val = pb['tag_class']
             aug_rates = np.append(rates, rates[tc_val - 1])
 
-            # Update service rates in cached sn struct
+            # Update service rates in cached sn struct: sn_set_service_coc also
+            # rebuilds sn.proc/mu/phi/pie, which the CTMC generator reads
             sn_upd = pb['sn']
             for cc in range(new_r):
-                sn_set_service(sn_upd, pb['queue_st_idx'], cc, aug_rates[cc])
+                sn_upd = sn_set_service_coc(sn_upd, pb['queue_st_idx'], cc, aug_rates[cc])
 
             # Re-solve CTMC with updated rates
             ctmc_result = solver_ctmc(sn_upd, ctmc_opts)
@@ -213,10 +227,7 @@ def _eval_mlps_likelihood(A, ss_queue, N, r_sam):
 
     # MAP PDF: f(t) = pie * exp(A*t) * (-A*1)
     # where 1 is the column vector of ones
-    try:
-        exp_at = expm(A * r_sam)
-        exit_rate = -A @ np.ones(n_states)
-        like = pie @ exp_at @ exit_rate
-        return max(0.0, float(like))
-    except Exception:
-        return 0.0
+    exp_at = expm(A * r_sam)
+    exit_rate = -A @ np.ones(n_states)
+    like = pie @ exp_at @ exit_rate
+    return max(0.0, float(like))

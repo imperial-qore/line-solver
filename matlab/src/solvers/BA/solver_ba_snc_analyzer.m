@@ -66,10 +66,10 @@ env = struct('arv', {cell(M,K)}, 'srv', {cell(M,K)}, 'carries', {false(M,K)});
 % the checks below are its guards.
 reason = ba_open_refusal(sn, 'snc.upper');
 if ~isempty(reason)
-    line_error(mfilename, '%s', reason);
+    line_error('LINE:unsupported:Structure', mfilename, '%s', reason);
 end
 if any(isfinite(sn.njobs))
-    line_error(mfilename, ...
+    line_error('LINE:unsupported:ClosedClass', mfilename, ...
         'Method ''snc.upper'' supports fully open networks only (no closed classes).');
 end
 isSource = false(M,1);
@@ -77,15 +77,15 @@ for i = 1:M
     isSource(i) = (sn.nodetype(sn.stationToNode(i)) == NodeType.Source);
 end
 if ~any(isSource)
-    line_error(mfilename, 'Method ''snc.upper'' requires an open network with a Source station.');
+    line_error('LINE:unsupported:ClosedClass', mfilename, 'Method ''snc.upper'' requires an open network with a Source station.');
 end
 qstat = find(~isSource);
 if any(sn.sched(qstat) == SchedStrategy.INF)
-    line_error(mfilename, ...
+    line_error('LINE:unsupported:Delay', mfilename, ...
         'Method ''snc.upper'' does not support delay (infinite-server) stations: the service envelope is that of a single busy server.');
 end
 if any(sn.nservers(qstat) > 1)
-    line_error(mfilename, 'Method ''snc.upper'' does not support multi-server stations.');
+    line_error('LINE:unsupported:MultiServer', mfilename, 'Method ''snc.upper'' does not support multi-server stations.');
 end
 
 % ----- station-space routing, with the Source absorbed into lambda0 -----
@@ -143,7 +143,7 @@ end
 lamAll = (eye(np) - P') \ lambda0;
 keep = find(lamAll > 1e-12 * max(1, max(lamAll)));
 if isempty(keep)
-    line_error(mfilename, 'The model carries no open traffic.');
+    line_error('LINE:input:Model', mfilename, 'The model carries no open traffic.');
 end
 lam = lamAll(keep);
 inject = inject(keep,:);
@@ -157,11 +157,11 @@ for p = 1:np
     i = pairStation(p); r = pairClass(p);
     mu(p) = sn.rates(i,r);
     if ~isfinite(mu(p)) || mu(p) <= 0
-        line_error(mfilename, ...
+        line_error('LINE:input:Model', mfilename, ...
             'Station %d has no service rate for class %d but carries its traffic.', i, r);
     end
     if sn.procid(i,r) ~= ProcessType.EXP
-        line_error(mfilename, ...
+        line_error('LINE:unsupported:Distribution', mfilename, ...
             'Method ''snc.upper'' requires exponential service: station %d class %d is %s.', ...
             i, r, ProcessType.toText(sn.procid(i,r)));
     end
@@ -171,12 +171,12 @@ end
 for p = 1:np
     succ = find(P(p,:) > tol);
     if numel(succ) > 1
-        line_error(mfilename, ...
+        line_error('LINE:unsupported:Routing', mfilename, ...
             'Method ''snc.upper'' requires deterministic routing downstream of the Source: station %d class %d splits its flow over %d destinations.', ...
             pairStation(p), pairClass(p), numel(succ));
     end
     if numel(succ) == 1 && abs(P(p,succ) - 1) > 1e-8
-        line_error(mfilename, ...
+        line_error('LINE:unsupported:Routing', mfilename, ...
             'Method ''snc.upper'' requires deterministic routing downstream of the Source: station %d class %d routes onward with probability %g.', ...
             pairStation(p), pairClass(p), P(p,succ));
     end
@@ -192,7 +192,7 @@ for col = 1:size(inject,2)
     end
     dest = find(inject(:,col) > tol);
     if numel(dest) > 1 && sn.procid(s,r0) ~= ProcessType.EXP
-        line_error(mfilename, ...
+        line_error('LINE:unsupported:Distribution', mfilename, ...
             'Method ''snc.upper'' can split only a Poisson Source: source %d class %d is %s and feeds %d stations.', ...
             s, r0, ProcessType.toText(sn.procid(s,r0)), numel(dest));
     end
@@ -204,7 +204,7 @@ for a = 1:numel(stationsUsed)
     i = stationsUsed(a);
     rates = mu(pairStation == i);
     if max(rates) - min(rates) > 1e-8 * max(1, max(rates))
-        line_error(mfilename, ...
+        line_error('LINE:unsupported:Structure', mfilename, ...
             'Method ''snc.upper'' requires the classes sharing a station to have equal service rates: station %d carries rates in [%g, %g].', ...
             i, min(rates), max(rates));
     end
@@ -225,7 +225,7 @@ for p = 1:np
 end
 order = topoOrder(adj);
 if isempty(order)
-    line_error(mfilename, ...
+    line_error('LINE:unsupported:Structure', mfilename, ...
         'Method ''snc.upper'' requires a feed-forward network: the station graph has a cycle, so a station''s cross traffic is not determined upstream of it.');
 end
 
@@ -258,7 +258,7 @@ for oi = 1:ns
             parts{end+1} = outH{pred(b)}; %#ok<AGROW>
         end
         if isempty(parts)
-            line_error(mfilename, ...
+            line_error('LINE:input:Model', mfilename, ...
                 'Station %d class %d carries traffic with no identifiable source.', i, pairClass(p));
         end
         arvH{p} = makeSum(parts);

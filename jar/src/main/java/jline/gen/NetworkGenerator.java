@@ -15,8 +15,6 @@ import jline.util.graph.DirectedGraph;
 
 import java.util.*;
 import java.util.function.Function;
-import java.util.stream.Collectors;
-import java.util.stream.IntStream;
 
 /**
  * A generator object that generates queueing network models
@@ -41,8 +39,6 @@ public class NetworkGenerator {
     private static final int[] MED_JOB_LOAD_RANGE = {11, 20};
     private static final int[] LOW_JOB_LOAD_RANGE = {1, 5};
     
-    private Random random = new Random();
-    
     /**
      * Constructor with default settings
      */
@@ -52,15 +48,15 @@ public class NetworkGenerator {
     }
 
     /**
-     * Reseeds this generator's internal random source for reproducible generation.
-     * Note: the {@code randGraph} topology uses a separate static random source; use a
-     * deterministic topology (e.g. {@code cyclicGraph}) for fully reproducible output.
+     * Reseeds the shared {@link MatlabRandom} stream, as MATLAB {@code rng(seed)}. Every draw,
+     * {@code randGraph} included, comes from that stream, so the model matches MATLAB's. MATLAB
+     * seeds BEFORE constructing the generator, whose topology check already draws (5 draws for
+     * {@code randGraph}); call {@link MatlabRandom#rng(long)} first to reproduce that order.
      *
-     * @param seed the seed value
      * @return this generator (for chaining)
      */
     public NetworkGenerator setSeed(long seed) {
-        this.random = new Random(seed);
+        MatlabRandom.rng(seed);
         return this;
     }
     
@@ -101,25 +97,25 @@ public class NetworkGenerator {
      * specified properties of the NetworkGenerator object
      */
     public Network generate() {
-        return generate(random.nextInt(8) + 1, null, 0, random.nextInt(4) + 1);
+        return generate(MatlabRandom.randi(1, 8), null, 0, MatlabRandom.randi(1, 4));
     }
     
     public Network generate(int numQueues) {
-        return generate(numQueues, null, 0, random.nextInt(4) + 1);
+        return generate(numQueues, null, 0, MatlabRandom.randi(1, 4));
     }
     
     public Network generate(int numQueues, Integer numDelays) {
-        return generate(numQueues, numDelays, 0, random.nextInt(4) + 1);
+        return generate(numQueues, numDelays, 0, MatlabRandom.randi(1, 4));
     }
     
     public Network generate(int numQueues, Integer numDelays, int numOClass) {
-        return generate(numQueues, numDelays, numOClass, random.nextInt(4) + 1);
+        return generate(numQueues, numDelays, numOClass, MatlabRandom.randi(1, 4));
     }
     
     public Network generate(int numQueues, Integer numDelays, int numOClass, int numCClass) {
         if (numDelays == null) {
             if (numQueues > 1) {
-                numDelays = random.nextInt(2);
+                numDelays = MatlabRandom.randi(0, 1);
             } else {
                 numDelays = 1;
             }
@@ -292,8 +288,9 @@ public class NetworkGenerator {
         
         // Create closed classes
         if (numCClass > 0) {
+            // The reference station is drawn among the non-Source stations, as in MATLAB
             List<Station> stations = model.getStations();
-            Station refStat = stations.get(random.nextInt(stations.size()));
+            Station refStat = stations.get(MatlabRandom.randi(1, stations.size() - (numOClass > 0 ? 1 : 0)) - 1);
             
             for (int i = 0; i < numCClass; i++) {
                 ClosedClass closedClass = new ClosedClass(model, name("CClass", i + 1), 
@@ -329,8 +326,8 @@ public class NetworkGenerator {
             // Add source and sink connections
             int sourceIdx = model.getIndexSourceNode();
             int sinkIdx = model.getIndexSinkNode();
-            newTopology.set(sourceIdx, random.nextInt(numStations - 1), 1.0);
-            newTopology.set(random.nextInt(numStations - 1), sinkIdx, 1.0);
+            newTopology.set(sourceIdx, MatlabRandom.randi(1, numStations - 1) - 1, 1.0);
+            newTopology.set(MatlabRandom.randi(1, numStations - 1) - 1, sinkIdx, 1.0);
             topology = newTopology;
         }
         
@@ -380,10 +377,10 @@ public class NetworkGenerator {
         // Multi-chain class switching logic
         List<Integer> allChains = new ArrayList<>();
         if (model.hasOpenClasses()) {
-            allChains.addAll(assignChains(numOClasses, random.nextInt(numOClasses) + 1));
+            allChains.addAll(assignChains(numOClasses, MatlabRandom.randi(1, numOClasses)));
         }
         if (model.hasClosedClasses()) {
-            allChains.addAll(assignChains(numCClasses, random.nextInt(numCClasses) + 1));
+            allChains.addAll(assignChains(numCClasses, MatlabRandom.randi(1, numCClasses)));
         }
         
         int startIdx = 0;
@@ -401,7 +398,12 @@ public class NetworkGenerator {
     }
     
     private List<Integer> assignChains(int numClasses, int numChains) {
-        return randintfixedsum(numClasses, numChains);
+        List<Integer> chains = randintfixedsum(numClasses, numChains);
+        List<Integer> permuted = new ArrayList<>();
+        for (int p : MatlabRandom.randperm(numChains)) {
+            permuted.add(chains.get(p));
+        }
+        return permuted;
     }
     
     private List<Integer> randintfixedsum(int s, int n) {
@@ -411,14 +413,10 @@ public class NetworkGenerator {
             return Collections.nCopies(n, 1);
         }
         
-        int first = random.nextInt(s - n) + 1;
-        List<Integer> rest = randintfixedsum(s - first, n - 1);
+        int first = MatlabRandom.randi(1, s - n);
         List<Integer> result = new ArrayList<>();
         result.add(first);
-        result.addAll(rest);
-        
-        // Shuffle the result
-        Collections.shuffle(result);
+        result.addAll(randintfixedsum(s - first, n - 1));
         return result;
     }
     
@@ -429,7 +427,7 @@ public class NetworkGenerator {
         for (int destID : destIDs) {
             Node destNode = model.getNodeByIndex(destID);
             
-            if (hasRandomCSNodes && random.nextBoolean() && 
+            if (hasRandomCSNodes && MatlabRandom.randi(0, 1) == 1 && 
                 !(sourceNode instanceof Source) && !(destNode instanceof Sink)) {
                 ClassSwitch cs = randClassSwitchNode(model, csMask, sourceNode, destNode);
                 outgoingNodes.add(cs);
@@ -523,19 +521,10 @@ public class NetworkGenerator {
     
     private double[] randfixedsumone(int numElems) {
         if (numElems == 0) return new double[0];
-        if (numElems == 1) return new double[]{1.0};
-        
-        // Generate random values and normalize
-        double[] values = new double[numElems];
-        double sum = 0;
+        // randfixedsum draws even for one element, which keeps the stream aligned with MATLAB
+        double[] values = MatlabRandom.randfixedsum(numElems, 1.0, 0.0, 1.0);
         for (int i = 0; i < numElems; i++) {
-            values[i] = random.nextDouble();
-            sum += values[i];
-        }
-        
-        // Normalize to sum to 1
-        for (int i = 0; i < numElems; i++) {
-            values[i] = Math.ceil(values[i] / sum * 1000) / 1000;
+            values[i] = Math.ceil(values[i] * 1000) / 1000;
         }
         
         // Adjust largest element to ensure exact sum of 1
@@ -565,7 +554,7 @@ public class NetworkGenerator {
     
     private int chooseNumServers() {
         if (hasMultiServerQueues) {
-            return random.nextInt(MAX_SERVERS) + 1;
+            return MatlabRandom.randi(1, MAX_SERVERS);
         } else {
             return 1;
         }
@@ -574,20 +563,20 @@ public class NetworkGenerator {
     private int chooseNumJobs() {
         switch (cclassJobLoad.toLowerCase()) {
             case "high":
-                return random.nextInt(HIGH_JOB_LOAD_RANGE[1] - HIGH_JOB_LOAD_RANGE[0] + 1) + HIGH_JOB_LOAD_RANGE[0];
+                return MatlabRandom.randi(HIGH_JOB_LOAD_RANGE[0], HIGH_JOB_LOAD_RANGE[1]);
             case "medium":
-                return random.nextInt(MED_JOB_LOAD_RANGE[1] - MED_JOB_LOAD_RANGE[0] + 1) + MED_JOB_LOAD_RANGE[0];
+                return MatlabRandom.randi(MED_JOB_LOAD_RANGE[0], MED_JOB_LOAD_RANGE[1]);
             case "low":
-                return random.nextInt(LOW_JOB_LOAD_RANGE[1] - LOW_JOB_LOAD_RANGE[0] + 1) + LOW_JOB_LOAD_RANGE[0];
+                return MatlabRandom.randi(LOW_JOB_LOAD_RANGE[0], LOW_JOB_LOAD_RANGE[1]);
             case "randomize":
             default:
-                return random.nextInt(HIGH_JOB_LOAD_RANGE[1]) + 1;
+                return MatlabRandom.randi(1, HIGH_JOB_LOAD_RANGE[1]);
         }
     }
     
     private SchedStrategy chooseSchedStrat() {
         if (schedStrat.equalsIgnoreCase("randomize")) {
-            int id = random.nextInt(2) + 1;
+            int id = MatlabRandom.randi(1, 2);
             switch (id) {
                 case 1:
                     return SchedStrategy.FCFS;
@@ -602,7 +591,7 @@ public class NetworkGenerator {
     
     private String chooseRoutingStrat() {
         if (routingStrat.equalsIgnoreCase("randomize")) {
-            int id = random.nextInt(2) + 1;
+            int id = MatlabRandom.randi(1, 2);
             switch (id) {
                 case 1:
                     return "Random";
@@ -629,13 +618,13 @@ public class NetworkGenerator {
                 break;
             case "randomize":
             default:
-                id = random.nextInt(3) + 1;
+                id = MatlabRandom.randi(1, 3);
                 break;
         }
         
         double mean;
         if (hasVaryingServiceRates) {
-            mean = Math.pow(2, random.nextInt(13) - 6);
+            mean = Math.pow(2, MatlabRandom.randi(-6, 6));
         } else {
             mean = 1.0;
         }
@@ -644,12 +633,12 @@ public class NetworkGenerator {
             case 1:
                 return new Exp(1.0 / mean);
             case 2:
-                int k = (int)Math.pow(2, random.nextInt(7));
+                int k = (int)Math.pow(2, MatlabRandom.randi(0, 6));
                 return new Erlang(k / mean, k);
             case 3:
             default:
                 // Create a 2-phase hyperexponential with high variance
-                double scv = Math.pow(2, random.nextInt(7));
+                double scv = Math.pow(2, MatlabRandom.randi(0, 6));
                 return HyperExp.fitMeanAndSCV(mean, scv);
         }
     }
@@ -676,14 +665,17 @@ public class NetworkGenerator {
         RandGraphState state = new RandGraphState(numVertices);
         Matrix strongGraph = strongConnect(tree, 0, state);
         
-        // Randomly permute nodes
-        List<Integer> perm = IntStream.range(0, numVertices).boxed().collect(Collectors.toList());
-        Collections.shuffle(perm);
+        // reordernodes(graph, randperm(n)): new vertex k is old vertex perm[k]
+        int[] perm = MatlabRandom.randperm(numVertices);
+        int[] newIndex = new int[numVertices];
+        for (int k = 0; k < numVertices; k++) {
+            newIndex[perm[k]] = k;
+        }
         Matrix permuted = new Matrix(numVertices, numVertices);
         for (int i = 0; i < numVertices; i++) {
             for (int j = 0; j < numVertices; j++) {
                 if (strongGraph.get(i, j) > 0) {
-                    permuted.set(perm.get(i), perm.get(j), 1.0);
+                    permuted.set(newIndex[i], newIndex[j], 1.0);
                 }
             }
         }
@@ -699,7 +691,6 @@ public class NetworkGenerator {
         int[] startTime;
         int[] lowestLink;
         int[] invStartTime;
-        Random rand = new Random();
         
         RandGraphState(int n) {
             startTime = new int[n];
@@ -739,8 +730,8 @@ public class NetworkGenerator {
         
         // If v is root of SCC but not the entire graph's root
         if (state.lowestLink[v] == state.startTime[v] && state.startTime[v] > 0) {
-            int descendantST = state.rand.nextInt(state.globalStartTime - state.startTime[v]) + state.startTime[v];
-            int ancestorST = state.rand.nextInt(state.startTime[v]);
+            int descendantST = MatlabRandom.randi(state.startTime[v] + 1, state.globalStartTime) - 1;
+            int ancestorST = MatlabRandom.randi(1, state.startTime[v]) - 1;
             // Add edge to ensure strong connectivity
             g.set(state.invStartTime[descendantST], state.invStartTime[ancestorST], 1.0);
             state.lowestLink[v] = ancestorST;
@@ -754,10 +745,8 @@ public class NetworkGenerator {
      */
     private static Matrix randSpanningTree(int numVertices) {
         Matrix tree = new Matrix(numVertices, numVertices);
-        Random rand = new Random();
-        
         for (int i = 1; i < numVertices; i++) {
-            int parent = rand.nextInt(i);
+            int parent = MatlabRandom.randi(1, i) - 1;
             tree.set(parent, i, 1.0);
         }
         

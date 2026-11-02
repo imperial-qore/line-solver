@@ -208,7 +208,7 @@ inline NcMethod nc_method_of(const std::string& s) {
     if (s == "rgf") return NcMethod::Rgf;
     if (s == "divdiff") return NcMethod::Divdiff;
     if (s == "ger") return NcMethod::Ger;
-    throw UnsupportedError("pfqn_nc: unrecognized method '" + s + "'");
+    throw UnsupportedError(ErrorKind{"Method"}, "pfqn_nc: unrecognized method '" + s + "'");
 }
 
 /** The `options` fields `compute_norm_const` reads beyond the method itself. */
@@ -231,7 +231,7 @@ struct NcOptions {
  * Kept as a function so the message is identical wherever it is raised.
  */
 inline void pfqn_nc_refuse(const std::string& method) {
-    throw UnsupportedError("pfqn_nc: method '" + method +
+    throw UnsupportedError(ErrorKind{"Arithmetic"}, "pfqn_nc: method '" + method +
                            "' is an asymptotic or Monte Carlo estimator formed in logarithms and "
                            "needs transcendental arithmetic. "
                            "Use 'ca', 'exact', 'recal', 'mva' or 'comom' for an exact constant.");
@@ -255,7 +255,6 @@ struct NcDispatchResult {
      * throws too -- `comom` on a multi-queue model is `line_error` in
      * `pfqn_nc.m`, added deliberately with the comment that "a silently zeroed
      * result is worse than no result". Only the two branches above decline.
-     * Ruled by the user on 2026-07-25 (register row N1).
      */
     bool valid = true;
 };
@@ -782,7 +781,7 @@ NcDispatchResult<T> pfqn_nc(const std::vector<T>& lambda, const Matrix<T>& L,
                     res.method = "pana";
                     if (!pa.normalUsage) {
                         // The reference warns and returns lG = []; see the
-                        // `valid` field. Deliberate, user-ruled 2026-07-25.
+                        // `valid` field. Deliberate.
                         res.valid = false;
                         res.lG = 0.0;
                         res.G = zero;
@@ -885,7 +884,7 @@ NcDispatchResult<T> pfqn_nc(const std::vector<T>& lambda, const Matrix<T>& L,
         }
         case NcMethod::Recal:
             if (Z3tot > atol)
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"DelayStation"},
                     "pfqn_nc: RECAL is available only for models with zero think time; this model "
                     "has a delay");
             gcore = pfqn_recal(L3, N3, Z3).G;
@@ -905,18 +904,10 @@ NcDispatchResult<T> pfqn_nc(const std::vector<T>& lambda, const Matrix<T>& L,
             break;
         }
         case NcMethod::Comom:
-            // THIS THROW IS THE REFERENCE'S OWN, and it sits a few lines from
-            // branches that DECLINE by returning an empty lG (see `valid`).
-            // The rationale is quoted verbatim from pfqn_nc.m:278-281, so that
-            // a reader who sees zeros next door does not "harmonise" it away:
-            //
-            //   "This used to emit a warning gated on options.verbose and then
-            //    return lG = [], which the caller turned into all-zero queue
-            //    lengths while still reporting a completed analysis. A silently
-            //    zeroed result is worse than no result: refuse instead."
-            //
-            // Declining and refusing are different, and the reference does both
-            // on purpose. The 2026-07-25 empty-result ruling covers the first.
+            // THIS THROW IS THE REFERENCE'S OWN (pfqn_nc.m), though it sits a few
+            // lines from branches that DECLINE by returning an empty lG (see
+            // `valid`). Do not "harmonise" it into a decline: a silently zeroed
+            // result is worse than no result. The reference does both on purpose.
             if (Rc > 1 && M > 1)
                 throw InputError(
                     "pfqn_nc: the 'comom' method supports a single queueing station, but this "

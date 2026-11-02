@@ -36,9 +36,8 @@ import static jline.io.InputOutput.line_warning;
  * event set is a single -1 at its source coordinate and a single +1 at its destination, so a path
  * through F composes to one event, -1 at the original source and +1 at the absorbing coordinate,
  * that keeps the original source's GATING. Rebuilding the events from a reduced generator instead
- * (the shape this class had before) loses that identity, and with it the event ORDER that
- * FluidMomentTerms reads throughputs off -- which is why the moment-closure methods used to refuse
- * the reduction outright. {@code Emap} carries the identity across instead: {@code Emap(e,o)} is the
+ * loses that identity, and with it the event ORDER that FluidMomentTerms reads throughputs off.
+ * {@code Emap} carries the identity across instead: {@code Emap(e,o)} is the
  * expected number of times the ORIGINAL event o fires per firing of the reduced event e, so a caller
  * maps any per-event quantity with {@code newAttr = Emap * oldAttr}. It is the identity when nothing
  * is eliminated.

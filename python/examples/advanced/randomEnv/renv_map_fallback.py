@@ -32,7 +32,7 @@ if __name__ == "__main__":
     renv, info = map2renv(model)
     print("Random-environment image: %d stages, phase orders %s, MMPP image: %d"
           % (info['nstages'], info['orders'], int(info['is_mmpp'])))
-    renv.getStageTable()
+    print(renv.getStageTable())
 
     # MVA through the fallback, CTMC natively (exact)
     print("\nAvgTableMVA")

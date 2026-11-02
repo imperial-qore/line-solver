@@ -356,11 +356,8 @@ def pfqn_bklc(L: np.ndarray, N: np.ndarray, Z: Optional[np.ndarray] = None,
     if L.size == 0 or np.sum(N) == 0:
         return X, Q, U, it
     # Step 1: the saddle point utilizations of Corollary 1 seed the iteration
-    try:
-        _, _, X, _, _, _ = pfqn_bk(L, N, Z)
-        X = np.asarray(X, dtype=float).flatten().copy()
-    except Exception:
-        X = np.zeros(R)
+    _, _, X, _, _, _ = pfqn_bk(L, N, Z)
+    X = np.asarray(X, dtype=float).flatten().copy()
     X[~np.isfinite(X)] = 0.0
     X[X < 0] = 0.0
     for r in range(R):

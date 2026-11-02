@@ -172,7 +172,11 @@ fpopts.config.da_nanstop = true; % legacy while-loop exited on NaN convergence m
                                         JM = qbd_depproc_jointmom(arri_agg, serv_agg, [1,0; 2,0]);
                                         E1 = JM(1); E2 = JM(2);
                                         d2(ist) = (E2 - E1^2) / E1^2;
-                                    catch
+                                    catch ME
+                                        % refusals are id-less error() (third-party QBD) or LINE:*; any other id is a fault
+                                        if ~isempty(ME.identifier) && ~startsWith(ME.identifier, 'LINE:')
+                                            rethrow(ME);
+                                        end
                                         % fall back to QNA formula on failure
                                         for k=1:K
                                             mubar(ist) = lambda_ist ./ rho_ist;
@@ -214,7 +218,7 @@ fpopts.config.da_nanstop = true; % legacy while-loop exited on NaN convergence m
         else % not a station
             switch sn.nodetype(ind)
                 case NodeType.Fork
-                    line_error(mfilename,'Fork nodes not supported yet by QNA solver.');
+                    line_error('LINE:unsupported:Fork', mfilename,'Fork nodes not supported yet by QNA solver.');
             end
         end
     end    

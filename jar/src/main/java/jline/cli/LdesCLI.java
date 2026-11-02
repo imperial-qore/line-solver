@@ -55,6 +55,9 @@ public class LdesCLI {
         System.out.println("  --numthreads <N>       Parallel threads for replications (default: auto)");
         System.out.println("  --timespan <T0,T1>     Transient analysis time span");
         System.out.println("  --initsol <v1,v2,...>  Initial placement, station-major [st0_cl0, st0_cl1, ...]");
+        System.out.println("  --initjobs <rows>      Job-level initial state, one row per job, rows ';' separated:");
+        System.out.println("                         station,class,remaining,elapsed,qage,sage,order[,id]");
+        System.out.println("  --trackjobs            Export the final job-level state and tagged departures");
         System.out.println("  --trajectory           Request trajectory data");
         System.out.println("  --respt-samples        Export per-job response time samples (empirical CDF input);");
         System.out.println("                         per (station, class) for a Network, per ENTRY for an LQN");
@@ -421,6 +424,34 @@ public class LdesCLI {
                         return 1;
                     }
                     break;
+                case "--initjobs":
+                    if (i + 1 >= args.length) {
+                        System.err.println("Error: --initjobs requires ';'-separated rows.");
+                        return 1;
+                    }
+                    try {
+                        String[] rows = args[++i].split(";");
+                        int ncols = rows[0].split(",").length;
+                        jline.util.matrix.Matrix initJobs = new jline.util.matrix.Matrix(rows.length, ncols);
+                        for (int r = 0; r < rows.length; r++) {
+                            String[] vals = rows[r].split(",");
+                            if (vals.length != ncols) {
+                                System.err.println("Error: --initjobs rows must have the same length.");
+                                return 1;
+                            }
+                            for (int v = 0; v < ncols; v++) {
+                                initJobs.set(r, v, Double.parseDouble(vals[v]));
+                            }
+                        }
+                        opts.init_jobs = initJobs;
+                    } catch (NumberFormatException e) {
+                        System.err.println("Error: Invalid initjobs values.");
+                        return 1;
+                    }
+                    break;
+                case "--trackjobs":
+                    opts.track_jobs = true;
+                    break;
                 default:
                     if (args[i].startsWith("-")) {
                         System.err.println("Error: Unknown option: " + args[i]);
@@ -511,7 +542,8 @@ public class LdesCLI {
 
             return 0;
         } catch (Exception e) {
-            System.err.println("Error: " + e.getMessage());
+            // [<id>] between the prefix and the message: see _kb/17-error-vocabulary.md
+            System.err.println("Error: [" + jline.io.LineException.errorIdOf(e) + "] " + e.getMessage());
             e.printStackTrace(System.err);
             return 1;
         }

@@ -101,6 +101,165 @@ struct NcCacheSolution {
     bool costcap_method_switched = false;
 };
 
+/** Miss rates of one isolated cache and what produced them; see `nc_cache_missrate`. */
+template <class T>
+struct NcCacheMiss {
+    std::vector<T> missRate;  ///< (u) miss rate of each user class
+    Matrix<T> pij;            ///< (n x h+1) item occupancy of the chosen method, column 0 the miss one
+    std::string method;
+    bool exact = false;       ///< pij came from the exact recursion
+    std::string warning;
+    std::vector<cache::CacheBlockedPair> costcap_blocked;
+    bool costcap_method_switched = false;
+};
+
+/**
+ * Miss rates of an isolated cache under `opt.method`, honouring the per-item
+ * storage costs and per-list cost caps of `ch`: exact recursion, size-tilted
+ * SPM, importance sampling, or the size-free SPM. Shared by the isolated
+ * analyzer and the cache-in-network fixed point, so both read item sizes the
+ * same way.
+ *
+ * @param parent the list tree of `cache_gamma_lp`
+ * @param lambda (u) of n x (h+1), the request rate of each class per item and list
+ */
+template <class T>
+NcCacheMiss<T> nc_cache_missrate(const Matrix<T>& gamma, const std::vector<int>& parent,
+                                 const std::vector<int>& m, std::size_t n,
+                                 const std::vector<Matrix<T>>& lambda,
+                                 const qn::CacheParam<T>& ch, const NcSolverOptions& opt) {
+    NcCacheMiss<T> r;
+    const T zero = num_traits<T>::from_int(0);
+    const std::size_t h = m.size();
+    const std::size_t u = lambda.size();
+    // lambda(:,:,1) as the (u x n) matrix the miss routines want.
+    Matrix<T> lam1(u, n, zero);
+    for (std::size_t v = 0; v < u; ++v)
+        for (std::size_t k = 0; k < n; ++k) lam1(v, k) = lambda[v](k, 0);
+
+    // Per-item storage costs and per-list cost caps (ton21cache Sec. IX).
+    const std::vector<int>& sigma = ch.itemsize;
+    const std::vector<int>& costcap = ch.costcap;
+    if (!costcap.empty()) {
+        if (sigma.empty())
+            throw InputError(
+                "solver_nc_cache_analyzer: storage cost caps require per-item sizes");
+        if (sigma.size() != n)
+            throw InputError(
+                "solver_nc_cache_analyzer: the item size vector must have one entry per item");
+        if (costcap.size() != h)
+            throw InputError(
+                "solver_nc_cache_analyzer: the cost cap vector must have one entry per cache "
+                "list");
+        r.costcap_blocked =
+            cache::cache_cost_pathcheck(gamma, sigma, costcap, parent);
+        if (!r.costcap_blocked.empty()) {
+            // Carried on the solution's warning channel, not just as a flag:
+            // the reference warns here, and a flag no caller reads says nothing
+            std::ostringstream w;
+            w << "storage cost caps block the promotion path of item "
+              << (r.costcap_blocked[0].item + 1) << " into list "
+              << (r.costcap_blocked[0].list + 1) << " at list "
+              << (r.costcap_blocked[0].blocking_list + 1) << " (and "
+              << (r.costcap_blocked.size() - 1)
+              << " further pairs). The exact recursion normalizes over all size-feasible "
+                 "states, which is then a strict superset of the states the cache can reach; "
+                 "cross-check with SolverLDES.";
+            r.warning = w.str();
+        }
+    }
+
+    std::string cacheMethod = opt.method;
+    // 'rayint' is an alias of 'spm': on a cache both name the SPM saddle point,
+    // and the method name stays live for solver_nc_retrieval_analyzer's delayed-hit
+    // expansion.
+    if (cacheMethod == "rayint" || cacheMethod == "spm") cacheMethod = "default";
+    // The SPM family serves its size-tilted form (cache_spm_size) once the items
+    // carry storage costs. The saddle escapes to infinity at sum(m) = n, so the
+    // size-free saddle point takes over there rather than the exact recursion,
+    // which would refuse every replacement policy outside RR/FIFO.
+    long msum = 0;
+    for (std::size_t j = 0; j < h; ++j) msum += m[j];
+    const bool useSpmSize =
+        cacheMethod == "default" && !sigma.empty() && msum < static_cast<long>(n);
+    if (!costcap.empty() && !useSpmSize && cacheMethod != "exact" &&
+        cacheMethod != "sampling") {
+        // The size-free SPM and the mean-field methods have no cost-capped
+        // counterpart: the k - sigma_i e_j argument couples item sizes into the
+        // recursion graph, which only cache_spm_size and the exact path carry.
+        double lattice = static_cast<double>(n);
+        for (std::size_t j = 0; j < h; ++j)
+            lattice *= static_cast<double>(m[j] + 1) * static_cast<double>(costcap[j] + 1);
+        cacheMethod = (lattice <= 1e6) ? "exact" : "sampling";
+        r.costcap_method_switched = true;
+        std::ostringstream w;
+        w << "method '" << opt.method << "' does not support storage cost caps; using '"
+          << cacheMethod << "' instead.";
+        r.warning = r.warning.empty() ? w.str() : r.warning + " " + w.str();
+    }
+
+    std::vector<T>& missRate = r.missRate;
+    missRate.assign(u, zero);
+    if (cacheMethod == "exact") {
+        // cache_prob_erec is exact only for the exchangeable family.
+        if (ch.replacestrat != lang::ReplacementStrategy::RR &&
+            ch.replacestrat != lang::ReplacementStrategy::FIFO)
+            throw UnsupportedError(ErrorKind{"Cache"},
+                "solver_nc_cache_analyzer: NC does not support the exact solution of this "
+                "cache replacement policy -- only RR and FIFO are exchangeable, and a "
+                "recency-based policy (LRU, h-LRU, q-LRU, CLIMB) would silently receive the "
+                "exchangeable answer. Use the default (approximate) method or SolverCTMC");
+        r.pij = cache::cache_prob_erec(gamma, m, sigma, costcap);
+        for (std::size_t v = 0; v < u; ++v) {
+            T acc = zero;
+            for (std::size_t k = 0; k < n; ++k) acc += T(lambda[v](k, 0) * r.pij(k, 0));
+            missRate[v] = acc;
+        }
+        r.exact = true;
+        r.method = "exact";
+    } else if (useSpmSize) {
+        // Size-tilted SPM: a 2h Newton solve whose cost does not grow with the
+        // (m,k) lattice the exact recursion walks. O(1/n), so it wants room
+        // between the occupancies and n.
+        std::vector<int> raycap = costcap;
+        if (raycap.empty()) {
+            // Sizes but no caps: cap each list at the dearest load it can hold,
+            // which is exactly slack, so the cost coordinate leaves the saddle
+            // and the expansion degenerates to the size-free one.
+            std::vector<int> srt = sigma;
+            std::sort(srt.begin(), srt.end(), std::greater<int>());
+            raycap.assign(h, 0);
+            for (std::size_t j = 0; j < h; ++j) {
+                int top = 0;
+                for (int a = 0; a < m[j]; ++a) top += srt[static_cast<std::size_t>(a)];
+                raycap[j] = top;
+            }
+        }
+        const cache::CacheSpmSizeResult<T> ray =
+            cache::cache_spm_size<T>(gamma, m, sigma, raycap);
+        r.pij = ray.pij;
+        for (std::size_t v = 0; v < u; ++v) {
+            T acc = zero;
+            for (std::size_t k = 0; k < n; ++k) acc += T(lambda[v](k, 0) * r.pij(k, 0));
+            missRate[v] = acc;
+        }
+        r.method = "spm.size";
+    } else if (cacheMethod == "sampling") {
+        const cache::CacheMissIsResult<T> mi =
+            cache::cache_miss_is(gamma, m, lam1, opt.samples, opt.seed, sigma, costcap);
+        missRate = mi.MU;
+        r.pij = cache::cache_prob_is(gamma, m, opt.samples, opt.seed, sigma, costcap);
+        r.method = "sampling";
+    } else {
+        // Size-free SPM, the default/spm/rayint branch with no item sizes.
+        const cache::CacheMissSpmResult<T> ms = cache::cache_miss_spm(gamma, m, lam1);
+        missRate = ms.MU;
+        r.pij = cache::cache_prob_spm(gamma, m);
+        r.method = "spm";
+    }
+    return r;
+}
+
 /**
  * Port of `solver_nc_cache_analyzer.m`.
  *
@@ -114,7 +273,7 @@ NcCacheSolution<T> solver_nc_cache_analyzer(const qn::NetworkStruct<T>& sn,
     if constexpr (!num_traits<T>::has_transcendental) {
         (void)sn;
         (void)opt;
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_nc_cache_analyzer: the cache occupancy is a normalizing constant formed in "
             "logarithms and needs transcendental arithmetic");
     } else {
@@ -129,11 +288,11 @@ NcCacheSolution<T> solver_nc_cache_analyzer(const qn::NetworkStruct<T>& sn,
             if (sn.nodes[i].nodetype == qn::NodeType::Source)
                 sourceStation = sn.nodes[i].station;
         }
-        if (cacheNode == 0) throw UnsupportedError("solver_nc_cache_analyzer: no Cache node");
-        if (sourceStation == 0) throw UnsupportedError("solver_nc_cache_analyzer: no Source node");
+        if (cacheNode == 0) throw UnsupportedError(ErrorKind{"Topology"}, "solver_nc_cache_analyzer: no Cache node");
+        if (sourceStation == 0) throw UnsupportedError(ErrorKind{"Topology"}, "solver_nc_cache_analyzer: no Source node");
         const auto itp = sn.nodeparam.find(cacheNode);
         if (itp == sn.nodeparam.end())
-            throw UnsupportedError("solver_nc_cache_analyzer: the Cache node carries no parameters");
+            throw UnsupportedError(ErrorKind{"Model"}, "solver_nc_cache_analyzer: the Cache node carries no parameters");
         const qn::CacheParam<T>& ch = itp->second;
 
         std::vector<T> sourceRate(K, zero);
@@ -152,7 +311,7 @@ NcCacheSolution<T> solver_nc_cache_analyzer(const qn::NetworkStruct<T>& sn,
             for (int cap : m)
                 if (static_cast<long>(n) >= static_cast<long>(cap) + 2) shortForAll = false;
             if (shortForAll)
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Cache"},
                     "solver_nc_cache_analyzer: NC requires the number of items to exceed the "
                     "cache capacity at least by 2; this cache holds " + std::to_string(n) +
                     " items with capacity " + std::to_string(m[0]));
@@ -187,132 +346,17 @@ NcCacheSolution<T> solver_nc_cache_analyzer(const qn::NetworkStruct<T>& sn,
 
         const cache::CacheGammaResult<T> gr = cache::cache_gamma_lp(lambda, R);
 
-        // lambda(:,:,1) as the (u x n) matrix the miss routines want.
-        Matrix<T> lam1(u, n, zero);
-        for (std::size_t v = 0; v < u; ++v)
-            for (std::size_t k = 0; k < n; ++k) lam1(v, k) = lambda[v](k, 0);
-
-        // Per-item storage costs and per-list cost caps (ton21cache Sec. IX).
+        const NcCacheMiss<T> cm = nc_cache_missrate(gr.gamma, gr.parent, m, n, lambda, ch, opt);
         const std::vector<int>& sigma = ch.itemsize;
         const std::vector<int>& costcap = ch.costcap;
-        if (!costcap.empty()) {
-            if (sigma.empty())
-                throw InputError(
-                    "solver_nc_cache_analyzer: storage cost caps require per-item sizes");
-            if (sigma.size() != n)
-                throw InputError(
-                    "solver_nc_cache_analyzer: the item size vector must have one entry per item");
-            if (costcap.size() != h)
-                throw InputError(
-                    "solver_nc_cache_analyzer: the cost cap vector must have one entry per cache "
-                    "list");
-            out.costcap_blocked =
-                cache::cache_cost_pathcheck(gr.gamma, sigma, costcap, gr.parent);
-            if (!out.costcap_blocked.empty()) {
-                // Carried on the solution's warning channel, not just as a flag:
-                // the reference warns here, and a flag no caller reads says nothing
-                std::ostringstream w;
-                w << "storage cost caps block the promotion path of item "
-                  << (out.costcap_blocked[0].item + 1) << " into list "
-                  << (out.costcap_blocked[0].list + 1) << " at list "
-                  << (out.costcap_blocked[0].blocking_list + 1) << " (and "
-                  << (out.costcap_blocked.size() - 1)
-                  << " further pairs). The exact recursion normalizes over all size-feasible "
-                     "states, which is then a strict superset of the states the cache can reach; "
-                     "cross-check with SolverLDES.";
-                out.sol.warning = w.str();
-            }
-        }
-
-        std::string cacheMethod = opt.method;
-        // 'rayint' is an alias of 'spm': on a cache both name the SPM saddle point,
-        // and the method name stays live for solver_nc_retrieval_analyzer's delayed-hit
-        // expansion.
-        if (cacheMethod == "rayint" || cacheMethod == "spm") cacheMethod = "default";
-        // The SPM family serves its size-tilted form (cache_spm_size) once the items
-        // carry storage costs. The saddle escapes to infinity at sum(m) = n, so the
-        // size-free saddle point takes over there rather than the exact recursion,
-        // which would refuse every replacement policy outside RR/FIFO.
-        long msum = 0;
-        for (std::size_t j = 0; j < h; ++j) msum += m[j];
-        const bool useSpmSize =
-            cacheMethod == "default" && !sigma.empty() && msum < static_cast<long>(n);
-        if (!costcap.empty() && !useSpmSize && cacheMethod != "exact" &&
-            cacheMethod != "sampling") {
-            // The size-free SPM and the mean-field methods have no cost-capped
-            // counterpart: the k - sigma_i e_j argument couples item sizes into the
-            // recursion graph, which only cache_spm_size and the exact path carry.
-            double lattice = static_cast<double>(n);
-            for (std::size_t j = 0; j < h; ++j)
-                lattice *= static_cast<double>(m[j] + 1) * static_cast<double>(costcap[j] + 1);
-            cacheMethod = (lattice <= 1e6) ? "exact" : "sampling";
-            out.costcap_method_switched = true;
-            std::ostringstream w;
-            w << "method '" << opt.method << "' does not support storage cost caps; using '"
-              << cacheMethod << "' instead.";
-            out.sol.warning = out.sol.warning.empty() ? w.str() : out.sol.warning + " " + w.str();
-        }
-
-        std::vector<T> missRate(u, zero);
-        bool exact = false;
-        std::string method;
-        if (cacheMethod == "exact") {
-            // cache_prob_erec is exact only for the exchangeable family.
-            if (ch.replacestrat != lang::ReplacementStrategy::RR &&
-                ch.replacestrat != lang::ReplacementStrategy::FIFO)
-                throw UnsupportedError(
-                    "solver_nc_cache_analyzer: NC does not support the exact solution of this "
-                    "cache replacement policy -- only RR and FIFO are exchangeable, and a "
-                    "recency-based policy (LRU, h-LRU, q-LRU, CLIMB) would silently receive the "
-                    "exchangeable answer. Use the default (approximate) method or SolverCTMC");
-            out.pij = cache::cache_prob_erec(gr.gamma, m, sigma, costcap);
-            for (std::size_t v = 0; v < u; ++v) {
-                T acc = zero;
-                for (std::size_t k = 0; k < n; ++k) acc += T(lambda[v](k, 0) * out.pij(k, 0));
-                missRate[v] = acc;
-            }
-            exact = true;
-            method = "exact";
-        } else if (useSpmSize) {
-            // Size-tilted SPM: a 2h Newton solve whose cost does not grow with the
-            // (m,k) lattice the exact recursion walks. O(1/n), so it wants room
-            // between the occupancies and n.
-            std::vector<int> raycap = costcap;
-            if (raycap.empty()) {
-                // Sizes but no caps: cap each list at the dearest load it can hold,
-                // which is exactly slack, so the cost coordinate leaves the saddle
-                // and the expansion degenerates to the size-free one.
-                std::vector<int> srt = sigma;
-                std::sort(srt.begin(), srt.end(), std::greater<int>());
-                raycap.assign(h, 0);
-                for (std::size_t j = 0; j < h; ++j) {
-                    int top = 0;
-                    for (int a = 0; a < m[j]; ++a) top += srt[static_cast<std::size_t>(a)];
-                    raycap[j] = top;
-                }
-            }
-            const cache::CacheSpmSizeResult<T> ray =
-                cache::cache_spm_size<T>(gr.gamma, m, sigma, raycap);
-            out.pij = ray.pij;
-            for (std::size_t v = 0; v < u; ++v) {
-                T acc = zero;
-                for (std::size_t k = 0; k < n; ++k) acc += T(lambda[v](k, 0) * out.pij(k, 0));
-                missRate[v] = acc;
-            }
-            method = "spm.size";
-        } else if (cacheMethod == "sampling") {
-            const cache::CacheMissIsResult<T> mi =
-                cache::cache_miss_is(gr.gamma, m, lam1, opt.samples, opt.seed, sigma, costcap);
-            missRate = mi.MU;
-            out.pij = cache::cache_prob_is(gr.gamma, m, opt.samples, opt.seed, sigma, costcap);
-            method = "sampling";
-        } else {
-            // Size-free SPM, the default/spm/rayint branch with no item sizes.
-            const cache::CacheMissSpmResult<T> ms = cache::cache_miss_spm(gr.gamma, m, lam1);
-            missRate = ms.MU;
-            out.pij = cache::cache_prob_spm(gr.gamma, m);
-            method = "spm";
-        }
+        const std::vector<T>& missRate = cm.missRate;
+        const bool exact = cm.exact;
+        const std::string& method = cm.method;
+        out.pij = cm.pij;
+        out.costcap_blocked = cm.costcap_blocked;
+        out.costcap_method_switched = cm.costcap_method_switched;
+        if (!cm.warning.empty())
+            out.sol.warning = out.sol.warning.empty() ? cm.warning : out.sol.warning + " " + cm.warning;
         out.missrate = missRate;
         // The probabilities the cache table reports, formed where the arrival
         // rate is still in scope.

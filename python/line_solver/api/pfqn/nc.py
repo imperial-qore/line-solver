@@ -12,12 +12,14 @@ References:
 
 import numpy as np
 from math import log, exp, factorial, lgamma, ldexp
+from ...constants import GlobalConstants
 # largest log-scale value whose exponential is still a finite double
 _LOG_DBL_MAX = log(np.finfo(float).max)
 from typing import Tuple, Dict, Any
 from functools import lru_cache
 import itertools
 from math import comb
+from line_solver.api.io.errors import LineInputError
 
 
 def _factln(n: float) -> float:
@@ -25,6 +27,13 @@ def _factln(n: float) -> float:
     if n <= 0:
         return 0.0
     return lgamma(n + 1)
+
+
+def _factln_array(arr) -> np.ndarray:
+    """Element-wise log(n!) (MATLAB factln on a vector)."""
+    from scipy.special import gammaln as _gammaln
+    arr = np.asarray(arr, dtype=float)
+    return np.where(arr > 0, _gammaln(arr + 1.0), 0.0)
 
 
 def _population_lattice_pprod(n: np.ndarray, N: np.ndarray = None) -> np.ndarray:
@@ -322,110 +331,150 @@ def _nc_G(lG: float) -> float:
 
 
 def pfqn_nc_resolved_method(method: str) -> str:
-    """The algorithm pfqn_nc actually runs for METHOD.
+    """The algorithm pfqn_nc actually runs for METHOD, when that follows from the
+    name alone.
 
-    pfqn_nc substitutes a different algorithm for some method names, so the
-    requested name is not always the one that ran. Callers that report the
-    method to the user must resolve it through here, otherwise the banner
-    names an algorithm that never executed.
-
-    Currently only 'comom' substitutes: the native pfqn_comomrm port is not
-    numerically robust for R>1, so convolution is used instead, which is exact
-    for the single-station product-form models CoMoM-RM targets. The
-    substitution is unconditional, hence resolvable without solving. Note this
-    is BROADER than MATLAB, whose pfqn_nc reports 'ca' only for the R==1 case
-    and genuinely runs CoMoM-RM for R>1 with a single queue.
+    pfqn_nc now dispatches as MATLAB pfqn_nc does for every method name, so no
+    name is substituted unconditionally: 'comom' runs CoMoM-RM (single queue,
+    R>1) and falls back to convolution only for R==1, exactly as the reference.
+    The algorithm a shape-dependent arm ('default', 'exact', 'sampling', ...)
+    settles on is reported by pfqn_nc itself, through its fifth output and, for
+    a dict OPTIONS, through options['resolved_method'].
     """
-    if method == 'comom':
-        return 'ca'
     return method
 
 
-def pfqn_nc(L: np.ndarray, N: np.ndarray, Z: np.ndarray = None,
-            method: str = 'ca', options=None) -> Tuple[float, float]:
-    """
-    Normalizing constant computation dispatcher.
+def _nc_opt(options, name, default):
+    """Read a solver option from a dict or an options object; None -> default."""
+    if options is None:
+        return default
+    if isinstance(options, dict):
+        val = options.get(name, default)
+    else:
+        val = getattr(options, name, default)
+    return default if val is None else val
 
-    Selects appropriate algorithm based on method parameter.
+
+def pfqn_nc(L: np.ndarray, N: np.ndarray, Z: np.ndarray = None,
+            method: str = 'default', options=None,
+            lambda_arr: np.ndarray = None
+            ) -> Tuple[float, float, np.ndarray, np.ndarray, str]:
+    """
+    Normalizing constant of a product-form queueing network (MATLAB pfqn_nc).
+
+    Sanitizes the model as the reference does (open-class scaling of the
+    demands, removal of empty classes and of stations without demand, per-class
+    rescaling, closed forms for the degenerate, single-station and identical-
+    replica cases, split of the classes that only visit the delay) and then
+    dispatches to the requested algorithm.
 
     Args:
         L: Service demand matrix (M x R)
-        N: Population vector (R,)
-        Z: Think time vector (R,) (default: zeros)
-        method: Algorithm to use:
+        N: Population vector (R,); inf marks an open class
+        Z: Think time vector (R,) or (D x R) (default: zeros)
+        method: Algorithm to use (MATLAB options.method; default 'default'):
 
-            - 'ca', 'exact': Convolution algorithm
-            - 'default': Auto-select based on problem size
-            - 'le': Logistic expansion (Cas17 eq. 34 as published)
-            - 'ble': Logistic expansion plus the empirical eps->0 correction (BLE)
-            - 'aghq': adaptive Gauss-Hermite over the simplex; q=1 is 'le'
-            - 'cub': Controllable upper bound
-            - 'imci': Importance sampling Monte Carlo integration
-            - 'pana': PANACEA asymptotic expansion (load-independent)
-            - 'propfair': Proportionally fair allocation
-            - 'rgf': Recursion by generating functions (grouped stations; multiclass
-              by iterated residues, with think times)
-            - 'mmint2': Gauss-Legendre quadrature
-            - 'gleint': Gauss-Legendre integration
-            - 'sampling': Monte Carlo sampling
-            - 'kt': Knessl-Tier expansion
-            - 'bkt': Knessl-Tier expansion minus the Stirling remainder of each Laplaced class (BKT)
-            - 'lekt': the estimator 'ble' and 'bkt' both compute, on the cheaper side
-            - 'comom': Conditional moments
-            - 'rd': Reduction heuristic
-            - 'ls': Logistic sampling
-            - 'mcmc': Chen-O'Cinneide regularization (Markov chain Monte Carlo on the
-              regularized network); supplies X and Q, not a constant of its own
+            - 'default', 'adaptive': cubature ('cub') or 'ble' when M>1 (with
+              Birman-Kogan load concealment supplying X,Q at M>=10), exact or
+              CoMoM-RM/'ble' for a single queue
+            - 'ca': convolution algorithm
+            - 'exact': convolution, or RECAL when M<R, sum(N)<=10 and no think time
+            - 'mva': exact MVA
+            - 'recal': RECAL (models without think time)
+            - 'comom': CoMoM-RM (single queueing station; convolution when R==1)
+            - 'divdiff', 'clw', 'ger', 'rgf': closed forms / generating functions
+            - 'le', 'ble', 'aghq', 'kt', 'bkt', 'lekt', 'bk', 'bkue', 'pana',
+              'propfair': asymptotic expansions
+            - 'lc', 'lc.ue': Birman-Kogan load concealment (X,Q) with the 'bk' constant
+            - 'mcmc': Chen-O'Cinneide regularization (X,Q when options['want_xq'])
+            - 'cub', 'gm': Grundmann-Moeller cubature
+            - 'mmint2', 'gleint': McKenna-Mitra integral by Gauss-Legendre
+            - 'sampling', 'mci', 'imci', 'ls', 'is': Monte Carlo estimators
+            - 'rd', 'nrl', 'nrp', 'nre': native additions kept behind their names
+        options: dict or options object; fields tol (1e-4), samples (1e4),
+            iter_max (1000), verbose, seed, config, want_xq. For a dict the
+            algorithm that ran is also written to options['resolved_method'].
+        lambda_arr: Arrival rates (R,) of the open classes (default: zeros).
 
     Returns:
-        Tuple (G, lG) - normalizing constant and its log
+        Tuple (G, lG, X, Q, method): the normalizing constant, its logarithm,
+        the throughputs (R,) and queue lengths (M x R) when the method supplies
+        them (empty arrays otherwise), and the name of the algorithm that ran.
     """
-    method = method.lower() if method else 'ca'
+    from ..io.logging import line_warning
 
-    # Preprocessing matching MATLAB pfqn_nc:
-    # 1. Convert inputs
-    L = np.atleast_2d(np.asarray(L, dtype=float))
+    method = method.lower() if method else 'default'
+    tol = float(_nc_opt(options, 'tol', 1e-4))
+    samples = int(_nc_opt(options, 'samples', 10000))
+    iter_max = int(_nc_opt(options, 'iter_max', 1000))
+    verbose = bool(_nc_opt(options, 'verbose', False))
+
+    L = np.atleast_2d(np.asarray(L, dtype=float)).copy()
     N = np.asarray(N, dtype=float).ravel()
+    Rin = len(N)
+    X_out = np.zeros(0)
+    Q_out = np.zeros((0, 0))
+    resolved = 'exact'  # if an early return is triggered
 
-    # Early returns
-    if np.any(N < 0) or len(N) == 0:
-        return 0.0, float('-inf')
+    def _ret(lG, X=None, Q=None, meth=None):
+        if X is None:
+            X = X_out
+        if Q is None:
+            Q = Q_out
+        if meth is None:
+            meth = resolved
+        if isinstance(options, dict):
+            options['resolved_method'] = meth
+        G = float('nan') if np.isnan(lG) else _nc_G(lG)
+        return G, float(lG), X, Q, meth
+
+    if np.any(N < 0) or Rin == 0:
+        return _ret(float('-inf'))
     if np.sum(N) == 0:
-        return 1.0, 0.0
+        return _ret(0.0)
 
     if Z is None:
-        Z = np.zeros(len(N))
+        Z = np.zeros(Rin)
     else:
-        Z = np.asarray(Z, dtype=float).ravel()
+        Z = np.asarray(Z, dtype=float)
+        Z = np.sum(Z, axis=0) if Z.ndim == 2 else Z.ravel()
+    if lambda_arr is None:
+        lam = np.zeros(Rin)
+    else:
+        lam = np.asarray(lambda_arr, dtype=float).ravel()
+    lam_in = lam.copy()
 
-    # 2. Erase open classes (inf population -> 0)
+    # compute open class contributions
+    Mfull = L.shape[0]
+    Qopen = np.zeros((Mfull, Rin))
+    with np.errstate(divide='ignore', invalid='ignore'):
+        for i in range(Mfull):
+            Ut_i = 1.0 - float(np.dot(lam, L[i, :]))
+            if np.isnan(Ut_i):
+                Ut_i = 0.0
+            L[i, :] = L[i, :] / Ut_i
+            Qopen[i, :] = lam * L[i, :] / Ut_i
+    Qopen[np.isnan(Qopen)] = 0.0
+    ocl = np.where(np.isinf(N))[0]
+    # then erase open classes
     N = np.where(np.isinf(N), 0.0, N)
 
-    # 3. Remove zero-population classes
-    nnz_classes = np.where(N > 0)[0]
-    if len(nnz_classes) == 0:
-        # All classes have zero population
-        Z_sum = np.sum(Z)
-        if Z_sum == 0:
-            return 1.0, 0.0
-        else:
-            lG = float(-np.sum([_factln(int(N[r])) for r in range(len(N))]) +
-                        np.sum([N[r] * log(max(Z[r], 1e-300)) for r in range(len(N)) if N[r] > 0]))
-            return exp(lG) if np.isfinite(lG) else 0.0, lG
-
+    # first remove empty classes
+    nnz_classes = np.where(N != 0)[0]
+    lam = lam[nnz_classes]
     L = L[:, nnz_classes]
     N = N[nnz_classes]
     Z = Z[nnz_classes]
+    R = len(N)
 
-    # 4. Scale demands to improve numerical stability
-    M, R = L.shape
+    # per-class rescaling
     scalevec = np.ones(R)
     for r in range(R):
         # MATLAB's max() OMITS NaN, np.max propagates it. A mixed network reaches
-        # here with NaN in its source row -- pfqn_nc divides that row by
-        # 1-rho = 0 and the closed chain's 0 demand there makes 0/0 -- and a
-        # propagated NaN scales the WHOLE column away, losing lG. The row itself
-        # is dropped by the zero-demand filter below, exactly as in pfqn_nc.m.
+        # here with NaN in its source row -- the row is divided by 1-rho = 0 and
+        # the closed chain's 0 demand there makes 0/0 -- and a propagated NaN
+        # would scale the WHOLE column away. The row itself is dropped by the
+        # zero-demand filter below, exactly as in pfqn_nc.m.
         peaks = np.concatenate((L[:, r], Z[r:r + 1]))
         peaks = peaks[~np.isnan(peaks)]
         peak = float(np.max(peaks)) if peaks.size else 0.0
@@ -433,372 +482,362 @@ def pfqn_nc(L: np.ndarray, N: np.ndarray, Z: np.ndarray = None,
     L = L / scalevec
     Z = Z / scalevec
 
-    # 5. Remove zero-demand stations
-    Lsum = np.sum(L, axis=1)
-    dem_stations = np.where(Lsum > 1e-12)[0]
+    # remove stations with no demand
+    with np.errstate(divide='ignore', invalid='ignore'):
+        Lsum = np.sum(L, axis=1)
+        Lmax = np.max(L, axis=1) if L.size else np.zeros(Mfull)
+        ratio = Lmax / Lsum
+    dem_stations = np.where(np.isfinite(ratio) & (ratio > GlobalConstants.FineTol))[0]
     L = L[dem_stations, :]
+    with np.errstate(divide='ignore', invalid='ignore'):
+        if R > 0 and np.any(N[(np.sum(L, axis=0) + Z) == 0] > 0):
+            # a class with jobs but L and Z all zero
+            if verbose:
+                line_warning('pfqn_nc', 'The model has no positive demands in any class.')
+            if Z.size == 0 or np.sum(Z) < tol:
+                lG = 0.0
+            else:
+                lG = (-np.sum(_factln_array(N)) + np.sum(N * np.log(Z))
+                      + float(np.dot(N, np.log(scalevec))))
+            return _ret(lG)
 
-    # Check degenerate: no demand at any station
-    if L.size == 0 or np.sum(L) < 1e-12:
-        Z_sum = np.sum(Z)
-        if Z_sum < 1e-12:
-            lG = 0.0
+    # update M and R
+    M, R = L.shape
+    lGopen = 0.0
+
+    # return immediately if degenerate case
+    with np.errstate(divide='ignore', invalid='ignore'):
+        if L.size == 0 or np.sum(L) < tol:  # all demands are zero
+            if Z.size == 0 or np.sum(Z) < tol:
+                lG = lGopen
+            else:
+                lG = (lGopen - np.sum(_factln_array(N)) + np.sum(N * np.log(Z))
+                      + float(np.dot(N, np.log(scalevec))))
+            return _ret(lG)
+        elif M == 1 and (Z.size == 0 or np.sum(Z) < tol):  # single node and no think time
+            lG = (_factln(np.sum(N)) - np.sum(_factln_array(N)) + np.sum(N * np.log(L[0, :]))
+                  + float(np.dot(N, np.log(scalevec))))
+            return _ret(lG)
+        elif np.unique(L, axis=0).shape[0] == 1 and (Z.size == 0 or np.sum(Z) < tol):
+            # M identical replicas
+            lG = (_factln(np.sum(N) + M - 1) - np.sum(_factln_array(N)) + np.sum(N * np.log(L[0, :]))
+                  + float(np.dot(N, np.log(scalevec))) - _factln(M - 1))
+            return _ret(lG)
+
+    # determine contribution from jobs that permanently loop at delay
+    zero_dem = np.where(np.sum(L, axis=0) < tol)[0]  # all jobs in delay
+    nonzero_dem = np.setdiff1d(np.arange(R), zero_dem)
+    with np.errstate(divide='ignore', invalid='ignore'):
+        if Z.size == 0 or np.all(Z[zero_dem] < tol):
+            lGzdem = 0.0
         else:
-            lG = float(-np.sum([_factln(int(N[r])) for r in range(R)]) +
-                        np.sum([N[r] * log(max(Z[r], 1e-300)) for r in range(R) if N[r] > 0]) +
-                        np.dot(N, np.log(scalevec)))
-        return exp(lG) if np.isfinite(lG) else 0.0, lG
+            Nz = N[zero_dem]
+            lGzdem = (-np.sum(_factln_array(Nz)) + np.sum(Nz * np.log(Z[zero_dem]))
+                      + float(np.dot(Nz, np.log(scalevec[zero_dem]))))
+    Lnz = L[:, nonzero_dem]
+    Nnz = N[nonzero_dem]
+    Zz = Z[zero_dem]
+    Znz = Z[nonzero_dem]
+    scalevecz = scalevec[nonzero_dem]
+    # compute G for the classes with non-zero demand
+    lGnzdem, Xnnzdem, Qnnzdem, resolved = _pfqn_nc_compute(
+        Lnz, Nnz, Znz, method, options, tol, samples, iter_max, verbose)
+
+    if Xnnzdem is None or np.size(Xnnzdem) == 0:
+        # the NC method does not return metrics as a by-product
+        X = X_out
+        Q = Q_out
+    else:
+        Xnnzdem = np.asarray(Xnnzdem, dtype=float).ravel()
+        Qnnzdem = np.atleast_2d(np.asarray(Qnnzdem, dtype=float))
+        Xnnz = np.zeros(R)
+        with np.errstate(divide='ignore', invalid='ignore'):
+            Xnnz[zero_dem] = N[zero_dem] / Zz / scalevec[zero_dem]
+        Xnnz[nonzero_dem] = Xnnzdem / scalevec[nonzero_dem]
+        X = np.zeros(Rin)
+        X[nnz_classes] = Xnnz
+        X[ocl] = lam_in[ocl]
+        Qnnz = np.zeros((Qnnzdem.shape[0], R))
+        Qnnz[:, zero_dem] = 0.0  # they are all in the delay
+        Qnnz[:, nonzero_dem] = Qnnzdem  # Q does not require scaling
+        Q = np.zeros((Mfull, Rin))
+        Q[np.ix_(dem_stations, nnz_classes)] = Qnnz
+        Q[:, ocl] = Qopen[:, ocl]
+    # scale back to original demands
+    lG = lGopen + lGnzdem + lGzdem + float(np.dot(Nnz, np.log(scalevecz)))
+    return _ret(lG, X, Q, resolved)
+
+
+def _pfqn_nc_compute(L, N, Z, method, options, tol, samples, iter_max, verbose):
+    """Auxiliary routine that computes lG after the initial filtering of L,N,Z
+    (MATLAB pfqn_nc/compute_norm_const). Returns (lG, X, Q, method); X and Q are
+    None unless the method supplies mean values as a by-product."""
+    from ..io.logging import line_warning
 
     M, R = L.shape
-    Ntot = int(np.sum(N))
+    Ntot = float(np.sum(N))
+    X = None
+    Q = None
+    resolved = method
+    Z_row = Z  # Z is already 1D
 
-    # The algorithm the 'default' branch settles on is not derivable from the
-    # arguments alone, so it is recorded here and handed back through OPTIONS
-    # rather than through the return tuple, whose arity callers depend on.
-    resolved = {'method': method}
-
-    # Dispatch to method
-    def _compute_nc(L, N, Z, method):
-        M, R = L.shape
-        Ntot = int(np.sum(N))
-        Z_row = Z  # Z is already 1D
-
-        if method in ['ca', 'exact']:
-            return pfqn_ca(L, N, Z_row)
-        elif method == 'clw':
-            # Choudhury-Leung-Whitt generating function inversion: each
-            # single-server station is a multiplicity-1 queue, delay is the IS term
-            return pfqn_clw(L, N, Z_row)
-        elif method == 'ger':
-            # Residue closed form of the same generating function 'clw' inverts
-            # numerically. A class eliminated by residues enters only as a pole ORDER,
-            # so its population is free: this is the cheap route when one population
-            # dwarfs the others, and the expensive one when the classes are many, since
-            # the term count grows as C(S+M-1,M-1) per further elimination. maxterms
-            # REFUSES rather than truncating, so an oversized model errors here instead
-            # of returning a wrong lG. The solver options are deliberately not
-            # forwarded: pfqn_gerasimov's tol is a pole-merging threshold, not the
-            # iterative tolerance options.tol carries.
-            from .gerasimov import pfqn_gerasimov
-            return pfqn_gerasimov(L, N, Z_row)
-        elif method == 'pana':
-            return pfqn_panacea(L, N, Z_row)
-        elif method == 'propfair':
-            G, lG, _ = pfqn_propfair(L, N, Z_row)
-            return G, lG
-        elif method == 'divdiff':
-            # Divided-difference closed form, Casale (SIGMETRICS 2017), Eqs. (15)
-            # and (16). Load-independent single-server queues only: a think time
-            # needs the integral form of Corollary 3.4, which is not implemented.
-            # Unlike the default route below this one keeps pfqn_explicit's
-            # warnings, since a caller that named the method has no fallback.
-            from .explicit import pfqn_explicit
-            if float(np.sum(Z_row)) > 0:
-                raise ValueError("pfqn_nc: the 'divdiff' method requires a model without think "
-                                 "time, which needs the integral form of Corollary 3.4. Use "
-                                 "'ca' or 'default'.")
-            lG, G, expr, _ = pfqn_explicit(L, N)
-            resolved['method'] = 'divdiff/' + expr
-            return G, lG
-        elif method == 'rgf':
-            # Recursion by generating functions. Single class: one sequence per
-            # group of identically loaded stations (Coury-Harrison 1997, Property 1).
-            # Multiclass: iterated residues (Harrison-Coury 2002, Thm 1) with think
-            # times carried by the Bertozzi-McKenna truncation, which neither RGF
-            # paper has. That sum is ALTERNATING, so pfqn_rgfmc refuses when the
-            # cancellation leaves no significant digits rather than returning a
-            # confidently wrong lG; the exact convolution answers those, and says so.
-            from .rgf import pfqn_rgf, pfqn_rgfmc
-            if L.shape[1] > 1:
-                try:
-                    return pfqn_rgfmc(L, N, Z_row)
-                except ValueError:
-                    resolved['method'] = 'rgf/ca'
-                    return pfqn_ca(L, N, Z_row)
-            G, lG, _ = pfqn_rgf(L[:, 0], N[0], float(np.sum(Z_row)))
-            return G, lG
-        elif method == 'le':
-            # pfqn_le returns (Gn, lGn): taking [0] fed Gn in as lGn and exp() overflowed
-            from .asymptotic import pfqn_le
-            result = pfqn_le(L, N, Z_row)
-            lG = result[1] if isinstance(result, tuple) else result
-            G = _nc_G(lG)
-            return G, lG
-        elif method == 'ble':
-            # LE plus the empirical eps->0 correction; see _kb/03-api-layer.md
-            from .asymptotic import pfqn_ble
-            result = pfqn_ble(L, N, Z_row)
-            lG = result[1] if isinstance(result, tuple) else result
-            G = _nc_G(lG)
-            return G, lG
-        elif method == 'aghq':
-            # adaptive Gauss-Hermite over the simplex; q=1 would be 'le'.
-            # options.config.aghq_nodes overrides the node count; the rule costs
-            # q^(M-1) evaluations, so the default stays small.
-            from .asymptotic import pfqn_aghq
-            aghq_nodes = 3
-            cfg = getattr(options, 'config', None) if options is not None else None
-            if cfg is None and isinstance(options, dict):
-                cfg = options.get('config')
-            if cfg is not None:
-                q = cfg.get('aghq_nodes') if isinstance(cfg, dict) else getattr(cfg, 'aghq_nodes', None)
-                if q is not None:
-                    aghq_nodes = max(1, int(round(float(q))))
-            result = pfqn_aghq(L, N, Z_row, aghq_nodes)
-            lG = result[1] if isinstance(result, tuple) else result
-            G = _nc_G(lG)
-            return G, lG
-        elif method in ['cub', 'gm']:
-            from .asymptotic import pfqn_cub
-            order = int(np.ceil((Ntot - 1) / 2))
-            result = pfqn_cub(L, N, Z_row, order=order, atol=1e-8)
-            lG = result[1] if isinstance(result, tuple) else result
-            G = _nc_G(lG)
-            return G, lG
-        elif method == 'is':
-            # see _kb/03-api-layer.md for rationale
-            return pfqn_is(L, N, Z_row, options)
-        elif method == 'mci':
+    if method == 'ca':
+        _, lG = pfqn_ca(L, N, Z_row)
+    elif method == 'divdiff':
+        # Divided-difference closed form, Casale (SIGMETRICS 2017), Eqs. (15)
+        # and (16). Load-independent single-server queues only: a think time
+        # needs the integral form of Corollary 3.4, which is not implemented.
+        # Unlike the default route below this one keeps pfqn_explicit's
+        # warnings, since a caller that named the method has no fallback.
+        from .explicit import pfqn_explicit
+        if float(np.sum(Z_row)) > 0:
+            raise ValueError("pfqn_nc: the 'divdiff' method requires a model without think "
+                             "time, which needs the integral form of Corollary 3.4. Use "
+                             "'ca' or 'default'.")
+        lG, _, expr, _ = pfqn_explicit(L, N)
+        resolved = 'divdiff/' + expr
+    elif method == 'clw':
+        # Choudhury-Leung-Whitt generating function inversion: each
+        # single-server station is a multiplicity-1 queue, delay is the IS term
+        _, lG = pfqn_clw(L, N, Z_row)
+    elif method == 'ger':
+        # Residue closed form of the same generating function 'clw' inverts
+        # numerically. The solver options are deliberately not forwarded:
+        # pfqn_gerasimov's tol is a pole-merging threshold, not options.tol.
+        from .gerasimov import pfqn_gerasimov
+        _, lG = pfqn_gerasimov(L, N, Z_row)
+    elif method in ('adaptive', 'default'):
+        from math import comb
+        from .asymptotic import pfqn_cub, pfqn_ble, pfqn_cub_evals, CUB_MAX_EVALS
+        # ONE ESTIMATOR ANSWERS THE WHOLE FAMILY: the analyzer differences lG at
+        # N-e_r and at the augmented shape, so the default route never mixes the
+        # divided-difference closed form in ('divdiff' stays a NAMED method).
+        if M > 1:
+            order = -1
+            if Ntot < 1e3:
+                Cmax = M * R * (50 ** 3)  # upper cost budget
+                maxorder = min(int(np.ceil((Ntot - 1) / 2)), 16)
+                totCost = 0
+                order = 0  # will be raised as far as possible
+                while order < maxorder:
+                    nextCost = R * comb(M + 2 * (order + 1), M - 1)  # cost of order+1
+                    if totCost + nextCost <= Cmax:
+                        order += 1
+                        totCost += nextCost
+                    else:
+                        break
+            # Cmax prices neither the Grundmann-Moeller node count nor the
+            # think-time v-integration, so the order is re-priced here and
+            # lowered until it fits.
+            while order > 0 and pfqn_cub_evals(M, order, Z_row) > CUB_MAX_EVALS:
+                order -= 1
+            if order >= 0:
+                _, lG = pfqn_cub(L, N, Z_row, order=order, atol=GlobalConstants.FineTol)
+                resolved = 'cub'
+            else:
+                # BLE on the default path: the correction is strictly better on
+                # lG and cancels in G(N-e_r)/G(N). 'le' stays the published form.
+                _, lG = pfqn_ble(L, N, Z_row)
+                resolved = 'ble'
+                # Birman-Kogan Algorithm 2 supplies the MEAN VALUES here, gated on
+                # the station count since load concealment is mean field in M.
+                if M >= 10 and R > 1 and np.all(N >= 0) and np.any(N > 0):
+                    from .bk import pfqn_bklc
+                    X, Q = pfqn_bklc(L, N, Z_row, 'mva', maxiter=iter_max)[:2]
+                    resolved = 'ble/lc'
+        elif float(np.sum(Z_row)) == 0:  # single queue, no delay
+            lG = float(-np.dot(N, np.log(L[0, :])))
+            resolved = 'exact'
+        else:  # repairman model
+            if np.all(N < 10000):
+                from .comom import pfqn_comomrm
+                lG = float(pfqn_comomrm(L, N, Z_row, 1, tol).lG)
+                resolved = 'comom'
+            else:
+                _, lG = pfqn_ble(L, N, Z_row)
+                resolved = 'ble'
+    elif method == 'sampling':
+        if M == 1:
+            from .quadrature import pfqn_mmsample2
+            _, lG = pfqn_mmsample2(L, N, Z_row, samples)
+            resolved = 'sampling'
+        elif M > R:
             from .asymptotic import pfqn_mci
-            # plain Monte Carlo integration: pfqn_mci defaults to the 'imci' tilt
-            result = pfqn_mci(L, N, Z_row, variant='mci')
-            lG = result[1] if isinstance(result, tuple) else result
-            G = _nc_G(lG)
-            return G, lG
-        elif method == 'imci':
-            from .asymptotic import pfqn_mci
-            # pfqn_mci returns (G, lG, lZ): taking [0] fed G in as lG
-            result = pfqn_mci(L, N, Z_row)
-            lG = result[1] if isinstance(result, tuple) else result
-            G = _nc_G(lG)
-            return G, lG
-        elif method in ['mmint2', 'gleint']:
-            from .quadrature import pfqn_mmint2, pfqn_mmint2_gausslegendre
-            if L.shape[0] > 1:
-                # THE EMPTY CONSTANT IS THE REFERENCE'S ANSWER, NOT A WORKAROUND.
-                # pfqn_nc.m:287 has this exact arm: on more than one queueing
-                # station it warns, sets lG = [] and returns, and getAvg then
-                # renders a table of ZEROS while reporting a completed analysis.
-                # The warning is verbose-gated there and the return is NOT, which
-                # is why line_warning (verbosity-aware) sits above an
-                # unconditional return here.
-                #
-                # A zero table is a poor answer and the reference knows it. It is
-                # still the right one to reproduce, for three reasons. It is what
-                # MATLAB, the ground truth, does. The support gate no longer
-                # OFFERS this pair -- nc_method_refusal refuses it for the report
-                # -- so nobody reaches it through model.help() or SolverAUTO; only
-                # a caller naming the method does, and that caller gets what the
-                # reference gives. And the alternative is what this port did
-                # until now: quadrature on a multi-station L returned a
-                # PLAUSIBLE WRONG NUMBER (QLen 2.9037/0.6578/0.4385 against the
-                # exact 1.5548/1.6109/0.8343), which is strictly worse because
-                # nothing distinguishes it from an answer.
-                #
-                # So do not "fix" this back into a silent wrong number, and do not
-                # turn it forward into a refusal either: the run path is ruled
-                # (2026-07-25), and cpp/tests/test_nc.cpp pins the zero table.
-                from ..io.logging import line_warning
+            _, lG = pfqn_mci(L, N, Z_row, samples, 'imci')[:2]
+            resolved = 'imci'
+        else:
+            _, lG = pfqn_ls(L, N, Z_row, samples)
+            resolved = 'ls'
+    elif method in ('mmint2', 'gleint'):
+        from .quadrature import pfqn_mmint2_gausslegendre
+        if M > 1:
+            # THE EMPTY CONSTANT IS THE REFERENCE'S ANSWER: pfqn_nc.m has this
+            # exact arm, warns (verbose-gated) and returns lG = []. NaN is the
+            # port's rendering of that empty constant.
+            if verbose:
                 line_warning('pfqn_nc', 'The %s method requires a model with a delay '
                                         'and a single queueing station.' % method)
-                return float('nan'), float('nan')
-            if method == 'gleint':
-                lG, _ = pfqn_mmint2_gausslegendre(L, N, Z_row)
-            else:
-                lG, _ = pfqn_mmint2(L, N, Z_row)
-            G = _nc_G(lG)
-            return G, lG
-        elif method == 'sampling':
-            from .quadrature import pfqn_mmsample2
-            lG, _ = pfqn_mmsample2(L, N, Z_row)
-            G = _nc_G(lG)
-            return G, lG
-        elif method == 'kt':
-            from .kt import pfqn_kt
-            # pfqn_kt returns (G, lG, X, Q): unpacking two names raised
-            # ValueError, so the advertised method could never run
-            G, lG = pfqn_kt(L, N, Z_row)[:2]
-            return G, lG
-        elif method == 'bkt':
-            # KT minus the exact Stirling remainder of each Laplaced class; see _kb/03-api-layer.md
-            from .kt import pfqn_bkt
-            G, lG = pfqn_bkt(L, N, Z_row)
-            return G, lG
-        elif method == 'lekt':
-            # the estimator ble and bkt both compute, on the cheaper side; see _kb/03-api-layer.md
-            from .asymptotic import pfqn_lekt
-            G, lG = pfqn_lekt(L, N, Z_row)
-            return G, lG
-        elif method == 'bk':
-            from .bk import pfqn_bk
-            G, lG = pfqn_bk(L, N, Z_row)[:2]
-            return G, lG
-        elif method == 'bkue':
-            # The uniform expansion is single chain by construction; the
-            # multichain fallback is the saddle point of the same paper, which
-            # is also how the analyzer reaches this branch when it conditions
-            # on a station population with an auxiliary class.
-            from .bk import pfqn_bk, pfqn_bkue
-            if L.shape[1] > 1:
-                G, lG = pfqn_bk(L, N, Z_row)[:2]
-            else:
-                G, lG = pfqn_bkue(L, float(N[0]), float(np.sum(Z_row)))
-            return G, lG
-        elif method in ('lc', 'lc.ue'):
-            # Algorithm 2 returns mean values, not a multichain constant; the
-            # saddle point that seeds it supplies lG on the same asymptotics
-            from .bk import pfqn_bk
-            G, lG = pfqn_bk(L, N, Z_row)[:2]
-            return G, lG
-        elif method == 'comom':
-            # see _kb/03-api-layer.md for rationale
-            return pfqn_ca(L, N, Z_row)
-        elif method == 'rd':
-            from .rd import pfqn_rd
-            result = pfqn_rd(L, N, Z_row)
-            # pfqn_rd returns a tuple (lGN, Cgamma)
-            lG = result[0] if isinstance(result, tuple) else result.lGN
-            G = _nc_G(lG)
-            return G, lG
-        elif method == 'mcmc':
-            # Chen-O'Cinneide REGULARIZATION (TOMACS 8(3), 1998) estimates the RATIOS
-            # G(N-e_r)/G(N) and the queue lengths, never G, so it supplies no constant of
-            # its own. lG here is the BLE expansion and is NOT part of the paper: it
-            # cancels out of every mean value the analyzer reports, and only
-            # getProbNormConstAggr reads it. The mean values themselves are taken from
-            # pfqn_mcmc by the NC handler, which is where the simulation is run.
-            if M > 1:
-                from .asymptotic import pfqn_ble
-                _, lG = pfqn_ble(L, N, Z_row)[:2]
-            else:
-                # MATLAB reaches CoMoM-RM here. This port substitutes convolution for the
-                # same reason the 'comom' branch above does (see
-                # pfqn_nc_resolved_method): the native pfqn_comomrm is not numerically
-                # robust for R>1, and pfqn_ca is EXACT on the single-station models
-                # CoMoM-RM targets, so the substitution can only improve this lG.
-                return pfqn_ca(L, N, Z_row)
-            return _nc_G(lG), lG
-        elif method == 'ls':
-            from .ls import pfqn_ls
-            return pfqn_ls(L, N, Z_row)
-        elif method == 'nrl':
-            from .laplace import pfqn_nrl
-            lG = pfqn_nrl(L, N, Z_row)
-            G = _nc_G(lG)
-            return G, lG
-        elif method == 'nrp':
-            from .laplace import pfqn_nrp
-            lG = pfqn_nrp(L, N, Z_row)
-            G = _nc_G(lG)
-            return G, lG
-        elif method == 'nre':
-            from .nre import pfqn_nre
-            lG = pfqn_nre(L, N, Z_row)
-            G = _nc_G(lG)
-            return G, lG
-        elif method == 'default':
-            from math import comb
-            from .asymptotic import pfqn_cub, pfqn_le, pfqn_cub_evals, CUB_MAX_EVALS
-            # Single class and no think time: the divided-difference closed form
-            # of Casale (SIGMETRICS 2017), Eqs. (15) and (16), is exact, costs
-            # O(M^2) at any population and is evaluated in the log domain, so it
-            # neither truncates like the cubature past sum(N)~33 nor leaves the
-            # range of a double like the convolution. Demands that are exactly
-            # tied fix a multiplicity and cost nothing; demands that are close
-            # but distinct spend digits on cancellation instead, so the closed
-            # form is told to REFUSE rather than warn once it would burn half of
-            # double precision, and the general route below picks those up.
-            if M > 1 and R == 1 and float(np.sum(Z_row)) == 0:
-                from .explicit import pfqn_explicit
-                maxLossDigits = 8  # half the ~16 digits a double carries
-                lGe, Ge, expr, _ = pfqn_explicit(L, N, None, 'auto', maxLossDigits)
-                if np.isfinite(lGe):
-                    resolved['method'] = 'divdiff/' + expr
-                    return Ge, lGe
-            if M > 1:
-                order = -1
-                if Ntot < 1000:
-                    # CUB with order selection matching MATLAB cost budget
-                    Cmax = M * R * (50 ** 3)
-                    maxorder = min(int(np.ceil((Ntot - 1) / 2)), 16)
-                    order = 0
-                    totCost = 0
-                    while order < maxorder:
-                        nextCost = R * comb(M + 2 * (order + 1), M - 1)
-                        if totCost + nextCost <= Cmax:
-                            order += 1
-                            totCost += nextCost
-                        else:
-                            break
-                # Cmax above prices neither the Grundmann-Moeller node count nor
-                # the think-time v-integration that repeats the whole rule, so the
-                # order is re-priced here and lowered until it fits the budget.
-                # Lowering the order keeps the cubature; switching to le instead
-                # would hand these models to a Laplace expansion whose mode sits
-                # on the simplex boundary when L has near-zero rows, which is
-                # exactly the flat-layer case that trips the budget.
-                while order > 0 and pfqn_cub_evals(M, order, Z_row) > CUB_MAX_EVALS:
-                    order -= 1
-                if order >= 0:
-                    result = pfqn_cub(L, N, Z_row, order=order, atol=1e-8)
-                    lG = result[1] if isinstance(result, tuple) else result
-                    G = _nc_G(lG)
-                    resolved['method'] = 'cub'
-                    return G, lG
-                else:
-                    # BLE on the default path: strictly better on lG and it
-                    # cancels in G(N-e_r)/G(N). 'le' stays the published form.
-                    from .asymptotic import pfqn_ble
-                    result = pfqn_ble(L, N, Z_row)
-                    lG = result[1] if isinstance(result, tuple) else result
-                    G = _nc_G(lG)
-                    resolved['method'] = 'ble'
-                    # Birman-Kogan Algorithm 2 supplies the MEAN VALUES here.
-                    # The caller's fallback differences lG at R+M*R reduced
-                    # populations, which on many stations is both dearer and
-                    # ~300x less accurate than the load concealment fixed point. Gated
-                    # on the station count, since load concealment is mean
-                    # field in M: see _kb/06-solver-catalog.md. The fixed point
-                    # itself runs in the NC handler, which owns X and Q.
-                    if M >= 10 and R > 1 and np.all(N >= 0) and np.sum(N) > 0:
-                        resolved['method'] = 'ble/lc'
-                    return G, lG
-            elif M == 1:
-                Z_sum = np.sum(Z_row)
-                if Z_sum < 1e-12:
-                    # Single queue, no delay: exact formula
-                    lG = float(-np.dot(N, np.log(L[0, :])))
-                    G = _nc_G(lG)
-                    resolved['method'] = 'exact'
-                    return G, lG
-                else:
-                    if Ntot < 10000:
-                        resolved['method'] = 'ca'
-                        return pfqn_ca(L, N, Z_row)
-                    else:
-                        from .asymptotic import pfqn_ble
-                        result = pfqn_ble(L, N, Z_row)
-                        lG = result[1] if isinstance(result, tuple) else result
-                        G = _nc_G(lG)
-                        resolved['method'] = 'ble'
-                        return G, lG
-            else:
-                resolved['method'] = 'ca'
-                return pfqn_ca(L, N, Z_row)
+            return float('nan'), X, Q, resolved
+        _, lG = pfqn_mmint2_gausslegendre(L, N, Z_row)
+    elif method in ('cub', 'gm'):  # Grundmann-Moeller cubatures
+        from .asymptotic import pfqn_cub
+        order = int(np.ceil((Ntot - 1) / 2))  # exact
+        _, lG = pfqn_cub(L, N, Z_row, order=order, atol=GlobalConstants.FineTol)
+    elif method == 'kt':
+        from .kt import pfqn_kt
+        _, lG = pfqn_kt(L, N, Z_row)[:2]
+    elif method == 'bkt':
+        # KT minus the exact Stirling remainder of each Laplaced class
+        from .kt import pfqn_bkt
+        _, lG = pfqn_bkt(L, N, Z_row)
+    elif method == 'lekt':
+        # the estimator ble and bkt both compute, on the cheaper side
+        from .asymptotic import pfqn_lekt
+        _, lG = pfqn_lekt(L, N, Z_row)
+    elif method == 'bk':
+        from .bk import pfqn_bk
+        _, lG = pfqn_bk(L, N, Z_row)[:2]
+    elif method == 'bkue':
+        # The uniform expansion is single chain by construction; the multichain
+        # fallback is the saddle point of the same paper.
+        from .bk import pfqn_bk, pfqn_bkue
+        if R > 1:
+            _, lG = pfqn_bk(L, N, Z_row)[:2]
+            resolved = 'bkue/bk'
         else:
-            # An unrecognized method name must not alias onto exact convolution: the
-            # caller reports the analysis under the requested method name, so
-            # the substitution is invisible in the result.
-            raise ValueError("pfqn_nc: unrecognized method: %s" % method)
-
-    G, lG = _compute_nc(L, N, Z, method)
-    if isinstance(options, dict):
-        options['resolved_method'] = resolved['method']
-
-    # Scale back: lG += N * log(scalevec)
-    lG = lG + float(np.dot(N, np.log(scalevec)))
-    G = _nc_G(lG)
-    return G, lG
+            _, lG = pfqn_bkue(L, float(N[0]), float(np.sum(Z_row)))
+    elif method in ('lc', 'lc.ue'):
+        from .bk import pfqn_bk, pfqn_bklc
+        inner = 'ue' if method == 'lc.ue' else 'mva'
+        # the fixed point converges linearly and slowly, so iterate to the
+        # method's own accuracy rather than the solver's reporting tolerance
+        X, Q = pfqn_bklc(L, N, Z_row, inner, maxiter=iter_max)[:2]
+        # Algorithm 2 returns mean values, not a multichain constant; the
+        # saddle point that seeds it supplies lG on the same asymptotics
+        _, lG = pfqn_bk(L, N, Z_row)[:2]
+    elif method == 'mcmc':
+        # Chen-O'Cinneide REGULARIZATION (TOMACS 8(3), 1998): the chain returns
+        # X and Q directly, like 'lc', but estimates only the RATIOS
+        # G(N-e_r)/G(N), never G, so lG here is the BLE expansion (or CoMoM-RM on
+        # a single queue) and is not part of the paper. MATLAB runs the chain
+        # only when the caller asked for X,Q (nargout>=2); the port cannot see
+        # nargout, so options['want_xq'] opts in (the NC handler runs pfqn_mcmc
+        # itself and leaves it off).
+        if bool(_nc_opt(options, 'want_xq', False)):
+            from .mcmc import pfqn_mcmc
+            res = pfqn_mcmc(L, N, Z_row, None, options)
+            X, Q = res.X, res.Q
+        if M > 1:
+            from .asymptotic import pfqn_ble
+            _, lG = pfqn_ble(L, N, Z_row)
+        else:
+            from .comom import pfqn_comomrm
+            lG = float(pfqn_comomrm(L, N, Z_row, 1, tol).lG)
+    elif method == 'le':
+        from .asymptotic import pfqn_le
+        _, lG = pfqn_le(L, N, Z_row)
+    elif method == 'ble':  # LE plus the eps->0 correction
+        from .asymptotic import pfqn_ble
+        _, lG = pfqn_ble(L, N, Z_row)
+    elif method == 'aghq':  # adaptive Gauss-Hermite over the simplex; q=1 is 'le'
+        # options.config.aghq_nodes: nodes per simplex direction; the rule costs
+        # q^(M-1) evaluations, so the default stays small.
+        from .asymptotic import pfqn_aghq
+        aghq_nodes = 3
+        cfg = _nc_opt(options, 'config', None)
+        if cfg is not None:
+            q = cfg.get('aghq_nodes') if isinstance(cfg, dict) else getattr(cfg, 'aghq_nodes', None)
+            if q is not None:
+                aghq_nodes = max(1, int(round(float(q))))
+        _, lG = pfqn_aghq(L, N, Z_row, aghq_nodes)
+    elif method == 'ls':
+        _, lG = pfqn_ls(L, N, Z_row, samples)
+    elif method == 'is':
+        _, lG = pfqn_is(L, N, Z_row, options)
+        resolved = 'is'
+    elif method in ('mci', 'imci'):
+        from .asymptotic import pfqn_mci
+        _, lG = pfqn_mci(L, N, Z_row, samples, method)[:2]
+    elif method == 'mva':
+        from .mva import pfqn_mva
+        lG = float(pfqn_mva(L, N, Z_row)[7])
+    elif method == 'exact':
+        if M >= R or Ntot > 10 or float(np.sum(Z_row)) > 0:
+            _, lG = pfqn_ca(L, N, Z_row)
+            resolved = 'exact/ca'
+        else:
+            from .recal import pfqn_recal
+            _, lG = pfqn_recal(L, N, Z_row)  # implemented with Z=0
+            resolved = 'exact/recal'
+    elif method == 'comom':
+        if R > 1:
+            if M > 1:
+                raise ValueError("pfqn_nc: the 'comom' method supports a single queueing "
+                                 "station, but this model has %d. Use 'default' or 'ca' for "
+                                 "an exact normalizing constant, or SolverJMT with method "
+                                 "'jmva.recal'." % M)
+            from .comom import pfqn_comomrm
+            try:
+                lG = float(pfqn_comomrm(L, N, Z_row, 1, tol).lG)
+            except Exception as ME:  # noqa: BLE001 - probably a singular linear system; reported via line_warning
+                line_warning('pfqn_nc', 'pfqn_comomrm failed: %s' % ME)
+                lG = float('nan')
+        else:
+            _, lG = pfqn_ca(L, N, Z_row)
+            resolved = 'ca'
+    elif method == 'pana':
+        _, lG = pfqn_panacea(L, N, Z_row)
+        if np.isnan(lG):
+            # Outside normal usage the {phi(n)} series diverges and pfqn_panacea
+            # answers NaN; the reference bails out with an empty constant.
+            if verbose:
+                line_warning('pfqn_nc', 'Model is not in normal usage, pana cannot continue.')
+            return float('nan'), X, Q, resolved
+    elif method == 'propfair':
+        _, lG, _ = pfqn_propfair(L, N, Z_row)
+    elif method == 'recal':
+        # stated for models WITHOUT think time; the 'exact' route reaches
+        # pfqn_recal only when sum(Z)==0
+        if float(np.sum(Z_row)) > 0:
+            if verbose:
+                line_warning('pfqn_nc', 'RECAL is currently available only for models without think times.')
+            return float('nan'), X, Q, resolved
+        from .recal import pfqn_recal
+        _, lG = pfqn_recal(L, N, Z_row)
+    elif method == 'rgf':
+        # Recursion by generating functions. Single class: one sequence per
+        # group of identically loaded stations (Coury-Harrison 1997, Property 1).
+        # Multiclass: the residue recursion of Harrison-Coury 2002, Thm 1, whose
+        # ALTERNATING sum refuses when the cancellation leaves no significant
+        # digits; the exact convolution answers those and the method says so.
+        from .rgf import pfqn_rgf, pfqn_rgfmc
+        if R > 1:
+            try:
+                _, lG = pfqn_rgfmc(L, N, Z_row)
+            except ValueError:
+                _, lG = pfqn_ca(L, N, Z_row)
+                resolved = 'rgf/ca'
+        else:
+            _, lG, _ = pfqn_rgf(L[:, 0], N[0], float(np.sum(Z_row)))
+    # ---- native additions (not in MATLAB pfqn_nc), kept behind their names ----
+    elif method == 'rd':
+        from .rd import pfqn_rd
+        result = pfqn_rd(L, N, Z_row)
+        lG = result[0] if isinstance(result, tuple) else result.lGN
+    elif method == 'nrl':
+        from .laplace import pfqn_nrl
+        lG = pfqn_nrl(L, N, Z_row)
+    elif method == 'nrp':
+        from .laplace import pfqn_nrp
+        lG = pfqn_nrp(L, N, Z_row)
+    elif method == 'nre':
+        from .nre import pfqn_nre
+        lG = pfqn_nre(L, N, Z_row)
+    else:
+        # An unrecognized token must not degrade into an empty normalizing
+        # constant: the caller would report the analysis as completed.
+        raise ValueError("pfqn_nc: unrecognized method: %s" % method)
+    return float(lG), X, Q, resolved
 
 
 def pfqn_panacea(L: np.ndarray, N: np.ndarray, Z: np.ndarray = None,
@@ -822,8 +861,8 @@ def pfqn_panacea(L: np.ndarray, N: np.ndarray, Z: np.ndarray = None,
         model is not in normal usage
     """
     if terms not in (1, 2, 3):
-        raise ValueError("The terms parameter must be 1, 2, or 3 "
-                         "(higher-order coefficients are not implemented).")
+        raise LineInputError("The terms parameter must be 1, 2, or 3 "
+                         "(higher-order coefficients are not implemented).", error_id='LINE:input:Argument')
     L = np.atleast_2d(np.asarray(L, dtype=float))
     N = np.asarray(N, dtype=float).flatten()
     q, p = L.shape
@@ -1078,16 +1117,12 @@ def pfqn_ls(L: np.ndarray, N: np.ndarray, Z: np.ndarray = None,
         # Sample from multivariate normal
         samples = np.random.multivariate_normal(x0, iA, I)
 
-        # Evaluate function at samples
-        T = np.zeros(I)
-        for i in range(I):
-            T[i] = _simplex_fun(samples[i, :], L, N)
+        # Evaluate function at samples (vectorized _simplex_fun)
+        V = np.hstack([np.exp(samples), np.ones((I, 1))])
+        T = np.exp(np.log(V @ L) @ N + np.sum(samples, axis=1) - (np.sum(N) + M) * np.log(np.sum(V, axis=1)))
 
-        # Evaluate PDF at samples
-        dpdf = np.zeros(I)
-        for i in range(I):
-            diff = samples[i, :] - x0
-            dpdf[i] = np.exp(-0.5 * diff @ np.linalg.inv(iA) @ diff) / np.sqrt((2 * np.pi) ** (M-1) * np.linalg.det(iA))
+        # Evaluate PDF at samples; the covariance is the same for every sample, so invert it once
+        dpdf = _mvn_pdf_rows(samples, x0, iA)
 
         # Compute normalizing constant
         valid = dpdf > 0
@@ -1123,28 +1158,19 @@ def pfqn_ls(L: np.ndarray, N: np.ndarray, Z: np.ndarray = None,
         eta = np.sum(N) + M * (1 + eN)
         K = M
 
-        T = np.zeros(I)
-        for i in range(I):
-            x = samples[i, :]
-            term1 = -np.exp(x[K-1]) + K * (1 + eN) * x[M-1]
-            term2 = 0.0
-            for r in range(R):
-                inner = L[K-1, r] * np.exp(x[K-1]) + Z[r]
-                for k in range(K-1):
-                    inner += np.exp(x[k]) * (L[k, r] * np.exp(x[K-1]) + Z[r])
-                term2 += N[r] * np.log(np.maximum(inner, 1e-300))
-            term3 = np.sum(x[:K-1])
-            term4 = -eta * np.log(1 + np.sum(np.exp(x[:K-1])))
-            T[i] = np.exp(term1 + term2 + term3 + term4)
+        # Evaluate function at samples, vectorized over the sample rows
+        elast = np.exp(samples[:, K-1])
+        ek = np.exp(samples[:, :K-1])
+        term1 = -elast + K * (1 + eN) * samples[:, M-1]
+        inner = elast[:, None] * L[K-1, :][None, :] + Z[None, :]
+        inner = inner + ek @ L[:K-1, :] * elast[:, None] + np.sum(ek, axis=1)[:, None] * Z[None, :]
+        term2 = np.log(np.maximum(inner, 1e-300)) @ N
+        term3 = np.sum(samples[:, :K-1], axis=1)
+        term4 = -eta * np.log(1 + np.sum(ek, axis=1))
+        T = np.exp(term1 + term2 + term3 + term4)
 
-        # Evaluate PDF at samples
-        dpdf = np.zeros(I)
-        for i in range(I):
-            diff = samples[i, :] - x0
-            try:
-                dpdf[i] = np.exp(-0.5 * diff @ np.linalg.inv(iA) @ diff) / np.sqrt((2 * np.pi) ** len(x0) * np.linalg.det(iA))
-            except:
-                dpdf[i] = 0
+        # Evaluate PDF at samples; a singular covariance gives every sample zero density, hence the ca fallback
+        dpdf = _mvn_pdf_rows(samples, x0, iA)
 
         valid = dpdf > 0
         if np.sum(valid) == 0:
@@ -1301,6 +1327,17 @@ def _pfqn_le_hessianZ(L: np.ndarray, N: np.ndarray, Z: np.ndarray, u: np.ndarray
         A_result[K-1, i] = A_result[i, K-1]
 
     return A_result
+
+
+def _mvn_pdf_rows(samples: np.ndarray, x0: np.ndarray, cov: np.ndarray) -> np.ndarray:
+    """Multivariate normal density N(x0, cov) at each row of samples; all zeros if cov is singular."""
+    try:
+        P = np.linalg.inv(cov)
+        det = np.linalg.det(cov)
+    except np.linalg.LinAlgError:
+        return np.zeros(samples.shape[0])
+    diff = samples - x0
+    return np.exp(-0.5 * np.einsum('ij,jk,ik->i', diff, P, diff)) / np.sqrt((2 * np.pi) ** len(x0) * det)
 
 
 def _simplex_fun(x: np.ndarray, L: np.ndarray, N: np.ndarray) -> float:

@@ -121,7 +121,7 @@ def spn_pf(model, options: Optional[Dict] = None) -> Dict:
     md = info['modes']
     E = len(md)
     if E == 0:
-        line_error('spn_pf', 'the net has no timed mode')
+        line_error('spn_pf', 'the net has no timed mode', error_id='LINE:input:Model')
 
     # ---- a queueing place holds an embedded server, not a token container
     sn = model.getStruct()
@@ -136,7 +136,7 @@ def spn_pf(model, options: Optional[Dict] = None) -> Dict:
                        'place %s is a QUEUEING place (scheduling %s): its embedded service is '
                        'state that the marking does not carry, so the net is not the '
                        'token-container Petri net this product form is written for'
-                       % (sn.nodenames[node], SchedStrategy(sched).name))
+                       % (sn.nodenames[node], SchedStrategy(sched).name), error_id='LINE:unsupported:QueueingPlace')
 
     # ---- the rate constants and the structural vectors
     lam = np.zeros(E)
@@ -151,15 +151,15 @@ def spn_pf(model, options: Optional[Dict] = None) -> Dict:
                        'mode %d of node %d has an inhibitor arc. An inhibitor zeroes the firing '
                        'rate on markings that still satisfy m >= I(t), so the rate is not '
                        'lambda*psi(m-I)/psi(m) on any psi and the net has no product form of '
-                       'this kind' % (md[e]['mode'] + 1, md[e]['trans'] + 1))
+                       'this kind' % (md[e]['mode'] + 1, md[e]['trans'] + 1), error_id='LINE:unsupported:Inhibiting')
         if md[e]['srv'] != 1 and not np.any(md[e]['enab'] > 0):
             line_error('spn_pf',
                        'mode %d of node %d has %g servers but consumes from no place, so its '
                        'enabling degree is unbounded and its firing rate undefined'
-                       % (md[e]['mode'] + 1, md[e]['trans'] + 1, md[e]['srv']))
+                       % (md[e]['mode'] + 1, md[e]['trans'] + 1, md[e]['srv']), error_id='LINE:unsupported:Unbounded')
         if not lam[e] > 0:
             line_error('spn_pf', 'mode %d of node %d has a non-positive firing rate'
-                       % (md[e]['mode'] + 1, md[e]['trans'] + 1))
+                       % (md[e]['mode'] + 1, md[e]['trans'] + 1), error_id='LINE:input:Model')
 
     # ---- which psi does LINE's own rate law follow on this net?
     states = info['mdd'].enumerate()
@@ -199,7 +199,7 @@ def spn_pf(model, options: Optional[Dict] = None) -> Dict:
                        '%d, so the net admits no positive complex-balanced point. A weakly '
                        'reversible net has a strictly positive balance flow on every linkage '
                        'class; this one is %s'
-                       % (b + 1, idx[int(np.argmin(v))] + 1, _wrtext(wr)))
+                       % (b + 1, idx[int(np.argmin(v))] + 1, _wrtext(wr)), error_id='LINE:unsupported:NonProductForm')
         kappa[idx] = v / v.max()
 
     # ---- x = log y from the linear system on each linkage class
@@ -226,7 +226,7 @@ def spn_pf(model, options: Optional[Dict] = None) -> Dict:
                        'has no product form of the tested kind at these rates. Its deficiency is '
                        '%d and it is %s; the Deficiency Zero Theorem guarantees a solution only '
                        'at deficiency 0 with weak reversibility'
-                       % (res, deficiency, _wrtext(wr)))
+                       % (res, deficiency, _wrtext(wr)), error_id='LINE:unsupported:NonProductForm')
     y = np.exp(x)
 
     # ---- verify complex balance itself, which is what makes pi stationary
@@ -236,7 +236,7 @@ def spn_pf(model, options: Optional[Dict] = None) -> Dict:
     if resb > tol * scaleb:
         line_error('spn_pf',
                    'complex balance fails at the computed point (relative residual %.3e), so the '
-                   'product form would not be stationary' % (resb / scaleb))
+                   'product form would not be stationary' % (resb / scaleb), error_id='LINE:unsupported:NonProductForm')
 
     # ---- the per-level factors, tabulated over the reachable domain
     domain = np.asarray(mdds.domain if hasattr(mdds, 'domain') else mdds['domain'], dtype=int)
@@ -301,7 +301,7 @@ def _ratelaw(states, md, lam, info, tol) -> str:
                            "lambda*min(enabling degree, servers)*g(m), and no psi puts that in "
                            "the form lambda*psi(m-I)/psi(m)"
                            % (md[e]['mode'] + 1, md[e]['trans'] + 1, actual,
-                              lam[e] * _massaction(m, md[e]['enab'])))
+                              lam[e] * _massaction(m, md[e]['enab'])), error_id='LINE:unsupported:NonProductForm')
     return 'geometric' if okgeo else 'massaction'
 
 

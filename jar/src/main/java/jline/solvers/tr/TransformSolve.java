@@ -33,10 +33,9 @@ import jline.util.matrix.Matrix;
  *
  * <p>THE INNER SOLVER IS THE OUTER SOLVER. The caller supplies {@link InnerSolve},
  * which constructs an instance of its own class, so a transformation written
- * once serves every solver rather than the one it was first written for.
- * {@code SolverCTMC.runChainAggregationAnalyzer} used to hard-wire
- * {@code new SolverCTMC(...)}, which is what kept a transform with nothing
- * CTMC-specific in it out of reach of MVA, NC and FLD.
+ * once serves every solver rather than the one it was first written for. Do not
+ * hard-wire a concrete solver (e.g. {@code new SolverCTMC(...)}): that keeps a
+ * transform with nothing CTMC-specific in it out of reach of MVA, NC and FLD.
  *
  * <p>COUPLING IS GAUSS-SEIDEL BY CONSTRUCTION: the couple step runs immediately
  * after each subproblem's solve, inside the sweep, so subproblem e+1 sees the

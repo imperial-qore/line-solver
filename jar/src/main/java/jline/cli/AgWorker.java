@@ -4,6 +4,8 @@
  */
 package jline.cli;
 
+import jline.io.ErrorId;
+
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.io.PrintWriter;
@@ -102,7 +104,7 @@ public final class AgWorker {
                 try {
                     msg = new JsonParser().parse(line).getAsJsonObject();
                 } catch (Exception e) {
-                    out.println(error("malformed request: " + e.getMessage()));
+                    out.println(error(ErrorId.input("Format"), "malformed request: " + e.getMessage()));
                     continue;
                 }
                 String op = msg.has("op") ? msg.get("op").getAsString() : "";
@@ -127,7 +129,7 @@ public final class AgWorker {
 
                 } else if ("sweep".equals(op)) {
                     if (agents.isEmpty()) {
-                        out.println(error("sweep before assign"));
+                        out.println(error(ErrorId.input("Argument"), "sweep before assign"));
                         continue;
                     }
                     Matrix x = AgWire.toRates(msg.getAsJsonArray("x"));
@@ -150,7 +152,7 @@ public final class AgWorker {
                     break;
 
                 } else {
-                    out.println(error("unknown op '" + op + "'"));
+                    out.println(error(ErrorId.unsupported("Method"), "unknown op '" + op + "'"));
                 }
             }
         } catch (Exception e) {
@@ -166,9 +168,11 @@ public final class AgWorker {
         }
     }
 
-    private static String error(String message) {
+    /** A JSON error reply; errorId carries the vocabulary id (_kb/17-error-vocabulary.md). */
+    private static String error(ErrorId id, String message) {
         JsonObject o = new JsonObject();
         o.addProperty("error", message);
+        o.addProperty("errorId", id.toString());
         return o.toString();
     }
 

@@ -64,7 +64,7 @@ void assert_phase_type_states(const NetworkStruct<T>& sn, const std::string& wha
     // Same matrix test the avg reduction gates its clamp on, so one predicate
     // decides both "refuse a per-state answer" and "keep the negative mass".
     if (!ctmc_all_phasetype(sn))
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"ME"},
             what +
             " is unavailable: the model has a matrix-exponential (ME) service or arrival "
             "process, so the stationary vector of the generator is a signed measure and "

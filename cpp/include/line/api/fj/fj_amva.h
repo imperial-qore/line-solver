@@ -80,7 +80,7 @@ FJAmvaResult<T> fj_amva(const std::vector<T>& D, const std::vector<unsigned>& P,
             Rtot += out.R[n];
         }
         if (!(Rtot > zero))
-            throw NumericError("fj_amva: the total residence time vanished; every demand is zero");
+            throw NumericError(ErrorKind{"Degenerate"}, "fj_amva: the total residence time vanished; every demand is zero");
         out.X = num_traits<T>::from_int(static_cast<long>(m)) / (Z + Rtot);
         for (std::size_t n = 0; n < N; ++n) out.Q[n] = out.X * out.R[n];
     }

@@ -7,6 +7,7 @@ package jline.lang;
 
 import java.io.Serializable;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedList;
 import java.util.List;
 
@@ -25,7 +26,9 @@ public class FeatureSet implements Serializable {
      * This represents the default state where no features are enabled.
      */
     public FeatureSet() {
-        this.set = new HashMap<>();
+        // Declaration order is kept: the error-vocabulary kind of a refusal is the
+        // FIRST unsupported feature in this order (see refusalId).
+        this.set = new LinkedHashMap<>();
         set.put("ClassSwitch", false);
         set.put("Cache", false);
         set.put("Delay", false);
@@ -138,6 +141,7 @@ public class FeatureSet implements Serializable {
         set.put("Linkage", false);
         set.put("Enabling", false);
         set.put("Inhibiting", false);
+        set.put("FluidPlace", false);
         set.put("Timing", false);
         set.put("Firing", false);
         set.put("Storage", false);
@@ -320,6 +324,35 @@ public class FeatureSet implements Serializable {
                     + String.join(", ", unsupported) + ").";
         }
         return "";
+    }
+
+    /**
+     * The error-vocabulary id of a feature-gate refusal,
+     * {@code LINE:unsupported:<first unsupported feature in declaration order>}, as
+     * the MATLAB, Python and C++ gates report it (_kb/17-error-vocabulary.md).
+     * The first feature a supportsReason sentence names is used directly; with
+     * no feature to name (a structural refusal) the kind is {@code Structure}.
+     *
+     * @param supported the features supported by the (method of the) solver, or null
+     * @param used      the used features, or null
+     * @param reason    the refusal sentence, or null
+     * @return the refusal id
+     */
+    public static jline.io.ErrorId refusalId(FeatureSet supported, FeatureSet used, String reason) {
+        if (reason != null) {
+            java.util.regex.Matcher m = java.util.regex.Pattern
+                    .compile("feature: ([A-Za-z][A-Za-z0-9_]*)").matcher(reason);
+            if (m.find()) {
+                return jline.io.ErrorId.unsupported(m.group(1));
+            }
+        }
+        if (supported != null && used != null) {
+            List<String> unsupported = unsupportedFeatures(supported, used);
+            if (!unsupported.isEmpty()) {
+                return jline.io.ErrorId.unsupported(unsupported.get(0));
+            }
+        }
+        return jline.io.ErrorId.unsupported("Structure");
     }
 
     /**

@@ -11,6 +11,7 @@ self.actthinkt_classes_updmap = cell(lqn.nhosts+lqn.ntasks,1);
 self.route_prob_updmap = cell(lqn.nhosts+lqn.ntasks,1);
 self.refpath_classes_updmap = cell(lqn.nhosts+lqn.ntasks,1);
 self.singleReplicaTasks = [];
+self.hostAllReplicaTasks = zeros(1, self.lqn.nidx);
 
 % see _kb/06-solver-catalog.md (LN section) for the layering taxonomy
 layering = 'srvn';
@@ -37,15 +38,16 @@ if strcmp(requested, 'flat.ph')
     % feature gate is the srvn.ph one plus the refusals a single submodel
     % carries -- see buildLayersPH.
     self.ph = [];
-    buildLayersPH(self, 'build', true);
     self.lnmethod = 'flat.ph';
+    self.assertWarmStartEncoding();
+    buildLayersPH(self, 'build', true);
     return
 end
 if any(strcmp(requested, {'srvn.ph','srvn'}))
     hard = strcmp(requested, 'srvn.ph');
     if ~strcmp(layering, 'srvn')
         if hard
-            line_error(mfilename, sprintf(['method=''srvn.ph'' requires the srvn layering, ' ...
+            line_error('LINE:unsupported:Method', mfilename, sprintf(['method=''srvn.ph'' requires the srvn layering, ' ...
                 'because it replaces each server by a submodel of its own; got ''%s''. ' ...
                 'Use method=''srvn.cs'' for that layering.'], layering));
         end
@@ -53,12 +55,17 @@ if any(strcmp(requested, {'srvn.ph','srvn'}))
     else
         self.ph = [];
         if hard
-            buildLayersPH(self);
             self.lnmethod = 'srvn.ph';
+            self.assertWarmStartEncoding();
+            buildLayersPH(self);
             return
+        elseif self.hasInterlock()
+            % srvn.ph switches the interlock correction off; see hasInterlock
+            line_debug('LN: method=srvn takes srvn.cs, the model is interlocked');
         elseif buildLayersPH(self, 'probe')
-            buildLayersPH(self);
             self.lnmethod = 'srvn.ph';
+            self.assertWarmStartEncoding();
+            buildLayersPH(self);
             return
         end
     end
@@ -87,7 +94,7 @@ end
 % the routed call groups under srvn, and the squashing refusals under flat.
 [okm, whym] = ln_method_refusal(lqn, self.lnmethod, layering);
 if ~okm
-    line_error(mfilename, whym);
+    line_error('LINE:unsupported:Structure', mfilename, whym);
 end
 assertCallGroupSolver(self, lqn);
 
@@ -97,7 +104,7 @@ switch layering
     case {'flat','squashed'}
         flatServers = flatServerSet(self, lqn);
     otherwise
-        line_error(mfilename, sprintf('Unknown layering strategy ''%s'', use ''srvn'' or ''flat''.', layering));
+        line_error('LINE:input:Option', mfilename, sprintf('Unknown layering strategy ''%s'', use ''srvn'' or ''flat''.', layering));
 end
 
 if isempty(flatServers)
@@ -105,6 +112,7 @@ if isempty(flatServers)
     for hidx = 1:lqn.nhosts
         if ~self.ignore(hidx)
             callers = lqn.tasksof{hidx};
+            callers = callers(~self.ignore(callers)); % a task only a trapped reference task reaches
             self.buildLayersRecursive(hidx, callers, true);
         else
             self.ensemble{hidx} = [];
@@ -118,6 +126,7 @@ if isempty(flatServers)
             % obtain the activity graph of each task that calls some entry in t
             [calling_idx, called_entries] = find(lqn.iscaller(:, lqn.entriesof{tidx})); %#ok<ASGLU>
             callers = intersect(lqn.tshift+(1:lqn.ntasks), unique(calling_idx)');
+            callers = callers(~self.ignore(callers));
             if ~isempty(callers) % true if the server is a software task
                 self.buildLayersRecursive(tidx, callers, false);
             else
@@ -231,7 +240,7 @@ for t = 1:lqn.ntasks
     end
 end
 if isempty(servers)
-    line_error(mfilename, 'Flat layering found no server: the model has no processor with tasks.');
+    line_error('LINE:unsupported:Structure', mfilename, 'Flat layering found no server: the model has no processor with tasks.');
 end
 end
 
@@ -247,7 +256,7 @@ if ~isfield(lqn, 'callgroups') || isempty(lqn.callgroups)
     return
 end
 if ~layerSolverSupportsRoutedGroups(self)
-    line_error(mfilename, ['Routed call groups need a layer solver with ', ...
+    line_error('LINE:unsupported:Routing', mfilename, ['Routed call groups need a layer solver with ', ...
         'state-dependent routing (CTMC or SSA); MVA, NC and FLD would silently ', ...
         'return the probabilistic split under a round-robin or JSQ label.']);
 end

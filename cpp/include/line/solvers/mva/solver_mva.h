@@ -33,11 +33,15 @@
 
 #include "line/util/line_console.h"
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <limits>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "line/api/npfqn/npfqn_sqd.h"
+#include "line/api/pfqn/pfqn_mvablo.h"
 #include "line/api/pfqn/pfqn_ab_amva.h"
 #include "line/api/pfqn/pfqn_aql.h"
 #include "line/api/pfqn/pfqn_qsa.h"
@@ -166,11 +170,11 @@ MvaSolution<T> solver_mva(const qn::NetworkStruct<T>& L, const ChainDemands<T>& 
     }
     if (!lcfs.empty() && !lcfspr.empty()) {
         if (lcfs.size() != 1 || lcfspr.size() != 1)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"SchedStrategy_LCFS"},
                 "solver_mva: LCFS MVA requires exactly one LCFS and one LCFS-PR station");
         for (std::size_t c = 0; c < C; ++c)
             if (std::isinf(d.Nchain[c]))
-                throw UnsupportedError("solver_mva: LCFS MVA requires a closed queueing network");
+                throw UnsupportedError(ErrorKind{"OpenClass"}, "solver_mva: LCFS MVA requires a closed queueing network");
         // A self-loop would let a job re-enter the station it just left, which
         // the two-station recursion has no term for.
         const std::size_t S = L.nof_stateful(), Rn = L.nclasses;
@@ -178,20 +182,30 @@ MvaSolution<T> solver_mva(const qn::NetworkStruct<T>& L, const ChainDemands<T>& 
             const std::size_t sf = L.stateful_of_station(ist) - 1;
             for (std::size_t r = 0; r < Rn; ++r)
                 if (L.rt.rows() == S * Rn && L.rt(sf * Rn + r, sf * Rn + r) > zero)
-                    throw UnsupportedError(
+                    throw UnsupportedError(ErrorKind{"SchedStrategy_LCFS"},
                         "solver_mva: LCFS MVA does not support self-loops at stations");
         }
         return solver_mva_lcfsqn(L, lcfs[0], lcfspr[0]);
     }
     if (!lcfs.empty())
-        throw UnsupportedError("solver_mva: LCFS scheduling requires a paired LCFS-PR station");
+        throw UnsupportedError(ErrorKind{"SchedStrategy_LCFS"}, "solver_mva: LCFS scheduling requires a paired LCFS-PR station");
 
     // METHOD 'mva' IS THE DELIBERATE APPROXIMATION: the dispatch warns that the
     // exact recursion is being run outside its hypotheses and promises an answer,
     // so throwing here would contradict its own message. Only an implicit or
     // 'exact' request is refused.
-    if (!L.has_product_form() && opt.method != "mva")
-        throw UnsupportedError("solver_mva: the layer does not have a product form");
+    if (!L.has_product_form() && opt.method != "mva") {
+        // Name the first failing conjunct of has_product_form(), in the order it tests them.
+        std::string why;
+        if (!L.sched_is_product_form()) why = "a station's scheduling is outside BCMP (INF, PS, FCFS, LCFS, LCFS-PR)";
+        else if (L.has_multi_class_heter_fcfs()) why = "an FCFS station serves its classes at different rates";
+        else if (L.has_priorities()) why = "the classes have priorities";
+        else if (!L.fj.empty()) why = "the model has a fork-join";
+        else if (L.has_sd_routing()) why = "a node routes by state-dependent rules (RROBIN, WRROBIN, JSQ, SQ, SDR)";
+        else if (L.has_blocking()) why = "a station has a finite buffer or the model has a capacity region";
+        else why = "an FCFS station has non-exponential service";
+        throw UnsupportedError(ErrorKind{"ProductForm"}, "solver_mva: the model does not have a product form (" + why + ")");
+    }
 
     std::vector<std::size_t> infSET, qSET;  // 0-based station indices
     for (std::size_t i = 0; i < M; ++i) {
@@ -203,7 +217,7 @@ MvaSolution<T> solver_mva(const qn::NetworkStruct<T>& L, const ChainDemands<T>& 
             case SchedStrategy::FCFS:
             case SchedStrategy::SIRO: qSET.push_back(i); break;
             default:
-                throw UnsupportedError(std::string("solver_mva: unsupported exact MVA analysis for ") +
+                throw UnsupportedError(ErrorKind{"SchedStrategy"}, std::string("solver_mva: unsupported exact MVA analysis for ") +
                                        lang::sched_to_text(L.stations[i].sched) + " scheduling");
         }
     }
@@ -233,7 +247,7 @@ MvaSolution<T> solver_mva(const qn::NetworkStruct<T>& L, const ChainDemands<T>& 
     for (std::size_t a = 0; a < qSET.size(); ++a) {
         const double s = L.stations[qSET[a]].nservers;
         if (!std::isfinite(s))
-            throw UnsupportedError("solver_mva: a queueing station has infinitely many servers but "
+            throw UnsupportedError(ErrorKind{"SchedStrategy"}, "solver_mva: a queueing station has infinitely many servers but "
                                    "is not inf-scheduled");
         S.push_back(static_cast<int>(std::llround(s)));
     }
@@ -368,19 +382,21 @@ namespace detail {
  * refuses by name.
  */
 template <class T>
-std::vector<T> ms_term(const qn::NetworkStruct<T>& L, const std::vector<T>& narrival,
-                       const std::string& multiserver) {
+std::vector<T> ms_term(const qn::NetworkStruct<T>& L, const std::vector<qn::SchedStrategy>& sched,
+                       const std::vector<T>& narrival, const std::string& multiserver) {
     using qn::SchedStrategy;
     const std::size_t M = L.nstations;
     const T one = num_traits<T>::from_int(1);
     std::vector<T> r(M, one);
     if (multiserver == "suri") return r;  // no demand scaling; see suri_factor
     if (!(multiserver == "default" || multiserver == "seidmann" || multiserver == "softmin"))
-        throw UnsupportedError("solver_amvald: multiserver approximation '" + multiserver +
+        throw UnsupportedError(ErrorKind{"Method"}, "solver_amvald: multiserver approximation '" + multiserver +
                                "' is not implemented in this port");
     for (std::size_t i = 0; i < M; ++i) {
         const double c = L.stations[i].nservers;
-        const SchedStrategy sc = L.stations[i].sched;
+        const SchedStrategy sc = sched[i];
+        // a finite pool solver_amvald re-marked INF (servers >= jobs) serves each job at full rate
+        if (sc == SchedStrategy::INF) continue;
         const bool fcfs_family =
             sc == SchedStrategy::FCFS || sc == SchedStrategy::SIRO || sc == SchedStrategy::LCFSPR;
         if (multiserver == "seidmann" || (multiserver == "default" && fcfs_family)) {
@@ -401,7 +417,7 @@ std::vector<T> ms_term(const qn::NetworkStruct<T>& L, const std::vector<T>& narr
             const double sm = lo + gap * w / (1.0 + w);
             r[i] = num_traits<T>::from_double(sm > 0.0 ? 1.0 / sm : 1.0 / std::min(n, c));
         } else {
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Arithmetic"},
                 "solver_amvald: the soft-minimum multiserver term evaluates exp, which exact "
                 "arithmetic has no representation for; use the double or real backend, the "
                 "seidmann or suri multiserver rule, or a layer whose queueing stations are "
@@ -425,7 +441,7 @@ std::vector<T> suri_factor(const qn::NetworkStruct<T>& L, const Matrix<T>& Uin, 
     const T one = num_traits<T>::from_int(1), zero = num_traits<T>::from_int(0);
     std::vector<T> f(M, one);
     if constexpr (!num_traits<T>::has_transcendental) {
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_amvald: the Suri multiserver factor is a real power of the utilization, "
             "which exact arithmetic has no representation for; use the double or real backend");
     } else {
@@ -471,7 +487,7 @@ MvaSolution<T> solver_amvald(const qn::NetworkStruct<T>& L, const ChainDemands<T
     // failed the product-form gate. Refusing by name is the same rule the
     // load-dependent soft minimum and the Suri factor follow below.
     if constexpr (!num_traits<T>::has_transcendental) {
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_amvald: the approximate MVA is an iterative fixed point whose iterates "
             "accumulate the product of every denominator seen so far, so exact rational "
             "arithmetic grows without bound and the solve does not terminate; rerun with "
@@ -488,7 +504,7 @@ MvaSolution<T> solver_amvald(const qn::NetworkStruct<T>& L, const ChainDemands<T
               s == SchedStrategy::SIRO || s == SchedStrategy::LCFSPR || s == SchedStrategy::EXT ||
               s == SchedStrategy::DPS || s == SchedStrategy::HOL ||
               s == SchedStrategy::FCFSPRPRIO))
-            throw UnsupportedError(std::string("solver_amvald: ") + lang::sched_to_text(s) +
+            throw UnsupportedError(ErrorKind{"SchedStrategy"}, std::string("solver_amvald: ") + lang::sched_to_text(s) +
                                    " scheduling is not implemented in this port");
     }
     // A PURE-DELAY MODEL SELECTS NO APPROXIMATION, so the name is not asked
@@ -509,7 +525,7 @@ MvaSolution<T> solver_amvald(const qn::NetworkStruct<T>& L, const ChainDemands<T
         !(linmethod || method == "qd" || method == "default" || method == "bs" ||
           method == "egflin" || method == "gflin" || method == "qli" || method == "fli" ||
           method == "aql" || method == "qdaql" || method == "tay" || method == "priomva"))
-        throw UnsupportedError("solver_amvald: method '" + method + "' is not implemented");
+        throw UnsupportedError(ErrorKind{"Method"}, "solver_amvald: method '" + method + "' is not implemented");
 
     // Nt closed-population-only rationale: see _kb/06-solver-catalog.md (cpp port notes: solver_mva.h)
     double Nt = 0.0;
@@ -668,6 +684,37 @@ MvaSolution<T> solver_amvald(const qn::NetworkStruct<T>& L, const ChainDemands<T
         for (std::size_t i = 0; i < M; ++i) jdscaling[i] = L.stations[i].jdscaling;
     const bool has_scaling = (smax > 0) || !cdscaling.empty() || !jdscaling.empty();
 
+    // A station with at least as many servers as the closed jobs that can ever reach it never
+    // queues, whatever its (single-server-per-job) discipline, so the forward pass treats it
+    // as the exact delay it is. The multiserver terms err there: a 6-server FCFS station
+    // visited by 4 jobs read R = 1.177 against the exact S = 1.1085, enough to give each
+    // layer of an LQN its own chain throughput. Load-, class- and joint-dependent stations
+    // keep their own rates and are excluded. Mirrors solver_amvald.m.
+    std::vector<SchedStrategy> schedfw(M);
+    for (std::size_t i = 0; i < M; ++i) {
+        schedfw[i] = L.stations[i].sched;
+        const double cs = L.stations[i].nservers;
+        if (!std::isfinite(cs)) continue;
+        bool any = false, open = false;
+        double nvis = 0.0;
+        for (std::size_t c = 0; c < K; ++c) {
+            if (!(num_traits<T>::to_double(d.Vchain(i, c)) > 0.0 && num_traits<T>::to_double(d.STchain(i, c)) > 0.0))
+                continue;
+            any = true;
+            if (std::isfinite(d.Nchain[c])) nvis += d.Nchain[c]; else open = true;
+        }
+        if (!any || open || nvis > cs) continue;
+        const SchedStrategy s = schedfw[i];
+        if (!(s == SchedStrategy::FCFS || s == SchedStrategy::SIRO || s == SchedStrategy::LCFS ||
+              s == SchedStrategy::LCFSPR || s == SchedStrategy::PS || s == SchedStrategy::HOL ||
+              s == SchedStrategy::FCFSPRPRIO))
+            continue;
+        bool hasLD = false;
+        for (const T& v : L.stations[i].lldscaling)
+            if (num_traits<T>::to_double(v) != 1.0) { hasLD = true; break; }
+        if (!hasLD && !L.stations[i].cdscaling && !L.stations[i].jdscaling) schedfw[i] = SchedStrategy::INF;
+    }
+
     // tau(s,r) rationale: see _kb/06-solver-catalog.md (cpp port notes: solver_mva.h)
     std::vector<std::vector<T>> tau(K, std::vector<T>(K, zero));
     // Throughput vector the tau differences were taken against, so that Xref[r] + tau[s][r]
@@ -714,7 +761,7 @@ MvaSolution<T> solver_amvald(const qn::NetworkStruct<T>& L, const ChainDemands<T
             for (std::size_t c : ocl_aux) sc += Qin(i, c);
             for (std::size_t c : ocl_exo) so += Qin(i, c);
             interpTot[i] = T(deltaL * sc + so);
-            const bool hol = L.stations[i].sched == SchedStrategy::HOL;
+            const bool hol = schedfw[i] == SchedStrategy::HOL;
             for (std::size_t c : nnz) {
                 selfArvl(i, c) = T(dcl[c] * Qin(i, c));
                 if (hol) {
@@ -760,7 +807,7 @@ MvaSolution<T> solver_amvald(const qn::NetworkStruct<T>& L, const ChainDemands<T
         }
         std::vector<T> narrival(M, zero);
         for (std::size_t i = 0; i < M; ++i) narrival[i] = T(one + interpTot[i] + gmean[i]);
-        const std::vector<T> msterm = detail::ms_term(L, narrival, opt.multiserver);
+        const std::vector<T> msterm = detail::ms_term(L, schedfw, narrival, opt.multiserver);
         std::vector<T> suri(M, one);
         if (opt.multiserver == "suri") suri = detail::suri_factor(L, Uin, opt.tol);
 
@@ -769,7 +816,7 @@ MvaSolution<T> solver_amvald(const qn::NetworkStruct<T>& L, const ChainDemands<T
         Matrix<T> lldterm(M, K, one);
         if (smax > 0) {
             if constexpr (!num_traits<T>::has_transcendental) {
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Arithmetic"},
                     "solver_amvald: load-dependent scaling interpolates a rate lattice with a "
                     "soft minimum, which exact arithmetic has no representation for; use the "
                     "double or real backend");
@@ -858,7 +905,7 @@ MvaSolution<T> solver_amvald(const qn::NetworkStruct<T>& L, const ChainDemands<T
         if (method == "qli" || method == "fli") {
             const bool qli = (method == "qli");
             for (std::size_t i = 0; i < M; ++i) {
-                const bool hol = L.stations[i].sched == SchedStrategy::HOL;
+                const bool hol = schedfw[i] == SchedStrategy::HOL;
                 for (std::size_t r : nnz) {
                     T tot = zero;
                     if (hol) {
@@ -873,10 +920,10 @@ MvaSolution<T> solver_amvald(const qn::NetworkStruct<T>& L, const ChainDemands<T
                     const T num = T(STeffOut(i, r) * (one + tot - Qin(i, r)));
                     T den = zero;
                     for (std::size_t m = 0; m < M; ++m)
-                        if (L.stations[m].sched == SchedStrategy::INF) den += STeffOut(m, r);
+                        if (schedfw[m] == SchedStrategy::INF) den += STeffOut(m, r);
                     for (std::size_t m = 0; m < M; ++m) {
                         T totm = zero;
-                        if (L.stations[m].sched == SchedStrategy::HOL) {
+                        if (schedfw[m] == SchedStrategy::HOL) {
                             for (std::size_t s2 : ehprio[r]) totm += Qin(m, s2);
                         } else {
                             for (std::size_t s2 : nnz) totm += Qin(m, s2);
@@ -917,7 +964,7 @@ MvaSolution<T> solver_amvald(const qn::NetworkStruct<T>& L, const ChainDemands<T
         Wout = Matrix<T>(M, K, zero);
         for (std::size_t c : nnz) {
             for (std::size_t i = 0; i < M; ++i) {
-                const SchedStrategy sc = L.stations[i].sched;
+                const SchedStrategy sc = schedfw[i];
                 // Source residence-time rationale: see _kb/06-solver-catalog.md (cpp port notes: solver_mva.h)
                 if (sc == SchedStrategy::EXT) continue;
                 if (sc == SchedStrategy::INF) {
@@ -965,7 +1012,7 @@ MvaSolution<T> solver_amvald(const qn::NetworkStruct<T>& L, const ChainDemands<T
                     // each other class in proportion to the weight ratio.
                     const std::vector<T>& w = L.stations[i].schedparam;
                     if (w.size() != K)
-                        throw UnsupportedError(
+                        throw UnsupportedError(ErrorKind{"SchedStrategy_DPS"},
                             "solver_amvald: the DPS station '" + L.stations[i].name +
                             "' has no per-class weights");
                     T acc = zero;
@@ -986,7 +1033,7 @@ MvaSolution<T> solver_amvald(const qn::NetworkStruct<T>& L, const ChainDemands<T
                 const bool fcfs_family = (sc == SchedStrategy::FCFS || sc == SchedStrategy::SIRO ||
                                           sc == SchedStrategy::LCFSPR);
                 if (!fcfs_family && sc != SchedStrategy::HOL && sc != SchedStrategy::FCFSPRPRIO)
-                    throw UnsupportedError(std::string("solver_amvald: ") + lang::sched_to_text(sc) +
+                    throw UnsupportedError(ErrorKind{"SchedStrategy"}, std::string("solver_amvald: ") + lang::sched_to_text(sc) +
                                            " scheduling is not implemented in this port");
                 if (STeffOut(i, c) <= zero) continue;
 
@@ -1005,7 +1052,7 @@ MvaSolution<T> solver_amvald(const qn::NetworkStruct<T>& L, const ChainDemands<T
                 // Port of solver_amvald_forward.m (FCFSPRPRIO arm).
                 if (sc == SchedStrategy::FCFSPRPRIO) {
                     if (cs > 1.0 && std::isfinite(cs))
-                        throw UnsupportedError(
+                        throw UnsupportedError(ErrorKind{"MultiServer"},
                             "solver_amvald: FCFSPRPRIO with more than one server. The "
                             "preemptive-resume priority arm (priomva) is implemented for "
                             "single-server stations only; use SolverCTMC or SolverSSA for "
@@ -1032,6 +1079,13 @@ MvaSolution<T> solver_amvald(const qn::NetworkStruct<T>& L, const ChainDemands<T
                     if (!(Xin[s] > zero)) return Uin(k, s);
                     return T(Uin(k, s) / Xin[s] * (Xarv[s] + tau[c][s]));
                 };
+                // softmin and suri leave STeff above S/c, so the priority utilization and residual use the per-server time
+                const bool per_server = cs > 1.0 && std::isfinite(cs) &&
+                                        (opt.multiserver == "softmin" || opt.multiserver == "suri");
+                auto STps = [&](std::size_t s) -> T {
+                    if (!per_server) return STeffOut(i, s);
+                    return T(STeffOut(i, s) / msterm[i] / num_traits<T>::from_double(cs));
+                };
                 // prioScaling: the fraction of the server left by the strictly
                 // higher-priority classes, clamped into [tol, 1-tol].
                 auto prio_scaling = [&](std::size_t r) -> T {
@@ -1041,7 +1095,7 @@ MvaSolution<T> solver_amvald(const qn::NetworkStruct<T>& L, const ChainDemands<T
                         // shadow: Sevcik's server at the current population; cl: Eager-Lipscomb,
                         // the utilization seen at arrival, i.e. at population N - 1_r
                         const T xh = opt.np_priority == "shadow" ? Xarv[h] : T(Xarv[h] + tau[r][h]);
-                        uh += T(d.Vchain(i, h) * STeffOut(i, h) * xh);
+                        uh += T(d.Vchain(i, h) * STps(h) * xh);
                     }
                     double v = 1.0 - num_traits<T>::to_double(uh);
                     v = std::max(opt.tol, std::min(v, 1.0 - opt.tol));
@@ -1064,33 +1118,32 @@ MvaSolution<T> solver_amvald(const qn::NetworkStruct<T>& L, const ChainDemands<T
                     if (opt.highvar == "hvmva") return zero; // hvmva already spans every class
                     T acc = zero;
                     for (std::size_t s : lprio[c])
-                        acc += T(d.Vchain(i, s) * STeffOut(i, s) * (Xarv[s] + tau[c][s]) *
-                                 STeffOut(i, s) * Bkw[s]);
+                        acc += T(d.Vchain(i, s) * STps(s) * (Xarv[s] + tau[c][s]) * STps(s) * Bkw[s]);
                     return acc;
                 };
 
                 // Bk backlog-reduction rationale (FCFS/SIRO/LCFSPR vs HOL): see _kb/06-solver-catalog.md (cpp port notes: solver_mva.h)
                 std::vector<T> Bk(K, one);
                 if (cs > 1.0 && std::isfinite(cs)) {
+                    // all-servers-busy is a station property, so Bk reads the TOTAL load for every class;
+                    // a per-class rho_s^(c-1) vanishes with K classes and lets the station exceed its capacity.
+                    // HOL takes the FCFS factor itself except under softmin, so all-tied priorities reproduce FCFS
+                    const bool hol_softmin = sc == SchedStrategy::HOL && opt.multiserver == "softmin";
                     T load = zero;
                     for (std::size_t s : nnz) {
-                        const T dr = (sc == SchedStrategy::HOL) ? dcl[s] : ((s == c) ? dcl[c] : one);
+                        const T dr = hol_softmin ? dcl[s] : ((s == c) ? dcl[c] : one);
                         load += dr * Xin[s] * d.Vchain(i, s) * STeffOut(i, s);
                     }
+                    // NOT Rolia's U^c (MOL as in Franks-Woodside MASCOTS'04 eq. 5): steeper at U=1, the fixed point
+                    // stops converging on a saturated station (see _kb/06-solver-catalog.md, Bk bullet)
                     const bool light = num_traits<T>::to_double(load) < 0.75;
-                    for (std::size_t s : nnz) {
-                        const T dr = (sc == SchedStrategy::HOL) ? dcl[s] : ((s == c) ? dcl[c] : one);
-                        T base = T(dr * Xin[s] * d.Vchain(i, s) * STeffOut(i, s));
-                        if (sc == SchedStrategy::HOL && opt.multiserver != "softmin")
-                            base = T(base / num_traits<T>::from_double(cs));
-                        if (light) {
-                            Bk[s] = base;
-                        } else {
-                            const unsigned e = static_cast<unsigned>(
-                                std::llround(cs) - (sc == SchedStrategy::HOL ? 0 : 1));
-                            Bk[s] = num_pow_int(base, e);
-                        }
+                    T base = load;
+                    if (!light) {
+                        const unsigned e = static_cast<unsigned>(std::llround(cs) - (hol_softmin ? 0 : 1));
+                        base = num_pow_int(base, e);
                     }
+                    for (std::size_t s : nnz)
+                        Bk[s] = base;
                 }
 
                 // single-server-with-scaling branch rationale: see _kb/06-solver-catalog.md (cpp port notes: solver_mva.h)
@@ -1104,7 +1157,7 @@ MvaSolution<T> solver_amvald(const qn::NetworkStruct<T>& L, const ChainDemands<T
                             w += T(STeffOut(i, s) / prio_scaling(s) * Ur(i, s) *
                                    (one + d.SCVchain(i, s)) / num_traits<T>::from_int(2));
                     } else if (opt.highvar != "default") {
-                        throw UnsupportedError("solver_amvald: highvar '" + opt.highvar +
+                        throw UnsupportedError(ErrorKind{"Option"}, "solver_amvald: highvar '" + opt.highvar +
                                                "' is not implemented");
                     } else {
                         w = STeffOut(i, c);
@@ -1141,15 +1194,29 @@ MvaSolution<T> solver_amvald(const qn::NetworkStruct<T>& L, const ChainDemands<T
                     continue;
                 }
                 if (opt.multiserver == "softmin") {
-                    T w = STeffOut(i, c);
-                    if (sc == SchedStrategy::HOL)
-                        w += T((STeffOut(i, c) * (isopen[c] ? Qin(i, c) : selfArvl(i, c)) * Bk[c] +
-                                hol_ehprio_backlog(Bk) + hol_np_residual(Bk)) / ps_r);
-                    else
-                        w += T(STeffOut(i, c) * (isopen[c] ? Qin(i, c) : selfArvl(i, c)) * Bk[c] / ps_r);
-                    if (sc != SchedStrategy::HOL)
-                        for (std::size_t s : nnz)
-                            if (s != c) w += STeffOut(i, s) * Bk[s] * Qin(i, s);
+                    // The own service is the full S (STeff/msterm). At HOL only the backlog sees softmin(n, c), discounted by Bk.
+                    // At FCFS, of the nB jobs found softmin(n,c)-1 hold other servers, so (nB+1-softmin)/nB of the backlog
+                    // queues; with one class this is S(1+nB)/softmin(n,c)
+                    if (sc == SchedStrategy::HOL) {
+                        Wout(i, c) = T(STps(c) * num_traits<T>::from_double(cs) +
+                                       (STeffOut(i, c) * (isopen[c] ? Qin(i, c) : selfArvl(i, c)) * Bk[c] +
+                                        hol_ehprio_backlog(Bk) + hol_np_residual(Bk)) / ps_r);
+                        continue;
+                    }
+                    const T selfQ = isopen[c] ? Qin(i, c) : selfArvl(i, c);
+                    T nB = selfQ;
+                    T wq = T(STeffOut(i, c) * selfQ);
+                    for (std::size_t s : nnz)
+                        if (s != c) {
+                            nB += Qin(i, s);
+                            wq += T(STeffOut(i, s) * Qin(i, s));
+                        }
+                    T w = T(STeffOut(i, c) / msterm[i]);
+                    if (nB > zero) {
+                        T qfrac = T(nB + one - one / msterm[i]);
+                        if (qfrac < zero) qfrac = zero;
+                        w += T(wq * qfrac / nB);
+                    }
                     Wout(i, c) = w;
                     continue;
                 }
@@ -1511,11 +1578,11 @@ MvaSolution<T> solver_amva(const qn::NetworkStruct<T>& L, const ChainDemands<T>&
     // not ask for.
     {
         const std::string amva_reason = mva_closed_population_reason(L, method);
-        if (!amva_reason.empty()) throw UnsupportedError(amva_reason);
+        if (!amva_reason.empty()) throw UnsupportedError(ErrorKind{"Model"}, amva_reason);
     }
 
     // MATLAB's "trivial models" early exit tests sn_has_homogeneous_scheduling,
-    // which reduces to nstations == 1; see the note on that predicate.
+    // true when every station is a delay; see the note on that predicate.
     if (L.has_homogeneous_scheduling(SchedStrategy::INF)) {
         MvaOptions o2 = opt;
         o2.multiserver = "default";
@@ -1633,11 +1700,11 @@ MvaSolution<T> solver_amva(const qn::NetworkStruct<T>& L, const ChainDemands<T>&
     if (method == "sqni") {
         // square-root approximation gate rationale: see _kb/06-solver-catalog.md (cpp port notes: solver_mva.h)
         if (!(M == 2 && nq == 1 && nz == 1))
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Topology"},
                 "solver_amva: method 'sqni' applies only to a model of one queueing station and "
                 "one infinite server");
         if constexpr (!num_traits<T>::has_transcendental) {
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Arithmetic"},
                 "solver_amva: method 'sqni' solves a quadratic and evaluates a square root, "
                 "which exact arithmetic has no representation for; use the double or real "
                 "backend");
@@ -1720,11 +1787,11 @@ MvaSolution<T> solver_amva(const qn::NetworkStruct<T>& L, const ChainDemands<T>&
         // elasticity equations are derived for single servers throughout, and
         // there is no multiserver correction to fall back on.
         if (L.has_multi_server())
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"MultiServer"},
                 "solver_amva: Tay's approximation is defined for single-server stations; use "
                 "'default' or 'lin'");
         if constexpr (!num_traits<T>::has_transcendental) {
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Arithmetic"},
                 "solver_amva: method 'tay' stops on a tolerance evaluated with transcendentals, "
                 "which exact arithmetic has no representation for; use the double or real "
                 "backend");
@@ -1750,10 +1817,10 @@ MvaSolution<T> solver_amva(const qn::NetworkStruct<T>& L, const ChainDemands<T>&
         // MATLAB raises here rather than approximating: the AQL recursion has
         // no multiserver correction at all.
         if (L.has_multi_server())
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"MultiServer"},
                 "solver_amva: AQL cannot handle multi-server stations; use 'default' or 'lin'");
         if constexpr (!num_traits<T>::has_transcendental) {
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Arithmetic"},
                 "solver_amva: method 'aql' stops on a relative tolerance evaluated with "
                 "transcendentals, which exact arithmetic has no representation for; use the "
                 "double or real backend");
@@ -1769,10 +1836,10 @@ MvaSolution<T> solver_amva(const qn::NetworkStruct<T>& L, const ChainDemands<T>&
         // MATLAB raises here rather than approximating: the QSA core carries an
         // aggregate queue length with no multiserver correction at all.
         if (L.has_multi_server())
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"MultiServer"},
                 "solver_amva: QSA cannot handle multi-server stations; use 'default' or 'lin'");
         if constexpr (!num_traits<T>::has_transcendental) {
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Arithmetic"},
                 "solver_amva: method 'qsa' stops on a residual tolerance evaluated with "
                 "transcendentals, which exact arithmetic has no representation for; use the "
                 "double or real backend");
@@ -1813,7 +1880,7 @@ MvaSolution<T> solver_amva(const qn::NetworkStruct<T>& L, const ChainDemands<T>&
             schedfull.push_back(types[a]);
         }
         if constexpr (!num_traits<T>::has_transcendental) {
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Arithmetic"},
                 "solver_amva: the Akyildiz-Bolch and Schmidt multiserver methods use marginal "
                 "weights with non-integer powers and floors, which exact arithmetic has no "
                 "representation for; use the double or real backend");
@@ -1851,7 +1918,7 @@ MvaSolution<T> solver_amva(const qn::NetworkStruct<T>& L, const ChainDemands<T>&
                                       SchedStrategy::FCFS);
                 const std::string sx_reason =
                     mva_schmidt_ext_reason(sx_n, sx_fcfs, "schmidt-ext");
-                if (!sx_reason.empty()) throw UnsupportedError(sx_reason);
+                if (!sx_reason.empty()) throw UnsupportedError(ErrorKind{"Model"}, sx_reason);
             }
             const pfqn::SchmidtExtResult<T> r = pfqn::pfqn_schmidt_ext(Dfull, N, Sfull, schedfull);
             for (std::size_t a = 0; a < nq; ++a)
@@ -1896,7 +1963,7 @@ MvaSolution<T> solver_amva(const qn::NetworkStruct<T>& L, const ChainDemands<T>&
             iters = r.totiter;
         } else if (opt.multiserver == "conway") {
             if constexpr (!num_traits<T>::has_transcendental) {
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Arithmetic"},
                     "solver_amva: the Conway multiserver correction evaluates transcendentals, "
                     "which exact arithmetic has no representation for; use the double or real "
                     "backend");
@@ -1946,7 +2013,7 @@ MvaSolution<T> solver_amva(const qn::NetworkStruct<T>& L, const ChainDemands<T>&
             converged = conv2;
             return again;
         } else {
-            throw UnsupportedError("solver_amva: unrecognized multiserver approximation '" +
+            throw UnsupportedError(ErrorKind{"Method"}, "solver_amva: unrecognized multiserver approximation '" +
                                    opt.multiserver +
                                    "'. Supported: default, softmin, seidmann, suri, conway, "
                                    "erlang, krzesinski.");
@@ -2084,7 +2151,7 @@ MvaSolution<T> solver_mvald(const qn::NetworkStruct<T>& L, const MvaOptions& opt
         // PURELY CLOSED. Every station enters the recursion, an infinite server
         // as the load-dependent rate mu(n)=n, exact because n cannot then exceed
         // the closed population.
-        if (NT == 0) throw UnsupportedError("solver_mvald: the model has no closed population");
+        if (NT == 0) throw UnsupportedError(ErrorKind{"Population"}, "solver_mvald: the model has no closed population");
         Matrix<T> mu(M, NT, one);
         for (std::size_t i = 0; i < M; ++i) {
             if (std::isinf(L.stations[i].nservers)) {
@@ -2238,7 +2305,7 @@ MvaSolution<T> solver_mva_sum(const qn::NetworkStruct<T>& L, const MvaOptions& o
     const std::size_t M = L.nstations, K = L.nchains;
 
     if constexpr (!num_traits<T>::has_transcendental) {
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_mva_sum: the summation method locates the root of its population constraint "
             "by bisection and evaluates the Erlang-C waiting probability, neither of which exact "
             "arithmetic has a representation for; use the double or real backend");
@@ -2261,7 +2328,7 @@ MvaSolution<T> solver_mva_sum(const qn::NetworkStruct<T>& L, const MvaOptions& o
                                           : sum::Servers::inf());
             continue;
         }
-        throw UnsupportedError(std::string("solver_mva_sum: the summation method does not "
+        throw UnsupportedError(ErrorKind{"SchedStrategy"}, std::string("solver_mva_sum: the summation method does not "
                                            "support ") +
                                lang::sched_to_text(sc) + " scheduling");
     }
@@ -2392,14 +2459,14 @@ MvaSolution<T> solver_sqd(const qn::NetworkStruct<T>& L, const ChainDemands<T>& 
     if constexpr (!num_traits<T>::has_transcendental) {
         (void)L;
         (void)d;
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_sqd: the blocking-after-service calibration evaluates exp, log and real "
             "powers, which exact rational arithmetic cannot represent");
     } else {
     const T zero = num_traits<T>::from_int(0);
     const std::size_t M = L.nstations;
     if (L.nchains != 1)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"MultiClass"},
             "solver_sqd: Smith queue decomposition supports single-chain closed networks only; "
             "this model has " + std::to_string(L.nchains) + " chains");
     // AND CLOSED, which the chain count alone does not establish. The automatic
@@ -2457,6 +2524,133 @@ MvaSolution<T> solver_sqd(const qn::NetworkStruct<T>& L, const ChainDemands<T>& 
     out.lG = std::numeric_limits<double>::quiet_NaN();
     return out;
     }
+}
+
+// ---------------------------------------------------------------------------
+// Blocking-after-service: the MVABLO handler
+// ---------------------------------------------------------------------------
+
+/**
+ * Port of `mvablo_scope_reason.m`: why method 'mvablo' cannot solve L, as
+ * {reason, kind} with kind the error kind of the refusal, or two empty strings
+ * when it can. One predicate, read by the method gate and by solver_mvablo.
+ *
+ * Scope: a closed single-class network of single-server FCFS queues with
+ * exponential service and finite capacities under Blocking-After-Service, plus
+ * INF delays (a LINE extension). Every buffer that can bind must block its
+ * feeders BAS-style, declared on itself or on a feeder, and no delay may feed one.
+ */
+template <class T>
+std::pair<std::string, std::string> mvablo_scope_reason(const qn::NetworkStruct<T>& L) {
+    using qn::SchedStrategy;
+    const std::string alt = " Use SolverCTMC or SolverJMT instead.";
+    for (const auto& c : L.classes)
+        if (std::isinf(c.population))
+            return {"MVABLO is defined for closed networks only; this model has an open class." + alt, "OpenClass"};
+    if (L.nclasses != 1 || L.nchains != 1)
+        return {"MVABLO supports a single closed class; this model has " + std::to_string(L.nclasses) +
+                    " classes (class switching included)." + alt, "MultiClass"};
+    if (!(L.nclosedjobs() > 0.0)) return {"MVABLO requires a positive closed population." + alt, "ClosedClass"};
+    for (const auto& n : L.nodes)
+        if (n.nodetype == qn::NodeType::Fork || n.nodetype == qn::NodeType::Join)
+            return {"MVABLO does not support fork-join." + alt, "Fork"};
+    if (L.stateful_nodes.size() != L.nstations)
+        return {"MVABLO supports networks whose stateful nodes are all stations (queues and delays)." + alt, "Node"};
+    const std::size_t M = L.nstations;
+    for (std::size_t i = 0; i < M; ++i) {
+        const auto& st = L.stations[i];
+        if (!st.lldscaling.empty() || st.cdscaling || st.jdscaling)
+            return {"MVABLO does not support load-, class- or joint-dependent service." + alt, "LoadDependence"};
+    }
+    auto is_delay = [&](std::size_t i) { return L.stations[i].sched == SchedStrategy::INF; };
+    for (std::size_t i = 0; i < M; ++i) {
+        const auto& st = L.stations[i];
+        if (!is_delay(i) && st.sched != SchedStrategy::FCFS) {
+            std::string s = lang::sched_to_text(st.sched);
+            for (char& ch : s) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+            return {"MVABLO supports FCFS queues and INF delays; station " + st.name + " is " + s + "." + alt,
+                    "Scheduling"};
+        }
+        if (!is_delay(i) && st.nservers != 1.0)
+            return {"MVABLO supports single-server queues; station " + st.name + " has " +
+                        std::to_string(static_cast<long>(st.nservers)) + " servers." + alt, "MultiServer"};
+        if (L.service.size() <= i || L.service[i].empty() || L.service[i][0].type != lang::ProcessType::EXP)
+            return {"MVABLO requires exponential service; station " + st.name + " is not exponential." + alt,
+                    "Distribution"};
+    }
+    const double N = L.nclosedjobs();
+    const T zero = num_traits<T>::from_int(0);
+    auto rt = [&](std::size_t j, std::size_t i) {
+        return L.rt(L.stateful_of_station(j + 1) - 1, L.stateful_of_station(i + 1) - 1) > zero;
+    };
+    auto is_bas = [&](std::size_t i) {
+        return L.droprule.size() > i && !L.droprule[i].empty() && L.droprule[i][0] == lang::DropStrategy::BAS;
+    };
+    for (std::size_t i = 0; i < M; ++i) {
+        const double cap = L.cap.empty() ? std::numeric_limits<double>::infinity() : L.cap[i];
+        if (is_delay(i) || std::isinf(cap) || cap >= N) continue;
+        bool bas = is_bas(i);
+        for (std::size_t j = 0; j < M && !bas; ++j) bas = is_bas(j) && rt(j, i);
+        if (!bas)
+            return {"MVABLO models Blocking-After-Service only; the finite buffer of station " +
+                        L.stations[i].name + " has no BAS drop rule." + alt, "FiniteCapacity"};
+        for (std::size_t j = 0; j < M; ++j)
+            if (is_delay(j) && rt(j, i))
+                return {"MVABLO cannot block a delay: " + L.stations[j].name + " feeds the finite buffer of " +
+                            L.stations[i].name + "." + alt, "Delay"};
+    }
+    return {std::string(), std::string()};
+}
+
+/**
+ * Port of `solver_mvablo.m`. Results are the paper's: QLen is k_i of eq. (3) and
+ * RespT the per-visit residence time t_i, blocking included. The paper counts a
+ * blocked job at the station holding it, whereas LINE's CTMC/JMT/LDES count it at
+ * the full destination; the blocking times are a calibration device that grows
+ * with the population and are NOT used to move jobs across.
+ *
+ * `converged` carries pfqn_mvablo's flag: false when a population exhausted
+ * iter_max passes without meeting every capacity, the paper's deadlock outcome.
+ */
+template <class T>
+MvaSolution<T> solver_mvablo(const qn::NetworkStruct<T>& L, const MvaOptions& opt) {
+    const std::pair<std::string, std::string> why = mvablo_scope_reason(L);
+    if (!why.first.empty()) throw UnsupportedError(ErrorKind{why.second}, "solver_mvablo: " + why.first);
+    const T zero = num_traits<T>::from_int(0);
+    const T one = num_traits<T>::from_int(1);
+    const std::size_t M = L.nstations;
+    std::vector<T> S(M, zero);
+    std::vector<double> K(M, std::numeric_limits<double>::infinity());
+    std::vector<bool> isdelay(M, false);
+    Matrix<T> P(M, M, zero);
+    for (std::size_t i = 0; i < M; ++i) {
+        isdelay[i] = L.stations[i].sched == qn::SchedStrategy::INF;
+        S[i] = T(one / L.service[i][0].rate());
+        if (!isdelay[i] && !L.cap.empty()) K[i] = L.cap[i];
+        for (std::size_t j = 0; j < M; ++j)
+            P(i, j) = L.rt(L.stateful_of_station(i + 1) - 1, L.stateful_of_station(j + 1) - 1);
+    }
+    const long N = std::lround(L.nclosedjobs());
+    const pfqn::MvabloResult<T> r = pfqn::pfqn_mvablo(N, S, P, K, isdelay, opt.tol, opt.iter_max);
+    const std::size_t ref = L.classes[0].refstat - 1;
+    MvaSolution<T> out;
+    out.Q = Matrix<T>(M, 1, zero);
+    out.U = Matrix<T>(M, 1, zero);
+    out.R = Matrix<T>(M, 1, zero);
+    out.Tp = Matrix<T>(M, 1, zero);
+    for (std::size_t i = 0; i < M; ++i) {
+        out.Q(i, 0) = r.Q[i];
+        out.U(i, 0) = r.U[i];
+        out.R(i, 0) = r.R[i];
+        out.Tp(i, 0) = r.X[i];
+    }
+    out.X = {r.X[ref]};
+    out.C = {T(num_traits<T>::from_int(N) / r.X[ref])};
+    out.method = "mvablo";
+    out.iter = r.iter;
+    out.converged = r.converged;
+    out.lG = std::numeric_limits<double>::quiet_NaN();
+    return out;
 }
 
 /**
@@ -2566,6 +2760,11 @@ bool amva_uses_pf_kernels(const qn::NetworkStruct<T>& L) {
  */
 template <class T>
 bool mva_carries_interlock(const qn::NetworkStruct<T>& L, const MvaOptions& opt) {
+    // A fork-join model is solved on its MMT/HT transformation, whose auxiliary classes the
+    // class-indexed matrix does not cover and whose dispatch this test cannot see, so no path
+    // of it carries the matrix.
+    for (const auto& nd : L.nodes)
+        if (nd.nodetype == qn::NodeType::Fork) return false;
     const std::string& method = opt.method;
     bool has_open = false, has_closed = false, integral = true, has_finite_server = false;
     double maxsrv = -1.0, Nsum = 0.0;
@@ -2621,17 +2820,18 @@ MvaSolution<T> solver_mva_analyzer(const qn::NetworkStruct<T>& L, const MvaOptio
     if (opt.method == "exact" || opt.method == "mva") return solver_mva(L, d, opt);
     if (opt.method == "sum" || opt.method == "esum") return solver_mva_sum(L, opt);
     if (opt.method == "sqd") return solver_sqd(L, d);
+    if (opt.method == "mvablo") return solver_mvablo(L, opt);
     // `qna` is handled one level up, in mva_dispatch, purely so that
     // solver_qna.h need not include this header; reaching it here means the
     // analyzer was called directly, which no ported path does.
     if (opt.method == "qna")
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Method"},
             "solver_mva_analyzer: 'qna' is dispatched by mva_dispatch, not by the analyzer");
     if (opt.method == "rqt")
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Method"},
             "solver_mva_analyzer: 'rqt' is dispatched by mva_dispatch, not by the analyzer");
     if (opt.method == "rqna")
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Method"},
             "solver_mva_analyzer: 'rqna' is dispatched by mva_dispatch, not by the analyzer");
     if (opt.method != "default") {
         MvaOptions o = opt;

@@ -8,7 +8,7 @@
  % @brief Converts node routing matrix to the original routing matrix format
  %
  % @details
- % This function converts the node-level routing matrix to the original
+ % Converts the node-level routing matrix to the original
  % routing matrix format, excluding class-switching nodes.
  %
  % @par Syntax:

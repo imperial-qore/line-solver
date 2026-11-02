@@ -75,11 +75,11 @@ inline double to_double_strict(const std::string& s, const std::string& what) {
     while (e > b && (s[e - 1] == ' ' || s[e - 1] == '\t' || s[e - 1] == '\n' || s[e - 1] == '\r'))
         --e;
     const std::string t = s.substr(b, e - b);
-    if (t.empty()) throw InputError("jmva2line: " + what + " is empty");
+    if (t.empty()) throw InputError(ErrorKind{"Format"}, "jmva2line: " + what + " is empty");
     char* end = nullptr;
     const double v = std::strtod(t.c_str(), &end);
     if (end == t.c_str() || *end != '\0')
-        throw InputError("jmva2line: " + what + " is '" + t +
+        throw InputError(ErrorKind{"Format"}, "jmva2line: " + what + " is '" + t +
                          "', which is not a number (a SPEX template variable must be "
                          "substituted before import)");
     return v;
@@ -118,7 +118,7 @@ inline std::vector<double> split_demands(const std::string& s) {
         if (!blank) {
             while (*stop == ' ' || *stop == '\t' || *stop == '\n' || *stop == '\r') ++stop;
             if (stop == tok.c_str() || *stop != '\0')
-                throw InputError("jmva2line: load-dependent service time list '" + s +
+                throw InputError(ErrorKind{"Format"}, "jmva2line: load-dependent service time list '" + s +
                                  "' holds the non-numeric entry '" + tok + "'");
             out.push_back(v);
         }
@@ -150,16 +150,16 @@ qn::Network<T> jmva2line(const std::string& path, const std::string& name = std:
     using namespace jmva_detail;
     typedef lang::Distrib<T> D;
     std::unique_ptr<Element> doc = xml::parse_file(path);
-    if (!doc) throw InputError("jmva2line: cannot parse '" + path + "' as XML");
+    if (!doc) throw InputError(ErrorKind{"Format"}, "jmva2line: cannot parse '" + path + "' as XML");
 
     // `xDoc = xDoc.sim` when present: the parameters may sit under <sim>.
     const Element* root = doc.get();
     if (const Element* sim = child(root, "sim")) root = sim;
     const Element* params = child(root, "parameters");
-    if (!params) throw InputError("jmva2line: '" + path + "' carries no <parameters> element");
+    if (!params) throw InputError(ErrorKind{"Format"}, "jmva2line: '" + path + "' carries no <parameters> element");
     const Element* xstations = child(params, "stations");
     const Element* xclasses = child(params, "classes");
-    if (!xstations) throw InputError("jmva2line: '" + path + "' carries no <stations> element");
+    if (!xstations) throw InputError(ErrorKind{"Format"}, "jmva2line: '" + path + "' carries no <stations> element");
     if (!xclasses) throw InputError("jmva2line: '" + path + "' carries no <classes> element");
 
     qn::Network<T> model(name.empty() ? file_stem(path) : name);
@@ -211,7 +211,7 @@ qn::Network<T> jmva2line(const std::string& path, const std::string& name = std:
         }
     }
     if (!xclosed.empty() && M == 0)
-        throw InputError("jmva2line: '" + path + "' declares closed classes but no station");
+        throw InputError(ErrorKind{"Format"}, "jmva2line: '" + path + "' declares closed classes but no station");
     for (const Element* e : xclosed) {
         const std::string nm = e->attr("name");
         const double pop =
@@ -235,14 +235,14 @@ qn::Network<T> jmva2line(const std::string& path, const std::string& name = std:
         for (std::size_t r = 0; r < K; ++r) {
             const Element* v = by_class(xvis, "visit", cname[r]);
             if (!v)
-                throw InputError("jmva2line: station '" + sname + "' gives no visit for class '" +
+                throw InputError(ErrorKind{"Format"}, "jmva2line: station '" + sname + "' gives no visit for class '" +
                                  cname[r] + "'");
             const double visits =
                 to_double_strict(v->text, "the visits of class '" + cname[r] + "' at '" + sname + "'");
             if (!is_ld) {
                 const Element* s = by_class(xst, "servicetime", cname[r]);
                 if (!s)
-                    throw InputError("jmva2line: station '" + sname +
+                    throw InputError(ErrorKind{"Format"}, "jmva2line: station '" + sname +
                                      "' gives no service time for class '" + cname[r] + "'");
                 const double stime = to_double_strict(
                     s->text, "the service time of class '" + cname[r] + "' at '" + sname + "'");
@@ -267,7 +267,7 @@ qn::Network<T> jmva2line(const std::string& path, const std::string& name = std:
                 demands.push_back(to_double_strict(
                     s1->text, "the service time of class '" + cname[r] + "' at '" + sname + "'"));
             } else {
-                throw InputError("jmva2line: ldstation '" + sname +
+                throw InputError(ErrorKind{"Format"}, "jmva2line: ldstation '" + sname +
                                  "' gives no service times for class '" + cname[r] + "'");
             }
             if (demands.size() > 1 && demands[0] == 0.0) demands.erase(demands.begin());

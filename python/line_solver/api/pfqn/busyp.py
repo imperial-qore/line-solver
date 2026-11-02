@@ -11,6 +11,7 @@ References:
 """
 
 import numpy as np
+from line_solver.api.io.errors import LineNumericalError, LineNumericalValueError
 
 
 def _lse(v):
@@ -89,7 +90,7 @@ def _trunc(alpha, mu, subnet, nmax, tol):
             return K, lg
         K = 2 * K
         if K > 1e6:
-            raise ValueError('The open busy period sum did not converge, the subnetwork is nearly saturated.')
+            raise LineNumericalValueError('The open busy period sum did not converge, the subnetwork is nearly saturated.', error_id='LINE:numerical:NonConvergence')
 
 
 def pfqn_busyp(alpha, mu, P, N, subnet, n, gamma=None, tol=1e-12):

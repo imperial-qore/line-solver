@@ -54,7 +54,7 @@ S(sn.sched == SchedStrategy.INF) = Inf;
 
 nsamples = options.samples;
 if isempty(nsamples) || ~isfinite(nsamples) || nsamples < 1
-    line_error(mfilename,'The cftp method requires a finite positive options.samples.');
+    line_error('LINE:input:Option', mfilename,'The cftp method requires a finite positive options.samples.');
 end
 nsamples = round(nsamples);
 
@@ -114,7 +114,7 @@ switch lower(method)
     case 'cftp.approx'
         sampler = 'approx';
     otherwise
-        line_error(mfilename,'Unknown cftp variant ''%s''. Use ''cftp'' or ''cftp.approx''.',method);
+        line_error('LINE:unsupported:Method', mfilename,'Unknown cftp variant ''%s''. Use ''cftp'' or ''cftp.approx''.',method);
 end
 end
 
@@ -125,6 +125,6 @@ function solver_nc_cftp_assert(sn, options)
 % predicate with two callers is what keeps the two from drifting apart.
 [bool, reason] = solver_nc_cftp_supports(sn, options);
 if ~bool
-    line_error(mfilename, reason);
+    line_error('LINE:unsupported:Structure', mfilename, reason);
 end
 end

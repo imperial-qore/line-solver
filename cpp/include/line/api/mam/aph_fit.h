@@ -274,11 +274,11 @@ AphFitResult<T> aph_fit(const T& e1, const T& e2, const T& e3, unsigned nmax, co
               n2 * (nn * (n3 - num_traits<T>::from_int(15)) * (n3 + one) -
                     num_traits<T>::from_int(8) * (n3 + three))),
             slack, T(num_traits<T>::from_int(12) * n2 * n2 * (nn + one)));
-        if (rad < zero) throw NumericError("aph_fit: negative discriminant in case 1");
+        if (rad < zero) throw NumericError(ErrorKind{"Infeasible"}, "aph_fit: negative discriminant in case 1");
         const T b = two * (num_traits<T>::from_int(4) - nn * (three * n2 - num_traits<T>::from_int(4))) /
                     (n2 * (num_traits<T>::from_int(4) + nn - nn * n3) + num_sqrt(T(nn * n2)) * num_sqrt(rad));
         const T a = (b * n2 - two) * (nn - one) * b / ((b - one) * nn);
-        if (a == zero) throw NumericError("aph_fit: degenerate case-1 parameter");
+        if (a == zero) throw NumericError(ErrorKind{"Degenerate"}, "aph_fit: degenerate case-1 parameter");
         const T p = (b - one) / a;
         const T mu = lambda * (nn - one) / a;
         alpha[0] = p;
@@ -296,7 +296,7 @@ AphFitResult<T> aph_fit(const T& e1, const T& e2, const T& e3, unsigned nmax, co
         const T K6 = one + n2 - n3;
         const T K7 = nn + n2 - nn * n2;
         const T K8 = three + three * n2 * n2 + n3 - three * n2 * n3;
-        if (K3 == zero || K4 == zero) throw NumericError("aph_fit: degenerate case-2 parameter");
+        if (K3 == zero || K4 == zero) throw NumericError(ErrorKind{"Degenerate"}, "aph_fit: degenerate case-2 parameter");
 
         const T k9a = num_traits<T>::from_int(4) * K1 * pw(K5, 3) +
                       K1 * K1 * K2 * K4 * K4 * nn * n2 * n2 +
@@ -369,12 +369,12 @@ AphFitResult<T> aph_fit(const T& e1, const T& e2, const T& e3, unsigned nmax, co
             fC = K13 + Cplx<T>(K15) + K17;
             picked = true;
         }
-        if (!picked) throw NumericError("aph_fit: no branch of the case-2 selection applies");
+        if (!picked) throw NumericError(ErrorKind{"Infeasible"}, "aph_fit: no branch of the case-2 selection applies");
         const T f = fC.re;
         const T denom = (nn - one) * (n2 * f * f - two * f + two) - nn;
-        if (denom == zero) throw NumericError("aph_fit: degenerate case-2 denominator");
+        if (denom == zero) throw NumericError(ErrorKind{"Degenerate"}, "aph_fit: degenerate case-2 denominator");
         const T a = two * (f - one) * (nn - one) / denom;
-        if (a == zero) throw NumericError("aph_fit: degenerate case-2 parameter");
+        if (a == zero) throw NumericError(ErrorKind{"Degenerate"}, "aph_fit: degenerate case-2 parameter");
         const T p = (f - one) * a;
         const T mu = lambda * (nn - one) / a;
         alpha[0] = p;
@@ -384,7 +384,7 @@ AphFitResult<T> aph_fit(const T& e1, const T& e2, const T& e3, unsigned nmax, co
         Tm(0, 0) = -lambda;
         Tm(0, 1) = lambda;
     } else {
-        throw NumericError("aph_fit: the moment set cannot be matched with an APH distribution");
+        throw NumericError(ErrorKind{"Infeasible"}, "aph_fit: the moment set cannot be matched with an APH distribution");
     }
 
     res.aph = fitdetail::aph_canonical(Tm, alpha, e1);

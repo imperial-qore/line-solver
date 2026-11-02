@@ -138,6 +138,13 @@ struct Response {
      * and which `error_id` therefore cannot classify.
      */
     std::string error_id;
+    /**
+     * The cross-codebase identifier of `error`, `LINE:<category>:<kind>` or the
+     * unclassified `LINE:Error` (`_kb/17-error-vocabulary.md`); empty on success
+     * and for a `std::exception` that is not a `line::Error`. Finer than
+     * `error_id`, which stays the coarse class the host bindings key on.
+     */
+    std::string line_error_id;
 };
 
 /**

@@ -48,7 +48,7 @@ Aph2FitResult<T> aph2_fit(const T& M1, const T& M2, const T& M3) {
         const Aph2AdjustResult<T> adj = aph2_adjust(M1, M2, M3);
         r.adjusted = true;
         r.aphs = aph2_fitall(M1, adj.M2a, adj.M3a);
-        if (r.aphs.empty()) throw NumericError("aph2_fit: feasibility could not be restored");
+        if (r.aphs.empty()) throw NumericError(ErrorKind{"Infeasible"}, "aph2_fit: feasibility could not be restored");
     }
     r.aph = r.aphs.front();
     return r;

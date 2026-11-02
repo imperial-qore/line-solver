@@ -240,7 +240,7 @@ end
 function ld = local_logdet(H)
 [R, p] = chol((H + H.')/2);
 if p ~= 0
-    line_error(mfilename, 'The saddle-point Hessian is not positive definite; the ray map is singular here.');
+    line_error('LINE:numerical:Singular', mfilename, 'The saddle-point Hessian is not positive definite; the ray map is singular here.');
 end
 ld = 2*sum(log(diag(R)));
 end

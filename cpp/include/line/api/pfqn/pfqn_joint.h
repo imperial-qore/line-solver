@@ -74,7 +74,7 @@ T pfqn_joint(const Matrix<int>& n, const Matrix<T>& L, const std::vector<int>& N
         throw InputError("pfqn_joint: the occupancy matrix has the wrong shape");
     const T zero = num_traits<T>::from_int(0);
     const T one = num_traits<T>::from_int(1);
-    if (G == zero) throw NumericError("pfqn_joint: the normalizing constant is zero");
+    if (G == zero) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_joint: the normalizing constant is zero");
 
     std::vector<T> Zsum(R, zero);
     T Ztot = zero;
@@ -135,7 +135,7 @@ T pfqn_joint_total(const std::vector<int>& m, const Matrix<T>& L, const std::vec
     if (N.size() != R) throw InputError("pfqn_joint_total: L and N disagree on the class count");
     if (m.size() != M) throw InputError("pfqn_joint_total: the occupancy vector has the wrong length");
     const T zero = num_traits<T>::from_int(0);
-    if (G == zero) throw NumericError("pfqn_joint_total: the normalizing constant is zero");
+    if (G == zero) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_joint_total: the normalizing constant is zero");
 
     std::vector<T> Zsum(R, zero);
     T Ztot = zero;

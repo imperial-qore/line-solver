@@ -23,7 +23,7 @@ if isfield(options,'config') && isfield(options.config,'gd_max_entries') && ~ise
     maxEntries = options.config.gd_max_entries;
 end
 if nstates*M*K > maxEntries
-    line_error(mfilename, sprintf('The global dependence table would hold %d entries (%d states x %d stations x %d classes), above the budget %d. Lower options.cutoff or raise options.config.gd_max_entries.', nstates*M*K, nstates, M, K, maxEntries));
+    line_error('LINE:numerical:StateSpace', mfilename, sprintf('The global dependence table would hold %d entries (%d states x %d stations x %d classes), above the budget %d. Lower options.cutoff or raise options.config.gd_max_entries.', nstates*M*K, nstates, M, K, maxEntries));
 end
 
 phi = sn.gdscaling;
@@ -38,10 +38,10 @@ for s = 1:nstates
     elseif isequal(size(v),[M,1])
         v = repmat(v(:),1,K);
     elseif ~isequal(size(v),[M,K])
-        line_error(mfilename, sprintf('The global dependence handle returned a %s array on a %dx%d population matrix; expected a scalar, an (%d x 1) column or an (%d x %d) matrix.', mat2str(size(v)), M, K, M, M, K));
+        line_error('LINE:input:Model', mfilename, sprintf('The global dependence handle returned a %s array on a %dx%d population matrix; expected a scalar, an (%d x 1) column or an (%d x %d) matrix.', mat2str(size(v)), M, K, M, M, K));
     end
     if any(~isfinite(v(:))) || any(v(:) < 0)
-        line_error(mfilename, sprintf('The global dependence handle returned a non-finite or negative scaling at state %d.', s));
+        line_error('LINE:input:Model', mfilename, sprintf('The global dependence handle returned a non-finite or negative scaling at state %d.', s));
     end
     gdFactor(s,:) = v(:)';
 end

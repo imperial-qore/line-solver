@@ -4,6 +4,8 @@
  */
 package jline.solvers.mva.analyzers;
 
+import jline.io.LineUnsupportedException;
+import jline.io.ErrorId;
 import java.util.Map;
 
 import org.apache.commons.math3.analysis.UnivariateFunction;
@@ -43,6 +45,7 @@ import jline.lang.NetworkStruct;
 import jline.lang.nodes.Station;
 import jline.lang.constant.NodeType;
 import jline.lang.constant.ProcessType;
+import jline.lang.constant.SchedStrategy;
 import jline.solvers.SolverOptions;
 import jline.solvers.mva.MVAResult;
 import jline.util.SerializableFunction;
@@ -101,6 +104,16 @@ public final class Solver_mva_qsys_analyzer {
         double mu = sn.rates.get(queue_ist);
         double ca = FastMath.sqrt(sn.scv.get(source_ist));
         double cs = FastMath.sqrt(sn.scv.get(queue_ist));
+        // The closed forms below are FCFS results. Under Poisson arrivals PS (and
+        // single-class DPS/GPS, which reduce to it) with any number of servers,
+        // and LCFS-PR with one server, are insensitive: the mean sojourn time
+        // depends on the service law only through its mean, so the M/M/1 or
+        // M/M/k value is exact.
+        SchedStrategy qsched = sn.sched.get(sn.stations.get(queue_ist));
+        if (ca == 1.0 && (qsched == SchedStrategy.PS || qsched == SchedStrategy.DPS
+                || qsched == SchedStrategy.GPS || (qsched == SchedStrategy.LCFSPR && k == 1))) {
+            cs = 1.0;
+        }
         // null unless the queue reneges
         SnPatienceHandles.Handles hpat = SnPatienceHandles.snPatienceHandles(sn, queue_ist, 0);
 
@@ -182,7 +195,7 @@ public final class Solver_mva_qsys_analyzer {
             } else if (cs == 1.0 && k == 1) {
                 method = "gm1";
             } else {
-                throw new RuntimeException("MVA exact method unavailable for this model.");
+                throw new LineUnsupportedException(ErrorId.unsupported("Structure"), "MVA exact method unavailable for this model.");
             }
         }
         if ("default".equals(method)) {
@@ -237,8 +250,15 @@ public final class Solver_mva_qsys_analyzer {
                     throw new RuntimeException("method '" + method
                             + "' needs a reneging patience law on the queue.");
                 }
+                if ("erlanga".equals(method)) {
+                    // Erlang A is defined for an exponential patience only, never its mean rate
+                    String why = jline.solvers.mva.SolverMVA.erlangaPatienceReason(sn);
+                    if (!why.isEmpty()) {
+                        throw new LineUnsupportedException(ErrorId.unsupported("Structure"), why);
+                    }
+                }
                 QsysAbandonResult ab;
-                if ("erlanga".equals(method) || hpat.isExponential) {
+                if (hpat.isExponential) {
                     // Exponential patience makes the state-dependent
                     // approximation exact, so take the exact chain either way.
                     ab = Qsys_erlanga.qsys_erlanga(lambda, mu, hpat.rate, k, room);
@@ -399,31 +419,28 @@ public final class Solver_mva_qsys_analyzer {
         } else if ("gm1".equals(method) || "gim1".equals(method)) {
             // see _kb/06-solver-catalog.md for rationale
             Double Rgm1 = null;
-            try {
-                Map<JobClass, MatrixCell> procMap = (sn.proc != null) ? sn.proc.get(sourceStation) : null;
-                MatrixCell arrCell = (procMap != null) ? procMap.get(jobClass) : null;
-                // see _kb/06-solver-catalog.md for rationale
-                if (ProcessType.isMarkovian(sourceProcType)
-                        && arrCell != null && arrCell.size() >= 2
-                        && arrCell.get(0) != null && arrCell.get(1) != null
-                        && arrCell.get(0).getNumRows() == arrCell.get(0).getNumCols()
-                        && arrCell.get(0).getNumRows() > 0
-                        && !arrCell.get(0).hasNaN()) {
-                    Matrix D0 = arrCell.get(0);
-                    Matrix pieM = Map_pie.map_pie(D0, arrCell.get(1));
-                    int n = D0.getNumRows();
-                    double[] alpha = new double[n];
-                    double[][] Tm = new double[n][n];
-                    for (int a = 0; a < n; a++) {
-                        alpha[a] = pieM.get(a);
-                        for (int b = 0; b < n; b++) {
-                            Tm[a][b] = D0.get(a, b);
-                        }
+            // no try, as MATLAB: the fallbacks below are taken on explicit conditions, not on any error
+            Map<JobClass, MatrixCell> procMap = (sn.proc != null) ? sn.proc.get(sourceStation) : null;
+            MatrixCell arrCell = (procMap != null) ? procMap.get(jobClass) : null;
+            // see _kb/06-solver-catalog.md for rationale
+            if (ProcessType.isMarkovian(sourceProcType)
+                    && arrCell != null && arrCell.size() >= 2
+                    && arrCell.get(0) != null && arrCell.get(1) != null
+                    && arrCell.get(0).getNumRows() == arrCell.get(0).getNumCols()
+                    && arrCell.get(0).getNumRows() > 0
+                    && !arrCell.get(0).hasNaN()) {
+                Matrix D0 = arrCell.get(0);
+                Matrix pieM = Map_pie.map_pie(D0, arrCell.get(1));
+                int n = D0.getNumRows();
+                double[] alpha = new double[n];
+                double[][] Tm = new double[n][n];
+                for (int a = 0; a < n; a++) {
+                    alpha[a] = pieM.get(a);
+                    for (int b = 0; b < n; b++) {
+                        Tm[a][b] = D0.get(a, b);
                     }
-                    Rgm1 = Qsys_phm1.qsys_phm1(alpha, Tm, mu).getMeanSojournTime();
                 }
-            } catch (Exception phEx) {
-                Rgm1 = null;
+                Rgm1 = Qsys_phm1.qsys_phm1(alpha, Tm, mu).getMeanSojournTime();
             }
             // see _kb/06-solver-catalog.md for rationale
             if (Rgm1 == null && sourceProcType == ProcessType.DET && lambda > 0.0) {
@@ -440,7 +457,9 @@ public final class Solver_mva_qsys_analyzer {
                         Qsys_gm1.qsys_gm1(sigma, mu);
                         Rgm1 = Ret.qsys.W;
                     }
-                } catch (Exception detEx) {
+                } catch (org.apache.commons.math3.exception.MathIllegalStateException
+                         | org.apache.commons.math3.exception.MathIllegalArgumentException detEx) {
+                    // BrentSolver gave up on the sigma root (MATLAB rethrows all but fzero's own errors)
                     Rgm1 = null;
                 }
             }
@@ -472,7 +491,9 @@ public final class Solver_mva_qsys_analyzer {
                         Qsys_gm1.qsys_gm1(sigma, mu);
                         Rgm1 = Ret.qsys.W;
                     }
-                } catch (Exception lstEx) {
+                } catch (org.apache.commons.math3.exception.MathIllegalStateException
+                         | org.apache.commons.math3.exception.MathIllegalArgumentException lstEx) {
+                    // BrentSolver gave up on the sigma root (MATLAB rethrows all but fzero's own errors)
                     Rgm1 = null;
                 }
             }
@@ -483,7 +504,7 @@ public final class Solver_mva_qsys_analyzer {
             }
             R = Rgm1;
         } else {
-            throw new RuntimeException("Unsupported method for a model with 1 station and 1 class.");
+            throw new LineUnsupportedException(ErrorId.unsupported("Method"), "Unsupported method for a model with 1 station and 1 class.");
         }
 
         double visits = visitsMatrix.get(statefulIndex);

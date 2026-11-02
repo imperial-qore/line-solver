@@ -14,7 +14,7 @@ import java.util.Scanner;
 /**
  * Examples demonstrating initial state configurations in queueing networks.
  * 
- * This class provides Java implementations corresponding to the example notebooks
+ * Provides Java implementations corresponding to the example notebooks
  * in jline.examples.java.advanced.initState package.
  */
 public class InitStateExamples {

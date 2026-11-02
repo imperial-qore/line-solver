@@ -67,8 +67,8 @@ def parse_jmt(filename: str) -> Dict[str, Any]:
             else:
                 line_warning('parse_jmt', f'Unknown JMT format in {filename}, trying JSIM')
                 return parse_jsim(filename)
-        except Exception as e:
-            line_error('parse_jmt', f'Failed to parse JMT file: {e}')
+        except Exception as e:  # noqa: BLE001 - wrap-and-raise: line_error raises LineError
+            line_error('parse_jmt', f'Failed to parse JMT file: {e}', error_id='LINE:input:Format')
             return {}
 
 
@@ -168,9 +168,9 @@ def parse_jsim(filename: str) -> Dict[str, Any]:
                 result['preload'] = preload
 
     except ET.ParseError as e:
-        line_error('parse_jsim', f'XML parse error: {e}')
-    except Exception as e:
-        line_error('parse_jsim', f'Error importing JSIM: {e}')
+        line_error('parse_jsim', f'XML parse error: {e}', error_id='LINE:input:Format')
+    except Exception as e:  # noqa: BLE001 - wrap-and-raise: line_error raises LineError
+        line_error('parse_jsim', f'Error importing JSIM: {e}', error_id='LINE:input:Format')
 
     return result
 
@@ -234,9 +234,9 @@ def parse_jmva(filename: str) -> Dict[str, Any]:
             result['parameters']['visits'] = _parse_jmva_visits(visits_elem)
 
     except ET.ParseError as e:
-        line_error('parse_jmva', f'XML parse error: {e}')
-    except Exception as e:
-        line_error('parse_jmva', f'Error importing JMVA: {e}')
+        line_error('parse_jmva', f'XML parse error: {e}', error_id='LINE:input:Format')
+    except Exception as e:  # noqa: BLE001 - wrap-and-raise: line_error raises LineError
+        line_error('parse_jmva', f'Error importing JMVA: {e}', error_id='LINE:input:Format')
 
     return result
 

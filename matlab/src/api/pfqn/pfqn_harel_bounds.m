@@ -72,7 +72,7 @@ if isempty(maxUB) || maxUB <= 0
     maxUB = min(N, 7);
 end
 if maxUB > 7
-    line_error(mfilename, 'pfqn_harel_bounds: upper bounds are available only for n <= 7.');
+    line_error('LINE:unsupported:Structure', mfilename, 'pfqn_harel_bounds: upper bounds are available only for n <= 7.');
 end
 if maxUB > N
     line_error(mfilename, 'pfqn_harel_bounds: the extrapolation point cannot exceed N.');
@@ -145,7 +145,7 @@ end
 % ---- the reference refuses a nonzero think time rather than folding it in --
 function harel_reject_thinktime(Z, who)
 if Z ~= 0
-    line_error(who, ...
+    line_error('LINE:unsupported:Delay', who, ...
         '%s is only valid for networks with zero think time; the provided think time is nonzero.', who);
 end
 end

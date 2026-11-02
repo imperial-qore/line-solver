@@ -8,7 +8,7 @@
  % @brief Computes the normalizing constant for cache models recursively
  %
  % @details
- % This function recursively computes the normalizing constant E for
+ % Recursively computes the normalizing constant E for
  % cache models with given item popularity probabilities and cache capacity.
  % With item sizes and per-list storage cost caps it evaluates instead the
  % constrained normalizing constant E(m,k) of Casale-Gast (IEEE/ACM ToN,

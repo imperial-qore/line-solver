@@ -67,7 +67,7 @@ def sn_get_product_form_params(sn: NetworkStruct) -> ProductFormParams:
     """
     Extract standard product-form parameters from the network structure.
 
-    This function extracts class-level parameters from a network structure for
+    Extracts class-level parameters from a network structure for
     use in product-form queueing network analysis.
 
     Args:
@@ -220,7 +220,7 @@ def sn_get_residt_from_respt(
     """
     Compute residence times from response times.
 
-    This function converts response times to residence times by accounting
+    Converts response times to residence times by accounting
     for visit ratios at each station.
 
     Args:
@@ -338,26 +338,33 @@ def sn_get_state_aggr(sn: NetworkStruct) -> Dict[int, np.ndarray]:
     """
     Get aggregated state representation.
 
+    For every stateful node, decodes its initial state vector (buffer, phases,
+    local variables) into the per-class job counts through
+    State.toMarginalAggr, as MATLAB does.
+
     Args:
         sn: NetworkStruct object
 
     Returns:
-        Dictionary mapping stateful node index to aggregated state
+        Dictionary mapping stateful node index to aggregated state (nir),
+        one row per state row.
 
     References:
         MATLAB: matlab/src/api/sn/sn_get_state_aggr.m
     """
+    from ..state.marginal import toMarginalAggr
+
     state_aggr = {}
     if sn.state is None:
         return state_aggr
 
-    for node_id, state in sn.state.items():
-        if state is not None:
-            # Aggregate state by summing across phases
-            if isinstance(state, np.ndarray) and state.ndim > 1:
-                state_aggr[node_id] = np.sum(state, axis=0)
-            else:
-                state_aggr[node_id] = state
+    items = enumerate(sn.state) if isinstance(sn.state, (list, tuple)) else sn.state.items()
+    for isf, state in items:
+        if state is None:
+            continue
+        ind = int(sn.statefulToNode[isf])
+        _, nir = toMarginalAggr(sn, ind, np.atleast_2d(np.asarray(state, dtype=float)))
+        state_aggr[isf] = np.asarray(nir, dtype=float)
 
     return state_aggr
 
@@ -368,27 +375,39 @@ def sn_get_state_aggr(sn: NetworkStruct) -> Dict[int, np.ndarray]:
 
 def sn_set_arrival(
     sn: NetworkStruct,
-    station_idx: int,
     class_idx: int,
-    rate: float
-) -> None:
+    rate: float,
+    scv: float = 1.0,
+    auto_refresh: bool = False
+) -> NetworkStruct:
     """
-    Set arrival rate for a class at a station.
+    Set the arrival rate (and SCV) of a class at the Source station.
 
     Args:
         sn: NetworkStruct object (modified in place)
-        station_idx: Station index (0-based)
         class_idx: Class index (0-based)
         rate: Arrival rate
+        scv: Squared coefficient of variation (default 1.0)
+        auto_refresh: If True, refresh the process fields of the Source
+            (default False)
+
+    Returns:
+        The modified NetworkStruct
+
+    Raises:
+        ValueError: if the network has no Source station
 
     References:
         MATLAB: matlab/src/api/sn/sn_set_arrival.m
     """
-    if sn.rates is None:
-        sn.rates = np.zeros((sn.nstations, sn.nclasses))
+    nodetype = np.asarray([nt.value if hasattr(nt, 'value') else nt for nt in sn.nodetype])
+    source_idx = np.where(nodetype == NodeType.SOURCE.value)[0]
+    if len(source_idx) == 0:
+        raise ValueError('sn_set_arrival: No Source station found in network')
 
-    if station_idx < sn.rates.shape[0] and class_idx < sn.rates.shape[1]:
-        sn.rates[station_idx, class_idx] = rate
+    station_idx = int(sn.nodeToStation[source_idx[0]])
+
+    return sn_set_service(sn, station_idx, class_idx, rate, scv, auto_refresh)
 
 
 def sn_set_service(
@@ -396,8 +415,9 @@ def sn_set_service(
     station_idx: int,
     class_idx: int,
     rate: float,
-    scv: float = 1.0
-) -> None:
+    scv: float = 1.0,
+    auto_refresh: bool = False
+) -> NetworkStruct:
     """
     Set service rate for a class at a station.
 
@@ -407,18 +427,162 @@ def sn_set_service(
         class_idx: Class index (0-based)
         rate: Service rate
         scv: Squared coefficient of variation (default 1.0 for exponential)
+        auto_refresh: If True, refresh the process fields of the (station,
+            class) pair through sn_refresh_process_fields (default False)
+
+    Returns:
+        The modified NetworkStruct
 
     References:
         MATLAB: matlab/src/api/sn/sn_set_service.m
     """
+    if scv is None:
+        scv = 1.0
     if sn.rates is None:
         sn.rates = np.zeros((sn.nstations, sn.nclasses))
     if sn.scv is None:
         sn.scv = np.ones((sn.nstations, sn.nclasses))
 
-    if station_idx < sn.rates.shape[0] and class_idx < sn.rates.shape[1]:
-        sn.rates[station_idx, class_idx] = rate
-        sn.scv[station_idx, class_idx] = scv
+    sn.rates[station_idx, class_idx] = rate
+    sn.scv[station_idx, class_idx] = scv
+
+    if auto_refresh:
+        from .utils import sn_refresh_process_fields
+        sn = sn_refresh_process_fields(sn, station_idx, class_idx)
+
+    return sn
+
+
+def _sn_set_cell(container, ist: int, r: int, value, M: int, K: int):
+    """Set cell [ist][r] of a station x class container (nested list or dict)."""
+    if container is None:
+        container = [[None] * K for _ in range(M)]
+    if isinstance(container, dict):
+        if ist not in container or container[ist] is None:
+            container[ist] = {}
+        container[ist][r] = value
+        return container
+    while len(container) <= ist:
+        container.append([None] * K)
+    if container[ist] is None:
+        container[ist] = [None] * K
+    while len(container[ist]) <= r:
+        container[ist].append(None)
+    container[ist][r] = value
+    return container
+
+
+def sn_set_service_coc(
+    sn: NetworkStruct,
+    station_idx: int,
+    class_idx: int,
+    rate: float,
+    scv: Optional[float] = None
+) -> NetworkStruct:
+    """
+    Set the service process of a class at a station from its rate and SCV,
+    rebuilding the process representation (change-of-class variant).
+
+    Port of matlab/src/api/infer/sn_set_service_coc.m: besides sn.rates and
+    sn.scv it refits the service process as Exp (|scv-1| < 1e-10), Erlang-k
+    with k = ceil(1/scv) (scv < 1) or 2-phase HyperExp (scv > 1, falling back
+    to Exp when the moment fit is infeasible), and rewrites sn.proc, procid,
+    phases, phasessz, phaseshift, mu, phi and pie for that station-class.
+
+    Args:
+        sn: NetworkStruct object (modified in place and returned)
+        station_idx: Station index (0-based)
+        class_idx: Class index (0-based)
+        rate: Service rate
+        scv: Squared coefficient of variation (default 1.0)
+
+    Returns:
+        The updated NetworkStruct.
+    """
+    from ..mam.map_analysis import map_exponential, map_erlang, map_hyperexp, map_pie
+    from ...constants import ProcessType
+
+    if scv is None:
+        scv = 1.0
+
+    if sn.rates is None:
+        sn.rates = np.zeros((sn.nstations, sn.nclasses))
+    if sn.scv is None:
+        sn.scv = np.ones((sn.nstations, sn.nclasses))
+    sn.rates[station_idx, class_idx] = rate
+    sn.scv[station_idx, class_idx] = scv
+
+    if np.isnan(rate) or rate <= 0 or np.isinf(rate):
+        return sn
+
+    meanVal = 1.0 / rate
+
+    if np.isnan(scv) or abs(scv - 1.0) < 1e-10:
+        MAP = map_exponential(meanVal)
+        nPhases = 1
+        procType = ProcessType.EXP
+    elif scv < 1.0:
+        k = max(1, int(np.ceil(1.0 / scv)))
+        MAP = map_erlang(meanVal, k)
+        nPhases = k
+        procType = ProcessType.ERLANG
+    else:
+        MAP = map_hyperexp(meanVal, scv)
+        if MAP is not None:
+            nPhases = 2
+            procType = ProcessType.HYPEREXP
+        else:
+            MAP = map_exponential(meanVal)
+            nPhases = 1
+            procType = ProcessType.EXP
+
+    D0 = np.atleast_2d(np.asarray(MAP[0], dtype=float))
+    D1 = np.atleast_2d(np.asarray(MAP[1], dtype=float))
+
+    M = sn.nstations
+    K = sn.nclasses
+    sn.proc = _sn_set_cell(sn.proc, station_idx, class_idx, [D0, D1], M, K)
+    if sn.procid is None:
+        sn.procid = np.empty((M, K), dtype=object)
+        sn.procid.fill(ProcessType.EXP)
+    sn.procid[station_idx, class_idx] = procType
+    if getattr(sn, 'isph', None) is not None:
+        sn.isph[station_idx, class_idx] = True
+
+    if sn.phases is None:
+        sn.phases = np.ones((M, K))
+    sn.phases[station_idx, class_idx] = nPhases
+    if sn.phasessz is None:
+        sn.phasessz = np.ones((M, K), dtype=int)
+    elif not np.issubdtype(np.asarray(sn.phasessz).dtype, np.integer):
+        sn.phasessz = np.asarray(sn.phasessz).astype(int)
+    sn.phasessz[station_idx, class_idx] = max(nPhases, 1)
+
+    if sn.phaseshift is None:
+        sn.phaseshift = np.zeros((M, K + 1), dtype=int)
+    elif not np.issubdtype(np.asarray(sn.phaseshift).dtype, np.integer):
+        sn.phaseshift = np.asarray(sn.phaseshift).astype(int)
+    cumSum = 0
+    sn.phaseshift[station_idx, 0] = 0
+    for c in range(K):
+        cumSum += int(sn.phasessz[station_idx, c])
+        if c + 1 < sn.phaseshift.shape[1]:
+            sn.phaseshift[station_idx, c + 1] = cumSum
+
+    sn.mu = _sn_set_cell(sn.mu, station_idx, class_idx, -np.diag(D0).copy(), M, K)
+
+    phiVec = np.zeros(nPhases)
+    for i in range(nPhases):
+        d1RowSum = float(np.sum(D1[i, :]))
+        d0Diag = -D0[i, i]
+        if d0Diag != 0:
+            phiVec[i] = d1RowSum / d0Diag
+    sn.phi = _sn_set_cell(sn.phi, station_idx, class_idx, phiVec, M, K)
+
+    sn.pie = _sn_set_cell(sn.pie, station_idx, class_idx,
+                          np.asarray(map_pie(D0, D1), dtype=float).ravel(), M, K)
+
+    return sn
 
 
 def sn_set_servers(
@@ -449,8 +613,9 @@ def sn_set_servers(
 def sn_set_population(
     sn: NetworkStruct,
     class_idx: int,
-    njobs: float
-) -> None:
+    njobs: float,
+    auto_refresh: bool = False
+) -> NetworkStruct:
     """
     Set population for a class.
 
@@ -458,6 +623,10 @@ def sn_set_population(
         sn: NetworkStruct object (modified in place)
         class_idx: Class index (0-based)
         njobs: Number of jobs (inf for open class)
+        auto_refresh: If True, refresh the visits (default False)
+
+    Returns:
+        The modified NetworkStruct
 
     References:
         MATLAB: matlab/src/api/sn/sn_set_population.m
@@ -466,13 +635,16 @@ def sn_set_population(
         sn.njobs = np.zeros(sn.nclasses)
 
     njobs_flat = sn.njobs.flatten()
-    if class_idx < len(njobs_flat):
-        njobs_flat[class_idx] = njobs
-        sn.njobs = njobs_flat.reshape(sn.njobs.shape)
+    njobs_flat[class_idx] = njobs
+    sn.njobs = njobs_flat.reshape(sn.njobs.shape)
 
-        # Update nclosedjobs as sum of finite populations
-        finite_jobs = njobs_flat[np.isfinite(njobs_flat)]
-        sn.nclosedjobs = int(np.sum(finite_jobs))
+    # Update nclosedjobs as sum of finite populations
+    sn.nclosedjobs = np.sum(njobs_flat[np.isfinite(njobs_flat)])
+
+    if auto_refresh:
+        sn_refresh_visits(sn)
+
+    return sn
 
 
 def sn_set_priority(
@@ -502,37 +674,29 @@ def sn_set_priority(
 
 def sn_set_routing(
     sn: NetworkStruct,
-    source_node: int,
-    dest_node: int,
-    source_class: int,
-    dest_class: int,
-    prob: float
-) -> None:
+    rt: np.ndarray,
+    auto_refresh: bool = False
+) -> NetworkStruct:
     """
-    Set routing probability between nodes and classes.
+    Replace the stateful-indexed routing matrix of the network.
 
     Args:
         sn: NetworkStruct object (modified in place)
-        source_node: Source node index (0-based)
-        dest_node: Destination node index (0-based)
-        source_class: Source class index (0-based)
-        dest_class: Destination class index (0-based)
-        prob: Routing probability
+        rt: Routing matrix ((nstateful*nclasses) x (nstateful*nclasses))
+        auto_refresh: If True, refresh the visits (default False)
+
+    Returns:
+        The modified NetworkStruct
 
     References:
         MATLAB: matlab/src/api/sn/sn_set_routing.m
     """
-    N = sn.nnodes
-    K = sn.nclasses
+    sn.rt = rt
 
-    if sn.rt is None:
-        sn.rt = np.zeros((N * K, N * K))
+    if auto_refresh:
+        sn_refresh_visits(sn)
 
-    source_idx = source_node * K + source_class
-    dest_idx = dest_node * K + dest_class
-
-    if source_idx < sn.rt.shape[0] and dest_idx < sn.rt.shape[1]:
-        sn.rt[source_idx, dest_idx] = prob
+    return sn
 
 
 # ============================================================================
@@ -552,6 +716,88 @@ def _sn_has_server_types(sn: NetworkStruct, ist: int) -> bool:
         return False
     n = param.get('nservertypes', 0) if isinstance(param, dict) else getattr(param, 'nservertypes', 0)
     return bool(n) and int(n) > 0
+
+
+def _chain_seeds(sn, classes_in_chain, refst: int, refpos: int) -> List[int]:
+    """Chain-local positions refpos*nIC+k of the chain classes holding jobs at the reference station:
+    a populated closed class, or an open class with a finite positive arrival rate at its source."""
+    nIC = len(classes_in_chain)
+    njobs = np.asarray(sn.njobs, dtype=float).flatten()
+    seeds = []
+    for k, r in enumerate(classes_in_chain):
+        r = int(r)
+        if np.isinf(njobs[r]):
+            rate = sn.rates[refst, r]
+            held = np.isfinite(rate) and rate > 0
+        else:
+            held = njobs[r] > 0
+        if held:
+            seeds.append(refpos * nIC + k)
+    return seeds
+
+
+def _retrieval_edges(sn, classes_in_chain, stateful: bool, retrieval=None) -> List[tuple]:
+    """Extra reachability edges (from, to) between chain-local positions.
+
+    A retrieval cache switches a read class into a per-item retrieval class inside the node, and rt does not
+    carry that switch, so without these edges the retrieval classes look unreachable. `retrieval` maps a
+    node index to its items x classes array (0-based out class, -1 none); it defaults to
+    nodeparam[ind].retrieval_classes, which a model refresh builds only after the visits. Positions are
+    statefulIdx*nIC+k when `stateful`, nodeIdx*nIC+k otherwise.
+    """
+    inchain = [int(r) for r in np.asarray(classes_in_chain).flatten()]
+    nIC = len(inchain)
+    edges = []
+    for ind in range(sn.nnodes):
+        if sn.nodetype is None or ind >= len(sn.nodetype) or sn.nodetype[ind] != NodeType.CACHE:
+            continue
+        rc = retrieval.get(ind) if retrieval is not None else None
+        if rc is None and getattr(sn, 'nodeparam', None) is not None:
+            cp = (sn.nodeparam.get(ind) if isinstance(sn.nodeparam, dict)
+                  else (sn.nodeparam[ind] if ind < len(sn.nodeparam) else None))
+            rc = getattr(cp, 'retrieval_classes', None)
+        if rc is None:
+            continue
+        rc = np.atleast_2d(np.asarray(rc))
+        if rc.size == 0:
+            continue
+        pos = int(np.asarray(sn.nodeToStateful).flatten()[ind]) if stateful else ind
+        if pos < 0:
+            continue
+        for k, r in enumerate(inchain):
+            if r >= rc.shape[1]:
+                continue
+            for out in np.unique(rc[rc[:, r] >= 0, r]):
+                if int(out) in inchain:
+                    edges.append((pos * nIC + k, pos * nIC + inchain.index(int(out))))
+    return edges
+
+
+def _chain_reachable(P: sp.csr_matrix, seeds: List[int], edges=()) -> np.ndarray:
+    """States reachable from the seeds along nonzero routing entries and the extra edges; all states when
+    there is no seed."""
+    n = P.shape[0]
+    reach = np.zeros(n, dtype=bool)
+    if not seeds:
+        reach[:] = True
+        return reach
+    P = sp.csr_matrix(P)
+    extra = {}
+    for a, b in edges:
+        extra.setdefault(a, []).append(b)
+    frontier = []
+    for sd in seeds:
+        if not reach[sd]:
+            reach[sd] = True
+            frontier.append(int(sd))
+    while frontier:
+        i = frontier.pop()
+        row = P.indices[P.indptr[i]:P.indptr[i + 1]][P.data[P.indptr[i]:P.indptr[i + 1]] != 0]
+        for j in list(row) + extra.get(i, []):
+            if not reach[j]:
+                reach[j] = True
+                frontier.append(int(j))
+    return reach
 
 
 def _csr_fill_nan_rows(P: sp.csr_matrix) -> None:
@@ -680,17 +926,14 @@ def sn_refresh_cacheqn_visits(sn: NetworkStruct) -> None:
             if delayed is not None and r < len(delayed) and np.isfinite(delayed[r]):
                 ph += float(delayed[r])
             pm = float(missprob[r]) if r < len(missprob) and np.isfinite(missprob[r]) else 1.0 - ph
+            # In-place switch at the cache itself (getRoutingMatrix.m), not a hop to every connected node.
             sn.rtnodes[ind * K + r, :] = 0
-            for jnd in range(I):
-                if sn.connmatrix is None or ind >= sn.connmatrix.shape[0] \
-                        or jnd >= sn.connmatrix.shape[1] or not sn.connmatrix[ind, jnd]:
-                    continue
-                hc = hitclass[r]
-                mc = missclass[r] if r < len(missclass) else -1
-                if 0 <= hc < K:
-                    sn.rtnodes[ind * K + r, jnd * K + hc] = ph
-                if 0 <= mc < K:
-                    sn.rtnodes[ind * K + r, jnd * K + mc] = pm
+            hc = hitclass[r]
+            mc = missclass[r] if r < len(missclass) else -1
+            if 0 <= hc < K:
+                sn.rtnodes[ind * K + r, ind * K + hc] = ph
+            if 0 <= mc < K:
+                sn.rtnodes[ind * K + r, ind * K + mc] = pm
             touched = True
 
     if not touched:
@@ -710,7 +953,7 @@ def sn_refresh_visits(sn: NetworkStruct) -> None:
     """
     Refresh visit ratios from routing matrix.
 
-    This function solves traffic equations to compute visit ratios at each
+    Solves traffic equations to compute visit ratios at each
     station from the routing probability matrix.
 
     Args:
@@ -842,6 +1085,12 @@ def sn_refresh_visits(sn: NetworkStruct) -> None:
             Pchain.eliminate_zeros()
 
         visited = np.asarray(Pchain.sum(axis=1)).ravel() > 0
+        # keep only states a chain job can reach: an unreachable pass-through row whose successor is dropped
+        # turns absorbing and steals mass from the real chain (cache hit/miss classes at the delay)
+        _refst = int(sn.refstat.flatten()[int(classes_in_chain[0])])
+        visited &= _chain_reachable(Pchain, _chain_seeds(sn, classes_in_chain, _refst,
+                                                         int(sn.stationToStateful[_refst])),
+                                    _retrieval_edges(sn, classes_in_chain, True))
 
         # see _kb/03-api-layer.md for rationale
         row_sums = np.ones(Pchain.shape[0])
@@ -856,13 +1105,13 @@ def sn_refresh_visits(sn: NetworkStruct) -> None:
             # see _kb/03-api-layer.md for rationale
             try:
                 alpha_visited = dtmc_solve(Pchain_visited)
-            except Exception:
+            except (ValueError, np.linalg.LinAlgError):  # singular or no recurrent state
                 alpha_visited = np.full(Pchain_visited.shape[0], np.nan)
             # Fallback to dtmc_solve_reducible if dtmc_solve fails (e.g., reducible chain)
             if np.all(alpha_visited == 0) or np.any(np.isnan(alpha_visited)):
                 try:
                     alpha_visited = dtmc_solve_reducible(Pchain_visited)
-                except Exception:
+                except (ValueError, np.linalg.LinAlgError):
                     alpha_visited = np.zeros(Pchain_visited.shape[0])
         else:
             alpha_visited = np.ones(np.sum(visited)) / np.sum(visited)
@@ -952,6 +1201,10 @@ def sn_refresh_visits(sn: NetworkStruct) -> None:
                 nodes_Pchain.eliminate_zeros()
 
             nodes_visited = np.asarray(nodes_Pchain.sum(axis=1)).ravel() > 0
+            _refst = int(sn.refstat.flatten()[int(classes_in_chain[0])])
+            nodes_visited &= _chain_reachable(nodes_Pchain, _chain_seeds(sn, classes_in_chain, _refst,
+                                                                         int(sn.stationToNode[_refst])),
+                                              _retrieval_edges(sn, classes_in_chain, False))
 
             # Normalize for Fork nodes
             # Record original row sums to correct visit ratios after DTMC solve.
@@ -967,13 +1220,13 @@ def sn_refresh_visits(sn: NetworkStruct) -> None:
                 # see _kb/03-api-layer.md for rationale
                 try:
                     nodes_alpha_visited = dtmc_solve(nodes_Pchain_visited)
-                except Exception:
+                except (ValueError, np.linalg.LinAlgError):  # singular or no recurrent state
                     nodes_alpha_visited = np.full(nodes_Pchain_visited.shape[0], np.nan)
                 # Fallback to dtmc_solve_reducible if dtmc_solve fails (e.g., reducible chain)
                 if np.all(nodes_alpha_visited == 0) or np.any(np.isnan(nodes_alpha_visited)):
                     try:
                         nodes_alpha_visited = dtmc_solve_reducible(nodes_Pchain_visited)
-                    except Exception:
+                    except (ValueError, np.linalg.LinAlgError):
                         nodes_alpha_visited = np.zeros(nodes_Pchain_visited.shape[0])
             else:
                 nodes_alpha_visited = np.ones(np.sum(nodes_visited)) / np.sum(nodes_visited)
@@ -1005,7 +1258,7 @@ def sn_refresh_visits(sn: NetworkStruct) -> None:
             # Normalize by reference node visit
             if hasattr(sn, 'statefulToNode') and sn.statefulToNode is not None:
                 refstat_idx = int(sn.refstat.flatten()[classes_in_chain[0]])
-                refnode_idx = int(sn.statefulToNode[refstat_idx])
+                refnode_idx = int(sn.stationToNode[refstat_idx])  # refstat is a STATION index
                 nodeNormSum = np.sum(nodevisits[refnode_idx, classes_in_chain])
                 if nodeNormSum > FINE_TOL:
                     nodevisits = nodevisits / nodeNormSum
@@ -1126,6 +1379,87 @@ def sn_set_service_batch(
     return sn
 
 
+def sn_schedule_nominal(sn: NetworkStruct, ist: int, r: int):
+    """
+    Width-weighted time-average (D0bar, D1bar) of a MAPt or PHt slot of sn.proc.
+
+    The slot of a time-varying process holds a schedule rather than a single
+    (D0, D1) pair. MATLAB stores it as {breakpoints, A, B, cyclic[, segMark[,
+    segBatch]]}; the Python struct stores the same content flat as
+    [breakpoints, A_1..A_n, B_1..B_n, cyclic] (no marks/batches). For MAPt the
+    pairs are (D0_k, D1_k); for PHt they are (alpha_k, S_k) and the equivalent
+    MAP pair is (S_k, -S_k*1*alpha_k).
+
+    Args:
+        sn: NetworkStruct object
+        ist: Station index (0-based)
+        r: Class index (0-based)
+
+    Returns:
+        Tuple (D0bar, D1bar, breakpoints, segD0, segD1, cyclic, segMark, segBatch)
+        with segD0/segD1 the per-segment MAP pairs and segMark/segBatch the
+        per-segment mark and batch structures ([] when the slot has none).
+
+    References:
+        MATLAB: matlab/src/api/sn/sn_schedule_nominal.m
+    """
+    from ...constants import ProcessType
+
+    slot = sn.proc[ist][r]
+    if slot is None or len(slot) < 4:
+        raise ValueError('sn_schedule_nominal: a MAPt/PHt slot of sn.proc must hold {breakpoints, A, B, cyclic}')
+
+    seg_mark = []
+    seg_batch = []
+    if len(slot) == 4 and isinstance(slot[1], (list, tuple)) and isinstance(slot[2], (list, tuple)) \
+            and not isinstance(slot[1], np.ndarray):
+        # nested layout {breakpoints, {A_k}, {B_k}, cyclic}
+        first = [np.atleast_2d(np.asarray(a, dtype=float)) for a in slot[1]]
+        second = [np.atleast_2d(np.asarray(b, dtype=float)) for b in slot[2]]
+        cyclic = bool(slot[3])
+    elif len(slot) >= 5 and isinstance(slot[1], (list, tuple)) and not isinstance(slot[1], np.ndarray):
+        first = [np.atleast_2d(np.asarray(a, dtype=float)) for a in slot[1]]
+        second = [np.atleast_2d(np.asarray(b, dtype=float)) for b in slot[2]]
+        cyclic = bool(slot[3])
+        seg_mark = list(slot[4]) if slot[4] is not None else []
+        if len(slot) >= 6 and slot[5] is not None:
+            seg_batch = list(slot[5])
+    else:
+        # flat layout [breakpoints, A_1..A_n, B_1..B_n, cyclic]
+        n = (len(slot) - 2) // 2
+        first = [np.atleast_2d(np.asarray(slot[1 + k], dtype=float)) for k in range(n)]
+        second = [np.atleast_2d(np.asarray(slot[1 + n + k], dtype=float)) for k in range(n)]
+        cyclic = bool(slot[-1])
+    breakpoints = np.asarray(slot[0], dtype=float).ravel()
+    n = len(first)
+
+    procid = sn.procid[ist, r] if sn.procid is not None else None
+    procid_val = getattr(procid, 'value', procid)
+    is_mapt = procid_val != ProcessType.PHT.value
+
+    seg_d0 = []
+    seg_d1 = []
+    for k in range(n):
+        if is_mapt:
+            seg_d0.append(first[k])
+            seg_d1.append(second[k])
+        else:
+            Sm = second[k]
+            alpha = np.asarray(first[k], dtype=float).reshape(1, -1)
+            seg_d0.append(Sm)
+            seg_d1.append((-np.sum(Sm, axis=1)).reshape(-1, 1) @ alpha)
+
+    widths = np.diff(breakpoints)
+    total = float(np.sum(widths))
+    D0bar = np.zeros_like(seg_d0[0])
+    D1bar = np.zeros_like(seg_d1[0])
+    for k in range(n):
+        D0bar = D0bar + (widths[k] / total) * seg_d0[k]
+        D1bar = D1bar + (widths[k] / total) * seg_d1[k]
+
+    return D0bar, D1bar, breakpoints, seg_d0, seg_d1, cyclic, seg_mark, seg_batch
+
+
 # ============================================================================
 # Non-Markovian to PH conversion
 # ============================================================================
@@ -1137,7 +1471,7 @@ def sn_nonmarkov_toph(
     """
     Convert non-Markovian distributions to Phase-Type using approximation.
 
-    This function scans all service and arrival processes in the network
+    Scans all service and arrival processes in the network
     structure and converts non-Markovian distributions to Markovian Arrival
     Processes (MAPs) using the specified approximation method.
 
@@ -1193,8 +1527,8 @@ def sn_nonmarkov_toph(
     # Markovian ProcessType IDs (no conversion needed)
     markovian_types = {
         ProcessType.EXP, ProcessType.ERLANG, ProcessType.HYPEREXP,
-        ProcessType.PH, ProcessType.APH, ProcessType.MAP, ProcessType.MMAP,
-        ProcessType.MPH, ProcessType.MMAPT, ProcessType.MPHT,
+        ProcessType.PH, ProcessType.APH, ProcessType.MAP, ProcessType.DMAP,
+        ProcessType.MMAP, ProcessType.MPH, ProcessType.MMAPT, ProcessType.MPHT,
         # see _kb/03-api-layer.md for rationale
         ProcessType.ME, ProcessType.RAP,
         ProcessType.COXIAN, ProcessType.COX2, ProcessType.MMPP2,
@@ -1206,6 +1540,12 @@ def sn_nonmarkov_toph(
 
     M = sn.nstations
     K = sn.nclasses
+
+    # MATLAB passes sn by value. Callers hand in the model's cached struct, so
+    # converting in place leaked the PH surrogate into the next solver built on
+    # the same model (an SSA after a CTMC read half-converted fields).
+    import copy
+    sn_copied = False
 
     for ist in range(M):
         for r in range(K):
@@ -1247,6 +1587,10 @@ def sn_nonmarkov_toph(
             # Check if we should skip Det conversion for exact MAP/D/c analysis
             if proc_type == ProcessType.DET and preserve_det:
                 continue
+
+            if not sn_copied:
+                sn = copy.deepcopy(sn)
+                sn_copied = True
 
             # Issue warning
             warnings.warn(
@@ -1303,11 +1647,13 @@ def sn_nonmarkov_toph(
                     pdf_func = lambda x, lo=min_val, hi=max_val: stats.uniform.pdf(x, loc=lo, scale=hi-lo)
 
             elif proc_type == ProcessType.DET:
-                # Deterministic: the most concentrated surrogate the phase budget
-                # allows. Erlang-20 only reaches SCV 0.05; the CME plus exponential
-                # reaches 5.7e-3 at the same 20 phases.
-                MAP, actual = _fit_concentrated_surrogate(target_mean, 0.0, n_phases, phfit)
-                sn = _update_sn_for_map(sn, ist, r, MAP, actual)
+                # Deterministic: ERLANG ONLY, never the CME fitter, whatever
+                # phfit asks for (as MATLAB sn_nonmarkov_toph). A concentrated
+                # ME matches the first two moments far better but is not a
+                # Markovian generator, so a CTMC built from it does not describe
+                # the model.
+                MAP = map_erlang(target_mean, n_phases)
+                sn = _update_sn_for_map(sn, ist, r, MAP, n_phases)
                 continue
 
             # A concentrated ME matching the first two moments EXACTLY reproduces
@@ -1387,23 +1733,29 @@ def sn_nonmarkov_toph(
                 # Resolve target mean.
                 try:
                     target_mean = float(dist.getMean())
-                except Exception:
-                    target_mean = None
-                if target_mean is None or target_mean <= 0 or not np.isfinite(target_mean):
-                    continue
+                except (TypeError, ValueError, NotImplementedError):  # no mean: handled as undefined below
+                    target_mean = float('nan')
 
                 # Identify class name for warning + DET branch.
                 class_name = type(dist).__name__
 
-                if class_name == 'Det' and not preserve_det:
+                if class_name == 'Det':
+                    if preserve_det:
+                        continue
                     MAP = map_erlang(target_mean, n_phases)
+                elif not np.isfinite(target_mean) or target_mean <= 0:
+                    # Undefined mean (e.g. Pareto with shape <= 1): unit-mean Erlang
+                    MAP = map_erlang(1.0, n_phases)
                 else:
-                    # Generic continuous distribution: use evalPDF directly.
+                    # Generic continuous distribution: Bernstein fit of the PDF,
+                    # rescaled to the target mean; Erlang fallback on failure
                     if hasattr(dist, 'evalPDF'):
-                        pdf_func = lambda x, _d=dist: float(_d.evalPDF(x))
-                        MAP = map_bernstein(pdf_func, n_phases)
-                        cur_mean = map_mean(MAP[0], MAP[1])
-                        MAP = map_scale(MAP[0], MAP[1], target_mean)
+                        try:
+                            pdf_func = lambda x, _d=dist: float(_d.evalPDF(x))
+                            MAP = map_bernstein(pdf_func, n_phases)
+                            MAP = map_scale(MAP[0], MAP[1], target_mean)
+                        except (NotImplementedError, TypeError, ValueError):  # no usable PDF: Erlang fallback
+                            MAP = map_erlang(target_mean, n_phases)
                     else:
                         MAP = map_erlang(target_mean, n_phases)
 
@@ -1412,7 +1764,7 @@ def sn_nonmarkov_toph(
                 actual_phases = int(D0.shape[0])
                 try:
                     pie = np.atleast_1d(np.asarray(map_pie(MAP), dtype=float)).ravel()
-                except Exception:
+                except (ValueError, np.linalg.LinAlgError):  # singular embedded chain: start in phase 1
                     pie = np.zeros(actual_phases, dtype=float)
                     if actual_phases > 0:
                         pie[0] = 1.0
@@ -1435,6 +1787,73 @@ def sn_nonmarkov_toph(
 
 
 
+def sn_nonmarkov_refuse_unconverted(sn: NetworkStruct, caller: str = 'SolverCTMC') -> None:
+    """Refuse a law that config.nonmkv='none' left without a phase-type representation.
+
+    sn_nonmarkov_toph returns early under 'none', so a Gamma, Weibull, Det, ... keeps its raw parameters and a
+    CTMC has no phases to enumerate for it. The law is refused by its FeatureSet name (LINE:unsupported:Gamma,
+    ...), as MATLAB ctmc_refuse_nonmarkov, the JAR SnNonmarkovToPh.refuseUnconverted and C++ do.
+    """
+    from ...constants import ProcessType
+    from ..io.errors import LineUnsupportedError
+    markovian = {
+        ProcessType.EXP, ProcessType.ERLANG, ProcessType.HYPEREXP,
+        ProcessType.PH, ProcessType.APH, ProcessType.MAP, ProcessType.DMAP,
+        ProcessType.MMAP, ProcessType.MPH, ProcessType.MMAPT, ProcessType.MPHT,
+        ProcessType.ME, ProcessType.RAP,
+        ProcessType.COXIAN, ProcessType.COX2, ProcessType.MMPP2,
+        ProcessType.IMMEDIATE, ProcessType.DISABLED,
+        ProcessType.NHPP, ProcessType.MAPT, ProcessType.PHT,
+    }
+    multiword = {'DISCRETEUNIFORM': 'DiscreteUniform'}
+    tail = (" without a phase-type representation, which a CTMC cannot carry; use nonmkv='bernstein' "
+            "or declare a phase-type law.")
+    procid = getattr(sn, 'procid', None)
+    if procid is not None:
+        members = {m.value for m in ProcessType}
+        for ist in range(min(sn.nstations, procid.shape[0])):
+            for r in range(min(sn.nclasses, procid.shape[1])):
+                v = procid[ist, r]
+                if isinstance(v, ProcessType):
+                    pt = v
+                elif isinstance(v, (int, float, np.integer, np.floating)) and not np.isnan(v) and int(v) in members:
+                    pt = ProcessType(int(v))  # by value: the Python enum starts at EXP=1, not at list position 0
+                else:
+                    continue
+                if pt in markovian or ProcessType.isMarkedSchedule(pt):
+                    continue
+                nm = multiword.get(pt.name, pt.name.capitalize())
+                station = sn.nodenames[int(sn.stationToNode[ist])]
+                raise LineUnsupportedError("%s: config.nonmkv='none' leaves the %s service of class '%s' at station "
+                                           "'%s'%s" % (caller, nm, sn.classnames[r], station, tail),
+                                           error_id='LINE:unsupported:%s' % nm)
+    nodeparam = getattr(sn, 'nodeparam', None)
+    if not isinstance(nodeparam, dict):
+        return
+    transition_v = int(NodeType.TRANSITION.value) if hasattr(NodeType.TRANSITION, 'value') else int(NodeType.TRANSITION)
+    for ind, nparam in nodeparam.items():
+        if sn.nodetype is None or ind >= len(sn.nodetype):
+            continue
+        nt = sn.nodetype[ind]
+        if (int(nt.value) if hasattr(nt, 'value') else int(nt)) != transition_v:
+            continue
+        get = (lambda k: nparam.get(k, None)) if isinstance(nparam, dict) else (lambda k: getattr(nparam, k, None))
+        distributions, firingproc, firingphases = get('distributions'), get('firingproc'), get('firingphases')
+        if distributions is None or firingproc is None:
+            continue
+        for m in range(int(get('nmodes') or 0)):
+            dist = distributions[m] if m < len(distributions) else None
+            if dist is None:
+                continue
+            if firingproc[m] is not None and firingphases is not None and m < len(firingphases) \
+                    and not np.isnan(float(firingphases[m])):
+                continue
+            nm = type(dist).__name__
+            raise LineUnsupportedError("%s: config.nonmkv='none' leaves the %s firing law of mode %d of transition "
+                                       "'%s'%s" % (caller, nm, m + 1, sn.nodenames[ind], tail),
+                                       error_id='LINE:unsupported:%s' % nm)
+
+
 def _fit_long_tail_surrogate(ccdf_func, target_mean):
     """
     A hyperexponential fitted to the ccdf across decades (Feldmann and Whitt
@@ -1449,7 +1868,7 @@ def _fit_long_tail_surrogate(ccdf_func, target_mean):
     from ..mam import map_scale
     try:
         fit = hyperexp_fit_longtail(ccdf_func)
-    except Exception:
+    except ValueError:  # the recursion declines this law
         return None, 0
     p = np.asarray(fit['p'], dtype=float).ravel()
     lam = np.asarray(fit['lambda'], dtype=float).ravel()
@@ -1589,7 +2008,6 @@ def _update_sn_for_map(
         sn.phi[ist].append(None)
     with np.errstate(divide='ignore', invalid='ignore'):
         phi_val = D1_rowsum / D0_diag
-        phi_val = np.nan_to_num(phi_val, nan=1.0, posinf=1.0, neginf=0.0)
     sn.phi[ist][r] = phi_val
 
     # Update pie (initial phase distribution)
@@ -1601,8 +2019,90 @@ def _update_sn_for_map(
         sn.pie[ist].append(None)
     sn.pie[ist][r] = map_pie(MAP)
 
-    # see _kb/03-api-layer.md for rationale
+    # Widen the state (and state space) of the station by the new phases, and
+    # register the PHASE/LOCAL synchronization of the converted process
+    ind = int(sn.stationToNode[ist])
+    sched_ist = sn.sched.get(ist) if isinstance(sn.sched, dict) else (sn.sched[ist] if sn.sched is not None else None)
+    sched_val = getattr(sched_ist, 'value', sched_ist)
+    if sched_val != getattr(SchedStrategy.EXT, 'value', SchedStrategy.EXT):
+        sn = _expand_state_for_map(sn, ind, r, old_phases, int(n_phases))
 
+    if n_phases > 1:
+        sn = _add_phase_sync_if_needed(sn, ind, r)
+
+    return sn
+
+
+def _expand_state_for_map(sn, ind, r, old_phases, new_phases):
+    """
+    Insert zero columns for the new phases of class r into the initial state
+    (and the state space, when present) of the stateful node ind.
+
+    References:
+        MATLAB: matlab/src/api/sn/sn_nonmarkov_toph.m (expandStateForMAP helper)
+    """
+    isf = int(sn.nodeToStateful[ind]) if sn.nodeToStateful is not None and ind < len(sn.nodeToStateful) else -1
+    if isf < 0 or sn.state is None or len(sn.state) == 0:
+        return sn
+    state_isf = sn.state[isf] if isinstance(sn.state, (list, tuple)) else sn.state.get(isf)
+    if state_isf is None or np.size(state_isf) == 0:
+        return sn
+    ist = int(sn.nodeToStation[ind])
+
+    V_old = int(np.sum(sn.nvars[ind, :])) if getattr(sn, 'nvars', None) is not None else 0
+    K = np.asarray(sn.phasessz[ist, :]).astype(int).ravel()
+    K_old = K.copy()
+    K_old[r] = old_phases
+    sumK_old = int(np.sum(K_old))
+    Ks_old = np.concatenate([[0], np.cumsum(K_old)]).astype(int)
+    phases_to_add = new_phases - old_phases
+    insert_pos = int(Ks_old[r]) + old_phases
+
+    def _widen(mat):
+        mat = np.atleast_2d(np.asarray(mat, dtype=float))
+        n_rows, cur_cols = mat.shape
+        buf_size = max(cur_cols - sumK_old - V_old, 0)
+        space_buf = mat[:, :buf_size]
+        space_srv = mat[:, buf_size:buf_size + sumK_old]
+        space_var = mat[:, buf_size + sumK_old:]
+        if phases_to_add > 0:
+            space_srv = np.hstack([space_srv[:, :insert_pos],
+                                   np.zeros((n_rows, phases_to_add)),
+                                   space_srv[:, insert_pos:]])
+        return np.hstack([space_buf, space_srv, space_var])
+
+    sn.state[isf] = _widen(state_isf)
+
+    space = getattr(sn, 'space', None)
+    if space is not None and len(space) > 0:
+        space_isf = space[isf] if isinstance(space, (list, tuple)) else space.get(isf)
+        if space_isf is not None and np.size(space_isf) > 0:
+            space[isf] = _widen(space_isf)
+    return sn
+
+
+def _add_phase_sync_if_needed(sn, ind, r):
+    """
+    Append the PHASE/LOCAL synchronization pair of (node ind, class r) to
+    sn.sync unless one already exists. The native struct does not store
+    sn.sync (the CTMC handler builds it with refresh_sync, which reads the
+    updated sn.phases), so nothing is done while sn.sync is None.
+
+    References:
+        MATLAB: matlab/src/api/sn/sn_nonmarkov_toph.m (addPhaseSyncIfNeeded helper)
+    """
+    sync = getattr(sn, 'sync', None)
+    if sync is None or not isinstance(sync, list):
+        return sn
+    from ...constants import EventType
+    from ...lang.sync import SyncAction, SyncEvent
+    local = sn.nnodes
+    for act in sync:
+        active = getattr(act, 'active', None)
+        if active is not None and active.event == EventType.PHASE and active.node == ind and active.job_class == r:
+            return sn
+    sync.append(SyncAction(active=SyncEvent(EventType.PHASE, ind, r, float('nan')),
+                           passive=SyncEvent(EventType.LOCAL, local, r, 1.0)))
     return sn
 
 
@@ -1721,6 +2221,39 @@ def _station_reneges(sn, i) -> bool:
     return bool(np.any(arr[i, :] == int(ImpatienceType.RENEGING)))
 
 
+def _service_job_rate(sn, i, r, rate):
+    """Jobs completed per unit busy time at station i for class r.
+
+    For a BULK server (a BMAP service, D0 plus one block D_b per batch size b)
+    sn.rates is the EVENT rate, while throughput counts jobs: a firing completes
+    up to b of them. Reading the event rate called a stable bulk server
+    saturated and overwrote its queue length with Inf. The job rate is
+    pi * sum_b b*D_b * e, pi the stationary vector of sum_b D_b.
+    """
+    from ...constants import ProcessType
+    try:
+        pid = np.asarray(sn.procid)[i, r]
+        pid = int(getattr(pid, 'value', pid))
+    except (AttributeError, IndexError, TypeError, ValueError):
+        return rate
+    if pid != int(ProcessType.BMAP.value):
+        return rate
+    try:
+        D = [np.atleast_2d(np.asarray(Dk, dtype=float)) for Dk in sn.proc[i][r]]
+    except (IndexError, TypeError, KeyError):
+        return rate
+    if len(D) < 3:
+        return rate
+    Q = sum(D)
+    n = Q.shape[0]
+    A = np.vstack([Q.T, np.ones((1, n))])
+    b = np.zeros(n + 1)
+    b[-1] = 1.0
+    pi = np.linalg.lstsq(A, b, rcond=None)[0]
+    jobs = sum(k * D[k] for k in range(1, len(D)))
+    return float(pi @ jobs @ np.ones(n))
+
+
 def _unstable_open_stations(TN, sn):
     """Yield ``(i, rho, rho_tot, open_cls)`` for every finite-server queueing
     station i whose offered load from open classes is >= 1 (saturated).
@@ -1745,7 +2278,7 @@ def _unstable_open_stations(TN, sn):
             continue  # infinite-server / delay station: never capped
         try:
             sched_name = getattr(sn.sched[i], 'name', None)
-        except Exception:
+        except (IndexError, KeyError, TypeError):  # no scheduling entry for this station
             sched_name = None
         if sched_name in ('INF', 'EXT'):
             continue  # delay (INF) or source (EXT) station
@@ -1783,7 +2316,7 @@ def _unstable_open_stations(TN, sn):
         for r in range(K):
             if (i < rates.shape[0] and r < rates.shape[1]
                     and rates[i, r] > 0 and TN[i, r] > 0):
-                rho[r] = TN[i, r] / (c * lldpeak * rates[i, r])
+                rho[r] = TN[i, r] / (c * lldpeak * _service_job_rate(sn, i, r, rates[i, r]))
                 if open_cls[r]:
                     has_open = True
         rho_open = float(rho[open_cls].sum())

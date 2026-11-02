@@ -19,7 +19,7 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 import pandas as pd
 
-from .base import avg_table_drop_empty_rows, method_label, method_type
+from .base import avg_table_drop_empty_rows, build_avg_table, method_label, method_type
 from ..api.sn.getters import sn_get_arvr_from_tput
 
 
@@ -74,53 +74,43 @@ class AvgResultsMixin:
                         source_stations.add(ist)
 
         # Get class names
-        class_names = list(self.sn.classnames) if hasattr(self.sn, 'classnames') and self.sn.classnames else []
+        raw_class_names = list(self.sn.classnames) if hasattr(self.sn, 'classnames') and self.sn.classnames else []
+        class_names = [raw_class_names[r] if r < len(raw_class_names) else f'Class{r}' for r in range(K)]
 
-        # Build rows (one per station per class)
-        rows = []
-        for i in range(M):
-            is_source = i in source_stations
-            for r in range(K):
-                class_name = class_names[r] if r < len(class_names) else f'Class{r}'
+        QN = self.result.QN
+        UN = self.result.UN
+        RN = self.result.RN
+        WN = self.result.WN if hasattr(self.result, 'WN') and self.result.WN is not None else RN
 
-                qlen = float(self.result.QN[i, r])
-                util = float(self.result.UN[i, r])
-                respt = float(self.result.RN[i, r])
-                residt = float(self.result.WN[i, r]) if hasattr(self.result, 'WN') and self.result.WN is not None else respt
+        if self.result.TN.ndim > 1:
+            if self.result.TN.shape[0] == 1:
+                TN = np.broadcast_to(self.result.TN[:, :K], (M, K))
+            else:
+                TN = self.result.TN[:M, :K]
+        else:
+            tn_1d = np.zeros(K, dtype=float)
+            n_tn = min(K, len(self.result.TN))
+            tn_1d[:n_tn] = self.result.TN[:n_tn]
+            TN = np.broadcast_to(tn_1d, (M, K))
 
-                if self.result.TN.ndim > 1:
-                    if self.result.TN.shape[0] == 1:
-                        tput = float(self.result.TN[0, r])
-                    else:
-                        tput = float(self.result.TN[i, r])
-                else:
-                    tput = float(self.result.TN[r]) if r < len(self.result.TN) else 0.0
+        if hasattr(self.result, 'AN') and self.result.AN is not None and self.result.AN.shape[0] >= M:
+            AN = self.result.AN[:M, :K]
+        else:
+            AN = np.array(TN, dtype=float, copy=True)
+            for ist in source_stations:
+                if ist < M:
+                    AN[ist, :] = 0.0
+            if hasattr(self.result, 'AN') and self.result.AN is not None:
+                m_an = min(M, self.result.AN.shape[0])
+                AN[:m_an, :K] = self.result.AN[:m_an, :K]
 
-                if hasattr(self.result, 'AN') and self.result.AN is not None and i < self.result.AN.shape[0]:
-                    arvr = float(self.result.AN[i, r])
-                elif is_source:
-                    arvr = 0.0
-                else:
-                    arvr = tput
-
-                rows.append({
-                    'Station': station_names[i],
-                    'JobClass': class_name,
-                    'QLen': qlen,
-                    'Util': util,
-                    'RespT': respt,
-                    'ResidT': residt,
-                    'ArvR': arvr,
-                    'Tput': tput,
-                })
-
-        df = avg_table_drop_empty_rows(pd.DataFrame(rows))
+        df = build_avg_table(station_names, class_names, QN, UN, RN, WN, AN, TN)
 
         if not self._table_silent:
             print(df.to_string(index=False))
 
         from ..indexed_table import IndexedTable
-        return IndexedTable(df)
+        return IndexedTable(df, copy=False)
 
     def getAvgQLen(self) -> np.ndarray:
         """Get average queue lengths per station and class.

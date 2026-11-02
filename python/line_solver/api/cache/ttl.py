@@ -183,6 +183,24 @@ def cache_ttl_lrua(lambd: np.ndarray, R: list, m: np.ndarray,
     else:
         is_2d_structure = isinstance(R[0], list)
 
+    # superpose the users' Poisson read streams: an access to item i in list j comes from user v w.p.
+    # lambd[v,i,j]/sum_v lambd[v,i,j], so its routing row is the rate-weighted mix of the users' rows
+    if u > 1:
+        lam1 = lambd.sum(axis=0, keepdims=True)
+        R1 = []
+        for i in range(n):
+            Ri = np.array(R[0][i] if is_2d_structure else R[i], dtype=np.float64)
+            for j in range(h + 1):
+                if lam1[0, i, j] > 0:
+                    row = np.zeros(h + 1)
+                    for v in range(u):
+                        if lambd[v, i, j] > 0:
+                            Rv = R[min(v, len(R) - 1)][i] if is_2d_structure else R[i]
+                            row += lambd[v, i, j] * np.asarray(Rv, dtype=np.float64)[j, :]
+                    Ri[j, :] = row / lam1[0, i, j]
+            R1.append(Ri)
+        lambd, R, is_2d_structure, u = lam1, R1, False, 1
+
     def ttl_tree_time(x):
         """Compute capacity difference for given characteristic times."""
         # Cap characteristic times at real TTL if provided

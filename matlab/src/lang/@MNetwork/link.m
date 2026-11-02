@@ -5,7 +5,13 @@ function self = link(self, P)
 % All rights reserved.
 
 if ~isempty(self.connections)
-    line_error(mfilename,'The Network.link method cannot be used after calling the addLink() method. Use Node.setProbRouting instead to configure routing probabilities.');
+    % link() records its own edges through addLink and sets csMatrix, so a
+    % non-empty connection matrix with no csMatrix can only come from the user
+    if isempty(self.csMatrix)
+        line_error(mfilename,'The Network.link method cannot be used after calling the addLink() method. Use Node.setProbRouting instead to configure routing probabilities.');
+    end
+    % a second link(P) replaces the topology the first one built, as relink(P) does
+    self.resetNetwork();
 end
 
 if isa(P,'RoutingMatrix')

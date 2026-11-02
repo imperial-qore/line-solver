@@ -46,7 +46,7 @@ switch method
     case {'closing','statedep','softmin'}
         form = 'J';
     otherwise
-        line_error(mfilename, sprintf('Symbolic ODE export is unsupported for method ''%s''. Supported methods: default, matrix, pnorm, closing, statedep, softmin.', method));
+        line_error('LINE:unsupported:Analysis', mfilename, sprintf('Symbolic ODE export is unsupported for method ''%s''. Supported methods: default, matrix, pnorm, closing, statedep, softmin.', method));
 end
 
 sys = struct();
@@ -245,7 +245,7 @@ for ist = 1:M
 end
 
 if any(sched == SchedStrategy.EXT) && any(strcmp(method, {'statedep','softmin'}))
-    line_error(mfilename, sprintf('The ''%s'' ODE method does not support open models, so their ODE system cannot be exported. Use the ''matrix'' or ''closing'' method instead.', method));
+    line_error('LINE:unsupported:OpenClass', mfilename, sprintf('The ''%s'' ODE method does not support open models, so their ODE system cannot be exported. Use the ''matrix'' or ''closing'' method instead.', method));
 end
 
 % state indexing as in solver_fluid_odes

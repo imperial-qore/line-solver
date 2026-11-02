@@ -141,6 +141,22 @@ def fj_is_homogeneous(sn) -> Tuple[bool, FjInfo]:
         )
         return False, fjInfo
 
+    # FJ_codes computes the response-time tail of an AND-join: mainFJ synchronises
+    # on the LAST branch and has no parameter for a quorum, so a k-of-n model routed
+    # here would come back with the all-join tail under a quorum's name -- the same
+    # number for every k. Refuse it by name instead (sn_join_quorum < siblings).
+    from line_solver.api.fjnative.sn_join_quorum import sn_join_quorum
+    nsib = int(np.count_nonzero(sn.connmatrix[forkIdx, :])) if sn.connmatrix is not None else 0
+    for r0 in range(sn.nclasses):
+        if sn_join_quorum(sn, joinIdx, r0, nsib) < nsib:
+            fjInfo.errorMsg = (
+                f'Join node {joinIdx} fires on a quorum for class {r0}. FJ_codes '
+                f'synchronises on every branch and has no quorum, so it cannot answer this '
+                f'model; use the forktail method of getPerctRespT, which takes the k-th order '
+                f'statistic (fj_tail_ordstat).'
+            )
+            return False, fjInfo
+
     fjInfo.forkIdx = forkIdx
     fjInfo.joinIdx = joinIdx
 
@@ -457,10 +473,8 @@ def fj_dist2fj_map(lineMAP, dist_type, sn, ist, r):
     """
     result = {}
 
-    # Get process type
-    procType = None
-    if hasattr(sn, 'procid') and sn.procid is not None:
-        procType = sn.procid[ist, r]
+    # Get process type (MATLAB: procType = sn.procid(ist, r))
+    procType = sn.procid[ist, r]
 
     # Extract D0 and D1 from LINE MAP format
     D0 = np.atleast_2d(np.asarray(lineMAP[0], dtype=float))
@@ -474,27 +488,8 @@ def fj_dist2fj_map(lineMAP, dist_type, sn, ist, r):
         )
 
     # Compute mean arrival/service rate using map_lambda
-    try:
-        from line_solver.api.mam.map_analysis import map_lambda, map_pie
-        lambda_rate = map_lambda(D0, D1)
-    except (ImportError, Exception):
-        # Fallback: compute from generator
-        D = D0 + D1
-        n = D.shape[0]
-        # Stationary distribution of D
-        if n == 1:
-            lambda_rate = float(D1[0, 0])
-        else:
-            # Solve pi * D = 0, sum(pi) = 1
-            A = D.T.copy()
-            A[-1, :] = 1.0
-            b = np.zeros(n)
-            b[-1] = 1.0
-            try:
-                pi = np.linalg.solve(A, b)
-            except np.linalg.LinAlgError:
-                pi = np.ones(n) / n
-            lambda_rate = float(pi @ D1 @ np.ones(n))
+    from line_solver.api.mam.map_analysis import map_lambda, map_pie
+    lambda_rate = map_lambda(D0, D1)
 
     if dist_type == 'arrival':
         # === ARRIVAL PROCESS ===
@@ -504,91 +499,84 @@ def fj_dist2fj_map(lineMAP, dist_type, sn, ist, r):
         result['ma'] = nPhases
         result['Ia'] = np.eye(nPhases)
 
-        # Determine arrival choice for FJ_codes
-        if procType is not None:
-            try:
-                from line_solver.constants import ProcessType
-                if procType == ProcessType.EXP or procType == ProcessType.EXP.value:
-                    result['ArrChoice'] = 1  # Exp
-                elif (procType == ProcessType.HYPEREXP or procType == ProcessType.HYPEREXP.value) and nPhases == 2:
-                    result['ArrChoice'] = 2  # HE2
-                elif (procType == ProcessType.ERLANG or procType == ProcessType.ERLANG.value) and nPhases == 2:
-                    result['ArrChoice'] = 3  # ER2
-                elif (procType == ProcessType.MAP or procType == ProcessType.MAP.value) and nPhases == 2:
-                    result['ArrChoice'] = 4  # MAP2
-                else:
-                    result['ArrChoice'] = 0  # Unknown
-            except ImportError:
-                result['ArrChoice'] = 0
+        # Determine arrival choice for FJ_codes (MATLAB errors on anything else)
+        from line_solver.constants import ProcessType
+        if procType == ProcessType.EXP or procType == ProcessType.EXP.value:
+            result['ArrChoice'] = 1  # Exp
+        elif (procType == ProcessType.HYPEREXP or procType == ProcessType.HYPEREXP.value) and nPhases == 2:
+            result['ArrChoice'] = 2  # HE2
+        elif (procType == ProcessType.ERLANG or procType == ProcessType.ERLANG.value) and nPhases == 2:
+            result['ArrChoice'] = 3  # ER2
+        elif (procType == ProcessType.MAP or procType == ProcessType.MAP.value) and nPhases == 2:
+            result['ArrChoice'] = 4  # MAP2
         else:
-            # Infer from nPhases
-            if nPhases == 1:
-                result['ArrChoice'] = 1  # Exp
-            elif nPhases == 2:
-                result['ArrChoice'] = 4  # MAP2 (most general 2-phase)
-            else:
-                result['ArrChoice'] = 0
+            raise ValueError(
+                f'Unsupported arrival distribution type: {_proctype_text(procType)} '
+                f'with {nPhases} phases.'
+            )
 
     else:
         # === SERVICE PROCESS ===
         # Compute initial probability vector (stationary distribution of MAP)
-        try:
-            from line_solver.api.mam.map_analysis import map_pie
-            pie = map_pie(D0, D1)
-        except (ImportError, Exception):
-            n = D0.shape[0]
-            if n == 1:
-                pie = np.array([1.0])
-            else:
-                D = D0 + D1
-                A = D.T.copy()
-                A[-1, :] = 1.0
-                b = np.zeros(n)
-                b[-1] = 1.0
-                try:
-                    pie = np.linalg.solve(A, b)
-                except np.linalg.LinAlgError:
-                    pie = np.ones(n) / n
+        pie = map_pie(D0, D1)
 
         result['mu'] = lambda_rate  # Mean service rate
         result['ST'] = D0.copy()    # Rate matrix
         result['St'] = -D0 @ np.ones((nPhases, 1))  # Exit vector
         result['tau_st'] = pie.flatten()  # Initial probability (row vector)
 
-        # Determine service choice
-        if procType is not None:
-            try:
-                from line_solver.constants import ProcessType
-                if procType == ProcessType.EXP or procType == ProcessType.EXP.value:
-                    result['SerChoice'] = 1  # Exp
-                elif (procType == ProcessType.HYPEREXP or procType == ProcessType.HYPEREXP.value) and nPhases == 2:
-                    result['SerChoice'] = 2  # HE2
-                elif (procType == ProcessType.ERLANG or procType == ProcessType.ERLANG.value) and nPhases == 2:
-                    result['SerChoice'] = 3  # ER2
-                else:
-                    result['SerChoice'] = 0  # Unknown
-            except ImportError:
-                result['SerChoice'] = 0
+        # Determine service choice (MATLAB errors on anything else)
+        from line_solver.constants import ProcessType
+        if procType == ProcessType.EXP or procType == ProcessType.EXP.value:
+            result['SerChoice'] = 1  # Exp
+        elif (procType == ProcessType.HYPEREXP or procType == ProcessType.HYPEREXP.value) and nPhases == 2:
+            result['SerChoice'] = 2  # HE2
+        elif (procType == ProcessType.ERLANG or procType == ProcessType.ERLANG.value) and nPhases == 2:
+            result['SerChoice'] = 3  # ER2
         else:
-            if nPhases == 1:
-                result['SerChoice'] = 1  # Exp
-            elif nPhases == 2:
-                result['SerChoice'] = 2  # H2 (default 2-phase)
-            else:
-                result['SerChoice'] = 0
+            raise ValueError(
+                f'Unsupported service distribution type: {_proctype_text(procType)} '
+                f'with {nPhases} phases.'
+            )
 
     return result
 
 
-def fj_dist2fj(dist_type_or_map, params=None):
+def _proctype_text(procType):
+    """Text name of a ProcessType value (enum member or raw id), for error messages."""
+    try:
+        from line_solver.constants import ProcessType
+        if isinstance(procType, ProcessType):
+            return procType.name
+        return ProcessType(procType).name
+    except ValueError:
+        return str(procType)
+
+
+def fj_dist2fj(lineMAP, distType=None, sn=None, ist=None, r=None):
     """
-    Convert a distribution to FJ-compatible format.
+    Convert LINE PH/MAP distribution to FJ_codes format.
 
-    This function supports two calling conventions:
+    Port of matlab/src/api/fj/fj_dist2fj.m:
+        fjDist = fj_dist2fj(lineMAP, distType, sn, ist, r)
+    where lineMAP is [D0, D1], distType is 'arrival' or 'service', sn the
+    network structure, ist the station index and r the class index. The
+    result is the dict documented in :func:`fj_dist2fj_map`; unsupported
+    process types or more than 2 phases raise ValueError, as MATLAB errors.
 
-    1. Simple string-based: fj_dist2fj('exp', {'rate': 2.0})
-    2. MAP-based: fj_dist2fj_map(lineMAP, dist_type, sn, ist, r)
-       (use fj_dist2fj_map directly for this)
+    For backward compatibility, a call whose first argument is a distribution
+    name string, fj_dist2fj('exp', {'rate': 2.0}), is routed to the legacy
+    string-keyed mean/CV helper :func:`_fj_dist2fj_simple`.
+    """
+    if isinstance(lineMAP, str):
+        return _fj_dist2fj_simple(lineMAP, distType)
+    return fj_dist2fj_map(lineMAP, distType, sn, ist, r)
+
+
+def _fj_dist2fj_simple(dist_type_or_map, params=None):
+    """
+    Convert a named distribution to a simple FJ mean/CV summary (legacy helper,
+    not part of the MATLAB API).
 
     Supported distributions (string-based):
     - Exp: Exponential (rate)
@@ -656,21 +644,8 @@ def fj_dist2fj(dist_type_or_map, params=None):
         D0 = np.asarray(params.get('D0', [[-1]]))
         D1 = np.asarray(params.get('D1', [[1]]))
 
-        # Compute MAP mean using map_lambda if available
-        try:
-            from line_solver.api.mam.map_analysis import map_lambda
-            lambda_val = map_lambda(D0, D1)
-        except (ImportError, Exception):
-            D = D0 + D1
-            n = D.shape[0]
-            pi = np.ones(n) / n
-            for _ in range(100):
-                pi_new = pi @ np.linalg.matrix_power(np.eye(n) + D / 100, 100)
-                pi_new /= np.sum(pi_new)
-                if np.linalg.norm(pi_new - pi) < 1e-12:
-                    break
-                pi = pi_new
-            lambda_val = pi @ D1 @ np.ones(n)
+        from line_solver.api.mam.map_analysis import map_lambda
+        lambda_val = map_lambda(D0, D1)
 
         result['mean'] = 1.0 / lambda_val if lambda_val > 0 else 0
         result['representation'] = {'D0': D0, 'D1': D1}
@@ -789,42 +764,48 @@ def sn_build_fj_sync_map(sn) -> FjSyncMap:
     )
 
 
-from .analytical import (
-    # Basic functions
-    fj_harmonic,
-    fj_synch_delay,
-    # Response time approximations
-    fj_respt_2way,
-    fj_respt_nt,
-    fj_respt_vm,
-    fj_respt_varki,
-    fj_rmax,
-    fj_bounds,
-    fj_rmax_evd,
-    fj_rmax_erlang,
-    # Expected maximum functions
-    fj_xmax_exp,
-    fj_xmax_2,
-    fj_xmax_erlang,
-    fj_xmax_hyperexp,
-    fj_xmax_approx,
-    fj_xmax_emma,
-    fj_xmax_normal,
-    fj_xmax_pareto,
-    # Order statistics and bounds
-    fj_order_stat,
-    fj_gk_bound,
-    fj_char_max,
-    fj_quantile,
-    fj_sm_tput,
-)
+import importlib as _importlib
 
-from .fj_quorum import (
-    StepCDF,
-    quorum_kofn,
-    quorum_moments,
-    three_point_fit,
-)
+_LAZY_SUBMODULES = {
+    'fj_harmonic': '.analytical',
+    'fj_synch_delay': '.analytical',
+    'fj_respt_2way': '.analytical',
+    'fj_respt_nt': '.analytical',
+    'fj_respt_vm': '.analytical',
+    'fj_respt_varki': '.analytical',
+    'fj_rmax': '.analytical',
+    'fj_bounds': '.analytical',
+    'fj_rmax_evd': '.analytical',
+    'fj_rmax_erlang': '.analytical',
+    'fj_xmax_exp': '.analytical',
+    'fj_xmax_2': '.analytical',
+    'fj_xmax_erlang': '.analytical',
+    'fj_xmax_hyperexp': '.analytical',
+    'fj_xmax_approx': '.analytical',
+    'fj_xmax_emma': '.analytical',
+    'fj_xmax_normal': '.analytical',
+    'fj_xmax_pareto': '.analytical',
+    'fj_order_stat': '.analytical',
+    'fj_gk_bound': '.analytical',
+    'fj_char_max': '.analytical',
+    'fj_quantile': '.analytical',
+    'fj_sm_tput': '.analytical',
+    'StepCDF': '.fj_quorum',
+    'quorum_kofn': '.fj_quorum',
+    'quorum_moments': '.fj_quorum',
+    'three_point_fit': '.fj_quorum',
+}
+
+
+def __getattr__(name):
+    submod_name = _LAZY_SUBMODULES.get(name)
+    if submod_name is not None:
+        mod = _importlib.import_module(submod_name, __name__)
+        val = getattr(mod, name)
+        globals()[name] = val
+        return val
+    raise AttributeError(f"module '{__name__}' has no attribute '{name}'")
+
 
 __all__ = [
     # Quorum (k-of-n) joins

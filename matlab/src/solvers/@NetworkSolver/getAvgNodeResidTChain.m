@@ -8,7 +8,6 @@ function [WN] = getAvgNodeResidTChain(self,R)
 sn = self.model.getStruct();
 [~,~,~,~,~,WNclass] = getAvgNode(self);
 
-[~,~,~,alpha,~,~,~] = sn_get_demands_chain(sn);
 % compute average chain metrics
 WN = zeros(sn.nnodes, sn.nchains);
 for c=1:sn.nchains
@@ -16,7 +15,8 @@ for c=1:sn.nchains
     for i=1:sn.nnodes
         if ~isempty(WNclass)
             if sn.isstation(i)
-                WN(i,c) = WNclass(sn.nodeToStation(i),inchain)*alpha(sn.nodeToStation(i),inchain)';
+                % a residence time already carries the visits: sum over the chain, as getAvgResidTChain does
+                WN(i,c) = sum(WNclass(i,inchain));
             end
         end
     end

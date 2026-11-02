@@ -126,7 +126,7 @@ NcSolution<T> solver_nc_dps_analyzer(const qn::NetworkStruct<T>& sn, const NcSol
     NcSolution<T> out;
     if constexpr (!num_traits<T>::has_transcendental) {
         (void)sn;
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_nc_dps_analyzer: Morrison's W_m are erfc integrals; this backend has no "
             "transcendental arithmetic");
     } else {
@@ -167,10 +167,31 @@ NcSolution<T> solver_nc_dps_analyzer(const qn::NetworkStruct<T>& sn, const NcSol
         const double cd = sn.stations[iDps].nservers;
         const T c = num_traits<T>::from_double((std::isfinite(cd) && cd > 0.0) ? cd : 1.0);
 
+        // Off the moderately-heavy regime the expansion can leave [0,N] or imply a DPS utilization
+        // above one; clamping Q used to hide that and still return the impossible throughputs.
+        {
+            bool bad = false;
+            double udps = 0.0;
+            std::string qs = "[";
+            for (std::size_t r = 0; r < K; ++r) {
+                const double q = num_traits<T>::to_double(mor.Q[r]);
+                const double np = num_traits<T>::to_double(Npop[r]);
+                if (!std::isfinite(q) || q < 0.0 || q > np) bad = true;
+                udps += (np - q) / num_traits<T>::to_double(Z[r]) * num_traits<T>::to_double(S[r]);
+                qs += (r > 0 ? ", " : "") + std::to_string(q);
+            }
+            udps /= num_traits<T>::to_double(c);
+            if (bad || !std::isfinite(udps) || udps > 1.0 + 1e-9) {
+                throw NumericError(ErrorKind{"Infeasible"},
+                    "SolverNC method 'morrison': the heavy-usage expansion returned an infeasible result (DPS queue "
+                    "lengths " + qs + "], DPS utilization " + std::to_string(udps) + "; usage rho="
+                    + std::to_string(num_traits<T>::to_double(mor.rho)) + ", a=" + std::to_string(num_traits<T>::to_double(mor.a))
+                    + "). The model is outside the moderately-heavy regime the expansion assumes; use SolverCTMC, "
+                    "SolverJMT or SolverLDES instead.");
+            }
+        }
         for (std::size_t r = 0; r < K; ++r) {
-            T q = mor.Q[r];
-            if (!(q >= zero)) q = zero;             // outside the regime the expansion can leave
-            if (q > Npop[r]) q = Npop[r];           // [0,N]; clamp rather than report an impossible
+            const T q = mor.Q[r];
             const T x = T((Npop[r] - q) / Z[r]);
             Q(iDps, r) = q;
             Q(iInf, r) = T(Npop[r] - q);            // population conservation (exact, closed)

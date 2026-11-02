@@ -113,8 +113,12 @@ inline void fluid_matrix_theta(const FluidMatrixSystem& s, const double* x,
             // no server count there, which would read it as a finite queue.
             const double c = s.sa[i];
             double g = 1.0;
-            if (!s.is_inf[i] && tot > 0.0 && c > 0.0)
-                g = 1.0 / std::pow(1.0 + std::pow(tot / c, s.pstar), 1.0 / s.pstar);
+            if (!s.is_inf[i] && tot > 0.0 && c > 0.0) {
+                // Above capacity the same value as (c/x)/(1+(c/x)^p)^(1/p): (x/c)^p overflows for large p
+                const double r = tot / c;
+                g = r > 1.0 ? (1.0 / r) / std::pow(1.0 + std::pow(1.0 / r, s.pstar), 1.0 / s.pstar)
+                            : 1.0 / std::pow(1.0 + std::pow(r, s.pstar), 1.0 / s.pstar);
+            }
             if (std::isnan(g)) g = 0.0;
             theta[i] = x[i] * g;
         } else if (s.var_closure) {

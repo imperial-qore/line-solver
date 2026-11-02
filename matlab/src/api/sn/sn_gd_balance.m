@@ -15,8 +15,9 @@ function [viol, nworst] = sn_gd_balance(phi, cutoffs)
 %
 % PHI is evaluated on an (nstations x 1) population column, i.e. the
 % single-class reading of the (nstations x nclasses) contract, and must return a
-% scalar or an (nstations x 1) column. CUTOFFS is a scalar (same bound at every
-% station) or an (nstations x 1) vector.
+% scalar or an (nstations x 1) column. CUTOFFS is an (nstations x 1) vector, one
+% bound per station; its length fixes the number of stations, so a scalar is
+% refused (a handle does not say how many stations it expects).
 %
 % VIOL is the worst relative violation, NWORST the state attaining it.
 %

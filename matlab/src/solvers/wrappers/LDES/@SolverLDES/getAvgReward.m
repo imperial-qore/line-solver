@@ -20,7 +20,7 @@ end
 
 sn = self.getStruct();   % SolverLDES.getStruct: the named uncapped-PAS refusal first
 if isempty(sn.reward)
-    line_error(mfilename, 'No rewards defined. Use model.setReward(name, @(state) ...) before calling getAvgReward.');
+    line_error('LINE:input:Argument', mfilename, 'No rewards defined. Use model.setReward(name, @(state) ...) before calling getAvgReward.');
 end
 
 % Run the LDES simulation (fully JSON-mediated) requesting the exact

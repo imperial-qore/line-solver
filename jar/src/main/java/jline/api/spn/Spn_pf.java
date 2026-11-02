@@ -11,6 +11,8 @@ import jline.lang.NetworkStruct;
 import jline.lang.constant.SchedStrategy;
 import jline.util.matrix.Matrix;
 
+import jline.io.ErrorId;
+import jline.io.LineInputException;
 /**
  * Product form of a stochastic Petri net: decide whether one exists and derive
  * the per-level factors g_l that {@link jline.api.mdd.Mdd_rec} and
@@ -189,7 +191,7 @@ public class Spn_pf {
                 }
             }
             if (mde.srv != 1 && !consumes) {
-                throw new RuntimeException("spn_pf: mode " + (mde.mode + 1) + " of node "
+                throw new LineInputException(ErrorId.input("Model"), "spn_pf: mode " + (mde.mode + 1) + " of node "
                         + (mde.trans + 1) + " has " + mde.srv + " servers but consumes from no "
                         + "place, so its enabling degree is unbounded and its firing rate "
                         + "undefined");

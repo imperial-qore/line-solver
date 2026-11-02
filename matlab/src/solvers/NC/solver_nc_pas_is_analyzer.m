@@ -35,7 +35,7 @@ K = sn.nclasses;
 % offers is a pair this analyzer accepts ------------------------------------
 pasReason = nc_oi_refusal(sn, 'pas');
 if ~isempty(pasReason)
-    line_error(mfilename, pasReason);
+    line_error('LINE:unsupported:Structure', mfilename, pasReason);
 end
 N = round(sn.njobs(:)');
 
@@ -55,15 +55,15 @@ for ist = 1:M
         continue
     end
     if sn.sched(ist) ~= SchedStrategy.PAS && sn.sched(ist) ~= SchedStrategy.OI
-        line_error(mfilename, 'solver_nc_pas_is requires both stations to be OI/PAS/INF (station %d is not).', ist);
+        line_error('LINE:unsupported:Scheduling', mfilename, 'solver_nc_pas_is requires both stations to be OI/PAS/INF (station %d is not).', ist);
     end
     ind = sn.stationToNode(ist);
     if ind < 1 || ind > numel(sn.nodeparam) || ~isstruct(sn.nodeparam{ind})
-        line_error(mfilename, 'station %d has no OI/PAS node parameters.', ist);
+        line_error('LINE:input:Model', mfilename, 'station %d has no OI/PAS node parameters.', ist);
     end
     svc{ist} = sn.nodeparam{ind}.svcRateFun;
     if isempty(svc{ist})
-        line_error(mfilename, 'OI/PAS station %d has no service rate function; set it via setService(@(c) ...).', ist);
+        line_error('LINE:input:Model', mfilename, 'OI/PAS station %d has no service rate function; set it via setService(@(c) ...).', ist);
     end
     if isfield(sn.nodeparam{ind}, 'swapGraph')
         swapG{ist} = sn.nodeparam{ind}.swapGraph;

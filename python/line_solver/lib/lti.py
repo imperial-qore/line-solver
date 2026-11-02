@@ -19,7 +19,7 @@ def lib_lti_talbot(laplace_func, t, M=32):
     """
     Invert Laplace transform using Talbot's contour integration method.
 
-    This method provides good numerical stability and accuracy.
+    Provides good numerical stability and accuracy.
 
     Args:
         laplace_func (callable): Function s -> F(s) (Laplace transform)
@@ -40,7 +40,7 @@ def lib_lti_talbot(laplace_func, t, M=32):
             results.append(float(result))
         return results[0] if len(results) == 1 else np.array(results)
     except Exception as e:
-        raise RuntimeError(f"Talbot LTI failed: {str(e)}")
+        raise RuntimeError(f"Talbot LTI failed: {str(e)}") from e
 
 
 def lib_lti_gaverstehfest(laplace_func, t):
@@ -67,7 +67,7 @@ def lib_lti_gaverstehfest(laplace_func, t):
             results.append(float(result))
         return results[0] if len(results) == 1 else np.array(results)
     except Exception as e:
-        raise RuntimeError(f"Gaverstehfest LTI failed: {str(e)}")
+        raise RuntimeError(f"Gaverstehfest LTI failed: {str(e)}") from e
 
 
 def lib_lti_euler(laplace_func, t, M=16):
@@ -95,7 +95,7 @@ def lib_lti_euler(laplace_func, t, M=16):
             results.append(float(result))
         return results[0] if len(results) == 1 else np.array(results)
     except Exception as e:
-        raise RuntimeError(f"Euler LTI failed: {str(e)}")
+        raise RuntimeError(f"Euler LTI failed: {str(e)}") from e
 
 
 def lib_lti_abatewhitt(laplace_func, t, M=16):
@@ -124,7 +124,7 @@ def lib_lti_abatewhitt(laplace_func, t, M=16):
             results.append(float(result))
         return results[0] if len(results) == 1 else np.array(results)
     except Exception as e:
-        raise RuntimeError(f"Abate-Whitt LTI failed: {str(e)}")
+        raise RuntimeError(f"Abate-Whitt LTI failed: {str(e)}") from e
 
 
 def lib_lti_laguerre(laplace_func, t, M=32):
@@ -153,7 +153,7 @@ def lib_lti_laguerre(laplace_func, t, M=32):
             results.append(float(result))
         return results[0] if len(results) == 1 else np.array(results)
     except Exception as e:
-        raise RuntimeError(f"Laguerre LTI failed: {str(e)}")
+        raise RuntimeError(f"Laguerre LTI failed: {str(e)}") from e
 
 
 def lib_lti_custom_romberg(laplace_func, t, tol=1e-6):
@@ -182,7 +182,7 @@ def lib_lti_custom_romberg(laplace_func, t, tol=1e-6):
             results.append(float(result))
         return results[0] if len(results) == 1 else np.array(results)
     except Exception as e:
-        raise RuntimeError(f"Custom Romberg LTI failed: {str(e)}")
+        raise RuntimeError(f"Custom Romberg LTI failed: {str(e)}") from e
 
 
 def lib_lti_cme(laplace_func, t, M=16):
@@ -207,7 +207,7 @@ def lib_lti_cme(laplace_func, t, M=16):
         result = iltcme_ilt(laplace_func, t, maxFnEvals=M, method='cme')
         return result[0] if len(result) == 1 else result
     except Exception as e:
-        raise RuntimeError(f"CME LTI failed: {str(e)}")
+        raise RuntimeError(f"CME LTI failed: {str(e)}") from e
 
 
 def lib_lti_compare_methods(laplace_func, t, methods=None):
@@ -243,7 +243,7 @@ def lib_lti_compare_methods(laplace_func, t, methods=None):
                 results['romberg'] = lib_lti_custom_romberg(laplace_func, t)
             elif method == 'cme':
                 results['cme'] = lib_lti_cme(laplace_func, t)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - comparison driver: the failure is reported in the result table
             results[method] = f'Error: {str(e)}'
 
     return results

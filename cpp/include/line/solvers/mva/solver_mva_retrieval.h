@@ -52,7 +52,7 @@ template <class T>
 MvaSolution<T> solver_mva_retrieval_analyzer(const qn::NetworkStruct<T>& L, const MvaOptions& opt,
                                              MvaRetrievalCacheOutputs<T>* cache_out = nullptr) {
     if constexpr (!num_traits<T>::has_transcendental) {
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_mva_retrieval_analyzer: the delayed-hit retrieval fixed point needs "
             "transcendental arithmetic; rerun with --arith double or --arith real");
     } else {
@@ -72,6 +72,7 @@ MvaSolution<T> solver_mva_retrieval_analyzer(const qn::NetworkStruct<T>& L, cons
         s.U = Matrix<T>(M, K, zero);
         s.R = Matrix<T>(M, K, zero);
         s.Tp = Matrix<T>(M, K, zero);
+        s.AN = Matrix<T>(M, K, num_traits<T>::from_double(std::numeric_limits<double>::quiet_NaN()));
         s.X.assign(K, zero);
         s.method = "fpi";
         s.iter = 1;
@@ -153,7 +154,7 @@ MvaSolution<T> solver_mva_retrieval_analyzer(const qn::NetworkStruct<T>& L, cons
             if (prow < fp.pdh.rows())
                 for (std::size_t i = 0; i < n; ++i) phi_s = T(phi_s + fp.pdh(prow, i));
             // throughput: miss traffic times the per-item station visits
-            T tput_s = zero;
+            T tput_s = zero, arvr_s = zero;
             for (std::size_t i = 0; i < n; ++i) {
                 Matrix<T> ImP(S, S, zero);
                 std::vector<T> a(S, zero);
@@ -167,7 +168,16 @@ MvaSolution<T> solver_mva_retrieval_analyzer(const qn::NetworkStruct<T>& L, cons
                 T vis = zero;
                 for (std::size_t y = 0; y < S; ++y) vis = T(vis + a[y] * F(y, si));
                 tput_s = T(tput_s + sourceRate * w[i] * fp.pmiss[i] * vis);
+                // fetches entering si: from the Cache (a(si)) plus those routed in from the other fetch stations
+                T inflow = a[si];
+                for (std::size_t x = 0; x < S; ++x) {
+                    T vx = zero;
+                    for (std::size_t y = 0; y < S; ++y) vx = T(vx + a[y] * F(y, x));
+                    inflow = T(inflow + vx * in.R[i](x + 1, si + 1));
+                }
+                arvr_s = T(arvr_s + sourceRate * w[i] * fp.pmiss[i] * inflow);
             }
+            s.AN(st - 1, jobin - 1) = arvr_s;
             s.Q(st - 1, jobin - 1) = phi_s;
             s.U(st - 1, jobin - 1) = phi_s;
             s.Tp(st - 1, jobin - 1) = tput_s;

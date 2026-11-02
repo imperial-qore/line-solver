@@ -1,5 +1,7 @@
 package jline.lang.state;
 
+import jline.io.ErrorId;
+import jline.io.LineUnsupportedException;
 import static jline.GlobalConstants.NegInf;
 import static jline.io.InputOutput.line_warning;
 
@@ -986,6 +988,21 @@ public class AfterEventStation implements Serializable {
                                     for (Integer n : indices) {
                                         // jobClass + 1 since final form needs jobs to be 1 indexed
                                         spaceBufK.set(n, jobClass + 1);
+                                    }
+                                    if (FromMarginal.isPriorityOrdered(sn.sched.get(sn.stations.get(ist)))) {
+                                        // keep the buffer priority-canonical (FromMarginal.priorityCanonicalBuffers):
+                                        // the job moves right past every waiting job of a strictly lower level,
+                                        // which lands it at the tail of its own level
+                                        double prioArv = sn.classprio.get(jobClass);
+                                        for (int row = 0; row < spaceBufK.getNumRows(); row++) {
+                                            int c = (int) empty_slots.get(row, 0) - 1;
+                                            while (c + 1 < spaceBufK.getNumCols() && spaceBufK.get(row, c + 1) > 0
+                                                    && sn.classprio.get((int) spaceBufK.get(row, c + 1) - 1) > prioArv) {
+                                                spaceBufK.set(row, c, spaceBufK.get(row, c + 1));
+                                                spaceBufK.set(row, c + 1, jobClass + 1);
+                                                c++;
+                                            }
+                                        }
                                     }
 
                                 } else {
@@ -3084,7 +3101,7 @@ public class AfterEventStation implements Serializable {
                                         }
 
                                         if (S.get(ist) > 1) {
-                                            InputOutput.line_error(InputOutput.mfilename(new Object() {
+                                            InputOutput.line_error(ErrorId.unsupported("SchedStrategy_DPS"), InputOutput.mfilename(new Object() {
                                             }), "Multi-server DPS stations are not supported yet.");
                                         }
 
@@ -3223,7 +3240,7 @@ public class AfterEventStation implements Serializable {
                                             }
 
                                             if (S.get(ist) > 1) {
-                                                InputOutput.line_error(InputOutput.mfilename(new Object() {
+                                                InputOutput.line_error(ErrorId.unsupported("SchedStrategy_DPS"), InputOutput.mfilename(new Object() {
                                                 }), "Multi-server DPS stations are not supported yet.");
                                             }
 
@@ -3375,7 +3392,7 @@ public class AfterEventStation implements Serializable {
                                         }
 
                                         if (S.get(ist) > 1) {
-                                            InputOutput.line_error(InputOutput.mfilename(new Object() {
+                                            InputOutput.line_error(ErrorId.unsupported("SchedStrategy_GPS"), InputOutput.mfilename(new Object() {
                                             }), "Multi-server GPS stations are not supported yet.");
                                         }
 
@@ -3517,7 +3534,7 @@ public class AfterEventStation implements Serializable {
                                             }
 
                                             if (S.get(ist) > 1) {
-                                                InputOutput.line_error(InputOutput.mfilename(new Object() {
+                                                InputOutput.line_error(ErrorId.unsupported("SchedStrategy_GPS"), InputOutput.mfilename(new Object() {
                                                 }), "Multi-server GPS stations are not supported yet.");
                                             }
 
@@ -3933,7 +3950,7 @@ public class AfterEventStation implements Serializable {
                                                             outrate = Matrix.concatRows(outrate, outrate_bottom, null);
                                                         } else {
                                                             double cdscalingIst = cdScalar(cdscaling, sn.stations.get(ist), nir, jobClass);
-                                                            double lld = lldscaling.get(ist, (int) Maths.min(ni.get(0), lldlimit));
+                                                            double lld = lldscaling.get(ist, (int) Maths.min(ni.get(0), lldlimit) - 1); // 1-based in MATLAB, as the HOL arm
                                                             Matrix outrate_bottom = Matrix.scaleMult(rateEnWbufLcfsprio, cdscalingIst * lld);
                                                             outrate = Matrix.concatRows(outrate, outrate_bottom, null);
                                                         }
@@ -5334,7 +5351,7 @@ public class AfterEventStation implements Serializable {
                                                     goonD = nbufD[jobClass] > ctlD[2];
                                                     break;
                                                 default:
-                                                    throw new RuntimeException("Unsupported polling type: " + pinfoD.ptype);
+                                                    throw new LineUnsupportedException(ErrorId.unsupported("SchedStrategy_POLLING"), "Unsupported polling type: " + pinfoD.ptype);
                                             }
                                             int qD, modeD, budgetD;
                                             if (goonD) {
@@ -5834,7 +5851,7 @@ public class AfterEventStation implements Serializable {
                                         }
                                         break;
                                     default:
-                                        throw new RuntimeException(String.format("Scheduling strategy %s is not supported",
+                                        throw new LineUnsupportedException(ErrorId.unsupported("SchedStrategy"), String.format("Scheduling strategy %s is not supported",
                                                 sn.sched.get(sn.nodes.get(ind)).toString()));
 
 
@@ -6121,7 +6138,7 @@ public class AfterEventStation implements Serializable {
                                         }
                                         case DPS:
                                             if (S.get(ist) > 1) {
-                                                InputOutput.line_error(InputOutput.mfilename(new Object() {
+                                                InputOutput.line_error(ErrorId.unsupported("SchedStrategy_DPS"), InputOutput.mfilename(new Object() {
                                                 }), "Multi-server DPS not supported yet");
                                             }
 
@@ -6146,7 +6163,7 @@ public class AfterEventStation implements Serializable {
                                             break;
                                         case GPS:
                                             if (S.get(ist) > 1) {
-                                                InputOutput.line_error(InputOutput.mfilename(new Object() {
+                                                InputOutput.line_error(ErrorId.unsupported("SchedStrategy_GPS"), InputOutput.mfilename(new Object() {
                                                 }), "Multi-server GPS not supported yet");
                                             }
 

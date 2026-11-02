@@ -30,8 +30,8 @@ msg = '';
 if logPred > logBudget
     msg = sprintf(['CTMC predicted peak memory ~%.2f GB exceeds the safe ' ...
         'budget ~%.2f GB (%.0f%% of %.2f GB available). Reduce the state ' ...
-        'space (e.g. lower ''cutoff''), use another solver (MVA/NC/FLD), or ' ...
-        'set force=true to override.'], predGB, budgetGB, ...
+        'space (e.g. lower ''cutoff''), use the ''mdd'' method, use ' ...
+        'another solver (MVA/NC/FLD), or set force=true to override.'], predGB, budgetGB, ...
         100*safetyFraction, avail/1024^3);
     if ~force
         ok = false;
@@ -99,15 +99,11 @@ end
 
 % ------------------------------------------------------------------------
 function sig = ctmc_machine_signature()
-try
-    % maxNumCompThreads is the supported reading of how much of this machine the
-    % factorization below can actually use; feature('numcores') is not documented
-    % and is what the code compatibility report flags. A caller that narrows the
-    % thread count changes what the calibration measures, so it belongs in the key.
-    ncores = maxNumCompThreads;
-catch
-    ncores = 1;
-end
+% maxNumCompThreads is the supported reading of how much of this machine the
+% factorization below can actually use; feature('numcores') is not documented
+% and is what the code compatibility report flags. A caller that narrows the
+% thread count changes what the calibration measures, so it belongs in the key.
+ncores = maxNumCompThreads;
 sig = sprintf('%s|%d|%s', computer('arch'), ncores, computer);
 end
 

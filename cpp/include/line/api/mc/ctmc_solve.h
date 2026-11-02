@@ -153,7 +153,7 @@ std::vector<T> ctmc_solve(const Matrix<T>& Qin) {
         }
         T s = zero;
         for (const T& v : pi) s += v;
-        if (s == zero) throw NumericError("ctmc_solve: components sum to zero");
+        if (s == zero) throw NumericError(ErrorKind{"Degenerate"}, "ctmc_solve: components sum to zero");
         for (T& v : pi) v /= s;
         return pi;
     }
@@ -183,7 +183,7 @@ std::vector<T> ctmc_solve(const Matrix<T>& Qin) {
             if (colNz) active.push_back(i);
         }
         if (active.empty())
-            throw NumericError(
+            throw NumericError(ErrorKind{"Infeasible"},
                 "ctmc_solve: the generator has no connected state, every state was eliminated as "
                 "isolated; it admits no unique stationary distribution");
         if (active.size() == m) break;

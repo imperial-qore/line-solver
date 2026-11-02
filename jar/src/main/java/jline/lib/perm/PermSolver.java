@@ -51,7 +51,7 @@ public abstract class PermSolver {
 
     /**
      * Measure time and memory usage of the compute method.
-     * This method wraps the compute() call with performance monitoring.
+     * Wraps the compute() call with performance monitoring.
      */
     public void solve() {
         // Get initial memory usage

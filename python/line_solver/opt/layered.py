@@ -44,12 +44,9 @@ def is_layered(model: Any) -> bool:
     """
     if model is None:
         return False
-    try:
-        from line_solver import LayeredNetwork
-        if isinstance(model, LayeredNetwork):
-            return True
-    except Exception:
-        pass
+    from line_solver import LayeredNetwork
+    if isinstance(model, LayeredNetwork):
+        return True
     return (hasattr(model, 'processors') and hasattr(model, 'tasks')
             and hasattr(model, 'activities') and hasattr(model, 'getEnsemble'))
 
@@ -85,7 +82,7 @@ def dist_mean(value: Any) -> Optional[float]:
         if callable(getter):
             try:
                 return float(getter())
-            except Exception:
+            except (TypeError, ValueError):  # mean not a scalar number
                 return None
     return None
 
@@ -174,10 +171,7 @@ def make_lqn_solver(model: Any, options: Optional[dict] = None):
     opts.setdefault('verbose', False)
     solver = SolverLN(model, **opts)
     # Suppress the get_avg_table print (mirrors the MATLAB _table_silent path).
-    try:
-        solver._table_silent = True
-    except Exception:
-        pass
+    solver._table_silent = True
     return solver
 
 
@@ -216,7 +210,7 @@ def compute_lqn_sensitivities(solver: Any) -> Optional[Dict]:
     """
     try:
         table = solver.getSensitivityTable()
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - logged; None makes the optimizer use finite differences
         logger.debug("LQN sensitivity table unavailable: %s", e)
         return None
 
@@ -229,8 +223,5 @@ def compute_lqn_sensitivities(solver: Any) -> Optional[Dict]:
         key = (str(row['Station']), str(row['JobClass']))
         entry = out.setdefault(key, {})
         for kind, col in _SENS_COLUMNS.items():
-            try:
-                entry[kind] = float(row[col])
-            except Exception:
-                entry[kind] = 0.0
+            entry[kind] = float(row[col])
     return out

@@ -133,7 +133,7 @@ def pfqn_rd(
 
     if np.all(beta == np.inf):
         # Fall back to standard NC
-        _, lGN = pfqn_nc(L, N, Z, method='default')
+        lGN = pfqn_nc(L, N, Z, method='default')[1]
         return lGN, 1.0
 
     # Compute correction factor
@@ -170,7 +170,7 @@ def pfqn_rd(
         Cgamma += ((total_pop - max(0, vtot - 1)) / total_pop) * EN
 
     # Compute final normalizing constant
-    _, lGN = pfqn_nc(y, N, Z, method='default')
+    lGN = pfqn_nc(y, N, Z, method='default')[1]
 
     if _debug:
         print(f'DEBUG RD: M={M}, R={R}, total_pop={total_pop}')

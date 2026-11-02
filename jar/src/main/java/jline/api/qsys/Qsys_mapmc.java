@@ -27,17 +27,10 @@ public final class Qsys_mapmc {
         double rho = lambda / (mu * c);
 
         Matrix ql = result.getQueueLength();
-        double meanQL = 0.0;
-        for (int i = 0; i < ql.getNumCols(); i++) {
-            meanQL += i * ql.get(0, i);
-        }
-
-        double meanWT = 0.0;
-        if (result.getWaitAlpha() != null && result.getSmat() != null) {
-            Matrix negSinv = result.getSmat().scale(-1.0).inv();
-            Matrix ones = Matrix.ones(result.getSmat().getNumRows(), 1);
-            meanWT = result.getWaitAlpha().mult(negSinv).mult(ones).get(0, 0);
-        }
+        // closed form: ql is truncated at maxNumComp and the waiting-time PH stops its
+        // fixed point at a 1e-10 step, both far off at high load
+        double meanQL = result.getMeanL();
+        double meanWT = result.getMeanLq() / lambda;
 
         double meanService = 1.0 / mu;
         double meanST = meanWT + meanService;
@@ -51,7 +44,7 @@ public final class Qsys_mapmc {
     }
 
     public static QsysMapPhResult qsys_mapmc(Matrix D0, Matrix D1, double mu, int c) {
-        return qsys_mapmc(D0, D1, mu, c, "SylvesCR", 1000, 0);
+        return qsys_mapmc(D0, D1, mu, c, "SylvesCR", 500, 0);
     }
 
     public static QsysMapPhResult qsys_mapmc(MatrixCell arrival, double mu, int c) {

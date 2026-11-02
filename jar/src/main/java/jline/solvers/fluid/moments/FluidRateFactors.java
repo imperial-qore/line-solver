@@ -5,6 +5,7 @@
 
 package jline.solvers.fluid.moments;
 
+import jline.io.ErrorId;
 import jline.GlobalConstants;
 import jline.lang.constant.SchedStrategy;
 import jline.util.matrix.Matrix;
@@ -390,7 +391,7 @@ public final class FluidRateFactors {
                     // GPS splits the server by WEIGHT among the BACKLOGGED classes, then
                     // equally among that class's own jobs; no capacity term multiplies it
                     if (nservers.get(i, 0) > 1) {
-                        line_error(mfilename(new Object() {
+                        line_error(ErrorId.unsupported("MultiServer"), mfilename(new Object() {
                         }), "Multi-server GPS stations are not supported yet.");
                     }
                     ClassMoments cm = classMoments(x, i, covOf(covblk, i));
@@ -552,7 +553,7 @@ public final class FluidRateFactors {
                 }
                 case GPS: {
                     if (nservers.get(i, 0) > 1) {
-                        line_error(mfilename(new Object() {
+                        line_error(ErrorId.unsupported("MultiServer"), mfilename(new Object() {
                         }), "Multi-server GPS stations are not supported yet.");
                     }
                     int lo = blockLo(i);
@@ -625,7 +626,6 @@ public final class FluidRateFactors {
         }
     }
 
-    /** g = s(x_blk)*psi(xi), so dg_j/dx_m = ds_j/dx_m*psi + s_j*dpsi. */
     /**
      * g = s(x_blk)*psi(ni) + psi'(ni)*cn(x_blk), the joint closure of the share and
      * the capacity; differentiating it with the covariance held fixed adds psi'*dcn

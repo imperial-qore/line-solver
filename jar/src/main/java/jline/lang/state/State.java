@@ -5,6 +5,8 @@
 
 package jline.lang.state;
 
+import jline.io.ErrorId;
+import jline.io.LineNumericalException;
 import static jline.GlobalConstants.Inf;
 import static jline.GlobalConstants.NegInf;
 
@@ -196,7 +198,7 @@ public class State implements Serializable {
    * @return the state-space matrix (one row per valid state)
    */
   public static Matrix fromMarginal(Network model, int ind, int[] n) {
-    return FromMarginal.fromMarginal(model.getStruct(true), ind, new Matrix(n));
+    return FromMarginal.fromMarginal(model.getStruct(true), ind, new Matrix(n).transpose());
   }
 
   /**
@@ -210,7 +212,7 @@ public class State implements Serializable {
    * @return the state-space matrix (one row per valid state)
    */
   public static Matrix fromMarginalAndRunning(Network model, int ind, int[] n, int[] s) {
-    return FromMarginal.fromMarginalAndRunning(model, ind, new Matrix(n), new Matrix(s));
+    return FromMarginal.fromMarginalAndRunning(model, ind, new Matrix(n).transpose(), new Matrix(s).transpose());
   }
 
   /**
@@ -224,7 +226,7 @@ public class State implements Serializable {
    * @return the state-space matrix (one row per valid state)
    */
   public static Matrix fromMarginalAndStarted(Network model, int ind, int[] n, int[] s) {
-    return FromMarginal.fromMarginalAndStarted(model, ind, new Matrix(n), new Matrix(s));
+    return FromMarginal.fromMarginalAndStarted(model, ind, new Matrix(n).transpose(), new Matrix(s).transpose());
   }
 
   /**
@@ -253,6 +255,33 @@ public class State implements Serializable {
    */
   public static Matrix fromMargAndStarted(Network model, int ind, int ntot, int stot) {
     return FromMarginal.fromMargAndStarted(model.getStruct(true), ind, ntot, stot);
+  }
+
+  /**
+   * Generates the states of a node whose per-class job counts lie between zero
+   * and the given upper bounds, with at most cap jobs in total.
+   *
+   * @param model the network model
+   * @param ind   the node index (0-based)
+   * @param ub    per-class upper bound on the number of resident jobs
+   * @param cap   upper bound on the total number of resident jobs
+   * @return the state-space matrix (one row per valid state)
+   */
+  public static Matrix fromMarginalBounds(Network model, int ind, int[] ub, double cap) {
+    return FromMarginal.fromMarginalBounds(model.getStruct(true), ind, new Matrix(ub).transpose(), cap, null);
+  }
+
+  /**
+   * Extracts the marginal statistics of a node state: total and per-class
+   * resident jobs, per-class jobs in service, and per-phase job counts.
+   *
+   * @param model   the network model
+   * @param ind     the node index (0-based)
+   * @param state_i the node state, one row per state
+   * @return the marginal statistics (ni, nir, sir, kir)
+   */
+  public static StateMarginalStatistics toMarginal(Network model, int ind, Matrix state_i) {
+    return ToMarginal.toMarginal(model.getStruct(true), ind, state_i, null, null, null, null, null);
   }
 
     public final Map<StatefulNode, Matrix> initialState;
@@ -871,7 +900,7 @@ public class State implements Serializable {
     /**
      * Handles ENABLE events for transitions in Stochastic Petri Net (SPN) event processing.
      * 
-     * This method processes the enabling phase of a transition firing, which checks if the transition
+     * Processes the enabling phase of a transition firing, which checks if the transition
      * can be enabled based on available tokens in input places and generates all possible state
      * combinations when the transition becomes enabled. It implements the SPN semantics for 
      * transition enabling with support for multiple job classes and server allocation.
@@ -1241,7 +1270,7 @@ public class State implements Serializable {
     /**
      * Handles FIRE events for transitions in Stochastic Petri Net (SPN) event processing.
      * 
-     * This method processes the firing phase of a transition after it has been enabled,
+     * Processes the firing phase of a transition after it has been enabled,
      * implementing the complete SPN firing semantics including:
      * - Calculating the enabling degree (maximum number of concurrent firings)
      * - Processing PRE events (token consumption from input places)
@@ -2500,9 +2529,10 @@ public class State implements Serializable {
             chainInitPosLen.set(0, c, chainInitPos[c].getNumRows() - 1);
         }
 
-        int totalClasses = 0;
-        for (int c = 0; c < C; c++) {
-            totalClasses += chainClassIndices[c].length;
+        int totalClasses = chains.getNumCols();
+        int[] subNClassIndices = new int[totalClasses];
+        for (int r = 0; r < totalClasses; r++) {
+            subNClassIndices[r] = r;
         }
 
         Matrix v = pprod(chainInitPosLen);
@@ -2514,15 +2544,14 @@ public class State implements Serializable {
         }
 
         while (check) {
+            // Scatter each chain's populations to their GLOBAL class positions: the caller reads the
+            // result by global class index, which the chain-by-chain concatenation matches only when
+            // every chain owns a contiguous block of classes (not so in a cache network).
             Matrix subN = new Matrix(1, totalClasses);
-            int[] subNClassIndices = new int[totalClasses];
-            int colIdx = 0;
             for (int c = 0; c < C; c++) {
                 Matrix chainRow = chainInitPos[c].getRow((int) v.get(c));
                 for (int k = 0; k < chainClassIndices[c].length; k++) {
-                    subN.set(0, colIdx, chainRow.get(0, k));
-                    subNClassIndices[colIdx] = chainClassIndices[c][k];
-                    colIdx++;
+                    subN.set(0, chainClassIndices[c][k], chainRow.get(0, k));
                 }
             }
 
@@ -2687,7 +2716,7 @@ public class State implements Serializable {
                 if (newStates.getNumRows() > 0) {
                     chainStationPos = Matrix.concatRows(chainStationPos, newStates, null);
                     if (chainStationPos.getNumRows() > maxStates) {
-                        throw new RuntimeException(String.format(
+                        throw new LineNumericalException(ErrorId.numerical("StateSpace"), String.format(
                                 "State space too large: population lattice exceeds ctmc_max_states=%g. "
                                         + "Increase options.ctmc_max_states or use a different solver.",
                                 maxStates));
@@ -2956,7 +2985,7 @@ public class State implements Serializable {
                 if (!skip) {
                     ctr = ctr + 1;
                     if (ctr > maxStates) {
-                        throw new RuntimeException(String.format(
+                        throw new LineNumericalException(ErrorId.numerical("StateSpace"), String.format(
                                 "State space too large: composed states exceed ctmc_max_states=%g. "
                                         + "Increase options.ctmc_max_states or use a different solver.",
                                 maxStates));
@@ -3000,6 +3029,9 @@ public class State implements Serializable {
 
         Matrix N = sn.njobs.transpose();
         sn.space = new HashMap<StatefulNode, Matrix>();
+        // getHash prefers sn.spaceHash: one left over from an earlier cutoff indexes the OLD rows, so every lookup missed and
+        // a second getStateSpace on the same model at another cutoff came back EMPTY. Drop it here, rebuild it below.
+        sn.spaceHash = null;
         Matrix capacityc = new Matrix(sn.nnodes, sn.nclasses);
         capacityc.zero();
 
@@ -3023,7 +3055,9 @@ public class State implements Serializable {
                     c = sn.chains.findNonZeroRowsInColumn(r);
                     boolean checkVisitsValue = true;
                     for (int idx : c) {
-                        if (sn.visits.get(idx).get((int) ist, r) != 0) {
+                        // visits rows are STATEFUL nodes, as in MATLAB: the station index read the wrong row once a Cache sat
+                        // before a station, so a Delay fed by the miss class enumerated no jobs and the CTMC solved to zero (F76)
+                        if (sn.visits.get(idx).get((int) isf, r) != 0) {
                             checkVisitsValue = false;
                         }
                     }
@@ -3392,6 +3426,7 @@ public class State implements Serializable {
             }
         }
         Map<StatefulNode, Matrix> nodeStateSpace = sn.space;
+        sn.spaceHash = buildSpaceHashMap(nodeStateSpace);
 
         // Restore original infinite nservers values to prevent pollution for other solvers
         for (Map.Entry<Integer, Double> entry : savedInfNservers.entrySet()) {

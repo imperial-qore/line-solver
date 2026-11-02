@@ -560,13 +560,13 @@ SdrResult<T> pfqn_sdrmva(const Matrix<T>& S, const Matrix<T>& xi, const std::vec
     const SdrCoeff c0 = pfqn_sdrcoeff(sdr);
     for (std::size_t b = 1; b < c0.B; ++b)
         if (sdr.branch[b].size() != 1)
-            throw UnsupportedError("pfqn_sdrmva: every SDR branch must hold a single centre; the MVA "
+            throw UnsupportedError(ErrorKind{"RoutingStrategy_SDR"}, "pfqn_sdrmva: every SDR branch must hold a single centre; the MVA "
                                    "and convolution of Krzesinski (1987) Section 4 is stated that way "
                                    "and its general case is in an unpublished technical report. Use "
                                    "pfqn_sdr, which evaluates eq. (16) exactly for any branch topology");
     for (std::size_t t = 0; t < c0.T; ++t)
         if (sdr.C[t] >= 0.0)
-            throw UnsupportedError("pfqn_sdrmva: every C_t must be negative; Section 2.5 assumes it and "
+            throw UnsupportedError(ErrorKind{"RoutingStrategy_SDR"}, "pfqn_sdrmva: every C_t must be negative; Section 2.5 assumes it and "
                                    "Section 4 is written for C_t = -1");
 
     // Rescale each level to C_t = -1, which leaves eqs. (10) and (16) unchanged

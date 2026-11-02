@@ -176,6 +176,28 @@ public class SageRestEngine implements SymEngine {
             "/api/v1/fluid/odes"};
 
     /**
+     * Whether the service lists a capability in the {@code features} array of
+     * {@code /api/v1/info}. A service predating that array lists none.
+     *
+     * @param feature the capability name, e.g. "fluid_odes_constraints"
+     * @return true if the service reports it
+     * @throws IOException if the service is unreachable
+     */
+    public boolean hasFeature(String feature) throws IOException {
+        JsonObject info = info();
+        if (!info.has("features") || !info.get("features").isJsonArray()) {
+            return false;
+        }
+        JsonArray features = info.getAsJsonArray("features");
+        for (int i = 0; i < features.size(); i++) {
+            if (feature.equals(features.get(i).getAsString())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * Names the routes this client needs that the service does not serve.
      *
      * <p>A SERVICE CAN BE HEALTHY AND STILL TOO OLD, and that case used to reach
@@ -295,10 +317,39 @@ public class SageRestEngine implements SymEngine {
     @Override
     public FluidODEs fluidODEs(List<String> rhs, List<String> vars, List<String> want)
             throws IOException {
+        return fluidODEs(rhs, vars, want, null, null);
+    }
+
+    /** The /api/v1/info feature that says the service reads fluid/odes constraints. */
+    static final String FEATURE_FLUID_ODES_CONSTRAINTS = "fluid_odes_constraints";
+
+    /**
+     * {@inheritDoc}
+     *
+     * <p>A service older than 1.1.0 IGNORES the constraints, and a closed model's
+     * equilibria then form a continuum that it never finishes solving, so such a
+     * service is refused by name, from its {@code /api/v1/info} feature list,
+     * rather than left to run into the timeout.</p>
+     */
+    @Override
+    public FluidODEs fluidODEs(List<String> rhs, List<String> vars, List<String> want,
+                               List<String> constraints, String domain) throws IOException {
         JsonObject request = new JsonObject();
         request.add("rhs", toJsonArray(rhs));
         request.add("vars", toJsonArray(vars));
         request.add("want", toJsonArray(want));
+        if (constraints != null && !constraints.isEmpty()) {
+            if (want.contains("equilibria") && !hasFeature(FEATURE_FLUID_ODES_CONSTRAINTS)) {
+                throw new IOException("line-sage-rest /api/v1/fluid/odes failed [version]: the "
+                        + "line-sage-rest service at " + baseUrl + " predates constrained fluid "
+                        + "equilibria (needs image 1.1.0 or newer, built from io/sage); rebuild "
+                        + "or update the image");
+            }
+            request.add("constraints", toJsonArray(constraints));
+        }
+        if (domain != null) {
+            request.addProperty("domain", domain);
+        }
         JsonObject response = post("/api/v1/fluid/odes", request);
 
         String[][] jacobian = null;

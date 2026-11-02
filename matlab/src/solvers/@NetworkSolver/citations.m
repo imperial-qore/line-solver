@@ -32,7 +32,16 @@ tokens = {};
 % same name means different algorithms in different solvers ('mva' is
 % Reiser-Lavenberg under MVA and Reiser's convolution under NC)
 family = '';
-switch class(self)
+% an alias class (MVA < SolverMVA, NC < SolverNC, ...) answers as the solver it
+% aliases: switching on class(self) alone gave MVA(model).citations() no family
+solverClass = class(self);
+if ~strncmp(solverClass, 'Solver', 6)
+    sup = superclasses(self);
+    if ~isempty(sup) && strncmp(sup{1}, 'Solver', 6)
+        solverClass = sup{1};
+    end
+end
+switch solverClass
     case 'SolverCTMC'
         family = 'ctmc'; tokens{end+1} = 'ctmc';
     case 'SolverSSA'
@@ -299,6 +308,22 @@ if isa(self.model,'Network') && self.model.hasFork
     % synchronisation delay it charges is an order statistic, not a maximum
     if sn_has_quorum_join(self.model.getStruct)
         tokens{end+1} = 'quorum';
+    end
+end
+
+% the delayed-hit (retrieval-system) cache analyzers, when the model has one: both
+% MVA paths (open and closed) run the FPI, while NC evaluates the exact constant
+if any(strcmp(family, {'mva','nc'})) && isa(self.model,'Network')
+    snr = self.model.getStruct;
+    ci_cache = find(snr.nodetype == NodeType.Cache, 1);
+    if ~isempty(ci_cache) && isfield(snr.nodeparam{ci_cache}, 'retrievalSystemCapacity') ...
+            && ~isempty(snr.nodeparam{ci_cache}.retrievalSystemCapacity) ...
+            && any(snr.nodeparam{ci_cache}.retrievalSystemCapacity > 0)
+        if strcmp(family,'mva')
+            tokens{end+1} = 'retrieval.fpi';
+        else
+            tokens{end+1} = 'retrieval.exact';
+        end
     end
 end
 

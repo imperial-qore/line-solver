@@ -115,7 +115,7 @@ FJTsmCapacityResult<T> fj_tsm_capacity(unsigned s, const std::vector<T>& f,
     std::vector<unsigned> stack(K, 0);
     detail::tsm_states(r, s, 0, stack, out.states);
     const std::size_t ns = out.states.size();
-    if (ns == 0) throw NumericError("fj_tsm_capacity: no feasible execution state");
+    if (ns == 0) throw NumericError(ErrorKind{"Infeasible"}, "fj_tsm_capacity: no feasible execution state");
 
     // Variables [p_1..p_ns, Lambda], maximise Lambda
     lp::LpModel<T> lpm(ns + 1);
@@ -135,7 +135,7 @@ FJTsmCapacityResult<T> fj_tsm_capacity(unsigned s, const std::vector<T>& f,
 
     const lp::LpSolution<T> sol = lp::simplex_solve(lpm);
     if (!sol.ok())
-        throw NumericError(std::string("fj_tsm_capacity: the capacity linear program returned ") +
+        throw NumericError(ErrorKind{"NonConvergence"}, std::string("fj_tsm_capacity: the capacity linear program returned ") +
                            lp::lp_status_name(sol.status));
     out.Llp = sol.x[ns];
     out.prob.assign(sol.x.begin(), sol.x.begin() + static_cast<long>(ns));

@@ -1,5 +1,7 @@
 package jline.solvers.nc.handlers;
 
+import jline.io.LineUnsupportedException;
+import jline.io.ErrorId;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -78,7 +80,7 @@ public final class Solver_nc {
                 }
             }
             if (hasOpen) {
-                throw new RuntimeException("The 'is' importance-sampling method requires a closed queueing network. Use 'sampling' (pfqn_mci/pfqn_ls) for open or mixed models.");
+                throw new LineUnsupportedException(ErrorId.unsupported("OpenClass"), "The 'is' importance-sampling method requires a closed queueing network. Use 'sampling' (pfqn_mci/pfqn_ls) for open or mixed models.");
             }
         }
 
@@ -91,14 +93,14 @@ public final class Solver_nc {
         }
         if (!lcfsStats.isEmpty() && !lcfsprStats.isEmpty()) {
             if (lcfsStats.size() != 1 || lcfsprStats.size() != 1) {
-                throw new RuntimeException("LCFS NC requires exactly one LCFS and one LCFS-PR station.");
+                throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("Structure"), "LCFS NC requires exactly one LCFS and one LCFS-PR station.");
             }
             for (int i = 0; i < NK.getNumRows(); i++) {
-                if (Utils.isInf(NK.get(i))) throw new RuntimeException("LCFS NC requires a closed queueing network.");
+                if (Utils.isInf(NK.get(i))) throw new LineUnsupportedException(ErrorId.unsupported("OpenClass"), "LCFS NC requires a closed queueing network.");
             }
             return Solver_nc_lcfsqn.solver_nc_lcfsqn(sn, options, lcfsStats.get(0), lcfsprStats.get(0));
         } else if (!lcfsStats.isEmpty()) {
-            throw new RuntimeException("LCFS scheduling requires a paired LCFS-PR station.");
+            throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("Structure"), "LCFS scheduling requires a paired LCFS-PR station.");
         }
 
         Matrix V = new Matrix(sn.nstateful, K);
@@ -293,9 +295,25 @@ public final class Solver_nc {
                         for (int j = 0; j < closedChains.size(); j++) {
                             Qchain_i_closed.set(j, Qchain.get(i, closedChains.get(j)));
                         }
+                        double offered = lambda_open.mult(Lchain_i_open.transpose()).get(0);
+                        if (closedChains.isEmpty() && Double.isFinite(nservers.get(i)) && nservers.get(i) > 1) {
+                            // In an OPEN product-form network a station with c servers has the
+                            // exact M/M/c marginal, split over the classes by their offered
+                            // load (solver_nc.m). The mixed expression reads c only in its
+                            // denominator: an open M/M/3 (lambda 1.2, mu 1) came out at 2.0
+                            // against 1.294.
+                            if (offered > 0 && Lchain.get(i, r) > 0) {
+                                jline.api.qsys.Qsys_mmk.qsys_mmk(offered, 1.0, (int) nservers.get(i));
+                                double qtot = jline.io.Ret.qsys.W * offered;
+                                Qchain.set(i, r, qtot * lambda.get(r) * Lchain.get(i, r) / offered);
+                            } else {
+                                Qchain.set(i, r, 0.0);
+                            }
+                            continue;
+                        }
                         Qchain.set(i, r,
                                 lambda.get(r) * Lchain.get(i, r)
-                                        / (1 - lambda_open.mult(Lchain_i_open.transpose()).get(0) / nservers.get(i))
+                                        / (1 - offered / nservers.get(i))
                                         * (1 + Qchain_i_closed.elementSum()));
                     }
                 }

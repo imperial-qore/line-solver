@@ -88,6 +88,8 @@ ChainDemands<T> sn_get_demands_chain(const qn::NetworkStruct<T>& L) {
                 d.ST(i, r) = T(one / L.rates(i, r));
             }
             SCV(i, r) = L.scv(i, r);
+            // MATLAB: alphachain sums alpha over the classes whose SCV isfinite
+            scv_known[i][r] = std::isfinite(num_traits<T>::to_double(SCV(i, r)));
         }
 
     d.alpha = Matrix<T>(M, K, zero);
@@ -97,11 +99,17 @@ ChainDemands<T> sn_get_demands_chain(const qn::NetworkStruct<T>& L) {
     for (std::size_t c = 0; c < C; ++c) {
         const std::vector<std::size_t>& ic = L.inchain[c];
         const std::size_t rstat = L.classes[ic[0] - 1].refstat;
-        // denominator: the reference class's visits when the chain has one,
-        // otherwise the whole chain's visits at the reference station
+        // denominator: the reference class's visits when the chain has one
+        // AND that class visits the reference station (MATLAB's useRefClass:
+        // a ref class that never visits it gives a zero denominator, which
+        // would turn every Vchain into Inf and then into 0), otherwise the
+        // whole chain's visits at the reference station
         T den = zero;
         const std::size_t rsf = L.stateful_of_station(rstat) - 1;
-        if (L.refclass[c] > 0) {
+        const bool use_ref_class =
+            L.refclass[c] > 0 &&
+            num_traits<T>::to_double(L.visits[c](rsf, L.refclass[c] - 1)) > GlobalConstants::Zero;
+        if (use_ref_class) {
             den = L.visits[c](rsf, L.refclass[c] - 1);
         } else {
             for (std::size_t k : ic) den += L.visits[c](rsf, k - 1);
@@ -127,7 +135,8 @@ ChainDemands<T> sn_get_demands_chain(const qn::NetworkStruct<T>& L) {
     for (std::size_t c = 0; c < C; ++c) {
         const std::size_t rstat = L.classes[L.inchain[c][0] - 1].refstat;
         const T vref = d.Vchain(rstat - 1, c);
-        if (vref == zero) continue;  // MATLAB divides by 0 and clears below
+        // MATLAB: `if abs(vref) > GlobalConstants.Zero`, else the column is left as is
+        if (!(num_traits<T>::to_double(num_abs(vref)) > GlobalConstants::Zero)) continue;
         for (std::size_t i = 0; i < M; ++i) d.Vchain(i, c) = T(d.Vchain(i, c) / vref);
     }
     for (std::size_t i = 0; i < M; ++i)
@@ -158,7 +167,9 @@ ChainDemands<T> sn_get_demands_chain(const qn::NetworkStruct<T>& L) {
             bool bad = false;
             T st = zero;
             for (std::size_t k : ic) {
-                if (st_inf[i][k - 1] && d.alpha(i, k - 1) != zero) bad = true;
+                // MATLAB: ST(i,inchain) * alpha(i,inchain)' with an Inf entry is
+                // Inf or NaN (Inf * 0) either way, and STchain(~isfinite) = 0
+                if (st_inf[i][k - 1]) bad = true;
                 st += d.ST(i, k - 1) * d.alpha(i, k - 1);
             }
             if (open && i + 1 == rstat) {
@@ -166,16 +177,18 @@ ChainDemands<T> sn_get_demands_chain(const qn::NetworkStruct<T>& L) {
                 T lam = zero;
                 for (std::size_t k : ic)
                     if (!L.disabled[i][k - 1]) lam += L.rates(i, k - 1);
-                if (lam == zero)
-                    bad = true;
-                else
-                    st = T(num_traits<T>::from_int(1) / lam);
+                // MATLAB overwrites the dot product here, so only a zero total
+                // rate (1/0 = Inf, then cleared) makes this entry bad
+                bad = (lam == zero);
+                if (!bad) st = T(num_traits<T>::from_int(1) / lam);
             }
             d.STchain(i, c) = bad ? zero : st;
             d.Lchain(i, c) = T(d.Vchain(i, c) * d.STchain(i, c));
 
+            // MATLAB: alphachain = sum(alpha(i, inchain(isfinite(SCV(i, inchain)))))
             T ach = zero;
-            for (std::size_t k : ic) ach += d.alpha(i, k - 1);
+            for (std::size_t k : ic)
+                if (scv_known[i][k - 1]) ach += d.alpha(i, k - 1);
             if (ach > zero) {
                 T s = zero;
                 for (std::size_t k : ic) s += SCV(i, k - 1) * d.alpha(i, k - 1);
@@ -234,7 +247,7 @@ ClassResults<T> sn_deaggregate_chain_results(const qn::NetworkStruct<T>& L, cons
         const std::vector<std::size_t>& ic = L.inchain[c];
         const bool open = std::isinf(d.Nchain[c]);
         if (open && L.sinkNode == 0)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Topology"},
                 "sn_deaggregate_chain_results: an open chain needs the Sink node visits, and this "
                 "layer has no Sink node to read them from");
         for (std::size_t kk : ic) {
@@ -244,6 +257,9 @@ ClassResults<T> sn_deaggregate_chain_results(const qn::NetworkStruct<T>& L, cons
             const T vref = d.Vchain(rstat - 1, c);
             for (std::size_t i = 0; i < M; ++i) {
                 const double S = L.stations[i].nservers;
+                const T share = (d.STchain(i, c) > zero)
+                                    ? T(d.alpha(i, k) * d.ST(i, k) / d.STchain(i, c))
+                                    : d.alpha(i, k);
                 if (vref != zero) {
                     const T base = T(d.ST(i, k) * (Xchain[c] * d.Vchain(i, c) / vref) *
                                      d.alpha(i, k));
@@ -252,12 +268,17 @@ ClassResults<T> sn_deaggregate_chain_results(const qn::NetworkStruct<T>& L, cons
                     } else if (Uchain.rows() == 0) {
                         r.U(i, k) = T(base / num_traits<T>::from_double(S));
                     } else {
-                        r.U(i, k) = T(Uchain(i, c) * d.alpha(i, k));
+                        // busy time splits by the class's share of the chain DEMAND
+                        // (alpha*ST/STchain), an identity; alpha alone held only for
+                        // equal service times (sn_deaggregate_chain_results.m)
+                        r.U(i, k) = T(Uchain(i, c) * share);
                     }
                 }
                 if (d.Lchain(i, c) > zero) {
                     if (Qchain.rows() > 0) {
-                        r.Q(i, k) = T(Qchain(i, c) * d.alpha(i, k));
+                        // within a product-form chain the classes at a station split
+                        // the chain's jobs by demand, not by visits
+                        r.Q(i, k) = T(Qchain(i, c) * share);
                     } else if (d.STchain(i, c) != zero && vref != zero) {
                         r.Q(i, k) = T(Rchain(i, c) * d.ST(i, k) / d.STchain(i, c) * Xchain[c] *
                                       d.Vchain(i, c) / vref * d.alpha(i, k));
@@ -297,6 +318,16 @@ struct PfChainParams {
     std::vector<double> S;       ///< (Mq) server counts
     std::vector<std::size_t> queue_stations;  ///< 1-based
     std::vector<std::size_t> delay_stations;  ///< 1-based
+    /**
+     * The reference's 5th output, `mu` of sn_get_product_form_params:
+     * (Mq x ceil(sum finite N) + max S) with mu(i, n) = min(n, nservers_i).
+     */
+    Matrix<T> mu;
+    /**
+     * The reference's 7th output: `Vchain` with the Source and Join station
+     * rows removed, (M - #Source - #Join) x C.
+     */
+    Matrix<T> V;
 };
 
 /**
@@ -323,7 +354,21 @@ PfChainParams<T> sn_get_product_form_chain_params(const qn::NetworkStruct<T>& L,
         for (std::size_t a = 0; a < p.delay_stations.size(); ++a)
             p.Z(a, c) = d.Lchain(p.delay_stations[a] - 1, c);
     }
+    // MATLAB: `if isempty(Z), Z = 0*N; end`, a 1 x C row of zeros
+    if (p.delay_stations.empty()) p.Z = Matrix<T>(1, L.nchains, zero);
     p.N = d.Nchain;
+
+    // The reference's `V`: Vchain with the Source and Join rows dropped.
+    {
+        std::vector<std::size_t> keep;
+        for (std::size_t i = 0; i < L.nstations; ++i)
+            if (L.stations[i].nodetype != qn::NodeType::Source &&
+                L.stations[i].nodetype != qn::NodeType::Join)
+                keep.push_back(i);
+        p.V = Matrix<T>(keep.size(), L.nchains, zero);
+        for (std::size_t a = 0; a < keep.size(); ++a)
+            for (std::size_t c = 0; c < L.nchains; ++c) p.V(a, c) = d.Vchain(keep[a], c);
+    }
 
     // An open class contributes the Source's rate for it, a closed one nothing. A
     // disabled pair contributes nothing either, which is where MATLAB's 'omitnan' sum
@@ -343,6 +388,24 @@ PfChainParams<T> sn_get_product_form_chain_params(const qn::NetworkStruct<T>& L,
 
     for (std::size_t a = 0; a < p.queue_stations.size(); ++a)
         p.S.push_back(L.stations[p.queue_stations[a] - 1].nservers);
+
+    // `mu` of sn_get_product_form_params: (Mq x ceil(Nct) + max finite S), with
+    // mu(ist, n) = min(n, nservers_ist); Nct is the closed population.
+    {
+        double nct = 0.0;
+        for (std::size_t r = 0; r < L.nclasses; ++r)
+            if (std::isfinite(L.classes[r].population)) nct += L.classes[r].population;
+        double maxS = 0.0;
+        for (std::size_t a = 0; a < p.S.size(); ++a)
+            if (std::isfinite(p.S[a]) && p.S[a] > maxS) maxS = p.S[a];
+        const std::size_t width = static_cast<std::size_t>(std::ceil(nct)) +
+                                  static_cast<std::size_t>(maxS);
+        p.mu = Matrix<T>(p.queue_stations.size(), width, num_traits<T>::from_int(1));
+        for (std::size_t a = 0; a < p.queue_stations.size(); ++a)
+            for (std::size_t n = 1; n <= width; ++n)
+                p.mu(a, n - 1) = num_traits<T>::from_double(
+                    std::min<double>(static_cast<double>(n), p.S[a]));
+    }
     return p;
 }
 

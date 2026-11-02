@@ -30,6 +30,15 @@ for ist=1:M
         mu(ist,1:sum(Nchain)) = min(1:sum(Nchain), nservers(ist)*ones(1,sum(Nchain)));
     end
 end
+% a load-dependent station scales its rate by lldscaling(n) on top of the server count (see solver_nc_marg)
+if isfield(sn,'lldscaling') && ~isempty(sn.lldscaling)
+    Nt = sum(Nchain);
+    for ist=1:M
+        lld = sn.lldscaling(ist,:);
+        lld = [lld, repmat(lld(end), 1, max(0, Nt-numel(lld)))];
+        mu(ist,1:Nt) = mu(ist,1:Nt) .* lld(1:Nt);
+    end
+end
 state = sn.state;
 
 switch options.method

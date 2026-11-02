@@ -39,9 +39,11 @@
  */
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -59,6 +61,7 @@
 #include "line/solvers/map_env.h"
 #include "line/solvers/map_env_stages.h"
 #include "line/solvers/mva/solver_mva_runner.h"
+#include "line/util/expm.h"
 
 namespace line {
 namespace examples {
@@ -770,6 +773,324 @@ void renv_lqn_twostages() {
              ? "PASS: ENV-over-LQN meanfield ran; throughput bracketed, monotone in P(UP), "
                "3-stage bracketed."
              : "FAIL: ENV-over-LQN violated one of conservation, bracketing or monotonicity.");
+}
+
+// ---------------------------------------------------------------------------
+// renv_lqn_attackgraph
+// ---------------------------------------------------------------------------
+
+namespace {
+
+// The attack model of passage_attackgraph_redundancy (advanced/passageTime.cpp),
+// copied rather than shared: each example file is its own translation unit and
+// keeps its helpers in an anonymous namespace.
+
+/** One step of an attack plan: privilege, server type, server copy (1-based), mean time [h]. */
+struct AgStep {
+    std::string priv, type;
+    int copy;
+    double tau;
+    bool rep;
+};
+
+/** An attack plan: its probability and the fixed sequence of steps. */
+struct AgPlan {
+    double weight;
+    std::vector<AgStep> steps;
+};
+
+/** An attack outcome: an end state of the chain and the servers it disrupts [SA SAA SD DB]. */
+struct AgOutcome {
+    std::size_t state;
+    std::array<int, 4> down;
+};
+
+/** Obtain PRIVS on COPIES servers of TYPE, one server after the other. */
+void ag_step(std::vector<AgStep>& st, std::vector<std::string>& used, const std::vector<std::string>& privs,
+             const std::vector<std::string>& vulns, const std::string& type, int copies) {
+    for (int j = 1; j <= copies; ++j)
+        for (std::size_t q = 0; q < privs.size(); ++q) {
+            double tau;
+            if (j > 1) tau = 4.0;                         // same exploit on an identical server
+            else if (std::find(used.begin(), used.end(), vulns[q]) != used.end())
+                tau = 6.0;                                // vulnerability already exploited elsewhere
+            else tau = 24.0;
+            st.push_back({privs[q], type, j, tau, j > 1});
+            used.push_back(vulns[q]);
+        }
+}
+
+void ag_sa_part(std::vector<AgStep>& st, std::vector<std::string>& used, const std::array<int, 4>& x,
+                const std::string& cap, const std::vector<std::string>& preg,
+                const std::vector<std::string>& vreg, const std::vector<std::string>& palt,
+                const std::vector<std::string>& valt) {
+    if (cap == "reg" || cap == "both") ag_step(st, used, preg, vreg, "SA", x[0]);
+    if (cap == "alt" || cap == "both") ag_step(st, used, palt, valt, "SAA", x[1]);
+}
+
+std::vector<AgStep> ag_db_part(std::vector<AgStep> st, std::vector<std::string> used,
+                               const std::array<int, 4>& x) {
+    ag_step(st, used, {"P7"}, {"V4"}, "net", 1);
+    ag_step(st, used, {"P8", "P9"}, {"V5", "V6"}, "SD", 1);  // one database server is a stepping stone
+    ag_step(st, used, {"P11"}, {"V9"}, "DB", x[3]);
+    return st;
+}
+
+/**
+ * Scenario 1: WebLogic exploits on the application servers. Scenario 2: the
+ * database through the admin LAN. Scenario 3: the application servers through
+ * their OS, then the database, reusing V4-V6.
+ */
+std::vector<AgPlan> ag_attack_plans(const std::array<int, 4>& x) {
+    const std::vector<std::string> caps =
+        x[1] > 0 ? std::vector<std::string>{"reg", "alt", "both"} : std::vector<std::string>{"reg"};
+    std::vector<AgPlan> plans;
+    std::vector<AgStep> st;
+    std::vector<std::string> used;
+    ag_step(st, used, {"P3"}, {"V3"}, "net", 1);  // never used by scenario 1
+    for (const std::string& cap : caps) {
+        const double wc = 1.0 / 3.0 / double(caps.size());
+        std::vector<AgStep> st1;
+        std::vector<std::string> used1;
+        ag_sa_part(st1, used1, x, cap, {"P1", "P2"}, {"V1", "V2"}, {"P1A", "P2A"}, {"V1A", "V2A"});
+        plans.push_back({wc, st1});
+        std::vector<AgStep> st3 = st;
+        std::vector<std::string> used3 = used;
+        ag_step(st3, used3, {"P4"}, {"V4"}, "net", 1);
+        ag_sa_part(st3, used3, x, cap, {"P5", "P6"}, {"V5", "V6"}, {"P5A", "P6A"}, {"V5A", "V6A"});
+        plans.push_back({wc, ag_db_part(st3, used3, x)});
+    }
+    plans.push_back({1.0 / 3.0, ag_db_part(st, used, x)});  // no diversified server on this path
+    return plans;
+}
+
+/** Servers made unavailable by the disruptive privileges held in steps [0, k): [SA SAA SD DB]. */
+std::array<int, 4> ag_disrupted(const std::vector<AgStep>& steps, std::size_t k, const std::array<int, 4>& x) {
+    const std::vector<std::string> tgt[4] = {{"P2", "P6"}, {"P2A", "P6A"}, {"P9"}, {"P11"}};
+    const char* type[4] = {"SA", "SAA", "SD", "DB"};
+    std::array<int, 4> down{0, 0, 0, 0};
+    for (int t = 0; t < 4; ++t) {
+        std::vector<bool> hit(x[t], false);
+        for (std::size_t a = 0; a < k; ++a)
+            if (steps[a].type == type[t] &&
+                std::find(tgt[t].begin(), tgt[t].end(), steps[a].priv) != tgt[t].end())
+                hit[steps[a].copy - 1] = true;
+        down[t] = int(std::count(hit.begin(), hit.end(), true));
+    }
+    return down;
+}
+
+/**
+ * One path per (scenario, capability) plan, with a detection exit after every
+ * detectable step; the paths share nothing, so Q is block diagonal.
+ */
+Matrix<double> ag_attack_chain(const std::array<int, 4>& x, double pd, int caseNo,
+                               std::vector<double>& pi0, std::vector<AgOutcome>& outc) {
+    const std::vector<AgPlan> plans = ag_attack_plans(x);
+    struct Arc { std::size_t i, j; double rate; };
+    std::vector<Arc> arcs;
+    std::vector<std::size_t> start;
+    std::vector<double> wplan;
+    std::size_t n = 0;
+    outc.clear();
+    for (const AgPlan& p : plans) {
+        const std::vector<AgStep>& steps = p.steps;
+        std::size_t s = n++;  // state before the first step
+        start.push_back(s);
+        wplan.push_back(p.weight);
+        for (std::size_t k = 0; k < steps.size(); ++k) {
+            const double rate = 1.0 / steps[k].tau;
+            const bool detectable = k > 0 && (!steps[k].rep || caseNo == 2);
+            const std::size_t nxt = n++;
+            if (detectable) {
+                const std::size_t det = n++;
+                arcs.push_back({s, nxt, (1.0 - pd) * rate});
+                arcs.push_back({s, det, pd * rate});
+                outc.push_back({det, ag_disrupted(steps, k, x)});
+            } else {
+                arcs.push_back({s, nxt, rate});
+            }
+            s = nxt;
+        }
+        outc.push_back({s, ag_disrupted(steps, steps.size(), x)});
+    }
+    Matrix<double> Q(n, n, 0.0);
+    for (const Arc& a : arcs) {
+        Q(a.i, a.j) += a.rate;
+        Q(a.i, a.i) -= a.rate;
+    }
+    pi0.assign(n, 0.0);
+    for (std::size_t i = 0; i < start.size(); ++i) pi0[start[i]] = wplan[i];
+    return Q;
+}
+
+std::string ag_mat2str(const std::array<int, 4>& v) {
+    std::string s = "[";
+    for (std::size_t i = 0; i < v.size(); ++i) s += (i ? " " : "") + std::to_string(v[i]);
+    return s + "]";
+}
+
+/** Clients -> application tier (SA + SAA servers) -> database servers -> database. */
+lqn::LqnStruct<double> ag_three_tier_lqn(const std::array<int, 4>& a) {
+    const double inf = std::numeric_limits<double>::infinity();
+    lqn::LqnBuilder<double> b;
+    b.processor("ClientHost", inf, SchedStrategy::INF);
+    b.processor("AppServers", a[0] + a[1], SchedStrategy::PS);
+    b.processor("DBServers", a[2], SchedStrategy::PS);
+    b.processor("Databases", a[3], SchedStrategy::PS);
+    b.task("Clients", 260, SchedStrategy::REF, "ClientHost");
+    b.think_time("Clients", D::exp_mean(7.0));
+    b.task("App", inf, SchedStrategy::INF, "AppServers");
+    b.task("DBServer", inf, SchedStrategy::INF, "DBServers");
+    b.task("DB", inf, SchedStrategy::INF, "Databases");
+    b.entry("Browse", "Clients");
+    b.entry("Serve", "App");
+    b.entry("Query", "DBServer");
+    b.entry("Access", "DB");
+    b.activity("Request", Immediate(), "Clients");
+    b.bound_to("Request", "Browse");
+    b.sync_call("Request", "Serve", 1.0);
+    b.activity("Render", D::exp_mean(0.05), "App");
+    b.bound_to("Render", "Serve");
+    b.sync_call("Render", "Query", 1.0);
+    b.replies_to("Render", "Serve");
+    b.activity("Plan", D::exp_mean(0.04), "DBServer");
+    b.bound_to("Plan", "Query");
+    b.sync_call("Plan", "Access", 1.0);
+    b.replies_to("Plan", "Query");
+    b.activity("Read", D::exp_mean(0.02), "DB");
+    b.bound_to("Read", "Access");
+    b.replies_to("Read", "Access");
+    return b.build();
+}
+
+/** Client throughput of the LQN with availability a, solved once per vector (SolverLN over MVA layers). */
+double ag_stage_tput(const std::array<int, 4>& a, std::map<std::array<int, 4>, double>& cache) {
+    const auto it = cache.find(a);
+    if (it != cache.end()) return it->second;
+    const lqn::LqnStruct<double> model = ag_three_tier_lqn(a);
+    ln::SolverLN<double> s(model, ln::LnOptions());
+    const ln::LnSolution<double> r = s.get_ensemble_avg();
+    const double X = r.TN[model.tshift + 1];  // the reference task Clients
+    cache[a] = X;
+    return X;
+}
+
+/**
+ * Stages 0..n-1 are the states of the attack chain; an outcome state that took
+ * servers out runs the disrupted LQN until repair, then moves to the absorbing
+ * restored stage n. A stage holds its LQN by value, so stages with the same
+ * availability carry equal copies rather than one shared object.
+ */
+Env ag_attack_environment(const std::array<int, 4>& x, double pd, int caseNo, double tr,
+                          std::vector<double>& pi0, std::vector<std::array<int, 4>>& avail) {
+    std::vector<AgOutcome> outc;
+    const Matrix<double> Q = ag_attack_chain(x, pd, caseNo, pi0, outc);
+    const std::size_t n = Q.rows();
+    avail.assign(n + 1, x);
+    for (const AgOutcome& o : outc)
+        for (int t = 0; t < 4; ++t) avail[o.state][t] = x[t] - o.down[t];
+    std::map<std::array<int, 4>, lqn::LqnStruct<double>> models;
+    Env env("AttackGraph", n + 1);
+    for (std::size_t e = 0; e <= n; ++e) {
+        if (!models.count(avail[e])) models[avail[e]] = ag_three_tier_lqn(avail[e]);
+        env.set_lqn_stage(e, "S" + std::to_string(e + 1), ag_mat2str(avail[e]), models[avail[e]]);
+    }
+    for (std::size_t i = 0; i < n; ++i)
+        for (std::size_t j = 0; j < n; ++j)
+            if (j != i && Q(i, j) > 0.0) env.add_transition(i, j, Exp(Q(i, j)));
+    for (const AgOutcome& o : outc)
+        if (o.down != std::array<int, 4>{0, 0, 0, 0}) env.add_transition(o.state, n, Exp(1.0 / tr));
+    pi0.push_back(0.0);
+    return env;
+}
+
+/** Probability of each stage at time T, from the same exponential arcs. */
+std::vector<double> ag_expm_final(const Env& env, const std::vector<double>& pi0, double T) {
+    const std::size_t E = pi0.size();
+    Matrix<double> A(E, E, 0.0);
+    for (std::size_t e = 0; e < E; ++e)
+        for (std::size_t h = 0; h < E; ++h) {
+            if (h == e) continue;
+            const env::EnvArc<double>& a = env.arc(e, h);
+            if (!a.enabled || a.dist.disabled) continue;
+            A(e, h) = T / a.dist.mean;
+            A(e, e) -= T / a.dist.mean;
+        }
+    const Matrix<double> Z = expm(A);
+    std::vector<double> p(E, 0.0);
+    for (std::size_t h = 0; h < E; ++h)
+        for (std::size_t e = 0; e < E; ++e) p[h] += pi0[e] * Z(e, h);
+    return p;
+}
+
+}  // namespace
+
+/**
+ * An attack graph driving a layered queueing network, inspired by J. Soikkeli,
+ * G. Casale, L. Munoz-Gonzalez, E. C. Lupu, "Redundancy Planning for Cost
+ * Efficient Resilience to Cyber Attacks", IEEE TDSC 2023.
+ *
+ * The attack model is the one of passage_attackgraph_redundancy: each scenario
+ * is a plan of exploits, step k takes an exponential time of mean tau and is
+ * detected with probability pd, and every end state of the chain is an outcome
+ * in which the attacker disrupts the servers it holds. Here the chain becomes a
+ * random ENVIRONMENT. Every state of the chain is a stage; while the attack is
+ * in progress the service runs at full capacity, an outcome takes the disrupted
+ * servers out for an exponential repair time of mean tr, and the restored and
+ * contained stages are ABSORBING. SolverENV method `occupation` solves it: each
+ * stage LQN is solved in steady state (SolverLN over MVA layers) and weighted by
+ * the time the environment is expected to spend there over [0,T], starting from
+ * the scenario weights in `EnvOptions::env_init`; `env::stage_occupation` is
+ * `getStageOccupation`.
+ *
+ * The service is a three-tier LQN: 260 clients call an application tier whose
+ * processor multiplicity is the number of available application servers
+ * (regular plus alternative), which calls a database-server tier, which calls
+ * the database. A tier with no server left has multiplicity 0 and stops the
+ * service. A stage counts as DOWNTIME when its throughput falls below 90% of the
+ * undisrupted one.
+ *
+ * Twin of matlab/examples/advanced/randomEnv/renv_lqn_attackgraph.m.
+ */
+void renv_lqn_attackgraph() {
+    const double pd = 0.3;   // detection probability of a detectable step
+    const double T = 720.0;  // horizon [h]: one month
+    const int caseNo = 1;    // repeats on identical servers are not detectable
+    std::map<std::array<int, 4>, double> Xcache;
+    const double Xref = ag_stage_tput({2, 0, 3, 1}, Xcache);
+    std::printf("Undisrupted throughput Xref = %.4f req/s, downtime when X < %.4f\n\n", Xref, 0.9 * Xref);
+    std::printf("%-14s %-6s %-8s %-14s %-12s %s\n", "allocation", "tr[h]", "stages", "E[X]/Xref",
+                "E[down] [h]", "P(in repair at T)");
+    const std::array<int, 4> allocs[2] = {{2, 0, 3, 1}, {2, 2, 3, 1}};
+    for (const std::array<int, 4>& x : allocs)
+        for (double tr : {10.0, 72.0}) {
+            std::vector<double> pi0;
+            std::vector<std::array<int, 4>> avail;
+            Env env = ag_attack_environment(x, pd, caseNo, tr, pi0, avail);
+            env::EnvOptions o;
+            o.method = "occupation";
+            o.env_timespan_start = 0.0;
+            o.env_timespan_end = T;
+            o.env_init = pi0;
+            o.lqn = ln::LnOptions();  // SolverLN over MVA layers, as the reference's factory
+            env::solver_env(env, o);
+            std::vector<double> occ, w;
+            env::stage_occupation(env, o, occ, w);
+            double ex = 0.0, down = 0.0;
+            for (std::size_t e = 0; e < occ.size(); ++e) {
+                const double X = ag_stage_tput(avail[e], Xcache);
+                ex += w[e] * X;
+                if (X < 0.9 * Xref) down += occ[e];
+            }
+            const std::vector<double> Q = ag_expm_final(env, pi0, T);
+            double prep = 0.0;
+            for (std::size_t e = 0; e < Q.size(); ++e)
+                for (int t = 0; t < 4; ++t)
+                    if (avail[e][t] < x[t]) { prep += Q[e]; break; }
+            std::printf("%-14s %-6g %-8zu %-14.4f %-12.2f %.4f\n", ag_mat2str(x).c_str(), tr, occ.size(),
+                        ex / Xref, down, prep);
+        }
 }
 
 // ---------------------------------------------------------------------------
@@ -1599,6 +1920,7 @@ LINE_EXAMPLE("advanced/randomEnv", renv_threestages_repairmen);
 LINE_EXAMPLE("advanced/randomEnv", renv_fourstages_repairmen);
 LINE_EXAMPLE("advanced/randomEnv", renv_node_breakdown);
 LINE_EXAMPLE("advanced/randomEnv", renv_lqn_twostages);
+LINE_EXAMPLE("advanced/randomEnv", renv_lqn_attackgraph);
 LINE_EXAMPLE("advanced/randomEnv", renv_container_terminal);
 LINE_EXAMPLE("advanced/randomEnv", renv_rotterdam_blending);
 

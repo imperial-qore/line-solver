@@ -3,7 +3,17 @@ function line_error(caller, msg, varargin)
 %
 %   LINE_ERROR(CALLER, MSG, ...) throws an error with CALLER's name and
 %   message, including the source file and line number, in plain text (no
-%   hyperlink). Extra arguments are passed to sprintf to format MSG.
+%   hyperlink). Extra arguments are passed to sprintf to format MSG. The
+%   identifier is the legacy, unclassified 'LINE:Error'.
+%
+%   LINE_ERROR(ID, CALLER, MSG, ...) throws the same message under ID, an
+%   identifier of the cross-codebase error vocabulary 'LINE:<category>:<kind>'
+%   with category one of unsupported, numerical, input, external, internal
+%   (see _kb/17-error-vocabulary.md), e.g.
+%       line_error('LINE:unsupported:Cache', mfilename, 'msg')
+%   A malformed ID is itself thrown as 'LINE:internal:BadErrorId'. Java, Python
+%   and C++ carry the same identifiers, so callers match on ME.identifier (or
+%   line_error_is) rather than on the message text.
 %
 %   The exception carries NO MATLAB stack, so the console shows the message
 %   alone rather than the chain of internal frames that led to it. Every
@@ -21,6 +31,21 @@ function line_error(caller, msg, varargin)
 
 %   Copyright (c) 2012-2026, Imperial College London
 %   All rights reserved.
+
+errId = 'LINE:Error';
+if strncmp(caller, 'LINE:', 5)
+    errId = caller;
+    caller = msg;
+    if isempty(varargin)
+        msg = '';
+    else
+        msg = varargin{1};
+        varargin(1) = [];
+    end
+    if isempty(regexp(errId, '^LINE:(unsupported|numerical|input|external|internal):[A-Za-z][A-Za-z0-9_]*$', 'once'))
+        errId = 'LINE:internal:BadErrorId';
+    end
+end
 
 if coder.target('MATLAB')
     if ~isempty(varargin)
@@ -48,12 +73,12 @@ if coder.target('MATLAB')
     % formatted, and a Windows path in it ("C:\Users\...") would otherwise
     % be read as escape sequences and mangled or rejected.
     if showStack
-        error('LINE:Error', '%s', errStr);
+        error(errId, '%s', errStr);
     else
         % error() takes the struct's stack verbatim instead of capturing the
         % current one. It must be m-by-1, so a 0-by-0 empty is rejected.
         err.message = errStr;
-        err.identifier = 'LINE:Error';
+        err.identifier = errId;
         err.stack = reshape(struct('file',{},'name',{},'line',{}), 0, 1);
         error(err);
     end

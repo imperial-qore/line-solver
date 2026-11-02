@@ -29,10 +29,12 @@
  * Erlang one.
  *
  * The MATLAB 'general' mode, which takes an arbitrary survival function
- * handle and integrates its tail to infinity by adaptive quadrature after a
- * doubling search for the truncation point, is NOT ported: the truncation
- * search has no termination guarantee for a heavy tail and the JAR omits it
- * too. Callers with a specific tail should use fj_order_stat.
+ * handle, locates mK by a doubling bracket and a root search, and integrates
+ * the tail by quadrature after a doubling search for the truncation point, is
+ * ported as fj_char_max_general(K, S_X) below (a distinct name, since a callable
+ * argument would be ambiguous with the exponential overload). The reference's
+ * doubling searches have no termination guarantee on a heavy tail; the port
+ * caps the bracket search and refuses, where the reference would loop.
  */
 
 #include "line/api/fj/fj_harmonic.h"
@@ -91,6 +93,54 @@ FJCharMaxResult<T> fj_char_max(unsigned K, unsigned k, const T& mu) {
 
     const T MK = (kt / mu) * (one + Kt * detail::num_exp(T(-mu * mK)) * num_pow_int(T(mu * mK), k) /
                                         num_factorial<T>(k));
+    return {MK, mK};
+}
+
+/**
+ * General branch, the reference's dist_type 'general': the survival function
+ * S_X(x) = P(X > x) of the parallel tasks, as a callable.
+ *
+ * mK solves S_X(mK) = 1/K on [0, u] with u doubled from 1 until S_X(u) <= 1/K
+ * (fzero, here bisection as in the other branches), and
+ * MK = mK + K * int_{mK}^{upper} S_X(x) dx with upper doubled from 1 until
+ * S_X(upper) <= 1e-10 (at most 100 doublings, as in the reference), the
+ * integral by the tree's composite Simpson rule.
+ *
+ * @param K   number of samples, K >= 1
+ * @param S_X survival function, S_X(0) = 1, nonincreasing
+ * @return    [MK, mK]
+ */
+template <class T, class F>
+FJCharMaxResult<T> fj_char_max_general(unsigned K, const F& S_X) {
+    static_assert(num_traits<T>::has_transcendental,
+                  "fj_char_max requires transcendental arithmetic");
+    detail::require_positive_K(K, "fj_char_max");
+    const T zero = num_traits<T>::from_int(0), one = num_traits<T>::from_int(1);
+    const T two = num_traits<T>::from_int(2);
+    const T Kt = num_traits<T>::from_int(static_cast<long>(K));
+    const T target = one / Kt;
+
+    // find_mK_general: upper doubled until S_X(upper) <= 1/K
+    T upper = one;
+    unsigned guard = 0;
+    while (S_X(upper) > target) {
+        upper *= two;
+        if (++guard > 1000)
+            throw NumericError(ErrorKind{"NonConvergence"}, "fj_char_max: the survival function does not fall below 1/K");
+    }
+    const T mK = detail::bisect<T>([&](const T& x) { return T(S_X(x) - target); }, zero, upper,
+                                   "fj_char_max");
+
+    // find_upper_limit(S_X, 1e-10): at most 100 doublings from 1
+    T ulim = one;
+    const T tail_target = num_traits<T>::from_double(1e-10);
+    for (unsigned it = 0; it < 100; ++it) {
+        if (S_X(ulim) <= tail_target) break;
+        ulim *= two;
+    }
+    T tail_integral = zero;
+    if (ulim > mK) tail_integral = detail::simpson<T>([&](const T& x) { return T(S_X(x)); }, mK, ulim);
+    const T MK = T(mK + Kt * tail_integral);
     return {MK, mK};
 }
 

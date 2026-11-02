@@ -40,6 +40,8 @@ public final class Q_CT_MAP_MAP_1 {
         if (D0.getNumCols() != ms || D1.getNumRows() != ms || D1.getNumCols() != ms) {
             throw new IllegalArgumentException("Service process matrices must be ms x ms");
         }
+        Q_ParsePara.ctMap(C0, "C0", C1, "C1");
+        Q_ParsePara.ctMap(D0, "D0", D1, "D1");
 
         // Test the load of the queue
         Matrix invC0 = C0.scale(-1.0).inv();
@@ -123,9 +125,8 @@ public final class Q_CT_MAP_MAP_1 {
             while (Matrix.infNorm(Told.sub(Tnew)) > 1e-10) {
                 Told = Tnew.copy();
 
-                // Solve: vec(L) = -vec(I) * (kron(T',I) + kron(I,C0eye))^{-1}
-                Matrix kronTI = Tnew.transpose().kron(Matrix.eye(mtot));
-                Matrix system = kronTI.add(eyeC0eye);
+                // MATLAB: L=-vec(I)'*M^(-1), M=kron(Tnew',I)+eyeC0eye, i.e. M'*L'=-vec(I); then L=reshape(L,mtot,mtot)'
+                Matrix system = Tnew.transpose().kron(Matrix.eye(mtot)).add(eyeC0eye).transpose();
                 Matrix negEyeVec = new Matrix(mtot * mtot, 1);
                 for (int i = 0; i < mtot; i++) {
                     negEyeVec.set(i * mtot + i, 0, -1.0);
@@ -136,7 +137,7 @@ public final class Q_CT_MAP_MAP_1 {
                 L = new Matrix(mtot, mtot);
                 for (int i = 0; i < mtot; i++) {
                     for (int j = 0; j < mtot; j++) {
-                        L.set(i, j, Lvec.get(j * mtot + i, 0));
+                        L.set(i, j, Lvec.get(i * mtot + j, 0));
                     }
                 }
 
@@ -213,7 +214,7 @@ public final class Q_CT_MAP_MAP_1 {
             waitAlpha.set(0, i, waitAlphaFull.get(nonzIndices.get(i), 0));
         }
 
-        return new MAPMAP1Result(ql, sojAlpha.transpose(), waitAlpha.transpose(), Smat);
+        return new MAPMAP1Result(ql, sojAlpha, waitAlpha, Smat); // 1 x nz rows, as MATLAB
     }
 
     public static MAPMAP1Result qCtMapMap1(Matrix C0, Matrix C1, Matrix D0, Matrix D1) {

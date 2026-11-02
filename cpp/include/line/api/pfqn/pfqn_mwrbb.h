@@ -215,7 +215,7 @@ MwrbbBounds<T> pfqn_mwrbb(const Matrix<T>& V, const Matrix<T>& S, const std::vec
                 }
                 DEN += V(k, c) * detail::mwrbb_station_wrest(k, c, V, S, N, fup, fc, sc, pr);
             }
-            if (DEN == zero) throw NumericError("pfqn_mwrbb: zero cycle time in the lower bound");
+            if (DEN == zero) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_mwrbb: zero cycle time in the lower bound");
             T val = T(T(one - Bh) / DEN);
             if (val < zero) val = zero;
             if (val > flo[c]) flo[c] = val;

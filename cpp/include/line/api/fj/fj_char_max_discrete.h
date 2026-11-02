@@ -108,7 +108,7 @@ FJCharMaxDiscreteResult<T> fj_char_max_discrete(unsigned K, FJDiscreteDist dist,
     for (std::size_t k = 0; k <= kmax; ++k)
         if (tail[k] <= thr) { mk = k; break; }
     if (mk > kmax)
-        throw NumericError("fj_char_max_discrete: the Poisson lattice truncation never reached 1/K");
+        throw NumericError(ErrorKind{"NonConvergence"}, "fj_char_max_discrete: the Poisson lattice truncation never reached 1/K");
     out.mK = static_cast<unsigned>(mk);
     const T tail_prev = (mk == 0) ? one : tail[mk - 1];
     out.MK = num_traits<T>::from_int(static_cast<long>(mk)) *

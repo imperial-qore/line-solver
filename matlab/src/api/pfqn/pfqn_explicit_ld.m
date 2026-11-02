@@ -92,7 +92,7 @@ if nargin<5 || isempty(method)
     method = 'auto';
 end
 if ~any(strcmp(method,{'auto','distinct','repeated'}))
-    line_error(mfilename,'Unrecognized method, use ''auto'', ''distinct'' (Eq. 15) or ''repeated'' (Eq. 16).');
+    line_error('LINE:unsupported:Method', mfilename,'Unrecognized method, use ''auto'', ''distinct'' (Eq. 15) or ''repeated'' (Eq. 16).');
 end
 if sum(N)<0
     lG = -Inf; G = 0; method = 'distinct';

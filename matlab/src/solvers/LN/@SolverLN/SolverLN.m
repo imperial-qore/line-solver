@@ -45,7 +45,7 @@ classdef SolverLN < EnsembleSolver
         % Stochastic iteration (Robbins-Monro / Polyak-Ruppert) state,
         % used when one or more layer solvers return noisy estimates
         stochiter_mode;     % resolved mode: 'rm' | 'crn' | 'off'
-        stochiter_auto;     % true if mode was resolved from 'auto'
+        stochiter_auto;     % true if mode was resolved from 'auto' or 'rm'
         stochiter_start;    % iteration at which RM averaging started
         stochlayers;        % logical(1,nlayers): layer solver is stochastic
         stoch_avg;          % cell(1,nlayers) Polyak-Ruppert averages of layer results
@@ -56,9 +56,11 @@ classdef SolverLN < EnsembleSolver
         residt_prev;        % Previous residence times for relaxation
         tput_prev;          % Previous throughputs for relaxation
         thinkt_prev;        % Previous think times for relaxation
+        setupcharge;        % SetupTask cold-start charge per task, set by lqn_setup_charge
         callservt_prev;     % Previous call service times for relaxation
         callresidt_prev;    % Previous call residence times for growth rate capping
         singleReplicaTasks; % Task indices modeled as single representative replica (fan-out)
+        hostAllReplicaTasks; % per task, server replicas of a host layer holding ALL its replicas in one class (0: none), BUG-110
         % MOL (Method of Layers) properties for hierarchical iteration
         hostLayerIndices;   % Indices of host (processor) layers in ensemble
         taskLayerIndices;   % Indices of task layers in ensemble
@@ -94,6 +96,13 @@ classdef SolverLN < EnsembleSolver
         % it produced is the one 'none' produces and post() has already switched
         % the rate discount off for it.
         interlockMethod;
+        % true when init() seeded the iterate from options.config.warmstart
+        % ('nlp' or 'mol'); converged() then drops the iter_min stopping floor
+        warmstarted = false;
+        % method='nlp': the program's solution vector and its objective there,
+        % kept for inspection -- see solver_ln_nlp_analyzer
+        nlp_solution;
+        nlp_objective;
     end
 
     properties %(Hidden) % performance metrics and related processes
@@ -117,6 +126,7 @@ classdef SolverLN < EnsembleSolver
         entryvisits; % entry -> its invocations per invocation of its task
         joint; % join times at AND-Join activities (synchronization delay)
         ignore; % elements to be ignored (e.g., components disconnected from a REF node)
+        zerocap; % reference tasks trapped at a zero-capacity element, see ln_zero_capacity
     end
 
     properties %(Access = protected, Hidden) % registries of quantities to update at every iteration
@@ -338,9 +348,10 @@ classdef SolverLN < EnsembleSolver
                 self.lqn = lqnmodel.getStruct();
                 % see _kb/06-solver-catalog.md (LN section) for rationale
                 self.lqn = lqn_fwd_rendezvous(self.lqn);
+                self.assertWarmStartRequest();
 
-                % Detect and initialize phase-2 support
-                if isfield(self.lqn, 'actphase') && any(self.lqn.actphase > 1)
+                % Detect and initialize phase-2 support; a quorum join's stragglers are a phase-2 tail
+                if (isfield(self.lqn, 'actphase') && any(self.lqn.actphase > 1)) || ln_has_quorum_tail(self.lqn)
                     self.hasPhase2 = true;
                     self.servt_ph1 = zeros(self.lqn.nidx, 1);
                     self.servt_ph2 = zeros(self.lqn.nidx, 1);
@@ -371,7 +382,7 @@ classdef SolverLN < EnsembleSolver
         end
 
         function runtime = runAnalyzer(self, options) %#ok<INUSD> % generic method to run the solver
-            line_error(mfilename,'Use getEnsembleAvg instead.');
+            line_error('LINE:unsupported:Analysis', mfilename,'Use getEnsembleAvg instead.');
         end
 
         function sn = getStruct(self)
@@ -401,6 +412,24 @@ classdef SolverLN < EnsembleSolver
                     end
                 end
             end
+            % A reference task trapped at a zero-capacity processor or task is answered
+            % structurally; the elements only it reaches are dropped from the layers
+            self.zerocap = ln_zero_capacity(self.lqn);
+            if ~isempty(self.zerocap.reason)
+                line_error('LINE:unsupported:Structure', mfilename, self.zerocap.reason);
+            end
+            if any(self.zerocap.trapped) && strcmp(lqn_ln_method(self.options.method), 'nlp')
+                line_error('LINE:unsupported:Method', mfilename, ['method=''nlp'' cannot solve a model whose ' ...
+                    'reference task is trapped at a zero-capacity element; use a layered method.']);
+            end
+            self.ignore = self.ignore | self.zerocap.ignore;
+            if any(self.zerocap.trapped)
+                % size the thread pools as if the trapped reference tasks were absent
+                lqnLive = self.lqn;
+                lqnLive.mult(self.zerocap.trapped(1:numel(lqnLive.mult))) = 0;
+                maxmult = lsn_max_multiplicity(lqnLive);
+                self.lqn.maxmult = maxmult(1:(self.lqn.tshift+self.lqn.ntasks));
+            end
 
             % initialize internal data structures
             % one cell per ENTRY: nentries is a scalar, so length() of it was 1
@@ -427,6 +456,22 @@ classdef SolverLN < EnsembleSolver
 
             % perform layering
             self.njobs = zeros(self.lqn.tshift + self.lqn.ntasks, self.lqn.tshift + self.lqn.ntasks);
+            % method 'nlp' solves the model as ONE program and never decomposes
+            % it, so there is no ensemble to build and nothing for the fixed
+            % point to iterate over. What precedes is index bookkeeping the
+            % analyzer still reads (self.ignore); what follows is the layer
+            % machinery. See solver_ln_nlp_analyzer. Nor is there when every
+            % reference task is trapped at a zero-capacity element (ln_zero_capacity).
+            if strcmp(lqn_ln_method(self.options.method), 'nlp') || ~self.zerocap.live
+                if self.zerocap.live
+                    self.lnmethod = 'nlp';
+                end
+                self.ensemble = {};
+                self.model.ensemble = self.ensemble;
+                self.nlayers = 0;
+                self.njobsorig = self.njobs;
+                return
+            end
             buildLayers(self); % build layers
             line_debug('LN construct: built %d layers from LQN model (%d hosts, %d tasks, %d entries, %d activities)', ...
                 length(self.ensemble), self.lqn.nhosts, self.lqn.ntasks, self.lqn.nentries, self.lqn.nacts);
@@ -523,6 +568,7 @@ classdef SolverLN < EnsembleSolver
             self.residt_prev = NaN(self.lqn.nidx, 1);
             self.tput_prev = NaN(self.lqn.nidx, 1);
             self.thinkt_prev = NaN(self.lqn.nidx, 1);
+            self.setupcharge = NaN(self.lqn.nidx, 1);
             self.thinkt = zeros(self.lqn.nidx, 1); % Initialize to zeros (Python parity)
             self.callservt_prev = NaN(self.lqn.ncalls, 1);
             self.callresidt_prev = NaN(self.lqn.ncalls, 1);
@@ -544,28 +590,29 @@ classdef SolverLN < EnsembleSolver
                 initMode = self.options.config.layer_init;
             end
             if any(strcmpi(initMode, {'bound','boxbound','mw'}))
-                try
-                    bnd = lqn_boxbounds(self.lqn);
-                    for idx = 1:self.lqn.nidx
-                        u = bnd.TN_up(idx); l = bnd.TN_lo(idx);
-                        if isfinite(u) && isfinite(l) && u > 0 && l > 0
-                            x = sqrt(u*l);
-                        elseif isfinite(u)
-                            x = u;
-                        elseif isfinite(l)
-                            x = l;
-                        else
-                            x = 0;
-                        end
-                        if x > 0
-                            self.tput(idx) = x;
-                            self.tputproc{idx} = Exp.fitRate(x);
-                        end
-                    end
-                    line_debug('LN init: throughputs initialized from robust box bounds');
-                catch ME
-                    line_debug('LN box-bound initialization skipped: %s', ME.message);
+                % No catch: the seed was asked for by name and lqn_boxbounds refuses nothing, so a throw is a bug
+                bnd = lqn_boxbounds(self.lqn);
+                if isempty(bnd.refidx)
+                    line_warning(mfilename, ['layer_init=''%s'' bounds the reference-task chains, and this model has none ' ...
+                        '(open arrivals only), so the layer throughputs start from zero.\n'], initMode);
                 end
+                for idx = 1:self.lqn.nidx
+                    u = bnd.TN_up(idx); l = bnd.TN_lo(idx);
+                    if isfinite(u) && isfinite(l) && u > 0 && l > 0
+                        x = sqrt(u*l);
+                    elseif isfinite(u)
+                        x = u;
+                    elseif isfinite(l)
+                        x = l;
+                    else
+                        x = 0;
+                    end
+                    if x > 0
+                        self.tput(idx) = x;
+                        self.tputproc{idx} = Exp.fitRate(x);
+                    end
+                end
+                line_debug('LN init: throughputs initialized from robust box bounds');
             end
 
             % see _kb/06-solver-catalog.md (LN section) for rationale
@@ -574,7 +621,8 @@ classdef SolverLN < EnsembleSolver
                 self.stochlayers(e) = self.solvers{e}.isStochastic();
             end
             mode = self.options.config.stochiter;
-            self.stochiter_auto = strcmpi(mode, 'auto');
+            % a forced 'rm' resolves like 'auto': with no stochastic layer the averaged iterate is biased by the burn-in (P167)
+            self.stochiter_auto = any(strcmpi(mode, {'auto','rm'}));
             if self.stochiter_auto
                 if any(self.stochlayers)
                     mode = 'rm';
@@ -590,6 +638,74 @@ classdef SolverLN < EnsembleSolver
             self.stoch_residt_avg = [];
             line_debug('LN init: stochastic iteration mode=%s (%d stochastic layers)', ...
                 self.stochiter_mode, sum(self.stochlayers));
+
+            % warmstart replaces the starting point, and comes LAST so it wins
+            % over layer_init: both write the iterate, and a seed is a solution
+            % of the WHOLE model where a box bound is an envelope of one layer's
+            % throughput. See ln_nlp_warm_start and ln_mol_warm_start.
+            self.warmstarted = false;
+            switch self.warmStartRequest()
+                case 'nlp'
+                    obj = ln_nlp_warm_start(self);
+                    line_debug(['LN init: iterate seeded from the QD-AMVA program ' ...
+                        '(objective %.3e); iter_min does not apply'], obj);
+                case 'mol'
+                    resid = ln_mol_warm_start(self);
+                    line_debug(['LN init: iterate seeded from the Method of Layers ' ...
+                        '(residual %.3e); iter_min does not apply'], resid);
+            end
+        end
+
+        function warm = warmStartRequest(self)
+            % WARM = WARMSTARTREQUEST() options.config.warmstart, '' when unset
+            warm = '';
+            if isstruct(self.options) && isfield(self.options, 'config') ...
+                    && isstruct(self.options.config) && isfield(self.options.config, 'warmstart') ...
+                    && ~isempty(self.options.config.warmstart)
+                warm = self.options.config.warmstart;
+            end
+        end
+
+        function assertWarmStartRequest(self)
+            % ASSERTWARMSTARTREQUEST() Refuse a warmstart value, or a pairing
+            % with the method, that cannot seed anything. Asked at construction.
+            warm = self.warmStartRequest();
+            if isempty(warm)
+                return
+            end
+            if ~ischar(warm) && ~(isstring(warm) && isscalar(warm))
+                line_error('LINE:input:Config', mfilename, ['options.config.warmstart takes ''nlp'', ' ...
+                    '''mol'' or [], got a %s.'], class(warm));
+            end
+            warm = char(warm);
+            if ~any(strcmp(warm, {'nlp', 'mol'}))
+                line_error('LINE:input:Config', mfilename, ['options.config.warmstart takes ''nlp'', ' ...
+                    '''mol'' or [], got ''%s''. ''nlp'' seeds the layered fixed point with the ' ...
+                    'QD-AMVA program''s solution and ''mol'' with the Method of Layers''; [] ' ...
+                    'starts it from the model''s own host demands.'], warm);
+            end
+            self.options.config.warmstart = warm;
+            if strcmp(lqn_ln_method(self.options.method), 'nlp')
+                line_error('LINE:input:Config', mfilename, ['options.config.warmstart=''%s'' is a ' ...
+                    'starting point for a LAYERED method, and method=''nlp'' runs no iteration ' ...
+                    'to start. Drop one of the two.'], warm);
+            end
+        end
+
+        function assertWarmStartEncoding(self)
+            % ASSERTWARMSTARTENCODING() Refuse a warm start the composed
+            % phase-type layers cannot take. Under 'srvn.ph' and 'flat.ph' a
+            % layer's server carries a phase-type law composed from the entry's
+            % workflow, not a mean, and both seeds solve for means only.
+            warm = self.warmStartRequest();
+            if isempty(warm) || ~self.isPHEncoding()
+                return
+            end
+            line_error('LINE:unsupported:Method', mfilename, ['options.config.warmstart=''%s'' cannot ' ...
+                'seed method=''%s'': its layers carry a COMPOSED PHASE-TYPE service law and the ' ...
+                'seed solves for means, so there is no phase distribution to start it from. Use ' ...
+                'method=''srvn.cs'' for the same layering under the routing encoding, which ' ...
+                'those means do parameterize.'], char(warm), self.lnmethod);
         end
 
 
@@ -647,7 +763,7 @@ classdef SolverLN < EnsembleSolver
                     result.WN = prevResult.WN;
                 else
                     % First iteration or no previous results, re-throw the exception
-                    error('LINE:SolverLN:FirstIterationFailure', ...
+                    error('LINE:numerical:FirstIterationFailure', ...
                         'Layer %d failed at iteration %d with no previous iteration to fall back on: %s', ...
                         e, it, ME.message);
                 end
@@ -793,6 +909,12 @@ classdef SolverLN < EnsembleSolver
             if nargin < 2, Qt = []; end
             if nargin < 3, Ut = []; end
             if nargin < 4, Tt = []; end
+            % lang='python' builds no MATLAB layers, so the native SolverLN
+            % answers the whole transient in the same block-diagonal layout.
+            [served, QNlqn_t, UNlqn_t, TNlqn_t] = LineBackend.serve(self, 'lnGetTranAvg');
+            if served
+                return
+            end
             mode = 'coupled'; % default: waveform-relaxation coupled transient
             if isfield(self.options,'config') && isfield(self.options.config,'ln_transient') ...
                     && ~isempty(self.options.config.ln_transient)
@@ -804,7 +926,7 @@ classdef SolverLN < EnsembleSolver
                 case 'decoupled'
                     [QNlqn_t, UNlqn_t, TNlqn_t] = self.getTranAvgDecoupled(Qt, Ut, Tt);
                 otherwise
-                    line_error(mfilename, sprintf('Unknown ln_transient mode ''%s'' (use ''coupled'' or ''decoupled'').', mode));
+                    line_error('LINE:input:Option', mfilename, sprintf('Unknown ln_transient mode ''%s'' (use ''coupled'' or ''decoupled'').', mode));
             end
         end
 
@@ -957,7 +1079,7 @@ classdef SolverLN < EnsembleSolver
                 % getAvg over them would reconstruct the wrong topology rather
                 % than a coarser answer. Refuse by name.
                 if self.isPHEncoding()
-                    line_error(mfilename, sprintf(['getCdfRespT needs the routing encoding of ' ...
+                    line_error('LINE:unsupported:Method', mfilename, sprintf(['getCdfRespT needs the routing encoding of ' ...
                         'the activity graph, which method=''%s'' does not build. Rebuild the ' ...
                         'solver with method=''srvn.cs'' or method=''moment3''.'], self.lnmethod));
                 end
@@ -1013,22 +1135,17 @@ classdef SolverLN < EnsembleSolver
                     TN = bnd.TN_lo; UN = bnd.UN_lo;
                 end
                 TN(isnan(TN)) = 0; UN(isnan(UN)) = 0;
-                QN = zeros(nidx,1); RN = zeros(nidx,1);
-                WN = zeros(nidx,1); AN = zeros(nidx,1);
-            elseif ~isempty(self.obj)
-                avgTable = self.obj.getEnsembleAvg();
-                [QN,UN,RN,WN,AN,TN] = JLINE.arrayListToResults(avgTable);
-            elseif ~isempty(self.pyMode) && self.pyMode
-                % the layer solver this ensemble was built with decides the
-                % bridge's layer-solver class; see PYLINE.SolverLN. Under
-                % pyMode no layer is constructed, so the class is read off the
-                % factory the same way CPPLINE.lnLayerSolver reads it.
-                layerSolverName = PYLINE.lnLayerSolverName(self);
-                [QN,UN,RN,TN,AN,WN] = PYLINE.getEnsembleAvg(self.model, self.options, self.lqn.names, layerSolverName);
-            elseif ~isempty(self.cppMode) && self.cppMode
-                [QN,UN,RN,TN,AN,WN] = CPPLINE.getEnsembleAvg(self, self.options);
+                % the box bounds say nothing about queue lengths and times:
+                % NaN, not a zero that reads as a measured value
+                QN = nan(nidx,1); RN = nan(nidx,1);
+                WN = nan(nidx,1); AN = nan(nidx,1);
             else
-                [QN,UN,RN,TN,AN,WN] = getAvg(self);
+                % the JAR, python and cpp engines solve the whole ensemble; see
+                % lineBackend
+                [served,QN,UN,RN,TN,AN,WN] = LineBackend.serve(self, 'lnGetEnsembleAvg');
+                if ~served
+                    [QN,UN,RN,TN,AN,WN] = getAvg(self);
+                end
             end
 
             % attempt to sanitize small numerical perturbations
@@ -1426,13 +1543,13 @@ classdef SolverLN < EnsembleSolver
             lsnRegion = layerModel.getStruct();
             if isfield(lsnRegion,'nregions') && ~isempty(lsnRegion.nregions) && lsnRegion.nregions > 0
                 if ~layerSolver.supports(layerModel)
-                    line_error(mfilename, '%s cannot solve LN layer %d: the layer carries an admission constraint (finite capacity region) that its feature set does not cover. Use a layer solver that declares Region, such as SolverCTMC, SolverLDES or SolverSSA.', class(layerSolver), e);
+                    line_error('LINE:unsupported:Region', mfilename, '%s cannot solve LN layer %d: the layer carries an admission constraint (finite capacity region) that its feature set does not cover. Use a layer solver that declares Region, such as SolverCTMC, SolverLDES or SolverSSA.', class(layerSolver), e);
                 end
             end
             if isa(layerSolver, 'SolverJMT')
                 lsn = layerModel.getStruct();
                 if isfield(lsn,'immfeed') && ~isempty(lsn.immfeed) && any(lsn.immfeed(:))
-                    line_error(mfilename, ['SolverJMT cannot solve LN layer %d: the layer carries immediate feedback (sn.immfeed), which SolverJMT does not support, so LN would fail at the first iteration. Use the default layer factory (MVA/NC) or another layer solver that supports immediate feedback.'], e);
+                    line_error('LINE:unsupported:Structure', mfilename, ['SolverJMT cannot solve LN layer %d: the layer carries immediate feedback (sn.immfeed), which SolverJMT does not support, so LN would fail at the first iteration. Use the default layer factory (MVA/NC) or another layer solver that supports immediate feedback.'], e);
                 end
             end
         end
@@ -1505,11 +1622,13 @@ classdef SolverLN < EnsembleSolver
             % allMethods = LISTVALIDMETHODS()
             % List valid methods for this solver.
             %
-            % The list is the same eight names for every model; which of them can
+            % The list is the same nine names for every model; which of them can
             % actually encode THIS model is SUPPORTSMODELMETHOD's question, and
             % LN_METHOD_REFUSAL is where the rules live. This used to compute SN
             % and discard it, which read as if the list were being narrowed.
-            allMethods = {'srvn','srvn.ph','srvn.cs','flat','flat.cs','flat.ph','moment3','default'};
+            % The names and their order are this solver's row of the method
+            % registry (doc/line-methods.json, lineMethodRegistry).
+            allMethods = lineMethodRegistry('LN');
         end
 
         function [ilm, why] = interlockMethodFor(self)
@@ -1543,7 +1662,8 @@ classdef SolverLN < EnsembleSolver
                     % the alias prefers srvn.ph, and takes srvn.cs where the
                     % layering or the model rules it out
                     lnm = 'srvn.ph';
-                    if ~strcmp(layering, 'srvn') || ~ln_method_refusal(self.lqn, 'srvn.ph', layering)
+                    if ~strcmp(layering, 'srvn') || ~ln_method_refusal(self.lqn, 'srvn.ph', layering) ...
+                            || self.hasInterlock()
                         lnm = 'srvn.cs';
                     end
                 elseif ~any(strcmp(lnm, {'srvn.ph','flat.ph','moment3'}))
@@ -1635,7 +1755,12 @@ classdef SolverLN < EnsembleSolver
                         && isstruct(self.options.config) && isfield(self.options.config,'layering')
                     layering = self.options.config.layering;
                 end
-                [bool, reason] = ln_method_refusal(self.lqn, method, layering);
+                nlpFork = '';
+                if isstruct(self.options) && isfield(self.options,'config') ...
+                        && isstruct(self.options.config) && isfield(self.options.config,'nlp_fork')
+                    nlpFork = self.options.config.nlp_fork;
+                end
+                [bool, reason] = ln_method_refusal(self.lqn, method, layering, nlpFork);
             end
         end
     end
@@ -1712,5 +1837,5 @@ function solver = regionCapableLayerSolver(model, verbose)
             return
         end
     end
-    line_error(mfilename,'LN layer %s carries an admission constraint but none of %s supports it. Supply a layer solver factory explicitly.', model.getName(), strjoin(names,', '));
+    line_error('LINE:unsupported:Region', mfilename,'LN layer %s carries an admission constraint but none of %s supports it. Supply a layer solver factory explicitly.', model.getName(), strjoin(names,', '));
 end

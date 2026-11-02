@@ -15,7 +15,8 @@ function ldes_require_finite_pas_buffers(model)
 % the struct WITH the initial state, so FromMarginal already refuses an uncapped
 % PAS station for every solver. The messages are the reference's word for word,
 % naming the station. The gate is at SOLVE time, NOT in linemodel_save, which
-% must still save such a model. model.getStruct() with the initial state refuses
+% must still save such a model (it refuses only an open class with a rate that
+% never saturates, which no finite table holds). model.getStruct() with the initial state refuses
 % the same model generically (State.fromMarginalAndStarted, 'PAS stations require
 % finite capacity ...', not naming the station), so the gate has to run before
 % it to be heard: NetworkSolver.getAvg (getAvg is Sealed, hence a SolverLDES
@@ -49,12 +50,12 @@ for ind = 1:numel(nodes)
     [tau, bounded] = pas_saturation_cutoffs(node.svcRateFun, K);
     if bounded
         tauStr = ['[', strjoin(arrayfun(@(x) sprintf('%d', x), tau, 'UniformOutput', false), ', '), ']'];
-        line_error(mfilename, sprintf(['PAS station ''%s'' has no finite buffer: LDES state-space ' ...
+        line_error('LINE:unsupported:SchedStrategy_PAS', mfilename, sprintf(['PAS station ''%s'' has no finite buffer: LDES state-space ' ...
             'generation requires one. Its order-independent service rate saturates at class ' ...
             'counts %s, so call setCap(N) with N comfortably above the mean occupancy.'], ...
             node.name, tauStr));
     end
-    line_error(mfilename, sprintf(['PAS station ''%s'' has an unbounded order-independent service ' ...
+    line_error('LINE:unsupported:SchedStrategy_PAS', mfilename, sprintf(['PAS station ''%s'' has an unbounded order-independent service ' ...
         'rate (mu does not saturate) and no finite buffer; call setCap(N) on the station.'], node.name));
 end
 end

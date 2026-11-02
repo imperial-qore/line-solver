@@ -87,7 +87,7 @@ aoiResults.preemption = NaN;
 [isAoI, aoiInfo] = aoi_is_aoi(sn);
 
 if ~isAoI
-    line_error(mfilename, 'AoI analysis requires valid AoI topology: %s', aoiInfo.errorMsg);
+    line_error('LINE:unsupported:Topology', mfilename, 'AoI analysis requires valid AoI topology: %s', aoiInfo.errorMsg);
 end
 
 % Get station indices

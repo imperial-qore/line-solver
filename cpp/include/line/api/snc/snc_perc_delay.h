@@ -43,7 +43,7 @@ namespace snc {
 inline SncResult snc_perc_delay(const Envelope& arv, const Envelope& srv, double eps,
                                 double thetamax = 1e3) {
     if (!(eps > 0.0 && eps < 1.0))
-        throw UnsupportedError("snc_perc_delay: eps must lie in (0,1)");
+        throw InputError(ErrorKind{"Argument"}, "snc_perc_delay: eps must lie in (0,1)");
     const SncResult r = snc_thetaopt(
         [&](double theta) {
             const detail::SncPair p = detail::snc_pair(arv, srv, theta);

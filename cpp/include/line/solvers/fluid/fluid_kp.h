@@ -315,14 +315,14 @@ FluidSolution solver_fluid_kp_core(const qn::NetworkStruct<T>& sn, const FluidOp
                                    FluidKpTransient* tran,
                                    const std::vector<double>& out_grid = std::vector<double>()) {
     if (!std::is_same<T, double>::value)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_fluid_kp: the covariance equation is integrated with LSODA, whose coefficients "
             "assume double precision; rerun with --arith double");
 
     const std::size_t M = sn.nstations, K = sn.nclasses;
     for (std::size_t r = 0; r < K; ++r)
         if (std::isfinite(sn.classes[r].population))
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"ClosedClass"},
                 "solver_fluid_kp: the 'kp' method analyses the OPEN (MAP_t/Ph_t/inf)^N network of "
                 "Ko and Pender (2017); a closed class has no arrival process to modulate. Use "
                 "'closing' or 'matrix' for closed models");
@@ -1072,7 +1072,7 @@ FluidKpTransient solver_fluid_tran_avg_var(const qn::NetworkStruct<T>& sn,
     std::string m = opt.method;
     if (m.size() > 4 && m.compare(0, 4, "fld.") == 0) m = m.substr(4);
     if (m != "kp")
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Analysis"},
             "solver_fluid_tran_avg_var: getTranAvgVar needs method 'kp'; the other fluid methods "
             "integrate the mean only and carry no second moment");
     FluidKpTransient tran;

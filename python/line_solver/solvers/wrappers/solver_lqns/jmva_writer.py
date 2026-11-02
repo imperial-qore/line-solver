@@ -13,6 +13,7 @@ import os
 
 from ....api.sn import NetworkStruct, NodeType
 from ....api.sn.demands import sn_get_demands_chain
+from line_solver.api.io.errors import LineUnsupportedError, LineUnsupportedValueError
 
 
 def write_jmva(sn: NetworkStruct, output_path: str, options: Optional[Dict[str, Any]] = None) -> str:
@@ -143,9 +144,15 @@ def write_jmva(sn: NetworkStruct, output_path: str, options: Optional[Dict[str, 
 
                 # see _kb/06-solver-catalog.md (Wrappers: "QNS wrapper") for
                 # the load-dependent service-time string convention
-                total_pop = int(np.sum([n for n in Nchain if np.isfinite(n)]))
+                # An open chain has no population to stop at, so the rate vector stops at the
+                # server count, past which S/min(n,c) is constant (MATLAB writeJMVA, the JAR):
+                # summing the finite populations gave 0 there and wrote a ONE-server station
+                if any(not np.isfinite(n) for n in Nchain):
+                    ld_limit = int(c_eff[i])
+                else:
+                    ld_limit = int(np.sum(Nchain))
                 ld_srv_string = str(st_value)  # n=1: base service time
-                for n in range(2, total_pop + 1):
+                for n in range(2, ld_limit + 1):
                     ld_srv_string += f';{st_value / min(n, c_eff[i])}'
                 stat_srv_time.text = ld_srv_string
             else:
@@ -183,6 +190,13 @@ def write_jmva(sn: NetworkStruct, output_path: str, options: Optional[Dict[str, 
                 first_class = int(inchain[0])
                 if sn.refstat is not None and first_class < len(sn.refstat):
                     refstat_idx = int(sn.refstat[first_class])
+                    # An open chain's refstat is the Source, which the document does not carry;
+                    # name the first station that is neither Source nor Sink, as MATLAB does
+                    if sn.nodetype[int(sn.stationToNode[refstat_idx])] == NodeType.SOURCE:
+                        for j in range(sn.nstations):
+                            if sn.nodetype[int(sn.stationToNode[j])] not in (NodeType.SOURCE, NodeType.SINK):
+                                refstat_idx = j
+                                break
                     node_idx = int(sn.stationToNode[refstat_idx])
                     class_ref.set('refStation', sn.nodenames[node_idx])
                 else:
@@ -246,7 +260,7 @@ def _set_algorithm_name(alg_elem: Element, sn: NetworkStruct, method: str) -> No
     }
     if method in _SINGLE_SERVER_ONLY:
         if has_multi_server:
-            raise ValueError('%s does not support multi-server stations.' % method)
+            raise LineUnsupportedValueError('%s does not support multi-server stations.' % method, error_id='LINE:unsupported:MultiServer')
         alg_elem.set('name', _SINGLE_SERVER_ONLY[method])
     elif method == 'jmva.comom':
         alg_elem.set('name', 'CoMoM')

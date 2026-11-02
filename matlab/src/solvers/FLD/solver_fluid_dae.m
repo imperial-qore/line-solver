@@ -111,7 +111,7 @@ if isfield(options,'config') && isfield(options.config,'dae_maxstate') && ~isemp
     maxstate = options.config.dae_maxstate;
 end
 if nstate > maxstate
-    line_error(mfilename, sprintf(['The dae method solves a %d-unknown algebraic system with a ' ...
+    line_error('LINE:numerical:StateSpace', mfilename, sprintf(['The dae method solves a %d-unknown algebraic system with a ' ...
         'finite-difference Jacobian, above the limit of %d set by options.config.dae_maxstate. ' ...
         'Raise that limit, or use options.method=''minnormal'' for the same closure by ' ...
         'successive substitution.'], nstate, maxstate));
@@ -124,7 +124,7 @@ end
 % alternation this method exists to remove. Refuse instead of doing either
 % quietly.
 if any(terms.sched == SchedStrategy.DPS | terms.sched == SchedStrategy.GPS)
-    line_error(mfilename, ['The dae method closes on the per-station variance only, but this model ' ...
+    line_error('LINE:unsupported:SchedStrategy_DPS', mfilename, ['The dae method closes on the per-station variance only, but this model ' ...
         'has a DPS or GPS station whose share closes on the covariance BETWEEN its class ' ...
         'coordinates. Use options.method=''minnormal'', which carries those blocks through its ' ...
         'outer iteration.']);
@@ -222,10 +222,9 @@ end
 % become equations. Each pass is a complete simultaneous solve, so the loop
 % iterates over the COMBINATORICS of which caps bind, not over the closure.
 %
-% ONE MULTIPLIER PER ACTIVE ROW, not per region. A region's waiting room used to
-% carry a single drain rate, so two caps of one region were two equalities
-% against one control and the case was refused by name. A room gated by several
-% active rows now drains at the harmonic composition of their rates and a held
+% ONE MULTIPLIER PER ACTIVE ROW, not per region: a single drain rate per room
+% would make two caps of one region two equalities against one control. A room
+% gated by several active rows drains at the harmonic composition of their rates and a held
 % cap composes as a product of fractions, so each row keeps a control of its own;
 % see FLUID_CAPACITY_LEGS.
 %
@@ -308,7 +307,7 @@ for aset = 1:aset_max
             lbDae = [-inf(nstate,1); zeros(numel(u0)-nstate,1)];
             [u, nit, converged, resnorm] = fluid_dae_newton(resid, u0, tol, newton_max, lbDae);
         catch me
-            if ~strcmp(me.identifier,'LINE:FluidNonHyperbolic')
+            if ~strcmp(me.identifier,'LINE:numerical:FluidNonHyperbolic')
                 rethrow(me);
             end
             if useClamp || ~hasClamp
@@ -526,7 +525,11 @@ for i = 1:M
         else
             UN(i,k) = sum(gfac(blk)) / Seff(i);
         end
-        TN(i,k) = sum(r(terms.evIsDeparture & terms.evStation == i & terms.evClass == k));
+        % Summed over ORIGINAL events through Emap, as solver_fluid_moments does: the
+        % events are classified before ode_eliminate_immediate and r is the reduced
+        % set, so a plain mask over r indexed past its end on any model with an
+        % Immediate coordinate -- the fork-join transform's Join (BUG-106).
+        TN(i,k) = r(:)' * (terms.Emap * double(terms.evIsDeparture & terms.evStation == i & terms.evClass == k));
     end
 end
 
@@ -593,7 +596,7 @@ for i = 1:M
         else
             UNt{i,k} = sum(Gt(:,blk),2) / Seff(i);
         end
-        TNt{i,k} = sum(Rt(:, terms.evIsDeparture & terms.evStation == i & terms.evClass == k), 2);
+        TNt{i,k} = Rt * (terms.Emap * double(terms.evIsDeparture & terms.evStation == i & terms.evClass == k));
     end
 end
 
@@ -760,7 +763,7 @@ function [sigma2, Sigma] = local_sigma(x, sigma2in, terms, cidx, covblk, r, clam
 % IT THE LYAPUNOV SOLVE HAS NO SOLUTION AT ALL, and not by accident: with the
 % multiplier held constant the drift along the constrained direction is neutral
 % (an overloaded M/M/1/K sits on a whole line of equilibria), so the Jacobian
-% carries a zero eigenvalue there and 'LINE:FluidNonHyperbolic' is the correct
+% carries a zero eigenvalue there and 'LINE:numerical:FluidNonHyperbolic' is the correct
 % verdict for the UNPROJECTED system. Projecting the jump directions is enough to
 % state the reduced problem, because FLUID_LYAPUNOV restricts everything to
 % range(D) already.
@@ -1218,12 +1221,12 @@ if isfield(options,'config') && isfield(options.config,'init_qcov') ...
     C0sc = options.config.init_qcov;
     npair = terms.M * terms.K;
     if ~isequal(size(C0sc), [npair npair])
-        line_error(mfilename, sprintf(['options.config.init_qcov is %dx%d but the model has %d ' ...
+        line_error('LINE:input:Option', mfilename, sprintf(['options.config.init_qcov is %dx%d but the model has %d ' ...
             'station-class pairs, so the covariance must be %dx%d, indexed (r-1)*%d+i.'], ...
             size(C0sc,1), size(C0sc,2), npair, npair, npair, terms.M));
     end
     if norm(C0sc - C0sc', 'fro') > 1e-6 * max(1, norm(C0sc, 'fro'))
-        line_error(mfilename, 'options.config.init_qcov must be symmetric.');
+        line_error('LINE:input:Option', mfilename, 'options.config.init_qcov must be symmetric.');
     end
     if withcov
         Sig0 = local_lift_qcov(C0sc, x0, terms);

@@ -77,7 +77,7 @@ T da_traffic_superpos(const std::vector<T>& lambda, const std::vector<T>& a2) {
     }
     if (kept == 0) throw InputError("da_traffic_superpos: every flow rate is non-finite");
     if (den == num_traits<T>::from_int(0))
-        throw NumericError("da_traffic_superpos: the superposed flow has zero rate");
+        throw NumericError(ErrorKind{"Degenerate"}, "da_traffic_superpos: the superposed flow has zero rate");
     return num / den;
 }
 

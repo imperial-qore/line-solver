@@ -102,7 +102,7 @@ inline void fluid_initsol_check_sched(lang::SchedStrategy s, std::size_t ist) {
         default:
             break;
     }
-    throw UnsupportedError(
+    throw UnsupportedError(ErrorKind{"SchedStrategy"},
         std::string("solver_fluid_initsol: station ") + std::to_string(ist) + " is scheduled '" +
         lang::sched_to_text(s) +
         "', whose state encoding this port cannot fold into one fluid mass per service phase; "
@@ -179,7 +179,7 @@ std::vector<double> fluid_initsol(const qn::NetworkStruct<T>& sn) {
 template <class T>
 FluidSolution solver_fluid_closing(const qn::NetworkStruct<T>& sn, const FluidOptions& opt) {
     if (!std::is_same<T, double>::value)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_fluid_closing: the fluid solver integrates its drift with LSODA, whose "
             "coefficients assume double precision; rerun with --arith double");
 
@@ -190,7 +190,7 @@ FluidSolution solver_fluid_closing(const qn::NetworkStruct<T>& sn, const FluidOp
     // `solver_fluid`.
     if (m == "default") m = "closing";
     if (!(m == "closing" || m == "statedep" || m == "softmin" || m == "tbi"))
-        throw UnsupportedError("solver_fluid_closing: the '" + opt.method +
+        throw UnsupportedError(ErrorKind{"Method"}, "solver_fluid_closing: the '" + opt.method +
                                "' method is not part of the closing family; 'matrix' and 'pnorm' "
                                "are solved by solver_fluid_matrix and 'mfq', 'diffusion' and 'rmf' "
                                "by their own solvers, all reachable through solver_fluid");

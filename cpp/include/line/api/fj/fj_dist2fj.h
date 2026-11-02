@@ -123,7 +123,7 @@ FjDist<T> fj_dist2fj(const mam::Map<T>& m, FjDistKind kind, FjProcType procType)
         else if (procType == FjProcType::Map && n == 2)
             d.choice = 4;
         else
-            throw InputError("fj_dist2fj: unsupported arrival distribution type for this number "
+            throw InputError(ErrorKind{"Argument"}, "fj_dist2fj: unsupported arrival distribution type for this number "
                              "of phases");
     } else {
         d.mu = lambda;
@@ -142,7 +142,7 @@ FjDist<T> fj_dist2fj(const mam::Map<T>& m, FjDistKind kind, FjProcType procType)
         else if (procType == FjProcType::Erlang && n == 2)
             d.choice = 3;
         else
-            throw InputError("fj_dist2fj: unsupported service distribution type for this number "
+            throw InputError(ErrorKind{"Argument"}, "fj_dist2fj: unsupported service distribution type for this number "
                              "of phases");
     }
     return d;

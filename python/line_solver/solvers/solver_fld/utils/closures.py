@@ -715,9 +715,13 @@ def gps_share(xk, wk, vk, want_jac=False):
     # normal approximation needs the continuity correction P(N_k > 1/2);
     # thresholding at 1 instead makes the share vanish for every class with
     # x_k < 1 at sigma = 0, which stalls the server completely and is an
-    # ABSORBING state for the ODE. The sigma = 0 fallback is the fluid limit
-    # x_k > 0, matching the mean-field statement that positive mass is
-    # backlogged.
+    # ABSORBING state for the ODE. The sigma = 0 fallback is min(x_k, 1), the
+    # first-order closure of the indicator min(N_k, 1) as min(n, c) closes to
+    # min(x, c) at PS. Both branches are capped by Markov's P(N_k >= 1) <=
+    # E[N_k]: a hard step 1{x_k > 0}, or an uncapped normal tail, leaves a
+    # draining class a departure rate that does not vanish at x_k = 0, and an
+    # open model's fixed point then sits on that jump and the integrator
+    # chatters there without end.
     p = np.zeros(K)
     dp = np.zeros(K)
     for k in range(K):
@@ -726,8 +730,12 @@ def gps_share(xk, wk, vk, want_jac=False):
             z = (xk[k] - 0.5) / sd
             p[k] = 0.5 * erfc(-z / sqrt(2))
             dp[k] = exp(-0.5 * z * z) / (sqrt(2 * pi) * sd)
+            if xk[k] < p[k]:
+                p[k] = max(xk[k], 0.0)
+                dp[k] = 1.0 if xk[k] > 0 else 0.0
         else:
-            p[k] = 1.0 if xk[k] > 0 else 0.0
+            p[k] = min(max(xk[k], 0.0), 1.0)
+            dp[k] = 1.0 if 0 < xk[k] < 1 else 0.0
 
     dsdp = np.zeros((K, K))
     for mask in range(1, 1 << K):
@@ -747,6 +755,6 @@ def gps_share(xk, wk, vk, want_jac=False):
                 dsdp[idxA, m] += (2 * int(A[m]) - 1) * float(np.prod(qm)) * shareA
 
     if want_jac:
-        ds = dsdp * dp[None, :]  # chain rule through p_m = Phi((x_m-1/2)/sigma_m)
+        ds = dsdp * dp[None, :]  # chain rule through the backlog probability p_m
         return s, ds
     return s

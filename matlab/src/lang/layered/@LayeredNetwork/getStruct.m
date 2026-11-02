@@ -333,6 +333,13 @@ for a=1:lsn.nacts
     %lsn.shortnames{idx,1} = ['A',num2str(idx - lsn.ashift)];
     % hostDemand for activities
     hostdemDist = self.activities{a}.hostDemand;
+    % The host demand is work at speed 1: a processor of speed factor s serves it
+    % s times faster, as lqns reads speed-factor, so every solver of the struct
+    % sees the time it takes there
+    proc = self.activities{a}.parent.parent;
+    if ~isempty(proc) && proc.speedFactor ~= 1 && ~isa(hostdemDist, 'Immediate')
+        hostdemDist = dist_scale_rate(hostdemDist, proc.speedFactor);
+    end
     lsn.hostdem{idx,1} = hostdemDist;
     [lsn.hostdem_type(idx), lsn.hostdem_params{idx}, lsn.hostdem_mean(idx), lsn.hostdem_scv(idx), lsn.hostdem_proc{idx}] = extractDistParams(hostdemDist);
     % thinkTime for activities
@@ -472,7 +479,7 @@ for t = 1:lsn.ntasks
             target_tidx = lsn.parent(target_eidx);
             % Check for self-referential async calls (task calling itself)
             if tidx == target_tidx
-                line_error(mfilename, sprintf('Activity "%s" in task "%s" has an async call to an entry on the same task. Async self-calls are not supported.', tasks{t}.activities(a).name, tasks{t}.name));
+                line_error('LINE:unsupported:AsyncCall', mfilename, sprintf('Activity "%s" in task "%s" has an async call to an entry on the same task. Async self-calls are not supported.', tasks{t}.activities(a).name, tasks{t}.name));
             end
             cidx = cidx + 1;
             lsn.callpair(cidx,1:2) = [aidx,target_eidx];
@@ -700,6 +707,11 @@ for t = 1:lsn.ntasks
             parentidx = aidx;
             while lsn.type(parentidx) ~= LayeredNetworkElement.ENTRY
                 ancestors = find(lsn.graph(:,parentidx));
+                if isempty(ancestors)
+                    % an orphan chain: the same refusal as the reachability check below, before 'at' indexes nothing
+                    line_error('LINE:input:Model', mfilename, sprintf(['Activity ''%s'' is not reachable from any ' ...
+                        'entry of its task: bind it with boundTo or link it with a precedence.'], lsn.names{parentidx}));
+                end
                 parentidx = at(ancestors,1); % only choose first ancestor
             end
             if lsn.type(parentidx) == LayeredNetworkElement.ENTRY
@@ -776,6 +788,7 @@ for i = 1:n
 end
 
 % Compute entry-to-activity reachability within the same task
+reachedAll = false(1,nidx);
 for eoff = 1:lsn.nentries
     eidx = lsn.eshift + eoff;          % global entry index
     tidx = lsn.parent(eidx);           % parent task index
@@ -794,6 +807,25 @@ for eoff = 1:lsn.nentries
         lsn.type'  == LayeredNetworkElement.ACTIVITY & ...
         lsn.parent == tidx);
     lsn.actsof{lsn.eshift+eoff} = acts;
+end
+% Every activity must be reachable from an entry, as lqns requires ("activity X is not reachable"); an orphan was
+% silently solved as dead weight by LN and LDES. The walk steps only into activities (binding, then precedence):
+% the one above also passes through task nodes, from which every activity of the task looks reachable.
+stack = lsn.eshift + (1:lsn.nentries);
+reachedAll(stack) = true;
+while ~isempty(stack)
+    v = stack(end);
+    stack(end) = [];
+    nbrs = find(lsn.graph(v,:));
+    nbrs = nbrs(nbrs > lsn.ashift & ~reachedAll(nbrs));
+    reachedAll(nbrs) = true;
+    stack = [stack nbrs]; %#ok<AGROW>
+end
+for a = 1:lsn.nacts
+    if ~reachedAll(lsn.ashift + a)
+        line_error('LINE:input:Model', mfilename, sprintf(['Activity ''%s'' is not reachable from any entry of ' ...
+            'its task: bind it with boundTo or link it with a precedence.'], lsn.names{lsn.ashift + a}));
+    end
 end
 
 %% check for errors
@@ -815,7 +847,7 @@ for a = 1:lsn.nacts
             if succ > lsn.eshift + lsn.nentries  % successor is an activity
                 succ_act_idx = succ - lsn.ashift;  % convert to activity array index
                 if lsn.actphase(succ_act_idx) == 1
-                    line_error(mfilename, 'Unsupported replyTo in non-terminal activity.');
+                    line_error('LINE:input:Model', mfilename, 'Unsupported replyTo in non-terminal activity.');
                 end
             end
         end
@@ -873,26 +905,14 @@ if isempty(dist)
 end
 
 % Get mean and SCV
-try
-    mean_val = dist.getMean();
-catch
-    mean_val = NaN;
-end
+mean_val = dist.getMean();
+scv_val = dist.getSCV();
 
-try
-    scv_val = dist.getSCV();
-catch
-    scv_val = NaN;
-end
-
-% Get process representation if available
-try
-    proc = dist.getRepres();
-    if isempty(proc)
-        proc = {};
-    end
-catch
-    proc = {};
+% Process representation {D0, D1} for Markovian laws, as the JAR's getProcess.
+% This called a nonexistent getRepres inside a bare catch, so proc was always {}.
+proc = {};
+if isa(dist, 'Markovian')
+    proc = dist.getProcess();
 end
 
 % Extract parameters based on distribution type

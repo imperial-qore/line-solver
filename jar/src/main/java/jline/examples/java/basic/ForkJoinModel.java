@@ -492,17 +492,6 @@ public class ForkJoinModel {
     }
 
     /**
-     * Simple closed fork-join network with symmetric service rates.
-     * <p>
-     * Features:
-     * - Single closed class with 5 jobs
-     * - Delay node and two PS queues with identical service rates (1.0)
-     * - Basic closed fork-join cycle: Delay → Fork → Queue1&Queue2 → Join → Delay
-     * - Demonstrates balanced load sharing in closed systems
-     *
-     * @return configured simple closed fork-join model
-     */
-    /**
      * A fork whose degree is NOT one fixed number, in the four ways it can vary.
      *
      * <ul>
@@ -532,8 +521,10 @@ public class ForkJoinModel {
         queue1.setService(jobclass1, new Exp(2.0));
         queue2.setService(jobclass1, new Exp(2.0));
 
-        if ("vector".equals(mode)) {
-            fork.setTasksPerLink(jobclass1, 3.0);
+        if ("fixed".equals(mode)) {
+            // no override: the baseline every other mode is compared against
+        } else if ("vector".equals(mode)) {
+            fork.setTasksPerLink(jobclass1, 3.0, queue2);
         } else if ("random".equals(mode)) {
             Matrix pmf = new Matrix(1, 2);
             pmf.set(0, 0, 0.5);
@@ -547,6 +538,8 @@ public class ForkJoinModel {
             join.setStrategy(jobclass1, JoinStrategy.PARTIAL);
             join.setRequired(jobclass1, 1);
             fork.setBranchProbability(jobclass1, queue2, 0.5);
+        } else {
+            throw new IllegalArgumentException("Unknown mode '" + mode + "'; use fixed, vector, random or prob.");
         }
 
         RoutingMatrix routingMatrix = model.initRoutingMatrix();
@@ -602,6 +595,17 @@ public class ForkJoinModel {
         return model;
     }
 
+    /**
+     * Simple closed fork-join network with symmetric service rates.
+     * <p>
+     * Features:
+     * - Single closed class with 5 jobs
+     * - Delay node and two PS queues with identical service rates (1.0)
+     * - Basic closed fork-join cycle: Delay → Fork → Queue1&Queue2 → Join → Delay
+     * - Demonstrates balanced load sharing in closed systems
+     *
+     * @return configured simple closed fork-join model
+     */
     public static Network fj_basic_closed() {
         Network model = new Network("model");
         Delay delay = new Delay(model, "Delay");

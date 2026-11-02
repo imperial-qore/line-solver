@@ -219,39 +219,35 @@ public class BMAP extends MarkedMAP implements Serializable {
      * @return the mean batch size
      */
     public double getMeanBatchSize() {
-        try {
-            Matrix D0 = D(0);
-            MatrixCell proc = getProcess();
+        Matrix D0 = D(0);
+        MatrixCell proc = getProcess();
 
-            // Get stationary distribution using D0 and D1_total
-            Matrix pi_mat = map_pie(getProcess());
-            double[] pi = pi_mat.toArray1D();
+        // Get stationary distribution using D0 and D1_total
+        Matrix pi_mat = map_pie(getProcess());
+        double[] pi = pi_mat.toArray1D();
 
-            // Compute weighted average of batch sizes
-            double totalRate = 0.0;
-            double weightedSum = 0.0;
+        // Compute weighted average of batch sizes
+        double totalRate = 0.0;
+        double weightedSum = 0.0;
 
-            // see _kb/01-model-classes.md (Java process-construction notes) for rationale
-            for (int idx = 2; idx < proc.size(); idx++) {
-                int k = idx - 1; // batch size (D1 at index 2 -> batch size 1)
-                Matrix Dk = proc.get(idx);
+        // see _kb/01-model-classes.md (Java process-construction notes) for rationale
+        for (int idx = 2; idx < proc.size(); idx++) {
+            int k = idx - 1; // batch size (D1 at index 2 -> batch size 1)
+            Matrix Dk = proc.get(idx);
 
-                // Compute rate for batch size k: rate_k = pi * Dk * 1
-                double rate_k = 0.0;
-                for (int i = 0; i < pi.length; i++) {
-                    for (int j = 0; j < Dk.getNumCols(); j++) {
-                        rate_k += pi[i] * Dk.get(i, j);
-                    }
+            // Compute rate for batch size k: rate_k = pi * Dk * 1
+            double rate_k = 0.0;
+            for (int i = 0; i < pi.length; i++) {
+                for (int j = 0; j < Dk.getNumCols(); j++) {
+                    rate_k += pi[i] * Dk.get(i, j);
                 }
-
-                totalRate += rate_k;
-                weightedSum += k * rate_k;
             }
 
-            return (totalRate > 0) ? (weightedSum / totalRate) : 0.0;
-        } catch (Exception e) {
-            return 0.0;
+            totalRate += rate_k;
+            weightedSum += k * rate_k;
         }
+
+        return (totalRate > 0) ? (weightedSum / totalRate) : 0.0;
     }
 
     /**
@@ -260,36 +256,32 @@ public class BMAP extends MarkedMAP implements Serializable {
      * @return array where result[k-1] is the rate of batch size k arrivals
      */
     public double[] getBatchRates() {
-        try {
-            Matrix D0 = D(0);
-            MatrixCell proc = getProcess();
-            int maxBatch = getMaxBatchSize();
+        Matrix D0 = D(0);
+        MatrixCell proc = getProcess();
+        int maxBatch = getMaxBatchSize();
 
-            // Get stationary distribution using D0 and D1_total
-            Matrix pi_mat = map_pie(getProcess());
-            double[] pi = pi_mat.toArray1D();
+        // Get stationary distribution using D0 and D1_total
+        Matrix pi_mat = map_pie(getProcess());
+        double[] pi = pi_mat.toArray1D();
 
-            // Compute rate for each batch size
-            double[] rates = new double[maxBatch];
-            for (int idx = 2; idx < proc.size(); idx++) {
-                int k = idx - 1; // batch size
-                Matrix Dk = proc.get(idx);
+        // Compute rate for each batch size
+        double[] rates = new double[maxBatch];
+        for (int idx = 2; idx < proc.size(); idx++) {
+            int k = idx - 1; // batch size
+            Matrix Dk = proc.get(idx);
 
-                // rate_k = pi * Dk * 1
-                double rate_k = 0.0;
-                for (int i = 0; i < pi.length; i++) {
-                    for (int j = 0; j < Dk.getNumCols(); j++) {
-                        rate_k += pi[i] * Dk.get(i, j);
-                    }
+            // rate_k = pi * Dk * 1
+            double rate_k = 0.0;
+            for (int i = 0; i < pi.length; i++) {
+                for (int j = 0; j < Dk.getNumCols(); j++) {
+                    rate_k += pi[i] * Dk.get(i, j);
                 }
-
-                rates[k - 1] = rate_k;
             }
 
-            return rates;
-        } catch (Exception e) {
-            return new double[getMaxBatchSize()];
+            rates[k - 1] = rate_k;
         }
+
+        return rates;
     }
 
     /**

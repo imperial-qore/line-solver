@@ -15,12 +15,15 @@ function [ok, reason] = lqns_method_refusal(model, method)
 % is, and it never saw an LQN-level construct at all. lqns reads the .lqnx and
 % not the layers, so the rules are stated on the LayeredNetwork itself.
 %
-% THE RULES. (1) The constructs neither binary models, named one by one by
+% THE RULES. (0) A qns* method, which reaches qnsolver and so takes a flat
+% Network; the run used to accept it on a LayeredNetwork. (1) The constructs neither binary models, named one by one by
 % SolverLQNS.unsupportedLNConstructs. (2) The scheduling vocabulary: writeXML
 % writes SchedStrategy.toText verbatim (FCFSPRPRIO as 'pri'), and the LQN schema
 % names fcfs, ps, inf, hol, pri and ref only, so any other discipline reaches
 % lqns as a syntax error for what is a modelling limit. (3) Under 'sim'/'lqsim',
-% a replicated processor or task, which lqsim refuses to simulate.
+% a replicated processor or task, which lqsim refuses to simulate. (4) Under any
+% other method, a quorum AND-join (k < n): lqns stops with "The quorum feature is
+% not supported in this version", while lqsim honours it.
 %
 % Copyright (c) 2012-2026, Imperial College London
 % All rights reserved.
@@ -32,11 +35,19 @@ if nargin < 2 || isempty(method)
 end
 method = char(method);
 
+if SolverLQNS.isQnsMethod(method)
+    ok = false;
+    reason = sprintf(['SolverLQNS: the method ''%s'' reaches qnsolver, which takes a flat ' ...
+        'Network; on a LayeredNetwork use default, lqns, srvn, exactmva, srvn.exactmva, ' ...
+        'sim, lqsim or lqns.default.'], method);
+    return
+end
+
 reasons = SolverLQNS.unsupportedLNConstructs(model);
 if ~isempty(reasons)
     ok = false;
     reason = sprintf(['SolverLQNS cannot serve this model: %s. Use SolverLN ' ...
-        '(the native layered solver), which models all three.'], strjoin(reasons, '; '));
+        '(the native layered solver), which models these constructs.'], strjoin(reasons, '; '));
     return
 end
 
@@ -57,6 +68,24 @@ for k = 1:numel(elems)
             'and lqsim accept fcfs, ps, inf, hol, pri (preemptive priority) and ref only. Use ' ...
             'SolverLN or SolverLDES.'], elem.name, upper(schedText));
         return
+    end
+end
+
+if ~any(strcmpi(method, {'sim','lqsim'}))
+    for t = 1:numel(model.tasks)
+        task = model.tasks{t};
+        for ap = 1:numel(task.precedences)
+            prec = task.precedences(ap);
+            npre = numel(prec.preActs);
+            if prec.preType == ActivityPrecedenceType.PRE_AND && ~isempty(prec.preParams) ...
+                    && prec.preParams(1) >= 1 && prec.preParams(1) < npre
+                ok = false;
+                reason = sprintf(['task ''%s'' declares a quorum AND-join (%d of %d), which lqns ' ...
+                    'does not support. Use method sim (lqsim), SolverLN or SolverLDES.'], ...
+                    task.name, prec.preParams(1), npre);
+                return
+            end
+        end
     end
 end
 

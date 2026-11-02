@@ -54,6 +54,7 @@ from typing import Optional, Tuple
 
 import numpy as np
 from scipy import special
+from line_solver.api.io.errors import LineInputError, LineInternalError, LineNumericalError
 
 # Cap on the product of (C_j+1) over the simultaneously live links, i.e. on the
 # number of series coefficients held at once. 2**26 coefficients is half a
@@ -125,9 +126,9 @@ def _series(f, A: np.ndarray, C: np.ndarray, nmax_full: np.ndarray,
     for j in range(J):
         idx = np.nonzero(A[j, :])[0]
         if idx.size == 0:
-            raise RuntimeError(
+            raise LineInternalError(
                 "lossn_manjunath: a constraint row with no nonzero entry reached the series; "
-                "the rule was not reduced")
+                "the rule was not reduced", error_id='LINE:internal:Invariant')
         first[j] = idx[0]
         last[j] = idx[-1]
 
@@ -141,12 +142,12 @@ def _series(f, A: np.ndarray, C: np.ndarray, nmax_full: np.ndarray,
             newdim = int(C[j]) + 1
             live = int(np.prod(dims)) // dims[j] * newdim
             if live > max_live_states:
-                raise RuntimeError(
+                raise LineNumericalError(
                     "lossn_manjunath: the exact transform would hold more than %d series "
                     "coefficients at once. Peak memory is the product of (C_j+1) over "
                     "the links live at the same time, so a wide constraint row with a "
                     "large capacity is what costs; raise max_live_states deliberately, "
-                    "or use lossn_mci, which is unbiased at any size" % max_live_states)
+                    "or use lossn_mci, which is unbiased at any size" % max_live_states, error_id='LINE:numerical:StateSpace')
             newshape = list(dims)
             newshape[j] = newdim
             grown = np.zeros(newshape, dtype=np.float64)
@@ -201,9 +202,9 @@ def _series(f, A: np.ndarray, C: np.ndarray, nmax_full: np.ndarray,
             dims[j] = 1
 
     if ser.size != 1:
-        raise RuntimeError(
+        raise LineInternalError(
             "lossn_manjunath: a link was never integrated out; the elimination order is "
-            "inconsistent with the constraint rows")
+            "inconsistent with the constraint rows", error_id='LINE:internal:Invariant')
     return float(ser.reshape(-1)[0])
 
 
@@ -295,9 +296,9 @@ def lossn_manjunath(nu: np.ndarray, A: np.ndarray, C: np.ndarray,
     peak = [0]
     G = _series(f, Ai, Ci, nmax_full, max_live_states, peak)
     if G <= 0.0:
-        raise RuntimeError(
+        raise LineInputError(
             "lossn_manjunath: the admissible set is empty -- no state satisfies A n <= C, "
-            "so the loss network has no stationary distribution")
+            "so the loss network has no stationary distribution", error_id='LINE:input:Model')
     lG = math.log(G) + logscale + lGfree
 
     for r in range(R):

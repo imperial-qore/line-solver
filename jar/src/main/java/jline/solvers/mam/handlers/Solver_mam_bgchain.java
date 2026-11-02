@@ -4,6 +4,7 @@
  */
 package jline.solvers.mam.handlers;
 
+import jline.io.ErrorId;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -243,9 +244,8 @@ public final class Solver_mam_bgchain {
         int C = sn.nchains;
         double tol = options.tol;
 
-        int spaceMax = 128;
-        Object cfgSpace = options.config.get("space_max");
-        if (cfgSpace instanceof Number) spaceMax = ((Number) cfgSpace).intValue();
+        // space_max is a typed Config field (0 = unset); unset keeps MATLAB's default of 128
+        int spaceMax = options.config.space_max > 0 ? options.config.space_max : 128;
         int qbdPhasesMax = 500;
         Object cfgPhases = options.config.get("qbdphases_max");
         if (cfgPhases instanceof Number) qbdPhasesMax = ((Number) cfgPhases).intValue();
@@ -285,7 +285,7 @@ public final class Solver_mam_bgchain {
         }
         int R = closedChains.size();
         if (R == 0) {
-            InputOutput.line_error(MFILENAME, "The bgchain method requires at least one closed class: the "
+            InputOutput.line_error(ErrorId.unsupported("OpenClass"), MFILENAME, "The bgchain method requires at least one closed class: the "
                     + "background chain IS the closed population vector, so a purely open model has nothing "
                     + "to build it from. Use dec.source.");
         }

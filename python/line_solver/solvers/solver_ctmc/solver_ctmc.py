@@ -19,28 +19,15 @@ from ...api.sn.getters import sn_get_node_tput_from_tput, sn_get_node_arvr_from_
 from ...api.fjnative import sn_fj_supports
 from ..fjtag_transform import FJTagTransformMixin
 from ..transform_driver import TransformSolveMixin
+from ..config_validate import validate_options
 from ...api.sn.network_struct import NodeType
 from ...api.io.logging import line_debug, line_warning
 from ...constants import GlobalConstants
 from ..base import NetworkSolver, avg_table_drop_empty_rows, method_type
 
 
-class OptionsDict(dict):
-    """A dict that supports attribute-style access."""
-    def __getattr__(self, name):
-        try:
-            return self[name]
-        except KeyError:
-            raise AttributeError(f"'OptionsDict' object has no attribute '{name}'")
-
-    def __setattr__(self, name, value):
-        self[name] = value
-
-    def __delattr__(self, name):
-        try:
-            del self[name]
-        except KeyError:
-            raise AttributeError(f"'OptionsDict' object has no attribute '{name}'")
+from .._solver_base import OptionsDict  # noqa: E402  (one definition, shared)
+from line_solver.api.io.errors import LineInputError, LineInternalError, LineUnsupportedError, LineUnsupportedValueError
 
 
 @dataclass
@@ -258,6 +245,7 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
         if method_or_options is None and method_kw is not None:
             self.method = str(method_kw).lower()
         self.options = SolverCTMCOptions(method=self.method, **kwargs)
+        validate_options(self.options, 'CTMC')
 
         # Chain mode: a user-supplied MarkovProcess (CTMC) or MarkovChain (DTMC)
         # is solved directly, so there is no network structure to extract. A DTMC
@@ -291,7 +279,7 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
     def getTransMat(self) -> np.ndarray:
         """Transition matrix of the user-supplied DTMC (chain mode only)."""
         if not self.isDiscreteChain():
-            raise RuntimeError("getTransMat requires a SolverCTMC built from a MarkovChain.")
+            raise LineInputError("getTransMat requires a SolverCTMC built from a MarkovChain.", error_id='LINE:input:Argument')
         return np.asarray(self._chain_matrix.getTransMat(), dtype=np.float64)
 
     get_trans_mat = getTransMat
@@ -300,10 +288,10 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
         """Guard for the entry points that need stations and classes."""
         if self.isChainSolver():
             kind = 'MarkovChain' if self.isDiscreteChain() else 'MarkovProcess'
-            raise RuntimeError(
+            raise LineUnsupportedError(
                 f"{caller} requires a Network model. This solver was built from a {kind}, "
                 "which has no stations or classes: use getProbSys, getGenerator, getStateSpace, "
-                "getTranProbSys or sampleSys instead.")
+                "getTranProbSys or sampleSys instead.", error_id='LINE:unsupported:Analysis')
 
     def _chain_state_space(self) -> np.ndarray:
         """State space of the user-supplied chain, or the state indices."""
@@ -375,9 +363,9 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
         """
         space = self._result.space
         if space is None or np.asarray(space).size == 0:
-            raise RuntimeError(
+            raise LineInternalError(
                 "the transient analysis needs the enumerated state space to place pi(0) and the "
-                "solve returned none")
+                "solve returned none", error_id='LINE:internal:Invariant')
         space = np.atleast_2d(np.asarray(space, dtype=float))
         pi0 = np.zeros(space.shape[0])
         init = getattr(self.options, 'init_sol', None)
@@ -386,19 +374,27 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
             return init / init.sum()
 
         sn = self._sn if self._sn is not None else self.model.getStruct()
+        # Each node block of a space row is stored at that node's WIDEST local encoding, left-padded
+        # with zeros, so the declared state is padded the same way (MATLAB sampleSys/getTranProb);
+        # see _kb/11-conventions-and-gotchas.md (CTMC state-vector padding).
+        widths = getattr(self._result, 'node_space_width', None) or {}
         rows = []
-        for st in list(sn.state or []):
-            rows.extend(np.asarray(st, dtype=float).reshape(-1).tolist())
+        for isf, st in enumerate(list(sn.state or [])):
+            st = np.asarray(st, dtype=float).reshape(-1)
+            pad = int(widths.get(isf, st.size)) - st.size
+            if pad > 0:
+                st = np.concatenate([np.zeros(pad), st])
+            rows.extend(st.tolist())
         s0 = np.asarray(rows, dtype=float)
         if s0.size == space.shape[1]:
             hit = np.flatnonzero(np.all(np.isclose(space, s0), axis=1))
             if hit.size:
                 pi0[hit[0]] = 1.0
                 return pi0
-        raise RuntimeError(
+        raise LineInputError(
             "the model's initial state %s is not a row of the enumerated state space (%d x %d), "
             "so pi(0) cannot be placed; set options.init_sol to name the distribution explicitly"
-            % (np.array2string(s0, precision=6), space.shape[0], space.shape[1]))
+            % (np.array2string(s0, precision=6), space.shape[0], space.shape[1]), error_id='LINE:input:Model')
 
     def reset(self):
         """Clear cached results so the solver re-runs on next query."""
@@ -480,13 +476,13 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
                     _cap_finite = True
                     break
         if not _cutoff_finite and not _cap_finite:
-            raise RuntimeError(
+            raise LineUnsupportedError(
                 "This open stochastic Petri net is unbounded: every "
                 "Source-fed Place has infinite capacity and no finite CTMC "
                 "cutoff is set, so an infinite generator cannot be built. "
                 "Bound the marking with a finite Place capacity "
                 "(Place.setClassCapacity) or a finite SolverCTMC cutoff, or "
-                "use SolverJMT for the unbounded net.")
+                "use SolverJMT for the unbounded net.", error_id='LINE:unsupported:Unbounded')
 
     def supportsTransientAnalysis(self):
         """Transient averages are available (uniformization of the generator over options.timespan)."""
@@ -585,7 +581,22 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
         from ..base import print_solver_banner
 
         t0 = time.time()
-        subset_idx = [int(i) for i in (self.options.config or {})['fes_stations']]
+        stations = self.model.getStations()
+
+        def _station_index(i):
+            # a 0-based index, a station object or a station name; a name used to fail in int()
+            if isinstance(i, str):
+                for j, st in enumerate(stations):
+                    if st.getName() == i:
+                        return j
+                raise ValueError("options.config['fes_stations']: no station is named '%s'." % i)
+            if hasattr(i, 'getName'):
+                for j, st in enumerate(stations):
+                    if st is i:
+                        return j
+                raise ValueError("options.config['fes_stations']: '%s' is not a station of this model." % i.getName())
+            return int(i)
+        subset_idx = [_station_index(i) for i in (self.options.config or {})['fes_stations']]
         M = int(sn.nstations)
         K = int(sn.nclasses)
         if len(subset_idx) < 2:
@@ -601,7 +612,6 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
                 "options.config['fes_stations'] names every station: there is no "
                 "complement left to solve.")
 
-        stations = self.model.getStations()
         res = ModelAdapter.aggregate_fes(self.model, [stations[i] for i in subset_idx])
         fes_model = res['fes_model']
         info = res['deagg_info']
@@ -774,8 +784,8 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
                 if getattr(self.options, 'timespan', None) is not None:
                     ts = np.atleast_1d(self.options.timespan)
                     if ts.size and np.isfinite(ts[0]):
-                        raise RuntimeError(
-                            "Transient analysis of fork-join models is not supported by SolverCTMC.")
+                        raise LineUnsupportedError(
+                            "Transient analysis of fork-join models is not supported by SolverCTMC.", error_id='LINE:unsupported:Fork')
                 sn = self._fjtag_expand(sn)
                 self._sn = sn
 
@@ -794,12 +804,12 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
                 except (ValueError, TypeError):
                     continue
                 if sc_enum in _unsupported_sched:
-                    raise RuntimeError(
+                    raise LineUnsupportedError(
                         "This model uses the %s scheduling strategy, which is not "
                         "supported by SolverCTMC (deadline/elapsed-time policies require "
                         "a per-job clock outside a memoryless CTMC). Use SolverLDES or "
                         "SolverSSA for simulation." % _unsupported_sched[sc_enum]
-                    )
+                    , error_id='LINE:unsupported:Scheduling')
                 # EXT scheduling only makes sense at a Source; at a regular station a memoryless CTMC cannot generate arrivals and the state space diverges.
                 if sc_enum == _SchedStrategy.EXT and _nt is not None:
                     try:
@@ -807,12 +817,12 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
                     except (TypeError, IndexError, KeyError):
                         node_idx = -1
                     if 0 <= node_idx < _nt.size and int(_nt[node_idx]) != int(NodeType.SOURCE):
-                        raise RuntimeError(
+                        raise LineUnsupportedError(
                             "This model applies EXT (external-arrival) scheduling to a "
                             "non-Source station, which is not supported by SolverCTMC. "
                             "EXT is only valid at a Source; use a standard scheduling "
                             "policy (FCFS/PS/...) at queues, or SolverLDES/SolverSSA."
-                        )
+                        , error_id='LINE:unsupported:SchedStrategy_EXT')
 
         # FCR enforced in CTMC handler by filtering the state space to aggregate per-region caps (blocking-before-entry); per-station setCapacity honored.
 
@@ -846,7 +856,7 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
         # enableChecks = False path, which skips that gate entirely.
         moved_qrf = self.unsupportedMethodReason(self.options.method)
         if moved_qrf:
-            raise RuntimeError(moved_qrf)
+            raise LineUnsupportedError(moved_qrf, error_id='LINE:unsupported:Method')
 
         # The 'mdd' method never builds the explicit generator, so it returns
         # before the state-space path below and leaves the state space empty by
@@ -871,7 +881,7 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
         from ...api.solvers.ctmc.handler import (
             solver_ctmc, SolverCTMCOptions as HandlerOptions
         )
-        from ...api.sn import sn_nonmarkov_toph
+        from ...api.sn import sn_nonmarkov_toph, sn_nonmarkov_refuse_unconverted
 
         # Create handler options
         handler_options = HandlerOptions(
@@ -881,6 +891,7 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
             verbose=self.options.verbose,
             force=self.options.force,
             gen_method=getattr(self.options, 'gen_method', 'default'),
+            state_space_gen=str((self.options.config or {}).get('state_space_gen', 'default')),
             # the wall-clock budget and the state cap bound the solve only if they reach the handler.
             timeout=self.options.timeout,
             ctmc_max_states=self.options.ctmc_max_states,
@@ -899,6 +910,8 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
         # Convert options object to dictionary for sn_nonmarkov_toph
         options_dict = vars(self.options) if hasattr(self.options, '__dict__') else {'config': {}}
         sn = sn_nonmarkov_toph(sn, options_dict)
+        if str((getattr(self.options, 'config', None) or {}).get('nonmkv', 'bernstein')).lower() == 'none':
+            sn_nonmarkov_refuse_unconverted(sn, 'SolverCTMC')
         self._sn = sn
 
         line_debug("CTMC: converted non-Markovian distributions to PH (nstations=%d, nclasses=%d)",
@@ -1454,13 +1467,15 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
     def _compute_retrieval_latency(self, sn, node_param, cache_ind, TNcache):
         """Retrieval-system expected latency, by Little's law over the sub-system.
 
-            Z_k = (sum_i phi_{i,k} + sum_i d_{i,k}) / (miss_k + delayed_k)
+            Z_k = (sum_i phi_{i,k} + sum_i d_{i,k}) / (hit_k + miss_k)
 
         Numerator: the requests the sub-system holds, namely the primary request of
         every in-flight fetch (``retrievalinflight``) plus the secondary requests
-        merged onto those fetches (``delayedhitqlenclass``). Denominator: the rate at
-        which requests enter it, that is the miss rate plus the exact delayed-hit
-        rate. Both are exact state and transition rewards of this CTMC, so Z_k is
+        merged onto those fetches (``delayedhitqlenclass``). Denominator: the TOTAL
+        read-request rate of class k at the cache, the hit-class plus miss-class
+        departure rate (a delayed hit departs in the hit class), so Z_k is the paper's
+        eq:latency tot, averaged over ALL read requests with a hit waiting 0. Both are
+        exact state and transition rewards of this CTMC, so Z_k is
         exact up to the state space cutoff, which truncates block B and so approaches
         the exact value from below. This is the exact counterpart of the FPI
         approximation SolverMVA reports.
@@ -1480,7 +1495,7 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
         rewards = self._retrieval_rewards(sn, node_param, cache_ind)
         if rewards is None:
             return latency, None
-        dclass, inflight, delayed_rate = rewards
+        dclass, inflight, _ = rewards
         hitclass = np.atleast_1d(np.asarray(getattr(node_param, 'hitclass', []), dtype=int)).ravel()
         missclass = np.atleast_1d(np.asarray(getattr(node_param, 'missclass', []), dtype=int)).ravel()
         isf = int(sn.nodeToStateful[cache_ind])
@@ -1492,17 +1507,17 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
                 continue
             h = int(hitclass[k]) if k < len(hitclass) else -1
             m = int(missclass[k]) if k < len(missclass) else -1
-            d_rate = float(delayed_rate[k]) if k < len(delayed_rate) else 0.0
+            hit_rate = 0.0
             miss_rate = 0.0
             if depRates is not None and 0 <= isf < np.asarray(depRates).shape[1]:
                 dr = np.asarray(depRates)
                 if 0 <= h < K:
-                    d_rate = min(d_rate, float(np.dot(pi, dr[:, isf, h])))
+                    hit_rate = float(np.dot(pi, dr[:, isf, h]))
                 if 0 <= m < K:
                     miss_rate = float(np.dot(pi, dr[:, isf, m]))
-            retr_rate = d_rate + miss_rate
-            if retr_rate > GlobalConstants.Zero:
-                latency[k] = (float(inflight[k]) + float(dclass[k])) / retr_rate
+            read_rate = hit_rate + miss_rate
+            if read_rate > GlobalConstants.Zero:
+                latency[k] = (float(inflight[k]) + float(dclass[k])) / read_rate
             elif not warned:
                 line_warning('solver_ctmc_analyzer',
                              'Retrieval system is never entered; reporting NaN '
@@ -1678,17 +1693,11 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
                     hit_prob = actualhitprob[r] if r < len(actualhitprob) else 0.5
                     miss_prob = actualmissprob[r] if r < len(actualmissprob) else 0.5
 
-                    # Zero out input class routing row
+                    # The read class switches IN PLACE at the cache (getRoutingMatrix.m); writing it to every connected
+                    # node instead sent reads to dead-end (node, hit class) pairs and zeroed every cache ArvR/HitRate.
                     sn.rtnodes[cache_ind * K + r, :] = 0
-
-                    # Set routing to connected nodes using hit/miss probs
-                    for jnd in range(I):
-                        if sn.connmatrix is not None and cache_ind < sn.connmatrix.shape[0] and jnd < sn.connmatrix.shape[1]:
-                            if sn.connmatrix[cache_ind, jnd]:
-                                if hc >= 0 and hc < K:
-                                    sn.rtnodes[cache_ind * K + r, jnd * K + hc] = hit_prob
-                                if mc >= 0 and mc < K:
-                                    sn.rtnodes[cache_ind * K + r, jnd * K + mc] = miss_prob
+                    sn.rtnodes[cache_ind * K + r, cache_ind * K + hc] = hit_prob
+                    sn.rtnodes[cache_ind * K + r, cache_ind * K + mc] = miss_prob
 
             # Update sn.rt with actual probs (stateful-indexed)
             if sn.rt is not None:
@@ -1745,6 +1754,9 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
         Returns:
             pandas.DataFrame with columns: Node, JobClass, QLen, Util, RespT, ResidT, ArvR, Tput
         """
+        tran = self._tran_avg_table()  # a finite timespan reports the averages at its end, as MATLAB
+        if tran is not None:
+            return tran
         self._assert_not_chain_model('getAvgTable')
         if self._result is None:
             self._ensureAvgResults()
@@ -1828,8 +1840,15 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
                 WNn[ist, :] = WN[ist, :]
 
         # Compute node-level throughputs and arrival rates
-        # This properly handles cache hit/miss class throughputs using actual probabilities
-        ANn = sn_get_node_arvr_from_tput(sn, TN, TN)
+        # This properly handles cache hit/miss class throughputs using actual probabilities.
+        # JSQ/SQ-fed stations take their arrival rate (and residence time) from flow balance.
+        from ...api.sn.getters import sn_arvr_state_dependent_balance
+        _ANc, WN = sn_arvr_state_dependent_balance(sn, sn_get_arvr_from_tput(sn, TN, TN), TN, WN)
+        for ist in range(M):
+            ind = int(sn.stationToNode[ist])
+            if 0 <= ind < WNn.shape[0]:
+                WNn[ind, :] = WN[ist, :]
+        ANn = sn_get_node_arvr_from_tput(sn, TN, TN, _ANc)
         TNn = sn_get_node_tput_from_tput(sn, TN, TN, ANn)
 
         # cache node post-processing: hit/miss throughput = downstream ClassSwitch arrival rate; the requesting class's own throughput at the cache is 0.
@@ -1876,7 +1895,6 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
 
         # Build table with station-level results (like MATLAB's getAvgTable)
         # MATLAB iterates over stations (M), not all nodes (I)
-        rows = []
         nodenames = list(sn.nodenames) if sn is not None and hasattr(sn, 'nodenames') and sn.nodenames else []
         classnames = list(sn.classnames) if sn is not None and hasattr(sn, 'classnames') and sn.classnames else []
 
@@ -1885,37 +1903,28 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
         if sn is not None and hasattr(sn, 'stationToNode'):
             stationToNode = np.asarray(sn.stationToNode).flatten()
 
-        for ist in range(M):
-            # Get node index for this station
-            if stationToNode is not None and ist < len(stationToNode):
-                ind = int(stationToNode[ist])
-            else:
-                ind = ist
+        node_indices = [
+            int(stationToNode[ist]) if stationToNode is not None and ist < len(stationToNode) else ist
+            for ist in range(M)
+        ]
+        station_names = [
+            nodenames[ind] if ind < len(nodenames) else f'Station{ist}'
+            for ist, ind in enumerate(node_indices)
+        ]
+        class_names = [classnames[r] if r < len(classnames) else f'Class{r}' for r in range(K)]
+        AN_stat = np.zeros((M, K), dtype=float)
+        for ist, ind in enumerate(node_indices):
+            if 0 <= ind < ANn.shape[0]:
+                AN_stat[ist, :] = ANn[ind, :K]
 
-            for r in range(K):
-                node_name = nodenames[ind] if ind < len(nodenames) else f'Station{ist}'
-                class_name = classnames[r] if r < len(classnames) else f'Class{r}'
-
-                rows.append({
-                    'Station': node_name,
-                    'JobClass': class_name,
-                    'QLen': QN[ist, r],
-                    'Util': UN[ist, r],
-                    'RespT': RN[ist, r],
-                    'ResidT': WN[ist, r],
-                    'ArvR': ANn[ind, r] if ind < ANn.shape[0] else 0.0,
-                    'Tput': TN[ist, r],
-                })
-
-        df = pd.DataFrame(rows)
-
-        df = avg_table_drop_empty_rows(df)
+        from ..base import build_avg_table
+        df = build_avg_table(station_names, class_names, QN, UN, RN, WN, AN_stat, TN)
 
         if not self._table_silent:
             print(df.to_string(index=False))
 
         from ...indexed_table import IndexedTable
-        return IndexedTable(df)
+        return IndexedTable(df, copy=False)
 
     # =========================================================================
     # Individual Metric Accessors
@@ -1954,7 +1963,12 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
 
         # Compute ResidT using proper visit ratios from network structure
         if self._sn is not None and self._sn.visits:
-            return sn_get_residt_from_respt(self._sn, self._result.R, None)
+            from ...api.sn.getters import sn_arvr_state_dependent_balance
+            WN = sn_get_residt_from_respt(self._sn, self._result.R, None)
+            TN = self._result.T
+            _, WN = sn_arvr_state_dependent_balance(
+                self._sn, sn_get_arvr_from_tput(self._sn, TN, TN), TN, WN)
+            return WN
         else:
             # Fallback: ResidT = RespT (no visit information available)
             return self._result.R.copy()
@@ -1990,7 +2004,9 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
         if self._result is None:
             self._ensureAvgResults()
         TN = self._result.T.copy()
-        return sn_get_arvr_from_tput(self._sn, TN, TN)
+        from ...api.sn.getters import sn_arvr_state_dependent_balance
+        AN, _ = sn_arvr_state_dependent_balance(self._sn, sn_get_arvr_from_tput(self._sn, TN, TN), TN)
+        return AN
 
     def getAvgSysRespT(self) -> np.ndarray:
         """Get chain-level system response times (nchains,).
@@ -2109,11 +2125,13 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
         Reference: matlab/src/solvers/CTMC/@SolverCTMC/getCdfRespT.m.
 
         Returns:
-            List of dicts with 'station', 'class', 't', 'p' keys
+            RD[i][r], an (n, 2) array of [F, t] per station and class, None where
+            the tagged job never visits (MATLAB's cell shape, ``cdf_cell``).
         """
+        from ..base import solver_cdf_cell
         if getattr(self.options, 'lang', 'python') == 'java':
             from ..jar_dispatch import cdf_respt_via_jar
-            return cdf_respt_via_jar(self)
+            return solver_cdf_cell(self, cdf_respt_via_jar(self))
         if getattr(self.options, 'lang', 'python') == 'cpp':
             from ..cpp_dispatch import cdf_respt_via_cpp, cpp_unsupported
             if R is not None:
@@ -2124,11 +2142,11 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
                     self, 'getCdfRespT(R=...)',
                     "the C++ integrates the tagged chain rather than fitting an exponential to a "
                     "mean response time, so there is no R for it to take")
-            return cdf_respt_via_cpp(self)
+            return solver_cdf_cell(self, cdf_respt_via_cpp(self))
         if self._result is None:
             self._ensureAvgResults()
 
-        return self._taggedCdfRespT()
+        return solver_cdf_cell(self, self._taggedCdfRespT())
 
     def _taggedCdfRespT(self) -> List[Dict]:
         """The tagged-chain response-time law. See getCdfRespT."""
@@ -2142,8 +2160,8 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
         sn = self._sn if self._sn is not None else self.model.get_struct()
         njobs = np.asarray(sn.njobs, dtype=float).ravel()
         if np.any(np.isinf(njobs)):
-            raise RuntimeError(
-                "getCdfRespT is presently supported only for closed models.")
+            raise LineUnsupportedError(
+                "getCdfRespT is presently supported only for closed models.", error_id='LINE:unsupported:OpenClass')
 
         classes = self.model.get_classes()
         nchains = int(sn.nchains)
@@ -2176,9 +2194,9 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
             # the same call is what guarantees this ordering matches Dfilt's.
             sync = refresh_sync(tsn)
             if sync is None or filt is None or len(filt) == 0:
-                raise RuntimeError(
+                raise LineUnsupportedError(
                     "getCdfRespT needs the event filtration of the tagged chain, which this "
-                    "model did not produce; the response-time law cannot be computed without it")
+                    "model did not produce; the response-time law cannot be computed without it", error_id='LINE:unsupported:Analysis')
 
             tagged_cls = tagged.tagged_job._index \
                 if hasattr(tagged.tagged_job, '_index') else len(tagged.model.get_classes()) - 1
@@ -2351,18 +2369,15 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
                         state_portion = np.zeros(nclasses)
 
                     # Use toMarginal to get per-class job counts
-                    try:
-                        _, nir, _, _ = toMarginal(sn, ind, state_portion)
-                        nir = np.atleast_1d(nir).flatten()
-                        # Store in SSq at the right position
-                        col_start = ist * nclasses
-                        col_end = col_start + nclasses
-                        if len(nir) >= nclasses:
-                            SSq[s, col_start:col_end] = nir[:nclasses]
-                        else:
-                            SSq[s, col_start:col_start + len(nir)] = nir
-                    except Exception:
-                        pass
+                    _, nir, _, _ = toMarginal(sn, ind, state_portion)
+                    nir = np.atleast_1d(nir).flatten()
+                    # Store in SSq at the right position
+                    col_start = ist * nclasses
+                    col_end = col_start + nclasses
+                    if len(nir) >= nclasses:
+                        SSq[s, col_start:col_end] = nir[:nclasses]
+                    else:
+                        SSq[s, col_start:col_start + len(nir)] = nir
 
         return SSq
 
@@ -2467,12 +2482,8 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
             state_isf = np.atleast_1d(state[isf]).flatten()
 
             # Use toMarginal to convert state to per-class job counts
-            try:
-                _, nivec, _, _ = toMarginal(sn, ind, state_isf)
-                nivec = np.atleast_1d(nivec).flatten()
-            except Exception:
-                # Fallback: use state directly as per-class counts
-                nivec = state_isf[:nclasses] if len(state_isf) >= nclasses else state_isf
+            _, nivec, _, _ = toMarginal(sn, ind, state_isf)
+            nivec = np.atleast_1d(nivec).flatten()
 
             # Get column range for this station
             if station_col_ranges is not None and ist_node < len(station_col_ranges):
@@ -2486,12 +2497,8 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
                 ss_portion = SS[s_idx, col_start:col_end]
 
                 # Use toMarginal to convert SS row portion to per-class counts
-                try:
-                    _, sivec, _, _ = toMarginal(sn, ind, ss_portion)
-                    sivec = np.atleast_1d(sivec).flatten()
-                except Exception:
-                    # Fallback: use raw columns as per-class counts
-                    sivec = ss_portion[:nclasses] if len(ss_portion) >= nclasses else ss_portion
+                _, sivec, _, _ = toMarginal(sn, ind, ss_portion)
+                sivec = np.atleast_1d(sivec).flatten()
 
                 if len(sivec) == len(nivec) and np.all(sivec == nivec):
                     Pnir_ist += pi[s_idx]
@@ -2556,11 +2563,8 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
             node_idx = int(sn.stationToNode[i]) if hasattr(sn, 'stationToNode') else i
             if isf < len(state) and state[isf] is not None:
                 state_isf = np.atleast_1d(state[isf]).flatten()
-                try:
-                    _, nir, _, _ = toMarginal(sn, node_idx, state_isf)
-                    nir = np.atleast_1d(nir).flatten()[:nclasses]
-                except Exception:
-                    nir = state_isf[:nclasses]
+                _, nir, _, _ = toMarginal(sn, node_idx, state_isf)
+                nir = np.atleast_1d(nir).flatten()[:nclasses]
             else:
                 nir = np.zeros(nclasses)
             target_nir.append(nir)
@@ -2578,11 +2582,8 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
                 else:
                     state_portion = np.zeros(nclasses)
 
-                try:
-                    _, nir, _, _ = toMarginal(sn, node_idx, state_portion)
-                    nir = np.atleast_1d(nir).flatten()[:nclasses]
-                except Exception:
-                    nir = state_portion[:nclasses]
+                _, nir, _, _ = toMarginal(sn, node_idx, state_portion)
+                nir = np.atleast_1d(nir).flatten()[:nclasses]
 
                 if not np.allclose(nir, target_nir[i]):
                     all_match = False
@@ -2729,14 +2730,14 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
             if user_space is None or np.asarray(user_space).size == 0:
                 idx = np.asarray(station).flatten()
                 if idx.size != 1 or idx[0] != round(float(idx[0])) or not (1 <= idx[0] <= len(pi)):
-                    raise RuntimeError(
-                        f"The chain carries no state space, so getProb requires a state index in 1..{len(pi)}.")
+                    raise LineInputError(
+                        f"The chain carries no state space, so getProb requires a state index in 1..{len(pi)}.", error_id='LINE:input:Argument')
                 return float(pi[int(idx[0]) - 1])
             user_space = np.atleast_2d(np.asarray(user_space, dtype=np.float64))
             row = np.asarray(station, dtype=np.float64).flatten()
             matches = np.flatnonzero(np.all(user_space == row, axis=1))
             if matches.size == 0:
-                raise RuntimeError("The requested state is not in the chain state space.")
+                raise LineInputError("The requested state is not in the chain state space.", error_id='LINE:input:Argument')
             return float(pi[matches[0]])
         self._assert_phasetype_states('getProb')
         if station is None:
@@ -2884,14 +2885,14 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
                 space = space[0]
             space = np.asarray(space)
             if space.shape[0] != n:
-                raise RuntimeError('the state space has %d rows but the generator is %dx%d; pass '
-                                   'the reward as a vector instead' % (space.shape[0], n, n))
+                raise LineInputError('the state space has %d rows but the generator is %dx%d; pass '
+                                   'the reward as a vector instead' % (space.shape[0], n, n), error_id='LINE:input:Argument')
             fvec = np.array([float(f(space[i, :])) for i in range(n)], dtype=float)
         else:
             fvec = np.asarray(f, dtype=float).ravel()
             if fvec.size != n:
-                raise RuntimeError('the reward vector has %d entries but the generator is %dx%d'
-                                   % (fvec.size, n, n))
+                raise LineInputError('the reward vector has %d entries but the generator is %dx%d'
+                                   % (fvec.size, n, n), error_id='LINE:input:Argument')
         pi_ss = np.asarray(ctmc_solve(infGen), dtype=float).ravel()
         return sim_asymvar_ctmc(infGen, fvec, pi_ss)
 
@@ -3000,7 +3001,9 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
         Reference: matlab/src/solvers/CTMC/@SolverCTMC/getCdfSysRespT.m.
 
         Returns:
-            List of dicts with 'chain', 't', 'p' keys
+            RD[0][c], an (n, 2) array of [F, t] for chain c (None when the chain
+            has no law): MATLAB's cell(1, sn.nchains), in the same [F, t] form
+            as getCdfRespT.
         """
         if getattr(self.options, 'lang', 'python') == 'cpp':
             # The two compute the SAME quantity, one law per chain, so this
@@ -3008,7 +3011,7 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
             # the native getter fitted an exponential per class -- stopped being
             # true when this getter was rewritten onto the tagged chain.
             from ..cpp_dispatch import cdf_sys_respt_via_cpp
-            return cdf_sys_respt_via_cpp(self)
+            return self._sys_cdf_cell(cdf_sys_respt_via_cpp(self))
 
         from scipy.linalg import expm as _expm
         from ...api.io.model_adapter import tag_chain
@@ -3019,8 +3022,8 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
         sn = self._sn if self._sn is not None else self.model.get_struct()
         njobs = np.asarray(sn.njobs, dtype=float).ravel()
         if np.any(np.isinf(njobs)):
-            raise RuntimeError(
-                "getCdfSysRespT is presently supported only for closed models.")
+            raise LineUnsupportedError(
+                "getCdfSysRespT is presently supported only for closed models.", error_id='LINE:unsupported:OpenClass')
 
         classes = self.model.get_classes()
         RD: List[Dict] = []
@@ -3048,10 +3051,10 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
             tsn = tagged.model.get_struct()
             sync = refresh_sync(tsn)
             if sync is None or filt is None or len(filt) == 0:
-                raise RuntimeError(
+                raise LineUnsupportedError(
                     "getCdfSysRespT needs the event filtration of the tagged chain, which this "
                     "model did not produce; the system response-time law cannot be computed "
-                    "without it")
+                    "without it", error_id='LINE:unsupported:Analysis')
 
             tagged_cls = tagged.tagged_job._index \
                 if hasattr(tagged.tagged_job, '_index') else len(tagged.model.get_classes()) - 1
@@ -3104,7 +3107,16 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
                 'p': np.array(Fvals),
             })
 
-        return RD
+        return self._sys_cdf_cell(RD)
+
+    def _sys_cdf_cell(self, records):
+        """Per-chain {'chain' (1-based), 't', 'p'} records -> RD[0][c] = [F, t]."""
+        sn = self._sn if self._sn is not None else self.model.get_struct()
+        row = [None] * int(sn.nchains)
+        for e in records:
+            row[int(e['chain']) - 1] = np.column_stack([np.ravel(np.asarray(e['p'], dtype=float)),
+                                                        np.ravel(np.asarray(e['t'], dtype=float))])
+        return [row]
 
     def getReward(self, reward_vector: Optional[np.ndarray] = None) -> float:
         """Compute reward function over steady-state distribution.
@@ -3244,18 +3256,14 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
                 reward_state = RewardState(state_vec, sn, nodes_to_station, classes_to_idx)
 
                 # Evaluate reward function
-                try:
-                    # Check if reward_fn takes sn argument (for Reward templates)
-                    import inspect
-                    sig = inspect.signature(reward_fn)
-                    if len(sig.parameters) >= 2:
-                        reward_value = reward_fn(reward_state, sn)
-                    else:
-                        reward_value = reward_fn(reward_state)
-                    expected_value += prob * reward_value
-                except Exception as e:
-                    # Skip if reward function fails for this state
-                    pass
+                # Check if reward_fn takes sn argument (for Reward templates)
+                import inspect
+                sig = inspect.signature(reward_fn)
+                if len(sig.parameters) >= 2:
+                    reward_value = reward_fn(reward_state, sn)
+                else:
+                    reward_value = reward_fn(reward_state)
+                expected_value += prob * reward_value
 
             R.append(expected_value)
 
@@ -3269,7 +3277,7 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
         Returning the steady-state law under the transient getter's name would
         be indistinguishable, to the caller, from a transient analysis.
         """
-        raise NotImplementedError("getTranCdfRespT is not supported by SolverCTMC")
+        raise LineUnsupportedError("getTranCdfRespT is not supported by SolverCTMC", error_id='LINE:unsupported:Analysis')
 
     # =========================================================================
     # Transient Probability Methods
@@ -3281,13 +3289,17 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
         Computes π(t) = π(0) * exp(Q*t) using matrix exponential.
 
         Args:
-            node: Node/station index (0-based)
+            node: Station object, or a 0-based column index of the flat state space
             t: Time point for transient analysis
 
         Returns:
-            Transient probability vector at time t
+            Transient probability vector at time t. For a station object, entry n is
+            P(n jobs at that station at time t); for an integer, the marginal of that
+            state-space column, which is the job count only for one-column stations.
         """
         self._assert_phasetype_states('getTranProb')
+        if not isinstance(node, (int, np.integer)):
+            return self._tran_station_total_law(node, t)
         if getattr(self.options, 'lang', 'python') == 'cpp':
             # NOT A MISSING ARM, A DIFFERENT SHAPE. `-a tranprob` returns the
             # FULL occupancy pi(t) beside the labelled state space, while this
@@ -3339,18 +3351,69 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
 
         return marginal
 
-    def getTranProbAggr(self, node: int, t: float = 1.0) -> np.ndarray:
-        """Get transient aggregated state probabilities at a node.
+    def _tran_station_total_law(self, node, t):
+        """P(n jobs at station `node` at time t), bucketed off the per-class aggregate space."""
+        ist = node.get_station_index0()
+        sn = self._sn if self._sn is not None else self.model.getStruct()
+        K = sn.nclasses
+        if getattr(self.options, 'lang', 'python') == 'cpp':
+            from ..cpp_dispatch import tran_prob_via_cpp
+            d = tran_prob_via_cpp(self, t)
+            pi_t = np.asarray(d['pit'][-1, :]).reshape(-1)
+            aggr = np.asarray(d['labelsAggr'], dtype=float)
+        else:
+            if self._result is None:
+                self._ensureAvgResults()
+            from scipy.linalg import expm
+            pi_t = self._network_init_distribution() @ expm(_dense(self._result.infgen) * t)
+            aggr = np.asarray(self._result.space_aggr, dtype=float)
+        n = np.rint(aggr[:, ist * K:(ist + 1) * K].sum(axis=1)).astype(int)
+        law = np.zeros(int(n.max()) + 1)
+        np.add.at(law, n, np.maximum(pi_t, 0.0))
+        return law
+
+    def getTranProbAggr(self, node):
+        """Transient per-class probabilities at a station over options.timespan.
+
+        Port of MATLAB @SolverCTMC/getTranProbAggr.m.
 
         Args:
-            node: Node/station index (0-based)
-            t: Time point for transient analysis
+            node: Station object, or its 0-based station index
 
         Returns:
-            Transient aggregated probability vector at time t
+            TranProbResult (Pi_t, SSnode_a): Pi_t[k, 0] is the k-th time point and
+            Pi_t[k, 1:] the probability of each CTMC state at that time;
+            SSnode_a[s, :] is the per-class job count at the station in state s.
         """
         self._assert_phasetype_states('getTranProbAggr')
-        return self.getTranProb(node, t)
+        ts = getattr(self.options, 'timespan', None)
+        ts = np.asarray(ts, dtype=float).ravel() if ts is not None else np.asarray([])
+        if ts.size != 2 or not np.isfinite(ts[1]):
+            raise LineInputError(
+                "getTranProbAggr in SolverCTMC requires to specify a finite timespan T, "
+                "e.g., CTMC(model, timespan=[0, T]).", error_id='LINE:input:Option')
+        ist = node if isinstance(node, (int, np.integer)) else node.get_station_index0()
+        K = self._sn.nclasses if self._sn is not None else self.model.getStruct().nclasses
+        if getattr(self.options, 'lang', 'python') == 'cpp':
+            # line-cli integrates over [0, T]; its aggregate labels are station-major, as space_aggr is.
+            from ..cpp_dispatch import tran_prob_via_cpp
+            d = tran_prob_via_cpp(self, ts[1])
+            from ...constants import TranProbResult
+            return TranProbResult(np.column_stack([d['t'], d['pitAggr']]), d['labelsAggr'][:, ist * K:(ist + 1) * K])
+        if self._result is None:
+            self._ensureAvgResults()
+        from ...api.mc.ctmc import ctmc_transient
+        _tran_method, _fau_eps, _fau_delta = self._tran_fau_settings()
+        Q = _dense(self._result.infgen)
+        timestep = getattr(self.options, 'timestep', None) or 0.1
+        n_points = max(2, int((ts[1] - ts[0]) / timestep) + 1)
+        tgrid = np.linspace(ts[0], ts[1], n_points)
+        pit = ctmc_transient(Q, self._network_init_distribution(), tgrid,
+                             method=_tran_method, epsilon=_fau_eps, delta=_fau_delta)
+        pit = np.maximum(np.atleast_2d(pit), 0.0)
+        from ...constants import TranProbResult
+        SSnode_a = np.asarray(self._result.space_aggr)[:, ist * K:(ist + 1) * K]
+        return TranProbResult(np.column_stack([tgrid, pit]), SSnode_a)
 
     def getTranProbSys(self, t: float = 1.0) -> np.ndarray:
         """Get transient system state probabilities.
@@ -3372,9 +3435,9 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
             pi0 = self._chain_init_distribution()
             if self.isDiscreteChain():
                 if t < 0 or abs(t - round(t)) > 1e-12:
-                    raise RuntimeError(
+                    raise LineInputError(
                         "A DTMC advances one step per unit of time, so getTranProbSys "
-                        "requires a non-negative integer number of steps.")
+                        "requires a non-negative integer number of steps.", error_id='LINE:input:Argument')
                 from ...api.mc import dtmc_transient
                 return dtmc_transient(self.getTransMat(), pi0, int(round(t)))[-1]
             from ...api.mc import ctmc_transient
@@ -3608,8 +3671,36 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
 
     get_symbolic_solution = getSymbolicSolution
 
+    def _predicateStates(self, fn, n, name):
+        """0-based row indices of the states of an n-state CTMC on which the
+        predicate fn holds.
+
+        fn takes the RewardState view of a state, the one setReward functions
+        take, and returns a boolean scalar. The rows are those of
+        getStateSpaceAggr, which indexes the same states as getInfGen. Mirrors
+        MATLAB @SolverCTMC/private/ctmc_predicate_states.m.
+        """
+        spaceAggr = np.atleast_2d(np.asarray(self.getStateSpaceAggr()))
+        if spaceAggr.shape[0] != n:
+            raise ValueError('The aggregated state space has %d rows where the '
+                             'generator has %d, so the predicate for set %s '
+                             'cannot be resolved state by state.'
+                             % (spaceAggr.shape[0], n, name))
+
+        def check(state):
+            v = fn(state)
+            if not isinstance(v, (bool, np.bool_, int, float, np.integer,
+                                  np.floating)):
+                raise ValueError('The predicate for set %s must return a '
+                                 'boolean scalar.' % name)
+            return 1.0 if bool(v) else 0.0
+
+        _, hit = self.reward_matrix_over(spaceAggr, {name: check}, n)
+        return np.flatnonzero(hit[0] != 0)
+
     def _resolveStateSet(self, S, n, name):
-        """Resolve a state set given as 1-based row indices or as state rows.
+        """Resolve a state set given as 1-based row indices, as state rows or
+        as a predicate (a callable taking the RewardState view of a state).
 
         An unrecognised row is an error rather than a silent drop, since a
         passage into a state that is not in the space is not a slow passage but
@@ -3618,6 +3709,8 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
         """
         from ...api.pfqn.utils import matchrow
 
+        if callable(S):
+            return self._predicateStates(S, n, name)
         if S is None:
             return np.array([], dtype=int)
         arr = np.atleast_1d(np.asarray(S))
@@ -3647,17 +3740,28 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
         pi0[Aidx] = 1.0 / len(Aidx)
         return pi0
 
-    def getCdfFirstPassT(self, A, B):
+    def getCdfFirstPassT(self, A, B, C=None, tset=None):
         """Distribution of the FIRST PASSAGE TIME from state set A into set B.
 
         Mirrors MATLAB ``@SolverCTMC/getCdfFirstPassT.m``. RD is an (n, 2) array
         whose first column is F(t) and whose second is t, the column order every
         other CDF getter in LINE uses.
 
-        A and B name states either as 1-based ROW INDICES into the state space
-        returned by getStateSpace, or as matrices of state rows, which are
-        resolved against that space. An empty A starts from the conditional
-        stationary law on the complement of B.
+        A, B and C name states either as 1-based ROW INDICES into the state
+        space returned by getStateSpace, as matrices of state rows, which are
+        resolved against that space, or as a PREDICATE: a callable taking the
+        RewardState view used by setReward and returning True for the states
+        in the set, e.g. ``lambda s: s.at(queue1).total() >= 5``. An empty A
+        starts from the conditional stationary law on the complement of B.
+
+        C is an optional TABOO set: a passage that enters C before B is lost,
+        so F becomes the DEFECTIVE law Pr{B entered by t, and C not entered
+        before B}, which tends to out['reachprob'] < 1. An empty C is the plain
+        first passage, computed exactly as before.
+
+        tset is an optional time grid replacing the default horizon. It may be
+        short and non-uniform; an inf entry returns the probability of ever
+        entering B (before C), which is also out['reachprob'].
 
         THIS IS NOT getCdfRespT. That getter times a tagged job between an
         arrival at a station and its departure, through the event filtration;
@@ -3669,18 +3773,24 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
         Args:
             A: source state set, or empty for the conditional stationary law
             B: target state set, which may not be empty
+            C: optional taboo state set
+            tset: optional time grid
 
         Returns:
             (RD, out) with RD the (n, 2) [F(t), t] array and out the dict
-            returned by ctmc_passage_time, extended with tset, density, source,
-            target and runtime.
+            returned by ctmc_passage_time (or ctmc_passage_taboo when C is
+            given), extended with tset, density, source, target, taboo (0-based
+            indices), reachprob, tabooprob and runtime.
 
         References:
             P. G. Harrison and W. J. Knottenbelt, "Passage Time Distributions in
-            Large Markov Chains", 2002.
+            Large Markov Chains", 2002. C. Baier, B. Haverkort, H. Hermanns,
+            J.-P. Katoen, "Model-checking algorithms for continuous-time Markov
+            chains", IEEE TSE 29(6), 2003, for the taboo set (time-bounded
+            until).
         """
         import time as _time
-        from ...api.mc.passage import ctmc_passage_time
+        from ...api.mc.passage import ctmc_passage_time, ctmc_passage_taboo
         from ...constants import GlobalConstants
 
         t0 = _time.time()
@@ -3692,6 +3802,7 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
             raise ValueError('The target state set B is empty: a first passage '
                              'time into no state is undefined.')
         Aidx = self._resolveStateSet(A, n, 'A')
+        Cidx = self._resolveStateSet(C, n, 'C')
 
         config = getattr(self.options, 'config', None)
         method = None
@@ -3704,25 +3815,48 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
 
         pi0 = self._passageInitial(Aidx, n)
 
-        # The horizon is chosen the way the response-time getter chooses it:
-        # 100 events at the slowest rate in the chain.
-        nonzero = np.abs(Q[Q != 0])
-        nonzero = nonzero[nonzero > GlobalConstants.FineTol]
-        thor = abs(100.0 / np.min(nonzero))
-        tset = np.linspace(0.0, thor, 1000)
+        if tset is None or np.size(tset) == 0:
+            # The horizon is chosen the way the response-time getter chooses
+            # it: 100 events at the slowest rate in the chain.
+            nonzero = np.abs(Q[Q != 0])
+            nonzero = nonzero[nonzero > GlobalConstants.FineTol]
+            thor = abs(100.0 / np.min(nonzero))
+            tset = np.linspace(0.0, thor, 1000)
+        tset = np.atleast_1d(np.asarray(tset, dtype=float)).ravel()
 
-        F, f, out = ctmc_passage_time(Q, pi0, Bidx, tset, method=method)
+        if len(Cidx) == 0:
+            # The plain passage keeps its own route, so the result is unchanged
+            # to the last bit for every caller that names no taboo set; the
+            # taboo route only supplies the inf entries and the reach
+            # probability.
+            isFin = ~np.isinf(tset)
+            Fp, _, outp = ctmc_passage_taboo(Q, pi0, Bidx, Cidx, tset[~isFin],
+                                             method=method)
+            Ff, ff, out = ctmc_passage_time(Q, pi0, Bidx, tset[isFin],
+                                            method=method)
+            F = np.zeros(tset.size)
+            f = np.zeros(tset.size)
+            F[isFin] = np.asarray(Ff).ravel()
+            f[isFin] = np.asarray(ff).ravel()
+            F[~isFin] = Fp
+        else:
+            F, f, out = ctmc_passage_taboo(Q, pi0, Bidx, Cidx, tset,
+                                           method=method)
+            outp = out
         RD = np.column_stack([np.asarray(F).ravel(), tset])
         out['tset'] = tset
         out['density'] = f
         out['source'] = Aidx
         out['target'] = Bidx
+        out['taboo'] = outp['taboo']
+        out['reachprob'] = outp['reachprob']
+        out['tabooprob'] = outp['tabooprob']
         out['runtime'] = _time.time() - t0
         return RD, out
 
     get_cdf_first_pass_t = getCdfFirstPassT
 
-    def getFirstPassTMoments(self, A, B, nmax: int = 3):
+    def getFirstPassTMoments(self, A, B, nmax: int = 3, C=None):
         """Moments of order 1..nmax of the first passage time from A into B.
 
         Mirrors MATLAB ``@SolverCTMC/getFirstPassTMoments.m``.
@@ -3737,13 +3871,25 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
             A: source state set, named as in getCdfFirstPassT
             B: target state set, which may not be empty
             nmax: highest moment order, default 3
+            C: optional TABOO set, named the same way. With it the moments are
+                CONDITIONAL on entering B before C, E[T^k | B before C]; mall
+                is then NaN for a starting state from which B cannot be
+                entered first, where the conditional moment is undefined.
 
         Returns:
-            (m, mall) with m the (nmax,) moment vector for a passage started
-            uniformly in A, and mall (nstates, nmax) one row per starting
-            state, zero on B and inf where B cannot be reached.
+            (m, mall) when C is None: m the (nmax,) moment vector for a passage
+            started uniformly in A, and mall (nstates, nmax) one row per
+            starting state, zero on B and inf where B cannot be reached.
+
+            (m, mall, p) when C is given (an empty C included): p is the
+            (nstates,) probability of entering B before C from each state,
+            which is one with an empty C wherever B is reached surely. MATLAB
+            returns p as an optional third output; Python cannot vary the
+            arity by nargout, so the 2-tuple is kept for C=None to leave
+            existing callers unchanged.
         """
-        from ...api.mc.passage import ctmc_passage_moments
+        from ...api.mc.passage import (ctmc_passage_moments, ctmc_passage_taboo,
+                                       ctmc_passage_taboo_moments)
 
         if nmax is None:
             nmax = 3
@@ -3758,8 +3904,19 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
         Aidx = self._resolveStateSet(A, n, 'A')
         pi0 = self._passageInitial(Aidx, n)
 
-        mall, m = ctmc_passage_moments(Q, pi0, Bidx, nmax)
-        return m, mall
+        if C is None:
+            mall, m = ctmc_passage_moments(Q, pi0, Bidx, nmax)
+            return m, mall
+        Cidx = self._resolveStateSet(C, n, 'C')
+        if len(Cidx) == 0:
+            # The plain passage keeps its own route, unchanged for every caller
+            # that names no taboo set.
+            mall, m = ctmc_passage_moments(Q, pi0, Bidx, nmax)
+            _, _, outp = ctmc_passage_taboo(Q, pi0, Bidx, Cidx, None)
+            p = outp['pB']
+        else:
+            mall, m, p = ctmc_passage_taboo_moments(Q, pi0, Bidx, Cidx, nmax)
+        return m, mall, p
 
     get_first_pass_t_moments = getFirstPassTMoments
 
@@ -3867,6 +4024,46 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
         return S, SS, dpi, pi
 
     get_sensitivity = getSensitivity
+
+    def getSensitivityRanking(self, params, reward, method: str = 'fd'):
+        """Rank model parameters by their influence on a steady-state reward,
+        as in Trivedi and Bobbio (2017), Table 9.3.
+
+        Mirrors MATLAB ``@SolverCTMC/getSensitivityRanking.m``. Both the
+        unscaled sensitivity of Eq. (9.79) and the scaled one of Eq. (9.80) are
+        reported; rows are ordered by DESCENDING ABSOLUTE SCALED sensitivity,
+        the dimensionless form, with the sign kept. A parameter whose scaled
+        sensitivity is undefined (E[r] = 0) sorts last rather than being dropped.
+
+        Args:
+            params: list of parameter dicts, see getSensitivity.
+            reward: reward rate vector over the states, or a callable mapping
+                the state space to one. Required.
+            method: 'fd' (default) or 'symbolic', passed to getSensitivity.
+
+        Returns:
+            pandas DataFrame with columns Parameter, Value, Sens, ScaledSens.
+        """
+        if not isinstance(params, (list, tuple)):
+            raise LineInputError('params must be a list of parameter dicts', error_id='LINE:input:Argument')
+        if reward is None or (not callable(reward) and np.asarray(reward).size == 0):
+            raise LineInputError('a reward is required to rank parameters', error_id='LINE:input:Argument')
+        rows = []
+        for l, p in enumerate(params):
+            S, SS, _, _ = self.getSensitivity(p, reward, method)
+            name = p.get('name') if isinstance(p, dict) else None
+            rows.append((name if name else 'theta%d' % (l + 1), float(p['value']), S, SS))
+        # stable sort: defined scaled sensitivities first, by descending |SS|
+        order = sorted(range(len(rows)),
+                       key=lambda i: (np.isnan(rows[i][3]),
+                                      0.0 if np.isnan(rows[i][3]) else -abs(rows[i][3])))
+        rows = [rows[i] for i in order]
+        return pd.DataFrame({'Parameter': [r[0] for r in rows],
+                             'Value': [r[1] for r in rows],
+                             'Sens': [r[2] for r in rows],
+                             'ScaledSens': [r[3] for r in rows]})
+
+    get_sensitivity_ranking = getSensitivityRanking
 
     def _symbolicSensitivity(self, param, theta, h, n):
         """Exact d(pi)/d(x_e), combined with a differenced rate map
@@ -4235,10 +4432,7 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
                 takes_sn = False
             for s in range(min(nstates, len(space))):
                 reward_state = RewardState(space[s], sn, nodes_to_station, classes_to_idx)
-                try:
-                    Rmat[ri, s] = reward_fn(reward_state, sn) if takes_sn else reward_fn(reward_state)
-                except Exception:
-                    pass
+                Rmat[ri, s] = reward_fn(reward_state, sn) if takes_sn else reward_fn(reward_state)
         return names, Rmat
 
     def _compute_tran_reward_named(self, name, rewards_dict):
@@ -4449,26 +4643,18 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
         QN, UN, RN, WN, AN, TN = self.getAvgChain()
 
         nstations, nchains = QN.shape
-        rows = []
 
-        station_names = self.station_names if hasattr(self, 'station_names') else [f'Station{i}' for i in range(nstations)]
+        raw_station_names = self.station_names if hasattr(self, 'station_names') else [f'Station{i}' for i in range(nstations)]
+        station_names = [raw_station_names[i] if i < len(raw_station_names) else f'Station{i}' for i in range(nstations)]
+        chain_names = [f'Chain{c + 1}' for c in range(nchains)]
 
-        for i in range(nstations):
-            for c in range(nchains):
-                rows.append({
-                    'Station': station_names[i] if i < len(station_names) else f'Station{i}',
-                    'Chain': f'Chain{c + 1}',  # 1-based to match MATLAB
-                    'QLen': QN[i, c],
-                    'Util': UN[i, c],
-                    'RespT': RN[i, c],
-                    'ResidT': WN[i, c],
-                    'ArvR': AN[i, c],
-                    'Tput': TN[i, c],
-                })
-
-        # five SIGNIFICANT digits like MATLAB's table, not pandas' five decimals
+        from ..base import build_avg_table
         from line_solver.indexed_table import IndexedTable
-        return IndexedTable(pd.DataFrame(rows))
+        df = build_avg_table(
+            station_names, chain_names, QN, UN, RN, WN, AN, TN,
+            col0_name='Station', col1_name='Chain', drop_empty=False,
+        )
+        return IndexedTable(df, copy=False)
 
     # =========================================================================
     # NODE-LEVEL METHODS
@@ -4558,69 +4744,66 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
                             hit_prob = min(cap / nitems, 1.0)
                             miss_prob = 1.0 - hit_prob
 
-                            try:
-                                # Build cache analysis parameters
-                                m_levels = cache_node._item_level_cap if cache_node and hasattr(cache_node, '_item_level_cap') else np.array([cap])
-                                h = len(m_levels)
-                                pread = getattr(cache_param, 'pread', None)
+                            # Build cache analysis parameters
+                            m_levels = cache_node._item_level_cap if cache_node and hasattr(cache_node, '_item_level_cap') else np.array([cap])
+                            h = len(m_levels)
+                            pread = getattr(cache_param, 'pread', None)
 
-                                # Find source station and get arrival rates
-                                source_rate = np.zeros(R)
-                                for ist in range(sn.nstations):
-                                    src_ind = int(sn.stationToNode[ist])
-                                    if src_ind < len(sn.nodetype):
-                                        src_type = int(sn.nodetype[src_ind].value) if hasattr(sn.nodetype[src_ind], 'value') else int(sn.nodetype[src_ind])
-                                        if src_type == 0:  # SOURCE
-                                            source_rate = sn.rates[ist, :].copy()
-                                            source_rate = np.nan_to_num(source_rate, nan=0.0)
-                                            break
+                            # Find source station and get arrival rates
+                            source_rate = np.zeros(R)
+                            for ist in range(sn.nstations):
+                                src_ind = int(sn.stationToNode[ist])
+                                if src_ind < len(sn.nodetype):
+                                    src_type = int(sn.nodetype[src_ind].value) if hasattr(sn.nodetype[src_ind], 'value') else int(sn.nodetype[src_ind])
+                                    if src_type == 0:  # SOURCE
+                                        source_rate = sn.rates[ist, :].copy()
+                                        source_rate = np.nan_to_num(source_rate, nan=0.0)
+                                        break
 
-                                # Build lambda matrix (R x n x h+1)
-                                lambd = np.zeros((R, nitems, h + 1))
-                                for v in range(R):
-                                    if pread is not None and v < len(pread) and pread[v] is not None:
-                                        pread_v = np.asarray(pread[v]).ravel()
-                                        for k in range(min(nitems, len(pread_v))):
-                                            for l in range(h + 1):
-                                                lambd[v, k, l] = source_rate[v] * pread_v[k]
+                            # Build lambda matrix (R x n x h+1)
+                            lambd = np.zeros((R, nitems, h + 1))
+                            for v in range(R):
+                                if pread is not None and v < len(pread) and pread[v] is not None:
+                                    pread_v = np.asarray(pread[v]).ravel()
+                                    for k in range(min(nitems, len(pread_v))):
+                                        for l in range(h + 1):
+                                            lambd[v, k, l] = source_rate[v] * pread_v[k]
 
-                                # Default routing matrix
-                                def create_default_routing(h_size):
-                                    mat = np.diag(np.ones(h_size), 1)
-                                    mat[h_size, h_size] = 1.0
-                                    return mat
+                            # Default routing matrix
+                            def create_default_routing(h_size):
+                                mat = np.diag(np.ones(h_size), 1)
+                                mat[h_size, h_size] = 1.0
+                                return mat
 
-                                Rcost = getattr(cache_param, 'accost', None)
-                                if Rcost is None:
-                                    Rcost = [[create_default_routing(h) for _ in range(nitems)] for _ in range(R)]
+                            Rcost = getattr(cache_param, 'accost', None)
+                            if Rcost is None:
+                                Rcost = [[create_default_routing(h) for _ in range(nitems)] for _ in range(R)]
 
-                                # Compute gamma
-                                gamma, _, _, _, _ = cache_gamma_lp(lambd, Rcost)
+                            # Compute gamma
+                            gamma, _, _, _, _ = cache_gamma_lp(lambd, Rcost)
 
-                                # Choose algorithm based on replacement strategy
-                                if replacement in (ReplacementStrategy.RR, ReplacementStrategy.FIFO):
-                                    pij = cache_prob_fpi(gamma, m_levels)
-                                elif replacement == ReplacementStrategy.LRU:
-                                    pij = cache_ttl_lrua(lambd, Rcost, m_levels)
-                                else:
-                                    pij = cache_prob_fpi(gamma, m_levels)
+                            # Choose algorithm based on replacement strategy
+                            if replacement in (ReplacementStrategy.RR, ReplacementStrategy.FIFO):
+                                pij = cache_prob_fpi(gamma, m_levels)
+                            elif replacement == ReplacementStrategy.LRU:
+                                pij = cache_ttl_lrua(lambd, Rcost, m_levels)
+                            else:
+                                pij = cache_prob_fpi(gamma, m_levels)
 
-                                # Compute miss rates per class
-                                miss_rate = np.zeros(R)
-                                for v in range(R):
-                                    if pread is not None and v < len(pread) and pread[v] is not None:
-                                        pread_v = np.asarray(pread[v]).ravel()
-                                        for k in range(min(nitems, len(pread_v), pij.shape[0])):
-                                            miss_rate[v] += source_rate[v] * pread_v[k] * pij[k, 0]
+                            # Compute miss rates per class
+                            miss_rate = np.zeros(R)
+                            for v in range(R):
+                                if pread is not None and v < len(pread) and pread[v] is not None:
+                                    pread_v = np.asarray(pread[v]).ravel()
+                                    for k in range(min(nitems, len(pread_v), pij.shape[0])):
+                                        miss_rate[v] += source_rate[v] * pread_v[k] * pij[k, 0]
 
-                                # Compute overall hit/miss probabilities
-                                total_rate = np.sum(source_rate)
-                                total_miss = np.sum(miss_rate)
-                                if total_rate > 0:
-                                    miss_prob = total_miss / total_rate
-                                    hit_prob = 1.0 - miss_prob
-                            except Exception:
-                                pass  # Fall back to uniform if cache analysis fails
+                            # Compute overall hit/miss probabilities
+                            total_rate = np.sum(source_rate)
+                            total_miss = np.sum(miss_rate)
+                            if total_rate > 0:
+                                miss_prob = total_miss / total_rate
+                                hit_prob = 1.0 - miss_prob
 
                             # Store probabilities
                             hitclass = getattr(cache_param, 'hitclass', np.array([]))
@@ -4647,9 +4830,17 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
         TH = np.zeros_like(TN)
         TH[TN > 0] = 1.0
 
-        # Compute node arrival rates and throughputs using helper functions
+        # Compute node arrival rates and throughputs using helper functions.
+        # A JSQ/SQ dispatcher's routing row holds only the static split, so the
+        # stations it feeds take their arrival rate from flow balance instead.
+        from ...api.sn.getters import sn_arvr_state_dependent_balance
+        _AN0 = AN if AN is not None else sn_get_arvr_from_tput(sn, TN, TH)
+        AN, _ = sn_arvr_state_dependent_balance(sn, _AN0, TN)
         ANn = sn_get_node_arvr_from_tput(sn, TN, TH, AN)
         TNn = sn_get_node_tput_from_tput(sn, TN, TH, ANn)
+        # MATLAB getAvgNode.m: ClassSwitch/Sink take each cache hit/miss class at the Cache's rate
+        from ...api.sn.getters import _cache_downstream_arvr
+        ANn, TNn = _cache_downstream_arvr(sn, ANn, TNn, TN, TH)
 
         # Initialize other node-level metrics
         QNn = np.zeros((I, R))
@@ -4659,6 +4850,7 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
 
         # Compute residence times from response times using visit ratios
         WN = sn_get_residt_from_respt(sn, RN, None)
+        _, WN = sn_arvr_state_dependent_balance(sn, _AN0, TN, WN)
 
         # Copy station metrics to station nodes
         for ist in range(M):
@@ -4685,37 +4877,10 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
         QNn, UNn, RNn, WNn, ANn, TNn = self.getAvgNode()
 
         sn = self._sn
-        nodenames = list(sn.nodenames) if hasattr(sn, 'nodenames') and sn.nodenames else []
-
         from ..cache_table import retrieval_hidden_classes
+        from ..base import build_node_avg_table
         hidden = retrieval_hidden_classes(sn)
-
-        rows = []
-        for node_idx in range(sn.nnodes):
-            node_name = nodenames[node_idx] if node_idx < len(nodenames) else f'Node{node_idx}'
-
-            for r in range(sn.nclasses):
-                if r in hidden:
-                    continue  # auxiliary retrieval class - omit from node table
-                class_name = self.class_names[r] if r < len(self.class_names) else f'Class{r}'
-
-                # Filter out all-zero rows
-                if abs(QNn[node_idx, r]) < 1e-10 and abs(UNn[node_idx, r]) < 1e-10 and \
-                   abs(RNn[node_idx, r]) < 1e-10 and abs(ANn[node_idx, r]) < 1e-10 and abs(TNn[node_idx, r]) < 1e-10:
-                    continue
-
-                rows.append({
-                    'Node': node_name,
-                    'JobClass': class_name,
-                    'QLen': QNn[node_idx, r],
-                    'Util': UNn[node_idx, r],
-                    'RespT': RNn[node_idx, r],
-                    'ResidT': WNn[node_idx, r],
-                    'ArvR': ANn[node_idx, r],
-                    'Tput': TNn[node_idx, r],
-                })
-
-        df = pd.DataFrame(rows)
+        df = build_node_avg_table(sn, self.class_names, QNn, UNn, RNn, WNn, ANn, TNn, hidden=hidden)
 
         if not self._table_silent:
             print(df.to_string(index=False))
@@ -4749,38 +4914,6 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
 
     get_avg_item_table = getAvgItemTable
     avg_item_table = getAvgItemTable
-
-    def getAvgNodeChain(self) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-        """Get average metrics by node and chain."""
-        return self.getAvgChain()
-
-    def getAvgNodeChainTable(self) -> pd.DataFrame:
-        """Get average metrics by node and chain as DataFrame."""
-        return self.getAvgChainTable()
-
-    def getAvgNodeQLenChain(self) -> np.ndarray:
-        """Get average queue lengths by node aggregated by chain."""
-        return self.getAvgQLenChain()
-
-    def getAvgNodeUtilChain(self) -> np.ndarray:
-        """Get average utilizations by node aggregated by chain."""
-        return self.getAvgUtilChain()
-
-    def getAvgNodeRespTChain(self) -> np.ndarray:
-        """Get average response times by node aggregated by chain."""
-        return self.getAvgRespTChain()
-
-    def getAvgNodeResidTChain(self) -> np.ndarray:
-        """Get average residence times by node aggregated by chain."""
-        return self.getAvgResidTChain()
-
-    def getAvgNodeTputChain(self) -> np.ndarray:
-        """Get average throughputs by node aggregated by chain."""
-        return self.getAvgTputChain()
-
-    def getAvgNodeArvRChain(self) -> np.ndarray:
-        """Get average arrival rates by node aggregated by chain."""
-        return self.getAvgArvRChain()
 
     def getTranAvg(self, *args):
         """Get transient average metrics.
@@ -4942,7 +5075,8 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
                 if state0_idx == -1:
                     # Try with zero padding (for FCFS buffer width mismatches)
                     state0_idx = self._find_state_in_full_space_padded(
-                        per_node_spaces, s0_id, state_space)
+                        per_node_spaces, s0_id, state_space,
+                        [ind for ind, _ in stateful_nodes])
 
                 if state0_idx >= 0:
                     # Build initial distribution
@@ -5231,6 +5365,7 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
             verbose=self.options.verbose,
             force=self.options.force,
             gen_method=getattr(self.options, 'gen_method', 'default'),
+            state_space_gen=str((self.options.config or {}).get('state_space_gen', 'default')),
             # the wall-clock budget and the state cap bound the solve only if they reach the handler.
             timeout=self.options.timeout,
             ctmc_max_states=self.options.ctmc_max_states,
@@ -5371,19 +5506,26 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
                 return i
         return -1
 
-    def _find_state_in_full_space_padded(self, per_node_spaces, s0_id, state_space):
+    def _find_state_in_full_space_padded(self, per_node_spaces, s0_id, state_space, node_inds=None):
         """Find state in global state space with zero-padding for width mismatches.
 
         For FCFS stations, the per-node state from fromMarginal may have a different
-        buffer width than the global state space. This method pads per-node states
-        with zeros on the left to match the global width.
+        buffer width than the global state space. Each node is padded with zeros on
+        the left to ITS OWN width in the global layout, read from the station column
+        ranges of the solve.
 
         Matches MATLAB: state = [state, zeros(1,size(sn.space{isf},2)-length(sn.state{isf})), sn.state{isf}]
+
+        Trying the padding on each node in turn and keeping the first hit is wrong:
+        a delay holding 1 job padded by one column reads as an empty delay plus one
+        extra job at the next FCFS queue, which is also a row of the space, so a
+        transient seeded with (1, 4) started from (0, 5).
 
         Args:
             per_node_spaces: List of per-node state space matrices
             s0_id: List of per-node state indices
             state_space: Global state space matrix
+            node_inds: Node index of each entry of per_node_spaces
 
         Returns:
             Index of matching row, or -1 if not found
@@ -5393,42 +5535,27 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
 
         global_width = state_space.shape[1]
         n_nodes = len(per_node_spaces)
+        per_node_states = [np.asarray(per_node_spaces[i][s0_id[i]]).flatten() for i in range(n_nodes)]
 
-        # First, compute the total width of per-node states
-        per_node_states = [per_node_spaces[i][s0_id[i]] for i in range(n_nodes)]
-        total_width = sum(len(s) for s in per_node_states)
+        widths = [len(s) for s in per_node_states]
+        ranges = getattr(self._result, 'station_col_ranges', None) if self._result is not None else None
+        if ranges is not None and node_inds is not None:
+            node_to_station = np.asarray(self._sn.nodeToStation).flatten()
+            for i, ind in enumerate(node_inds):
+                ist = int(node_to_station[ind]) if ind < len(node_to_station) else -1
+                if 0 <= ist < len(ranges):
+                    start_col, end_col = ranges[ist]
+                    widths[i] = end_col - start_col
+        if sum(widths) != global_width:
+            return -1
 
-        if total_width == global_width:
-            # No padding needed, direct concatenation
-            full_state = np.concatenate(per_node_states)
-            return self._find_state_in_full_space(full_state, state_space)
-
-        if total_width > global_width:
-            return -1  # States wider than global space, can't match
-
-        # Distribute the extra width among nodes (pad with zeros on the left)
-        # This handles FCFS buffer width mismatches
-        pad_total = global_width - total_width
-
-        # state-vector width padding: pad the widest gap first across nodes.
-        for pad_node_idx in range(n_nodes):
-            full_state = []
-            for i in range(n_nodes):
-                node_state = per_node_states[i]
-                if i == pad_node_idx:
-                    # Pad with zeros on the LEFT (matching MATLAB)
-                    padded = np.concatenate([np.zeros(pad_total), node_state])
-                    full_state.extend(padded)
-                else:
-                    full_state.extend(node_state)
-
-            full_state = np.array(full_state, dtype=np.float64)
-            if len(full_state) == global_width:
-                idx = self._find_state_in_full_space(full_state, state_space)
-                if idx >= 0:
-                    return idx
-
-        return -1
+        full_state = []
+        for i in range(n_nodes):
+            node_state = per_node_states[i]
+            if len(node_state) > widths[i]:
+                return -1
+            full_state.extend(np.concatenate([np.zeros(widths[i] - len(node_state)), node_state]))
+        return self._find_state_in_full_space(np.array(full_state, dtype=np.float64), state_space)
 
     def getAvgSys(self) -> Tuple[np.ndarray, np.ndarray]:
         """Get system-level average metrics.
@@ -5447,10 +5574,16 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
     # =========================================================================
 
     def sampleAggr(self, node: int, numEvents: int = 1000) -> np.ndarray:
-        """Sample aggregated states at node (not supported for CTMC).
+        """Sample path of a station's per-class job counts.
 
-        Raises:
-            NotImplementedError: CTMC is an analytical solver
+        Walks the CTMC numEvents transitions from the model's initial state.
+
+        Args:
+            node: Node object or 0-based node index of a station.
+            numEvents: Number of CTMC transitions.
+
+        Returns:
+            SampleResult with t, state (samples x classes) and the station's ARV/DEP events.
         """
         if getattr(self.options, 'lang', 'python') == 'cpp':
             # `--node` narrows the same walk to that node's own block and its
@@ -5463,7 +5596,20 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
             return SampleResult(handle='ctmc', t=out['t'], state=out['nodeAggr'],
                                 event=[], isaggregate=True, nodeIndex=node,
                                 numEvents=len(out['state']))
-        raise NotImplementedError("sampleAggr() not supported for analytical CTMC solver. Use SSA instead.")
+        # @SolverCTMC/sampleAggr: numEvents transitions of the chain from the initial state, read as
+        # the station's per-class counts. It used to be refused natively although MATLAB serves it.
+        Q, space, aggr, sn = self._network_walk_setup()
+        ind = self._resolve_sample_node(node, sn)
+        ist = int(np.asarray(sn.nodeToStation).ravel()[ind])
+        if ist < 0:
+            raise LineUnsupportedValueError("sampleAggr reads a STATION's per-class counts; node %d is not a station" % ind,
+                                            error_id='LINE:unsupported:Analysis')
+        K = int(sn.nclasses)
+        idx, times = self._network_walk(Q, numEvents)
+        idx, times = idx[:int(numEvents)], times[:int(numEvents)]  # numEvents rows from t = 0, as MATLAB and lang='cpp'
+        return SampleResult(handle='ctmc', t=times.reshape(-1, 1), state=aggr[idx][:, ist * K:(ist + 1) * K],
+                            event=self._transfer_events(aggr, idx, times, stations=[ist]), isaggregate=True,
+                            nodeIndex=ind, numEvents=len(idx))
 
     def sampleSys(self, numEvents: int = 1000) -> np.ndarray:
         """Sample system states.
@@ -5471,10 +5617,8 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
         In chain mode this returns a sample path of the user-supplied chain,
         started from options.init_sol when given and from the uniform
         distribution otherwise; a DTMC advances one unit of time per step. For a
-        Network model CTMC is an analytical solver and sampling is refused.
-
-        Raises:
-            NotImplementedError: CTMC is an analytical solver on a Network model
+        Network model it walks the CTMC numEvents transitions from the model's
+        initial state and returns the full state rows along the path.
         """
         if self.isChainSolver():
             return self._chain_sample_sys(numEvents)
@@ -5490,7 +5634,13 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
                                       seed=seed if seed and int(seed) > 0 else None)
             return SampleResult(handle='ctmc', t=out['t'], state=out['stateRows'],
                                 event=[], isaggregate=False, numEvents=len(out['state']))
-        raise NotImplementedError("sampleSys() not supported for analytical CTMC solver. Use SSA instead.")
+        # @SolverCTMC/sampleSys: the same walk as the lang='cpp' branch, state rows not indices.
+        Q, space, aggr, sn = self._network_walk_setup()
+        idx, times = self._network_walk(Q, numEvents)
+        idx, times = idx[:int(numEvents)], times[:int(numEvents)]  # numEvents rows from t = 0, as MATLAB and lang='cpp'
+        return SampleResult(handle='ctmc', t=times.reshape(-1, 1), state=space[idx],
+                            event=self._transfer_events(aggr, idx, times), isaggregate=False,
+                            numEvents=len(idx))
 
     def _chain_sample_sys(self, numEvents: int) -> SampleResult:
         """Sample path of the user-supplied chain."""
@@ -5520,61 +5670,83 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
                             state=space[states, :], event=[], isaggregate=False,
                             numEvents=len(states))
 
-    def _queue_stateful_index(self) -> int:
-        """Stateful index of the queue the sampled events are attributed to."""
-        sn = self._sn
-        nstateful = sn.nstateful if hasattr(sn, 'nstateful') else 1
-        if hasattr(sn, 'nodetype') and sn.nodetype is not None:
-            from ...api.sn.network_struct import NodeType
-            statefulToNode = sn.statefulToNode if hasattr(sn, 'statefulToNode') \
-                else list(range(nstateful))
-            for isf in range(nstateful):
-                node_idx = int(statefulToNode[isf]) if isf < len(statefulToNode) else isf
-                if node_idx < len(sn.nodetype) and sn.nodetype[node_idx] == NodeType.QUEUE:
-                    return isf
-        return 1  # default: the queue is the second stateful node
+    def _network_walk_setup(self):
+        """Generator, state space, per-(station,class) counts and sn for a native sample path.
 
-    def _events_from_trajectory(self, times, state_rows) -> List[EventInfo]:
-        """ARV/DEP events of a sampled trajectory, from its population changes.
-
-        A step that raises the total population is an arrival and one that lowers
-        it a departure; a step that changes only a service phase is neither. A
-        Source's infinite job-slot column is excluded, or every state reads as
-        infinite population and no change is ever detected.
+        Seeds numpy's global stream once per sampler call, as MATLAB's samplers reset theirs.
         """
-        if times.size == 0 or state_rows.size == 0:
-            return []
-        pops = np.sum(np.where(np.isfinite(state_rows), state_rows, 0.0), axis=1)
-        node = self._queue_stateful_index()
+        if self._result is None:
+            self._ensureAvgResults()
+        Q = self.getGenerator()[0]
+        if Q is None or Q.shape[0] == 0:
+            raise LineInternalError("the CTMC solve returned no generator to sample a path from",
+                                    error_id='LINE:internal:Invariant')
+        space = np.atleast_2d(np.asarray(self._result.space, dtype=float))
+        aggr = np.atleast_2d(np.asarray(self._result.space_aggr, dtype=float))
+        sn = self._sn if self._sn is not None else self.model.getStruct()
+        seed = getattr(self.options, 'seed', None)
+        if seed is not None and int(seed) > 0:
+            np.random.seed(int(seed))
+        return Q, space, aggr, sn
+
+    def _network_walk(self, Q, n_transitions, start=None, t0=0.0):
+        """State indices and epochs of a Gillespie walk of n_transitions steps.
+
+        Without a start index it starts from the model's INITIAL STATE, the pi(0) the transient
+        getters use, rather than from row 0 of the enumeration, which is not the initial state.
+        """
+        from ...api.mc.ctmc import ctmc_simulate
+        if start is None:
+            pi0 = self._network_init_distribution()
+            start = int(np.argmax(pi0)) if np.isclose(pi0.max(), 1.0) else int(np.random.choice(len(pi0), p=pi0))
+        out = ctmc_simulate(Q, int(start), 1e300, int(n_transitions), seed=None)
+        return np.asarray(out['states'], dtype=int), np.asarray(out['times'], dtype=float) + t0
+
+    def _transfer_events(self, aggr, idx, times, stations=None):
+        """ARV/DEP events of a walk: a step that changes a station's per-class count.
+
+        A job leaving station i for station j is a DEP at i and an ARV at j on one epoch; a
+        phase-only step changes no count and is not an event. stations narrows the list.
+        """
+        sn = self._sn if self._sn is not None else self.model.getStruct()
+        M, K = int(sn.nstations), int(sn.nclasses)
+        station_nodes = [int(i) for i in np.asarray(sn.stationToNode).ravel()[:M]]
+        # a Source holds the infinite population, inf - inf is NaN; it never changes, so read it as 0
+        aggr = np.where(np.isfinite(aggr), aggr, 0.0)
         events = []
-        for i in range(1, min(len(pops), len(times))):
-            change = pops[i] - pops[i - 1]
-            if change > 0:
-                events.append(EventInfo(node=node, jobclass=0, t=float(times[i]), event="ARV"))
-            elif change < 0:
-                events.append(EventInfo(node=node, jobclass=0, t=float(times[i]), event="DEP"))
+        for i in range(1, len(idx)):
+            d = aggr[idx[i]] - aggr[idx[i - 1]]
+            if not np.any(d != 0):
+                continue
+            for ist in (range(M) if stations is None else stations):
+                for r in range(K):
+                    if d[ist * K + r] < 0:
+                        events.append(EventInfo(node=station_nodes[ist], jobclass=r, t=float(times[i]), event="DEP"))
+                    elif d[ist * K + r] > 0:
+                        events.append(EventInfo(node=station_nodes[ist], jobclass=r, t=float(times[i]), event="ARV"))
         return events
+
+    def _resolve_sample_node(self, node, sn):
+        """0-based node index of a node object or index."""
+        if hasattr(node, 'get_index0'):
+            return int(node.get_index0())
+        if hasattr(node, 'getNodeIndex0'):
+            return int(node.getNodeIndex0())
+        return int(node)
 
     def sampleSysAggr(self, numEvents: int = 1000) -> SampleResult:
         """Sample aggregated system states using CTMC simulation.
 
-        Uses the MMAP (Marked Markovian Arrival Process) approach matching
-        MATLAB's sampleSysAggr. The CTMC generator is decomposed into event
-        filter matrices (one per sync event) to build an MMAP, which is then
-        sampled to produce exactly numEvents actual events (arrivals/departures).
-
-        When event filtration is not available, falls back to direct CTMC
-        simulation with enough transitions to produce numEvents actual events
-        detected via population changes.
+        Walks the CTMC from the model's initial state until numEvents ARV/DEP
+        events have occurred, an event being a step that changes some station's
+        per-class count (a transfer is a DEP and an ARV on one epoch).
 
         Args:
-            numEvents: Number of actual events (arrivals + departures) to generate
+            numEvents: Number of ARV/DEP events to generate
 
         Returns:
             SampleResult containing timestamps, states, and event information
         """
-        from ...api.mc.ctmc import ctmc_simulate
-
         if getattr(self.options, 'lang', 'python') == 'cpp':
             # The aggregate view of the same walk: `-a sample` reports the
             # per-(station, class) counts along the trajectory beside the states,
@@ -5583,10 +5755,10 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
             from ..cpp_dispatch import sample_path_via_cpp
             seed = getattr(self.options, 'seed', None)
             seed = seed if seed and int(seed) > 0 else None
-            # The ARV/DEP list is DERIVED from the trajectory, by the same
-            # population-change rule the native branch below applies; leaving it
-            # empty here made every caller that reads `.event` (the departure
-            # process analyses) silently see no events under lang='cpp'.
+            # The ARV/DEP list is DERIVED from the per-(station, class) counts, by
+            # the transfer rule the native branch applies; leaving it empty made
+            # every caller that reads `.event` see no events under lang='cpp', and
+            # a total-population rule saw none on a closed model.
             # `--samples` counts CTMC TRANSITIONS, while this method's contract
             # is numEvents EVENTS, so the request is re-scaled by the observed
             # event fraction rather than returning a short trajectory.
@@ -5594,8 +5766,8 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
             for _ in range(4):
                 out = sample_path_via_cpp(self, request, seed=seed)
                 times = np.asarray(out['t'], dtype=float).flatten()
-                events = self._events_from_trajectory(
-                    times, np.asarray(out['stateRows'], dtype=float))
+                counts = np.atleast_2d(np.asarray(out['sysAggr'], dtype=float))
+                events = self._transfer_events(counts, np.arange(counts.shape[0]), times)
                 if len(events) >= numEvents or not events:
                     break
                 fraction = len(events) / float(max(len(times) - 1, 1))
@@ -5604,144 +5776,38 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
                                 event=events[:numEvents], isaggregate=True,
                                 numEvents=min(len(events), numEvents))
 
-        # Run analyzer if needed
-        if self._result is None:
-            self._ensureAvgResults()
+        Q, space, aggr, sn = self._network_walk_setup()
+        M, K = int(sn.nstations), int(sn.nclasses)
+        station_nodes = [int(i) for i in np.asarray(sn.stationToNode).ravel()[:M]]
+        # Counting only TOTAL-population changes as events never fired on a closed model, whose
+        # total is constant, and this loop never ended; a transfer between stations is an event.
+        idx, times = self._network_walk(Q, int(numEvents) * 2 + 100)
+        events = self._transfer_events(aggr, idx, times)
+        while len(events) < numEvents and len(idx) > 1:
+            more_idx, more_t = self._network_walk(Q, int(numEvents) * 2 + 100, int(idx[-1]), float(times[-1]))
+            if len(more_idx) <= 1:
+                break  # absorbing state: no further events can occur
+            idx, times = np.concatenate([idx, more_idx[1:]]), np.concatenate([times, more_t[1:]])
+            events = self._transfer_events(aggr, idx, times)
+        if len(events) > numEvents:
+            # end the path at the epoch of the numEvents-th event
+            tlast = events[numEvents - 1].t
+            keep = times <= tlast
+            idx, times = idx[keep], times[keep]
+            events = [ev for ev in events if ev.t <= tlast][:numEvents]
 
-        # Get generator and state space
-        infGen, eventFilt = self.getGenerator()
-        stateSpace, _ = self.getStateSpace()
-
-        if infGen is None or len(infGen) == 0:
-            return SampleResult(isaggregate=True, numEvents=0)
-
-        # Get network structure
-        sn = self._sn
-
-        # Build initial state index
-        nstates = infGen.shape[0]
-        initial_state = 0
-
-        # Set random seed if provided
-        seed = self.options.seed if hasattr(self.options, 'seed') else None
-        if seed is not None:
-            np.random.seed(seed)
-
-        nstateful = sn.nstateful if hasattr(sn, 'nstateful') else 1
-
-        # per-state population excludes Source's infinite job-slot column; else states read infinite and event_fraction detects no change (loop hangs).
-        state_populations = np.sum(np.where(np.isfinite(stateSpace), stateSpace, 0.0), axis=1)
-
-        # Find which node corresponds to the queue (not source/sink)
-        queue_node_idx = 1  # Default: queue is second stateful node
-        if hasattr(sn, 'nodetype') and sn.nodetype is not None:
-            from ...api.sn.network_struct import NodeType
-            statefulToNode = sn.statefulToNode if hasattr(sn, 'statefulToNode') else list(range(nstateful))
-            for isf in range(nstateful):
-                node_idx = int(statefulToNode[isf]) if isf < len(statefulToNode) else isf
-                if node_idx < len(sn.nodetype):
-                    if sn.nodetype[node_idx] == NodeType.QUEUE:
-                        queue_node_idx = isf
-                        break
-
-        # fraction of CTMC transitions that are real events (vs phase transitions), from population-changing exit rate over total exit rate, per state.
-        Q = np.asarray(infGen, dtype=np.float64)
-        exit_rates = -np.diag(Q)
-        # Build mask: population-changing transitions (arrivals/departures)
-        pop_diff = (state_populations[:, None] != state_populations[None, :])
-        Q_offdiag = Q.copy()
-        np.fill_diagonal(Q_offdiag, 0.0)
-        Q_offdiag[Q_offdiag < 0] = 0.0
-        event_rates = np.sum(Q_offdiag * pop_diff, axis=1)
-
-        # Compute steady-state weighted event fraction
-        total_event_rate = np.sum(event_rates)
-        total_exit_rate = np.sum(exit_rates)
-        if total_exit_rate > 0:
-            event_fraction = total_event_rate / total_exit_rate
-        else:
-            event_fraction = 1.0
-
-        # Request enough transitions so we expect numEvents actual events
-        # Add 20% safety margin to avoid needing multiple rounds
-        if event_fraction > 0:
-            n_transitions = int(numEvents / event_fraction * 1.2) + 100
-        else:
-            n_transitions = numEvents * 3
-
-        # Simulate CTMC with enough transitions
-        max_time = 1e10
-        all_states = []
-        all_times = []
-        events = []
-        current_time_offset = 0.0
-        current_state = initial_state
-
-        while len(events) < numEvents:
-            remaining = numEvents - len(events)
-            if event_fraction > 0:
-                batch_size = int(remaining / event_fraction * 1.2) + 100
-            else:
-                batch_size = remaining * 3
-
-            sim_result = ctmc_simulate(Q, current_state, max_time, batch_size, seed=None)
-
-            states = sim_result['states']
-            times = sim_result['times']
-
-            # Offset times to continue from previous batch
-            times = times + current_time_offset
-
-            # Detect events from population changes
-            for i in range(1, len(states)):
-                prev_state_idx = states[i - 1]
-                curr_state_idx = states[i]
-
-                if prev_state_idx >= nstates or curr_state_idx >= nstates:
-                    continue
-
-                event_time = times[i]
-                pop_change = state_populations[curr_state_idx] - state_populations[prev_state_idx]
-
-                if pop_change > 0:
-                    events.append(EventInfo(
-                        node=queue_node_idx, jobclass=0,
-                        t=event_time, event="ARV"
-                    ))
-                elif pop_change < 0:
-                    events.append(EventInfo(
-                        node=queue_node_idx, jobclass=0,
-                        t=event_time, event="DEP"
-                    ))
-
-                if len(events) >= numEvents:
-                    # Collect states/times up to this point
-                    all_states.extend(states[:i + 1].tolist() if len(all_states) == 0 else states[1:i + 1].tolist())
-                    all_times.extend(times[:i + 1].tolist() if len(all_times) == 0 else times[1:i + 1].tolist())
-                    break
-            else:
-                # Used all transitions in this batch
-                all_states.extend(states.tolist() if len(all_states) == 0 else states[1:].tolist())
-                all_times.extend(times.tolist() if len(all_times) == 0 else times[1:].tolist())
-                if len(states) > 0:
-                    current_state = int(states[-1])
-                    current_time_offset = float(times[-1])
-
-        # Convert to arrays
-        all_states = np.array(all_states, dtype=int)
-        all_times = np.array(all_times, dtype=float)
-
-        # Build result
+        # AGGREGATED means per-class job counts per station, one (samples x classes) matrix per
+        # station as MATLAB's sampleSysAggr returns them (State.toMarginal per stateful node).
+        per_station = [aggr[idx][:, ist * K:(ist + 1) * K] for ist in range(M)]
         result = SampleResult(
             handle=f"ctmc_sample_{id(self)}",
-            t=all_times.reshape(-1, 1) if len(all_times) > 0 else np.zeros((0, 1)),
-            state=stateSpace[all_states] if len(all_states) > 0 else np.zeros((0, stateSpace.shape[1] if stateSpace.ndim > 1 else 1)),
+            t=times.reshape(-1, 1) if len(times) > 0 else np.zeros((0, 1)),
+            state=per_station,
             event=events,
             isaggregate=True,
-            nodeIndex=None,
+            nodeIndex=station_nodes,
             numEvents=len(events)
         )
-
         return result
 
     # =========================================================================
@@ -5776,7 +5842,10 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
         product-form models and approximate otherwise, and is restricted to
         closed single-class networks (solver_ctmc_mdd_analyzer).
         """
-        return ['default', 'exact', 'mdd']
+        # the names and their order are this solver's row of the method registry
+        # (doc/line-methods.json, line_solver.solvers.method_registry)
+        from line_solver.solvers import method_registry
+        return method_registry.methods('CTMC')
 
     @staticmethod
     def getFeatureSet() -> set:
@@ -5800,6 +5869,8 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
             # disciplines off at runAnalyzerChecks (matches SolverCTMC.m:244)
             'SchedStrategy_FCFSPR', 'SchedStrategy_LCFSPI', 'SchedStrategy_FCFSPI',
             'SchedStrategy_LCFSPIPRIO', 'SchedStrategy_FCFSPIPRIO',
+            # LCFS within priority groups (SolverCTMC.m:340): after_event_station's LCFSPRIO arms
+            'SchedStrategy_LCFSPRIO',
             'SchedStrategy_PSPRIO', 'SchedStrategy_DPSPRIO', 'SchedStrategy_GPSPRIO',
             'SchedStrategy_LPS',
             'SchedStrategy_PAS',
@@ -5853,13 +5924,32 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
             # the struct that reaches the analyzer is never single-class however
             # the model was written, and the level decomposition has no meaning
             # for a firing that does not conserve the per-chain population.
+            #
+            # THE DESCRIPTOR READS RATES, SERVERS, PHASES, DISCIPLINES AND THE
+            # ROUTING CHAIN, AND NOTHING ELSE. Every construct the explicit
+            # generator carries through the state handlers (impatience, an orbit,
+            # an outage, a cache, a signal, a scaling handle, a region, a polling
+            # table) would be dropped on the floor, so each leaves the envelope
+            # here, as in MATLAB. A Router is stateful and breaks the
+            # station-to-station chain the predicate needs stochastic.
             feats -= {'OpenClass', 'Source', 'Sink', 'RandomSource', 'JobSink',
-                      'Fork', 'Join', 'Forker', 'Joiner', 'JoinPartial',
+                      'Fork', 'Join', 'Forker', 'Joiner', 'JoinPartial', 'ForkFanoutVector',
+                      'Router',
+                      'Balking', 'Reneging', 'Retrial', 'Breakdown',
+                      'Cache', 'CacheClassSwitcher', 'CacheRetrieval',
+                      'ReplacementStrategy_RR', 'ReplacementStrategy_FIFO', 'ReplacementStrategy_SFIFO',
+                      'ReplacementStrategy_LRU', 'ReplacementStrategy_HLRU',
+                      'ReplacementStrategy_CLIMB', 'ReplacementStrategy_QLRU',
+                      'Region',
+                      'LoadDependence', 'ClassDependence', 'JointDependence', 'GlobalDependence',
+                      'OpenSignal', 'ClosedSignal', 'SignalType_NEGATIVE', 'SignalType_REPLY',
+                      'SignalType_CATASTROPHE', 'SignalBatchRemoval', 'SignalRemovalPolicy',
+                      'SchedStrategy_POLLING', 'SchedStrategy_PAS', 'SchedStrategy_OI',
+                      # the pools live in the explicit generator's state handlers
+                      'HeteroServers',
                       # the level decomposition reads rates, servers and phases
                       # and no sn.cap/classcap, so a buffer would be dropped
-                      'FiniteCapacity',
-                      # the pools live in the explicit generator's state handlers
-                      'HeteroServers'}
+                      'FiniteCapacity'}
         return feats
 
     def supportsModelMethod(self, method):
@@ -5896,6 +5986,11 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
             ok, reason = sn_fj_supports(model.getStruct())
             if not ok:
                 return ok, reason
+            # the impatience laws the state machinery serves (MATLAB solver_ctmc_state_supports)
+            from ...api.solvers.ctmc.state_supports import solver_ctmc_state_supports
+            ok, reason = solver_ctmc_state_supports(model.getStruct(), 'SolverCTMC')
+            if not ok:
+                return ok, reason
         ok, reason = super().supportsModelMethod(method)
         if not ok or model is None or not hasattr(model, 'getStruct'):
             return ok, reason
@@ -5925,24 +6020,21 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
             feat_supported = SolverFeatureSet()
             feat_supported.set_true(list(SolverCTMC.getFeatureSet()))
             return SolverFeatureSet.supports(feat_supported, feat_used)
-        try:
-            if hasattr(model, 'nstations'):
-                nstations = model.nstations
-            elif hasattr(model, 'getNumberOfStations'):
-                nstations = model.getNumberOfStations()
-            else:
-                return False
-
-            if hasattr(model, 'nclasses'):
-                nclasses = model.nclasses
-            elif hasattr(model, 'getNumberOfClasses'):
-                nclasses = model.getNumberOfClasses()
-            else:
-                return False
-
-            return nstations > 0 and nclasses > 0
-        except Exception:
+        if hasattr(model, 'nstations'):
+            nstations = model.nstations
+        elif hasattr(model, 'getNumberOfStations'):
+            nstations = model.getNumberOfStations()
+        else:
             return False
+
+        if hasattr(model, 'nclasses'):
+            nclasses = model.nclasses
+        elif hasattr(model, 'getNumberOfClasses'):
+            nclasses = model.getNumberOfClasses()
+        else:
+            return False
+
+        return nstations > 0 and nclasses > 0
 
     @staticmethod
     def isStateSpaceTractable(model, options=None):
@@ -5972,7 +6064,7 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
             cfg = options.get('config', {}) if isinstance(options, dict) else getattr(options, 'config', {})
             sn = sn_nonmarkov_toph(sn, {'config': cfg or {}})
             log_nstates = state_space_log_size(sn, options)
-        except Exception as err:
+        except Exception as err:  # noqa: BLE001 - estimator failure is reported, not read as a refusal
             # An estimator failure must not be read as a refusal: the analyzer
             # runs its own gate and reports the real error.
             return True, str(err), 0.0
@@ -5993,6 +6085,7 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
             'tol': 1e-4,
             'cutoff': 10,
             'verbose': default_verbose(),
+            'config': OptionsDict(),  # as every MATLAB/JAR options object: options.config['symbolic'] = ...
         })
 
     @staticmethod
@@ -6098,12 +6191,33 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
     # Sampling Methods (Not Supported - Analytical Solver)
     # =========================================================================
 
-    def sample(self, node: int, numEvents: int) -> np.ndarray:
-        """Sampling not supported by CTMC (analytical solver)."""
-        raise NotImplementedError(
-            "Sampling not supported by SolverCTMC. "
-            "Use SolverSSA or SolverLDES for simulation-based analysis."
-        )
+    def sample(self, node, numEvents: int = 1000) -> SampleResult:
+        """Sample path of a stateful node's detailed local state (@SolverCTMC/sample).
+
+        Walks the CTMC numEvents transitions from the model's initial state and
+        returns the node's block of each state row, at its padded width.
+
+        Args:
+            node: Node object or 0-based index of a stateful node.
+            numEvents: Number of CTMC transitions.
+        """
+        Q, space, aggr, sn = self._network_walk_setup()
+        ind = self._resolve_sample_node(node, sn)
+        isf = int(np.asarray(sn.nodeToStateful).ravel()[ind])
+        if isf < 0:
+            raise LineUnsupportedValueError("sample reads a STATEFUL node's local state; node %d is not stateful" % ind,
+                                            error_id='LINE:unsupported:Analysis')
+        widths = getattr(self._result, 'node_space_width', None) or {}
+        if len(widths) < int(sn.nstateful):
+            raise LineInternalError("the CTMC solve recorded no per-node block widths to cut a node's state from",
+                                    error_id='LINE:internal:Invariant')
+        off = int(sum(int(widths[j]) for j in range(isf)))
+        idx, times = self._network_walk(Q, numEvents)
+        idx, times = idx[:int(numEvents)], times[:int(numEvents)]  # numEvents rows from t = 0, as MATLAB and lang='cpp'
+        ist = int(np.asarray(sn.nodeToStation).ravel()[ind])
+        return SampleResult(handle='ctmc', t=times.reshape(-1, 1), state=space[idx][:, off:off + int(widths[isf])],
+                            event=self._transfer_events(aggr, idx, times, stations=[ist] if ist >= 0 else []),
+                            isaggregate=False, nodeIndex=ind, numEvents=len(idx))
 
     # =========================================================================
     # Aliases
@@ -6144,14 +6258,6 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
     # Node-level aliases
     GetAvgNode = getAvgNode
     GetAvgNodeTable = getAvgNodeTable
-    GetAvgNodeChain = getAvgNodeChain
-    GetAvgNodeChainTable = getAvgNodeChainTable
-    GetAvgNodeQLenChain = getAvgNodeQLenChain
-    GetAvgNodeUtilChain = getAvgNodeUtilChain
-    GetAvgNodeRespTChain = getAvgNodeRespTChain
-    GetAvgNodeResidTChain = getAvgNodeResidTChain
-    GetAvgNodeTputChain = getAvgNodeTputChain
-    GetAvgNodeArvRChain = getAvgNodeArvRChain
     GetAvgSys = getAvgSys
     GetAvgSysTable = getAvgSysTable
     GetTranAvg = getTranAvg
@@ -6165,12 +6271,10 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
     aT = getAvgTable
     aNT = getAvgNodeTable
     aCT = getAvgChainTable
-    aNCT = getAvgNodeChainTable
     aST = getAvgSysTable
     avgT = getAvgTable
     nodeAvgT = getAvgNodeTable
     chainAvgT = getAvgChainTable
-    nodeChainAvgT = getAvgNodeChainTable
     sysAvgT = getAvgSysTable
     avg_qlen = getAvgQLen
     avg_util = getAvgUtil
@@ -6184,8 +6288,6 @@ class SolverCTMC(FJTagTransformMixin, TransformSolveMixin, NetworkSolver):
     avg_sys_table = getAvgSysTable
     avg_node = getAvgNode
     avg_node_table = getAvgNodeTable
-    avg_node_chain = getAvgNodeChain
-    avg_node_chain_table = getAvgNodeChainTable
     avg_chain = getAvgChain
     avg_chain_table = getAvgChainTable
     state_space = getStateSpace

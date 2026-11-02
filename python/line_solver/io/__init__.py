@@ -11,18 +11,48 @@ import os
 
 import numpy as np
 
+import importlib as _importlib
+
 from .indexed_table import IndexedTable
-from .model_adapter import ModelAdapter
-from .linemodel_io import save_model, load_model
-from .pnml_io import save_pnml, load_pnml, pnml_save, pnml_load
-from ..api.io.converters import QN2LQN, qn2lqn, MAPQN2RENV, MAP2RENV, map2renv
-from .wfcommons_loader import WfCommonsLoader, WfCommonsOptions
+
+_LAZY_IO_EXPORTS = {
+    'ModelAdapter': '.model_adapter',
+    'save_model': '.linemodel_io',
+    'load_model': '.linemodel_io',
+    'save_pnml': '.pnml_io',
+    'load_pnml': '.pnml_io',
+    'pnml_save': '.pnml_io',
+    'pnml_load': '.pnml_io',
+    'QN2LQN': '..api.io.converters',
+    'qn2lqn': '..api.io.converters',
+    'MAPQN2RENV': '..api.io.converters',
+    'MAP2RENV': '..api.io.converters',
+    'map2renv': '..api.io.converters',
+    'srvn2lqnx': '.srvn_io',
+    'srvn_load': '.srvn_io',
+    'lqnx2srvn': '.srvn_io',
+    'srvn_save': '.srvn_io',
+    'WfCommonsLoader': '.wfcommons_loader',
+    'WfCommonsOptions': '.wfcommons_loader',
+}
+
+
+def __getattr__(name):
+    submod_name = _LAZY_IO_EXPORTS.get(name)
+    if submod_name is not None:
+        mod = _importlib.import_module(submod_name, __name__)
+        val = getattr(mod, name)
+        globals()[name] = val
+        return val
+    raise AttributeError(f"module '{__name__}' has no attribute '{name}'")
+
 
 __all__ = ['IndexedTable', 'ModelAdapter', 'M2M', 'QN2JSIMG', 'qn2jsimg', 'LQN2QN', 'lqn2qn',
            'save_model', 'load_model', 'save_pnml', 'load_pnml',
            'JSIM2LINE', 'JMVA2LINE', 'JMT2LINE', 'pnml_save', 'pnml_load',
            'QN2LQN', 'qn2lqn', 'MAPQN2RENV', 'MAP2RENV', 'map2renv']
-__all__ += ['WfCommonsLoader', 'WfCommonsOptions']
+__all__ += ['WfCommonsLoader', 'WfCommonsOptions', 'srvn2lqnx', 'srvn_load', 'lqnx2srvn', 'srvn_save']
+
 
 
 class M2M:

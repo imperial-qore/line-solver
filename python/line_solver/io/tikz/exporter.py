@@ -19,6 +19,7 @@ from .layout import TikZLayoutEngine, _connmatrix
 from .node_renderer import TikZNodeRenderer
 from .options import TikZOptions
 from .viewer import display_pdf
+from line_solver.api.io.errors import LineExternalError
 
 
 class TikZExporter:
@@ -216,7 +217,7 @@ class TikZExporter:
     @staticmethod
     def _compile(tikz_code, prefix):
         if not is_pdflatex_available():
-            raise RuntimeError('pdflatex is not available. Please install TeX Live or MiKTeX.')
+            raise LineExternalError('pdflatex is not available. Please install TeX Live or MiKTeX.', error_id='LINE:external:TeX')
         temp_dir = tempfile.mkdtemp(prefix=prefix)
         tex_file = os.path.join(temp_dir, 'network.tex')
         pdf_file = os.path.join(temp_dir, 'network.pdf')
@@ -226,7 +227,7 @@ class TikZExporter:
                               cwd=temp_dir, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                               stderr=subprocess.STDOUT)
         if proc.returncode != 0 or not os.path.exists(pdf_file):
-            raise RuntimeError('pdflatex compilation failed:\n' + proc.stdout.decode('utf-8', 'replace'))
+            raise LineExternalError('pdflatex compilation failed:\n' + proc.stdout.decode('utf-8', 'replace'), error_id='LINE:external:TeX')
         return pdf_file
 
     def display(self):
@@ -276,6 +277,6 @@ def _pdftoppm(pdf_file, png_path, dpi):
         proc = subprocess.run(['pdftoppm', '-png', '-r', str(int(dpi)), '-singlefile', os.path.abspath(pdf_file), stem],
                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     except FileNotFoundError as exc:
-        raise RuntimeError('pdftoppm is not available. Please install poppler-utils.') from exc
+        raise LineExternalError('pdftoppm is not available. Please install poppler-utils.', error_id='LINE:external:TeX') from exc
     if proc.returncode != 0:
-        raise RuntimeError('pdftoppm conversion failed:\n' + proc.stdout.decode('utf-8', 'replace'))
+        raise LineExternalError('pdftoppm conversion failed:\n' + proc.stdout.decode('utf-8', 'replace'), error_id='LINE:external:TeX')

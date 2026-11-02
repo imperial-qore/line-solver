@@ -145,7 +145,7 @@ std::string write_jmva(const qn::NetworkStruct<T>& L, const std::string& path,
         for (std::size_t i = 0; i < M; ++i) {
             const double c = L.stations[i].nservers;
             if (std::isfinite(c) && c > 1.0)
-                throw UnsupportedError("writeJMVA: " + method +
+                throw UnsupportedError(ErrorKind{"MultiServer"}, "writeJMVA: " + method +
                                        " does not support multi-server stations");
         }
     }

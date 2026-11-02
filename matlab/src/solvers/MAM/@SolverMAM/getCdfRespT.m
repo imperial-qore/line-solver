@@ -2,10 +2,8 @@ function RD = getCdfRespT(self, R)
 % RD = GETCDFRESPT(R)
 
 
-% lang='cpp' takes the law from line-cli (-s mam -a cdf), which runs the same
-% MMAPPH1-family passage-time analysis solver_mam_passage_time runs below.
-if isfield(self.options,'lang') && strcmp(self.options.lang,'cpp')
-    RD = CPPLINE.mamCdfRespT(self.name, self.model, self.options);
+[served, RD] = LineBackend.serve(self, 'mamGetCdfRespT');
+if served
     return
 end
 

@@ -124,7 +124,7 @@ CmeRepresentation<T> cme_representation(std::size_t order) {
     T s = zero;
     for (std::size_t i = 0; i < sz; ++i) s += r.alpha[i];
     if (!(num_traits<T>::to_double(s) > 0.0))
-        throw NumericError("cme_representation: the entry law does not normalize");
+        throw NumericError(ErrorKind{"Degenerate"}, "cme_representation: the entry law does not normalize");
     for (std::size_t i = 0; i < sz; ++i) r.alpha[i] = T(r.alpha[i] / s);
     return r;
 }

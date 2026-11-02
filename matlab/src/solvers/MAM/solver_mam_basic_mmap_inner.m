@@ -79,6 +79,7 @@ end
 % departure-process fixed point (FJ parametric decomposition), driven on
 % the station queue lengths by the generic DA driver
 DEP = {};
+carWarned = false(1, M); % carried-phase approximations, named once per station
 fpopts = options;
 fpopts.config.da_miniter = 3; % legacy loop tested convergence only from the third sweep
 fpopts.config.da_norm = @(xn,xr) max(abs(xn(:)-xr(:))./(xr(:)+GlobalConstants.FineTol)); % relative difference
@@ -194,6 +195,7 @@ TN(isnan(TN)) = 0;
                     end
 
                     finiteCapUsed = false;
+                    exactStation = false;
                     switch sn.sched(ist)
                         case {SchedStrategy.FCFS, SchedStrategy.HOL, SchedStrategy.FCFSPRPRIO}
                             isFiniteCap = isfinite(sn.cap(ist));
@@ -245,12 +247,46 @@ TN(isnan(TN)) = 0;
                                     % see _kb/06-solver-catalog.md for rationale
                                     useMapMap1 = (K == 1) && (sn.nservers(ist) == 1) && ...
                                         (abs(map_acf(PH{ist}{1}, 1)) > GlobalConstants.CoarseTol);
+                                    % Correlated MAP services keep their phase across
+                                    % services: exact MAP/MAP/c for one class at c > 1, and
+                                    % MMAP[K]/MAP[K]/1 otherwise (on the 1/c surrogate at c > 1)
+                                    corrSvc = false(1, K);
+                                    if ~useMapMap1
+                                        corrSvc = mam_corr_service_classes(sn, ist, PH, K);
+                                    end
+                                    useMapMapc = K == 1 && corrSvc(1) && isfinite(sn.nservers(ist)) && sn.nservers(ist) > 1;
+                                    if useMapMapc
+                                        svcTrue = map_scale(PH{ist}{1}, map_mean(PH{ist}{1}) * sn.nservers(ist));
+                                        try
+                                            mmcRes = qsys_mapmapc(ARV{ind}{1}, ARV{ind}{3}, svcTrue{1}, svcTrue{2}, ...
+                                                sn.nservers(ist), 'numWMoms', 0);
+                                            QN(ist,1) = mmcRes.meanQueueLength;
+                                            exactStation = true;
+                                        catch ME
+                                            % exact solver declined (LINE:* or id-less third-party error()); any other id is a fault
+                                            if ~isempty(ME.identifier) && ~startsWith(ME.identifier, 'LINE:')
+                                                rethrow(ME);
+                                            end
+                                            useMapMapc = false;
+                                        end
+                                    end
+                                    if any(corrSvc) && ~useMapMapc && ~carWarned(ist)
+                                        carWarned(ist) = true;
+                                        mam_warn_carried(sn, ist, K, corrSvc);
+                                    end
                                     if useMapMap1
                                         Carv0 = ARV{ind}{1};
                                         Carv1 = ARV{ind}{3};
                                         ql = Q_CT_MAP_MAP_1(Carv0, Carv1, PH{ist}{1}{1}, PH{ist}{1}{2}, 'MaxNumComp', 100000);
                                         ql = ql(:);
                                         QN(ist,1) = sum((0:numel(ql)-1)' .* ql);
+                                    elseif useMapMapc
+                                        % solved above
+                                    elseif any(corrSvc)
+                                        carRes = qsys_mmapmap1({ARV{ind}{[1,3:end]}}, {PH{ist}{:}}, 'carry', corrSvc);
+                                        for k=1:K
+                                            QN(ist,k) = carRes.meanQueueLength(k);
+                                        end
                                     else
                                         [Qret{1:K}, ~] = MMAPPH1FCFS({ARV{ind}{[1,3:end]}}, {pie{ist}{:}}, {D0{ist,:}}, 'ncMoms', 1, 'ncDistr', 2);
                                         for k=1:K
@@ -285,7 +321,10 @@ TN(isnan(TN)) = 0;
                     if ~finiteCapUsed
                         for k=1:K
                             UN(ist,k) = TN(ist,k) * map_mean(PH{ist}{k});
-                            QN(ist,k) = QN(ist,k) + TN(ist,k)*(map_mean(PH{ist}{k})*sn.nservers(ist)) * (sn.nservers(ist)-1)/sn.nservers(ist);
+                            if ~exactStation
+                                % surrogate delay of the single-fast-server reduction
+                                QN(ist,k) = QN(ist,k) + TN(ist,k)*(map_mean(PH{ist}{k})*sn.nservers(ist)) * (sn.nservers(ist)-1)/sn.nservers(ist);
+                            end
                             RN(ist,k) = QN(ist,k) ./ TN(ist,k);
                         end
                     end
@@ -329,7 +368,11 @@ TN(isnan(TN)) = 0;
                                     try
                                         DEP{ind,r} = qbd_depproc_etaqa(A, Srv, etaqa_n);
                                         DEP{ind,r} = map_normalize(DEP{ind,r});
-                                    catch
+                                    catch ME
+                                        % refusals are id-less error() (third-party QBD) or LINE:*; any other id is a fault
+                                        if ~isempty(ME.identifier) && ~startsWith(ME.identifier, 'LINE:')
+                                            rethrow(ME);
+                                        end
                                         DEP{ind,r} = Srv;
                                     end
                                 else
@@ -353,7 +396,11 @@ TN(isnan(TN)) = 0;
                                         try
                                             DEP{ind,r} = qbd_depproc_etaqa_ps(A, Srv, etaqa_n);
                                             DEP{ind,r} = map_normalize(DEP{ind,r});
-                                        catch
+                                        catch ME
+                                            % refusals are id-less error() (third-party QBD) or LINE:*; any other id is a fault
+                                            if ~isempty(ME.identifier) && ~startsWith(ME.identifier, 'LINE:')
+                                                rethrow(ME);
+                                            end
                                             DEP{ind,r} = Srv;
                                         end
                                     else

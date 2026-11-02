@@ -5,18 +5,14 @@
  */
 package jline.api.mam.m3pp;
 
-import com.quantego.josqp.Model;
-import com.quantego.josqp.OSQP;
-import jline.GlobalConstants;
-import jline.VerboseLevel;
 import jline.api.mam.*;
 import jline.api.mam.Mmpp2_fitc_approx;
 import jline.util.matrix.Matrix;
 import jline.util.matrix.MatrixCell;
 
-import java.util.ArrayList;
-import java.util.List;
 
+import jline.io.ErrorId;
+import jline.io.LineNumericalException;
 public final class M3pp2m_fitc_approx {
 
     private M3pp2m_fitc_approx() {}
@@ -115,36 +111,29 @@ public final class M3pp2m_fitc_approx {
         double[] h = new double[n];
         for (int i = 0; i < n; i++) h[i] = -2.0 / dvt3[i];
 
-        List<double[]> constraintsList = new ArrayList<double[]>();
-        List<Double> boundsList = new ArrayList<Double>();
+        // q(j,i) >= 0 as Ai x <= bi; q(j,i) <= 1 follows from the equalities
+        double[][] A = new double[2 * m][n];
+        double[] b = new double[2 * m];
         for (int i = 0; i < m; i++) {
-            double[] c1 = new double[n]; c1[i] = -q1i_dvi;
-            constraintsList.add(c1); boundsList.add(q1i_ai * ai[i] + q1i_const);
-            double[] c2 = new double[n]; c2[i] = q1i_dvi;
-            constraintsList.add(c2); boundsList.add(1.0 - q1i_ai * ai[i] - q1i_const);
-            double[] c3 = new double[n]; c3[i] = -q2i_dvi;
-            constraintsList.add(c3); boundsList.add(q2i_ai * ai[i] + q2i_const);
-            double[] c4 = new double[n]; c4[i] = q2i_dvi;
-            constraintsList.add(c4); boundsList.add(1.0 - q2i_ai * ai[i] - q2i_const);
+            A[2 * i][i] = -q1i_dvi;
+            b[2 * i] = q1i_const + q1i_ai * ai[i];
+            A[2 * i + 1][i] = -q2i_dvi;
+            b[2 * i + 1] = q2i_const + q2i_ai * ai[i];
         }
+        double[][] Aeq = new double[2][n];
+        for (int i = 0; i < n; i++) {
+            Aeq[0][i] = q1i_dvi;
+            Aeq[1][i] = q2i_dvi;
+        }
+        double[] beq = new double[]{1.0 - m * q1i_const - q1i_ai * a, 1.0 - m * q2i_const - q2i_ai * a};
 
-        List<double[]> eqConstraintsList = new ArrayList<double[]>();
-        List<Double> eqBoundsList = new ArrayList<Double>();
-        double[] eq1 = new double[n];
-        for (int i = 0; i < n; i++) eq1[i] = q1i_dvi;
-        eqConstraintsList.add(eq1); eqBoundsList.add(1.0 - m * q1i_const - q1i_ai * a);
-        double[] eq2 = new double[n];
-        for (int i = 0; i < n; i++) eq2[i] = q2i_dvi;
-        eqConstraintsList.add(eq2); eqBoundsList.add(1.0 - m * q2i_const - q2i_ai * a);
-
-        double[][] A = constraintsList.toArray(new double[0][]);
-        double[] b = new double[boundsList.size()];
-        for (int i = 0; i < b.length; i++) b[i] = boundsList.get(i);
-        double[][] Aeq = eqConstraintsList.toArray(new double[0][]);
-        double[] beq = new double[eqBoundsList.size()];
-        for (int i = 0; i < beq.length; i++) beq[i] = eqBoundsList.get(i);
-
-        double[] optimalDv = solveQP(H, h, A, b, Aeq, beq, dvt3);
+        // the variance differences are free (they are routinely negative), as in the MATLAB reference
+        QPResult qp = M3a_qp.qp(H, h, A, b, Aeq, beq, null, null);
+        if (!qp.success) {
+            throw new LineNumericalException(ErrorId.numerical("Infeasible"),
+                    "Fitting M3PP(2,m): the per-class quadratic program is infeasible");
+        }
+        double[] optimalDv = qp.solution;
 
         double[][] q = new double[2][m];
         for (int i = 0; i < m; i++) {
@@ -152,13 +141,6 @@ public final class M3pp2m_fitc_approx {
             double Dvi = optimalDv[i];
             q[0][i] = q1i_ai * Ai + q1i_dvi * Dvi + q1i_const;
             q[1][i] = q2i_ai * Ai + q2i_dvi * Dvi + q2i_const;
-        }
-
-        for (int j = 0; j < 2; j++) {
-            for (int i = 0; i < m; i++) q[j][i] = Math.max(0.0, q[j][i]);
-            double sum = 0.0;
-            for (int i = 0; i < m; i++) sum += q[j][i];
-            if (sum > 1.0) for (int i = 0; i < m; i++) q[j][i] /= sum;
         }
 
         Matrix D0 = mmppFit[0];
@@ -173,45 +155,8 @@ public final class M3pp2m_fitc_approx {
             fit[2 + i] = D1.elementMult(diag);
         }
         if (!Mmap_isfeasible.mmap_isfeasible(new MatrixCell(fit))) {
-            throw new IllegalStateException("Infeasible fitted M3PP");
+            throw new LineNumericalException(ErrorId.numerical("Infeasible"), "Infeasible fitted M3PP");
         }
         return fit;
-    }
-
-    private static double[] solveQP(double[][] H, double[] h, double[][] A, double[] b,
-                                    double[][] Aeq, double[] beq, double[] initialGuess) {
-        int n = h.length;
-        Model.Builder builder = Model.getBuilder();
-        Model.Variable[] vars = new Model.Variable[n];
-        for (int i = 0; i < n; i++) vars[i] = builder.addVariable().lb(1e-6);
-
-        Model.Objective obj = builder.setObjective();
-        for (int i = 0; i < n; i++) obj.add(h[i], vars[i]);
-        for (int i = 0; i < n; i++) {
-            for (int j = i; j < n; j++) {
-                double coeff = (i == j) ? H[i][j] : H[i][j] + H[j][i];
-                if (Math.abs(coeff) > 1e-12) obj.add(coeff / 2.0, vars[i], vars[j]);
-            }
-        }
-        obj.minimize();
-        for (int i = 0; i < A.length; i++) {
-            Model.Constraint ctr = builder.addConstraint();
-            for (int j = 0; j < n; j++) if (Math.abs(A[i][j]) > 1e-12) ctr.add(A[i][j], vars[j]);
-            ctr.leq(b[i]);
-        }
-        for (int i = 0; i < Aeq.length; i++) {
-            Model.Constraint ctr = builder.addConstraint();
-            for (int j = 0; j < n; j++) if (Math.abs(Aeq[i][j]) > 1e-12) ctr.add(Aeq[i][j], vars[j]);
-            ctr.eq(beq[i]);
-        }
-        Model model = builder.build();
-        model.getParam().verbose = GlobalConstants.getVerbose() != VerboseLevel.SILENT;
-        OSQP.Status status = model.solve();
-        if (status == OSQP.Status.SOLVED) {
-            double[] result = new double[n];
-            for (int i = 0; i < n; i++) result[i] = model.getSolution(vars[i].getIndex());
-            return result;
-        }
-        return initialGuess;
     }
 }

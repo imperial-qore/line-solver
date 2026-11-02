@@ -254,10 +254,7 @@ def _lc_seed(L, N, Z):
     from ..api.pfqn.bk import pfqn_bk
 
     R = L.shape[1]
-    try:
-        X = np.asarray(pfqn_bk(L, N, Z)[2], dtype=float).ravel()
-    except Exception:
-        X = np.zeros(R)
+    X = np.asarray(pfqn_bk(L, N, Z)[2], dtype=float).ravel()
     if X.size != R:
         X = np.zeros(R)
     X = np.where(np.isfinite(X) & (X >= 0), X, 0.0)

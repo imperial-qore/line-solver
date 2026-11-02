@@ -136,7 +136,7 @@ class AoIMethod:
 
         except Exception as e:
             runtime = time.time() - start_time
-            raise RuntimeError(f"AoI method failed after {runtime:.3f}s: {str(e)}")
+            raise RuntimeError(f"AoI method failed after {runtime:.3f}s: {str(e)}") from e
 
     def _get_rate(self, station: int, class_idx: int, fallback: float) -> float:
         if hasattr(self.sn, 'rates') and self.sn.rates is not None:

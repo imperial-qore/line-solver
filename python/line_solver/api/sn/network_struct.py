@@ -23,14 +23,16 @@ class MatrixArray(np.ndarray):
     """
     Numpy array subclass with .get() and .set() methods for API compatibility.
 
-    This class provides compatibility with the wrapper mode that uses JLine's
+    Provides compatibility with the wrapper mode that uses JLine's
     Matrix class which has get(i, j) and set(i, j, value) methods.
     """
 
     def __new__(cls, input_array):
         """Create MatrixArray from existing array."""
-        obj = np.asarray(input_array).view(cls)
-        return obj
+        arr = np.asarray(input_array)
+        if cls is MatrixArray and arr.ndim >= 2:
+            return arr.view(_MatrixArray2D)
+        return arr.view(cls)
 
     def __array_finalize__(self, obj):
         """Handle view casting and new-from-template."""
@@ -113,6 +115,16 @@ class MatrixArray(np.ndarray):
             self[i, j] = value
 
 
+class _MatrixArray2D(MatrixArray):
+    """2D+ MatrixArray that uses native C-level ndarray __getitem__/__setitem__."""
+
+    __getitem__ = np.ndarray.__getitem__
+    __setitem__ = np.ndarray.__setitem__
+
+    def __getitem_1d_compat__(self, key):
+        return super().__getitem__(key)
+
+
 
 
 @dataclass
@@ -120,7 +132,7 @@ class NetworkStruct:
     """
     Data structure summarizing network characteristics.
 
-    This class is the Python equivalent in native Python.
+    Native Python equivalent of the MATLAB/JAR NetworkStruct.
     It contains all parameters needed by solvers to analyze a queueing network.
 
     Attributes:
@@ -146,9 +158,10 @@ class NetworkStruct:
         routing: (N, K) Routing strategy matrix
         rt: Routing probability matrix
 
-        nodetype: List[NodeType] - Node types
-        isstation: (N, 1) Boolean mask for stations
-        isstateful: (N, 1) Boolean mask for stateful nodes
+        nodetype: List[NodeType] - Node types, (N+R): one FINITE_CAPACITY_REGION
+            entry per finite capacity region after the N physical nodes
+        isstation: (N+R,) Boolean mask for stations (False on region rows)
+        isstateful: (N+R,) Boolean mask for stateful nodes (False on region rows)
         hassetup: (M, 1) Boolean mask, STATION-indexed: queue stations that
             carry setup/delay-off times (function stations)
         nodeToStation: (N, 1) Node index -> station index mapping
@@ -166,7 +179,7 @@ class NetworkStruct:
         classcap: (M, K) Per-class capacities
 
         connmatrix: (N, N) Connection matrix
-        nodenames: List[str] - Node names
+        nodenames: List[str] - Node names, (N+R): region names after the nodes
         classnames: List[str] - Class names
     """
 
@@ -247,6 +260,7 @@ class NetworkStruct:
     # Class properties
     classprio: Optional[np.ndarray] = None  # (1, K) - class priorities
     classdeadline: Optional[np.ndarray] = None  # (1, K) - class deadlines
+    classspawn: Optional[np.ndarray] = None  # (K,) 0-based class a completion spawns (setSpawn); -1 if none
     isslc: Optional[np.ndarray] = None  # (K, 1) - is self-looping class
     issignal: Optional[np.ndarray] = None  # (K, 1) - is signal class
     signaltarget: Optional[np.ndarray] = None  # (K,) 0-based target class index a signal removes; -1 if none
@@ -255,6 +269,7 @@ class NetworkStruct:
     replyblock: Optional[np.ndarray] = None  # (nnodes, K) 1 iff the node holds a server for class r awaiting a REPLY signal (synchronous call)
     immfeed: Optional[np.ndarray] = None  # (M, K) - immediate feedback enabled per station/class
     signalremdist: Optional[List] = None  # removal distribution per signal class
+    arrivalbatch: Optional[List] = None  # per class, the Source.set_arrival_batch batch-size law (None = single)
     signalrempolicy: Optional[List] = None  # removal policy per signal class
     iscatastrophe: Optional[np.ndarray] = None  # (K, 1) - is catastrophe signal class
 
@@ -302,6 +317,7 @@ class NetworkStruct:
     regionmaxmem: Optional[List] = None  # List of F Matrix(M,1): region global memory budget replicated on member station rows, -1 = unbounded
     # see _kb/04-networkstruct.md for rationale (regionmembers field semantics)
     regionmembers: Optional[List] = None
+    regionlincon: Optional[List] = None  # per region, [A, b] linear constraint pair, or None
 
     # Synchronization
     sync: Optional[Dict] = None
@@ -319,6 +335,7 @@ class NetworkStruct:
 
     # Original routing (for caching)
     rtorig: Optional[Dict] = None
+    rt_visits: Optional[np.ndarray] = None  # rt with Sink->Source folded in, read by the visit computation
 
     # Additional matrices
     csmask: Optional[np.ndarray] = None  # class-switching mask
@@ -335,6 +352,7 @@ class NetworkStruct:
     impatienceProc: Optional[List[List[Any]]] = None  # M x K list-of-lists; (D0, D1) tuple or None
     impatiencePie: Optional[List[List[Any]]] = None   # M x K list-of-lists; entry probability vector or None
     impatienceDist: Optional[List[List[Any]]] = None  # M x K list-of-lists; native Distribution objects (JMT export)
+    batchRejectProb: Optional[np.ndarray] = None  # (M, K) probability a batch is rejected at a full station
     balkingStrategy: Optional[np.ndarray] = None     # (M, K) BalkingStrategy id, 0 = none
     balkingThresholds: Optional[List[List[Any]]] = None  # M x K list-of-lists; entry is list of (minJobs,maxJobs,prob) tuples or None
     retrialType: Optional[np.ndarray] = None         # (M, K) ProcessType id, 0 = none (use retrialProc to disambiguate)
@@ -403,16 +421,18 @@ class NetworkStruct:
         if self.nstateful > self.nnodes:
             raise ValueError("Number of stateful nodes cannot exceed total number of nodes")
 
-        # Validate matrix dimensions
+        # Validate matrix dimensions: isstation/isstateful carry one False row
+        # per finite capacity region after the nnodes physical nodes (MATLAB)
+        nrows = self.nnodes + int(self.nregions or 0)
         if self.isstation is not None and len(self.isstation) > 0:
-            if len(self.isstation) != self.nnodes:
-                raise ValueError(f"isstation length {len(self.isstation)} != nnodes {self.nnodes}")
+            if len(self.isstation) != nrows:
+                raise ValueError(f"isstation length {len(self.isstation)} != nnodes+nregions {nrows}")
             if np.sum(self.isstation) != self.nstations:
                 raise ValueError("nstations must equal sum of isstation")
 
         if self.isstateful is not None and len(self.isstateful) > 0:
-            if len(self.isstateful) != self.nnodes:
-                raise ValueError(f"isstateful length {len(self.isstateful)} != nnodes {self.nnodes}")
+            if len(self.isstateful) != nrows:
+                raise ValueError(f"isstateful length {len(self.isstateful)} != nnodes+nregions {nrows}")
             if np.sum(self.isstateful) != self.nstateful:
                 raise ValueError("nstateful must equal sum of isstateful")
 

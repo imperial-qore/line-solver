@@ -64,7 +64,7 @@ inline double snc_safeval(const std::function<double(double)>& fun, double theta
  * @return the minimum and its theta; (infinity, NaN) if nothing is feasible
  */
 inline SncResult snc_thetaopt(const std::function<double(double)>& fun, double thetamax = 1e3) {
-    if (thetamax <= 0) throw UnsupportedError("snc_thetaopt: thetamax must be positive");
+    if (thetamax <= 0) throw InputError(ErrorKind{"Argument"}, "snc_thetaopt: thetamax must be positive");
     const int GRID = 600;
     const double loExp = -6.0, hiExp = std::log10(thetamax);
     std::vector<double> grid(GRID), fval(GRID);

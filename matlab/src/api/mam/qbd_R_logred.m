@@ -8,7 +8,7 @@
  % @brief Computes QBD rate matrix R via logarithmic reduction
  %
  % @details
- % This function computes the rate matrix R for a Quasi-Birth-Death (QBD)
+ % Computes the rate matrix R for a Quasi-Birth-Death (QBD)
  % process using the logarithmic reduction method.
  %
  % @par Syntax:
@@ -48,7 +48,9 @@ for iter=1:iter_max
     iLB = inv(eye(r)-D) *iLB*iLB;
     S = S + T*iLB;
     T = T*iLF;
-    if norm(ones(r,1)-S*ones(r,1) ,1) <= 1e-12
+    % T*e is the mass still unaccounted for, without the rounding floor of e-S*e;
+    % iterating on once it vanishes squares iLB until overflow and poisons S with NaN
+    if norm(ones(r,1)-S*ones(r,1) ,1) <= 1e-12 || norm(T*ones(r,1), 1) <= 1e-12
         break
     end
 end

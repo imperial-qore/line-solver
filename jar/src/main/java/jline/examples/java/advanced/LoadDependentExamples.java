@@ -15,7 +15,7 @@ import java.util.Scanner;
 /**
  * Examples demonstrating load-dependent queueing behavior.
  * 
- * This class provides Java implementations corresponding to the example notebooks
+ * Provides Java implementations corresponding to the example notebooks
  * in jline.examples.java.advanced.loadDependent package.
  */
 public class LoadDependentExamples {
@@ -246,9 +246,10 @@ public class LoadDependentExamples {
      *
      * <p>Queue1 and Queue2 are replaced by one limited-class-dependent station
      * whose per-class rates are the isolated subnetwork's throughputs. For a
-     * closed product-form network Norton's theorem makes this EXACT, so the
-     * aggregated throughput reproduces the original's rather than approximating
-     * it, which is what the comparison below prints.
+     * closed product-form network Norton's theorem makes the aggregate EXACT
+     * under an exact solver (NC exact, CTMC); the default MVA used below, as in
+     * fes_aggregation.m, approximates the class-dependent FES station, so the
+     * two throughputs printed differ by about 1.4%.
      *
      * @throws Exception if the solver encounters an error
      */
@@ -260,7 +261,7 @@ public class LoadDependentExamples {
         FESResult fes = ModelAdapter.aggregateFES(
                 model, subsetOf(model, new String[] {"Queue1", "Queue2"}));
         System.out.println("MVA (FES model):");
-        new MVA(fes.fesModel, "method", "exact").getAvgTable().print();
+        new MVA(fes.fesModel).getAvgTable().print();
         pauseForUser();
     }
 
@@ -277,7 +278,7 @@ public class LoadDependentExamples {
         FESResult fes = ModelAdapter.aggregateFES(
                 model, subsetOf(model, new String[] {"Queue1", "Queue2"}));
         System.out.println("MVA (FES model):");
-        new MVA(fes.fesModel, "method", "exact").getAvgTable().print();
+        new MVA(fes.fesModel).getAvgTable().print();
         pauseForUser();
     }
 
@@ -317,6 +318,21 @@ public class LoadDependentExamples {
                 model, subsetOf(model, new String[] {"Q1", "Q2", "Q3"}));
         System.out.println("NC (FES model):");
         new NC(fes.fesModel, "method", "exact").getAvgTable().print();
+        pauseForUser();
+    }
+
+    /**
+     * Open Whittle bandwidth-sharing network under balanced fairness (ld_whittle_bandwidth.m).
+     *
+     * <p>Solved by the exact CTMC truncated at WHITTLE_CUTOFF jobs per route. The
+     * balance function is memoized over the whole lattice, so LDES, SSA, AUTO and a
+     * CTMC at a larger cutoff also run it and converge to the untruncated model.
+     *
+     * @throws Exception if the solver encounters an error
+     */
+    public static void ld_whittle_bandwidth() throws Exception {
+        Network model = LoadDependentModel.ld_whittle_bandwidth();
+        new CTMC(model, "cutoff", LoadDependentModel.WHITTLE_CUTOFF).getAvgTable().print();
         pauseForUser();
     }
 
@@ -379,6 +395,14 @@ public class LoadDependentExamples {
             ld_fes_singleclass();
         } catch (Exception e) {
             System.err.println("ld_fes_singleclass failed: " + e.getMessage());
+            e.printStackTrace();
+        }
+
+        System.out.println("\n=== Running example: ld_whittle_bandwidth ===");
+        try {
+            ld_whittle_bandwidth();
+        } catch (Exception e) {
+            System.err.println("ld_whittle_bandwidth failed: " + e.getMessage());
             e.printStackTrace();
         }
 

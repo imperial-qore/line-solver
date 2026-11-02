@@ -25,11 +25,18 @@ from ...pfqn import (
     pfqn_nc,
     pfqn_nc_resolved_method,
 )
+from line_solver.api.io.errors import LineInputError, LineInternalError, LineUnsupportedError
 
 
 # Constants
 FINE_TOL = 1e-12
 ZERO = 1e-10
+
+
+def _verbose_on(options) -> bool:
+    """options.verbose as a flag, whether stored as bool, int or VerboseLevel."""
+    v = getattr(options, 'verbose', False)
+    return bool(getattr(v, 'value', v))
 
 
 def _eta_residual(eta, eta_1) -> float:
@@ -171,18 +178,18 @@ def solver_nc(sn: NetworkStruct, options: Optional[SolverOptions] = None) -> Sol
         lcfspr_stats = [i for i in range(M) if i in sched and sched[i] == SchedStrategy.LCFSPR]
         if lcfs_stats and lcfspr_stats:
             if len(lcfs_stats) != 1 or len(lcfspr_stats) != 1:
-                raise RuntimeError("LCFS NC requires exactly one LCFS and one LCFS-PR station.")
+                raise LineUnsupportedError("LCFS NC requires exactly one LCFS and one LCFS-PR station.", error_id='LINE:unsupported:Structure')
             if np.any(np.isinf(np.asarray(sn.njobs).flatten())):
-                raise RuntimeError("LCFS NC requires a closed queueing network.")
+                raise LineUnsupportedError("LCFS NC requires a closed queueing network.", error_id='LINE:unsupported:OpenClass')
             rt = np.asarray(sn.rt)
             for ist in (lcfs_stats[0], lcfspr_stats[0]):
                 for r in range(K):
                     idx = ist * K + r
                     if idx < rt.shape[0] and rt[idx, idx] > 0:
-                        raise RuntimeError("LCFS NC does not support self-loops at stations.")
+                        raise LineUnsupportedError("LCFS NC does not support self-loops at stations.", error_id='LINE:unsupported:SelfLoop')
             return _solver_nc_lcfsqn(sn, lcfs_stats[0], lcfspr_stats[0], start_time)
         elif lcfs_stats:
-            raise RuntimeError("LCFS scheduling requires a paired LCFS-PR station.")
+            raise LineUnsupportedError("LCFS scheduling requires a paired LCFS-PR station.", error_id='LINE:unsupported:Structure')
 
     # Compute visits matrix
     V = np.zeros((M, K))
@@ -383,6 +390,8 @@ def solver_nc(sn: NetworkStruct, options: Optional[SolverOptions] = None) -> Sol
         pfqn_options = {'method': options.method, 'tol': options.tol,
                         'samples': getattr(options, 'samples', None),
                         'seed': getattr(options, 'seed', None),
+                        # solver_nc.m hands pfqn_nc the whole options, so its out-of-domain warnings reach the user
+                        'verbose': _verbose_on(options),
                         # pfqn_mcmc reads config.mcmc_batches and config.mcmc_burnin
                         'config': getattr(options, 'config', None)}
         # Report the algorithm that actually runs, not the one asked for:
@@ -393,7 +402,7 @@ def solver_nc(sn: NetworkStruct, options: Optional[SolverOptions] = None) -> Sol
         if closed_chains:
             # Mixed or closed network: compute normalizing constant for closed chains only
             Nchain_closed = np.array([Nchain[c] if c in closed_chains else 0 for c in range(C)])
-            G, lG = pfqn_nc(Lms_scaled, Nchain_closed, Z_scaled, method=options.method, options=pfqn_options)
+            G, lG = pfqn_nc(Lms_scaled, Nchain_closed, Z_scaled, method=options.method, options=pfqn_options)[:2]
             # 'default' picks its algorithm from the problem shape, which only
             # pfqn_nc knows; without this the banner reports 'default' and the
             # type field degrades to the conservative approximate label
@@ -453,7 +462,8 @@ def solver_nc(sn: NetworkStruct, options: Optional[SolverOptions] = None) -> Sol
                         Qchain[i, c] = Zms[i, c] * Xchain[c] + Qthin[i, c]
 
         # Compute throughputs for closed chains
-        for c in (() if (loadconceal or mcmc) else closed_chains):
+        # an empty (NaN) constant is out of domain: solver_nc.m returns at once, so do not difference it
+        for c in (() if (loadconceal or mcmc or not np.isfinite(lG)) else closed_chains):
             Nchain_c = float(Nchain[c]) if hasattr(Nchain[c], '__float__') else Nchain[c]
             if Nchain_c <= 0:
                 continue
@@ -464,7 +474,7 @@ def solver_nc(sn: NetworkStruct, options: Optional[SolverOptions] = None) -> Sol
             Nchain_tmp = np.where(np.isinf(Nchain_tmp), 0.0, Nchain_tmp)
 
             # Use scaled demands for NC computation
-            G_tmp, lG_tmp = pfqn_nc(Lms_scaled, Nchain_tmp, Z_scaled, method=options.method, options=pfqn_options)
+            G_tmp, lG_tmp = pfqn_nc(Lms_scaled, Nchain_tmp, Z_scaled, method=options.method, options=pfqn_options)[:2]
 
             if np.isfinite(lG) and np.isfinite(lG_tmp):
                 Xchain[c] = exp(lG_tmp - lG)
@@ -495,7 +505,7 @@ def solver_nc(sn: NetworkStruct, options: Optional[SolverOptions] = None) -> Sol
                         L_tmp = np.array(L_tmp)
 
                         # Compute marginal NC
-                        _, lG_marg = pfqn_nc(L_tmp, Nchain_aug, Z_aug, method=options.method, options=pfqn_options)
+                        _, lG_marg = pfqn_nc(L_tmp, Nchain_aug, Z_aug, method=options.method, options=pfqn_options)[:2]
 
                         if np.isfinite(lG_marg) and np.isfinite(lG):
                             Qchain[i, c] = Zms[i, c] * Xchain[c] + Lms_scaled[i, c] * exp(lG_marg - lG)
@@ -525,6 +535,19 @@ def solver_nc(sn: NetworkStruct, options: Optional[SolverOptions] = None) -> Sol
                     # it into the reported mean; short-circuiting to Inf instead put
                     # a value the final ~isfinite scrub then rewrote to zero. Ut = 0
                     # at a Source row is ordinary, and the NaN scrub below owns it.
+                    ns_i = float(np.asarray(nservers).ravel()[i]) if nservers is not None else 1.0
+                    if not closed_chains and np.isfinite(ns_i) and ns_i > 1:
+                        # In an OPEN product-form network a station with c
+                        # servers has the exact M/M/c marginal, split over the
+                        # classes by their offered load (solver_nc.m). The
+                        # mixed expression below reads c only in its
+                        # denominator: an open M/M/3 (lambda 1.2, mu 1) came out
+                        # at 2.0 against 1.294.
+                        from ...qsys import qsys_mmk
+                        a = sum((lmbda[oc] if oc < len(lmbda) else 0.0) * Lchain[i, oc] for oc in open_chains)
+                        mmk = qsys_mmk(a, 1.0, int(ns_i)) if a > 0 else None
+                        Qchain[i, c] = (mmk['L'] * lambda_c * Lchain[i, c] / a) if mmk is not None else 0.0
+                        continue
                     with np.errstate(divide='ignore', invalid='ignore'):
                         Qchain[i, c] = (lambda_c * Lchain[i, c] / Ut[i]) * (1 + closed_qlen_sum)
 
@@ -696,9 +719,9 @@ def _solver_nc_lcfsqn(sn: NetworkStruct, lcfs_stat: int, lcfspr_stat: int,
             mu_lcfs = rates[lcfs_stat, r]
             mu_lcfspr = rates[lcfspr_stat, r]
             if mu_lcfs <= 0 or not np.isfinite(mu_lcfs):
-                raise RuntimeError("Invalid service rate at LCFS station for class %d." % (r + 1))
+                raise LineInputError("Invalid service rate at LCFS station for class %d." % (r + 1), error_id='LINE:input:Model')
             if mu_lcfspr <= 0 or not np.isfinite(mu_lcfspr):
-                raise RuntimeError("Invalid service rate at LCFS-PR station for class %d." % (r + 1))
+                raise LineInputError("Invalid service rate at LCFS-PR station for class %d." % (r + 1), error_id='LINE:input:Model')
             alpha[r] = 1.0 / mu_lcfs
             beta[r] = 1.0 / mu_lcfspr
 
@@ -845,8 +868,8 @@ def solver_ncld(sn: NetworkStruct, options: Optional[SolverOptions] = None) -> S
             # lldscaling once the population is below it (min(1:Nt,c) is then 1:Nt).
             pass
         else:
-            raise RuntimeError("The load-dependent solver does not support multi-server stations yet. "
-                             "Specify multi-server stations via limited load-dependence.")
+            raise LineUnsupportedError("The load-dependent solver does not support multi-server stations yet. "
+                             "Specify multi-server stations via limited load-dependence.", error_id='LINE:unsupported:MultiServer')
 
     SCV = sn.scv
 
@@ -1004,6 +1027,8 @@ def solver_ncld(sn: NetworkStruct, options: Optional[SolverOptions] = None) -> S
         pfqn_options = {'method': options.method, 'tol': options.tol,
                         'samples': getattr(options, 'samples', None),
                         'seed': getattr(options, 'seed', None),
+                        # solver_nc.m hands pfqn_nc the whole options, so its out-of-domain warnings reach the user
+                        'verbose': _verbose_on(options),
                         # pfqn_mcmc reads config.mcmc_batches and config.mcmc_burnin
                         'config': getattr(options, 'config', None)}
 
@@ -1387,6 +1412,126 @@ class SolverNCCacheReturn:
     listcost: Optional[np.ndarray] = None  # Mean storage cost held by each list [h]
 
 
+def _cache_miss_rates(gamma, parent, m, n, lambd, ch, options):
+    """Miss rates of one isolated cache under options.method, honouring the item
+    sizes and cost caps on ch: exact recursion, size-tilted SPM, importance
+    sampling, or the size-free SPM. Shared by the isolated analyzer and the
+    cache-in-network fixed point, so both read item sizes the same way (F78).
+
+    Returns (sigma, costcap, missRate, pij, lE, method).
+    """
+    from ...cache import (
+        cache_prob_erec,
+        cache_prob_spm,
+        cache_miss_spm,
+        cache_miss_is,
+        cache_prob_is,
+        cache_cost_pathcheck,
+    )
+    h = len(np.atleast_1d(m))
+    u = lambd.shape[0]
+    lE = np.nan
+    sigma = np.atleast_1d(getattr(ch, 'itemsize', None)
+                          if getattr(ch, 'itemsize', None) is not None
+                          else np.array([])).flatten()
+    costcap = np.atleast_1d(getattr(ch, 'costcap', None)
+                            if getattr(ch, 'costcap', None) is not None
+                            else np.array([])).flatten()
+    if len(costcap) > 0:
+        from ...io.logging import line_warning
+        if len(sigma) == 0:
+            raise ValueError('Storage cost caps require per-item sizes; '
+                             'call Cache.setItemSizes first.')
+        if len(sigma) != n:
+            raise ValueError('The item size vector must have one entry per item.')
+        if len(costcap) != h:
+            raise ValueError('The cost cap vector must have one entry per cache list.')
+        viol = cache_cost_pathcheck(gamma, sigma, costcap, parent)
+        if viol.shape[0] > 0:
+            line_warning('solver_nc_cache_analyzer',
+                         'Storage cost caps block the promotion path of item %d into list %d at list %d (and %d further pairs). The exact recursion normalizes over all size-feasible states, which is then a strict superset of the states the cache can reach; cross-check with SolverLDES.'
+                         % (viol[0, 0] + 1, viol[0, 1] + 1, viol[0, 2] + 1, viol.shape[0] - 1))
+    sigma_arg = sigma if len(sigma) > 0 else None
+    cap_arg = costcap if len(costcap) > 0 else None
+
+    cache_method = options.method
+    # 'rayint' is an alias of 'spm': on a cache both name the SPM saddle point, and
+    # the method name stays live for solver_nc_retrieval_analyzer's delayed-hit expansion.
+    if cache_method in ('rayint', 'spm'):
+        cache_method = 'default'
+    # The SPM family serves its size-tilted form (cache_spm_size) once the items
+    # carry storage costs. The saddle escapes to infinity at sum(m) = n, so the
+    # size-free saddle point takes over there rather than the exact recursion,
+    # which would refuse every replacement policy outside RR/FIFO.
+    use_spm_size = (cache_method == 'default' and len(sigma) > 0
+                    and float(np.sum(m)) < n)
+    if len(costcap) > 0 and not use_spm_size and cache_method not in ('exact', 'sampling'):
+        # The size-free SPM and the mean-field methods have no cost-capped
+        # counterpart: the k - sigma_i 1_j argument couples item sizes into the
+        # recursion graph, which only cache_spm_size and the exact path carry.
+        from ...io.logging import line_warning
+        lattice = n * float(np.prod(np.asarray(m) + 1)) * float(np.prod(costcap + 1))
+        cache_method = 'exact' if lattice <= 1e6 else 'sampling'
+        line_warning('solver_nc_cache_analyzer',
+                     "Method '%s' does not support storage cost caps; using '%s' instead."
+                     % (options.method, cache_method))
+
+    # Compute miss rates based on method
+    if cache_method == 'exact':
+        # Exact method using recursive computation
+        pij = cache_prob_erec(gamma, m, sigma_arg, cap_arg)
+        missRate = np.zeros(u)
+        for v in range(u):
+            # missRate[v] = sum_k lambda[v,k,0] * pij[k,0]
+            missRate[v] = np.dot(lambd[v, :, 0], pij[:, 0])
+        method = 'exact'
+
+    elif use_spm_size:
+        # Size-tilted SPM: a 2h Newton solve whose cost does not grow with the
+        # (m,k) lattice the exact recursion walks. O(1/n), so it wants room
+        # between the occupancies and n.
+        from ...cache import cache_spm_size
+        if cap_arg is not None:
+            raycap = cap_arg
+        else:
+            # Sizes but no caps: cap each list at the dearest load it can hold, which
+            # is exactly slack, so the cost coordinate leaves the saddle and the
+            # expansion degenerates to the size-free one.
+            srt = np.sort(np.asarray(sigma, dtype=float))[::-1]
+            raycap = np.array([srt[:int(mj)].sum() for mj in np.atleast_1d(m)])
+        _, lE, rayout = cache_spm_size(gamma, m, sigma, raycap)
+        pij = rayout.pij
+        missRate = np.zeros(u)
+        for v in range(u):
+            missRate[v] = np.dot(lambd[v, :, 0], pij[:, 0])
+        method = 'spm.size'
+
+    elif cache_method == 'sampling':
+        # Sampling method
+        samples = getattr(options, 'samples', 10000)
+        if samples is None:
+            samples = 10000
+        try:
+            _, missRate_arr, _, _, lE = cache_miss_is(gamma, m, lambd, samples, sigma_arg, cap_arg)
+            missRate = missRate_arr.flatten() if missRate_arr is not None else np.zeros(u)
+            pij = cache_prob_is(gamma, m, samples, sigma_arg, cap_arg)
+        except (ValueError, ArithmeticError):  # LinAlgError is a ValueError
+            # Fallback to SPM
+            _, missRate_arr, _, _, lE = cache_miss_spm(gamma, m, lambd)
+            missRate = missRate_arr.flatten() if missRate_arr is not None else np.zeros(u)
+            pij = cache_prob_spm(gamma, m)
+        method = 'sampling'
+
+    else:
+        # Size-free SPM (singular perturbation method), the default/spm/rayint
+        # branch with no item sizes
+        _, missRate_arr, _, _, lE = cache_miss_spm(gamma, m, lambd)
+        missRate = missRate_arr.flatten() if missRate_arr is not None else np.zeros(u)
+        pij = cache_prob_spm(gamma, m)
+        method = 'spm'
+    return sigma, costcap, missRate, pij, lE, method
+
+
 def solver_nc_cache_analyzer(sn: NetworkStruct, options: Optional[SolverOptions] = None) -> SolverNCCacheReturn:
     """
     NC solver for cache-only networks.
@@ -1444,7 +1589,7 @@ def solver_nc_cache_analyzer(sn: NetworkStruct, options: Optional[SolverOptions]
                 break
 
     if source_ist < 0:
-        raise RuntimeError("NC cache analyzer requires a Source station")
+        raise LineUnsupportedError("NC cache analyzer requires a Source station", error_id='LINE:unsupported:Structure')
 
     # Get source rates
     rates = sn.rates if sn.rates is not None else np.zeros((M, K))
@@ -1464,11 +1609,11 @@ def solver_nc_cache_analyzer(sn: NetworkStruct, options: Optional[SolverOptions]
                 break
 
     if cache_idx < 0:
-        raise RuntimeError("NC cache analyzer requires a Cache node")
+        raise LineUnsupportedError("NC cache analyzer requires a Cache node", error_id='LINE:unsupported:Structure')
 
     # Get cache parameters from nodeparam
     if sn.nodeparam is None or cache_idx not in sn.nodeparam:
-        raise RuntimeError("Cache node parameters not found in nodeparam")
+        raise LineInternalError("Cache node parameters not found in nodeparam", error_id='LINE:internal:Invariant')
 
     ch = sn.nodeparam[cache_idx]
 
@@ -1485,18 +1630,18 @@ def solver_nc_cache_analyzer(sn: NetworkStruct, options: Optional[SolverOptions]
     replstrat = int(replstrat)
 
     if options.method == 'exact' and replstrat not in (0, 1):
-        raise RuntimeError("[solver_nc_cache_analyzer] NC does not support exact solution of the specified cache replacement policy; use the default (approximate) method or SolverCTMC.")
+        raise LineUnsupportedError("[solver_nc_cache_analyzer] NC does not support exact solution of the specified cache replacement policy; use the default (approximate) method or SolverCTMC.", error_id='LINE:unsupported:ReplacementStrategy')
 
     # Get capacity and items
     m = np.atleast_1d(getattr(ch, 'itemcap', np.array([]))).flatten()
     n = int(getattr(ch, 'nitems', 0))
 
     if n == 0 or len(m) == 0:
-        raise RuntimeError("Cache has invalid capacity or items count")
+        raise LineInputError("Cache has invalid capacity or items count", error_id='LINE:input:Model')
 
     total_cap = int(np.sum(m))
     if n < total_cap + 2:
-        raise RuntimeError(f"NC requires the number of items ({n}) to exceed the cache capacity ({total_cap}) at least by 2")
+        raise LineUnsupportedError(f"NC requires the number of items ({n}) to exceed the cache capacity ({total_cap}) at least by 2", error_id='LINE:unsupported:Structure')
 
     h = len(m)  # Number of cache levels
     u = K  # Number of classes (users)
@@ -1595,104 +1740,10 @@ def solver_nc_cache_analyzer(sn: NetworkStruct, options: Optional[SolverOptions]
     gamma, _, _, _, parent = cache_gamma_lp(lambd, R)
 
     # per-item storage costs and per-list cost caps (ton21cache Sec. IX)
-    sigma = np.atleast_1d(getattr(ch, 'itemsize', None)
-                          if getattr(ch, 'itemsize', None) is not None
-                          else np.array([])).flatten()
-    costcap = np.atleast_1d(getattr(ch, 'costcap', None)
-                            if getattr(ch, 'costcap', None) is not None
-                            else np.array([])).flatten()
-    if len(costcap) > 0:
-        from ...io.logging import line_warning
-        if len(sigma) == 0:
-            raise ValueError('Storage cost caps require per-item sizes; '
-                             'call Cache.setItemSizes first.')
-        if len(sigma) != n:
-            raise ValueError('The item size vector must have one entry per item.')
-        if len(costcap) != h:
-            raise ValueError('The cost cap vector must have one entry per cache list.')
-        viol = cache_cost_pathcheck(gamma, sigma, costcap, parent)
-        if viol.shape[0] > 0:
-            line_warning('solver_nc_cache_analyzer',
-                         'Storage cost caps block the promotion path of item %d into list %d at list %d (and %d further pairs). The exact recursion normalizes over all size-feasible states, which is then a strict superset of the states the cache can reach; cross-check with SolverLDES.'
-                         % (viol[0, 0] + 1, viol[0, 1] + 1, viol[0, 2] + 1, viol.shape[0] - 1))
+    sigma, costcap, missRate, pij, lE, method = _cache_miss_rates(
+        gamma, parent, m, n, lambd, ch, options)
     sigma_arg = sigma if len(sigma) > 0 else None
     cap_arg = costcap if len(costcap) > 0 else None
-
-    cache_method = options.method
-    # 'rayint' is an alias of 'spm': on a cache both name the SPM saddle point, and
-    # the method name stays live for solver_nc_retrieval_analyzer's delayed-hit expansion.
-    if cache_method in ('rayint', 'spm'):
-        cache_method = 'default'
-    # The SPM family serves its size-tilted form (cache_spm_size) once the items
-    # carry storage costs. The saddle escapes to infinity at sum(m) = n, so the
-    # size-free saddle point takes over there rather than the exact recursion,
-    # which would refuse every replacement policy outside RR/FIFO.
-    use_spm_size = (cache_method == 'default' and len(sigma) > 0
-                    and float(np.sum(m)) < n)
-    if len(costcap) > 0 and not use_spm_size and cache_method not in ('exact', 'sampling'):
-        # The size-free SPM and the mean-field methods have no cost-capped
-        # counterpart: the k - sigma_i 1_j argument couples item sizes into the
-        # recursion graph, which only cache_spm_size and the exact path carry.
-        from ...io.logging import line_warning
-        lattice = n * float(np.prod(np.asarray(m) + 1)) * float(np.prod(costcap + 1))
-        cache_method = 'exact' if lattice <= 1e6 else 'sampling'
-        line_warning('solver_nc_cache_analyzer',
-                     "Method '%s' does not support storage cost caps; using '%s' instead."
-                     % (options.method, cache_method))
-
-    # Compute miss rates based on method
-    if cache_method == 'exact':
-        # Exact method using recursive computation
-        pij = cache_prob_erec(gamma, m, sigma_arg, cap_arg)
-        missRate = np.zeros(u)
-        for v in range(u):
-            # missRate[v] = sum_k lambda[v,k,0] * pij[k,0]
-            missRate[v] = np.dot(lambd[v, :, 0], pij[:, 0])
-        method = 'exact'
-
-    elif use_spm_size:
-        # Size-tilted SPM: a 2h Newton solve whose cost does not grow with the
-        # (m,k) lattice the exact recursion walks. O(1/n), so it wants room
-        # between the occupancies and n.
-        from ...cache import cache_spm_size
-        if cap_arg is not None:
-            raycap = cap_arg
-        else:
-            # Sizes but no caps: cap each list at the dearest load it can hold, which
-            # is exactly slack, so the cost coordinate leaves the saddle and the
-            # expansion degenerates to the size-free one.
-            srt = np.sort(np.asarray(sigma, dtype=float))[::-1]
-            raycap = np.array([srt[:int(mj)].sum() for mj in np.atleast_1d(m)])
-        _, lE, rayout = cache_spm_size(gamma, m, sigma, raycap)
-        pij = rayout.pij
-        missRate = np.zeros(u)
-        for v in range(u):
-            missRate[v] = np.dot(lambd[v, :, 0], pij[:, 0])
-        method = 'spm.size'
-
-    elif cache_method == 'sampling':
-        # Sampling method
-        samples = getattr(options, 'samples', 10000)
-        if samples is None:
-            samples = 10000
-        try:
-            _, missRate_arr, _, _, lE = cache_miss_is(gamma, m, lambd, samples, sigma_arg, cap_arg)
-            missRate = missRate_arr.flatten() if missRate_arr is not None else np.zeros(u)
-            pij = cache_prob_is(gamma, m, samples, sigma_arg, cap_arg)
-        except Exception:
-            # Fallback to SPM
-            _, missRate_arr, _, _, lE = cache_miss_spm(gamma, m, lambd)
-            missRate = missRate_arr.flatten() if missRate_arr is not None else np.zeros(u)
-            pij = cache_prob_spm(gamma, m)
-        method = 'sampling'
-
-    else:
-        # Size-free SPM (singular perturbation method), the default/spm/rayint
-        # branch with no item sizes
-        _, missRate_arr, _, _, lE = cache_miss_spm(gamma, m, lambd)
-        missRate = missRate_arr.flatten() if missRate_arr is not None else np.zeros(u)
-        pij = cache_prob_spm(gamma, m)
-        method = 'spm'
 
     # Get hitclass and missclass
     hitclass = np.atleast_1d(getattr(ch, 'hitclass', np.array([]))).flatten().astype(int)
@@ -1868,6 +1919,7 @@ class SolverNCCacheQNReturn:
     visits: Optional[dict] = None       # Updated visit ratios (stateful)
     nodevisits: Optional[dict] = None   # Updated visit ratios (all nodes)
     itemprob: Optional[list] = None     # Per cache, (n x h+1) embedded occupancy; col 0 = miss
+    listcost: Optional[list] = None     # Per cache, mean storage cost per list (sized caches), else None
 
 
 def solver_nc_cacheqn_analyzer(
@@ -1984,8 +2036,8 @@ def solver_nc_cacheqn_analyzer(
     lG = np.nan
     method = options.method
 
-    iter_max = options.iter_max if hasattr(options, 'iter_max') else 10
-    iter_tol = options.iter_tol if hasattr(options, 'iter_tol') else 1e-4
+    iter_max = options.iter_max
+    iter_tol = options.iter_tol
 
     for it in range(1, iter_max + 1):
         for cache_idx, ind in enumerate(caches):
@@ -2019,14 +2071,13 @@ def solver_nc_cacheqn_analyzer(
                 # Check capacity constraint
                 total_cap = int(np.sum(m))
                 if n < total_cap + 2:
-                    raise RuntimeError(
+                    raise LineUnsupportedError(
                         f"NC requires the number of items ({n}) to exceed "
                         f"the cache capacity ({total_cap}) at least by 2."
-                    )
+                    , error_id='LINE:unsupported:Structure')
 
-                # Initialize random lambda for input classes
-                rng = np.random.default_rng(42)
-                lambd_prev[input_classes] = rng.uniform(0.1, 1.0, len(input_classes))
+                # Initialize random lambda for input classes (MATLAB da_cacheqn: rand)
+                lambd_prev[input_classes] = np.random.rand(len(input_classes))
                 lambd = lambd_prev.copy()
 
                 # Convert Cache node to ClassSwitch for QN solving
@@ -2099,41 +2150,34 @@ def solver_nc_cacheqn_analyzer(
                         R_default[h, h] = 1.0
                         R[v][k] = R_default
 
-            # Compute gamma using cache_gamma_lp
-            try:
-                gamma, _, _, _, _ = cache_gamma_lp(lambda_cache, R)
-            except Exception:
-                # Fallback: uniform gamma
-                gamma = np.ones((n, h + 1)) / n
+            # Compute gamma using cache_gamma_lp (MATLAB da_cache_isolate; a
+            # failure is not caught, no uniform-gamma fallback exists there)
+            gamma, _, _, _, parent = cache_gamma_lp(lambda_cache, R)
 
             # keep the last (converged) isolated-cache inputs for the per-item law
             cacheinfo[cache_idx] = (gamma, m, getattr(ch, 'replacestrat', None),
-                                    lambda_cache, R)
+                                    lambda_cache, R, getattr(ch, 'itemsize', None),
+                                    getattr(ch, 'costcap', None))
 
-            # Compute miss rates based on method
-            if options.method == 'exact':
+            # Compute miss rates based on method (MATLAB solver_nc_cacheqn_analyzer
+            # miss_exact / miss_spm; no fallback to 0.5*lambda exists there)
+            if getattr(ch, 'itemsize', None) is not None and np.size(ch.itemsize) > 0:
+                # item sizes and cost caps: the same method selection as the isolated
+                # cache, which the size-free branches below would silently ignore (F78)
+                _, _, mr, _, _, method = _cache_miss_rates(
+                    gamma, parent, m, n, lambda_cache, ch, options)
+                missrate[cache_idx, :] = np.asarray(mr, dtype=float).flatten()
+            elif options.method == 'exact':
                 # Exact method using recursive computation
-                try:
-                    pij = cache_prob_erec(gamma, m)
-                    for v in range(u):
-                        # missRate[v] = sum_k lambda_cache[v,k,0] * pij[k,0]
-                        missrate[cache_idx, v] = np.dot(lambda_cache[v, :, 0], pij[:, 0])
-                    method = 'exact'
-                except Exception:
-                    # Fallback to SPM
-                    try:
-                        _, missrate_arr, _, _, _ = cache_miss_spm(gamma, m, lambda_cache)
-                        missrate[cache_idx, :] = missrate_arr.flatten() if missrate_arr is not None else np.zeros(u)
-                    except Exception:
-                        missrate[cache_idx, :] = 0.5 * lambd
-                    method = 'spm'
+                pij = cache_prob_erec(gamma, m)
+                for v in range(u):
+                    # missRate[v] = sum_k lambda_cache[v,k,0] * pij[k,0]
+                    missrate[cache_idx, v] = np.dot(lambda_cache[v, :, 0], pij[:, 0])
+                method = 'exact'
             else:
                 # Default: SPM method
-                try:
-                    _, missrate_arr, _, _, _ = cache_miss_spm(gamma, m, lambda_cache)
-                    missrate[cache_idx, :] = missrate_arr.flatten() if missrate_arr is not None else np.zeros(u)
-                except Exception as e:
-                    missrate[cache_idx, :] = 0.5 * lambd
+                _, missrate_arr, _, _, _ = cache_miss_spm(gamma, m, lambda_cache)
+                missrate[cache_idx, :] = np.asarray(missrate_arr, dtype=float).flatten()
                 method = 'spm'
 
             # Compute hit/miss probabilities
@@ -2169,21 +2213,15 @@ def solver_nc_cacheqn_analyzer(
                                         sn_work.rtnodes[(ind) * K + r, (jnd) * K + mc] = missprob_all[cache_idx, r]
 
                 # Recompute rt using stochastic complement (MATLAB line 91)
-                try:
-                    new_rt = dtmc_stochcomp(sn_work.rtnodes, stateful_nodes_classes)
-                    sn_work.rt = new_rt
-                    # CRITICAL: Also update rt_visits since sn_refresh_visits uses it
-                    if hasattr(sn_work, 'rt_visits') and sn_work.rt_visits is not None:
-                        sn_work.rt_visits = new_rt.copy()
-                except Exception:
-                    pass
+                new_rt = dtmc_stochcomp(sn_work.rtnodes, stateful_nodes_classes)
+                sn_work.rt = new_rt
+                # CRITICAL: Also update rt_visits since sn_refresh_visits uses it
+                if hasattr(sn_work, 'rt_visits') and sn_work.rt_visits is not None:
+                    sn_work.rt_visits = new_rt.copy()
 
         # Refresh visits (MATLAB line 93-95)
         # Python sn_refresh_visits modifies sn in place and doesn't take extra arguments
-        try:
-            sn_refresh_visits(sn_work)
-        except Exception:
-            pass
+        sn_refresh_visits(sn_work)
 
         # Solve the QN (MATLAB lines 97-101)
         # Check for load-dependent scaling
@@ -2191,40 +2229,22 @@ def solver_nc_cacheqn_analyzer(
         has_cd = hasattr(sn_work, 'cdscaling') and sn_work.cdscaling is not None
         has_jd = getattr(sn_work, 'jdscaling', None) is not None
 
-        try:
-            if has_lld or has_cd or has_jd:
-                nc_result = solver_ncld(sn_work, options)
-                QN = nc_result.Q
-                UN = nc_result.U
-                RN = nc_result.R
-                TN = nc_result.T
-                XN = nc_result.X
-                lG = nc_result.lG
-            else:
-                nc_result = solver_nc(sn_work, options)
-                QN = nc_result.Q
-                UN = nc_result.U
-                RN = nc_result.R
-                TN = nc_result.T
-                XN = nc_result.X
-                lG = nc_result.lG
-        except Exception as e:
-            # If QN solving fails, return partial results
-            runtime = time.time() - start_time
-            return SolverNCCacheQNReturn(
-                QN=np.zeros((M, K)),
-                UN=np.zeros((M, K)),
-                RN=np.zeros((M, K)),
-                TN=np.zeros((M, K)),
-                CN=None,
-                XN=np.zeros((1, K)),
-                lG=np.nan,
-                hitprob=hitprob_all,
-                missprob=missprob_all,
-                runtime=runtime,
-                it=it,
-                method=method
-            )
+        if has_lld or has_cd or has_jd:
+            nc_result = solver_ncld(sn_work, options)
+            QN = nc_result.Q
+            UN = nc_result.U
+            RN = nc_result.R
+            TN = nc_result.T
+            XN = nc_result.X
+            lG = nc_result.lG
+        else:
+            nc_result = solver_nc(sn_work, options)
+            QN = nc_result.Q
+            UN = nc_result.U
+            RN = nc_result.R
+            TN = nc_result.T
+            XN = nc_result.X
+            lG = nc_result.lG
 
         # Aggregate nodevisits across chains (MATLAB line 103: nodevisits = cellsum(nodevisits))
         # Note: nodevisits can be indexed by nodes or stateful nodes depending on how visits were computed
@@ -2330,8 +2350,11 @@ def solver_nc_cacheqn_analyzer(
 
     # Per-item occupancy from the converged access factors, as SolverMVA reports it.
     itemprob = []
+    listcost = []
     for cache_idx in range(len(caches)):
-        itemprob.append(_cacheqn_itemprob(cacheinfo.get(cache_idx)))
+        ip = _cacheqn_itemprob(cacheinfo.get(cache_idx))
+        itemprob.append(ip)
+        listcost.append(_cacheqn_listcost(cacheinfo.get(cache_idx), ip))
 
     return SolverNCCacheQNReturn(
         QN=QN,
@@ -2349,6 +2372,7 @@ def solver_nc_cacheqn_analyzer(
         visits=sn_work.visits,
         nodevisits=sn_work.nodevisits,
         itemprob=itemprob,
+        listcost=listcost,
     )
 
 
@@ -2367,7 +2391,7 @@ def _cacheqn_itemprob(info):
     from ...cache import cache_prob_erec, cache_ttl_lrua
     from ...io.logging import line_warning
     from ....lang.base import ReplacementStrategy
-    gamma, m, strat, lambda_cache, Rcost = info
+    gamma, m, strat, lambda_cache, Rcost, sigma, costcap = info
     n = int(np.asarray(gamma).shape[0])
     h = len(np.atleast_1d(m))
     if n <= 0 or h <= 0:
@@ -2378,7 +2402,25 @@ def _cacheqn_itemprob(info):
         line_warning('solver_nc_cacheqn_analyzer',
                      'Per-item cache occupancy (getAvgItemTable) requires the exact algorithm for RR/FIFO and is skipped for caches with more than 10 items (%d items); reporting NaN.' % n)
         return np.full((n, h + 1), np.nan)
-    return cache_prob_erec(gamma, m)
+    return cache_prob_erec(gamma, m, _nonempty(sigma), _nonempty(costcap))
+
+
+def _nonempty(x):
+    return None if x is None or np.size(x) == 0 else np.atleast_1d(x).flatten()
+
+
+def _cacheqn_listcost(info, itemprob):
+    """Mean storage cost per list, K_j = sum_i sigma_i pi_ij, for a sized cache; else None."""
+    if info is None or itemprob is None:
+        return None
+    from ...cache import cache_cost
+    gamma, m, _, _, _, sigma, costcap = info
+    sigma = _nonempty(sigma)
+    n = int(np.asarray(gamma).shape[0])
+    h = len(np.atleast_1d(m))
+    if sigma is None or np.shape(itemprob) != (n, h + 1):
+        return None
+    return cache_cost(gamma, m, sigma, _nonempty(costcap), itemprob)
 
 
 __all__ = [

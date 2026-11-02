@@ -4,11 +4,11 @@ model = Network('Finite repairmen CQN');
 
 M=1;
 
-if nargin<=1
+if nargin<1
     nservers=1;
 end
 
-if nargin<3
+if nargin<2
     seed = 2300;
 end
 rng(seed);

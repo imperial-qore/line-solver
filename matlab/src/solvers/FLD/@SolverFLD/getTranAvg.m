@@ -4,7 +4,7 @@ function [QNclass_t, UNclass_t, TNclass_t] = getTranAvg(self,Qt,Ut,Tt)
 %
 % @brief Computes transient queue length, utilization, and throughput time series
 %
-% This method returns transient performance metrics (time-dependent averages)
+% Returns transient performance metrics (time-dependent averages)
 % for each station and job class. The transient analysis tracks how metrics
 % evolve from the initial state toward steady state over the specified time span.
 %
@@ -61,33 +61,17 @@ function [QNclass_t, UNclass_t, TNclass_t] = getTranAvg(self,Qt,Ut,Tt)
 
 % temporarily switch to closing method
 
-% lang='cpp' takes the transient means from line-cli (-s fluid -a tran), which
-% integrates the same ODE system over the same horizon. Recomputing them below
-% would report a MATLAB integration as a C++ one.
-%
-% The tables line-cli sends are stored where the native path stores its own and
-% the ANSWER IS THEN BUILT BY @NetworkSolver/getTranAvg: that is what turns a
-% [value, t] table into the metricVal struct (handle, t, metric, isaggregate)
-% callers read, and what puts NaN where a handle is disabled. Returning the raw
-% tables here instead handed back a double matrix under a name every caller
-% dot-indexes.
-if isfield(self.options,'lang') && strcmp(self.options.lang,'cpp')
-    [Qcpp, Ucpp, Tcpp] = CPPLINE.tranAvg(self.name, self.model, self.options);
+% A backend that integrates the transient (lang='cpp': line-cli -s fluid -a tran,
+% the same ODE system over the same horizon; lang='python': the native solver)
+% stores its tables where the native path stores its own, and the ANSWER IS THEN
+% BUILT BY @NetworkSolver/getTranAvg: that is what turns a [value, t] table into
+% the metricVal struct (handle, t, metric, isaggregate) callers read, and what
+% puts NaN where a handle is disabled. Recomputing them below would report a
+% MATLAB integration as another engine's.
+if LineBackend.serve(self, 'getTranAvg')
     if nargin == 1
         [Qt,Ut,Tt] = self.getTranHandles;
     end
-    empt = cell(size(Qcpp));
-    self.setTranAvgResults(Qcpp, Ucpp, empt, Tcpp, empt, empt, 0);
-    [QNclass_t, UNclass_t, TNclass_t] = getTranAvg@NetworkSolver(self,Qt,Ut,Tt);
-    return
-end
-if isfield(self.options,'lang') && strcmp(self.options.lang,'python')
-    [Qpy, Upy, Tpy] = PYLINE.tranAvg(self.name, self.model, self.options);
-    if nargin == 1
-        [Qt,Ut,Tt] = self.getTranHandles;
-    end
-    empt = cell(size(Qpy));
-    self.setTranAvgResults(Qpy, Upy, empt, Tpy, empt, empt, 0);
     [QNclass_t, UNclass_t, TNclass_t] = getTranAvg@NetworkSolver(self,Qt,Ut,Tt);
     return
 end
@@ -161,7 +145,12 @@ if hasCache
     % see _kb/06-solver-catalog.md for rationale
     try
         [QNclass_t, UNclass_t, TNclass_t] = getTranAvg@NetworkSolver(self,Qt,Ut,Tt);
-    catch
+    catch ME
+        % Only the EMPTY closing ODE falls back: the closing drift has no cache route, so a cache model leaves it zero events.
+        % The ODE solver reports that as SizeIC; anything else is a fault in the integration and must not be papered over.
+        if ~strcmp(ME.identifier, 'MATLAB:odearguments:SizeIC')
+            rethrow(ME);
+        end
         % THE CONSTANT TABLES GO THROUGH THE SAME WRAPPING AS EVERY OTHER PATH.
         % Returning them directly handed back a [value, t] DOUBLE MATRIX under a
         % name every caller dot-indexes (.t, .metric) -- the identical mistake

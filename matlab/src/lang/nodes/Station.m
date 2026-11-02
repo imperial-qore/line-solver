@@ -428,7 +428,9 @@ classdef Station < StatefulNode
             % absent slots fall into the isempty arm below, which is what the
             % padding would have produced anyway.
             nclasses = size(self.server.serviceProcess,2);
-            if ~isempty(self.model) && ismethod(self.model,'getNumberOfClasses')
+            % isa first: ismethod on a Network costs ~1 ms, and this runs on every refresh of every station
+            if ~isempty(self.model) && (isa(self.model,'MNetwork') || isa(self.model,'JNetwork') ...
+                    || ismethod(self.model,'getNumberOfClasses'))
                 nclasses = max(nclasses, self.model.getNumberOfClasses());
             end
             map = cell(1,nclasses);

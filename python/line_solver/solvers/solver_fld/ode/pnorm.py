@@ -40,9 +40,11 @@ def pnorm_smooth(x: float, c: float, p: float = 20.0) -> float:
     # g_hat = 1 / (1 + (x/c)^p)^(1/p)
     try:
         ratio = x / c
-        power_term = np.power(ratio, p)
-        denominator = np.power(1 + power_term, 1.0 / p)
-        ghat = 1.0 / denominator
+        if ratio > 1:
+            # same value as below, but ratio^p overflows (and ghat collapses to 0) for large p
+            ghat = (1.0 / ratio) / np.power(1 + np.power(1.0 / ratio, p), 1.0 / p)
+        else:
+            ghat = 1.0 / np.power(1 + np.power(ratio, p), 1.0 / p)
 
         # Ensure result is valid
         if np.isnan(ghat) or not np.isfinite(ghat):

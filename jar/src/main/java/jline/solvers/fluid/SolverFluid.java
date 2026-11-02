@@ -6,6 +6,10 @@
 
 package jline.solvers.fluid;
 
+import jline.io.LineExternalException;
+import jline.io.LineNumericalException;
+import jline.io.LineUnsupportedException;
+import jline.io.ErrorId;
 import jline.GlobalConstants;
 import jline.VerboseLevel;
 import jline.api.aoi.*;
@@ -34,6 +38,7 @@ import jline.solvers.fluid.analyzers.DaeAnalyzer;
 import jline.solvers.fluid.analyzers.FluidAnalyzer;
 import jline.solvers.fluid.analyzers.KoPenderAnalyzer;
 import jline.solvers.fluid.analyzers.MFQAnalyzer;
+import jline.solvers.fluid.analyzers.MFQPrioAnalyzer;
 import jline.solvers.fluid.analyzers.QsysLimitAnalyzer;
 import jline.solvers.fluid.analyzers.MatrixMethodAnalyzer;
 import jline.solvers.fluid.analyzers.MinNormalAnalyzer;
@@ -167,6 +172,7 @@ public class SolverFluid extends NetworkSolver {
                 "LoadDependence", // closing family only, see getMethodFeatureSet
                 "SchedStrategy_INF", "SchedStrategy_PS",
                 "SchedStrategy_DPS", "SchedStrategy_FCFS",
+                "SchedStrategy_HOL", // the single-queue mfq priority branch only, see getMethodFeatureSet
                 "SchedStrategy_GPS", // minnormal only, see getMethodFeatureSet
                 "SchedStrategy_SIRO", "SchedStrategy_LCFS", "SchedStrategy_LCFSPR",
                 // Native fluid cache models: RANDOM(m)/FIFO(m) (refined mean field)
@@ -181,6 +187,9 @@ public class SolverFluid extends NetworkSolver {
                 // empty model and report zeros without a warning.
                 "Place", "Transition", "Enabling", "Inhibiting", "Timing", "Firing",
                 "Storage", "Linkage",
+                // Fluid stochastic Petri nets (Place.setFluid, Transition.setFluidRate and its guards, impulses
+                // and level dependence): 'dae' only, as one more coordinate per fluid place in the same drift.
+                "FluidPlace",
                 "ReplacementStrategy_RR", "ReplacementStrategy_FIFO",
                 "ReplacementStrategy_SFIFO",
                 "RoutingStrategy_PROB", "RoutingStrategy_RAND",
@@ -216,6 +225,74 @@ public class SolverFluid extends NetworkSolver {
                 "FiniteCapacity"
         });
         return featSupported;
+    }
+
+    /**
+     * The concrete method {@code options.method} runs as on this model, so the
+     * feature gate asks about the method that answers. Mirrors MATLAB
+     * {@code SolverFLD.resolveMethod} for {@code mfq} and its aliases: off the
+     * shape {@link FluidMfqAdmits} accepts they resolve to {@code matrix}, the
+     * documented fallback runAnalyzer takes (it warns and re-enters the matrix
+     * method). Every other name is returned unchanged.
+     *
+     * @param options the solver options
+     * @return the concrete method name
+     */
+    @Override
+    public String resolveMethod(SolverOptions options) {
+        String method = (options == null) ? "default" : options.method;
+        if (this.model == null) {
+            return method;
+        }
+        String m = canonicalMethod(method);
+        if ("default".equals(m)) {
+            return resolveDefaultMethod(options == null ? this.options : options);
+        }
+        if ("mfq".equals(m)) {
+            return FluidMfqAdmits.admits(this.model.getStruct(false)).ok ? method : "matrix";
+        }
+        if ("rmf".equals(m) || "refined".equals(m)) {
+            return hasCacheNodes(this.model.getStruct(false)) ? "rmf" : "refined";
+        }
+        return method;
+    }
+
+    /**
+     * What "default" stands for on this model, in the order runAnalyzer resolves
+     * it: "dae" for a stochastic Petri net (its one fluid route), "rmf" for a cache
+     * model, "dae" on a binding buffer or capacity region the DAE route accepts,
+     * then "minnormal" wherever the second-order closure applies to the
+     * phase-type surrogate, and the historical "closing" for DPS or "matrix"
+     * otherwise. Mirrors MATLAB {@code fluid_resolve_default_method}, so
+     * findSolver and the gate name the method that answers.
+     *
+     * @param options the solver options, for the closure applicability limits
+     * @return the concrete method "default" runs as
+     */
+    private String resolveDefaultMethod(SolverOptions options) {
+        NetworkStruct raw = this.model.getStruct(false);
+        if (isPetriNet(raw)) {
+            return "dae";
+        }
+        if (hasCacheNodes(raw)) {
+            return "rmf";
+        }
+        if (blockedResolvesToDae(this.model, raw, options)) {
+            return "dae";
+        }
+        // the struct runAnalyzer resolves on: non-Markovian laws fitted to a genuine phase-type
+        SolverOptions o = options.copy();
+        o.config.phfit = "ph";
+        NetworkStruct ph = SnNonmarkovToPh.snNonmarkovToPh(this.model.getStruct(), o, false);
+        if (FluidMinNormalApplicable.reasonToDecline(ph, o) == null) {
+            return "minnormal";
+        }
+        for (SchedStrategy sched : ph.sched.values()) {
+            if (sched == SchedStrategy.DPS) {
+                return "closing";
+            }
+        }
+        return "matrix";
     }
 
     /**
@@ -285,13 +362,22 @@ public class SolverFluid extends NetworkSolver {
         }
         // HOL allocates capacity in PRIORITY order, not in proportion to population,
         // and no fluid drift reads sn.classprio except the single-queue MFQ priority
-        // branch. This port declared HOL for EVERY fluid method, so a priority model
-        // was offered to drifts that answer it as if the classes shared the server
-        // proportionally. MATLAB SolverFLD and the C++ twin both gate it here.
+        // branch. Declared for every fluid method, a priority model would reach drifts
+        // that answer it as if the classes shared the server proportionally. MATLAB
+        // SolverFLD and the C++ twin both gate it here.
         if (!"mfq".equals(m)) {
             featSupported.setFalse(new String[]{"SchedStrategy_HOL"});
         }
-        // MULTISERVER (registry name since 2026-09-05): the drifts carry min(n,c)
+        // DPS is a WEIGHTED share and only the closing family reads sn.schedparam: the
+        // matrix drift is the PS aggregate, which runAnalyzer refuses by name for
+        // "matrix" and "pnorm" while the envelope admitted it; "rmf" steps that same
+        // drift, "kp" shares min(n,c)/n equally and the diffusion SDE refuses DPS.
+        // MATLAB SolverFLD.getMethodFeatureSet.
+        if ("matrix".equals(m) || "pnorm".equals(m) || "rmf".equals(m) || "kp".equals(m)
+                || "diffusion".equals(m)) {
+            featSupported.setFalse(new String[]{"SchedStrategy_DPS"});
+        }
+        // MULTISERVER (the registry name): the drifts carry min(n,c)
         // except the diffusion SDE, which is written for one or infinitely many
         // servers, and MFQ, a single-queue model on the same server counts (off
         // them "mfq" resolves to "matrix", so the delta binds only where it runs
@@ -379,7 +465,7 @@ public class SolverFluid extends NetworkSolver {
         // an empty model and report zeros without a warning.
         if (!"dae".equals(m)) {
             featSupported.setFalse(new String[]{"Place", "Transition", "Enabling", "Inhibiting",
-                    "Timing", "Firing", "Storage", "Linkage"});
+                    "Timing", "Firing", "Storage", "Linkage", "FluidPlace"});
         }
         if ("dae".equals(m)) {
             // DPS closes on the covariance BETWEEN the class coordinates of a
@@ -423,6 +509,15 @@ public class SolverFluid extends NetworkSolver {
      */
     @Override
     public String supportsModelMethod(String method) {
+        // A non-Markovian reneging patience is refused by name for every method,
+        // ahead of the feature set (which would only say "Reneging"): the
+        // abandonment limits read its (D0,D1) pair and the rest carry no abandonment.
+        if (this.model != null) {
+            String patWhy = jline.api.sn.SnPatienceHandles.refusal(this.model.getStruct(false));
+            if (!patWhy.isEmpty()) {
+                return patWhy;
+            }
+        }
         String reason = super.supportsModelMethod(method);
         if (reason != null && !reason.isEmpty()) {
             return reason;
@@ -503,7 +598,6 @@ public class SolverFluid extends NetworkSolver {
         return blocked && FluidDaeApplicable.reasonToDecline(sn, options) == null;
     }
 
-    /** Methods that evaluate the closing rate factors, and so the load-dependent scaling. */
     /**
      * The method name without its {@code fld.} prefix, which names the same
      * method, with {@code aoi} folded onto {@code mfq}: it names the MFQ
@@ -599,8 +693,8 @@ public class SolverFluid extends NetworkSolver {
     /**
      * The one spelling of a fluid method that every gate tests against.
      *
-     * <p>Three families of alias reach this solver and they used to be expanded by
-     * hand at each branch, which is why the four codebases drifted apart: a
+     * <p>Three families of alias reach this solver, and expanding them by hand at
+     * each branch is what lets the codebases drift apart: a
      * {@code fld.} qualifier the dispatch accepts on every name, the MFQ alias
      * {@code aoi}. The model-aware {@code rmf}/{@code refined} alias pair is
      * resolved before the feature gate.
@@ -624,6 +718,7 @@ public class SolverFluid extends NetworkSolver {
         return m;
     }
 
+    /** Methods that evaluate the closing rate factors, and so the load-dependent scaling. */
     private static boolean isClosingFamily(String method) {
         String m = canonicalMethod(method);
         return "closing".equals(m)
@@ -665,15 +760,10 @@ public class SolverFluid extends NetworkSolver {
         }
         // THE TRANSIENT MEANS ARE READ OFF AN INTEGRATED TRAJECTORY, so the
         // method has to be one that produces one. Switching only on an NHPP
-        // schedule left "default" to resolve to "minnormal", whose moment
-        // closure returns a CONVERGED FIXED POINT rather than a trajectory: on
-        // renv_node_breakdown's UP stage (lambda 0.8, mu 2.0, fluid mean
-        // lambda/mu = 0.4) this engine reported 0.5095 where MATLAB, native
-        // Python and C++ all report 0.4000, and SolverENV -- which couples its
-        // stages THROUGH these trajectories -- carried that into a 6% error on
-        // QLen and an 11% one on throughput, breaking flow balance against an
-        // arrival rate it must reproduce. Mirrors the switch in MATLAB
-        // SolverFLD/getTranAvg.m:
+        // schedule would leave "default" to resolve to "minnormal", whose moment
+        // closure returns a CONVERGED FIXED POINT rather than a trajectory, and
+        // SolverENV couples its stages THROUGH these trajectories. Mirrors the
+        // switch in MATLAB SolverFLD/getTranAvg.m:
         //   default/matrix/closing  -> closing;
         //   tbi                     -> kept, it integrates the closing rates by
         //                              cell decomposition and is a trajectory;
@@ -683,9 +773,9 @@ public class SolverFluid extends NetworkSolver {
         //                              non-autonomous, which has no stationary
         //                              covariance to hold fixed.
         // `rmf` is the one arm NOT mirrored: MATLAB switches it and recovers the
-        // cache transient through solver_fld_cacheqn_tran, which this port does
-        // not carry, so switching here would answer a cache model's transient
-        // with the non-cache closing ODE.
+        // cache transient through solver_fld_cacheqn_tran, whose twin FluidCacheTran
+        // is wired into SolverENV but not into this method, so switching here would
+        // answer a cache model's transient with the non-cache closing ODE.
         // `kp` is kept for the opposite reason: KoPenderAnalyzer INTEGRATES the
         // fluid and diffusion limits over the horizon, so it already returns a
         // trajectory, and it is the only method that also carries the second
@@ -934,20 +1024,6 @@ public class SolverFluid extends NetworkSolver {
     }
 
     /**
-     * Joint probability of the per-class populations at a station under the linear
-     * noise approximation solved by the moment closure. Java twin of the local
-     * {@code local_gaussian_cell} of the MATLAB {@code @SolverFLD/getProbAggr}.
-     *
-     * <p>The state coordinates of class r at the station are
-     * {@code momentClassBlock[ist*K+r]} (one per service phase), so the class
-     * population is their sum: its mean is the reported QN and the class-to-class
-     * covariance is the sum of the corresponding block of momentSigma. The integer
-     * count n is then read off the continuous law as the unit cell [n-1/2, n+1/2],
-     * with the two ends extended to infinity at the boundaries of the state space,
-     * so that the mass the normal puts on negative populations lands on the empty
-     * station and the mass above a closed population lands on the full one.</p>
-     */
-    /**
      * Whether an OPEN class is served at a station.
      *
      * <p>The Gaussian cell is used only where it beats the alternative. For an
@@ -971,6 +1047,20 @@ public class SolverFluid extends NetworkSolver {
         return false;
     }
 
+    /**
+     * Joint probability of the per-class populations at a station under the linear
+     * noise approximation solved by the moment closure. Java twin of the local
+     * {@code local_gaussian_cell} of the MATLAB {@code @SolverFLD/getProbAggr}.
+     *
+     * <p>The state coordinates of class r at the station are
+     * {@code momentClassBlock[ist*K+r]} (one per service phase), so the class
+     * population is their sum: its mean is the reported QN and the class-to-class
+     * covariance is the sum of the corresponding block of momentSigma. The integer
+     * count n is then read off the continuous law as the unit cell [n-1/2, n+1/2],
+     * with the two ends extended to infinity at the boundaries of the state space,
+     * so that the mass the normal puts on negative populations lands on the empty
+     * station and the mass above a closed population lands on the full one.</p>
+     */
     private ProbabilityResult gaussianCellProb(int ist, Matrix state_a) {
         FluidResult fres = (FluidResult) this.result;
         int K = sn.nclasses;
@@ -1040,10 +1130,10 @@ public class SolverFluid extends NetworkSolver {
         this.sn = model.getStruct(true);
         for (int ind = 0; ind < sn.nnodes; ind++) {
             if (sn.isstateful.get(ind, 0) == 1) {
-                int isf = (int) sn.nodeToStateful.get(ind, 0);
+                int isf = (int) sn.nodeToStateful.get(ind);
                 Matrix statePrior = sn.stateprior.get(this.model.getStatefulNodes().get(isf));
                 if (statePrior.elementSum() != statePrior.elementMax()) {
-                    throw new RuntimeException(
+                    throw new LineUnsupportedException(ErrorId.unsupported("StatePrior"),
                             "getTranCdfPassT: multiple initial states have non-zero prior - unsupported.");
                 }
                 // Assign initial state to network
@@ -1072,7 +1162,7 @@ public class SolverFluid extends NetworkSolver {
 
     /**
      * Initializes the solution vector for the fluid analysis.
-     * This method sets up the initial state representation for the fluid solver.
+     * Sets up the initial state representation for the fluid solver.
      */
     public void initSol() {
 
@@ -1110,7 +1200,7 @@ public class SolverFluid extends NetworkSolver {
                         // Guard against empty kir_i which occurs with unsupported node types (e.g., Fork/Join)
                         if (kir_i.isEmpty()) {
                             NodeType nodeType = sn.nodetype.get(ind);
-                            throw new RuntimeException("SolverFluid does not support " + nodeType + " nodes. " +
+                            throw new LineUnsupportedException(ErrorId.unsupported("Fork"), "SolverFluid does not support " + nodeType + " nodes. " +
                                     "Empty job phase data indicates incompatible node type. " +
                                     "Use SolverMVA or SolverJMT for fork-join models.");
                         }
@@ -1142,7 +1232,7 @@ public class SolverFluid extends NetworkSolver {
                         // Guard against empty kir_i which occurs with unsupported node types (e.g., Fork/Join)
                         if (kir_i.isEmpty()) {
                             NodeType nodeType = sn.nodetype.get(ind);
-                            throw new RuntimeException("SolverFluid does not support " + nodeType + " nodes. " +
+                            throw new LineUnsupportedException(ErrorId.unsupported("Fork"), "SolverFluid does not support " + nodeType + " nodes. " +
                                     "Empty job phase data indicates incompatible node type. " +
                                     "Use SolverMVA or SolverJMT for fork-join models.");
                         }
@@ -1574,7 +1664,7 @@ public class SolverFluid extends NetworkSolver {
 
                                 } catch (RuntimeException e) {
                                     // chain the cause: dropping it here left the ODE failure with no trace
-                                    throw new RuntimeException("ODE Solver Failed: " + e.getMessage(), e);
+                                    throw new LineNumericalException(ErrorId.numerical("NonConvergence"), "ODE Solver Failed: " + e.getMessage(), e);
                                 }
 
                                 iter++;
@@ -1724,16 +1814,10 @@ public class SolverFluid extends NetworkSolver {
                                 }
 
                                 // Horizon extension - extend while the TAIL misses the law.
-                                // The test is on the LAST grid point. It used to read the
-                                // FIRST, tmpRT[i][c][1].get(0,0), which is the CDF at the start
-                                // of the horizon: the marked class holds all of fluid_c at t=0
-                                // by construction, so that value is 0 whatever the horizon is,
-                                // and lengthening the horizon cannot move it. The loop it
-                                // guarded was unreachable, and reachable only into harm -- its
-                                // body REPLACED the refined curve with raw LSODA steps over a
-                                // fresh horizon, discarding the grid the refinement rounds
-                                // above had just paid for. Same fix as MATLAB
-                                // solver_fluid_passage_time.m.
+                                // The test is on the LAST grid point, as in MATLAB
+                                // solver_fluid_passage_time.m. The FIRST is the CDF at t=0,
+                                // which is 0 by construction (the marked class holds all of
+                                // fluid_c there), so lengthening the horizon cannot move it.
                                 int extendIterations = 0;
                                 final int maxExtendIterations = 10; // Prevent infinite loops
 
@@ -1884,7 +1968,7 @@ public class SolverFluid extends NetworkSolver {
 
     /**
      * Runs the fluid analyzer to solve the queueing network.
-     * This method executes the fluid approximation algorithm and stores
+     * Executes the fluid approximation algorithm and stores
      * the results in the solver's result object.
      */
     @Override
@@ -1913,6 +1997,19 @@ public class SolverFluid extends NetworkSolver {
             }
             this.options.method = cache ? "rmf" : "refined";
         }
+        // A BINDING BUFFER OR A CAPACITY REGION RESOLVES 'default' TO 'dae'
+        // before runAnalyzerChecks and either gate below read the method (the coarse
+        // feature gate refused a region under 'default' when this ran after it, F68), because 'dae' is the only
+        // fluid route that carries the constraint at all: the reference resolves
+        // 'default' ahead of its own gate for the same reason. Every other
+        // resolution stays where it is, in the dispatch switch, which cannot run
+        // before the struct is phase-type converted.
+        if ("default".equals(fluidUnqualify(this.options.method))
+                && blockedResolvesToDae(this.model, this.model.getStruct(false), this.options)) {
+            this.options.method = "dae";
+            line_debug(options.verbose, "FLD default resolved to dae: the model has a binding "
+                    + "finite buffer or capacity region");
+        }
         // Validate model compatibility before starting analysis
         runAnalyzerChecks(this.options);
 
@@ -1927,18 +2024,6 @@ public class SolverFluid extends NetworkSolver {
         // this drift (BAS/BBS/RSRD, retrial, per-class admission weights). Every
         // other method keeps the blanket refusal, because for them it is still
         // true.
-        // A BINDING BUFFER OR A CAPACITY REGION RESOLVES 'default' TO 'dae'
-        // before either gate below reads the method, because 'dae' is the only
-        // fluid route that carries the constraint at all: the reference resolves
-        // 'default' ahead of its own gate for the same reason. Every other
-        // resolution stays where it is, in the dispatch switch, which cannot run
-        // before the struct is phase-type converted.
-        if ("default".equals(fluidUnqualify(this.options.method))
-                && blockedResolvesToDae(this.model, this.model.getStruct(false), this.options)) {
-            this.options.method = "dae";
-            line_debug(options.verbose, "FLD default resolved to dae: the model has a binding "
-                    + "finite buffer or capacity region");
-        }
         boolean daeMethod = "dae".equals(this.options.method)
                 || "fld.dae".equals(this.options.method);
         // 'mol' is exempt from the CAPACITY gate for the opposite reason to
@@ -1951,26 +2036,30 @@ public class SolverFluid extends NetworkSolver {
         // (@@SolverFLD/runAnalyzer.m) and native python draw the line in the
         // same place; this port exempted 'dae' alone.
         boolean capExempt = daeMethod
-                || "mol".equals(this.options.method) || "fld.mol".equals(this.options.method);
+                || "mol".equals(this.options.method) || "fld.mol".equals(this.options.method)
+                || isMfqAoI(this.options.method);
+        // a non-Markovian reneging patience is refused by name, also with checks off
+        String patWhy = jline.api.sn.SnPatienceHandles.refusal(this.model.getStruct(false));
+        if (!patWhy.isEmpty()) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Structure"), patWhy);
+        }
         if (!daeMethod && this.model.getStruct(false).nregions > 0) {
-            throw new RuntimeException("This model uses a Finite Capacity Region (addRegion), "
+            throw new LineUnsupportedException(ErrorId.unsupported("Region"), "This model uses a Finite Capacity Region (addRegion), "
                     + "which is not supported by SolverFluid (the region's aggregate job limit "
                     + "is not enforced). Use options.method = \"dae\", or SolverCTMC, "
                     + "SolverJMT, SolverSSA or SolverLDES.");
         }
 
-        // A BINDING STATION BUFFER WAS SILENTLY IGNORED, by every fluid method
-        // including this one: nothing in the fluid tree reads sn.cap or sn.classcap,
-        // so a capped station was integrated as an unbounded one and the table
-        // reported more jobs in the buffer than the buffer holds. MVA and NC have
-        // refused that model through the shared structural gate since they gained
-        // one; the fluid solver now does too, except on the route that can enforce
-        // it as an algebraic constraint on the drift.
+        // A BINDING STATION BUFFER IS REFUSED: outside the dae route nothing in the
+        // fluid tree reads sn.cap or sn.classcap, so a capped station would be
+        // integrated as an unbounded one and report more jobs than the buffer holds.
+        // MVA and NC refuse it through the same shared structural gate; the dae route
+        // is exempt because it enforces the buffer as an algebraic constraint on the drift.
         if (!capExempt) {
             String capReason = NetworkSolver.bindingCapacityReason(this.model,
                     this.model.getStruct(false), "SolverFluid");
             if (capReason != null) {
-                throw new RuntimeException(capReason + " Use options.method = \"dae\", which "
+                throw new LineUnsupportedException(ErrorId.unsupported("FiniteCapacity"), capReason + " Use options.method = \"dae\", which "
                         + "carries the buffer as an algebraic constraint on the drift.");
             }
         }
@@ -2052,7 +2141,7 @@ public class SolverFluid extends NetworkSolver {
                 }
                 if (hasDPS) {
                     if (options.verbose != VerboseLevel.SILENT) {
-                        line_error(mfilename(new Object(){}),
+                        line_error(ErrorId.unsupported("SchedStrategy_DPS"), mfilename(new Object(){}),
                                 "The matrix solver does not support DPS scheduling. Using options.method = \"closing\" instead.");
                     }
                     actualMethod = "closing";
@@ -2062,7 +2151,7 @@ public class SolverFluid extends NetworkSolver {
             case "matrix":
                 if (hasDPS) {
                     if (options.verbose != VerboseLevel.SILENT) {
-                        line_error(mfilename(new Object(){}),
+                        line_error(ErrorId.unsupported("SchedStrategy_DPS"), mfilename(new Object(){}),
                                 "The matrix solver does not support DPS scheduling. Using options.method = \"closing\" instead.");
                     }
                     actualMethod = "closing";
@@ -2122,7 +2211,7 @@ public class SolverFluid extends NetworkSolver {
                 // network step for 'minnormal'; no such route exists for the
                 // DAE form.
                 if (hasCacheNodes(sn)) {
-                    line_error(mfilename(new Object(){}),
+                    line_error(ErrorId.unsupported("Cache"), mfilename(new Object(){}),
                             "The dae method does not support caching stations: a cache model is solved by decomposition, so it has no single drift to constrain. Use options.method = \"minnormal\" for the same closure, or \"rmf\".");
                 }
                 break;
@@ -2140,19 +2229,41 @@ public class SolverFluid extends NetworkSolver {
                 // population into cells, which requires a bounded state and no
                 // cache-driven state-dependent routing.
                 if (hasOpenClasses) {
-                    line_error(mfilename(new Object(){}),
+                    line_error(ErrorId.unsupported("OpenClass"), mfilename(new Object(){}),
                             "The tbi method does not support open classes. Use a closed model or options.method = \"closing\".");
                 }
                 if (hasCache) {
-                    line_error(mfilename(new Object(){}),
+                    line_error(ErrorId.unsupported("Cache"), mfilename(new Object(){}),
                             "The tbi method does not support cache nodes. Use options.method = \"rmf\".");
                 }
                 break;
             default:
-                line_error(mfilename(new Object(){}),
+                line_error(ErrorId.unsupported("Method"), mfilename(new Object(){}),
                         "SolverFluid does not support the specified method. Using options.method = \"default\".");
                 actualMethod = "default";
         }
+        // MFQ IS A SINGLE-QUEUE METHOD AND FALLS BACK, which is what the reference
+        // does: solver_fluid_analyzer.m warns "MFQ not applicable: ... Falling
+        // back to matrix method" and re-enters solver_fluid_matrix. Refusing
+        // instead made 'mfq' -- and therefore its alias 'aoi' --
+        // reject every multi-station model that MATLAB, native python and C++ all
+        // answer. The substitution has to be decided HERE and not inside
+        // MFQAnalyzer: the branch below diverts around the state-space
+        // preparation that the matrix method reads back (options.init_sol above
+        // all), so delegating from within the analyzer indexes past it. It is also
+        // decided BEFORE the method-aware gate below, as resolveMethod decides it
+        // before runAnalyzerChecks, so a multi-server model is gated as 'matrix'.
+        if (Objects.equals(actualMethod, "mfq")) {
+            // FluidMfqAdmits is the ONE predicate, shared with resolveMethod.
+            FluidMfqAdmits.Verdict mfqVerdict = FluidMfqAdmits.admits(sn);
+            if (!mfqVerdict.ok) {
+                line_warning(mfilename(new Object() {
+                }), "MFQ not applicable: %s Falling back to matrix method.", mfqVerdict.reason);
+                actualMethod = "matrix";
+                options.method = "matrix";
+            }
+        }
+
         result.method = actualMethod;
 
         // Method-aware feature gate, applied AFTER "default" has been resolved.
@@ -2165,7 +2276,8 @@ public class SolverFluid extends NetworkSolver {
         String methodReason =
                 FeatureSet.supportsReason(getMethodFeatureSet(actualMethod), this.model.getUsedLangFeatures());
         if (methodReason != null && !methodReason.isEmpty()) {
-            throw new RuntimeException("The '" + actualMethod
+            throw new LineUnsupportedException(FeatureSet.refusalId(getMethodFeatureSet(actualMethod),
+                    this.model.getUsedLangFeatures(), methodReason), "The '" + actualMethod
                     + "' method of the Fluid solver does not support this model: " + methodReason);
         }
 
@@ -2190,7 +2302,8 @@ public class SolverFluid extends NetworkSolver {
         boolean daeWidens = "dae".equals(options.method) || "fld.dae".equals(options.method)
                 || QsysLimitAnalyzer.handles(options.method);
         if (this.enableChecks && !daeWidens && !supports(this.model)) {
-            line_error(mfilename(new Object(){}), "This model contains features not supported by the solver.");
+            line_error(FeatureSet.refusalId(getFeatureSet(), ((Network) this.model).getUsedLangFeatures(), null),
+                    mfilename(new Object(){}), "This model contains features not supported by the solver.");
             return;
         }
 
@@ -2204,25 +2317,32 @@ public class SolverFluid extends NetworkSolver {
             FluidAnalyzer qsysAnalyzer = new QsysLimitAnalyzer(actualMethod);
             qsysAnalyzer.analyze(sn, options.copy(), result);
             ((FluidResult) this.result).odeStateVec = qsysAnalyzer.getXVecIt();
+            finishDirectAnalyzer(actualMethod, startTime);
             return;
         }
 
-        // MFQ IS A SINGLE-QUEUE METHOD AND FALLS BACK, which is what the reference
-        // does: solver_fluid_analyzer.m warns "MFQ not applicable: ... Falling
-        // back to matrix method" and re-enters solver_fluid_matrix. Refusing
-        // instead made 'mfq' -- and therefore its alias 'aoi' --
-        // reject every multi-station model that MATLAB, native python and C++ all
-        // answer. The substitution has to be decided HERE and not inside
-        // MFQAnalyzer: the branch below diverts around the state-space
-        // preparation that the matrix method reads back (options.init_sol above
-        // all), so delegating from within the analyzer indexes past it.
-        if (Objects.equals(actualMethod, "mfq")) {
-            String why = jline.solvers.fluid.analyzers.MFQAnalyzer.mfqNotApplicableReason(sn);
-            if (why != null) {
-                line_warning(mfilename(new Object() {
-                }), "MFQ not applicable: %s. Falling back to matrix method.", why);
+        // Distinct class priorities send the single queue to the fluid PRIORITY
+        // queue (solver_mfq_prio.m), after the AoI arm as in solver_fluid_analyzer.m.
+        // Its own fallback is taken HERE, after the method gate passed 'mfq' and
+        // before the divert below, as the reference warns and re-enters the matrix
+        // method from inside the run.
+        if (Objects.equals(actualMethod, "mfq") && !FluidMfqAdmits.admits(sn).isAoI
+                && MFQPrioAnalyzer.isPriorityModel(sn)) {
+            MFQPrioAnalyzer.PrioResult prio = MFQPrioAnalyzer.solve(sn, options);
+            if (prio.fallback) {
+                line_warning("solver_mfq_prio",
+                        "MFQ-prio not applicable (%s); falling back to matrix method.", prio.reason);
                 actualMethod = "matrix";
                 options.method = "matrix";
+                result.method = "matrix";
+            } else {
+                FluidAnalyzer analyzer = new MFQPrioAnalyzer(prio);
+                analyzer.analyze(sn, options.copy(), result);
+                ((FluidResult) this.result).odeStateVec = analyzer.getXVecIt();
+                ((FluidResult) this.result).snFinal = this.sn;
+                result.method = "mfq";
+                finishDirectAnalyzer("mfq", startTime);
+                return;
             }
         }
 
@@ -2233,6 +2353,7 @@ public class SolverFluid extends NetworkSolver {
             ((FluidResult) this.result).odeStateVec = analyzer.getXVecIt();
             ((FluidResult) this.result).snFinal = this.sn;
             result.method = "mfq";
+            finishDirectAnalyzer("mfq", startTime);
             // Run AoI analysis if this is a valid AoI topology
             runAoiAnalysis(sn);
             return;
@@ -2288,6 +2409,7 @@ public class SolverFluid extends NetworkSolver {
                 fr.momentSigma2 = sigma2Matrix(mn.sigma2);
                 fr.momentSigma2Drift = sigma2Matrix(mn.sigma2Drift);
                 fr.momentOuterIters = mn.outerIters;
+                fr.momentRefinement = sigma2Matrix(mn.refinement);
             }
 
             // Store hit/miss probs on cache nodes
@@ -2565,18 +2687,26 @@ public class SolverFluid extends NetworkSolver {
                         for (int ist = 0; ist < M; ist++) {
                             for (int r = 0; r < K; r++) {
                                 int nTimePoints = result.QNt[ist][r].getNumRows();
-                                Qt[ist][r] = new Matrix(nTimePoints, 2);
-                                Ut[ist][r] = new Matrix(nTimePoints, 2);
-                                Tt[ist][r] = new Matrix(nTimePoints, 2);
+                                // filled as arrays: a sparse Matrix.set per cell is quadratic over a long trajectory
+                                double[][] qa = new double[nTimePoints][2];
+                                double[][] ua = new double[nTimePoints][2];
+                                double[][] ta = new double[nTimePoints][2];
+                                // read through the transpose too: get(ti,0) scans the column, one entry per row of a 1 x n
+                                double[] tv = result.t.transpose().toArray1D();
+                                double[] qv = result.QNt[ist][r].transpose().toArray1D();
+                                double[] uv = result.UNt[ist][r].transpose().toArray1D();
+                                double[] tnv = result.TNt[ist][r].transpose().toArray1D();
                                 for (int ti = 0; ti < nTimePoints; ti++) {
-                                    double tVal = result.t.get(ti, 0);
-                                    Qt[ist][r].set(ti, 0, result.QNt[ist][r].get(ti, 0) * s0prior_val);
-                                    Qt[ist][r].set(ti, 1, tVal);
-                                    Ut[ist][r].set(ti, 0, result.UNt[ist][r].get(ti, 0) * s0prior_val);
-                                    Ut[ist][r].set(ti, 1, tVal);
-                                    Tt[ist][r].set(ti, 0, result.TNt[ist][r].get(ti, 0) * s0prior_val);
-                                    Tt[ist][r].set(ti, 1, tVal);
+                                    qa[ti][0] = qv[ti] * s0prior_val;
+                                    qa[ti][1] = tv[ti];
+                                    ua[ti][0] = uv[ti] * s0prior_val;
+                                    ua[ti][1] = tv[ti];
+                                    ta[ti][0] = tnv[ti] * s0prior_val;
+                                    ta[ti][1] = tv[ti];
                                 }
+                                Qt[ist][r] = new Matrix(qa);
+                                Ut[ist][r] = new Matrix(ua);
+                                Tt[ist][r] = new Matrix(ta);
                             }
                         }
                     } else {
@@ -2840,6 +2970,7 @@ public class SolverFluid extends NetworkSolver {
             fr.momentSigma2 = sigma2Matrix(mn.sigma2);
             fr.momentSigma2Drift = sigma2Matrix(mn.sigma2Drift);
             fr.momentOuterIters = mn.outerIters;
+            fr.momentRefinement = sigma2Matrix(mn.refinement);
         }
 
         if (analyzer instanceof DaeAnalyzer) {
@@ -3154,7 +3285,8 @@ public class SolverFluid extends NetworkSolver {
 
         // WN (waiting times) is not computed by the Fluid solver (matching MATLAB which passes [])
         Matrix WN = new Matrix(0, 0);
-        this.setAvgResults(result.QN, result.UN, result.RN, result.TN, AN, WN, result.CN, result.XN, 0.0, options.method, 0);
+        // runAnalyzer stores these again with the runtime and prints the banner; printing here too gave two (F68)
+        this.storeAvgResults(result.QN, result.UN, result.RN, result.TN, AN, WN, result.CN, result.XN, 0.0, options.method, 0);
         // Run AoI analysis if this is a valid AoI topology
         runAoiAnalysis(sn);
         return this.result;
@@ -3162,6 +3294,41 @@ public class SolverFluid extends NetworkSolver {
 
     public SolverResult runMethodSpecificAnalyzer() {
         return runMethodSpecificAnalyzer(this.sn);
+    }
+
+    /**
+     * Store the averages of a closed-form analyzer (mfq, the single-station limits)
+     * through setAvgResults, as the ODE path does: returning straight after
+     * analyze() left the solve with no banner and no ArvR column.
+     *
+     * @param method    the method name to report
+     * @param startTime the wall-clock marker of the enclosing analyzer
+     */
+    private void finishDirectAnalyzer(String method, long startTime) {
+        int K = sn.nclasses;
+        if (result.XN == null || result.XN.isEmpty() || result.CN == null || result.CN.isEmpty()) {
+            // as solver_fluid_mfq.m: X at the reference station, C the sum of the open-class R
+            result.XN = Matrix.zeros(1, K);
+            result.CN = Matrix.zeros(1, K);
+            for (int k = 0; k < K; k++) {
+                int ref = (int) sn.refstat.get(k);
+                if (ref < 0) {
+                    continue;
+                }
+                double x = result.TN.get(ref, k);
+                result.XN.set(0, k, x);
+                if (Double.isInfinite(sn.njobs.get(k))) {
+                    result.CN.set(0, k, result.RN.sumCols(k));
+                } else if (x > 0) {
+                    result.CN.set(0, k, sn.njobs.get(k) / x);
+                }
+            }
+        }
+        result.runtime = (System.nanoTime() - startTime) / 1000000000.0;
+        Matrix AN = snGetArvRFromTput(sn, result.TN, getAvgTputHandles());
+        result.method = method;
+        this.setAvgResults(result.QN, result.UN, result.RN, result.TN, AN, new Matrix(0, 0), result.CN, result.XN,
+                result.runtime, method, Math.max(1, result.iter));
     }
 
     /**
@@ -3214,6 +3381,7 @@ public class SolverFluid extends NetworkSolver {
         ((FluidResult) this.result).snFinal = this.sn;
         this.setAvgResults(fjRet.QN, fjRet.UN, fjRet.RN, fjRet.TN, AN, new Matrix(0, 0),
                 fjRet.CN, fjRet.XN, runtimeFj, options.method, fjOut.iter);
+        this.result.fj = fjOut.fj; // fork-join section metrics, see getAvgFJ
     }
 
     /** Keeps the first {@code M} station rows of a metric matrix. */
@@ -3271,7 +3439,7 @@ public class SolverFluid extends NetworkSolver {
 
     /**
      * Checks whether the given model is supported by the Fluid solver.
-     * This method compares the features used by the model against the
+     * Compares the features used by the model against the
      * features supported by the Fluid solver.
      *
      * @param model The network model to check
@@ -3375,6 +3543,30 @@ public class SolverFluid extends NetworkSolver {
      *                          is not differentiable
      */
     public String[][] getJacobian() {
+        return getJacobian(false).jacobian;
+    }
+
+    /**
+     * Jacobian of the mean-field drift and, when asked for, its equilibria,
+     * both computed exactly by the computer algebra backend.
+     *
+     * <p>The equilibria are the NONNEGATIVE solutions of f(x) = 0 together with
+     * the population of every closed chain and the mass at every Source, which
+     * the drift conserves but f(x) = 0 alone cannot see: without them a closed
+     * model's equilibria are a continuum, which the engine returns as a
+     * free-parameter family or, on p-norm radicals, never finishes solving
+     * (see {@link FluidODEsExporter#conservationConstraints}). A
+     * line-sage-rest service older than 1.1.0 ignores such constraints and is
+     * refused by name. The list can still be empty when the system is beyond
+     * what the engine solves in closed form, which is a limitation of the solve
+     * and not an assertion that none exist.</p>
+     *
+     * @param equilibria whether to request the equilibria as well
+     * @return the Jacobian, and the equilibria as variable-to-value maps (null unless requested)
+     * @throws RuntimeException if no symbolic backend is available, it is too old, or the drift
+     *                          is not differentiable
+     */
+    public SymEngine.FluidODEs getJacobian(boolean equilibria) {
         this.sn = this.model.getStruct(true);
         if (this.options.init_sol == null || this.options.init_sol.isEmpty()) {
             initSol();
@@ -3382,10 +3574,19 @@ public class SolverFluid extends NetworkSolver {
         FluidODEsExporter.SymODEs sys = FluidODEsExporter.build(this.sn, this.options);
         java.util.List<String> rhs = FluidODEsExporter.symbolicDrift(sys);
         java.util.List<String> vars = FluidODEsExporter.stateVariables(sys);
+        java.util.List<String> want = new java.util.ArrayList<String>();
+        want.add("jacobian");
+        java.util.List<String> constraints = null;
+        String domain = null;
+        if (equilibria) {
+            want.add("equilibria");
+            constraints = FluidODEsExporter.conservationConstraints(sys, this.sn);
+            domain = "nonnegative";
+        }
 
         SymEngine engine = SymEngines.resolve(this.options.config.symbolic);
         if (engine == null) {
-            throw new RuntimeException(
+            throw new LineExternalException(ErrorId.external("Sage"),
                     "No symbolic backend is available. Start one with "
                             + "'docker run -d -p 8080:8080 " + SymEngines.DOCKER_IMAGE
                             + "', point " + SymEngines.URL_ENV + " at a running service, or "
@@ -3395,19 +3596,13 @@ public class SolverFluid extends NetworkSolver {
             ((SageRestEngine) engine).setTimeoutSeconds(this.options.config.symbolic_timeout);
         }
         try {
-            return engine.fluidODEs(rhs, vars,
-                    java.util.Collections.singletonList("jacobian")).jacobian;
+            return engine.fluidODEs(rhs, vars, want, constraints, domain);
         } catch (java.io.IOException e) {
-            throw new RuntimeException("Jacobian failed on backend " + engine.name() + ": "
+            throw new LineExternalException(ErrorId.external("Sage"), "Jacobian failed on backend " + engine.name() + ": "
                     + e.getMessage(), e);
         }
     }
 
-    /**
-     * List all valid solution methods supported by this solver
-     *
-     * @return array of valid method names
-     */
     /**
      * Transient queue-length VARIANCE per station and class, [stations][classes].
      *
@@ -3448,6 +3643,27 @@ public class SolverFluid extends NetworkSolver {
             getTranAvg();
         }
         return ((FluidResult) result).QCovt;
+    }
+
+    /**
+     * Second-order results of the moment-closure methods ('minnormal',
+     * 'refined' on a cache model, 'dae'): the state-level covariance Sigma, the
+     * station-class queue-length variance QVar and standard deviation QStd, the
+     * per-station population variance sigma2 and the state-coordinate index
+     * blocks. On a stochastic Petri net the report also carries the
+     * {@code petri} block. Port of MATLAB {@code SolverFLD.getMoments}.
+     *
+     * <p>Runs the analysis first when it has not run, as the reference does
+     * through getAvg, since getAvg is what fills the moments.</p>
+     *
+     * @return the moments, or null for every first-order method, which
+     *     computes no second moment at all
+     */
+    public FluidMoments getMoments() {
+        if (!this.hasAvgResults()) {
+            this.getAvg();
+        }
+        return (this.result instanceof FluidResult) ? FluidMoments.from((FluidResult) this.result) : null;
     }
 
     private void assertTranVarMethod(String caller) {
@@ -3501,41 +3717,17 @@ public class SolverFluid extends NetworkSolver {
         return out;
     }
 
+    /**
+     * List all valid solution methods supported by this solver
+     *
+     * @return array of valid method names
+     */
     public String[] listValidMethods() {
-        // Every method the dispatch accepts, INCLUDING the 'fld.'-qualified
-        // spelling of each, which is the set MATLAB, native python and the C++
-        // port all advertise. 'aoi' (the MFQ age-of-information reading) is an
-        // alias of 'mfq'. 'pnorm', 'diffusion'
-        // and 'refined' were the three methods this port did not carry at all
-        // and are now served by MatrixMethodODE's p-norm smoothing, by
-        // DiffusionAnalyzer and by MinNormalAnalyzer's refined branch.
-        return new String[]{"default",
-                "matrix", "fld.matrix", "pnorm", "fld.pnorm",
-                "softmin", "fld.softmin",
-                "statedep", "fld.statedep",
-                "closing", "fld.closing",
-                "minnormal", "fld.minnormal",
-                "refined", "fld.refined",
-                "tbi", "fld.tbi",
-                "diffusion", "fld.diffusion",
-                "mfq", "fld.mfq",
-                "rmf", "fld.rmf",
-                "aoi", "fld.aoi",
-                "kp", "fld.kp",
-                "dae", "fld.dae",
-                // The single-station fluid limits (Source -> Queue -> Sink, one
-                // class). QsysLimitAnalyzer refuses any other shape by name.
-                "ggisgi", "fld.ggisgi",
-                "ggingi", "fld.ggingi",
-                "tvms", "fld.tvms", "mtginf", "fld.mtginf", "mol", "fld.mol"};
+        // The names and their order are this solver's row of the method registry
+        // (doc/line-methods.json, MethodRegistry).
+        return MethodRegistry.methods("FLD").toArray(new String[0]);
     }
 
-    /**
-     * Validates model compatibility and method support before analysis
-     * 
-     * @param options solver options containing method specification
-     * @throws RuntimeException if model contains unsupported features or method is invalid
-     */
     /** Whether the model holds a Transition node, i.e. is a stochastic Petri net. */
     private static boolean isPetriNet(jline.lang.NetworkStruct sn) {
         if (sn == null || sn.nodetype == null) {
@@ -3560,7 +3752,7 @@ public class SolverFluid extends NetworkSolver {
     private void runPetriAnalyzer() {
         String m = fluidUnqualify(this.options.method);
         if (!("default".equals(m) || "dae".equals(m))) {
-            throw new RuntimeException("SolverFLD method '" + this.options.method
+            throw new LineUnsupportedException(ErrorId.unsupported("Method"), "SolverFLD method '" + this.options.method
                     + "' cannot solve a Petri net: its conserved quantities are P-invariants "
                     + "rather than chain populations, an immediate transition is an algebraic "
                     + "FLOW rather than an event with a rate, and a bounded place is a linear "
@@ -3597,12 +3789,67 @@ public class SolverFluid extends NetworkSolver {
         fr.daeResidual = pr.resnorm;
         fr.daeConverged = pr.converged;
         fr.petri = pr.petri;
+        // THE TRANSIENT, when a finite horizon was asked for: PetriSolver integrated the DAE over it, and the
+        // tables are read off that trajectory (MATLAB solver_fluid_analyzer's Petri arm). t(1) = 0 is moved to
+        // FineTol as on every other fluid route.
+        if (this.options.timespan != null && this.options.timespan.length > 1
+                && Double.isFinite(this.options.timespan[1])) {
+            int nt = pr.t.length;
+            Matrix tcol = new Matrix(nt, 1);
+            Matrix traj = new Matrix(nt, pr.xvecT.length > 0 ? pr.xvecT[0].length : 0);
+            for (int a = 0; a < nt; a++) {
+                tcol.set(a, 0, pr.t[a]);
+                for (int s = 0; s < traj.getNumCols(); s++) {
+                    traj.set(a, s, pr.xvecT[a][s]);
+                }
+            }
+            if (nt > 0 && tcol.get(0, 0) == 0) {
+                tcol.set(0, 0, GlobalConstants.FineTol);
+            }
+            Matrix[][] Qt = new Matrix[M][K];
+            Matrix[][] Ut = new Matrix[M][K];
+            Matrix[][] Tt = new Matrix[M][K];
+            for (int i = 0; i < M; i++) {
+                for (int k = 0; k < K; k++) {
+                    Qt[i][k] = new Matrix(nt, 1);
+                    Ut[i][k] = new Matrix(nt, 1);
+                    Tt[i][k] = new Matrix(nt, 1);
+                    for (int a = 0; a < nt; a++) {
+                        Qt[i][k].set(a, 0, pr.QNt[i][k][a]);
+                        Ut[i][k].set(a, 0, pr.UNt[i][k][a]);
+                        Tt[i][k].set(a, 0, pr.TNt[i][k][a]);
+                    }
+                }
+            }
+            this.setTranAvgResults(Qt, Ut, new Matrix[0][0], Tt, new Matrix[0][0], new Matrix[0][0], pr.runtime);
+            this.result.t = tcol;
+            fr.petriTrajectory = traj;
+            fr.petriSigmat = pr.Sigmat;
+            Matrix tv = new Matrix(pr.tvar.length, 1);
+            for (int a = 0; a < pr.tvar.length; a++) {
+                tv.set(a, 0, pr.tvar[a]);
+            }
+            fr.petriTvar = tv;
+        }
     }
 
+    /**
+     * Validates model compatibility and method support before analysis
+     * 
+     * @param options solver options containing method specification
+     * @throws RuntimeException if model contains unsupported features or method is invalid
+     */
     public void runAnalyzerChecks(SolverOptions options) {
         // Propagate solver verbose level to global
         if (options != null) {
             GlobalConstants.Verbose = options.verbose;
+        }
+        // named ahead of the coarse gate below, which would only say "features not supported"
+        if (this.model != null) {
+            String patWhy = jline.api.sn.SnPatienceHandles.refusal(this.model.getStruct(false));
+            if (!patWhy.isEmpty()) {
+                throw new LineUnsupportedException(ErrorId.unsupported("Structure"), patWhy);
+            }
         }
         // THE COARSE GATE, and it is method-agnostic: supports() reads the STATIC
         // SolverFluid.getFeatureSet, not getMethodFeatureSet. The method-aware
@@ -3620,7 +3867,8 @@ public class SolverFluid extends NetworkSolver {
                 && ("dae".equals(options.method) || "fld.dae".equals(options.method)
                     || QsysLimitAnalyzer.handles(options.method));
         if (!isDae && !supports(this.model)) {
-            throw new RuntimeException("This model contains features not supported by the Fluid solver.");
+            throw new LineUnsupportedException(FeatureSet.refusalId(getFeatureSet(), this.model.getUsedLangFeatures(), null),
+                    "This model contains features not supported by the Fluid solver.");
         }
         
         // Validate the selected method
@@ -3634,7 +3882,7 @@ public class SolverFluid extends NetworkSolver {
         }
         
         if (!isValidMethod) {
-            throw new RuntimeException("The '" + options.method + "' method is unsupported by the Fluid solver. " +
+            throw new LineUnsupportedException(ErrorId.unsupported("Method"), "The '" + options.method + "' method is unsupported by the Fluid solver. " +
                     "Valid methods are: " + String.join(", ", validMethods));
         }
         
@@ -3646,7 +3894,7 @@ public class SolverFluid extends NetworkSolver {
             for (int i = 0; i < sn.nstations; i++) {
                 if (sn.sched.get((int) sn.stationToNode.get(i)) == SchedStrategy.SJF ||
                     sn.sched.get((int) sn.stationToNode.get(i)) == SchedStrategy.LJF) {
-                    throw new RuntimeException("Matrix method does not support SJF or LJF scheduling strategies.");
+                    throw new LineUnsupportedException(ErrorId.unsupported("SchedStrategy_SJF"), "Matrix method does not support SJF or LJF scheduling strategies.");
                 }
             }
         }
@@ -3663,14 +3911,14 @@ public class SolverFluid extends NetworkSolver {
         }
         
         if (hasOpenClasses && hasClosedClasses && options.method.equals("statedep")) {
-            throw new RuntimeException("State-dependent method does not support mixed open/closed class models.");
+            throw new LineUnsupportedException(ErrorId.unsupported("MixedModel"), "State-dependent method does not support mixed open/closed class models.");
         }
         
     }
 
     /**
      * Initialize performance metric handles from the model.
-     * This method ensures all handles are properly configured for fluid analysis.
+     * Ensures all handles are properly configured for fluid analysis.
      */
     protected void initFluidHandles() {
         // Call parent initialization
@@ -3918,6 +4166,18 @@ public class SolverFluid extends NetworkSolver {
     /** Backward-compatible name for {@link #getCdfPassT(AvgHandle)}. */
     public DistributionResult getCdfPT(AvgHandle R) {
         return getCdfPassT(R);
+    }
+
+    /**
+     * True when METHOD reaches the MFQ branch and that branch runs its AoI arm here. The AoI arm is a
+     * bufferless or single-buffer queue, so its finite capacity is the model, as MATLAB's
+     * fluid_method_refusal (isAoI) has it; refusing it left getAvgAoI unreachable.
+     */
+    private boolean isMfqAoI(String method) {
+        if (!("mfq".equals(method) || "fld.mfq".equals(method) || "aoi".equals(method) || "fld.aoi".equals(method))) {
+            return false;
+        }
+        return Aoi_is_aoi.aoi_is_aoi(this.model.getStruct(false)).isAoI();
     }
 
     /**

@@ -45,6 +45,7 @@
  */
 
 #include <cmath>
+#include <limits>
 #include <cstddef>
 #include <string>
 #include <vector>
@@ -89,7 +90,7 @@ T exp_max_mean(const std::vector<T>& branch_times) {
     const T zero = num_traits<T>::from_int(0), one = num_traits<T>::from_int(1);
     if (n == 0) return zero;
     if (n > 20)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Fork"},
             "getAvgSys: the fork-join section has " + std::to_string(n) +
             " parallel paths, and the reference's synchronization delay is an "
             "inclusion-exclusion sum of 2^n alternating terms; past 20 paths that sum has lost "
@@ -99,7 +100,7 @@ T exp_max_mean(const std::vector<T>& branch_times) {
     for (std::size_t i = 0; i < n; ++i) {
         const double ri = num_traits<T>::to_double(branch_times[i]);
         if (!(ri > 0.0))
-            throw NumericError(
+            throw NumericError(ErrorKind{"Degenerate"},
                 "getAvgSys: a path from the fork to the join has non-positive total response "
                 "time, so its exponential rate is not defined; the branch carries no station "
                 "with a finite response time");
@@ -173,7 +174,7 @@ PathsResult<T> paths_cs(const qn::NetworkStruct<T>& sn, const Matrix<T>& P, std:
     }
     for (std::size_t i = 0; i < on_path.size(); ++i)
         if (on_path[i].first == cur && on_path[i].second == cls)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Fork"},
                 "getAvgSys: the fork-join section of node '" + sn.nodes[cur - 1].name +
                 "' contains a routing cycle, so the set of paths from the fork to the join is "
                 "infinite and the synchronization delay has no inclusion-exclusion form");
@@ -427,7 +428,7 @@ SysResult<T> solver_get_avg_sys(const qn::NetworkStruct<T>& sn, const mva::AvgRe
 
         if (std::isinf(nJobsChain)) {
             if (inchain.size() != completing.size())
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"OpenClass"},
                     "getAvgSys: edge-based chain definition is not supported for open queueing "
                     "networks -- the chain holds a non-completing class, so there is no single "
                     "flow whose reciprocal is the cycle time");
@@ -442,8 +443,18 @@ SysResult<T> solver_get_avg_sys(const qn::NetworkStruct<T>& sn, const mva::AvgRe
             out.CN[c] = acc;
         } else {
             const double x = num_traits<T>::to_double(out.XN[c]);
-            out.CN[c] = x == 0.0 ? zero
-                                 : T(num_traits<T>::from_double(nJobsChain) / out.XN[c]);
+            if (x != 0.0) {
+                out.CN[c] = T(num_traits<T>::from_double(nJobsChain) / out.XN[c]);
+            } else if (nJobsChain > 0.0) {
+                // N/0 of the reference: a populated chain that never completes (trapped at a
+                // zero-capacity station) has an infinite cycle time, not a zero one.
+                if constexpr (num_traits<T>::is_exact)
+                    throw UnsupportedError(ErrorKind{"Arithmetic"},
+                        "getAvgSys: the chain holds jobs but completes none, so its cycle time is "
+                        "infinite, which exact arithmetic cannot represent; rerun in double");
+                else
+                    out.CN[c] = num_traits<T>::from_double(std::numeric_limits<double>::infinity());
+            }
         }
     }
     return out;
@@ -512,7 +523,7 @@ ChainResult<T> solver_get_avg_node_chain(const qn::NetworkStruct<T>& sn, const M
     out.AN = Matrix<T>(I, C, zero);
     out.TN = Matrix<T>(I, C, zero);
     // Node -> station, so the alpha weights (which are indexed by station) can
-    // be applied to the two time columns.
+    // be applied to the response time column.
     std::vector<std::size_t> node_to_station(I, 0);
     for (std::size_t ist = 0; ist < sn.nstations; ++ist) {
         const std::size_t ind = sn.station_to_node[ist];
@@ -529,7 +540,9 @@ ChainResult<T> solver_get_avg_node_chain(const qn::NetworkStruct<T>& sn, const M
                 const std::size_t ist = node_to_station[i];
                 if (!ist) continue;
                 out.RN(i, c) = T(out.RN(i, c) + T(RNn(i, k) * dem.alpha(ist - 1, k)));
-                out.WN(i, c) = T(out.WN(i, c) + T(WNn(i, k) * dem.alpha(ist - 1, k)));
+                // a residence time already carries the visits: the chain's is the plain sum, as in
+                // solver_get_avg_chain; weighting it by alpha counted the visits twice
+                out.WN(i, c) = T(out.WN(i, c) + WNn(i, k));
             }
         }
     }

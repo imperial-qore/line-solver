@@ -33,25 +33,35 @@ switch class(self.model)
                 else
                     order = [self.CANDIDATE_CTMC, self.CANDIDATE_NC];
                 end
+                % An OPEN class makes the CTMC a TRUNCATED chain, an
+                % approximation, so it cannot answer an exact request (an M/M/1
+                % came back at QLen 0.9946 under the name exact). MVA is exact on
+                % an open product-form model, and leads there.
+                if any(isinf(self.model.getStruct().njobs))
+                    order = order(order ~= self.CANDIDATE_CTMC);
+                    if traits.isProductForm
+                        order = [self.CANDIDATE_MVA, order];
+                    end
+                end
         end
         % Gate on the method-level rule, not just the feature set: NC and MVA
         % reject 'exact' on a non-product-form model, which a flat feature set
         % cannot express.
         solver = self.chooseSolverRanked(order, 'exact');
         if isempty(solver)
-            line_error(mfilename, ['No exact solver supports this model for method ''%s''. ' ...
+            line_error('LINE:unsupported:Structure', mfilename, ['No exact solver supports this model for method ''%s''. ' ...
                 'Use method ''default'' for the approximate heuristic.'], method);
         end
     case 'LayeredNetwork'
         % No layered solver is exact; NC layers are the closest available.
         solver = self.chooseSolverRanked([self.CANDIDATE_LN_NC, self.CANDIDATE_LN_MVA]);
         if isempty(solver)
-            line_error(mfilename,'No LayeredNetwork solver available');
+            line_error('LINE:unsupported:Structure', mfilename,'No LayeredNetwork solver available');
         end
     case 'Environment'
         solver = self.chooseSolverRanked([self.CANDIDATE_ENV_NC, self.CANDIDATE_ENV_MVA]);
         if isempty(solver)
-            line_error(mfilename,'No Environment solver available');
+            line_error('LINE:unsupported:Structure', mfilename,'No Environment solver available');
         end
 end
 end

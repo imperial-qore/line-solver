@@ -13,7 +13,7 @@ function reason = jmtMethodRefusal(sn, method, options, engine)
 % drift into two different answers.
 %
 % THE RULES. Single-server stations for
-% the eight closed-form JMVA algorithms; a multi-chain model for 'jmva.comom',
+% the eight closed-form JMVA algorithms; a closed multi-chain model for 'jmva.comom',
 % whose JMVA engine answers with an unseeded random perturbation of the model;
 % immediate feedback (sn.immfeed), which neither JMT document can state; for
 % the JMVA document, a fork or join and a
@@ -80,8 +80,9 @@ end
 % or after the run. A SINGLE-CHAIN model is exempt and stays runnable:
 % SolverDispatcher.solveSingle serves SolverAlgorithm.COMOM with
 % SolverSingleClosedRECAL, which is exact and reproducible; only the multiclass
-% entry point is the broken one.
-if any(strcmpi(method, {'jmva.comom','jmt.jmva.comom'})) && sn.nchains > 1
+% entry point is the broken one. An open or mixed model is left to the OpenClass
+% refusal of getMethodFeatureSet: the closed-only CoMoM never runs on it.
+if any(strcmpi(method, {'jmva.comom','jmt.jmva.comom'})) && sn.nchains > 1 && all(isfinite(sn.njobs))
     reason = sprintf(['%s is refused on a model with %d chains: JMT''s multiclass CoMoM ' ...
         'engine silently re-solves a randomly perturbed model whenever its exact linear ' ...
         'system is singular, and reports that as an exact CoMoM solution, so the answer is ' ...
@@ -129,6 +130,50 @@ if askedByJmt && sn_has_immfeed(sn)
     return
 end
 
+% EXHAUSTIVE AND K-LIMITED POLLING. The export is JMT's own
+% (ExhaustivePollingServer/LimitedPollingServer with the matching polling get
+% strategy, as JMT's XMLWriter writes them), but the engine reports a queue
+% length that grows without bound next to a sane response time, and a
+% throughput below the arrival rate: two classes at 0.3/s, service Exp(1.5),
+% switchover Exp(1) give QLen 2674 and Tput 0.283 against the exact 0.883 and
+% 0.3 (MVA, LDES, SSA agree), and still QLen 704 with a 0.1 switchover. GATED
+% polling is simulated correctly.
+% LINEAR ADMISSION CONSTRAINTS. No JMT region carries A*n <= b, so the writer dropped
+% them and the region was simulated without the limit.
+if askedByJmt && isfield(sn, 'regionlincon') && iscell(sn.regionlincon) && ~isempty(sn.regionlincon)
+    for f = 1:size(sn.regionlincon, 1)
+        if ~isempty(sn.regionlincon{f, 1})
+            reason = 'SolverJMT does not support linear admission constraints on a finite capacity region (setLinearConstraints): no JMT region carries them, so the region would be simulated without its A*n <= b limit. Use SolverCTMC, SolverNC or SolverLDES.';
+            return
+        end
+    end
+end
+if askedByJmt
+    for ist = 1:sn.nstations
+        if sn.sched(ist) ~= SchedStrategy.POLLING
+            continue
+        end
+        npm = sn.nodeparam{sn.stationToNode(ist)};
+        if ~iscell(npm)
+            continue
+        end
+        for r = 1:numel(npm)
+            if isstruct(npm{r}) && isfield(npm{r}, 'pollingType') && ~isempty(npm{r}.pollingType)
+                pt = npm{r}.pollingType;
+                if iscell(pt), pt = pt{1}; end
+                if pt == PollingType.EXHAUSTIVE || pt == PollingType.KLIMITED
+                    names = {'EXHAUSTIVE', 'K-LIMITED'};
+                    reason = sprintf(['SolverJMT does not support %s polling: JMT''s polling server for it ' ...
+                        'reports a queue length that grows without bound and a throughput below the ' ...
+                        'arrival rate on a stable station. Use SolverMVA, SolverLDES or SolverSSA; JMT ' ...
+                        'simulates GATED polling correctly.'], names{1 + (pt == PollingType.KLIMITED)});
+                    return
+                end
+            end
+        end
+    end
+end
+
 % AN EDD OR EDF STATION WHOSE CLASSES CARRY NO DUE DATE. JSIM orders such a
 % buffer by a per-station deadline it reads from <classSoftDeadlines>, and a
 % job that arrives without one aborts the run instead of being served FCFS.
@@ -141,11 +186,38 @@ if isJsim
     end
 end
 
+% A CACHE WHOSE LIST DYNAMICS THE JSIM CACHE SECTION CANNOT STATE (a per-class
+% or per-item access graph, a miss not inserted into list 1, a demotion out of
+% the cache, or FIFO hits that stay in a list of capacity above 1, which JMT
+% replays in LRU order). The writer's own predicate, so the gate binds there.
+if isJsim
+    for ind = find(sn.nodetype(:)' == NodeType.Cache)
+        [~, reason] = jmtCachePromotion(sn, ind);
+        if ~isempty(reason)
+            return
+        end
+    end
+end
+
 if isJmva
     % THE JMVA DOCUMENT CARRIES A MEAN DEMAND AND A VISIT COUNT PER CHAIN and
     % nothing else, so two rules no feature name can state are asked here, of
     % the engine and not of the name: SolverLQNS writes this same document on
     % its qnsolver path while declaring Fork/Join for its lqns path.
+    %
+    % A FCFS STATION WHOSE CLASSES HAVE DIFFERENT MEAN SERVICE TIMES is not
+    % BCMP, and JMVA's recursion answers for the PS station with the same
+    % demands: on a 3+2 job Delay+FCFS model with rates 2 and 0.5 it gave
+    % QLen 1.99/1.76 against the exact 2.42/1.65. Keyed on the NAME, since
+    % SolverLQNS's qnsolver methods read the same document with their own
+    % FCFS approximations.
+    if (strncmpi(method, 'jmva', 4) || strncmpi(method, 'jmt.jmva', 8)) && sn_has_multi_class_heter_fcfs(sn)
+        reason = sprintf(['%s requires a product-form model, but a FCFS station serves its ' ...
+            'classes with different mean service times, and the JMVA engine would answer for ' ...
+            'the processor-sharing station with the same demands. Use SolverJMT ''jsim'', ' ...
+            'SolverMVA (whose FCFS correction handles it), SolverCTMC or SolverLDES.'], method);
+        return
+    end
     if sn_has_fork_join(sn)
         reason = ['The JMVA document has no fork or join element, so the analytical engine ' ...
             'would solve the model without the synchronisation. Use a simulator (SolverJMT ' ...

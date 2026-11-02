@@ -36,7 +36,7 @@ for i= 1:sn.nnodes
             fprintf(fid,'node{%d} = Source(model, ''%s'');\n',i,sn.nodenames{i});
             hasSink = 1;
         case NodeType.Delay
-            fprintf(fid,'node{%d} = DelayStation(model, ''%s'');\n',i,sn.nodenames{i});
+            fprintf(fid,'node{%d} = Delay(model, ''%s'');\n',i,sn.nodenames{i});
         case NodeType.Queue
             fprintf(fid,'node{%d} = Queue(model, ''%s'', SchedStrategy.%s);\n', i, sn.nodenames{i}, SchedStrategy.toProperty(SchedStrategy.toText(sn.sched(sn.nodeToStation(i)))));
             if sn.nservers(sn.nodeToStation(i))>1
@@ -72,7 +72,7 @@ for i= 1:sn.nnodes
             fprintf(fid,'node{%d} = Router(model, ''%s''); %% Class switching is embedded in the routing matrix \n',i,sn.nodenames{i});
         otherwise
             % Cache, Logger, Place and Transition carry state this generator does not write; refuse rather than drop the node
-            line_error(mfilename, sprintf('QN2MATLAB cannot generate code for node %s of type %s.', sn.nodenames{i}, NodeType.toText(sn.nodetype(i))));
+            line_error('LINE:unsupported:Node', mfilename, sprintf('QN2MATLAB cannot generate code for node %s of type %s.', sn.nodenames{i}, NodeType.toText(sn.nodetype(i))));
     end
 end
 %% write classes

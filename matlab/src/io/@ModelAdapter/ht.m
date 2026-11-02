@@ -56,7 +56,7 @@ function [nonfjmodel, fjclassmap, fjforkmap, fj_auxiliary_delays] = ht(model)
     for f=forkIndexes
         joinIdx = find(sn.fj(f,:));
         if length(joinIdx)>1
-            line_error(mfilename,'SolverMVA supports at present only a single join station per fork node.');
+            line_error('LINE:unsupported:Fork', mfilename,'SolverMVA supports at present only a single join station per fork node.');
         end
         forkedChains = find(sum(sn.chains(:,forkedClasses{f}),2));
         for fc=forkedChains'
@@ -69,10 +69,10 @@ function [nonfjmodel, fjclassmap, fjforkmap, fj_auxiliary_delays] = ht(model)
                 parallel_branches = length(model.nodes{f}.output.outputStrategy{r}{3}); % Assumption: every class forks into exactly the same parallel branches
                 for par=1:parallel_branches % One auxiliary class for each parallel branch
                     if model.nodes{f}.output.tasksPerLink > 1
-                        line_error(mfilename, 'Multiple tasks per link are not supported in H-T.');
+                        line_error('LINE:unsupported:Fork', mfilename, 'Multiple tasks per link are not supported in H-T.');
                     end
                     if isa(model.classes{r},'OpenClass')
-                        line_error(mfilename, 'H-T method can be used only on closed models.');
+                        line_error('LINE:unsupported:OpenClass', mfilename, 'H-T method can be used only on closed models.');
                     end                    
                     aux_population = model.nodes{f}.output.tasksPerLink * model.classes{r}.population;
                     aux_classes{r, par} = ClosedClass(nonfjmodel, [nonfjmodel.classes{r}.name,'.',nonfjmodel.nodes{f}.name, '.B', int2str(par)], aux_population, nonfjmodel.nodes{fj_auxiliary_delays{joinIdx}}, 0);

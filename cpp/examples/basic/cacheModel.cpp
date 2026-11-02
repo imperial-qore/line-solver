@@ -116,7 +116,6 @@ std::vector<double> matrix_row(const Matrix<double>& m, std::size_t row) {
     return v;
 }
 
-/** The getAvgCacheTable columns this port's analyzers actually return. */
 /**
  * The `getAvgCacheTable` header, INCLUDING THE TWO COLUMNS THE GOLDENS KEY ON.
  *
@@ -158,22 +157,19 @@ void cache_row(const std::string& node, const std::string& cls, int list, double
 }
 
 /**
- * `ArvR` of the cache table: the RETRIEVAL-SYSTEM throughput,
- * `lambda_read * (missprob + delayedprob)`, i.e. the rate of requests that enter
- * the retrieval system. It is the arrival rate Little-consistent with
- * `ResidT = latency`, so the pair reports the mean number of requests in the
- * retrieval system. `lambda_read` is the read class's own source rate, which is
- * what every solver agrees on, simulators included.
+ * `ArvR` of the cache table: the read-class arrival rate `lambda_read` (= HitRate
+ * + DelayedHitRate + MissRate). It is the arrival rate Little-consistent with
+ * `ResidT = latency`, the latency averaged over ALL read requests (paper eq.
+ * latency tot, a hit waiting zero), so the pair reports the mean number of
+ * requests in the retrieval system. `lambda_read` is the read class's own source
+ * rate, which is what every solver agrees on, simulators included.
  */
-double cache_retrieval_arvr(const Sn& sn, std::size_t cls, double miss, double dhit) {
+double cache_retrieval_arvr(const Sn& sn, std::size_t cls) {
     const std::size_t src = sn.sourceIdx;
     if (src == 0 || cls == 0 || cls > sn.nclasses) return kNaN;
     if (sn.disabled[src - 1][cls - 1]) return 0.0;
     const double lam = sn.rates(src - 1, cls - 1);
-    if (!std::isfinite(lam)) return kNaN;
-    const double m = std::isnan(miss) ? 0.0 : miss;
-    const double d = std::isnan(dhit) ? 0.0 : dhit;
-    return lam * (m + d);
+    return std::isfinite(lam) ? lam : kNaN;
 }
 
 /** The getAvgItemTable rows: per item, the miss column then one per cache list. */
@@ -453,7 +449,7 @@ void retrieval_ssa_cache_table(const Sn& sn) {
             // reference warns "Retrieval-system expected latency is not
             // currently implemented" and reports NaN in every codebase.
             cache_row(sn.nodes[r.cache[k].node - 1].name, sn.classes[c].name, 0, ci.totcap,
-                      ci.nitems, h, d, mi, cache_retrieval_arvr(sn, c + 1, mi, d), kNaN);
+                      ci.nitems, h, d, mi, cache_retrieval_arvr(sn, c + 1), kNaN);
         }
 }
 
@@ -516,7 +512,7 @@ void retrieval_nc_tables(const Sn& sn) {
         if (std::isnan(r.hitprob[c]) && std::isnan(r.missprob[c])) continue;
         cache_row(ci.name, sn.classes[c].name, 0, ci.totcap, ci.nitems, r.hitprob[c],
                   r.delayedprob[c], r.missprob[c],
-                  cache_retrieval_arvr(sn, c + 1, r.missprob[c], r.delayedprob[c]),
+                  cache_retrieval_arvr(sn, c + 1),
                   c < r.latency.size() ? r.latency[c] : kNaN);
         for (std::size_t l = 0; l < r.hitproblist.cols(); ++l)
             cache_row(ci.name, sn.classes[c].name, static_cast<int>(l + 1), kNaN, ci.nitems,
@@ -565,7 +561,7 @@ void retrieval_ldes_cache_table(const Sn& sn) {
                                    ? cm.latency(0, c)
                                    : kNaN;
             cache_row(it->first, sn.classes[c].name, 0, ci.totcap, ci.nitems, h, d, mi,
-                      cache_retrieval_arvr(sn, c + 1, mi, d), lat);
+                      cache_retrieval_arvr(sn, c + 1), lat);
         }
         for (std::size_t c = 0; c < cm.hitList.rows(); ++c)
             for (std::size_t l = 0; l < cm.hitList.cols(); ++l)

@@ -393,7 +393,7 @@ class ParamEstimator:
             'ubo': 'ArvR (per-class) + RespT (per-class) + Util (aggregate)',
             'erps': 'RespT (per-class) + QLen (aggregate, conditional on class arrivals). PS stations only.',
             'ekf': 'RespT (per-class) + Util (aggregate). Sequential/recursive estimation.',
-            'mcmc': 'QLen (aggregate). Gibbs sampling with MCMC. Open/mixed via closed equivalence.',
+            'mcmc': 'QLen (per-class, or aggregate shared equally by the classes). Gibbs sampling with MCMC. Open/mixed via closed equivalence.',
             'mle': 'ArvR (per-class) + RespT (per-class) + Util (aggregate)',
             'mlps': 'ArvR (per-class, trace) + RespT (per-class, trace). PS stations only.',
             'fmlps': 'ArvR (per-class, trace) + RespT (per-class, trace). PS stations only.',

@@ -73,7 +73,7 @@ template <class T>
 double max_hold_time(const env::Environment<T>& e) {
     double t = 0.0;
     for (std::size_t s = 0; s < e.nstages(); ++s)
-        t = std::max(t, mam::map_mean(e.hold_time[s].map()));
+        t = std::max(t, e.hold_time_mean(s));
     if (!std::isfinite(t) || !(t > 0.0))
         throw InputError(
             "map_env: the environment image has no finite stage sojourn, so no integration "
@@ -187,7 +187,7 @@ mva::AvgResult<T> map_env_approx(const qn::NetworkStruct<T>& sn, const std::stri
                                  const MapEnvConfig& cfg, StageFn stage_fn,
                                  const std::string& requested_method = "default") {
     if (!std::is_same<T, double>::value)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "map_env: the random-environment fallback for a MAP/MMPP/MMAP/MPH process solves "
             "each stage through SolverENV, whose couplings are double-only (a fluid stage "
             "integrates with LSODA and a mean-field sojourn is a double quadrature). Rerun with "
@@ -210,11 +210,11 @@ mva::AvgResult<T> map_env_approx(const qn::NetworkStruct<T>& sn, const std::stri
                      : map_env_detail::select_env_limit(sn, e);
     }
     if (method != "dec" && method != "avg" && method != "meanfield")
-        throw UnsupportedError("map_env: map_env_method='" + method +
+        throw UnsupportedError(ErrorKind{"Option"}, "map_env: map_env_method='" + method +
                                "' is not a supported environment recombination; use 'meanfield', "
                                "'dec', 'avg' or 'auto'");
     if (method == "meanfield" && backend.empty())
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Option"},
             "map_env: the mean-field environment coupling integrates each stage over its sojourn, "
             "so it needs a stage backend that produces transient averages, and this port wires "
             "'fluid' and 'ctmc' only -- " +
@@ -246,7 +246,12 @@ mva::AvgResult<T> map_env_approx(const qn::NetworkStruct<T>& sn, const std::stri
     const std::size_t M = sn.nstations, K = sn.nclasses;
     const T zero = num_traits<T>::from_int(0);
     out.RN = Matrix<T>(M, K, zero);
-    out.AN = Matrix<T>(M, K, num_traits<T>::from_double(std::numeric_limits<double>::quiet_NaN()));
+    // finalizeAvgResults derives AN from TN, and getAvg zeroes the Source rows; a NaN here printed ArvR=nan in every env-image table.
+    std::vector<std::vector<bool>> srcmask(M, std::vector<bool>(K, false));
+    for (std::size_t i = 0; i < M; ++i)
+        if (sn.stations[i].nodetype == qn::NodeType::Source)
+            for (std::size_t k = 0; k < K; ++k) srcmask[i][k] = true;
+    out.AN = mva::filter_metric(sn, mva::sn_get_arvr_from_tput(sn, out.TN), mva::MetricKind::ArvR, &srcmask);
     out.XN.assign(K, zero);
     out.CN.assign(K, zero);
     for (std::size_t i = 0; i < M; ++i)

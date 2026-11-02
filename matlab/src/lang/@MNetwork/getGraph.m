@@ -11,7 +11,7 @@ for ist=1:M
     name{end+1} = self.nodes{ist}.name;
     type{end+1} = class(self.nodes{ist});
     if ~isa(self.nodes{ist},'Join')
-        sched{end+1} = self.nodes{ist}.schedStrategy;
+        sched{end+1} = sched_text(self.nodes{ist}.schedStrategy);
     else
         sched{end+1} = '';
     end
@@ -42,7 +42,7 @@ for ind=1:I
     name{end+1} = self.stations{ind}.name;
     type{end+1} = class(self.stations{ind});
     if ~isa(self.stations{ind},'Join')
-        sched{end+1} = self.stations{ind}.schedStrategy;
+        sched{end+1} = sched_text(self.stations{ind}.schedStrategy);
     else
         sched{end+1} = '';
     end
@@ -51,8 +51,8 @@ for ind=1:I
             jobs(ind) = jobs(ind) + sn.njobs(k);
         end
     end
-    if isa(self.nodes{ind},'Station')
-        nservers(end+1) = self.nodes{ind}.getNumberOfServers;
+    if isa(self.stations{ind},'Station')
+        nservers(end+1) = self.stations{ind}.getNumberOfServers;
     else
         nservers(end+1) = 0;
     end
@@ -91,5 +91,14 @@ if ~isempty(sourceObj)
     %                for j=toDel(:)'
     %                    H = H.rmedge(j);
     %                end
+end
+end
+
+function text = sched_text(sched)
+% The strategy is a numeric SchedStrategy id; the graph tables show its name
+if isempty(sched)
+    text = '';
+else
+    text = SchedStrategy.toText(sched);
 end
 end

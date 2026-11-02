@@ -139,7 +139,7 @@ FjMmt<T> fj_ht(const qn::NetworkStruct<T>& L) {
         F.node = forkNodes[a];
         F.fanOut = L.nodes[F.node - 1].tasks_per_link;
         if (F.fanOut > 1.0)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Fork"},
                 "fj_ht: the fork node '" + L.nodes[F.node - 1].name + "' of model '" + L.name +
                 "' sends more than one task per link (tasksPerLink=" +
                 std::to_string(static_cast<long>(F.fanOut + 0.5)) +
@@ -147,14 +147,14 @@ FjMmt<T> fj_ht(const qn::NetworkStruct<T>& L) {
         for (std::size_t p = 0; p < L.fj.size(); ++p) {
             if (L.fj[p].first != F.node) continue;
             if (F.joinNode != 0)
-                throw UnsupportedError("fj_ht: model '" + L.name + "' pairs fork node " +
+                throw UnsupportedError(ErrorKind{"Fork"}, "fj_ht: model '" + L.name + "' pairs fork node " +
                                        std::to_string(F.node) +
                                        " with more than one join station; the reference supports "
                                        "one join per fork");
             F.joinNode = L.fj[p].second;
         }
         if (F.joinNode == 0)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Fork"},
                 "fj_ht: the fork node '" + L.nodes[F.node - 1].name + "' of model '" + L.name +
                 "' has no join; the H-T method charges the whole fork-join span at the "
                 "synchronisation point, so it needs one. Use fork_join='mmt'");
@@ -267,7 +267,7 @@ FjMmt<T> fj_ht(const qn::NetworkStruct<T>& L) {
                 const std::size_t r = ic[x];
                 if (!(L.nodevisits[c](F.node - 1, r - 1) > zero)) continue;
                 if (std::isinf(L.classes[r - 1].population))
-                    throw UnsupportedError(
+                    throw UnsupportedError(ErrorKind{"Fork"},
                         "fj_ht: class '" + L.classes[r - 1].name + "' of model '" + L.name +
                         "' is open and reaches a fork; the H-T method can be used only on closed "
                         "models, use fork_join='mmt'");

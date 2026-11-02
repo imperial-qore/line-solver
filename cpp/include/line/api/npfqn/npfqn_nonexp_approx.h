@@ -121,7 +121,7 @@ NonexpApproxResult<T> npfqn_nonexp_approx(const std::string& method, const std::
 
     if (method == "default" || method == "none" || method == "hvmva" || method == "hmva") return res;
     if (method != "interp")
-        throw InputError("npfqn_nonexp_approx: unsupported method '" + method + "'");
+        throw InputError(ErrorKind{"Argument"}, "npfqn_nonexp_approx: unsupported method '" + method + "'");
 
     for (std::size_t ist = 0; ist < M; ++ist) {
         std::vector<std::size_t> nnz;

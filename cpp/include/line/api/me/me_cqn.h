@@ -420,7 +420,7 @@ MeCqnConv<T> me_cqn_convolve(std::size_t M, std::size_t R, const std::vector<lon
         Gsuf[k] = me_cqn_convpair(Gsuf[k + 1], Fcol[k], Dec, N, rad);
 
     const T Z = Gpre[M][PIdx - 1];
-    if (!(Z > zero)) throw NumericError("me_cqn: the normalizing constant vanished");
+    if (!(Z > zero)) throw NumericError(ErrorKind{"Degenerate"}, "me_cqn: the normalizing constant vanished");
 
     MeCqnConv<T> out;
     out.L = Matrix<T>(M, R, zero);

@@ -42,9 +42,8 @@ if nargin < 3
     engine = 'exact';
 end
 
-if isfield(self.options,'lang') && strcmp(self.options.lang,'cpp')
-    [Pn, lPn] = CPPLINE.probSysMarg(self.name, self.model, self.options, nvec, engine);
-    self.lastPermEngine = lower(char(engine));
+[served, Pn, lPn] = LineBackend.serve(self, 'ncGetProbSysMarg', nvec, engine);
+if served
     return
 end
 

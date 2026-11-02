@@ -15,13 +15,21 @@
  % order (pi_{i,l}(m-1_j) ~ pi_{i,l}(m)) and solves the resulting nonlinear system
  % by successive substitution. Iteration t -> t+1:
  %
- %   D_i        = 1 + lambda_i*eta_{0,i} + sum_{s=1}^r lambda_i*eta_{s,i}*(1 + sum_{k!=i} phi_{s,k})
+ %   F(s,i)     = 1 + sum_{k!=i} phi_{s,k}                         (s=1..r)
+ %   D_i        = 1 + lambda_i*eta_{0,i} + sum_{s=1}^r lambda_i*eta_{s,i}*F(s,i)
  %   theta_{ij} = gamma_{ij} / D_i
- %   xi_j       = m_j / sum_k theta_{kj} (1 - sum_l pi_{kl})
- %   pi_{ij}    = theta_{ij} xi_j / (1 + sum_l theta_{il} xi_l)
- %   pi_{i0}    = (1 - sum_j pi_{ij}) / D_i
- %   phi_{si}   = lambda_i*eta_{s,i}*(1 + sum_{k!=i} phi_{s,k}) pi_{i0}   (s=1..r)
- %   phi_{0i}   = lambda_i*eta_{0,i} pi_{i0}
+ %   xi         : solved JOINTLY from m_j = sum_i theta_{ij} xi_j / (1 + sum_l theta_{il} xi_l),
+ %                i.e. the no-delay cache fixed point with gamma := theta (cache_xi_fp)
+ %   A_i        = 1 / (1 + sum_l theta_{il} xi_l)
+ %   pi_{ij}    = theta_{ij} xi_j A_i
+ %   pi_{i0}    = A_i / D_i
+ %   phi_{0i}   = A_i lambda_i*eta_{0,i} / D_i
+ %   phi_{si}   = A_i lambda_i*eta_{s,i}*F(s,i) / D_i                (s=1..r)
+ %
+ % The iteration starts from phi^[0] = 0 and from the cache without delayed hits,
+ % pi^[0] = cache_xi_fp(gamma, m), so sum_i pi_{ij} = m_j holds at EVERY iterate,
+ % not only at the fixed point. With no PS station (r = 0) D does not depend on
+ % phi, so a single pass is the fixed point.
  %
  % where phi_{s,k} is the delayed-hit probability of item k at PS station s. (The
  % paper writes phi_{r,k} in eqs. theta_FPI/phi_FPI, but the exact recursion it
@@ -43,7 +51,7 @@
  % <tr><td>lambda<td>Per-item arrival rates (1 x n)
  % <tr><td>eta<td>Fetching demands eta(i,s+1)=eta_{s,i} (column 1 = IS station s=0, columns 2..r+1 = PS stations), (n x (r+1)). A PS column models any symmetric/identical-rate single-server discipline (PS, SIRO, FCFS, LCFS-PR), all treated alike via the mean-field sharing slowdown.
  % <tr><td>gamma<td>Access factors gamma(i,j)=gamma_{i,j}, (n x h)
- % <tr><td>max_iter<td>Maximum number of iterations (default 1e5)
+ % <tr><td>max_iter<td>Maximum number of iterations (default 1000)
  % <tr><td>tol<td>Convergence tolerance on relative change (default 1e-6)
  % </table>
  %
@@ -67,10 +75,12 @@ lambda = lambda(:);          % n x 1
 eta0 = eta(:,1);             % n x 1 (IS station s=0)
 etaPS = eta(:,2:end);        % n x r (PS stations s=1..r)
 
-% initial guess (paper Sec. Fixed-Point Heuristic)
-phi = ones(r+1,n) / ((h+1)*(r+2));   % phi(s+1,i), s=0..r
-pij = ones(h,n) / (h+1);             % pij(j,i)
-pi0 = ones(1,n) / ((h+1)*(r+2));     % pi0(i)
+% initial guess (paper Sec. Fixed-Point Heuristic): phi^[0] = 0 and pi^[0] from the
+% cache WITHOUT delayed hits, so that sum_i pi_{ij}^[0] = m_j
+[~, ~, pijc] = cache_xi_fp(gamma, m);
+pij = pijc.';                        % pij(j,i)
+pi0 = 1 - sum(pij,1);                % pi0(i)
+phi = zeros(r+1,n);                  % phi(s+1,i), s=0..r
 
 for t = 1:max_iter
     % per-station PS-sharing factor F(s,i) = 1 + sum_{k!=i} phi_{s,k}
@@ -89,21 +99,19 @@ for t = 1:max_iter
 
     theta = gamma ./ D;                    % n x h
 
-    oneminus = (1 - sum(pij,1)).';         % n x 1 (uses pij^[t])
-    xi = zeros(1,h);
-    for j = 1:h
-        xi(j) = m(j) / sum(theta(:,j).*oneminus);
-    end
+    % xi solved jointly over the h lists: the no-delay cache fixed point with gamma := theta
+    xi = cache_xi_fp(theta, m);            % 1 x h
 
     txi = theta .* xi;                     % n x h
-    pij_new = (txi ./ (1 + sum(txi,2))).'; % h x n
+    A = 1 ./ (1 + sum(txi,2));             % n x 1
+    pij_new = (txi .* A).';                % h x n
 
-    pi0_new = (1 - sum(pij_new,1)) ./ D.'; % 1 x n
+    pi0_new = (A ./ D).';                  % 1 x n
 
     phi_new = zeros(r+1,n);
-    phi_new(1,:) = (lambda.*eta0).' .* pi0_new;        % phi_{0,i}
+    phi_new(1,:) = (A .* lambda .* eta0 ./ D).';                    % phi_{0,i}
     for s = 1:r
-        phi_new(s+1,:) = (lambda.*etaPS(:,s)).' .* F(s,:) .* pi0_new;  % phi_{s,i}
+        phi_new(s+1,:) = (A .* lambda .* etaPS(:,s) ./ D).' .* F(s,:);  % phi_{s,i}
     end
 
     % convergence: max relative change in miss, hit, delayed-hit ratios
@@ -117,8 +125,8 @@ for t = 1:max_iter
         line_warning(mfilename,'FPI diverged (non-finite iterate) at iteration %d.\n', t);
         break
     end
-    if delta < tol
-        break
+    if delta < tol || r == 0
+        break   % r == 0: D does not depend on phi, so one pass is the fixed point
     end
     if t == max_iter
         line_warning(mfilename,'FPI did not converge within %d iterations (last rel. change %.2e).\n', max_iter, delta);

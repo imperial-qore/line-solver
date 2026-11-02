@@ -57,6 +57,11 @@ public:
         return m_.procs.size() - 1;
     }
 
+    /** `Host`, the other name MATLAB, the JAR and python give a processor: the same element. */
+    std::size_t host(const std::string& name, double mult, SchedStrategy sched, double repl = 1.0) {
+        return processor(name, mult, sched, repl);
+    }
+
     /** Add a task on a processor. */
     std::size_t task(const std::string& name, double mult, SchedStrategy sched,
                      const std::string& on_processor, double repl = 1.0) {
@@ -229,6 +234,20 @@ public:
     }
 
     /**
+     * Records the grouping of sync calls the activity ALREADY declares
+     * (`recordCallGroup`). The model.json reader has read the members back as
+     * ordinary sync calls, so it records the grouping alone; issuing them again
+     * would double the call rate.
+     */
+    void record_call_group(const std::string& act, const std::vector<std::string>& dest_entries,
+                           lang::RoutingStrategy rs) {
+        if (dest_entries.size() < 2)
+            throw InputError("LqnBuilder::record_call_group needs at least two target entries: a "
+                             "group of one is not a dispatch decision");
+        m_.acts[find_act(act)].call_groups.push_back(std::make_pair(rs, dest_entries));
+    }
+
+    /**
      * Forwarding: whenever `src_entry` is invoked, with probability `prob` the
      * request is handed onward to `dest_entry` instead of `src_entry` replying
      * -- lqn_finalize (shared with the .lqnx reader, see lqn_reader.h) turns
@@ -243,6 +262,9 @@ public:
 
     /** Mark an activity as the one that replies to an entry. */
     void replies_to(const std::string& act, const std::string& entry_name) {
+        // a reference task is a closed population, nobody waits on its reply; MATLAB, the JAR and python refuse it too
+        if (m_.tasks[m_.acts[find_act(act)].task_slot].sched == SchedStrategy::REF)
+            throw InputError(ErrorKind{"Model"}, "Activities in reference tasks cannot reply.");
         m_.entries[find_entry(entry_name)].reply_activities.push_back(act);
     }
 
@@ -282,6 +304,13 @@ public:
     /** Declare a processor as a `Host` rather than a `Processor`: the same element to every solver. */
     void host_class(const std::string& proc_name, bool is_host = true) {
         m_.procs[find_proc(proc_name)].is_host_class = is_host;
+    }
+
+    /** Processor::setSpeedFactor: the processor serves its activities' demands `speed` times faster. */
+    void speed_factor(const std::string& proc_name, double speed) {
+        if (!(speed > 0.0) || !std::isfinite(speed))
+            throw InputError("speed_factor: the speed factor of '" + proc_name + "' must be positive and finite");
+        m_.procs[find_proc(proc_name)].speed_factor = speed;
     }
 
     // ---- precedences ------------------------------------------------------

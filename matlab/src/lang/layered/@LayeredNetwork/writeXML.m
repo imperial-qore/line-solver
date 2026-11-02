@@ -1,13 +1,19 @@
-function writeXML(self,filename,useAbstractNames)
-% WRITEXML(SELF,FILENAME,USEAN)
+function writeXML(self,filename,useAbstractNames,standardSchema)
+% WRITEXML(SELF,FILENAME,USEAN,STANDARDSCHEMA)
 %
 % USEAN: if true replaces node names with abstract names eg E1, T1, ...
+% STANDARDSCHEMA: if true omits the LINE dialect extensions (<call-group>),
+% which lqns and lqsim reject; the member calls stay, so they read the
+% ungrouped twin
 %
 % Copyright (c) 2012-2026, Imperial College London
 % All rights reserved.
 
 if nargin<3
     useAbstractNames=false;
+end
+if nargin<4
+    standardSchema=false;
 end
 
 % The LQN schema has no attribute for a service-rate dependence or for a
@@ -41,7 +47,7 @@ if useAbstractNames
         curProc = self.hosts{p};
         nodeHashMap{curProc.name}=sprintf('P%d',p);
         for t=1:length(curProc.tasks)
-            curTask = curProc.tasks(t);
+            curTask = curProc.tasks{t};
             tctr = tctr + 1;
             nodeHashMap{curTask.name}=sprintf('T%d',tctr);
             for e=1:length(curTask.entries)
@@ -61,7 +67,7 @@ else
         curProc = self.hosts{p};
         nodeHashMap{curProc.name}=curProc.name;
         for t=1:length(curProc.tasks)
-            curTask = curProc.tasks(t);
+            curTask = curProc.tasks{t};
             nodeHashMap{curTask.name}=curTask.name;
             for e=1:length(curTask.entries)
                 curEntry = curTask.entries(e);
@@ -109,7 +115,7 @@ for p = 1:length(self.hosts)
     end
     procElement.setAttribute('speed-factor', lqnx_num(curProc.speedFactor));
     for t=1:length(curProc.tasks)
-        curTask = curProc.tasks(t);
+        curTask = curProc.tasks{t};
         taskElement = doc.createElement('task');
         procElement.appendChild(taskElement);
         taskElement.setAttribute('name', nodeHashMap{curTask.name});
@@ -133,7 +139,7 @@ for p = 1:length(self.hosts)
         % lang='python') reapply it after parseXML.
         if SchedStrategy.fromText(curTask.scheduling) == SchedStrategy.REF
             taskElement.setAttribute('think-time', lqnx_num(curTask.thinkTimeMean));
-        elseif ~isempty(curTask.thinkTimeMean) && curTask.thinkTimeMean > 0
+        elseif ~isempty(curTask.thinkTimeMean) && curTask.thinkTimeMean > GlobalConstants.FineTol % FineTol is the Immediate default
             line_warning(mfilename, sprintf(['Task %s is not a reference task, so its think time (%g) ', ...
                 'is not written: the LQN XML schema accepts think-time on reference tasks only.'], ...
                 curTask.name, curTask.thinkTimeMean));
@@ -259,7 +265,7 @@ for p = 1:length(self.hosts)
             % calls stay ordinary synch-calls, so a reader that ignores this
             % element still gets the same aggregate call means -- which is
             % exactly what lqns and lqsim, having no dispatcher, should see.
-            for g=1:length(curAct.syncCallGroups)
+            for g=1:length(curAct.syncCallGroups) * ~standardSchema
                 grp = curAct.syncCallGroups{g};
                 grpElement = doc.createElement('call-group');
                 actElement.appendChild(grpElement);
@@ -278,7 +284,9 @@ for p = 1:length(self.hosts)
 
             preElement = doc.createElement(ActivityPrecedenceType.toText(curActPrec.preType));
             actPrecElement.appendChild(preElement);
-            if curActPrec.preType== ActivityPrecedenceType.PRE_AND && ~isempty(curActPrec.preParams)
+            % only a genuine quorum k < n: a join waiting for all is the LQN default and lqns rejects the attribute
+            if curActPrec.preType== ActivityPrecedenceType.PRE_AND && ~isempty(curActPrec.preParams) ...
+                    && curActPrec.preParams(1) >= 1 && curActPrec.preParams(1) < length(curActPrec.preActs)
                 preElement.setAttribute('quorum', num2str(curActPrec.preParams(1)));
             end
             for pra = 1:length(curActPrec.preActs)

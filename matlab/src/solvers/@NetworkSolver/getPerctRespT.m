@@ -20,7 +20,7 @@ function [PercRT, PercTable] = getPerctRespT(self, percentiles, jobclass, method
 %            .method - extraction method ('cdf' or solver-specific)
 %   PercTable - Formatted table for display
 %
-% This method provides a generic interface for extracting response time
+% Provides a generic interface for extracting response time
 % percentiles. Solvers that compute CDFs via getCdfRespT can use this
 % method to extract percentile values. Solvers may override this method
 % to provide more efficient or accurate percentile computation.
@@ -63,7 +63,7 @@ else
         % Class name provided
         classIdx = find(strcmp(sn.classnames, jobclass));
         if isempty(classIdx)
-            line_error(mfilename, 'Job class "%s" not found in model.', jobclass);
+            line_error('LINE:input:Argument', mfilename, 'Job class "%s" not found in model.', jobclass);
         end
         classes = classIdx;
     else
@@ -76,7 +76,7 @@ end
 try
     RD = self.getCdfRespT();
 catch ME
-    line_error(mfilename, ['Unable to compute percentiles. getCdfRespT not available for this solver.\n', ...
+    line_error('LINE:unsupported:Analysis', mfilename, ['Unable to compute percentiles. getCdfRespT not available for this solver.\n', ...
         'Error: %s'], ME.message);
 end
 
@@ -179,7 +179,7 @@ end
 if ischar(jobclass) || isstring(jobclass)
     classes = find(strcmp(sn.classnames, jobclass));
     if isempty(classes)
-        line_error(mfilename, 'Job class "%s" not found in model.', jobclass);
+        line_error('LINE:input:Argument', mfilename, 'Job class "%s" not found in model.', jobclass);
     end
 elseif isobject(jobclass) && isprop(jobclass, 'index')
     classes = jobclass.index;
@@ -196,24 +196,24 @@ function [PercRT, PercTable] = forktail_percentiles(self, sn, percentiles, class
 % no M/G/1 moments of its own (see fj_tail_forktail).
 forks = find(sn.nodetype == NodeType.Fork)';
 if isempty(forks)
-    line_error(mfilename, 'The forktail method requires a model with a Fork node.');
+    line_error('LINE:unsupported:Structure', mfilename, 'The forktail method requires a model with a Fork node.');
 end
 if numel(forks) > 1
-    line_error(mfilename, 'The forktail method supports a single fork-join pair; this model has %d forks.', numel(forks));
+    line_error('LINE:unsupported:Fork', mfilename, 'The forktail method supports a single fork-join pair; this model has %d forks.', numel(forks));
 end
 f = forks(1);
 joinIdx = find(sn.fj(f,:));
 if isempty(joinIdx)
-    line_error(mfilename, 'The fork node has no matching join; the request response time is undefined.');
+    line_error('LINE:input:Model', mfilename, 'The fork node has no matching join; the request response time is undefined.');
 end
 
 branches = find(sn.connmatrix(f,:));
 for b = branches
     if ~sn.isstation(b)
-        line_error(mfilename, 'Branch node %s is not a station; the forktail method needs one queueing station per branch.', sn.nodenames{b});
+        line_error('LINE:unsupported:Fork', mfilename, 'Branch node %s is not a station; the forktail method needs one queueing station per branch.', sn.nodenames{b});
     end
     if ~sn.connmatrix(b, joinIdx)
-        line_error(mfilename, 'Branch station %s does not feed the join directly; the forktail method needs one station per branch.', sn.nodenames{b});
+        line_error('LINE:unsupported:Fork', mfilename, 'Branch station %s does not feed the join directly; the forktail method needs one station per branch.', sn.nodenames{b});
     end
 end
 

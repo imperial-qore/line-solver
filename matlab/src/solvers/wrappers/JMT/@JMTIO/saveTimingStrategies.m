@@ -323,7 +323,7 @@ for m=1:numOfModes
                 subParNodeAlpha.appendChild(subParValue);
                 distrParNode.appendChild(subParNodeAlpha);
             case ProcessType.WEIBULL
-                line_error(mfilename,sprintf('Unsupported firing distribution for mode %d',m));
+                line_error('LINE:unsupported:Distribution', mfilename,sprintf('Unsupported firing distribution for mode %d',m));
             case ProcessType.LOGNORMAL
                 %line_error(mfilename,sprintf('Unsupported firing distribution for mode %d',m));
                 param_mean = sn.nodeparam{ind}.firingproc{1}(1);
@@ -346,7 +346,7 @@ for m=1:numOfModes
                 subParNodeAlpha.appendChild(subParValue);
                 distrParNode.appendChild(subParNodeAlpha);
             case ProcessType.UNIFORM
-                line_error(mfilename,sprintf('Unsupported firing distribution for mode %d',m));
+                line_error('LINE:unsupported:Distribution', mfilename,sprintf('Unsupported firing distribution for mode %d',m));
                 % maxVal = ((sqrt(12*sn.scv(i,r)/sn.rates(i,r)^2))+2/sn.rates(i,r))/2;
                 % minVal = 2/sn.rates(i,r)-maxVal;
                 % subParNodeAlpha = simDoc.createElement('subParameter');
@@ -364,7 +364,7 @@ for m=1:numOfModes
                 % subParNodeAlpha.appendChild(subParValue);
                 % distrParNode.appendChild(subParNodeAlpha);
             case {ProcessType.REPLAYER, ProcessType.TRACE}
-                line_error(mfilename,sprintf('Unsupported firing distribution for mode %d',m));
+                line_error('LINE:unsupported:Distribution', mfilename,sprintf('Unsupported firing distribution for mode %d',m));
                 % subParNodeAlpha = simDoc.createElement('subParameter');
                 % subParNodeAlpha.setAttribute('classPath', 'java.lang.String');
                 % subParNodeAlpha.setAttribute('name', 'fileName');

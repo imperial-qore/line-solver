@@ -1,5 +1,7 @@
 package jline.solvers.mva.analyzers;
 
+import jline.io.LineUnsupportedException;
+import jline.io.ErrorId;
 import jline.api.pfqn.mva.Pfqn_amvasjn;
 import jline.api.pfqn.mva.Pfqn_mvasjn;
 import jline.api.pfqn.mva.SjnOptions;
@@ -51,7 +53,7 @@ public final class Solver_mva_sjn_analyzer {
 
         for (int c = 0; c < C; c++) {
             if (Double.isInfinite(Nchain.get(c))) {
-                throw new RuntimeException("SJN scheduling is supported by SolverMVA only in closed"
+                throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("Structure"), "SJN scheduling is supported by SolverMVA only in closed"
                         + " models, the open case has no population recursion.");
             }
         }
@@ -70,7 +72,7 @@ public final class Solver_mva_sjn_analyzer {
                 isDelay[i] = true;
             } else if (s == SchedStrategy.SJF) {
                 if (ns != 1) {
-                    throw new RuntimeException("SJN scheduling at station " + (i + 1) + " requires a"
+                    throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("Structure"), "SJN scheduling at station " + (i + 1) + " requires a"
                             + " single server, the response time equation is a single-server one.");
                 }
                 isSjn[i] = true;
@@ -79,14 +81,14 @@ public final class Solver_mva_sjn_analyzer {
             } else if (s == SchedStrategy.PS || s == SchedStrategy.LCFSPR
                     || s == SchedStrategy.FCFS || s == SchedStrategy.SIRO) {
                 if (ns != 1) {
-                    throw new RuntimeException("station " + (i + 1) + " has "
+                    throw new LineUnsupportedException(ErrorId.unsupported("MultiServer"), "station " + (i + 1) + " has "
                             + (Double.isFinite(ns) ? String.valueOf((int) ns) : "Inf")
                             + " servers, the SJN analyzer solves the remaining stations with the"
                             + " single-server MVA equation.");
                 }
                 rows.add(i);
             } else {
-                throw new RuntimeException("The SJN analyzer does not support " + s
+                throw new LineUnsupportedException(ErrorId.unsupported("SchedStrategy_" + s.name()), "The SJN analyzer does not support " + s
                         + " scheduling at the other stations.");
             }
         }

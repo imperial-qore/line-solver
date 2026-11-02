@@ -288,7 +288,9 @@ namespace qn {
     X(MMAPt)                        \
     X(MPHt)                         \
     /* Marked + scheduled + BATCHED; see process_is_batch. */ \
-    X(BMMAPt)
+    X(BMMAPt)                       \
+    /* An FSPN fluid place or fluid arc; appended at the tail so every earlier id stays pinned. */ \
+    X(FluidPlace)
 
 /** One language feature. COUNT is the registry size and is not a feature. */
 enum class Feature : int {
@@ -345,6 +347,7 @@ inline std::string feature_phrase(Feature f) {
         case Feature::QueueingPlace: return "a queueing SPN Place";
         case Feature::Transition: return "an SPN Transition";
         case Feature::Inhibiting: return "an SPN inhibitor arc";
+        case Feature::FluidPlace: return "an FSPN fluid place or fluid arc";
         case Feature::Retrial: return "a retrial orbit";
         case Feature::Balking: return "job balking";
         case Feature::Reneging: return "job reneging";
@@ -495,6 +498,17 @@ inline SupportResult feature_set_supports(const std::string& solver, const Featu
         }
     }
     return r;
+}
+
+/**
+ * The refusal a failed gate raises: `LINE:unsupported:<kind>`, where the kind is the FIRST
+ * missing feature in registry order (`_kb/17-error-vocabulary.md`). The message still lists
+ * every missing feature; the id names one so a caller can branch on it without parsing prose.
+ */
+inline UnsupportedError feature_refusal(const SupportResult& r) {
+    return UnsupportedError(
+        ErrorKind{r.missing.empty() ? std::string("Unspecified") : std::string(feature_name(r.missing[0]))},
+        r.reason);
 }
 
 // ---------------------------------------------------------------------------
@@ -902,6 +916,9 @@ FeatureSet used_lang_features(const NetworkStruct<T>& sn) {
                 // this port alone would turn away.
                 if (nd.station != 0 && sn.is_queueing_place(nd.station - 1))
                     u.set(Feature::QueueingPlace);
+                // A FLUID place (FSPN) holds a real level that only solvers declaring FluidPlace read; every
+                // other solver would answer the token net alone and drop the fluid without a word.
+                if (sn.is_fluid_node(ind)) u.set(Feature::FluidPlace);
                 break;
             case NodeType::Transition: {
                 u.set({Feature::Transition, Feature::Enabling, Feature::Timing, Feature::Firing});
@@ -919,6 +936,8 @@ FeatureSet used_lang_features(const NetworkStruct<T>& sn) {
                             }
                     if (finite) { u.set(Feature::Inhibiting); break; }
                 }
+                // Fluid arcs without a fluid place still need a solver that reads them.
+                if (it->second.has_fluid_arcs()) u.set(Feature::FluidPlace);
                 break;
             }
             case NodeType::Region:
@@ -1001,7 +1020,7 @@ void feature_gate(const std::string& solver, const FeatureSet& declared,
     const bool upgraded = !resolved_method.empty() && resolved_method != requested_method;
     const std::string label = upgraded ? solver + "'s '" + resolved_method + "' method" : solver;
     const SupportResult r = feature_set_supports(label, declared, used_lang_features(sn));
-    if (!r.ok) throw UnsupportedError(r.reason);
+    if (!r.ok) throw feature_refusal(r);
 }
 
 /** `%g` for a capacity, so the message reads 2 and not 2.000000. */
@@ -1011,33 +1030,6 @@ inline std::string capacity_str(double v) {
     return os.str();
 }
 
-/**
- * NetworkSolver.checkBindingCapacity (NetworkSolver.m:1172-1228): the shared
- * structural gate for finite station capacity (setCapacity) and finite
- * per-class buffers (classCap), used by the product-form solvers.
- *
- * There is no LINE_QN_FEATURE_LIST enumerator for plain capacity -- it is a
- * NUMBER on a station, not a construct -- so `feature_gate` above cannot see
- * it, and a product-form solver has no representation of a finite buffer.
- * Without this check the solve returns the UNCONSTRAINED answer (QLen=4 where
- * the M/M/1/2 value is 0.8525), which is a wrong number rather than a refusal.
- *
- * The test reads the STATION-level cap/classcap the user set, never the derived
- * `sn.cap`/`sn.classcap`: refresh_capacity gives every closed model a finite
- * derived classcap (the chain population), so an sn-level test would reject
- * every closed model.
- *
- * Only a capacity that can actually BIND is refused. A closed model whose
- * station capacity is at least the total population can never block a job, so
- * the declaration is a no-op and the product-form answer stays exact -- a
- * common idiom is setCapacity(N) on a station of an N-job closed model. The
- * population is infinite for an open class, so any finite capacity an open
- * class reaches binds.
- *
- * Cache models are exempt: a Cache sets classcap=1 on the retrieval queues it
- * builds, and MVA/NC solve those through their cache analyzers rather than as a
- * buffer constraint.
- */
 /**
  * Which solvers to point at when a finite capacity is refused.
  *
@@ -1104,10 +1096,37 @@ bool has_binding_capacity(const NetworkStruct<T>& sn) {
     return !binding_capacity_reason(std::string("solver"), sn).empty();
 }
 
+/**
+ * NetworkSolver.checkBindingCapacity (NetworkSolver.m:1172-1228): the shared
+ * structural gate for finite station capacity (setCapacity) and finite
+ * per-class buffers (classCap), used by the product-form solvers.
+ *
+ * There is no LINE_QN_FEATURE_LIST enumerator for plain capacity -- it is a
+ * NUMBER on a station, not a construct -- so `feature_gate` above cannot see
+ * it, and a product-form solver has no representation of a finite buffer.
+ * Without this check the solve returns the UNCONSTRAINED answer (QLen=4 where
+ * the M/M/1/2 value is 0.8525), which is a wrong number rather than a refusal.
+ *
+ * The test reads the STATION-level cap/classcap the user set, never the derived
+ * `sn.cap`/`sn.classcap`: refresh_capacity gives every closed model a finite
+ * derived classcap (the chain population), so an sn-level test would reject
+ * every closed model.
+ *
+ * Only a capacity that can actually BIND is refused. A closed model whose
+ * station capacity is at least the total population can never block a job, so
+ * the declaration is a no-op and the product-form answer stays exact -- a
+ * common idiom is setCapacity(N) on a station of an N-job closed model. The
+ * population is infinite for an open class, so any finite capacity an open
+ * class reaches binds.
+ *
+ * Cache models are exempt: a Cache sets classcap=1 on the retrieval queues it
+ * builds, and MVA/NC solve those through their cache analyzers rather than as a
+ * buffer constraint.
+ */
 template <class T>
 void check_binding_capacity(const std::string& solver, const NetworkStruct<T>& sn) {
     const std::string reason = binding_capacity_reason(solver, sn);
-    if (!reason.empty()) throw UnsupportedError(reason);
+    if (!reason.empty()) throw UnsupportedError(ErrorKind{"FiniteCapacity"}, reason);
 }
 
 }  // namespace qn

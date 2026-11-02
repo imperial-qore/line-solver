@@ -87,6 +87,22 @@ clearvars; test_prio_identical;
 clearvars; test_spn_basic_open;
 %% spn_open_sevenplaces
 clearvars; test_spn_open_sevenplaces;
+%% spn_fluid_onoff
+clearvars; test_spn_fluid_onoff;
+%% wfnet_and_xor
+clearvars; test_wfnet_and_xor;
+%% wfnet_closed
+clearvars; test_wfnet_closed;
+%% wfnet_nonsp_sound
+clearvars; test_wfnet_nonsp_sound;
+%% wfnet_pnml
+clearvars; test_wfnet_pnml;
+%% wfnet_resource
+clearvars; test_wfnet_resource;
+%% wfnet_serial
+clearvars; test_wfnet_serial;
+%% wfnet_unsound
+clearvars; test_wfnet_unsound;
 
 %% ADVANCED
 %% cdf_respt_closed

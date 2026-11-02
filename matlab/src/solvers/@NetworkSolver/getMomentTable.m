@@ -88,11 +88,11 @@ if nargin < 3
     method = '';
 end
 if ~ischar(method) && ~isstring(method)
-    line_error(mfilename, 'METHOD must be '''', ''exact'' or ''momlin''.');
+    line_error('LINE:input:Argument', mfilename, 'METHOD must be '''', ''exact'' or ''momlin''.');
 end
 method = char(lower(method));
 if ~any(strcmp(method, {'', 'default', 'exact', 'momlin'}))
-    line_error(mfilename, 'Unknown moment method ''%s''. Supported: '''' (auto), ''exact'', ''momlin''.', method);
+    line_error('LINE:unsupported:Method', mfilename, 'Unknown moment method ''%s''. Supported: '''' (auto), ''exact'', ''momlin''.', method);
 end
 if strcmp(method, 'default')
     method = '';
@@ -102,6 +102,10 @@ sn = self.model.getStruct();
 R = sn.nclasses;
 N = sn.njobs;
 
+% see _kb/06-solver-catalog.md for rationale (product-form identity Cov=L dQ/dL)
+if ~sn_has_product_form(sn)
+    line_error('LINE:unsupported:Structure', mfilename, 'getMomentTable requires a product-form model: the moment identity Cov[n,n] = L dQ/dL holds only under product form, so no correct value exists here. Use SolverCTMC (exact distribution) or SolverLDES with setReward for the moments of a non-product-form model.');
+end
 [lambda, D, Np, Z, mu, Ssrv, ~] = sn_get_product_form_params(sn);
 queueIndices = find(sn.nodetype == NodeType.Queue);
 Mq = numel(queueIndices);
@@ -141,7 +145,7 @@ else
     % Purely open BCMP single-server: closed-form geometric/multinomial joint
     % law, no lattice recursion. see _kb/06-solver-catalog.md for rationale
     if any(Ssrv > 1)
-        line_error(mfilename, 'getMomentTable does not support multiserver stations in a purely open model: the queue-length law is not geometric there. Add a closed class, or use a single-server model.');
+        line_error('LINE:unsupported:MultiServer', mfilename, 'getMomentTable does not support multiserver stations in a purely open model: the queue-length law is not geometric there. Add a closed class, or use a single-server model.');
     end
     rho = zeros(Mq, R);
     for ist = 1:Mq
@@ -155,7 +159,7 @@ else
     for ist = 1:Mq
         ri = rhoTot(ist);
         if ri >= 1
-            line_error(mfilename, sprintf('Station %s is unstable (utilization %.4f >= 1); its queue-length moments do not exist.', sn.nodenames{queueIndices(ist)}, ri));
+            line_error('LINE:numerical:Instability', mfilename, sprintf('Station %s is unstable (utilization %.4f >= 1); its queue-length moments do not exist.', sn.nodenames{queueIndices(ist)}, ri));
         end
         if ri <= 0
             continue;
@@ -357,11 +361,15 @@ function order = validateMomentOrder(order, maxorder)
 %
 % Non-integers are rejected on BOTH paths. Rounding them silently would accept
 % [1 2.5] as [1 3], i.e. answer a question that was not asked.
+if ischar(order) || isstring(order)
+    % the natural misreading is getMomentTable('momlin'): the method is the SECOND argument
+    line_error('LINE:input:Argument', mfilename, sprintf('order must be an integer in 1..%d, or a vector of such integers, but got the text ''%s''. The method is the second argument: getMomentTable(order, method), e.g. getMomentTable(2, ''%s'').', maxorder, char(order), char(order)));
+end
 if ~isnumeric(order) || isempty(order) || any(~isfinite(order(:)))
-    line_error(mfilename, sprintf('order must be an integer in 1..%d, or a vector of such integers.', maxorder));
+    line_error('LINE:input:Argument', mfilename, sprintf('order must be an integer in 1..%d, or a vector of such integers.', maxorder));
 end
 if any(order(:) ~= round(order(:))) || any(order(:) < 1) || any(order(:) > maxorder)
-    line_error(mfilename, sprintf('order must be an integer in 1..%d, or a vector of such integers.', maxorder));
+    line_error('LINE:input:Argument', mfilename, sprintf('order must be an integer in 1..%d, or a vector of such integers.', maxorder));
 end
 if isscalar(order)
     order = 1:order;

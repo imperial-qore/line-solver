@@ -11,6 +11,8 @@ import org.apache.commons.math3.complex.Complex;
 import jline.api.lti.Laplace_invert;
 import jline.util.matrix.Matrix;
 
+import jline.io.ErrorId;
+import jline.io.LineUnsupportedException;
 /**
  * Cumulative distribution and density of the first passage time into a target
  * state set: F(t) = 1 - alpha exp(St) 1 and f(t) = alpha exp(St) s0.
@@ -115,7 +117,7 @@ public final class Ctmc_passage_time {
             F = Laplace_invert.laplace_invert_cdf(L, tset, ltiMethod, 0);
             f = Laplace_invert.laplace_invert_pdf(Ld, tset, ltiMethod, 0);
         } else {
-            throw new RuntimeException("ctmc_passage_time: unknown method '" + method
+            throw new LineUnsupportedException(ErrorId.unsupported("Method"), "ctmc_passage_time: unknown method '" + method
                     + "', expected expm or lt");
         }
 

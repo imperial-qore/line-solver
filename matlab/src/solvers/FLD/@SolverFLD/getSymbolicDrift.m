@@ -32,11 +32,7 @@ function [rhs, vars, sys] = getSymbolicDrift(self, options)
 % All rights reserved.
 
 
-% lang='cpp' cannot serve this getter; the reason is named, not blanket.
-if isfield(self.options,'lang') && strcmp(self.options.lang,'cpp')
-    CPPLINE.cppUnsupported(self.name, 'getSymbolicDrift', ...
-        ['the C++ port has no symbolic arithmetic backend']);
-end
+LineBackend.serve(self, 'fldGetSymbolicDrift');
 
 if nargin < 2 || isempty(options)
     options = self.getOptions();
@@ -56,7 +52,7 @@ eps0 = num2char(GlobalConstants.FineTol);
 switch sys.form
     case 'W'
         if ~strcmp(sys.smoothing, 'pnorm')
-            line_error(mfilename, ['The drift of this method scales rates by min(n_i, S_i), ', ...
+            line_error('LINE:unsupported:Analysis', mfilename, ['The drift of this method scales rates by min(n_i, S_i), ', ...
                 'which is not differentiable at n_i = S_i, so it has no Jacobian there. ', ...
                 'Set options.config.pstar to use the p-norm smoothing, or use the ''softmin'' method.']);
         end
@@ -64,14 +60,15 @@ switch sys.form
     case 'J'
         rhs = jform_rhs(sys, vars, eps0);
     otherwise
-        line_error(mfilename, sprintf('unsupported ODE form ''%s''', sys.form));
+        line_error('LINE:unsupported:Analysis', mfilename, sprintf('unsupported ODE form ''%s''', sys.form));
 end
 end
 
 function rhs = wform_rhs(sys, vars, eps0)
 % dx/dt = W' * theta(x) + Alambda, with the p-norm smoothed
 %   theta_s = x_s / (1 + (n_i/S_i)^p_i)^(1/p_i),  theta_s = 0 at a Source,
-% mirroring pnorm_ode in solver_fluid_matrix.
+%   theta_s = x_s at an infinite-server station,
+% mirroring pnorm_theta in solver_fluid_matrix.
 n = sys.nstates;
 theta = cell(1, n);
 for s = 1:n
@@ -83,7 +80,10 @@ for s = 1:n
     ni = stationSum(sys, i, vars, eps0);
     S = sys.S(i);
     p = sys.pstar(i);
-    if S <= 0 || p <= 0
+    % An INF station has no min() to smooth: sys.S holds the population there,
+    % but pnorm_theta keeps theta linear, so the export must too (it used to
+    % smooth the Delay and describe a drift the solver never integrates).
+    if S <= 0 || p <= 0 || sys.isInfStation(i)
         theta{s} = vars{s};
     else
         theta{s} = sprintf('%s/(1 + (%s/%s)^%s)^(1/%s)', vars{s}, ni, ...
@@ -122,7 +122,7 @@ rate = cell(1, sys.nevents);
 for e = 1:sys.nevents
     ftype = sys.factorType{e};
     if ~any(strcmp(ftype, smooth))
-        line_error(mfilename, sprintf(['Event %d scales its rate by the non-smooth factor ', ...
+        line_error('LINE:unsupported:Analysis', mfilename, sprintf(['Event %d scales its rate by the non-smooth factor ', ...
             '''%s'', which has no derivative where the regime switches, so the system has no ', ...
             'Jacobian. Use the ''softmin'' method, or the p-norm smoothing of the ''matrix'' ', ...
             'method.'], e, ftype));

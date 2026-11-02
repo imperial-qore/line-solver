@@ -27,6 +27,9 @@ import jline.VerboseLevel;
  */
 public class EnvBreakdownExample {
 
+    // String.repeat is Java 11; this tree must compile with --release 8.
+    private static final String RULE = new String(new char[70]).replace('\0', '=');
+
     /**
      * Holder class for returning both model and queue from createBaseModel.
      */
@@ -74,9 +77,9 @@ public class EnvBreakdownExample {
      * Example 1: Using addNodeFailureRepair convenience method with node object (recommended).
      */
     public static void example1_basicFailureRepair() {
-        System.out.println("=".repeat(70));
+        System.out.println(RULE);
         System.out.println("Example 1: Using addNodeFailureRepair with node object");
-        System.out.println("=".repeat(70));
+        System.out.println(RULE);
 
         ModelWithQueue modelWithQueue = createBaseModel();
 
@@ -99,9 +102,9 @@ public class EnvBreakdownExample {
      * Example 2: Using separate breakdown and repair calls with node object.
      */
     public static void example2_separateCalls() {
-        System.out.println("=".repeat(70));
+        System.out.println(RULE);
         System.out.println("Example 2: Using separate breakdown and repair calls with node object");
-        System.out.println("=".repeat(70));
+        System.out.println(RULE);
 
         ModelWithQueue modelWithQueue = createBaseModel();
 
@@ -124,9 +127,9 @@ public class EnvBreakdownExample {
      * Example 3: With custom reset policies using node object.
      */
     public static void example3_customResetPolicies() {
-        System.out.println("=".repeat(70));
+        System.out.println(RULE);
         System.out.println("Example 3: With custom reset policies using node object");
-        System.out.println("=".repeat(70));
+        System.out.println(RULE);
 
         ModelWithQueue modelWithQueue = createBaseModel();
 
@@ -156,9 +159,9 @@ public class EnvBreakdownExample {
      * Example 4: Modifying reset policies after creation using node object.
      */
     public static void example4_modifyResetPolicies() {
-        System.out.println("=".repeat(70));
+        System.out.println(RULE);
         System.out.println("Example 4: Modifying reset policies after creation using node object");
-        System.out.println("=".repeat(70));
+        System.out.println(RULE);
 
         ModelWithQueue modelWithQueue = createBaseModel();
 
@@ -187,9 +190,9 @@ public class EnvBreakdownExample {
      * Example 5: Solve the environment model and display results.
      */
     public static void example5_solveEnvironment() throws Exception {
-        System.out.println("=".repeat(70));
+        System.out.println(RULE);
         System.out.println("Example 5: Solving environment model with ENV solver");
-        System.out.println("=".repeat(70));
+        System.out.println(RULE);
 
         ModelWithQueue modelWithQueue = createBaseModel();
 
@@ -249,9 +252,9 @@ public class EnvBreakdownExample {
             example4_modifyResetPolicies();
             example5_solveEnvironment();
 
-            System.out.println("=".repeat(70));
+            System.out.println(RULE);
             System.out.println("All examples completed successfully!");
-            System.out.println("=".repeat(70));
+            System.out.println(RULE);
         } catch (Exception e) {
             System.err.println("Error running examples:");
             e.printStackTrace();

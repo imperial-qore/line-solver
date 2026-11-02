@@ -261,7 +261,7 @@ RootResult<T> root_newton(F f, DF df, const T& x0, const T& tol, unsigned maxite
             return r;
         }
         const T dfx = df(x);
-        if (dfx == zero) throw NumericError("root_newton: the derivative vanished at an iterate");
+        if (dfx == zero) throw NumericError(ErrorKind{"Degenerate"}, "root_newton: the derivative vanished at an iterate");
         const T step = fx / dfx;
         x -= step;
         if (num_abs(T(step)) <= tol) {
@@ -367,7 +367,7 @@ void bracket_expand(F f, const T& a, T& b, unsigned maxdoubling = 200) {
         if (fb == zero || (fb > zero) != (fa > zero)) return;
         b *= two;
     }
-    throw NumericError("bracket_expand: no sign change found while expanding the bracket");
+    throw NumericError(ErrorKind{"NonConvergence"}, "bracket_expand: no sign change found while expanding the bracket");
 }
 
 }  // namespace line

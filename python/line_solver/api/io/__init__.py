@@ -49,6 +49,18 @@ Example usage:
 # Logging utilities
 from .attribution import libraries_used, show_library_attribution, solver_libraries
 from .citations import CITATIONS, citations_for
+from .errors import (
+    LineUnsupportedError,
+    LineUnsupportedValueError,
+    LineNumericalError,
+    LineNumericalValueError,
+    LineInputError,
+    LineExternalError,
+    LineInternalError,
+    error_id,
+    error_id_of,
+    is_error_category,
+)
 from .logging import (
     VerboseLevel,
     LineError,
@@ -67,76 +79,76 @@ from .logging import (
 # Filesystem helpers
 from .sysutils import line_temp_name
 
-# JMT I/O
-from .jmt_io import (
-    JSIMGInfo,
-    jmt2line,
-    jsim2line,
-    jmva2line,
-    parse_jmt,
-    parse_jsim,
-    parse_jmva,
-    qn2jsimg,
-)
+import importlib as _importlib
 
-# JMT Viewers
-from .viewers import (
-    get_jmt_path,
-    jsimg_view,
-    jsimw_view,
-    jmva_view,
-    get_line_viewer_path,
-    line_viewer_view,
-)
+_LAZY_IO_EXPORTS = {
+    # JMT I/O
+    'JSIMGInfo': '.jmt_io',
+    'jmt2line': '.jmt_io',
+    'jsim2line': '.jmt_io',
+    'jmva2line': '.jmt_io',
+    'parse_jmt': '.jmt_io',
+    'parse_jsim': '.jmt_io',
+    'parse_jmva': '.jmt_io',
+    'qn2jsimg': '.jmt_io',
+    # JMT Viewers
+    'get_jmt_path': '.viewers',
+    'jsimg_view': '.viewers',
+    'jsimw_view': '.viewers',
+    'jmva_view': '.viewers',
+    'get_line_viewer_path': '.viewers',
+    'line_viewer_view': '.viewers',
+    # Code generation
+    'qn2python': '.code_gen',
+    'qn2matlab': '.code_gen',
+    'lqn2python': '.code_gen',
+    'lqn2matlab': '.code_gen',
+    'line2python': '.code_gen',
+    'line2matlab': '.code_gen',
+    'sn2python': '.code_gen',
+    'qn2java': '.code_gen',
+    'lqn2java': '.code_gen',
+    'line2java': '.code_gen',
+    # Model converters
+    'qn2line': '.converters',
+    'line2qn': '.converters',
+    'qn2lqn': '.converters',
+    'lqn2qn': '.converters',
+    'mapqn2renv': '.converters',
+    'map2renv': '.converters',
+    'QN2LQN': '.converters',
+    'MAPQN2RENV': '.converters',
+    'MAP2RENV': '.converters',
+    'RandomEnvironmentModel': '.converters',
+    'MMPP2Params': '.converters',
+    # Model adapter
+    'ModelAdapter': '.model_adapter',
+    'DeaggregationInfo': '.model_adapter',
+    'TaggedModelResult': '.model_adapter',
+    'FESAggregationInfo': '.model_adapter',
+    'MMTResult': '.model_adapter',
+    'HTResult': '.model_adapter',
+    'tag_chain': '.model_adapter',
+    'aggregate_chains': '.model_adapter',
+    'remove_class': '.model_adapter',
+    'sort_forks': '.model_adapter',
+    'mmt': '.model_adapter',
+    'ht': '.model_adapter',
+    'paths': '.model_adapter',
+    'paths_cs': '.model_adapter',
+    'find_paths': '.model_adapter',
+    'find_paths_cs': '.model_adapter',
+}
 
-# Code generation
-from .code_gen import (
-    qn2python,
-    qn2matlab,
-    lqn2python,
-    lqn2matlab,
-    line2python,
-    line2matlab,
-    sn2python,
-    qn2java,
-    lqn2java,
-    line2java,
-)
 
-# Model converters
-from .converters import (
-    qn2line,
-    line2qn,
-    qn2lqn,
-    lqn2qn,
-    mapqn2renv,
-    map2renv,
-    QN2LQN,
-    MAPQN2RENV,
-    MAP2RENV,
-    RandomEnvironmentModel,
-    MMPP2Params,
-)
-
-# Model adapter
-from .model_adapter import (
-    ModelAdapter,
-    DeaggregationInfo,
-    TaggedModelResult,
-    FESAggregationInfo,
-    MMTResult,
-    HTResult,
-    tag_chain,
-    aggregate_chains,
-    remove_class,
-    sort_forks,
-    mmt,
-    ht,
-    paths,
-    paths_cs,
-    find_paths,
-    find_paths_cs,
-)
+def __getattr__(name):
+    submod_name = _LAZY_IO_EXPORTS.get(name)
+    if submod_name is not None:
+        mod = _importlib.import_module(submod_name, __name__)
+        val = getattr(mod, name)
+        globals()[name] = val
+        return val
+    raise AttributeError(f"module '{__name__}' has no attribute '{name}'")
 
 __all__ = [
     'libraries_used',
@@ -146,6 +158,16 @@ __all__ = [
     # Logging
     'VerboseLevel',
     'LineError',
+    'LineUnsupportedError',
+    'LineUnsupportedValueError',
+    'LineNumericalError',
+    'LineNumericalValueError',
+    'LineInputError',
+    'LineExternalError',
+    'LineInternalError',
+    'error_id',
+    'error_id_of',
+    'is_error_category',
     'LineLogger',
     'line_printf',
     'line_warning',

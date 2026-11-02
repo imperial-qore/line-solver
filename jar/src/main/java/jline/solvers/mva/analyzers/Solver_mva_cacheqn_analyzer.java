@@ -4,6 +4,7 @@
  */
 package jline.solvers.mva.analyzers;
 
+import jline.util.SerialCopy;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -13,7 +14,6 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Random;
 
 import org.apache.commons.math3.util.FastMath;
 
@@ -25,6 +25,7 @@ import jline.api.cache.Cache_ttl_lrua;
 import jline.api.mc.Dtmc_stochcomp;
 import jline.api.sn.SnRefreshVisits;
 import jline.io.InputOutput;
+import jline.io.ErrorId;
 import jline.io.Ret;
 import jline.lang.NetworkStruct;
 import jline.lang.constant.NodeType;
@@ -38,17 +39,43 @@ import jline.util.matrix.Matrix;
 public final class Solver_mva_cacheqn_analyzer {
     private Solver_mva_cacheqn_analyzer() {}
 
+    /**
+     * Refuses a cache network in which a cache's hit or miss stream enters another cache (setMissCache): the
+     * fixed point isolates each cache against the read stream of the surrounding network, so a cache fed by
+     * another cache's misses would be solved against the wrong arrivals.
+     */
+    public static void refuseChainedCaches(NetworkStruct sn, String solver) {
+        int K = sn.nclasses;
+        for (int ind = 0; ind < sn.nnodes; ind++) {
+            if (sn.nodetype.get(ind) != NodeType.Cache) continue;
+            CacheNodeParam cnp = (CacheNodeParam) sn.nodeparam.get(sn.nodes.get(ind));
+            for (int r = 0; r < K; r++) {
+                int[] outs = {r < cnp.hitclass.length() ? (int) cnp.hitclass.get(r) : -1,
+                        r < cnp.missclass.length() ? (int) cnp.missclass.get(r) : -1};
+                for (int c : outs) {
+                    if (c < 0) continue;
+                    for (int jnd = 0; jnd < sn.nnodes; jnd++) {
+                        if (jnd == ind || sn.nodetype.get(jnd) != NodeType.Cache) continue;
+                        for (int s = 0; s < K; s++) {
+                            if (sn.rtnodes.get(ind * K + c, jnd * K + s) > 0) {
+                                InputOutput.line_error(ErrorId.unsupported("Cache"), InputOutput.mfilename(new Object() {}),
+                                        String.format("%s does not support a cache network in which cache %s feeds cache %s; "
+                                                + "use CTMC, SSA or LDES.", solver, sn.nodenames.get(ind), sn.nodenames.get(jnd)));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     public static MVAResult solver_mva_cacheqn_analyzer(NetworkStruct sn, SolverOptions options) {
+        refuseChainedCaches(sn, "MVA");
         MVAResult res = new MVAResult();
         NetworkStruct snorig = sn;
         String method = options.method;
         try {
-            ByteArrayOutputStream bos = new ByteArrayOutputStream();
-            ObjectOutputStream out = new ObjectOutputStream(bos);
-            out.writeObject(sn);
-            ByteArrayInputStream bis = new ByteArrayInputStream(bos.toByteArray());
-            ObjectInputStream in = new ObjectInputStream(bis);
-            snorig = (NetworkStruct) in.readObject();
+            snorig = (NetworkStruct) SerialCopy.deepCopy(sn);
         } catch (IOException e) {
             InputOutput.line_error(InputOutput.mfilename(new Object() {}),
                     "Could not create a copy of the NetworkStruct in SolverMVACacheQNAnalyzer");
@@ -57,7 +84,6 @@ public final class Solver_mva_cacheqn_analyzer {
                     "Could not create a copy of the NetworkStruct in SolverMVACacheQNAnalyzer");
         }
         sn = snorig;
-        Random random = new Random((long) options.seed);
         int I = sn.nnodes;
         int K = sn.nclasses;
         List<Integer> statefulNodes = new ArrayList<Integer>();
@@ -95,19 +121,22 @@ public final class Solver_mva_cacheqn_analyzer {
 
         List<Integer> inputClass = new ArrayList<Integer>();
         for (int it = 1; it <= options.iter_max; it++) {
-            inputClass = new ArrayList<Integer>();
             for (Integer ind : caches) {
                 CacheNodeParam ch = (CacheNodeParam) sn.nodeparam.get(sn.nodes.get(ind));
                 Matrix hitClass = ch.hitclass;
                 Matrix missClass = ch.missclass;
+                // each cache uses its OWN input classes, as MATLAB find(ch.hitclass)
+                inputClass = new ArrayList<Integer>();
                 for (int i = 0; i < hitClass.getNumCols(); i++) {
                     if (hitClass.get(0, i) != -1.0) {
                         inputClass.add(i);
                     }
                 }
                 if (it == 1) {
+                    // Constant seed, as MATLAB da_cacheqn: the iteration stops at iter_tol, so
+                    // a random start moved the converged point with the seed (BUG-102)
                     for (int i = 0; i < inputClass.size(); i++) {
-                        lambda_1.set(inputClass.get(i), random.nextDouble());
+                        lambda_1.set(inputClass.get(i), 0.5);
                     }
                     lambda = new Matrix(lambda_1);
                     sn.nodetype.set(ind, NodeType.ClassSwitch);
@@ -155,7 +184,13 @@ public final class Solver_mva_cacheqn_analyzer {
                 cacheR.put(ind, R);
                 cacheStrat.put(ind, ((Cache) sn.nodes.get(ind)).getReplacementStrategy());
                 Matrix pij;
+                ReplacementStrategy rs = cacheStrat.get(ind);
                 if ("exact".equals(method)) {
+                    // cache_mva is the exact law of RR/FIFO only, as in Solver_mva_cache_analyzer
+                    if (rs != ReplacementStrategy.RR && rs != ReplacementStrategy.FIFO) {
+                        InputOutput.line_error(ErrorId.unsupported("Cache"), InputOutput.mfilename(new Object() {}),
+                                "MVA does not support exact solution of the specified cache replacement policy.");
+                    }
                     pij = Cache_mva.cache_mva(gamma, m).pij;
                     Matrix newpij = new Matrix(pij.getNumRows(), pij.getNumCols() + 1);
                     for (int i = 0; i < newpij.getNumRows(); i++) {
@@ -169,9 +204,19 @@ public final class Solver_mva_cacheqn_analyzer {
                     }
                     pij = newpij;
                     res.method = "exact";
-                } else {
+                } else if (rs == ReplacementStrategy.RR || rs == ReplacementStrategy.FIFO) {
                     pij = Cache_prob_fpi.cache_prob_fpi(gamma, m);
                     res.method = "default".equals(method) ? "default/fpi" : "fpi";
+                } else if (rs == ReplacementStrategy.LRU) {
+                    pij = Cache_ttl_lrua.cache_ttl_lrua(lambda_cache, R, m);
+                    res.method = "default".equals(method) ? "default/ttl" : "ttl";
+                } else if (rs == ReplacementStrategy.HLRU) {
+                    pij = jline.api.cache.Cache_ttl_hlru.cache_ttl_hlru(lambda_cache, m);
+                    res.method = "default".equals(method) ? "default/ttl" : "ttl";
+                } else {
+                    InputOutput.line_error(ErrorId.unsupported("Cache"), InputOutput.mfilename(new Object() {}),
+                            "MVA does not support approximate solution of the specified cache replacement policy.");
+                    return res;
                 }
                 for (int i = 0; i < missprob.getNumCols(); i++) {
                     missprob.set(ind, i, 0);
@@ -248,6 +293,13 @@ public final class Solver_mva_cacheqn_analyzer {
                 }
             }
             for (Integer ind : caches) {
+                Matrix hitClassInd = ((CacheNodeParam) sn.nodeparam.get(sn.nodes.get(ind))).hitclass;
+                inputClass = new ArrayList<Integer>();
+                for (int i = 0; i < hitClassInd.length(); i++) {
+                    if (hitClassInd.get(i) != -1.0) {
+                        inputClass.add(i);
+                    }
+                }
                 for (int i = 0; i < inputClass.size(); i++) {
                     int r = inputClass.get(i);
                     int c = 0;
@@ -276,11 +328,18 @@ public final class Solver_mva_cacheqn_analyzer {
                     }
                 }
             }
-            if (lambda.sub(lambda_1).elementSum() < options.iter_tol) {
-                res.iter = it;
+            res.iter = it;
+            // MATLAB da_cacheqn drives da_fpi with config.da_norm = norm(d,1),
+            // i.e. the test is sum(abs(lambda - lambda_1)) < iter_tol (not the
+            // signed sum), against a COPY of the previous iterate.
+            double delta = 0.0;
+            for (int i = 0; i < lambda.length(); i++) {
+                delta += Math.abs(lambda.get(i) - lambda_1.get(i));
+            }
+            if (delta < options.iter_tol) {
                 break;
             }
-            lambda_1 = lambda;
+            lambda_1 = new Matrix(lambda);
         }
         res.hitProb = hitprob;
         res.missProb = missprob;

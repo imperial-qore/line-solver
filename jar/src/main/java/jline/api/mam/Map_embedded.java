@@ -17,7 +17,7 @@ public final class Map_embedded {
     /**
      * Computes the embedded discrete-time Markov chain (DTMC) matrix of a MAP.
      *
-     * This method calculates the embedded DTMC matrix by first inverting the negative of the D0 matrix and then multiplying it by the D1 matrix.
+     * Calculates the embedded DTMC matrix by first inverting the negative of the D0 matrix and then multiplying it by the D1 matrix.
      * The resulting matrix represents the probabilities of transitioning between states in the embedded chain.
      *
      * @param D0 the hidden transition matrix of the MAP
@@ -33,7 +33,7 @@ public final class Map_embedded {
     /**
      * Computes the embedded discrete-time Markov chain (DTMC) matrix of a MAP given as a MatrixCell.
      *
-     * This method is a convenience overload that extracts the D0 and D1 matrices from the provided MatrixCell
+     * Convenience overload that extracts the D0 and D1 matrices from the provided MatrixCell
      * and calculates the embedded DTMC matrix.
      *
      * @param MAP the MatrixCell representing the MAP, containing the D0 and D1 matrices

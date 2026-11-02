@@ -1,15 +1,15 @@
 % SF_COMPARE  Compare RAND vs RROBIN dispatching on the same cluster.
 %
 % MVA only handles RAND routing (product-form). For non-product-form
-% policies we use SSA (a discrete-event simulator) with a low sample
-% budget for a quick comparison.
+% policies we use SSA (a discrete-event simulator) with a moderate sample
+% budget, large enough that the two policies are told apart.
 
 clear all
 
 cluster = Cluster().setNumStations(4).setArrivalRate(1.0).setServiceRate(0.4);
 cluster.setScheduling(SchedStrategy.PS);
 
-solverFcn = @(m) SSA(m, 'seed', 23000, 'samples', 2000).getAvgTable();
+solverFcn = @(m) SSA(m, 'seed', 23000, 'samples', 20000).getAvgTable();
 
 policies = [RoutingStrategy.RAND, RoutingStrategy.RROBIN];
 results = cluster.compareDispatching(solverFcn, policies);

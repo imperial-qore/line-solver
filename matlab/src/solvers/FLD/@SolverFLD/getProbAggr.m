@@ -43,25 +43,14 @@ function [Pnir,logPnir] = getProbAggr_impl(self, ist)
 % GETPROBAGGR_IMPL Implementation of GETPROBAGGR; see the wrapper above.
 
 
-% lang='cpp' answers this from -a prob, the probability that a station holds the
-% marginal population of the state the model carries; a prior over several rows
-% is refused by name. See CPPLINE.assertSingleState.
-if isfield(self.options,'lang') && strcmp(self.options.lang,'cpp')
-    CPPLINE.assertSingleState(self.name, 'getProbAggr', self.model);
-    if nargin < 2
-        line_error(mfilename,'getProbAggr requires to pass a parameter the station of interest.');
-    end
-    if ~isnumeric(ist), istc = ist.index; else, istc = ist; end
-    Pnir = CPPLINE.probEntry(CPPLINE.probAggr(self.name, self.model, self.options), ...
-        'ProbAggr', istc, self.name, 'getProbAggr');
-    if nargout > 1
-        logPnir = log(Pnir);
-    end
+if nargin >= 2, args = {ist}; else, args = {}; end
+[served, Pnir, logPnir] = LineBackend.serve(self, 'fldGetProbAggr', args{:});
+if served
     return
 end
 
 if nargin<2 %~exist('ist','var')
-    line_error(mfilename,'getProbAggr requires to pass a parameter the station of interest.');
+    line_error('LINE:input:Argument', mfilename,'getProbAggr requires to pass a parameter the station of interest.');
 end
 if isempty(self.result)
     self.runAnalyzer;
@@ -70,7 +59,7 @@ end
 % initialized, and State.toMarginal indexes the phase block off its width.
 sn = self.getStruct;
 if ist > sn.nstations
-    line_error(mfilename,'Station number exceeds the number of stations in the model.');
+    line_error('LINE:input:Argument', mfilename,'Station number exceeds the number of stations in the model.');
 end
 Q = self.result.Avg.Q;
 N = sn.njobs;

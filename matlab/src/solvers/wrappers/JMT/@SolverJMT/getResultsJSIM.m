@@ -11,7 +11,7 @@ if exist(filePath,'file')
     Pref.Str2Num = 'always';
     parsed = xml_read(filePath,Pref);
 else
-    line_error(mfilename,'JMT did not output a result file, the simulation has likely failed.');
+    line_error('LINE:external:JMT', mfilename,'JMT did not output a result file, the simulation has likely failed.');
 end
 self.result.('solver') = getName(self);
 self.result.('model') = parsed.ATTRIBUTE;

@@ -97,7 +97,7 @@ std::vector<T> comomrm_bidiag(const std::vector<T>& L, const std::vector<int>& N
                 if (k < static_cast<std::size_t>(Nt)) {
                     const std::size_t j = static_cast<std::size_t>(Nt) - k;  // 1 .. Nt
                     if (mu[j - 1] == zero)
-                        throw NumericError("comomrm_bidiag: a load-dependent rate is zero");
+                        throw NumericError(ErrorKind{"Degenerate"}, "comomrm_bidiag: a load-dependent rate is zero");
                     acc += L[r] * num_traits<T>::from_int(static_cast<long>(j)) / mu[j - 1] *
                            h[k + 1];
                 }

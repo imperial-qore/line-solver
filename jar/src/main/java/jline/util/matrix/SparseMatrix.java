@@ -603,7 +603,7 @@ public class SparseMatrix extends BaseMatrix {
 
     /**
      * Returns the underlying EJML sparse matrix data structure.
-     * This method provides direct access to the internal data for subclasses.
+     * Provides direct access to the internal data for subclasses.
      *
      * @return the underlying {@link DMatrixSparseCSC} instance
      */
@@ -613,7 +613,7 @@ public class SparseMatrix extends BaseMatrix {
 
     /**
      * Sets the underlying EJML sparse matrix data structure.
-     * This method allows subclasses to replace the internal data.
+     * Allows subclasses to replace the internal data.
      *
      * @param newData the new {@link DMatrixSparseCSC} instance to use
      */

@@ -105,6 +105,20 @@
 namespace line {
 namespace mva {
 
+/**
+ * Why method 'erlanga' cannot answer this model's patience, or "". Erlang A is
+ * the M/M/s/r+M chain: it is defined for an EXPONENTIAL patience and reads only
+ * its rate, so an Erlang, HyperExp or PH law would be answered as an exponential
+ * of the same mean; 'mgisrgi' takes it. The gate, the method list and the
+ * analyzer ask this same predicate (MATLAB SolverMVA.supportsQueueingSystem).
+ */
+template <class T>
+std::string mva_erlanga_patience_reason(const qn::NetworkStruct<T>& L) {
+    const std::string why = api::sn_patience_exp_refusal(L);
+    if (why.empty()) return why;
+    return why + " Use method 'mgisrgi', which takes any Markovian patience.";
+}
+
 /** What the dispatch returns: the metrics plus the algorithm that produced them. */
 template <class T>
 struct DispatchResult {
@@ -263,7 +277,7 @@ DispatchResult<T> solver_mva_qsys_analyzer(const qn::NetworkStruct<T>& L, const 
     // branches stay exact. Guarding the body (not just a static_assert) is what
     // lets mva_dispatch<Rational> compile at all.
     if constexpr (!num_traits<T>::has_transcendental) {
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_mva_qsys_analyzer: the open queueing-system closed forms need transcendental "
             "arithmetic; rerun this model with --arith double or --arith real");
     } else {
@@ -283,8 +297,16 @@ DispatchResult<T> solver_mva_qsys_analyzer(const qn::NetworkStruct<T>& L, const 
     const double k = L.stations[q - 1].nservers;
     const unsigned ku = std::isfinite(k) ? static_cast<unsigned>(std::llround(k)) : 1u;
     const T ca = num_traits<T>::from_double(std::sqrt(num_traits<T>::to_double(L.scv(src - 1, 0))));
-    const T cs = num_traits<T>::from_double(std::sqrt(num_traits<T>::to_double(L.scv(q - 1, 0))));
+    T cs = num_traits<T>::from_double(std::sqrt(num_traits<T>::to_double(L.scv(q - 1, 0))));
     const bool ca1 = std::fabs(num_traits<T>::to_double(ca) - 1.0) < 1e-12;
+    // The closed forms below are FCFS results. Under Poisson arrivals PS (and
+    // single-class DPS/GPS, which reduce to it) with any number of servers, and
+    // LCFS-PR with one server, are insensitive: the mean sojourn time depends on
+    // the service law only through its mean, so the M/M/1 or M/M/k value is exact.
+    const qn::SchedStrategy qsched = L.stations[q - 1].sched;
+    if (ca1 && (qsched == qn::SchedStrategy::PS || qsched == qn::SchedStrategy::DPS ||
+                qsched == qn::SchedStrategy::GPS || (qsched == qn::SchedStrategy::LCFSPR && k == 1)))
+        cs = T(1);
     const bool cs1 = std::fabs(num_traits<T>::to_double(cs) - 1.0) < 1e-12;
 
     // Finite-capacity loss branch (M/M/1/K with tail drop), the ONE finite
@@ -295,7 +317,7 @@ DispatchResult<T> solver_mva_qsys_analyzer(const qn::NetworkStruct<T>& L, const 
     // exactly this shape for every other method, so the two must agree.
     if (sn_is_mm1k_loss(L)) {
         if (opt.method == "exact")
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Method"},
                 "solver_mva_qsys_analyzer: M/M/1/K tail-drop is solved by the approximate "
                 "'mg1k.mgs' method (MacGregor Smith); it is not available under method='exact'. "
                 "Use the default method, or SolverCTMC/SolverNC for an exact result");
@@ -337,6 +359,10 @@ DispatchResult<T> solver_mva_qsys_analyzer(const qn::NetworkStruct<T>& L, const 
 
     // Empty unless the queue reneges.
     const api::PatienceHandles<T> hpat = api::sn_patience_handles(L, q - 1, 0);
+    {
+        const std::string patWhy = api::sn_patience_refusal(L, q - 1, 0);
+        if (!patWhy.empty()) throw UnsupportedError(ErrorKind{"Structure"}, "solver_mva_qsys_analyzer: " + patWhy);
+    }
 
     std::string method = amva_method_alias(opt.method);
     if (method == "exact") {
@@ -345,7 +371,7 @@ DispatchResult<T> solver_mva_qsys_analyzer(const qn::NetworkStruct<T>& L, const 
         else if (ca1 && ku == 1) method = "mg1";
         else if (cs1 && ku == 1) method = "gm1";
         else
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"NonExponential"},
                 "solver_mva_qsys_analyzer: no exact closed form for this queueing system "
                 "(neither arrivals nor service are exponential, or it has several servers)");
     } else if (method == "default") {
@@ -379,10 +405,15 @@ DispatchResult<T> solver_mva_qsys_analyzer(const qn::NetworkStruct<T>& L, const 
             Uq = d.utilization;
         } else {
             if (!hpat.present)
-                throw UnsupportedError("solver_mva_qsys_analyzer: method '" + method +
+                throw UnsupportedError(ErrorKind{"Reneging"}, "solver_mva_qsys_analyzer: method '" + method +
                                        "' needs a reneging patience law on the queue");
+            if (method == "erlanga") {
+                // Erlang A is defined for an exponential patience only, never its mean rate
+                const std::string why = mva_erlanga_patience_reason(L);
+                if (!why.empty()) throw UnsupportedError(ErrorKind{"Structure"}, "solver_mva_qsys_analyzer: " + why);
+            }
             const qsys::QsysAbandonResult<T> ab =
-                (method == "erlanga" || hpat.isExponential)
+                hpat.isExponential
                     // Exponential patience makes the state-dependent
                     // approximation exact, so take the exact chain either way.
                     ? qsys::qsys_erlanga(lambda, mu, hpat.rate, ku, room)
@@ -507,7 +538,7 @@ DispatchResult<T> solver_mva_qsys_analyzer(const qn::NetworkStruct<T>& L, const 
             }
         }
     } else {
-        throw UnsupportedError("solver_mva_qsys_analyzer: method '" + method +
+        throw UnsupportedError(ErrorKind{"Topology"}, "solver_mva_qsys_analyzer: method '" + method +
                                "' is not available for a model with one station and one class");
     }
 
@@ -601,7 +632,7 @@ DispatchResult<T> solver_mva_dps_exact(const qn::NetworkStruct<T>& L, const MvaO
     // The truncated-chain M/M/1-DPS closed form (qsys_mm1_dps) needs
     // transcendental arithmetic; refuse by name under exact/Rational.
     if constexpr (!num_traits<T>::has_transcendental) {
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_mva_dps_exact: the exact DPS closed form needs transcendental arithmetic; "
             "rerun this model with --arith double or --arith real");
     } else {
@@ -647,7 +678,7 @@ DispatchResult<T> solver_mva_dps_exact(const qn::NetworkStruct<T>& L, const MvaO
  * Port of `solver_mvald_analyzer.m`: the load-dependent branch.
  *
  * `exact` and `mva` take the exact load-dependent recursion; `default` takes it
- * too on a small closed product-form model, mirroring the default-to-exact
+ * too on a small closed or an all-open product-form model, mirroring the default-to-exact
  * upgrade the non-LD analyzer applies; everything else goes to the AMVA, whose
  * lld and cd terms are now in place.
  */
@@ -668,7 +699,7 @@ DispatchResult<T> solver_mvald_analyzer(const qn::NetworkStruct<T>& L, const Mva
 
     if (method == "exact" || method == "mva") {
         if (has_cd_or_jd)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"ClassDependence"},
                 "solver_mvald_analyzer: there is no exact class-/joint-dependent solver in MVA");
         DispatchResult<T> out;
         out.sol = solver_mvald(L, opt);
@@ -677,20 +708,23 @@ DispatchResult<T> solver_mvald_analyzer(const qn::NetworkStruct<T>& L, const Mva
     }
     if (!(method == "default" || method == "amva" || method == "qd" || method == "lin" ||
           method == "qdlin"))
-        throw UnsupportedError("solver_mvald_analyzer: the '" + method +
+        throw UnsupportedError(ErrorKind{"Method"}, "solver_mvald_analyzer: the '" + method +
                                "' method is not supported by the load-dependent MVA solver");
 
     if (method == "default" && !has_cd_or_jd) {
         double Nsum = 0.0;
-        bool integral = true, finite = true;
+        bool integral = true, finite = true, all_open = !L.classes.empty();
         for (const qn::JobClass& c : L.classes) {
+            if (std::isfinite(c.population)) all_open = false;
             if (!std::isfinite(c.population)) finite = false;
             else {
                 Nsum += c.population;
                 if (c.population != std::floor(c.population)) integral = false;
             }
         }
-        if (finite && integral && L.nchains <= 4 && Nsum <= 20.0 && L.has_product_form()) {
+        // An all-open product-form LD network is a set of independent birth-death queues, solved exactly for
+        // free; AMVA evaluates alpha at the mean queue length (M/M/3 as alpha=[1,2,3] gave 4.0, exact 4.989).
+        if (((finite && integral && L.nchains <= 4 && Nsum <= 20.0) || all_open) && L.has_product_form()) {
             DispatchResult<T> out;
             out.sol = solver_mvald(L, opt);
             out.actualmethod = "exact";
@@ -733,7 +767,7 @@ DispatchResult<T> solver_mva_qsys_sizebased_analyzer(const qn::NetworkStruct<T>&
     // The M/G/1 size-based closed forms (SRPT/PSJF/FB/LRPT/SETF) evaluate
     // transcendentals; refuse by name under exact/Rational.
     if constexpr (!num_traits<T>::has_transcendental) {
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_mva_qsys_sizebased_analyzer: the M/G/1 size-based closed forms need "
             "transcendental arithmetic; rerun this model with --arith double or --arith real");
     } else {
@@ -790,7 +824,7 @@ DispatchResult<T> solver_mva_qsys_sizebased_analyzer(const qn::NetworkStruct<T>&
             actual = "mg1.setf";
             break;
         default:
-            throw UnsupportedError(std::string("solver_mva_qsys_sizebased_analyzer: ") +
+            throw UnsupportedError(ErrorKind{"SchedStrategy"}, std::string("solver_mva_qsys_sizebased_analyzer: ") +
                                    lang::sched_to_text(sched) + " is not a size-based discipline");
     }
 
@@ -835,7 +869,7 @@ DispatchResult<T> solver_mva_marie_analyzer(const qn::NetworkStruct<T>& L, const
     // Marie's decomposition fits a Coxian per isolated station (square roots) and
     // stops on a tolerance; refuse by name under exact/Rational.
     if constexpr (!num_traits<T>::has_transcendental) {
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_mva_marie_analyzer: Marie's aggregation-decomposition needs transcendental "
             "arithmetic; rerun this model with --arith double or --arith real");
     } else {
@@ -845,12 +879,12 @@ DispatchResult<T> solver_mva_marie_analyzer(const qn::NetworkStruct<T>& L, const
 
     for (std::size_t c = 0; c < C; ++c)
         if (!std::isfinite(d.Nchain[c]))
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"OpenClass"},
                 "solver_mva_marie_analyzer: the 'marie' method supports closed models only; this "
                 "model has open classes");
     for (const auto& nd : L.nodes)
         if (nd.nodetype == qn::NodeType::Source)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"OpenClass"},
                 "solver_mva_marie_analyzer: the 'marie' method supports closed models only; this "
                 "model has a Source");
 
@@ -864,7 +898,7 @@ DispatchResult<T> solver_mva_marie_analyzer(const qn::NetworkStruct<T>& L, const
         }
         if (!(sc == qn::SchedStrategy::FCFS || sc == qn::SchedStrategy::PS ||
               sc == qn::SchedStrategy::LCFSPR))
-            throw UnsupportedError(std::string("solver_mva_marie_analyzer: the 'marie' method "
+            throw UnsupportedError(ErrorKind{"SchedStrategy"}, std::string("solver_mva_marie_analyzer: the 'marie' method "
                                                "supports FCFS, PS, LCFSPR and Delay stations "
                                                "only; station '") +
                                    L.stations[i].name + "' is " + lang::sched_to_text(sc));
@@ -892,7 +926,7 @@ DispatchResult<T> solver_mva_marie_analyzer(const qn::NetworkStruct<T>& L, const
         }
     }
     if (C > 1 && multiserver)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"MultiServer"},
             "solver_mva_marie_analyzer: the 'marie' method supports multiserver stations for "
             "single-chain models only");
 
@@ -973,7 +1007,7 @@ DispatchResult<T> mva_dispatch(const qn::NetworkStruct<T>& L, const MvaOptions& 
         for (const auto& c : L.classes)
             if (std::isinf(c.population)) open = true;
         if (open)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"OpenClass"},
                 "SolverMVA supports shortest-job-next (SJF) scheduling only in closed models, the "
                 "conditional waiting time equation being a population recursion. Use SolverLDES, "
                 "or SolverMVA with SRPT or PSJF for the preemptive size-based open queue");
@@ -1011,7 +1045,7 @@ DispatchResult<T> mva_dispatch(const qn::NetworkStruct<T>& L, const MvaOptions& 
             return oout;
         }
         if (has_oi_station)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"SchedStrategy_OI"},
                 "SolverMVA supports order-independent (OI) and pass-and-swap (PAS) stations only "
                 "through its exact order-independent analyzer, which requires method 'default' or "
                 "'exact' (got '" + opt.method +
@@ -1134,7 +1168,7 @@ DispatchResult<T> mva_dispatch(const qn::NetworkStruct<T>& L, const MvaOptions& 
                                     "sb.upper",  "sb.lower",  "mw.upper", "mw.lower"};
     for (const char* b : kBounds)
         if (method == b)
-            throw UnsupportedError("SolverMVA: bound methods have moved to SolverBA; use "
+            throw UnsupportedError(ErrorKind{"Method"}, "SolverMVA: bound methods have moved to SolverBA; use "
                                    "SolverBA with method '" +
                                    method + "'");
 

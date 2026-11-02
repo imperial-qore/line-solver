@@ -149,12 +149,23 @@ for i=1:getNumberOfNodes(self)
                             end
                         end
                     end
+                    % Fluid arcs without a fluid place still need a solver that
+                    % reads them, so they raise FluidPlace too.
+                    if ismethod(self.nodes{i},'hasFluidArcs') && self.nodes{i}.hasFluidArcs()
+                        self.setUsedLangFeature('FluidPlace');
+                    end
                 case 'Place'
                     self.setUsedLangFeature('Storage');
                     self.setUsedLangFeature('Linkage');
                     self.setUsedLangFeature('Place');
                     if isprop(self.nodes{i},'queueing') && ~isempty(self.nodes{i}.queueing) && self.nodes{i}.queueing
                         self.setUsedLangFeature('QueueingPlace');
+                    end
+                    % A fluid place (FSPN) holds a real level that only solvers
+                    % declaring FluidPlace read; every other solver would answer
+                    % the token net alone and drop the fluid without a word.
+                    if isprop(self.nodes{i},'fluid') && ~isempty(self.nodes{i}.fluid) && self.nodes{i}.fluid
+                        self.setUsedLangFeature('FluidPlace');
                     end
             end
         end

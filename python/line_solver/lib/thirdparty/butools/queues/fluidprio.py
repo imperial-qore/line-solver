@@ -290,7 +290,7 @@ def FluidPrioQueue(Q, R, d, *args, prec=1e-14, erlMaxOrder=200, classes=None):
                     FLPn = [pi]
                     iTerm = la.inv(ml.ones((N, 1)) * pi - Q)
                     for n in range(1, val + 1):
-                        sumP = float(np.sum(FLDv[n])) + n * float((-FLDv[n - 1] + FLPn[n - 1] * Rk / lambda_[kk]) * iTerm * R[kk, :].T)
+                        sumP = float(np.sum(FLDv[n])) + n * float(np.sum((-FLDv[n - 1] + FLPn[n - 1] * Rk / lambda_[kk]) * iTerm * R[kk, :].T))
                         P = sumP * pi + n * (-FLPn[n - 1] * Rk + FLDv[n - 1] * lambda_[kk]) * iTerm
                         FLPn.append(P)
                         fldMoms[n - 1] = (-1) ** n * float(np.sum(P))

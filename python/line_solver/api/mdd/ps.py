@@ -74,7 +74,7 @@ def mdd_ps(mu, P, servers, N, options: Optional[Dict] = None) -> Dict:
         if not (servers[i] == 1 or np.isinf(servers[i])):
             line_error('mdd_ps',
                        'station %d has %g servers; only processor sharing (1) and infinite server '
-                       '(inf) have a per-phase-count encoding here' % (i + 1, servers[i]))
+                       '(inf) have a per-phase-count encoding here' % (i + 1, servers[i]), error_id='LINE:unsupported:MultiServer')
         pr = proc[i] if i < len(proc) else None
         D0[i], D1[i], _, h[i] = _service_law(pr, mu[i], i)
         if h[i] == 1 and (pr is None or (isinstance(pr, (list, tuple)) and len(pr) == 0)):

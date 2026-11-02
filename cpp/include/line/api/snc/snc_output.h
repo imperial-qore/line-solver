@@ -38,7 +38,7 @@ namespace snc {
  * @param theta Chernoff parameter, theta > 0
  */
 inline Env snc_output(const Env& arv, const Env& srv, double theta) {
-    if (theta <= 0) throw UnsupportedError("snc_output: theta must be positive");
+    if (theta <= 0) throw InputError(ErrorKind{"Argument"}, "snc_output: theta must be positive");
     if (!std::isfinite(arv.rho) || !std::isfinite(srv.rho) || srv.rho <= arv.rho)
         return Env{std::numeric_limits<double>::infinity(), arv.rho};
     return Env{arv.sigma + srv.sigma -

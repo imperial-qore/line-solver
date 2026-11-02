@@ -8,7 +8,7 @@
  % @brief Computes cache normalizing constant via importance sampling
  %
  % @details
- % This function estimates the normalizing constant for cache models using
+ % Estimates the normalizing constant for cache models using
  % Monte Carlo importance sampling. It provides an alternative to exact
  % enumeration (cache_erec) and saddle-point approximation (cache_spm)
  % that scales better for large item counts while providing confidence bounds.

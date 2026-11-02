@@ -10,11 +10,13 @@ function h = sn_patience_handles(sn, ist, r)
 % MAP/PH pair in sn.impatienceProc, from which both are available in closed
 % form.
 %
-% Returns [] when the station-class pair has no reneging patience configured,
+% Returns [] when the station-class pair has no Markovian reneging patience,
 % otherwise a struct with fields ccdf, pdf, hazard (function handles), mean,
-% isExponential and rate.
+% isExponential and rate. A NON-MARKOVIAN law (Det, Gamma, ...) has no pair and
+% also returns []: it is refused by name (SN_PATIENCE_REFUSAL), never replaced
+% by an exponential of the same mean, as it was before 2026-10-22.
 %
-% See also: python/line_solver/api/sn/patience.py
+% See also: sn_patience_refusal, python/line_solver/api/sn/patience.py
 
 % Copyright (c) 2012-2026, Imperial College London
 % All rights reserved.
@@ -46,16 +48,6 @@ if isfield(sn, 'impatienceProc') && ~isempty(sn.impatienceProc) ...
 end
 
 if isempty(pair)
-    if rate <= 0
-        return
-    end
-    % Only the rate is on record, so the law is exponential by construction.
-    h = struct('ccdf', @(t) exp(-rate*t), ...
-        'pdf', @(t) rate*exp(-rate*t), ...
-        'hazard', @(t) rate*ones(size(t)), ...
-        'mean', 1/rate, ...
-        'isExponential', true, ...
-        'rate', rate);
     return
 end
 

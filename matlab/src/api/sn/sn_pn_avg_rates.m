@@ -18,14 +18,15 @@
  % gave RespT 1.6243 where Little's law on tokens gives 0.7119, which is the
  % value SolverJMT measures.
  %
- % This function rescales the Place rows to tokens:
+ % Rescales the Place rows to tokens:
  %
  %   TN(p,k)  tokens consumed from the Place per unit time
  %   AN(p,k)  tokens produced into the Place per unit time
  %   RN(p,k)  QN(p,k) / TN(p,k), Little's law over the Place
  %
  % Rows that do not belong to a Place are returned untouched, so a mixed
- % Queue/Place model keeps its queueing metrics. When the firing rates cannot
+ % Queue/Place model keeps its queueing metrics, and so are the rows of a FLUID
+ % place, which report a level rather than tokens. When the firing rates cannot
  % be recovered from the throughputs the inputs are returned unchanged rather
  % than replaced by a guess.
  %
@@ -68,6 +69,12 @@ R = sn.nclasses;
 for pp = 1:length(placeNodes)
     ist = sn.nodeToStation(placeNodes(pp));
     if ~(ist > 0)
+        continue
+    end
+    % A FLUID place holds a level that no token arc touches; its row is the
+    % level and outflow the solver measured, and there is no token count to
+    % convert it to.
+    if sn_is_fluid_place(sn, placeNodes(pp))
         continue
     end
     for k = 1:R

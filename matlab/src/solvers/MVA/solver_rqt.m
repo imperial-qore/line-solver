@@ -39,10 +39,10 @@ function [Q,U,R,T,C,X,lG,totiter] = solver_rqt(sn, options)
 % reads here is the sentence that kept the row off the report.
 [rqtOk, rqtReason] = SolverMVA.supportsSingleClassOpen(sn, 'rqt');
 if ~rqtOk
-    line_error(mfilename, rqtReason);
+    line_error('LINE:unsupported:Structure', mfilename, rqtReason);
 end
 if any(isfinite(sn.njobs))
-    line_error(mfilename, 'RQT supports open networks only (no closed classes).');
+    line_error('LINE:unsupported:ClosedClass', mfilename, 'RQT supports open networks only (no closed classes).');
 end
 
 M = sn.nstations;
@@ -72,7 +72,7 @@ for i = 1:M
 end
 srcList = find(isSource);
 if isempty(srcList)
-    line_error(mfilename, 'RQT requires an open network with a Source station.');
+    line_error('LINE:unsupported:ClosedClass', mfilename, 'RQT requires an open network with a Source station.');
 end
 src = srcList(1);
 qstat = find(~isSource);

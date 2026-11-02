@@ -47,6 +47,7 @@
 #include <string>
 #include <vector>
 
+#include "line/api/qsys/qsys_mmk.h"
 #include "line/api/npfqn/npfqn_nonexp_approx.h"
 #include "line/api/pfqn/pfqn_nc.h"
 #include "line/lang/qn/network_struct.h"
@@ -144,7 +145,7 @@ NcSolution<T> solver_nc(const qn::NetworkStruct<T>& sn, const NcSolverOptions& o
     if constexpr (!num_traits<T>::has_transcendental) {
         (void)sn;
         (void)opt;
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_nc: the normalizing-constant analyzer forms X = exp(lG(N-1_c) - lG(N)) and "
             "needs transcendental arithmetic; this backend has none");
     } else {
@@ -177,13 +178,13 @@ NcSolution<T> solver_nc(const qn::NetworkStruct<T>& sn, const NcSolverOptions& o
         }
         if (!lcfsStat.empty() && !lcfsprStat.empty()) {
             if (lcfsStat.size() != 1 || lcfsprStat.size() != 1)
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"SchedStrategy_LCFS"},
                     "solver_nc: LCFS NC requires exactly one LCFS and one LCFS-PR station");
             for (std::size_t c = 0; c < C; ++c) {
                 double nc_pop = 0.0;
                 for (std::size_t r : sn.inchain[c]) nc_pop += sn.classes[r - 1].population;
                 if (std::isinf(nc_pop))
-                    throw UnsupportedError(
+                    throw UnsupportedError(ErrorKind{"OpenClass"},
                         "solver_nc: LCFS NC requires a closed queueing network");
             }
             // The closed form places every job on one boundary-crossing sequence,
@@ -192,7 +193,7 @@ NcSolution<T> solver_nc(const qn::NetworkStruct<T>& sn, const NcSolverOptions& o
                 const std::size_t sf = sn.stateful_of_station(i) - 1;
                 for (std::size_t r = 0; r < K; ++r)
                     if (sn.rt(sf * K + r, sf * K + r) > zero)
-                        throw UnsupportedError(
+                        throw UnsupportedError(ErrorKind{"SchedStrategy_LCFS"},
                             "solver_nc: LCFS NC does not support self-loops at stations");
             }
             out = solver_nc_lcfsqn(sn, opt, lcfsStat[0], lcfsprStat[0]);
@@ -211,7 +212,7 @@ NcSolution<T> solver_nc(const qn::NetworkStruct<T>& sn, const NcSolverOptions& o
             return out;
         }
         if (!lcfsStat.empty())
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"SchedStrategy_LCFS"},
                 "solver_nc: LCFS scheduling requires a paired LCFS-PR station");
 
         const std::vector<double> Nchain = detail::chain_population(sn);
@@ -433,6 +434,20 @@ NcSolution<T> solver_nc(const qn::NetworkStruct<T>& sn, const NcSolverOptions& o
                     for (std::size_t i = 0; i < M; ++i) {
                         T load = zero;
                         for (std::size_t o : openChains) load += lambda[o] * d.Lchain(i, o);
+                        // In an OPEN product-form network a station with c servers has the
+                        // exact M/M/c marginal, split over the classes by their offered load
+                        // (solver_nc.m). The mixed expression reads c only in its
+                        // denominator: an open M/M/3 (lambda 1.2, mu 1) came out at 2.0
+                        // against 1.294.
+                        if (closedChains.empty() && std::isfinite(nservers[i]) && nservers[i] > 1.0) {
+                            if (load > zero && d.Lchain(i, r) > zero) {
+                                const T W = qsys::qsys_mmk(load, one, static_cast<unsigned>(nservers[i])).W;
+                                Qchain(i, r) = T(W * load * lambda[r] * d.Lchain(i, r) / load);
+                            } else {
+                                Qchain(i, r) = zero;
+                            }
+                            continue;
+                        }
                         const T den =
                             std::isinf(nservers[i])
                                 ? one
@@ -487,7 +502,7 @@ NcSolution<T> solver_nc(const qn::NetworkStruct<T>& sn, const NcSolverOptions& o
         }
 
         if (it == 0)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Option"},
                 "solver_nc: the analyzer made no pass; iter_max must be at least one");
 
         Matrix<T> Q = cls.Q, U = cls.U, R = cls.R, Tp = cls.Tp;

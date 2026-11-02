@@ -127,8 +127,10 @@ MvaResult<T> pfqn_mva(const Matrix<T>& L, const std::vector<int>& N, const Matri
                     res.CN(i, s) = L(i, s) * (multi[i] + qarv);
                     ctot += res.CN(i, s);
                 }
-                if (ctot == zero) throw NumericError("pfqn_mva: zero total residence time");
-                res.XN[s] = num_traits<T>::from_int(n[s]) / ctot;
+                // a class with no jobs in this population has no rate, whatever its
+                // demands: a chain of zero population and zero demand is not degenerate
+                if (ctot == zero && n[s] > 0) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_mva: zero total residence time");
+                res.XN[s] = n[s] > 0 ? num_traits<T>::from_int(n[s]) / ctot : zero;
                 for (std::size_t i = 0; i < M; ++i) {
                     res.QN(i, s) = res.XN[s] * res.CN(i, s);
                     Q[idx * M + i] += res.QN(i, s);
@@ -157,7 +159,7 @@ MvaResult<T> pfqn_mva(const Matrix<T>& L, const std::vector<int>& N, const Matri
                     }
                 if (prefixFull && suffixEmpty) {
                     const T& x = res.XN[static_cast<std::size_t>(last_nnz)];
-                    if (x == zero) throw NumericError("pfqn_mva: zero throughput on the G path");
+                    if (x == zero) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_mva: zero throughput on the G path");
                     res.G /= x;
                 }
             }
@@ -179,11 +181,12 @@ MvaResult<T> pfqn_mva(const Matrix<T>& L, const std::vector<int>& N, const Matri
  * sum, so the recursion has to carry per-class queue lengths that pfqn_mva does not
  * need. Closed single-server models only.
  *
- * The discounted arrival-instant queue is floored at the in-service component, as in
- * lqns MVA::queueOnly_adjusted, so the correction damps itself out as a station
- * saturates. That is a self-limiting guard, NOT a hard capacity test:
- * sum_s XN[s]*L(i,s) <= mi[i] is still asserted nowhere.
- * See git show 8bad654e7:_kb/log.md.
+ * The discount splits each class's queue at the in-service component, as lqns
+ * MVA::queueOnly_adjusted does: the queue-only part max(ILw*Qc-Uc, 0) is floored at
+ * zero, and the in-service part is discounted on its own as ILw*Uc. Flooring the whole
+ * term at Uc instead cancelled the correction wherever a class holds one customer
+ * (Qc == Uc), i.e. every task-layer chain (BUGS.md BUG-103).
+ * sum_s XN[s]*L(i,s) <= mi[i] is asserted nowhere.
  *
  * @param L  (M x R) service demands
  * @param N  (R) population per class
@@ -261,7 +264,7 @@ MvaResult<T> pfqn_mva_ilock(const Matrix<T>& L, const std::vector<int>& N, const
     std::vector<T> Q(total * M, zero);
     // per-class queue lengths, needed by the interlock
     std::vector<T> Qc(total * M * R, zero);
-    // per-class in-service component, the interlock's floor
+    // per-class in-service component, where the interlock splits each queue
     std::vector<T> Uc(total * M * R, zero);
 
     std::vector<int> n(R, 0);
@@ -271,26 +274,61 @@ MvaResult<T> pfqn_mva_ilock(const Matrix<T>& L, const std::vector<int>& N, const
         for (int v : n) npop += v;
         if (npop > 0) {
             const std::size_t idx = pop_index(n, prods);
+            // Arrival-instant queues seen at this level, in full and discounted, as lqns
+            // MVA::queueOnly_adjusted splits them: the queue-only part max(ILw*Qc-Uc, 0)
+            // floored at zero plus the in-service part ILw*Uc.
+            Matrix<T> qfull(M, R, zero), qdisc(M, R, zero);
             for (std::size_t s = 0; s < R; ++s) {
                 // empty-class zero-population-row rationale: see _kb/03-api-layer.md (cpp port notes: pfqn)
                 const std::size_t idx_1s = n[s] > 0 ? idx - prods[s] : 0;
-                T ctot = Zsum[s];
-                for (std::size_t i = 0; i < M; ++i) {
-                    T qarv = zero;
+                for (std::size_t i = 0; i < M; ++i)
                     for (std::size_t r = 0; r < R; ++r) {
-                        // In-service protection, as in lqns MVA::queueOnly_adjusted: the
-                        // discount bites on the WAITING part only, never on the job already
-                        // in service, so it damps itself out as the station saturates.
-                        const T disc = ILw(s, r) * Qc[(idx_1s * M + i) * R + r];
+                        const T qc = Qc[(idx_1s * M + i) * R + r];
                         const T inSvc = Uc[(idx_1s * M + i) * R + r];
-                        qarv += disc > inSvc ? disc : inSvc;
+                        const T wait = T(ILw(s, r) * qc - inSvc);
+                        qfull(i, s) += qc;
+                        qdisc(i, s) += T((wait > zero ? wait : zero) + ILw(s, r) * inSvc);
                     }
-                    res.CN(i, s) = L(i, s) * (multi[i] + qarv);
-                    ctot += res.CN(i, s);
+            }
+            // THE DISCOUNT MAY NOT TAKE A STATION PAST ITS CAPACITY. Two classes that each
+            // remove the other's interlocked share, in service included, break Little's law
+            // at the station: two single-thread tasks on one PS processor reported Util 1.02,
+            // a throughput above the demand bound lqsim sits on (BUGS.md BUG-107). The full
+            // discount is kept where feasible, else the largest feasible fraction of it.
+            auto level = [&](const T& theta, std::vector<T>& X, Matrix<T>& C) -> bool {
+                for (std::size_t s = 0; s < R; ++s) {
+                    T ctot = Zsum[s];
+                    for (std::size_t i = 0; i < M; ++i) {
+                        C(i, s) = L(i, s) * (multi[i] + qfull(i, s) - theta * (qfull(i, s) - qdisc(i, s)));
+                        ctot += C(i, s);
+                    }
+                    if (ctot == zero)
+                        throw NumericError(ErrorKind{"Degenerate"}, "pfqn_mva_ilock: zero total residence time");
+                    X[s] = num_traits<T>::from_int(n[s]) / ctot;
                 }
-                if (ctot == zero) throw NumericError("pfqn_mva_ilock: zero total residence time");
-                res.XN[s] = num_traits<T>::from_int(n[s]) / ctot;
                 for (std::size_t i = 0; i < M; ++i) {
+                    T u = zero;
+                    for (std::size_t s = 0; s < R; ++s) u += X[s] * L(i, s);
+                    if (num_traits<T>::to_double(u) > num_traits<T>::to_double(multi[i]) * (1.0 + 1e-12))
+                        return false;
+                }
+                return true;
+            };
+            std::vector<T> Xl(R, zero);
+            Matrix<T> Cl(M, R, zero);
+            if (!level(one, Xl, Cl)) {
+                double lo = 0.0, hi = 1.0;
+                for (int it = 0; it < 60; ++it) {
+                    const double mid = 0.5 * (lo + hi);
+                    if (level(num_traits<T>::from_double(mid), Xl, Cl)) lo = mid;
+                    else hi = mid;
+                }
+                level(num_traits<T>::from_double(lo), Xl, Cl);
+            }
+            for (std::size_t s = 0; s < R; ++s) {
+                res.XN[s] = Xl[s];
+                for (std::size_t i = 0; i < M; ++i) {
+                    res.CN(i, s) = Cl(i, s);
                     res.QN(i, s) = res.XN[s] * res.CN(i, s);
                     Q[idx * M + i] += res.QN(i, s);
                     Qc[(idx * M + i) * R + s] = res.QN(i, s);

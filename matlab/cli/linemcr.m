@@ -1,6 +1,6 @@
 function ret = linemcr(varargin)
 % LINEMCR is the main (wrapper) script of the LINECLI tool
-% This function receives the model and solves it
+% Receives the model and solves it
 %
 % Copyright (c) 2012-2026, Imperial College London
 % All rights reserved.

@@ -251,7 +251,7 @@ def laplace_invert_gaver_stehfest(F: Callable[[float], float], t: float,
     """
     Invert Laplace transform using Gaver-Stehfest method.
 
-    This method only works for real-valued Laplace transforms.
+    Only works for real-valued Laplace transforms.
 
     Args:
         F: Laplace transform function F(s) (real)

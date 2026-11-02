@@ -33,11 +33,20 @@ def cache_sojourn_clock(D0, pie, lam, t0=0.0):
     return {'A': A, 'phi0': phi0, 'c': c}
 
 
-def cache_sojourn_ode(drift, t0, t1, x0, clock, rtol=1e-8, atol=1e-10):
+def cache_sojourn_ode(drift, t0, t1, x0, clock=None, rtol=1e-8, atol=1e-10):
     """Integrate dx/dt = drift(x) over [t0, t1] from x0 together with the clock and
-    return dict(xbar=..., wtot=...); xbar is None when wtot is not positive."""
+    return dict(tout=..., xtraj=..., xbar=..., wtot=...); xbar is None when wtot is
+    not positive. tout is the integrator's own (adaptive) grid and xtraj the
+    occupancy trajectory (dim x nt), as MATLAB's [tout, xtraj, sj].
+
+    When ``clock`` is None the integration is the plain drift (MATLAB: sj = []),
+    and the dict carries only tout and xtraj (xbar and wtot are None)."""
     x0 = np.asarray(x0, dtype=float).ravel()
     n = x0.size
+    if clock is None:
+        sol = solve_ivp(lambda _t, x: drift(x), (t0, t1), x0, method='LSODA',
+                        rtol=rtol, atol=atol)
+        return {'tout': sol.t, 'xtraj': sol.y, 'xbar': None, 'wtot': None}
     A = np.asarray(clock['A'], dtype=float)
     c = np.asarray(clock['c'], dtype=float).ravel()
     phi0 = np.asarray(clock['phi0'], dtype=float).ravel()
@@ -55,4 +64,4 @@ def cache_sojourn_ode(drift, t0, t1, x0, clock, rtol=1e-8, atol=1e-10):
     z1 = sol.y[:, -1]
     wtot = float(z1[-1])
     xbar = z1[n + nph:n + nph + n] / wtot if wtot > 0 else None
-    return {'xbar': xbar, 'wtot': wtot}
+    return {'tout': sol.t, 'xtraj': sol.y[:n, :], 'xbar': xbar, 'wtot': wtot}

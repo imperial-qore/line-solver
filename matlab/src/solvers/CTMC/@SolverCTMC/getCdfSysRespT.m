@@ -2,12 +2,8 @@ function RD = getCdfSysRespT(self)
 % RD = GETCDFRESPT()
 %global GlobalConstants.FineTol
 
-% lang='cpp' takes the per-chain system law from line-cli, which computes it in
-% the SAME -a cdf payload as the per-station curves (solve_ctmc_cdf calls both
-% solver_ctmc_cdf_respt and solver_ctmc_cdf_sys_respt off one tagged-chain
-% solve). It is the same quantity this function builds below.
-if isfield(self.options,'lang') && strcmp(self.options.lang,'cpp')
-    RD = CPPLINE.cdfSysRespT(self.name, self.model, self.options);
+[served, RD] = LineBackend.serve(self, 'ctmcGetCdfSysRespT');
+if served
     return
 end
 

@@ -19,23 +19,15 @@ if nargin < 2 || isempty(useCTMC)
     useCTMC = false;
 end
 
-sens = [];
-try
-    s = opt.sens.openSensitivities(model);
-    if ~isempty(s)
-        sens = s;
-        return;
-    end
-    sens = opt.sens.closedSensitivities(model);
-catch
-    sens = [];
+% The three branches answer [] themselves when they do not apply (and the CTMC
+% one when the state space is unavailable), so an error from them is a fault.
+sens = opt.sens.openSensitivities(model);
+if ~isempty(sens)
+    return;
 end
+sens = opt.sens.closedSensitivities(model);
 
 if isempty(sens) && useCTMC
-    try
-        sens = opt.sens.ctmcSensitivities(model);
-    catch
-        sens = [];
-    end
+    sens = opt.sens.ctmcSensitivities(model);
 end
 end

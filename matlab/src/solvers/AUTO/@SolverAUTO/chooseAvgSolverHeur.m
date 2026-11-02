@@ -38,7 +38,7 @@ switch class(self.model)
                 self.CANDIDATE_CTMC, self.CANDIDATE_SSA]);
         end
         if isempty(solver)
-            line_error(mfilename,'No solver supports this model');
+            line_error('LINE:unsupported:Structure', mfilename,'No solver supports this model');
         end
     case 'LayeredNetwork'
         % A layered cache model needs the NC layer solver: the cache layer is
@@ -56,7 +56,7 @@ switch class(self.model)
                 self.CANDIDATE_LN_MAM, self.CANDIDATE_LN_FLUID]);
         end
         if isempty(solver)
-            line_error(mfilename,'No LayeredNetwork solver available');
+            line_error('LINE:unsupported:Structure', mfilename,'No LayeredNetwork solver available');
         end
     case 'Environment'
         % The blending method is transient-based: it restarts each stage from
@@ -67,7 +67,7 @@ switch class(self.model)
         solver = self.chooseSolverRanked([self.CANDIDATE_ENV_FLUID, ...
             self.CANDIDATE_ENV_MVA, self.CANDIDATE_ENV_NC]);
         if isempty(solver)
-            line_error(mfilename,'No Environment solver available');
+            line_error('LINE:unsupported:Structure', mfilename,'No Environment solver available');
         end
 end
 end

@@ -393,7 +393,7 @@ class State:
             s = np.atleast_2d(np.asarray(s, dtype=float))
             nonpreemptive = {SchedStrategy.FCFS, SchedStrategy.SIRO,
                              SchedStrategy.LCFS, SchedStrategy.HOL,
-                             SchedStrategy.POLLING}
+                             SchedStrategy.LCFSPRIO, SchedStrategy.POLLING}
             for ist in range(sn.nstations):
                 if sn.nservers[ist] > 0:
                     if np.sum(s[ist, :]) > sn.nservers[ist]:

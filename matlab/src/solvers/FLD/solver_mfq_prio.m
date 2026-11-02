@@ -47,7 +47,7 @@ xvec_it = {zeros(size(sn.state{1}, 2), 1)};
 % ---- topology ----
 [isSingleQueue, fluidInfo] = fluid_is_single_queue(sn);
 if ~isSingleQueue
-    line_error(mfilename, 'MFQ-prio requires single-queue topology: %s', fluidInfo.errorMsg);
+    line_error('LINE:unsupported:Topology', mfilename, 'MFQ-prio requires single-queue topology: %s', fluidInfo.errorMsg);
 end
 sourceIdx = fluidInfo.sourceStation;
 queueIdx  = fluidInfo.queueStation;

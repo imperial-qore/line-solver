@@ -8,7 +8,7 @@
  % @brief Computes miss rates for a cache system
  %
  % @details
- % This function computes various miss rate metrics for a cache system
+ % Computes various miss rate metrics for a cache system
  % with given item popularity distribution and cache capacity.
  %
  % @par Syntax:

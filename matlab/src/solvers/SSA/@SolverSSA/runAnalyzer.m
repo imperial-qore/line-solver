@@ -6,6 +6,9 @@ T0=tic;
 if nargin<2 %~exist('options','var')
     options = self.getOptions;
 end
+if strcmp(options.method,'mlmc')
+    error('LINE:MLMC:Getter','SSA MLMC estimates finite-horizon rewards; use getTranReward.');
+end
 % Wall-clock time-budget launch marker (see options.timeout / lineTimeoutExceeded)
 options.timeout_tic = T0;
 
@@ -90,23 +93,20 @@ switch options.lang
                         options.verbose = VerboseLevel.SILENT;
                         actualmethod = 'parallel';
                 end
-                jmodel = LINE2JLINE(self.model);
-                M = jmodel.getNumberOfStations;
-                R = jmodel.getNumberOfClasses;
-                tic;
-                jsolver = JLINE.SolverSSA(jmodel, options);
-                % getAvgTable(true) is the UNFILTERED grid, and the reshape below needs it:
-                % the no-argument getter DROPS every (station,class) cell whose six metrics
-                % are all zero, so on a model with a disabled pair it returns fewer than M*R
-                % entries and reshape(...,R,M) errors out. MATLAB applies its own filter when
-                % the table is PRINTED, so the bridge must carry the whole grid, zeros included.
-                [QN,UN,RN,WN,AN,TN] = JLINE.arrayListToResults(jsolver.getAvgTable(true));
-
                 % see _kb/06-solver-catalog.md for rationale (SSA lang=java transient trajectory)
-                if nargout > 1
-                    jres = jsolver.result;
+                trajectory = nargout > 1;
+                if trajectory
+                    cacheMode = 'none';
+                else
+                    cacheMode = 'hitclass';
+                end
+                res = JavaBackend().getAvg(self, options, 'Cache', cacheMode, ...
+                    'SysMetrics', ~trajectory, 'ConfInt', confintEnabled && ~trajectory);
+                runtime = res.runtime;
+                if trajectory
+                    jres = res.jsolver.result;
                     if isempty(jres.tranSysState)
-                        line_error(mfilename,'SSA transient trajectory unavailable from JLINE (serial analyzer required).');
+                        line_error('LINE:unsupported:Backend', mfilename,'SSA transient trajectory unavailable from JLINE (serial analyzer required).');
                     end
                     tranSysState = cell(1, sn.nstateful + 1);
                     tranSysState{1} = JLINE.from_jline_matrix(jres.tranSysState.get(java.lang.Integer(0)));
@@ -115,89 +115,11 @@ switch options.lang
                     end
                     tranSync = JLINE.from_jline_matrix(jres.tranSync);
                     tranSync = tranSync(:)';
-                    % see _kb/06-solver-catalog.md for rationale (SSA lang=java transient trajectory)
-                    runtime = jsolver.result.runtime;
                     return;
                 end
-                CN = JLINE.from_jline_matrix(jsolver.getAvgSysRespT());
-                XN = JLINE.from_jline_matrix(jsolver.getAvgSysTput());
-                runtime = jsolver.result.runtime;
-                QN = reshape(QN',R,M)';
-                UN = reshape(UN',R,M)';
-                RN = reshape(RN',R,M)';
-                TN = reshape(TN',R,M)';
-                WN = reshape(WN',R,M)';
-                AN = reshape(AN',R,M)';
-                % Extract cache hit/miss probabilities from Java model
-                for ind = 1:sn.nnodes
-                    if sn.nodetype(ind) == NodeType.Cache
-                        hitRatioVec = JLINE.from_jline_matrix(jmodel.getNodeByIndex(ind-1).getHitRatio());
-                        missRatioVec = JLINE.from_jline_matrix(jmodel.getNodeByIndex(ind-1).getMissRatio());
-                        hitClass = self.model.nodes{ind}.getHitClass;
-                        nk = length(hitClass);
-                        hitprob = zeros(1, nk);
-                        missprob = zeros(1, nk);
-                        for k = 1:nk
-                            if hitClass(k) > 0 && k <= length(hitRatioVec)
-                                hitprob(k) = hitRatioVec(k);
-                                missprob(k) = missRatioVec(k);
-                            end
-                        end
-                        self.model.nodes{ind}.setResultHitProb(hitprob);
-                        self.model.nodes{ind}.setResultMissProb(missprob);
-                    end
-                end
-                if any(sn.nodetype == NodeType.Cache)
-                    self.model.refreshStruct(true);
-                end
-                self.setAvgResults(QN,UN,RN,TN,AN,WN,CN,XN,runtime);
-
-                % Extract confidence intervals from Java solver results
-                if confintEnabled
-                    result = jsolver.result;
-                    % Helper to check for non-null Java objects
-                    isValidMatrix = @(x) ~isempty(x) && isa(x, 'jline.util.matrix.Matrix');
-                    if isValidMatrix(result.QNCI)
-                        QNCI = JLINE.from_jline_matrix(result.QNCI);
-                        QNCI = reshape(QNCI', R, M)';
-                    else
-                        QNCI = [];
-                    end
-                    if isValidMatrix(result.UNCI)
-                        UNCI = JLINE.from_jline_matrix(result.UNCI);
-                        UNCI = reshape(UNCI', R, M)';
-                    else
-                        UNCI = [];
-                    end
-                    if isValidMatrix(result.RNCI)
-                        RNCI = JLINE.from_jline_matrix(result.RNCI);
-                        RNCI = reshape(RNCI', R, M)';
-                    else
-                        RNCI = [];
-                    end
-                    if isValidMatrix(result.TNCI)
-                        TNCI = JLINE.from_jline_matrix(result.TNCI);
-                        TNCI = reshape(TNCI', R, M)';
-                    else
-                        TNCI = [];
-                    end
-                    if isValidMatrix(result.ANCI)
-                        ANCI = JLINE.from_jline_matrix(result.ANCI);
-                        ANCI = reshape(ANCI', R, M)';
-                    else
-                        ANCI = [];
-                    end
-                    if isValidMatrix(result.WNCI)
-                        WNCI = JLINE.from_jline_matrix(result.WNCI);
-                        WNCI = reshape(WNCI', R, M)';
-                    else
-                        WNCI = [];
-                    end
-                    % Store CI results
-                    self.setAvgResultsCI(QNCI, UNCI, RNCI, TNCI, ANCI, WNCI, [], []);
-                end
+                LineBackend.store(self, res);
             otherwise
-                line_error(mfilename, ['the ',options.method',' method is not available.']);
+                line_error('LINE:unsupported:Method', mfilename, ['the ',options.method',' method is not available.']);
         end
     case 'matlab'
         line_debug(options, 'SSA: using lang=matlab');

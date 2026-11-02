@@ -80,7 +80,7 @@ for i= 1:sn.nnodes
             fprintf(fid,'\t\tRouter node%d = new Router(model, "%s"); // Dummy node, class switching is embedded in the routing matrix P \n',i,sn.nodenames{i});
         otherwise
             % Cache, Logger, Place and Transition carry state this generator does not write; refuse rather than drop the node
-            line_error(mfilename, sprintf('QN2JAVA cannot generate code for node %s of type %s.', sn.nodenames{i}, NodeType.toText(sn.nodetype(i))));
+            line_error('LINE:unsupported:Node', mfilename, sprintf('QN2JAVA cannot generate code for node %s of type %s.', sn.nodenames{i}, NodeType.toText(sn.nodetype(i))));
     end
 end
 %% write classes

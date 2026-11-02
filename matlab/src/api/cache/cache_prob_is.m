@@ -8,7 +8,7 @@
  % @brief Computes cache hit probabilities via importance sampling
  %
  % @details
- % This function estimates cache hit probability distribution using
+ % Estimates cache hit probability distribution using
  % Monte Carlo importance sampling. For each item i, it estimates the
  % probability that item i is cached at level j (hit) or not cached (miss).
  %

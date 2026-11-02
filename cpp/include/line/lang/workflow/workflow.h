@@ -325,7 +325,7 @@ public:
                 const double quorum = num_traits<T>::to_double(prec.pre_params[0]);
                 const double nb = static_cast<double>(prec.pre_acts.size());
                 if (quorum > 0.0 && quorum < nb)
-                    throw UnsupportedError(
+                    throw UnsupportedError(ErrorKind{"JoinPartial"},
                         "AND-join with quorum " + std::to_string(static_cast<long>(quorum)) +
                         " of " + std::to_string(static_cast<long>(nb)) +
                         " is not supported by Workflow: a partial join is not the maximum of the "

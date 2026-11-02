@@ -8,7 +8,7 @@
  % @brief Solves level-dependent QBD processes using matrix continued fractions
  %
  % @details
- % This function implements Algorithm 1 from "A Simple Algorithm for the Rate
+ % Implements Algorithm 1 from "A Simple Algorithm for the Rate
  % Matrices of Level-Dependent QBD Processes" by Phung-Duc, Masuyama, Kasahara,
  % and Takahashi (2010), QTNA Conference.
  %

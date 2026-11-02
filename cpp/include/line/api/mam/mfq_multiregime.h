@@ -247,7 +247,7 @@ inline MultiRegimeResult mfq_multiregime(const std::vector<Matrix<double>>& Q,
             try {
                 iQzz = inverse(negQzz);
             } catch (const NumericError&) {
-                throw NumericError(
+                throw NumericError(ErrorKind{"Instability"},
                     "mfq_multiregime: the zero-drift states of a regime form a closed set, so the "
                     "fluid can be trapped at a constant level and the regime has no stationary "
                     "law");
@@ -281,7 +281,7 @@ inline MultiRegimeResult mfq_multiregime(const std::vector<Matrix<double>>& Q,
             else if (s.T(i, i) > 0.0) ++npos;
         }
         if (nzero + nneg + npos != Nn)
-            throw NumericError(
+            throw NumericError(ErrorKind{"Degenerate"},
                 "mfq_multiregime: the spectrum of a regime could not be split into zero, negative "
                 "and positive parts");
 
@@ -459,7 +459,7 @@ inline MultiRegimeResult mfq_multiregime(const std::vector<Matrix<double>>& Q,
                 ++p;
             }
     if (p != Neq)
-        throw NumericError(
+        throw NumericError(ErrorKind{"Singular"},
             "mfq_multiregime: the boundary conditions do not close the system; check that the "
             "feedback rates Rt satisfy the model's continuity requirements");
 

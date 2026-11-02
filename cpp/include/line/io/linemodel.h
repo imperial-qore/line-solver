@@ -68,9 +68,9 @@ LineModel<T> linemodel_from_json(const nlohmann::json& root) {
     if (mtype == "Workflow") return LineModel<T>(build_workflow_from_json<T>(root));
     if (mtype == "Environment") return LineModel<T>(build_environment_from_json<T>(root));
     if (mtype.empty())
-        throw InputError("linemodel_load: the document's model declares no 'type'; expected "
+        throw InputError(ErrorKind{"Format"}, "linemodel_load: the document's model declares no 'type'; expected "
                          "Network, LayeredNetwork, Workflow or Environment");
-    throw UnsupportedError("linemodel_load: Unsupported model type: " + mtype);
+    throw UnsupportedError(ErrorKind{"Import"}, "linemodel_load: Unsupported model type: " + mtype);
 }
 
 /**
@@ -81,12 +81,12 @@ LineModel<T> linemodel_from_json(const nlohmann::json& root) {
 template <class T>
 LineModel<T> linemodel_load(const std::string& path) {
     std::ifstream in(path.c_str());
-    if (!in) throw InputError("linemodel_load: cannot open " + path);
+    if (!in) throw InputError(ErrorKind{"File"}, "linemodel_load: cannot open " + path);
     nlohmann::json root;
     try {
         in >> root;
     } catch (const nlohmann::json::parse_error& e) {
-        throw InputError("linemodel_load: malformed JSON in " + path + ": " + e.what());
+        throw InputError(ErrorKind{"Format"}, "linemodel_load: malformed JSON in " + path + ": " + e.what());
     }
     return linemodel_from_json<T>(root);
 }

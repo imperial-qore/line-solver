@@ -8,7 +8,7 @@
  % @brief Computes residence times from response times
  %
  % @details
- % This function converts response times to residence times by accounting
+ % Converts response times to residence times by accounting
  % for visit ratios at each station.
  %
  % @par Syntax:

@@ -1,7 +1,7 @@
 [tool.poetry]
 name = "line-solver"
-version = "3.0.8.0"
-description = "Open source queueing theory solvers"
+version = "3.0.9.0"
+description = "Simulation and algorithms for queueing theory"
 authors = [
     "Giuliano Casale <g.casale@imperial.ac.uk>"
 ]
@@ -68,6 +68,8 @@ pytest-xdist = "^3.6.1"
 nbformat = "^5.10.4"
 nbconvert = "^7.16.6"
 ipykernel = "^6.30.1"
+# Runs the [tool.ruff.lint] BLE001/S110 check below: ruff check --select BLE001,S110 line_solver
+ruff = "^0.16.10"
 
 [tool.poetry.scripts]
 line = "line_solver.cli:main"
@@ -99,3 +101,9 @@ filterwarnings = [
     "ignore:Importing from numpy.matlib is deprecated:PendingDeprecationWarning",
     "ignore:State space truncation may cause inaccurate results:UserWarning",
 ]
+
+# BLE001 (blind except) and S110 (try-except-pass) keep exceptions from being swallowed:
+# a fault must surface, not become a silent default. A broad except kept on purpose
+# (a CLI/MCP boundary, a reported fallback) carries `# noqa: BLE001` with its reason.
+[tool.ruff.lint]
+extend-select = ["BLE001", "S110"]

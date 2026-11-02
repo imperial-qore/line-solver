@@ -322,13 +322,13 @@ MamFjParams<T> mam_fj_extract_params(const qn::NetworkStruct<T>& L, const MamFjI
     for (std::size_t r = 1; r <= L.nclasses; ++r) {
         fj::FjProcType at, st;
         if (!fj_detail::to_fj_proc_type(L.service[src - 1][r - 1].type, at))
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Distribution"},
                 "SolverMAM: the arrival process of class '" + L.classes[r - 1].name +
                 "' is " + lang::process_to_text(L.service[src - 1][r - 1].type) +
                 ", and the FJ_codes approximation is defined for Exp, HyperExp(2), Erlang(2) and "
                 "MAP(2) arrivals only");
         if (!fj_detail::to_fj_proc_type(L.service[q0 - 1][r - 1].type, st))
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Distribution"},
                 "SolverMAM: the branch service process of class '" + L.classes[r - 1].name +
                 "' is " + lang::process_to_text(L.service[q0 - 1][r - 1].type) +
                 ", and the FJ_codes approximation is defined for Exp, HyperExp(2) and Erlang(2) "
@@ -438,7 +438,7 @@ mva::MvaSolution<T> solver_mam_fj(const qn::NetworkStruct<T>& L, const MamOption
                                   std::vector<std::vector<T> >* percentiles_out) {
     const MamFjInfo info = mam_fj_is_homogeneous(L);
     if (!info.ok)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Fork"},
             "SolverMAM: model '" + L.name +
             "' is not a homogeneous fork-join network (" + info.why +
             "). The reference routes such a model to solver_mam_basic_mmap, the MMAP fork-join "
@@ -446,7 +446,7 @@ mva::MvaSolution<T> solver_mam_fj(const qn::NetworkStruct<T>& L, const MamOption
     if constexpr (!std::is_same<T, double>::value) {
         (void)opt;
         (void)percentiles_out;
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "SolverMAM: the FJ_codes fork-join engine solves a non-symmetric algebraic Riccati "
             "equation by an ORDERED REAL SCHUR factorization and two Sylvester equations of order "
             "(C + 1) m^2 ma by Bartels-Stewart, all of which are LAPACK and therefore double only. "

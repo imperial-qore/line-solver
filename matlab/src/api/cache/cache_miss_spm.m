@@ -8,7 +8,7 @@
  % @brief Computes cache miss rates using saddle-point approximation
  %
  % @details
- % This function computes global, per-user, and per-item miss rates for
+ % Computes global, per-user, and per-item miss rates for
  % cache models using the saddle-point method (SPM).
  %
  % @par Syntax:

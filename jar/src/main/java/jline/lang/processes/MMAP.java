@@ -21,7 +21,7 @@ import java.io.Serializable;
  * - ...
  * - Dk: rate matrix for transitions generating type-k arrivals
  *
- * This class is an alias for MarkedMAP, providing a consistent naming convention
+ * Alias for MarkedMAP, providing a consistent naming convention
  * with other distribution classes in LINE.
  */
 public class MMAP extends MarkedMAP implements Serializable {

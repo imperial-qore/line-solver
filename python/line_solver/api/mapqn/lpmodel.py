@@ -23,6 +23,7 @@ from scipy.sparse import coo_matrix
 from typing import Dict, List, Optional, Tuple
 
 from .solution import MapqnSolution
+from line_solver.api.io.errors import LineNumericalError
 
 
 class LinearConstraint:
@@ -350,11 +351,11 @@ class MapqnLpModel:
                 method=method,
                 options={'maxiter': 100000},
             )
-        except Exception as e:
-            raise RuntimeError("LP solver failed: %s" % (e,))
+        except Exception as e:  # noqa: BLE001 - wrap-and-raise
+            raise LineNumericalError("LP solver failed: %s" % (e,), error_id='LINE:numerical:Infeasible')
 
         if not result.success:
-            raise RuntimeError("LP optimization failed: %s" % (result.message,))
+            raise LineNumericalError("LP optimization failed: %s" % (result.message,), error_id='LINE:numerical:Infeasible')
 
         objective_value = result.fun if minimize else -result.fun
         x = result.x

@@ -107,7 +107,7 @@ for r=1:numOfClasses
                 javaClass = 'jmt.engine.random.Uniform';
                 javaParClass = 'jmt.engine.random.UniformPar';
             otherwise
-                line_error(mfilename, sprintf('Unsupported impatience distribution type: %s', ProcessType.toText(procType)));
+                line_error('LINE:unsupported:Reneging', mfilename, sprintf('Unsupported impatience distribution type: %s', ProcessType.toText(procType)));
         end
         end
 

@@ -69,7 +69,7 @@ Map<T> mmpp2_fit3(const T& E1, const T& E2, const T& E3, const T& G2, const T& g
         const T DISC = (pw(E3,2)-12*pw(E1,3)*SCV*E3+6*pw(E1,3)*G2*E3-6*G2*SCV*pw(E1,3)*E3+18*G2*pw(SCV,3)*pw(E1,6)-
                           18*pw(E1,6)*G2*pw(SCV,2)+9*pw(E1,6)*pw(G2,2)+36*pw(E1,6)*pw(SCV,2)+18*pw(E1,6)*G2*SCV-18*pw(E1,6)*
                           SCV*pw(G2,2)+9*pw(E1,6)*pw(SCV,2)*pw(G2,2)-18*pw(E1,6)*G2);
-        if (DISC < zero) throw NumericError("mmpp2_fit3: negative moment discriminant");
+        if (DISC < zero) throw NumericError(ErrorKind{"Infeasible"}, "mmpp2_fit3: negative moment discriminant");
         const T SQ = num_sqrt(DISC);
         mu00 = G2*(-4*E3*G2+4*(-3*pw(E1,3)*G2+3*pw(E1,3)*G2*SCV-6*pw(E1,3)*SCV+E3+SQ)/(-3*pw(E1,3)*pw(SCV,2)-
                6*pw(E1,3)*SCV-3*pw(E1,3)+2*E3)*E3*G2-18*pw(E1,3)*(-3*pw(E1,3)*G2+3*pw(E1,3)*G2*SCV-6*pw(E1,3)*

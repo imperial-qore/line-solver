@@ -210,7 +210,7 @@ classdef MarkedMAP < MarkovModulated
             if mmap_isfeasible(MarkedMAP)
                 [X,C] = mmap_sample(MarkedMAP,n);
             else
-                line_error(mfilename,'This process is infeasible (negative rates).');
+                line_error('LINE:input:Argument', mfilename,'This process is infeasible (negative rates).');
             end
         end
 

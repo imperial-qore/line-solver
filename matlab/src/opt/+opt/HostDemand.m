@@ -3,7 +3,7 @@ classdef HostDemand < opt.DecisionVariable
     % (continuous). The processor-layer service rate is mu = 1/D; this is the
     % primary LQN tuning knob (analogous to ServiceRate for a flat station).
     % Exposes the partial-sensitivity gradient hooks
-    % (sensKey/sensMetricTargets/rateJacobian/decodeJacobian). Mirrors
+    % (sensKeys/sensMetricTargets/rateJacobian/decodeJacobian). Mirrors
     % native-Python HostDemand.
 
     properties
@@ -56,13 +56,34 @@ classdef HostDemand < opt.DecisionVariable
         % ---- partial-sensitivity gradient hooks ---------------------------
 
         function k = sensKey(obj, model)
-            % Row key 'Station||JobClass' in the per-layer sensitivity table.
+            % Row key 'Station||JobClass' in the per-layer sensitivity table
+            % (the 'srvn.cs' spelling; sensKeys is what the caller reads).
             % Host-layer rows are (Layer=processor, Station=processor,
             % JobClass=activity); the value is d(metric)/d(service rate).
             k = '';
             proc = opt.Layered.activityProcessorName(model, obj.activity);
             if isempty(proc), return; end
             k = [proc '||' obj.activity];
+        end
+
+        function ks = sensKeys(obj, model)
+            % Candidate row keys of this variable, most specific first. The LN
+            % method decides how a host layer names its classes: 'srvn.cs' after
+            % the ACTIVITY, 'srvn.ph' (what the 'srvn' default resolves to on
+            % every model that admits it) collapses each caller into ONE
+            % phase-type class named after the TASK. Both spellings are returned
+            % so the gradient reads the table the solver actually produced. The
+            % task row is coarser (one row for every activity of the task), a
+            % further bias that 'fd'/'partial_plus_fd' correct. Mirrors
+            % native-Python HostDemand.sensKeys and C++ sensitivity_keys.
+            ks = {};
+            proc = opt.Layered.activityProcessorName(model, obj.activity);
+            if isempty(proc), return; end
+            ks = {[proc '||' obj.activity]};
+            task = opt.Layered.activityTaskName(model, obj.activity);
+            if ~isempty(task) && ~strcmp(task, obj.activity)
+                ks{end+1} = [proc '||' task];
+            end
         end
 
         function targets = sensMetricTargets(obj, model)

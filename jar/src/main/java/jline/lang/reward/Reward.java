@@ -107,7 +107,6 @@ public class Reward {
      * Queue length reward: number of jobs of a given class at a node.
      *
      * @param node     the station
-     * @param jobClass the job class
      * @return a serializable reward descriptor
      */
     public static RewardDescriptor queueLength(final Node node, final JobClass jobClass) {
@@ -149,7 +148,6 @@ public class Reward {
      * Utilization reward: min(class jobs, nservers) at a node.
      *
      * @param node     the station
-     * @param jobClass the job class
      * @return a serializable reward descriptor
      */
     public static RewardDescriptor utilization(final Node node, final JobClass jobClass) {

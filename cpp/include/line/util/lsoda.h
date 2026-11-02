@@ -135,11 +135,11 @@ struct LsodaSolution {
     std::string method = "adams";
 
     const std::vector<double>& final_state() const {
-        if (y.empty()) throw NumericError("LsodaSolution: no state was recorded");
+        if (y.empty()) throw NumericError(ErrorKind{"Degenerate"}, "LsodaSolution: no state was recorded");
         return y.back();
     }
     double final_time() const {
-        if (t.empty()) throw NumericError("LsodaSolution: no state was recorded");
+        if (t.empty()) throw NumericError(ErrorKind{"Degenerate"}, "LsodaSolution: no state was recorded");
         return t.back();
     }
 };
@@ -154,6 +154,15 @@ inline void rhs_trampoline(double t, double* y, double* dydt, void* data) {
 }  // namespace lsoda_detail
 
 /**
+ * The stepwise driver behind `LsodaOptions::step_stop`; defined below, after
+ * `LsodaStepper`, which it drives. Declared here so `lsoda_integrate` can hand
+ * off to it without moving either function.
+ */
+inline LsodaSolution lsoda_integrate_stepwise(const LsodaRhs& f, const std::vector<double>& y0,
+                                              const std::vector<double>& t_eval,
+                                              const LsodaOptions& opt);
+
+/**
  * Integrate dy/dt = f(t, y) from `t_eval.front()` through every later entry of
  * `t_eval`, returning the state at each.
  *
@@ -166,15 +175,6 @@ inline void rhs_trampoline(double t, double* y, double* dydt, void* data) {
  * carries LSODA's own code, because the fluid iteration treats a step that did
  * not converge as a signal to shorten the horizon rather than as an error.
  */
-/**
- * The stepwise driver behind `LsodaOptions::step_stop`; defined below, after
- * `LsodaStepper`, which it drives. Declared here so `lsoda_integrate` can hand
- * off to it without moving either function.
- */
-inline LsodaSolution lsoda_integrate_stepwise(const LsodaRhs& f, const std::vector<double>& y0,
-                                              const std::vector<double>& t_eval,
-                                              const LsodaOptions& opt);
-
 inline LsodaSolution lsoda_integrate(const LsodaRhs& f, const std::vector<double>& y0,
                                      const std::vector<double>& t_eval,
                                      const LsodaOptions& opt = LsodaOptions()) {

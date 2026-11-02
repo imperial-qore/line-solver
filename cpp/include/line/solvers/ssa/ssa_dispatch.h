@@ -25,7 +25,8 @@
  * engine otherwise -- as `solver_ssa` sets out below.
  * `solver_ssa` returns the metric table alone, so a caller who needs the sample
  * path, the per-replica tables or their standard errors calls the engine's own
- * entry.
+ * entry. The mlmc method uses the dedicated finite-horizon
+ * solver_ssa_get_tran_reward getter; the metric analyzer refuses them.
  *
  * WITHIN `nrm` THERE ARE TWO ENGINES, and both are reached from here. The
  * reference picks between them on `options.config.state_space_gen`
@@ -54,25 +55,17 @@
  * must be the one that runs. What the NRM lacks falls in two groups:
  *
  *   NOT REPRESENTABLE  the struct has no field at all, so a model using the
- *                      feature cannot be built (balking, reneging patience,
- *                      SelfLoopingClass -- `JobClassType` is OPEN or CLOSED
- *                      only). WRROBIN / JSQ / SQ / RL routing belongs here too
- *                      by a different route: the enumerators exist, but
- *                      `NetworkStruct::refresh_routing` refuses those
- *                      state-dependent strategies when the struct is built, so
- *                      the gate's own test is reached only by a caller who
- *                      filled `routing` by hand. RROBIN is the exception: the
- *                      refresh now EXPANDS it uniformly, for QNA/MNA, which
- *                      recover the determinism from the split degree. An
- *                      RROBIN model therefore reaches this gate for real, and
- *                      the refusal below is what keeps the NRM from simulating
- *                      it as random routing.
+ *                      feature cannot be built (SelfLoopingClass --
+ *                      `JobClassType` is OPEN or CLOSED only). RROBIN, WRROBIN,
+ *                      JSQ and SQ are NOT here: the NRM resolves all four at
+ *                      firing time (`resolve_state_dependent_dest`).
  *   REFUSED IN EVERY CODEBASE'S NRM   Fork/Join, the blocking region rules
  *                      BAS / BBS / RSRD, and global (Whittle) dependence; the
  *                      reference's `isNrmEligible` excludes the same set.
- *                      Retrial orbits (`retrialparam`) and G-network signals
- *                      (`issignal` and friends) are refused downstream, by the
- *                      engines that would have to simulate them.
+ *                      Reneging, balking and retrial orbits are refused by
+ *                      `ssa_check_impatience`, and G-network signals
+ *                      (`issignal` and friends) downstream, by the engines that
+ *                      would have to simulate them.
  *
  * The sub-engines that have LEFT the refusal list, all in `solver_ssa_nrm.h`
  * unless named: the *PRIO shares on 2026-08-15; the stochastic Petri net path
@@ -91,6 +84,8 @@
  * answer.
  */
 
+#include <algorithm>
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -103,7 +98,10 @@
 #include "line/solvers/ssa/solver_ssa_parallel.h"
 #include "line/solvers/ssa/solver_ssa_serial.h"
 #include "line/solvers/ssa/ssa_types.h"
+#include "line/solvers/ssa/ssa_mlmc_network.h"
 #include "line/util/error.h"
+#include "line/solvers/method_registry.h"
+#include "line/solvers/mva/solver_mva_runner.h"
 
 namespace line {
 namespace ssa {
@@ -156,7 +154,7 @@ bool ssa_check_scheduling(const qn::NetworkStruct<T>& sn, bool raise = true) {
                 continue;
             default:
                 if (!raise) return false;
-                throw UnsupportedError("SolverSSA(method='nrm'): the scheduling policy '" +
+                throw UnsupportedError(ErrorKind{"SchedStrategy"}, "SolverSSA(method='nrm'): the scheduling policy '" +
                                        std::string(lang::sched_to_text(s)) + "' at station '" +
                                        sn.stations[i].name +
                                        "' is not supported by the NRM in any codebase");
@@ -184,7 +182,7 @@ bool ssa_check_nodes(const qn::NetworkStruct<T>& sn, bool raise = true) {
             case qn::NodeType::Fork:
             case qn::NodeType::Join:
                 if (!raise) return false;
-                throw UnsupportedError("SolverSSA(method='nrm'): node '" + nd.name +
+                throw UnsupportedError(ErrorKind{"Fork"}, "SolverSSA(method='nrm'): node '" + nd.name +
                                        "' makes this a fork-join model, which the NRM does not "
                                        "handle in any codebase (isNrmEligible excludes it); the "
                                        "reference falls back to the serial engine, whose own "
@@ -223,7 +221,7 @@ bool ssa_check_routing(const qn::NetworkStruct<T>& sn, bool raise = true) {
                 rs == qn::RoutingStrategy::SQ)
                 continue;
             if (!raise) return false;
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"RoutingStrategy"},
                 "SolverSSA(method='nrm'): node '" + nd.name + "' routes class '" +
                 sn.classes[r].name + "' by '" + std::string(lang::routing_to_text(rs)) +
                 "'. Its destination is a function the C++ NetworkStruct does not carry, so "
@@ -265,7 +263,7 @@ bool ssa_check_phases(const qn::NetworkStruct<T>& sn, bool raise = true) {
                 const lang::ProcessType pt = sn.service[i][r].type;
                 if (pt != lang::ProcessType::MAP && pt != lang::ProcessType::MMPP2) continue;
                 if (!raise) return false;
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"MAP"},
                     "SolverSSA(method='nrm'): class '" + sn.classes[r].name + "' has MAP service "
                     "at FCFS station '" + sn.stations[i].name + "', whose draws are chained "
                     "through a memory phase the NRM does not carry; ask for 'default', which "
@@ -279,7 +277,7 @@ bool ssa_check_phases(const qn::NetworkStruct<T>& sn, bool raise = true) {
                 pt == lang::ProcessType::IMMEDIATE)
                 continue;
             if (!raise) return false;
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"NonExponential"},
                 "SolverSSA(method='nrm'): class '" + sn.classes[r].name + "' has non-exponential "
                 "service at station '" + sn.stations[i].name + "', whose '" +
                 std::string(lang::sched_to_text(s)) +
@@ -305,7 +303,7 @@ bool ssa_check_cdscaling(const qn::NetworkStruct<T>& sn, bool raise = true) {
     // whole population matrix a global handle reads.
     if (sn.gdscaling) {
         if (!raise) return false;
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"GlobalDependence"},
             "SolverSSA(method='nrm'): the model declares a global dependence "
             "(setGlobalDependence). The NRM builds its propensities from the per-station "
             "population slice and never sees the whole population matrix the handle reads, so "
@@ -333,7 +331,7 @@ bool ssa_check_regions(const qn::NetworkStruct<T>& sn, bool raise = true) {
                 d != qn::DropStrategy::RSRD)
                 continue;
             if (!raise) return false;
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Region"},
                 "SolverSSA(method='nrm'): finite capacity region '" + rg.name +
                 "' declares a blocking rule for class '" + sn.classes[r].name +
                 "'. The NRM region gate implements DROP and WAITQ only, as the reference's does");
@@ -356,11 +354,43 @@ bool ssa_check_reply(const qn::NetworkStruct<T>& sn, bool raise = true) {
         for (std::size_t k = 0; k < sn.replyblock[ind].size(); ++k) {
             if (!sn.replyblock[ind][k]) continue;
             if (!raise) return false;
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"SyncCall"},
                 "SolverSSA(method='nrm'): class '" + sn.classes[k].name + "' makes a synchronous "
                 "call (REPLY signal) from node '" + sn.nodes[ind].name + "'. The NRM has no "
                 "held-server counter for a pending reply; use method='serial'");
         }
+    return true;
+}
+
+/**
+ * Reneging, balking and retrial orbits: refused by the NRM, whose reactions are per-class
+ * service completions and arrivals with no abandonment, balking or retry channel, so the
+ * model would be answered without them. The serial engine fires all three through
+ * `after_event`, which is where `default` and `parallel` send such a model.
+ */
+template <class T>
+bool ssa_check_impatience(const qn::NetworkStruct<T>& sn, bool raise = true) {
+    // A law the serial engine refuses too is reported as such, not as a pointer to 'serial'.
+    const std::string both = qn::state_impatience_unsupported(sn, "SolverSSA");
+    if (!both.empty()) {
+        if (!raise) return false;
+        throw UnsupportedError(ErrorKind{"Impatience"}, both);
+    }
+    for (std::size_t i = 0; i < sn.stations.size(); ++i) {
+        const qn::Station<T>& st = sn.stations[i];
+        bool any = qn::station_has_reneging(sn, i + 1);
+        for (std::size_t r = 0; r < st.balking.size(); ++r)
+            any = any || st.balking[r].strategy != lang::BalkingStrategy::NONE;
+        const auto rit = sn.retrialparam.find(i + 1);
+        if (rit != sn.retrialparam.end())
+            for (std::size_t r = 0; r < rit->second.retrial_proc.size(); ++r)
+                any = any || !rit->second.retrial_proc[r].disabled;
+        if (!any) continue;
+        if (!raise) return false;
+        throw UnsupportedError(ErrorKind{"Impatience"},
+            "SolverSSA(method='nrm'): station '" + st.name + "' declares reneging, balking or a "
+            "retrial orbit. The NRM has no reaction for any of them; use method='serial'");
+    }
     return true;
 }
 
@@ -388,7 +418,8 @@ bool ssa_nrm_eligible(const qn::NetworkStruct<T>& sn) {
     return ssa_check_nodes(sn, false) && ssa_check_scheduling(sn, false) &&
            ssa_check_routing(sn, false) && ssa_check_phases(sn, false) &&
            ssa_check_cdscaling(sn, false) && ssa_check_regions(sn, false) &&
-           ssa_check_reply(sn, false) && spn_nrm_supported(sn, false);
+           ssa_check_reply(sn, false) && ssa_check_impatience(sn, false) &&
+           spn_nrm_supported(sn, false);
 }
 
 /**
@@ -411,6 +442,7 @@ std::string ssa_nrm_supports(const qn::NetworkStruct<T>& sn) {
         ssa_check_cdscaling(sn, true);
         ssa_check_regions(sn, true);
         ssa_check_reply(sn, true);
+        ssa_check_impatience(sn, true);
         spn_nrm_supported(sn, true);
     } catch (const UnsupportedError& e) {
         return e.what();
@@ -435,7 +467,7 @@ inline SsaNrmSpaceOptions ssa_space_options(const SsaOptions& o) {
 /**
  * The serial and replicated engines' knobs from the caller's.
  *
- * `cutoff`, `state_max`, `nreplicas` and `eventcache` keep their
+ * `state_max`, `nreplicas` and `eventcache` keep their
  * own defaults for the same reason `state_max` does above: `SsaOptions` has no
  * field for them, and `nreplicas = 8` is `SolverOptions('SSA')`'s own default
  * rather than a number chosen here. A caller who wants a different R calls
@@ -531,11 +563,12 @@ SsaSolution ssa_pn_token_rates(const qn::NetworkStruct<T>& sn, const SsaSolution
  * more than one way: 'ssa' and 'serial' are the serial trajectory, 'para' and
  * 'parallel' the replicated one, 'nrm' the next-reaction method, and 'default'
  * is the ladder `solver_ssa` walks -- the NRM when it can run the model and the
- * serial engine when it cannot. Every name here is dispatched by `solver_ssa`
- * below, which refuses anything else by name.
+ * serial engine when it cannot. The reward method mlmc is
+ * dispatched by solver_ssa_get_tran_reward; solver_ssa below refuses them.
  */
 inline std::vector<std::string> list_valid_methods() {
-    return {"default", "ssa", "serial", "para", "pana", "parallel", "nrm"};
+    // the names and their order are this solver's row of the method registry (doc/line-methods.json)
+    return ::line::method_registry::methods("SSA");
 }
 
 /**
@@ -556,7 +589,7 @@ SsaSolution solver_ssa_nrm_analyzer(const qn::NetworkStruct<T>& sn, const SsaOpt
         (void)sn;
         (void)opt;
         (void)cache;
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_ssa_nrm: an SSA sample path is generated from exponential clocks, which are "
             "logarithms of uniform draws; there is no exact value to compute and a wider float "
             "carries no information the Monte Carlo error does not swamp. Rerun with --arith "
@@ -569,6 +602,7 @@ SsaSolution solver_ssa_nrm_analyzer(const qn::NetworkStruct<T>& sn, const SsaOpt
         detail::ssa_check_cdscaling(sn);
         detail::ssa_check_regions(sn);
         detail::ssa_check_reply(sn);
+        detail::ssa_check_impatience(sn);
         detail::spn_nrm_supported(sn);
         // `solver_ssa_nrm.m:174`: a net carrying a Transition is a STOCHASTIC
         // PETRI NET and goes to the SPN builder and run loop, which reads a
@@ -630,8 +664,23 @@ SsaSolution solver_ssa_nrm_analyzer(const qn::NetworkStruct<T>& sn, const SsaOpt
  * parallel engine averages replicas that carry none.
  */
 template <class T>
-SsaSolution solver_ssa_engine(const qn::NetworkStruct<T>& sn, const SsaOptions& opt,
+SsaSolution solver_ssa_engine(const qn::NetworkStruct<T>& sn, const SsaOptions& opt_in,
                               std::vector<SsaCacheRatio>* cache) {
+    // Resolve the warmup discard once, so every engine below (NRM, its SPN and
+    // tabulating variants, serial, replicated) reads the same fraction, as
+    // `solver_ssa_analyzer.m` does. `SsaOptions` carries no timespan: every run
+    // reaching here is a steady-state one.
+    SsaOptions opt = opt_in;
+    opt.warmupfrac = ssa_resolve_warmupfrac(sn, opt_in.warmupfrac);
+    // A FLUID PETRI NET HAS ONE ENGINE, the NRM Petri runner (`ssa_fluid_refusal`), so it is sent there under
+    // every method that can reach it and refused by name under the rest, before any arm below can pick the
+    // serial engine.
+    if (sn.has_fluid_places()) {
+        const api::SnFluidVerdict fv = detail::ssa_fluid_refusal(sn, opt.method);
+        if (!fv.ok) throw UnsupportedError(ErrorKind{"Structure"}, fv.reason);
+        opt.method = "nrm";
+        return solver_ssa_nrm_analyzer(sn, opt, cache);
+    }
     // A fed-back job keeps its server, which the reference encodes in
     // `State.afterEvent`'s immfeed self-loop, and only the SERIAL engine has that
     // arc -- here as in the reference. `solver_ssa_analyzer_nrm.m:29` warns in as
@@ -682,7 +731,7 @@ SsaSolution solver_ssa_engine(const qn::NetworkStruct<T>& sn, const SsaOptions& 
         if (detail::ssa_nrm_eligible(sn)) return solver_ssa_nrm_analyzer(sn, opt, cache);
         return solver_ssa_parallel_analyzer(sn, detail::ssa_parallel_options(opt)).avg;
     }
-    throw UnsupportedError("SolverSSA: '" + m +
+    throw UnsupportedError(ErrorKind{"Method"}, "SolverSSA: '" + m +
                            "' is not a valid method; the reference offers 'default', 'ssa', "
                            "'serial', 'para', 'parallel' and 'nrm', all of which this port "
                            "implements");
@@ -700,9 +749,22 @@ SsaSolution solver_ssa_engine(const qn::NetworkStruct<T>& sn, const SsaOptions& 
  * this costs an ordinary queueing network one scan of the node list.
  */
 template <class T>
+qn::NetworkStruct<T> sn_with_ssa_cache_split(const qn::NetworkStruct<T>& base,
+                                             const std::vector<SsaCacheRatio>& cache);
+template <class T>
+SsaSolution ssa_imm_tput_balance(const qn::NetworkStruct<T>& sn, const SsaSolution& in);
+
+template <class T>
 SsaSolution solver_ssa(const qn::NetworkStruct<T>& sn, const SsaOptions& opt,
                        std::vector<SsaCacheRatio>* cache = nullptr) {
-    return detail::ssa_pn_token_rates(sn, solver_ssa_engine(sn, opt, cache));
+    if(opt.method=="mlmc")
+        throw UnsupportedError(ErrorKind{"Analysis"}, "SSA MLMC estimates finite-horizon rewards; use solver_ssa_get_tran_reward");
+    // The Immediate-station balance needs the measured cache split even when the caller does not ask for it.
+    std::vector<SsaCacheRatio> local;
+    std::vector<SsaCacheRatio>* cr = cache ? cache : &local;
+    const SsaSolution raw = solver_ssa_engine(sn, opt, cr);
+    // solver_ssa_analyzer.m / solver_ssa_analyzer_nrm.m apply ssa_imm_tput_balance before runAnalyzer's token rates.
+    return detail::ssa_pn_token_rates(sn, ssa_imm_tput_balance(sn_with_ssa_cache_split<T>(sn, *cr), raw));
 }
 
 /**
@@ -811,6 +873,74 @@ qn::NetworkStruct<T> sn_with_ssa_cache_split(const qn::NetworkStruct<T>& base,
     if (!rewrote) return base;
     sn.da_recompute_visits_from_rtnodes();
     return sn;
+}
+
+/**
+ * Port of `ssa_imm_tput_balance.m`: the throughput of every station-class pair
+ * whose service is Immediate, taken from flow balance rather than from the
+ * sample path.
+ *
+ * Such a station holds a job for zero time, so its departure rate IS its
+ * arrival rate in every sample path. Every engine here estimates TN as the time
+ * integral of the departure rate, which at an Immediate station integrates the
+ * encoding rate `GlobalConstants::Immediate` over ~1e-8 sojourns: each visit
+ * contributes rate*dt ~ Exp(1) instead of one departure, a unit-variance number
+ * uncorrelated with the timed flows that fix the rate. On tut06_cache_lru_zipf
+ * that left Client Tput 2.71334 against the ArvR 2.86586 its feeders imply.
+ *
+ * TN there is replaced by the arrival rate of `sn_get_arvr_from_tput`, the same
+ * flow balance that reports the ArvR column, taken on the struct carrying the
+ * MEASURED cache split (`sn_with_ssa_cache_split`), and swept until a chain of
+ * Immediate stations settles (at most nstations sweeps, to FineTol). Sources
+ * are excluded, timed stations are untouched, and XN = TN(refstat),
+ * RN = QN/TN at the replaced pairs and CN = N/XN follow. Skipped under JSQ/SQ
+ * routing, whose split is state dependent and absent from `rt`.
+ */
+template <class T>
+SsaSolution ssa_imm_tput_balance(const qn::NetworkStruct<T>& sn, const SsaSolution& in) {
+    const std::size_t M = sn.nstations, R = sn.nclasses;
+    if (in.TN.rows() != M || in.TN.cols() != R) return in;
+    std::vector<std::vector<bool> > imm(M, std::vector<bool>(R, false));
+    bool any_imm = false;
+    for (std::size_t ist = 0; ist < M; ++ist) {
+        if (sn.stations[ist].nodetype == qn::NodeType::Source) continue;
+        for (std::size_t r = 0; r < R; ++r)
+            if (sn.service[ist][r].type == lang::ProcessType::IMMEDIATE) imm[ist][r] = any_imm = true;
+    }
+    if (!any_imm) return in;
+    for (const qn::NodeDef& nd : sn.nodes)
+        for (std::size_t r = 0; r < nd.routing.size(); ++r)
+            if (nd.routing[r] == qn::RoutingStrategy::JSQ || nd.routing[r] == qn::RoutingStrategy::SQ) return in;
+
+    SsaSolution out = in;
+    Matrix<T> TN(M, R);
+    for (std::size_t i = 0; i < M; ++i)
+        for (std::size_t r = 0; r < R; ++r) TN(i, r) = num_traits<T>::from_double(in.TN(i, r));
+    for (std::size_t sweep = 0; sweep < M; ++sweep) {
+        const Matrix<T> AN = mva::sn_get_arvr_from_tput(sn, TN, TN);
+        if (AN.rows() != M || AN.cols() != R) break;
+        double gap = 0.0;
+        for (std::size_t i = 0; i < M; ++i)
+            for (std::size_t r = 0; r < R; ++r)
+                if (imm[i][r])
+                    gap = std::max(gap, std::fabs(num_traits<T>::to_double(AN(i, r)) -
+                                                  num_traits<T>::to_double(TN(i, r))));
+        if (gap <= lang::GlobalConstants::FineTol) break;
+        for (std::size_t i = 0; i < M; ++i)
+            for (std::size_t r = 0; r < R; ++r)
+                if (imm[i][r]) TN(i, r) = AN(i, r);
+    }
+    for (std::size_t i = 0; i < M; ++i)
+        for (std::size_t r = 0; r < R; ++r) out.TN(i, r) = num_traits<T>::to_double(TN(i, r));
+    for (std::size_t r = 0; r < R; ++r) {
+        const std::size_t rs = sn.classes[r].refstat;
+        if (rs > 0 && rs <= M && r < out.XN.size()) out.XN[r] = out.TN(rs - 1, r);
+        for (std::size_t i = 0; i < M; ++i)
+            if (imm[i][r]) out.RN(i, r) = out.TN(i, r) > 0.0 ? out.QN(i, r) / out.TN(i, r) : 0.0;
+        if (r < out.XN.size() && r < out.CN.size() && out.XN[r] > 0.0)
+            out.CN[r] = sn.classes[r].population / out.XN[r];
+    }
+    return out;
 }
 
 }  // namespace ssa

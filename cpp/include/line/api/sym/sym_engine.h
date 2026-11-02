@@ -38,12 +38,11 @@ namespace line {
 namespace sym {
 
 /** The symbolic backend is unreachable, or rejected the request. */
-class SymEngineError : public Error {
+class SymEngineError : public ExternalError {
 public:
-    explicit SymEngineError(const std::string& what) : Error(what) {}
+    explicit SymEngineError(const std::string& what) : ExternalError(ErrorKind{"Sage"}, what) {}
 };
 
-/** Symbolic stationary distribution of a CTMC. */
 /** One weighted sum of the stationary distribution, or a ratio of two. */
 struct CtmcMeasure {
     std::string name;    ///< Caller supplied name
@@ -93,6 +92,7 @@ struct Passage {
     std::vector<int> unreachable;                  ///< States that cannot reach the target
 };
 
+/** Symbolic stationary distribution of a CTMC. */
 struct CtmcSolution {
     std::vector<std::string> pi;   ///< Stationary probability of each state, as an expression
     std::vector<std::string> num;  ///< Numerator of each entry over the common denominator
@@ -163,13 +163,6 @@ public:
                                            const std::vector<std::string>& reward) = 0;
 
     /**
-     * Rewrites expressions into a normal form.
-     *
-     * @param exprs the expressions
-     * @param form  one of simplify, factor, together, cancel, expand, latex
-     * @return the rewritten expressions, in the input order
-     */
-    /**
      * Stationary distribution and a set of weighted sums of it.
      *
      * Every mean SolverCTMC reports is a NUMERIC linear functional of pi, so
@@ -227,6 +220,13 @@ public:
                                 const std::string& svar,
                                 const std::vector<std::string>& want, int nmax) = 0;
 
+    /**
+     * Rewrites expressions into a normal form.
+     *
+     * @param exprs the expressions
+     * @param form  one of simplify, factor, together, cancel, expand, latex
+     * @return the rewritten expressions, in the input order
+     */
     virtual std::vector<std::string> simplify(const std::vector<std::string>& exprs,
                                               const std::string& form) = 0;
 
@@ -259,9 +259,31 @@ public:
      * @param want any of jacobian, latex, equilibria
      * @return the requested items
      */
+    FluidODEs fluidODEs(const std::vector<std::string>& rhs, const std::vector<std::string>& vars,
+                        const std::vector<std::string>& want) {
+        return fluidODEs(rhs, vars, want, std::vector<std::string>(), std::string());
+    }
+
+    /**
+     * Jacobian, LaTeX form and equilibria of a fluid vector field, the
+     * equilibria pinned by invariants the drift conserves but f(x) = 0 cannot see.
+     *
+     * A closed chain's population is such an invariant: without `sum x = N` the
+     * equilibria of a closed model are a continuum, which the engine returns as a
+     * free-parameter family or, on p-norm radicals, never finishes solving.
+     *
+     * @param rhs         the right hand side of dx/dt, one expression per state variable
+     * @param vars        the state variable names
+     * @param want        any of jacobian, latex, equilibria
+     * @param constraints expressions g(x) that each equilibrium must also zero, e.g. "x1 + x2 - 3"
+     * @param domain      empty for the engine's default (real), or "nonnegative" to keep x >= 0 only
+     * @return the requested items
+     */
     virtual FluidODEs fluidODEs(const std::vector<std::string>& rhs,
                                 const std::vector<std::string>& vars,
-                                const std::vector<std::string>& want) = 0;
+                                const std::vector<std::string>& want,
+                                const std::vector<std::string>& constraints,
+                                const std::string& domain) = 0;
 };
 
 }  // namespace sym

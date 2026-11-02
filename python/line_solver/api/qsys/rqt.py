@@ -15,6 +15,7 @@ MATLAB: matlab/src/api/qsys/qsys_gigk_rqt.m, qsys_gig1_rqt.m,
 from typing import Tuple
 
 import numpy as np
+from line_solver.api.io.errors import LineInputError
 
 __all__ = ['qsys_gigk_rqt', 'qsys_gig1_rqt', 'qsys_gigk_rqt_gamma']
 
@@ -72,7 +73,7 @@ def qsys_gigk_rqt(lambda_val: float, mu: float, Gamma_a: float, Gamma_s: float,
         Tuple of (W, rhohat, Sworst)
     """
     if alpha_a <= 1 or alpha_a > 2 or alpha_s <= 1 or alpha_s > 2:
-        raise RuntimeError("RQT tail coefficients must lie in (1,2].")
+        raise LineInputError("RQT tail coefficients must lie in (1,2].", error_id='LINE:input:Argument')
 
     rho = lambda_val / (k * mu)
     if lambda_val <= 0:
@@ -178,7 +179,7 @@ def qsys_gigk_rqt_gamma(rho: float, mu: float, Gamma_a: float, sigma_s: float,
     """
     key = (regime or 'independent').lower()
     if key not in _RQT_THETA:
-        raise RuntimeError("Unknown RQT adaptation regime: %s" % regime)
+        raise LineInputError("Unknown RQT adaptation regime: %s" % regime, error_id='LINE:input:Argument')
     t0, t1, t2 = _RQT_THETA[key]
 
     # evaluate in units of the mean service time, then convert back

@@ -76,7 +76,7 @@ else % if the model has multi-server nodes
             lG = NaN; % NC not available in this case
             [XN,QN,UN,CN] = pfqn_mvaldms(lambda,L,N,Z,S);
         else
-            line_error(mfilename,'Queue replicas not available in exact MVA for mixed models.');
+            line_error('LINE:unsupported:Structure', mfilename,'Queue replicas not available in exact MVA for mixed models.');
         end
     else
         [XN,QN,UN,CN,lG] = pfqn_mvald(L,N,Z,mu);

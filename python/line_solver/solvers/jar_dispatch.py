@@ -29,6 +29,8 @@ import subprocess
 import tempfile
 
 import numpy as np
+from line_solver.api.io.errors import LineExternalError, LineInternalError, LineUnsupportedError
+from line_solver.api.io.error_bridge import foreign_line_error
 
 
 # Map a native solver's getName() to the CLI solver method name accepted by
@@ -85,7 +87,7 @@ def find_java():
         # falling back, so a misconfiguration is not masked.
         if os.path.isfile(cand) and os.access(cand, os.X_OK):
             return cand
-        raise RuntimeError("$LINE_JAVA is set to '%s' but it is not an executable file." % cand)
+        raise LineExternalError("$LINE_JAVA is set to '%s' but it is not an executable file." % cand, error_id='LINE:external:Java')
 
     java_home = os.environ.get('JAVA_HOME')
     if java_home:
@@ -100,11 +102,11 @@ def find_java():
     if cand:
         return cand
 
-    raise RuntimeError(
+    raise LineExternalError(
         "lang='java' requires a Java runtime, but no 'java' launcher was found. "
         "Install a JRE (>= 8) and put it on PATH, or set $LINE_JAVA / $JAVA_HOME. "
         "Native solving needs no JVM: leave lang at its default ('python')."
-    )
+    , error_id='LINE:external:Java')
 
 
 def find_existing_jar(filename):
@@ -170,10 +172,15 @@ def jar_cache_dir():
     # developer's jars stay together. Only an existing one counts: testing for
     # "or does not exist" matches on the first iteration and always returns the
     # deepest candidate, which is how this walk used to defeat itself.
+    # The directory must also LOOK like a checkout (matlab/ or jar/ beside
+    # common/): a bare common/ above site-packages -- the one the LDES download
+    # used to create in venv/lib/pythonX.Y/ -- was adopted here, so the solvers
+    # never looked at ~/.line/common where line-install had put the jars.
     d = os.path.dirname(os.path.abspath(__file__))
     for _ in range(8):
         cand = os.path.join(d, 'common')
-        if os.path.isdir(cand):
+        if os.path.isdir(cand) and (os.path.isdir(os.path.join(d, 'matlab'))
+                                    or os.path.isdir(os.path.join(d, 'jar'))):
             return cand
         parent = os.path.dirname(d)
         if parent == d:
@@ -199,7 +206,7 @@ def find_jar():
         # falling back, so a misconfiguration is not masked.
         if os.path.isfile(cand):
             return cand
-        raise RuntimeError("$LINE_JLINE_JAR is set to '%s' but no such file exists." % cand)
+        raise LineExternalError("$LINE_JLINE_JAR is set to '%s' but no such file exists." % cand, error_id='LINE:external:Java')
 
     cand = find_existing_jar('jline.jar')
     if cand:
@@ -209,7 +216,7 @@ def find_jar():
     try:
         return _download_jline_jar()
     except Exception as e:
-        raise RuntimeError(
+        raise LineExternalError(
             "lang='java' requires jline.jar, but it was not found and download failed.\n"
             f"Error: {e}\n"
             "Options:\n"
@@ -217,7 +224,7 @@ def find_jar():
             "  2. Build it: cd jar && mvn clean package -P b\n"
             "  3. Download manually: https://line-solver.sourceforge.net/latest/jline.jar\n"
             "  4. Use native solving (lang='python') which needs no JAR"
-        )
+        , error_id='LINE:external:Java') from e
 
 
 def _download_jline_jar() -> str:
@@ -238,12 +245,8 @@ def _download_jline_jar() -> str:
     # None, and every download took the un-versioned fallback URL below, which
     # serves whatever release is current and not the one this package is. A
     # 3.0.7 install fetching a 3.0.8 jar is how that looked.
-    version = None
-    try:
-        from ..constants import GlobalConstants
-        version = GlobalConstants.Version
-    except Exception:
-        pass
+    from ..constants import GlobalConstants
+    version = GlobalConstants.Version
 
     jline_path = os.path.join(common_dir, 'jline.jar')
 
@@ -264,7 +267,7 @@ def _download_jline_jar() -> str:
         try:
             urllib.request.urlretrieve(jline_url, versioned_jar_path)
             if not os.path.isfile(versioned_jar_path):
-                raise RuntimeError(f"Download completed but file not found: {versioned_jar_path}")
+                raise LineExternalError(f"Download completed but file not found: {versioned_jar_path}", error_id='LINE:external:Java')
 
             file_size = os.path.getsize(versioned_jar_path) / (1024*1024)
             print(f"Downloaded {versioned_jar_filename} ({file_size:.1f} MB)")
@@ -280,9 +283,24 @@ def _download_jline_jar() -> str:
                 if os.path.exists(path):
                     try:
                         os.remove(path)
-                    except Exception:
+                    except OSError:
                         pass
-            raise RuntimeError(f"Failed to download {versioned_jar_filename}: {e}")
+            # A version that was never published (a pre-release or development
+            # install) has no versioned jar at all; the latest release is the
+            # only jar there is, so it is fetched with a warning that it may not
+            # match this package, rather than leaving lang='java' with nothing.
+            import urllib.error
+            if isinstance(e, urllib.error.HTTPError) and e.code == 404:
+                import warnings
+                warnings.warn(f"{versioned_jar_filename} is not published; using the latest jline.jar "
+                              f"release, which may not match line_solver {version}.")
+                try:
+                    urllib.request.urlretrieve('https://line-solver.sourceforge.net/latest/jline.jar', jline_path)
+                    if os.path.isfile(jline_path):
+                        return jline_path
+                except Exception as e2:  # report both failures below
+                    e = e2
+            raise LineExternalError(f"Failed to download {versioned_jar_filename}: {e}", error_id='LINE:external:Java') from e
     else:
         # Fallback: download generic jline.jar if version detection fails
         jline_url = 'https://line-solver.sourceforge.net/latest/jline.jar'
@@ -291,7 +309,7 @@ def _download_jline_jar() -> str:
         try:
             urllib.request.urlretrieve(jline_url, jline_path)
             if not os.path.isfile(jline_path):
-                raise RuntimeError(f"Download completed but file not found: {jline_path}")
+                raise LineExternalError(f"Download completed but file not found: {jline_path}", error_id='LINE:external:Java')
 
             file_size = os.path.getsize(jline_path) / (1024*1024)
             print(f"Downloaded jline.jar ({file_size:.1f} MB)")
@@ -300,9 +318,9 @@ def _download_jline_jar() -> str:
             if os.path.exists(jline_path):
                 try:
                     os.remove(jline_path)
-                except Exception:
+                except OSError:
                     pass
-            raise RuntimeError(f"Failed to download jline.jar: {e}")
+            raise LineExternalError(f"Failed to download jline.jar: {e}", error_id='LINE:external:Java') from e
 
 
 def _get_model(solver):
@@ -312,10 +330,10 @@ def _get_model(solver):
         m = getattr(solver, attr, None)
         if m is not None:
             return m
-    raise RuntimeError(
+    raise LineInternalError(
         "lang='java' could not locate the model on solver '%s' "
         "(neither .model nor .network)." % type(solver).__name__
-    )
+    , error_id='LINE:internal:Invariant')
 
 
 def _cutoff_arg(cutoff):
@@ -339,7 +357,7 @@ def _cutoff_arg(cutoff):
     try:
         import numpy as _np
         arr = _np.asarray(cutoff, dtype=float)
-    except Exception:
+    except (TypeError, ValueError):
         return None
     if arr.size == 0:
         return None
@@ -414,10 +432,7 @@ def _ln_token(solver):
     if layers:
         probe = layers[0]
         if hasattr(probe, 'getName'):
-            try:
-                layer_name = probe.getName()
-            except Exception:
-                layer_name = None
+            layer_name = probe.getName()
         if layer_name is None:
             layer_name = type(probe).__name__.replace('Solver', '')
     if layer_name is None:
@@ -448,10 +463,7 @@ def _solver_token(solver):
     """
     name = None
     if hasattr(solver, 'getName'):
-        try:
-            name = solver.getName()
-        except Exception:
-            name = None
+        name = solver.getName()
     if name is None:
         name = type(solver).__name__
     name = str(name)
@@ -461,10 +473,10 @@ def _solver_token(solver):
         return _ln_token(solver)
     token = _SOLVER_TOKENS.get(str(name).upper())
     if token is None:
-        raise RuntimeError(
+        raise LineUnsupportedError(
             "lang='java' is not available for solver '%s'. Supported: %s."
             % (name, ', '.join(sorted(set(_SOLVER_TOKENS.values()))))
-        )
+        , error_id='LINE:unsupported:Lang')
     return token
 
 
@@ -505,6 +517,31 @@ def _extract_json_object(text):
     return obj
 
 
+# The config keys LineCLI carries (dedicated flags, LineCLI.java parse/apply): any other key would be
+# dropped at the command line, so _check_java_config refuses it at a non-default value.
+_JAVA_FORWARDED_CONFIG = ('multiserver', 'map_env', 'map_env_method', 'pstar', 'warmupfrac', 'replications',
+                          'nonmkv', 'env_init')
+
+
+def _config_value(cfg, key):
+    """options.config[key] for a dict or attribute config, None when absent."""
+    if cfg is None:
+        return None
+    return cfg.get(key) if isinstance(cfg, dict) else getattr(cfg, key, None)
+
+
+def _check_java_config(solver, opts):
+    """Validate options.config against the JAR's schema column, then refuse what LineCLI cannot carry."""
+    from .config_validate import refuse_unforwarded, validate_options
+    name = solver.getName() if hasattr(solver, 'getName') else None
+    validate_options(opts, solver=name, lang='java')
+    cfg = opts.get('config') if isinstance(opts, dict) else getattr(opts, 'config', None)
+    # SolverLN's srvn.ph build turns interlocking off on a copy; the JAR takes that decision itself.
+    cfg = getattr(solver, '_caller_config', None) or cfg
+    refuse_unforwarded(cfg, _JAVA_FORWARDED_CONFIG, "Python-to-JAR command line (jline.cli.LineCLI)",
+                       solver=name, hint="Use lang='python' for it.")
+
+
 def solve_via_jar(solver, analysis='avg', timeout=None, node=None, jclass=None,
                   percentiles=None, events=None, state=None):
     """
@@ -542,6 +579,8 @@ def solve_via_jar(solver, analysis='avg', timeout=None, node=None, jclass=None,
     map_env = None
     map_env_method = None
     pstar = None
+    replications = None
+    nonmkv = None
     opts = getattr(solver, 'options', None)
     if opts is not None:
         seed = getattr(opts, 'seed', None)
@@ -569,13 +608,24 @@ def solve_via_jar(solver, analysis='avg', timeout=None, node=None, jclass=None,
                     samples = None
         # SSA warmup discard fraction: forward so the JAR applies the same
         # mean-estimate and CI transient discard as the native engine.
+        _cfg = getattr(opts, 'config', None)
+        _check_java_config(solver, opts)
         if token == 'ssa':
             w = getattr(opts, 'warmupfrac', None)
             try:
-                if w is not None and float(w) > 0:
+                # None (unset) stays unforwarded so the JAR applies the shared open-model
+                # default; an explicit value, 0 included, crosses as given.
+                if w is not None:
                     warmupfrac = float(w)
             except (TypeError, ValueError):
                 warmupfrac = None
+        # MATLAB and the JAR spell both under options.config, and LineCLI carries both.
+        _w = _config_value(_cfg, 'warmupfrac')
+        if _w is not None:
+            warmupfrac = float(_w)
+        _rep = _config_value(_cfg, 'replications')
+        if _rep is not None:
+            replications = int(_rep)
         # AMVA multiserver rule: it decides WHICH algorithm serves a multiserver
         # model (Seidmann transform, solver_amvald, conway, krzesinski), so a
         # delegated solve that never receives it answers under the default rule
@@ -619,6 +669,10 @@ def solve_via_jar(solver, analysis='avg', timeout=None, node=None, jclass=None,
                     pstar = None
             except (TypeError, ValueError):
                 pstar = None
+        # Non-Markovian conversion: 'none' skips the phase-type fit; the JAR default is 'bernstein'.
+        _nm = _config_value(_cfg, 'nonmkv')
+        if _nm is not None and str(_nm) and str(_nm).lower() != 'bernstein':
+            nonmkv = str(_nm)
         # Solution method (e.g. 'exact', 'amva', 'comom', 'lin'): forward whenever
         # the user picked something other than the generic default, so lang="java"
         # honors the requested algorithm instead of the JAR's default method.
@@ -685,6 +739,10 @@ def solve_via_jar(solver, analysis='avg', timeout=None, node=None, jclass=None,
             cmd += ['--map-env-method', map_env_method]
         if pstar is not None:
             cmd += ['--pstar', ','.join(repr(float(p)) for p in pstar)]
+        if replications is not None:
+            cmd += ['--jmt-replications', str(replications)]
+        if nonmkv is not None:
+            cmd += ['--nonmkv', nonmkv]
         if node is not None:
             cmd += ['-n', str(int(node))]
         if jclass is not None:
@@ -705,19 +763,18 @@ def solve_via_jar(solver, analysis='avg', timeout=None, node=None, jclass=None,
         stdout = proc.stdout.decode('utf-8', errors='replace')
         stderr = proc.stderr.decode('utf-8', errors='replace')
         if proc.returncode != 0:
-            raise RuntimeError(
+            raise foreign_line_error(
                 "jline.jar exited with code %d for solver '%s'.\nstderr:\n%s"
-                % (proc.returncode, token, stderr.strip())
-            )
+                % (proc.returncode, token, stderr.strip()), stderr, 'Java')
         _relay_jar_logs(stdout, stderr)
         try:
             return _extract_json_object(stdout)
         except Exception as e:
-            raise RuntimeError(
+            raise LineExternalError(
                 "could not parse jline.jar JSON output for solver '%s': %s\n"
                 "stdout:\n%s\nstderr:\n%s"
                 % (token, e, stdout.strip(), stderr.strip())
-            )
+            , error_id='LINE:external:Java') from e
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
 
@@ -779,7 +836,7 @@ class _JavaAvgResult:
     # (CTMC generator/state space, fluid state vector). Fetched lazily from the
     # JAR on first access so the common avg path stays a single JVM call.
     _LAZY_ATTRS = ('infgen', 'space', 'space_aggr', 'spaceAggr', 'nodeSpace',
-                   'eventFilt', 'pi', 'xvec', 'station_col_ranges')
+                   'eventFilt', 'pi', 'xvec', 'station_col_ranges', 'node_space_width')
 
     def __getattr__(self, name):
         if name in _JavaAvgResult._LAZY_ATTRS:
@@ -856,7 +913,9 @@ def env_avg_via_jar(solver, timeout=None):
     opts = getattr(solver, 'options', None) or {}
     method = opts.get('method') if isinstance(opts, dict) else getattr(opts, 'method', None)
     timespan = solver.stage_timespan()
+    _check_java_config(solver, opts)
 
+    from .cpp_dispatch import _env_stage_solver, _env_occupation_args
     tmpdir = tempfile.mkdtemp(prefix='line_jar_env_')
     model_path = os.path.join(tmpdir, 'model.json')
     try:
@@ -865,12 +924,22 @@ def env_avg_via_jar(solver, timeout=None):
                '-f', model_path, '-i', 'json', '-s', 'env', '-a', 'avg', '-o', 'json']
         if method is not None and str(method) and str(method) != 'default':
             cmd += ['--method', str(method)]
+        _cfg = opts.get('config') if isinstance(opts, dict) else getattr(opts, 'config', None)
+        _nm = _config_value(_cfg, 'nonmkv')
+        if _nm is not None and str(_nm) and str(_nm).lower() != 'bernstein':
+            cmd += ['--nonmkv', str(_nm)]
         # The STAGE horizon, where the caller states a finite one: SolverENV
         # couples transients, so a stage left to pick its own horizon is a
         # different computation (LineCLI defaults it to [0,100] for exactly
         # that reason). It is read off the STAGE SOLVER, which is where an
         # example states it; see SolverENV.stage_timespan.
         ts = timespan
+        occupation = str(method).lower() == 'occupation'
+        if occupation:
+            # 'occupation' solves each stage in steady state; --timespan is the ENVIRONMENT's horizon
+            ts, env_init = _env_occupation_args(solver)
+            if env_init is not None:
+                cmd += ['--env-init', ','.join(repr(float(p)) for p in env_init)]
         if ts is not None:
             cmd += ['--timespan', '%r,%r' % (float(ts[0]), float(ts[1]))]
         # WHICH SOLVER RUNS EACH STAGE, which model.json does not carry: the
@@ -879,7 +948,6 @@ def env_avg_via_jar(solver, timeout=None):
         # handled a non-fluid stage (`roundMarginalForDiscreteSolver` runs for
         # exactly that case); its CLI hardwired the fluid factory until
         # `--stage-solver` landed beside it.
-        from .cpp_dispatch import _env_stage_solver
         st = _env_stage_solver(solver)
         if st is not None:
             cmd += ['--stage-solver', st]
@@ -888,9 +956,9 @@ def env_avg_via_jar(solver, timeout=None):
         stdout = proc.stdout.decode('utf-8', errors='replace')
         stderr = proc.stderr.decode('utf-8', errors='replace')
         if proc.returncode != 0:
-            raise RuntimeError(
+            raise foreign_line_error(
                 "jline.jar exited with code %d for solver 'env'.\nstderr:\n%s"
-                % (proc.returncode, stderr.strip()))
+                % (proc.returncode, stderr.strip()), stderr, 'Java')
         _relay_jar_logs(stdout, stderr)
         results = _extract_json_object(stdout)
     finally:
@@ -898,6 +966,9 @@ def env_avg_via_jar(solver, timeout=None):
 
     sn = stage.getStruct() if hasattr(stage, 'getStruct') else stage.get_struct()
     mats = avg_matrices_from_results(results, sn, source='jline.jar')
+    if occupation:
+        from .cpp_dispatch import _env_occupation_result
+        solver._delegated_occupation = _env_occupation_result(results, 'jline.jar')
     return mats['QN'], mats['UN'], mats['TN']
 
 
@@ -912,9 +983,9 @@ def generator_via_jar(solver, timeout=None):
     res = solve_via_jar(solver, analysis='generator', timeout=timeout)
     g = res.get('generator', res)
     if not isinstance(g, dict) or 'infgen' not in g:
-        raise RuntimeError(
+        raise LineExternalError(
             "jline.jar did not return a generator structure (keys: %s)."
-            % (list(g.keys()) if isinstance(g, dict) else type(g)))
+            % (list(g.keys()) if isinstance(g, dict) else type(g)), error_id='LINE:external:Java')
 
     def mat(x):
         return np.atleast_2d(np.asarray(x, dtype=float)) if x is not None else None
@@ -946,6 +1017,7 @@ def generator_via_jar(solver, timeout=None):
         'eventFilt': [mat(m) for m in (g.get('eventFilt') or [])],
         'pi': pi,
         'station_col_ranges': station_col_ranges_from_widths(solver, g.get('spaceWidths')),
+        'node_space_width': node_space_width_from_widths(solver, g.get('spaceWidths')),
     }
 
 
@@ -982,6 +1054,22 @@ def station_col_ranges_from_widths(solver, widths):
             ranges[ist] = (col, col + width)
         col += width
     return ranges
+
+
+def node_space_width_from_widths(solver, widths):
+    """{stateful index: block width}, the native result's `node_space_width`, from a delegated engine's widths.
+
+    The native walk (sample, sampleSysAggr, the transient pi(0)) pads the model's initial state to these widths
+    to find its row in the space; without them a lang='java' walk compared a 5-column initial state against
+    151-column queue blocks and refused the model. None when the widths do not cover the model's stateful nodes
+    one to one (a fork-join augmentation adds a block the user's model does not have).
+    """
+    if widths is None:
+        return None
+    sn = _resolve_struct(solver)
+    if sn is None or len(widths) != int(sn.nstateful):
+        return None
+    return {isf: int(w) for isf, w in enumerate(widths)}
 
 
 def statevec_via_jar(solver, timeout=None):
@@ -1101,10 +1189,10 @@ def avg_matrices_from_results(results, sn, source='jline.jar'):
 
     table = results.get('avg', results)
     if not isinstance(table, dict) or 'QLen' not in table:
-        raise RuntimeError(
+        raise LineExternalError(
             "%s did not return a structured AvgTable (got keys: %s)."
             % (source, list(table.keys()) if isinstance(table, dict) else type(table))
-        )
+        , error_id='LINE:external:Java')
 
     M = int(sn.nstations)
     K = int(sn.nclasses)
@@ -1174,24 +1262,21 @@ def populate_java_result(solver, timeout=None):
     for attr in ('_sn', 'sn'):
         try:
             setattr(solver, attr, sn)
-        except Exception:
+        except AttributeError:  # read-only property on this solver class
             pass
 
     # Name attributes some getters read (native runAnalyzer sets these; the
     # java path skips it, so provide them from the struct).
-    try:
-        classnames = [str(x) for x in list(sn.classnames)]
-        node_to_station = np.asarray(sn.nodeToStation).flatten()
-        nodenames = [str(x) for x in list(sn.nodenames)]
-        station_names = [''] * int(sn.nstations)
-        for node_idx, nm in enumerate(nodenames):
-            st = int(node_to_station[node_idx]) if node_idx < len(node_to_station) else -1
-            if 0 <= st < len(station_names):
-                station_names[st] = nm
-        solver.class_names = classnames
-        solver.station_names = station_names
-    except Exception:
-        pass
+    classnames = [str(x) for x in list(sn.classnames)]
+    node_to_station = np.asarray(sn.nodeToStation).flatten()
+    nodenames = [str(x) for x in list(sn.nodenames)]
+    station_names = [''] * int(sn.nstations)
+    for node_idx, nm in enumerate(nodenames):
+        st = int(node_to_station[node_idx]) if node_idx < len(node_to_station) else -1
+        if 0 <= st < len(station_names):
+            station_names[st] = nm
+    solver.class_names = classnames
+    solver.station_names = station_names
 
     mats = station_matrices_via_jar(solver, sn, timeout=timeout)
     container = _JavaAvgResult(mats['QN'], mats['UN'], mats['RN'], mats['TN'],
@@ -1233,7 +1318,7 @@ def populate_java_result(solver, timeout=None):
     for attr in ('_result', 'result'):
         try:
             setattr(solver, attr, container)
-        except Exception:
+        except AttributeError:  # read-only property on this solver class
             pass
     print_delegated_banner(solver, 'java', mats.get('_method'), time.time() - _t0)
     return container
@@ -1262,7 +1347,9 @@ def _inject_cache_hitprob_via_jar(solver, sn, timeout=None):
 
     try:
         df = cache_table_via_jar(solver, timeout=timeout)
-    except Exception:
+    except RuntimeError as e:  # the JAR refused the cache table; node hit/miss throughputs stay unseeded
+        from ..api.io.logging import line_warning
+        line_warning('jar_dispatch', 'Cache hit/miss probabilities not seeded from jline.jar: %s\n', e)
         return
     if df is None or not hasattr(df, 'iterrows'):
         return
@@ -1359,9 +1446,9 @@ def _parse_distribution(results, token):
 
     dr = results.get(token, results)
     if not isinstance(dr, dict) or 'cdf' not in dr:
-        raise RuntimeError(
+        raise LineExternalError(
             "jline.jar did not return a structured DistributionResult (keys: %s)."
-            % (list(dr.keys()) if isinstance(dr, dict) else type(dr)))
+            % (list(dr.keys()) if isinstance(dr, dict) else type(dr)), error_id='LINE:external:Java')
     out = []
     for i, row in enumerate(dr['cdf']):
         for j, cell in enumerate(row):
@@ -1395,14 +1482,11 @@ def _station_to_stateful(solver, station0):
         sn = getattr(solver, 'sn', None)
     if sn is None or station0 is None:
         return station0
-    try:
-        node = int(np.asarray(sn.stationToNode).flatten()[station0])
-        nts = np.asarray(sn.nodeToStateful).flatten()
-        sf = int(nts[node])
-        if sf >= 0:
-            return sf
-    except Exception:
-        pass
+    node = int(np.asarray(sn.stationToNode).flatten()[station0])
+    nts = np.asarray(sn.nodeToStateful).flatten()
+    sf = int(nts[node])
+    if sf >= 0:
+        return sf
     return station0
 
 
@@ -1416,12 +1500,9 @@ def _node_to_stateful(solver, node0):
         sn = getattr(solver, 'sn', None)
     if sn is None or node0 is None:
         return node0
-    try:
-        sf = int(np.asarray(sn.nodeToStateful).flatten()[node0])
-        if sf >= 0:
-            return sf
-    except Exception:
-        pass
+    sf = int(np.asarray(sn.nodeToStateful).flatten()[node0])
+    if sf >= 0:
+        return sf
     return node0
 
 
@@ -1455,9 +1536,9 @@ def prob_via_jar(solver, token, ist=None, jclass=None, kind='scalar',
                             state=state, timeout=timeout)
     pr = results.get(token, results)
     if not isinstance(pr, dict):
-        raise RuntimeError(
+        raise LineExternalError(
             "jline.jar did not return a ProbabilityResult for '%s' (got %s)."
-            % (token, type(pr)))
+            % (token, type(pr)), error_id='LINE:external:Java')
     scalar = float(pr.get('scalar', 0.0))
     if kind == 'scalar':
         return scalar
@@ -1469,9 +1550,9 @@ def prob_via_jar(solver, token, ist=None, jclass=None, kind='scalar',
     raise ValueError("unknown prob kind: %s" % kind)
 
 
-_CACHE_COLS = ['Node', 'JobClass', 'List', 'ListCap', 'Items', 'HitProb',
+_CACHE_COLS = ['Node', 'JobClass', 'Item', 'List', 'ListCap', 'Items', 'HitProb',
                'DelayedHitProb', 'MissProb', 'HitRate', 'DelayedHitRate',
-               'MissRate', 'ArvR', 'ResidT']
+               'MissRate', 'ArvR', 'ResidT', 'ListCost']
 _ITEM_COLS = ['Node', 'Item', 'List', 'ListCap', 'Prob',
               'DelayedHitQLen', 'DelayedHitQLenFull']
 # Columns of the cache/item tables that carry names rather than metrics.
@@ -1484,9 +1565,9 @@ def _table_via_jar(solver, token, cols, timeout=None):
     results = solve_via_jar(solver, analysis=token, timeout=timeout)
     t = results.get(token, results)
     if not isinstance(t, dict) or cols[0] not in t:
-        raise RuntimeError(
+        raise LineExternalError(
             "jline.jar did not return a structured '%s' table (keys: %s)."
-            % (token, list(t.keys()) if isinstance(t, dict) else type(t)))
+            % (token, list(t.keys()) if isinstance(t, dict) else type(t)), error_id='LINE:external:Java')
     n = len(t.get(cols[0], []))
     rows = [{c: t[c][i] for c in cols} for i in range(n)]
     df = pd.DataFrame(rows, columns=cols)
@@ -1515,9 +1596,9 @@ def ln_avg_table_via_jar(solver, timeout=None):
     results = solve_via_jar(solver, analysis='avg', timeout=timeout)
     table = results.get('avg', results)
     if not isinstance(table, dict) or 'Node' not in table:
-        raise RuntimeError(
+        raise LineExternalError(
             "jline.jar did not return a structured layered AvgTable (keys: %s)."
-            % (list(table.keys()) if isinstance(table, dict) else type(table)))
+            % (list(table.keys()) if isinstance(table, dict) else type(table)), error_id='LINE:external:Java')
     # The layered fixed point may stop on iter_max without converging, so mirror
     # the JAR's flag onto the native solver: delegating must not silently report
     # convergence that the underlying solve never reached.
@@ -1571,8 +1652,8 @@ def cache_table_via_jar(solver, timeout=None):
 
     THE DELEGATED TABLE MUST HAVE THE NATIVE TABLE'S SHAPE, not merely its
     numbers. `build_cache_avg_table` emits a `ListCost` column and INTEGER
-    `List` and `Items`; the JAR's `NetworkAvgCacheTable` carries neither -- it
-    has no ListCost key and reports both indices as doubles. Two things follow,
+    `Item`, `List` and `Items`; the JAR reports the indices as doubles (and,
+    before 2026-10-12, sent neither ListCost nor Item). Two things follow,
     and the second is the one that bit:
 
     - a caller reading `get_avg_cache_table()['ListCost']` gets a column under
@@ -1590,7 +1671,7 @@ def cache_table_via_jar(solver, timeout=None):
     df = _table_via_jar(solver, 'cache', _CACHE_COLS, timeout=timeout)
     import numpy as np
     import pandas as pd
-    for c in ('List', 'Items'):
+    for c in ('Item', 'List', 'Items'):
         if c in df.columns:
             v = pd.to_numeric(df[c], errors='coerce')
             # Only where every entry is a whole number: a fractional index is
@@ -1780,9 +1861,9 @@ def tran_avg_via_jar(solver, timeout=None):
     results = solve_via_jar(solver, analysis='tran-avg', timeout=timeout)
     tr = results.get('tran-avg', results)
     if not isinstance(tr, dict) or 't' not in tr:
-        raise RuntimeError(
+        raise LineExternalError(
             "jline.jar did not return a transient result (keys: %s)."
-            % (list(tr.keys()) if isinstance(tr, dict) else type(tr)))
+            % (list(tr.keys()) if isinstance(tr, dict) else type(tr)), error_id='LINE:external:Java')
 
     t = np.asarray(tr.get('t', []), dtype=float).ravel()
 
@@ -1847,8 +1928,8 @@ def avg_reward_via_jar(solver, timeout=None):
     results = solve_via_jar(solver, analysis='reward-steady', timeout=timeout)
     rewards = results.get('reward-steady', results)
     if not isinstance(rewards, dict):
-        raise RuntimeError(
-            "jline.jar did not return a reward map (got %s)." % type(rewards))
+        raise LineExternalError(
+            "jline.jar did not return a reward map (got %s)." % type(rewards), error_id='LINE:external:Java')
     names = list(rewards.keys())
     values = np.array([float(rewards[n]) for n in names])
     return values, names

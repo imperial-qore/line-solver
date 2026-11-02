@@ -151,6 +151,32 @@ public interface SymEngine {
      */
     FluidODEs fluidODEs(List<String> rhs, List<String> vars, List<String> want) throws IOException;
 
+    /**
+     * Jacobian, LaTeX form and equilibria of a fluid vector field, with the
+     * equilibria pinned by invariants the drift conserves but f(x) = 0 cannot
+     * see, such as the population of a closed chain. Without them a closed
+     * model's equilibria are a continuum, which an engine returns as a
+     * free-parameter family or, on p-norm radicals, never finishes solving.
+     *
+     * @param rhs         the right hand side of dx/dt, one expression per state variable
+     * @param vars        the state variable names
+     * @param want        any of jacobian, latex, equilibria
+     * @param constraints expressions g(x) the equilibria must also zero, e.g. "x1 + x2 - 3";
+     *                    null or empty for none
+     * @param domain      "nonnegative" to keep only equilibria with x &gt;= 0, or null for "real"
+     * @return the requested items
+     * @throws IOException if the engine is unreachable, rejects the request, or is too old to
+     *                     honour the constraints
+     */
+    default FluidODEs fluidODEs(List<String> rhs, List<String> vars, List<String> want,
+                                List<String> constraints, String domain) throws IOException {
+        if ((constraints == null || constraints.isEmpty()) && domain == null) {
+            return fluidODEs(rhs, vars, want);
+        }
+        throw new IOException("the symbolic backend " + name()
+                + " does not accept constraints on fluid equilibria");
+    }
+
     /** Symbolic stationary distribution of a CTMC. */
     class CTMCSolution {
         /** Stationary probability of each state, as an expression string */

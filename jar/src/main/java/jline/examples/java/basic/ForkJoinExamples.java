@@ -17,7 +17,7 @@ import java.util.Scanner;
 /**
  * Fork-join network examples mirroring the example notebooks in forkJoin.
  * <p>
- * This class contains Java implementations that mirror the example notebooks
+ * Contains Java implementations that mirror the example notebooks
  * found in jar/src/main/java/jline/examples/java/basic/forkJoin/. Each method
  * demonstrates a specific fork-join concept using models from the basic package.
  * <p>
@@ -551,6 +551,21 @@ public class ForkJoinExamples {
 
         // closed-form check (N=1): X = 1/(1 + 1/2 + 1/3 - 1/5) = 0.612244...
         System.out.printf("%nclosed form X = %.6f%n", 1.0 / (1 + 1.0 / 2 + 1.0 / 3 - 1.0 / 5));
+        pauseForUser();
+    }
+
+    /**
+     * Fork-join with a variable forking level (fj_variable_fanout).
+     * <p>
+     * Solves the four modes of {@link ForkJoinModel#fj_variable_fanout(String)}
+     * with JMT, which draws the degree at the fork epoch.
+     */
+    public static void fj_variable_fanout() throws Exception {
+        String[] modes = {"fixed", "vector", "random", "prob"};
+        for (String mode : modes) {
+            System.out.printf("%nmode = %s%n", mode);
+            new JMT(ForkJoinModel.fj_variable_fanout(mode), "seed", 23000).getAvgTable().print();
+        }
         pauseForUser();
     }
 

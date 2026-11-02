@@ -43,7 +43,9 @@ public final class Pfqn_mmint2_gausslaguerre {
             }
         }
 
-        int n = FastMath.min(nMax, 2 * (int) N.elementSum() + 1);
+        // All tabulated nodes are used, as in pfqn_mmint2_gausslaguerre.m (npts = length(x) = 300);
+        // a prefix of a Gauss-Laguerre rule is not a quadrature rule.
+        int n = nMax;
 
         // f(u) = N(nonzeroClasses) * log(Z(nonzeroClasses) + L(nonzeroClasses) * u)'
         double[] F = new double[n];

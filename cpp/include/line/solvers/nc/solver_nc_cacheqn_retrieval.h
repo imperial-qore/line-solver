@@ -66,7 +66,7 @@ NcCacheqnRetrievalSolution<T> solver_nc_cacheqn_retrieval_analyzer(
     if constexpr (!num_traits<T>::has_transcendental) {
         (void)sn;
         (void)opt;
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_nc_cacheqn_retrieval_analyzer: the closed delayed-hit decomposition alternates "
             "two tolerance-stopped solves and needs transcendental arithmetic");
     } else {

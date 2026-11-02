@@ -5,6 +5,8 @@
 
 package jline.solvers.ln;
 
+import jline.io.LineUnsupportedException;
+import jline.io.ErrorId;
 import jline.VerboseLevel;
 import jline.api.fj.FJ_quorum;
 import jline.api.lqn.LqnPh;
@@ -32,6 +34,7 @@ import jline.solvers.auto.SolverAUTO;
 import jline.solvers.ctmc.SolverCTMC;
 import jline.solvers.fluid.SolverFluid;
 import jline.solvers.wrappers.jmt.SolverJMT;
+import jline.api.mam.Qbd_setupdelayoff_mmk;
 import jline.solvers.mam.SolverMAM;
 import jline.solvers.mva.MVAOptions;
 import jline.solvers.mva.SolverMVA;
@@ -94,6 +97,7 @@ public class SolverLN extends EnsembleSolver {
     public List<Double> idxhash; // ensemble model associated to host or task
     public Matrix servtmatrix; // auxiliary matrix to determine entry servt
     public Matrix joint; // join times at AND-Join activities (synchronization delay)
+    private Matrix jointTail; // straggler time after a quorum join replies, a phase-2 tail
     public Matrix ptaskcallers; // probability that a task is called by a given task, directly or indirectly (remotely)
     public Map<Integer, Matrix> ptaskcallers_step; // probability that a task is called by a given task, directly or indirectly (remotely) up to a given step distance
     public Matrix ilscaling; // probability that a task is called by a given task, directly or indirectly (remotely) up to a given step distance
@@ -124,6 +128,8 @@ public class SolverLN extends EnsembleSolver {
     public Map<Integer, Distribution> callservtproc;
     public Map<Integer, Matrix> callservtcdf; // CDF of the call service time (keyed by call index)
     public Matrix ignore;
+    /** Reference tasks trapped at a zero-capacity element, see LnZeroCapacity. */
+    LnZeroCapacity zerocap;
     // registries of quantities to update at every iteration
     public Matrix arvproc_classes_updmap;
     public Matrix thinkt_classes_updmap;
@@ -160,13 +166,16 @@ public class SolverLN extends EnsembleSolver {
     public Matrix tput_prev;          // Previous throughputs for relaxation
     public Matrix thinkt_prev;        // Previous think times for relaxation
     public java.util.Set<Integer> singleReplicaTasks; // Task indices modeled as single representative replica (fan-out)
+    // per task, server replicas of a host layer holding ALL its replicas in one class: the
+    // client row read there is already the total over the task's replicas (BUG-110)
+    public java.util.Map<Integer, Integer> hostAllReplicaTasks;
     public Matrix callservt_prev;     // Previous call service times for relaxation
     public Matrix callresidt_prev;    // Previous call residence times for growth rate capping
 
     // Stochastic iteration (Robbins-Monro / Polyak-Ruppert) state, used when
     // one or more layer solvers return noisy estimates
     public String stochiterMode;      // resolved mode: "rm" | "crn" | "off"
-    public boolean stochiterAuto;     // true if mode was resolved from 'auto'
+    public boolean stochiterAuto;     // true if mode was resolved from 'auto' or 'rm'
     public Integer stochiterStart;    // iteration at which RM averaging started
     public boolean[] stochlayers;     // true if the layer solver is stochastic
     public Map<Integer, SolverResult> stochAvg; // Polyak-Ruppert averages of layer results
@@ -227,6 +236,11 @@ public class SolverLN extends EnsembleSolver {
 
     public SolverLN(LayeredNetwork lqnmodel, SolverFactory solverFactory) {
         this(lqnmodel, solverFactory, new SolverOptions(SolverType.LN));
+    }
+
+    /** Name/value options, as every Network solver takes them: {@code new SolverLN(model, "method", "flat")}. */
+    public SolverLN(LayeredNetwork lqnmodel, Object... varargin) {
+        this(lqnmodel, Solver.parseOptions(new SolverOptions(SolverType.LN), varargin));
     }
 
     public SolverLN(LayeredNetwork lqnmodel, SolverOptions options) {
@@ -381,6 +395,7 @@ public class SolverLN extends EnsembleSolver {
     public SolverLN(LayeredNetwork lqnmodel, SolverFactory solverFactory, SolverOptions options,
                     SolverType layerSolverType) {
         super(null, "SolverLN", options); // first argument is null as the ensemble cannot be built yet
+        assertWarmstartOption();
         this.layerSolverType = layerSolverType;
         this.lqnModel = lqnmodel;
         this.lqn = lqnmodel.getStruct();
@@ -398,6 +413,10 @@ public class SolverLN extends EnsembleSolver {
                 }
             }
         }
+        // A quorum join's stragglers keep the thread busy after the reply, as a second phase does
+        if (hasQuorumTail()) {
+            this.hasPhase2 = true;
+        }
         if (this.hasPhase2) {
             this.servt_ph1 = new Matrix(1, lqn.nidx, lqn.nidx);
             this.servt_ph2 = new Matrix(1, lqn.nidx, lqn.nidx);
@@ -410,17 +429,16 @@ public class SolverLN extends EnsembleSolver {
         solvers = new NetworkSolver[nlayers];
 
         for (int i = 0; i < nlayers; i++) {
-            // A setup no longer forces the MAM decomposition on the layer. The open
+            // A setup does not force the MAM decomposition on the layer. The open
             // M/G/1-with-setup QBD reads the idle period from the Poisson rate 1/X,
-            // and in a CLOSED layer the idle period a thread sees is the rest of the
-            // cycle, 1/X - S: on lqn_setup that is 1.0 against the 2.29 the open
-            // reading gives, so the thread was powered down far more often than it
-            // is, and the answer landed 12.67% below LDES. The cold start is charged
-            // to the ENTRY instead, with the probability that the thread was
-            // actually found down -- see setupCharge.
+            // but in a CLOSED layer the idle period a thread sees is the rest of the
+            // cycle, 1/X - S, so the open reading powers the thread down far more
+            // often than it is. The cold start is charged to the ENTRY instead, with
+            // the probability that the thread was actually found down -- see setupCharge.
             solvers[i] = silenced(solverFactory.at(ensemble[i]));
             assertLayerSolverSupportsModel(solvers[i], ensemble[i], i);
         }
+        assertCallGroupLayerSolvers();
         this.solverFactory = solverFactory; // Store for later use
         line_debug(options.verbose, String.format("LN: constructed %d layers, nhosts=%d, ntasks=%d, nentries=%d, nacts=%d",
             nlayers, lqn.nhosts, lqn.ntasks, lqn.nentries, lqn.nacts));
@@ -439,10 +457,6 @@ public class SolverLN extends EnsembleSolver {
         SolverResult result1 = new SolverResult();
         System.out.flush();
         solvers[e].getAvg();
-
-        // A layer solver is SILENT (see silenced), so it prints no banner of its
-        // own and there is nothing left here to separate: the blank line that
-        // used to precede layer 1 is gone with the banner.
 
         result1.QN = solvers[e].result.QN;
         result1.UN = solvers[e].result.UN;
@@ -496,8 +510,19 @@ public class SolverLN extends EnsembleSolver {
      * 'flat.cs' or 'moment3'. Resolved once in buildLayers, because the alias
      * 'srvn' may fall back; every dispatch reads this and not options.method, so
      * a reconstruction can never disagree with the layers it is reading.
+     * 'nlp' builds no layers at all; see SolverLNNlp.
      */
     public String lnmethod;
+
+    /** method='nlp': the program's solution vector after max(.,0), null before a solve. */
+    public double[] nlpSolution;
+    /** method='nlp': the program's objective at nlpSolution. */
+    public double nlpObjective = Double.NaN;
+    /**
+     * True when init() seeded the iterate from config warmstart ('nlp' or 'mol'):
+     * converged() then lets its stop test fire from the first three real errors.
+     */
+    public boolean warmstarted;
 
     /**
      * The layering the METHOD asked for, or null when the method names none and
@@ -547,6 +572,10 @@ public class SolverLN extends EnsembleSolver {
         if ("moment3".equals(m)) {
             return "moment3";
         }
+        // no layering at all: the model as one QD-AMVA program, see SolverLNNlp
+        if ("nlp".equals(m) || "qdamva".equals(m) || "qd-amva".equals(m)) {
+            return "nlp";
+        }
         // An unrecognised token takes the routing encoding, which is what every
         // name other than 'moment3' resolved to before the alias existed.
         return "srvn.cs";
@@ -563,8 +592,9 @@ public class SolverLN extends EnsembleSolver {
      * @return the method names SolverLN accepts
      */
     public String[] listValidMethods() {
-        return new String[]{"srvn", "srvn.ph", "srvn.cs", "flat", "flat.cs", "flat.ph",
-                "moment3", "default"};
+        // The names and their order are this solver's row of the method registry
+        // (doc/line-methods.json, MethodRegistry).
+        return MethodRegistry.methods("LN").toArray(new String[0]);
     }
 
     /**
@@ -675,6 +705,78 @@ public class SolverLN extends EnsembleSolver {
         return "srvn.ph".equals(lnmethod) || "flat.ph".equals(lnmethod);
     }
 
+    /**
+     * Carry the laws a warm start wrote into the layer models and their solvers: the refresh post() gives a layer
+     * whose service changed (a rate refresh under MVA and NC, a full process refresh otherwise), then a solver reset.
+     * See SolverLNNlp.
+     */
+    void refreshEnsembleLaws() {
+        for (int e = 0; e < this.nlayers; e++) {
+            if (this.ensemble[e] == null) {
+                continue;
+            }
+            NetworkSolver s = this.solvers[e];
+            String name = s == null ? null : s.name;
+            if (("SolverMVA".equals(name) || "SolverNC".equals(name))
+                    && !"moment3".equals(this.lnmethod) && !isPHEncoding()) {
+                this.ensemble[e].refreshRates(null, null);
+            } else {
+                this.ensemble[e].refreshProcesses();
+            }
+            if (s != null) {
+                s.reset();
+            }
+        }
+    }
+
+    /** options.config.warmstart, or null when unset. */
+    String configWarmstart() {
+        Object w = (options == null || options.config == null) ? null : options.config.get("warmstart");
+        return w == null ? null : w.toString();
+    }
+
+    /**
+     * Refuse a config.warmstart that names no seed, or that is paired with method 'nlp', which runs no iteration to
+     * start. Checked at construction, before any layer is built.
+     */
+    private void assertWarmstartOption() {
+        Object w = (options == null || options.config == null) ? null : options.config.get("warmstart");
+        if (w == null) {
+            return;
+        }
+        if (!"nlp".equals(w) && !"mol".equals(w)) {
+            String repr = (w instanceof CharSequence) ? "'" + w + "'" : String.valueOf(w);
+            throw new jline.io.LineInputException(jline.io.ErrorId.input("ConfigInvalid"),
+                    "config['warmstart'] takes 'nlp', 'mol' or None, got " + repr + ". 'nlp' seeds the layered fixed "
+                    + "point with the QD-AMVA program's solution and 'mol' with the Method of Layers'; None starts it "
+                    + "from the model's own host demands.");
+        }
+        if ("nlp".equals(lnRequestedMethod(options.method))) {
+            throw new jline.io.LineInputException(jline.io.ErrorId.input("ConfigInvalid"),
+                    "config['warmstart']='" + w + "' is a starting point for a LAYERED method, and method='nlp' runs "
+                    + "no iteration to start. Drop one of the two.");
+        }
+    }
+
+    /**
+     * Refuse a warm start the composed phase-type layers cannot take: under 'srvn.ph' and 'flat.ph' a layer's server
+     * carries a phase-type law, and both seeds solve for means only.
+     */
+    private void assertWarmstartEncoding() {
+        if (!isPHEncoding()) {
+            return;
+        }
+        String warm = configWarmstart();
+        if (warm == null) {
+            return;
+        }
+        throw new jline.io.LineInputException(jline.io.ErrorId.input("ConfigInvalid"),
+                "config['warmstart']='" + warm + "' cannot seed method='" + this.lnmethod + "': its layers carry a "
+                + "COMPOSED PHASE-TYPE service law and the seed solves for means, so there is no phase distribution "
+                + "to start it from. Use method='srvn.cs' for the same layering under the routing encoding, which "
+                + "those means do parameterize.");
+    }
+
     public void buildLayers() {
 
         // Method resolution. A method name carries both the LAYERING and the
@@ -694,6 +796,7 @@ public class SolverLN extends EnsembleSolver {
             // single submodel carries -- see phFlatServerSet.
             this.phLawsReady = false;
             this.lnmethod = "flat.ph";
+            assertWarmstartEncoding();
             buildLayersPH(true);
             return;
         }
@@ -708,8 +811,12 @@ public class SolverLN extends EnsembleSolver {
                 line_debug(options.verbose, "LN: method=srvn cannot use srvn.ph under the flat layering");
             } else {
                 this.phLawsReady = false;
-                if (hard || probeSrvnPH()) {
+                if (!hard && hasInterlock()) {
+                    // srvn.ph switches the interlock correction off; see hasInterlock
+                    line_debug(options.verbose, "LN: method=srvn takes srvn.cs, the model is interlocked");
+                } else if (hard || probeSrvnPH()) {
                     this.lnmethod = "srvn.ph";
+                    assertWarmstartEncoding();
                     buildLayersPH();
                     return;
                 }
@@ -752,7 +859,12 @@ public class SolverLN extends EnsembleSolver {
         // build one subnetwork for every processor
         for (int hidx = 0; hidx < lqn.nhosts; hidx++) {
             if (this.ignore.get(hidx) == 0) {
-                List<Integer> callers = lqn.tasksof.get(hidx);
+                List<Integer> callers = new ArrayList<>();
+                for (int c : lqn.tasksof.get(hidx)) {
+                    if (this.ignore.get(c) == 0) { // a task only a trapped reference task reaches
+                        callers.add(c);
+                    }
+                }
                 buildLayersRecursive(hidx, callers, true);
                 this.idxhash.add(temp_idxhash);
                 temp_idxhash++;
@@ -790,7 +902,7 @@ public class SolverLN extends EnsembleSolver {
                 }
                 List<Integer> callers = new ArrayList<>();
                 for (int idx : calling_idx) {
-                    if (taskRange.contains(idx) && !callers.contains(idx)) {
+                    if (taskRange.contains(idx) && !callers.contains(idx) && this.ignore.get(idx) == 0) {
                         callers.add(idx);
                     }
                 }
@@ -865,11 +977,6 @@ public class SolverLN extends EnsembleSolver {
     }
 
     /**
-     * Processors and called tasks that become stations of the flat layer, empty
-     * under the default 'srvn' layering. The features a single submodel cannot
-     * carry are rejected here rather than silently dropped.
-     */
-    /**
      * Rejects routed call groups under any layering that cannot carry them.
      *
      * A group states the order in which one caller visits several callees. The
@@ -884,27 +991,56 @@ public class SolverLN extends EnsembleSolver {
         if (lqn.callgroups == null || lqn.callgroups.isEmpty()) {
             return;
         }
-        String layering = this.options != null && this.options.config != null
-                ? this.options.config.layering : null;
+        // the method names the layering and wins where it does ('flat' / 'flat.cs'),
+        // exactly as in flatServerSet
+        String layering = this.lnlayering != null ? this.lnlayering
+                : (this.options != null && this.options.config != null
+                        ? this.options.config.layering : null);
         boolean flat = layering != null
                 && (layering.equalsIgnoreCase("flat") || layering.equalsIgnoreCase("squashed"));
         if (!flat) {
-            throw new RuntimeException(
+            throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("Structure"), 
                     "Call groups routed by a routing strategy require the squashed layering; "
                             + "set options.config.layering='flat'. Under srvn the targets never "
                             + "share a submodel, so the dispatch order cannot be represented.");
         }
         // Only a layer solver with state-dependent routing honours the strategy;
         // MVA, NC and FLD would silently return the probabilistic split instead.
-        String st = this.layerSolverType != null ? this.layerSolverType.name().toUpperCase() : "";
-        if (!(st.contains("CTMC") || st.contains("SSA") || st.contains("LDES") || st.contains("JMT"))) {
-            throw new RuntimeException(
-                    "Routed call groups need a layer solver with state-dependent routing "
-                            + "(CTMC or SSA); MVA, NC and FLD would silently return the "
-                            + "probabilistic split under a round-robin or JSQ label.");
+        // A bare factory names its solver only once applied to a layer, so that
+        // case is decided by assertCallGroupLayerSolvers on the built solvers.
+        if (this.layerSolverType != null) {
+            String st = this.layerSolverType.name().toUpperCase();
+            if (!(st.contains("CTMC") || st.contains("SSA") || st.contains("LDES") || st.contains("JMT"))) {
+                throw callGroupSolverRefusal();
+            }
         }
     }
 
+    private static LineUnsupportedException callGroupSolverRefusal() {
+        return new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("Structure"),
+                "Routed call groups need a layer solver with state-dependent routing "
+                        + "(CTMC or SSA); MVA, NC and FLD would silently return the "
+                        + "probabilistic split under a round-robin or JSQ label.");
+    }
+
+    /** The factory half of assertCallGroups: every built layer solver must dispatch by state. */
+    private void assertCallGroupLayerSolvers() {
+        if (lqn.callgroups == null || lqn.callgroups.isEmpty() || this.layerSolverType != null) {
+            return;
+        }
+        for (NetworkSolver s : solvers) {
+            if (!(s instanceof SolverCTMC || s instanceof SolverSSA || s instanceof SolverJMT
+                    || s instanceof jline.solvers.ldes.SolverLDES)) {
+                throw callGroupSolverRefusal();
+            }
+        }
+    }
+
+    /**
+     * Processors and called tasks that become stations of the flat layer, empty
+     * under the default 'srvn' layering. The features a single submodel cannot
+     * carry are rejected here rather than silently dropped.
+     */
     private List<Integer> flatServerSet() {
         assertCallGroups();
         List<Integer> servers = new ArrayList<>();
@@ -917,19 +1053,19 @@ public class SolverLN extends EnsembleSolver {
             return servers;
         }
         if (!layering.equalsIgnoreCase("flat") && !layering.equalsIgnoreCase("squashed")) {
-            throw new RuntimeException("Unknown layering strategy '" + layering
+            throw new jline.io.LineInputException(jline.io.ErrorId.input("Option"), "Unknown layering strategy '" + layering
                     + "', use 'srvn' or 'flat'.");
         }
         int nelem = lqn.nhosts + lqn.ntasks;
         for (int i = 0; i < nelem; i++) {
             if (lqn.repl.get(0, i) > 1) {
-                throw new RuntimeException("Flat layering does not support replicated processors or tasks, use the default 'srvn' layering.");
+                throw new LineUnsupportedException(ErrorId.unsupported("Replication"), "Flat layering does not support replicated processors or tasks, use the default 'srvn' layering.");
             }
             if (lqn.iscache != null && lqn.iscache.get(0, i) != 0) {
-                throw new RuntimeException("Flat layering does not support cache tasks, use the default 'srvn' layering.");
+                throw new LineUnsupportedException(ErrorId.unsupported("CacheTask"), "Flat layering does not support cache tasks, use the default 'srvn' layering.");
             }
             if (lqn.hassetup != null && lqn.hassetup.get(0, i) != 0) {
-                throw new RuntimeException("Flat layering does not support setup tasks, use the default 'srvn' layering.");
+                throw new LineUnsupportedException(ErrorId.unsupported("SetupDelayOff"), "Flat layering does not support setup tasks, use the default 'srvn' layering.");
             }
         }
         for (int hidx = 0; hidx < lqn.nhosts; hidx++) {
@@ -970,7 +1106,7 @@ public class SolverLN extends EnsembleSolver {
             }
         }
         if (servers.isEmpty()) {
-            throw new RuntimeException("Flat layering found no server: the model has no processor with tasks.");
+            throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("Structure"), "Flat layering found no server: the model has no processor with tasks.");
         }
         return servers;
     }
@@ -1065,10 +1201,6 @@ public class SolverLN extends EnsembleSolver {
     }
 
     /**
-     * Initial service time of a call class at the stations of SEEDIDX, refined at
-     * every iteration through call_classes_updmap.
-     */
-    /**
      * Resolves lqn.callgroups from target entries to call indices. ofCidx[cidx] is the
      * 1-based group index of that call, 0 when it is dispatched on its own; members.get(g-1)
      * lists the call indices of group g in declaration order and strategy.get(g-1) is its
@@ -1101,6 +1233,10 @@ public class SolverLN extends EnsembleSolver {
         }
     }
 
+    /**
+     * Initial service time of a call class at the stations of SEEDIDX, refined at
+     * every iteration through call_classes_updmap.
+     */
     private void seedCallService(Map<Integer, Map<Integer, Queue>> srvStation, int seedIdx, JobClass cidxClass) {
         double minRespT = 0;
         if (lqn.actsof.get(seedIdx) != null) {
@@ -2258,14 +2394,21 @@ public class SolverLN extends EnsembleSolver {
             // against 0.32 from lqns, lqsim and LDES alike. The chain is the better of the
             // two representations here, so the stream is dropped and the chain is closed
             // on the known arrival rate instead, exactly as a forwarding target is.
-            boolean openArrivalOnly = hasOpenArrival && !hasDirectCallers && !isForwardingTarget
-                    && !isSyncCallerToEntries && lqn.isref.get(tidx_caller) == 0;
+            // A TASK-LEVEL test, updateThinkTimes's own, not this layer's flags: those are
+            // set only where the host serves the caller, and the old predicate also exempted
+            // a task calling into this layer. A calling task then kept its stream in its
+            // callees' layers while its chain was closed on the same rate, loading the
+            // callee twice (BUG-103).
+            boolean openArrivalOnly = openArrivalRateOf(tidx_caller) > GlobalConstants.FineTol;
             if ((hostIsServer && (hasDirectCallers || hasOpenArrival || isForwardingTarget)) || isSyncCallerToEntries) {
                 if (this.njobs.get(tidx_caller, idx) == 0) {
                     // Use single-replica njobs if either: (1) this layer is in single-replica mode,
                     // or (2) the caller task itself is in single-replica mode
                     boolean callerIsSingleReplica = singleReplicaMode || this.singleReplicaTasks.contains(tidx_caller);
                     njobs = mult.get(0, tidx_caller) * (callerIsSingleReplica ? 1.0 : lqn.repl.get(0, tidx_caller));
+                    if (ishostlayer && !callerIsSingleReplica && lqn.repl.get(0, tidx_caller) > 1) {
+                        this.hostAllReplicaTasks.put(tidx_caller, Math.max(1, nreplicas));
+                    }
                     if (isInf(njobs)) {
                         njobs = 0;
                         for (int row = 0; row < lqn.taskgraph.getNumRows(); row++) {
@@ -2494,7 +2637,7 @@ public class SolverLN extends EnsembleSolver {
         // The fork-join transform mints its own Source/Sink pair, detaching the open
         // stream already routed through this one: see _kb/06-solver-catalog.md (LN section)
         if (sourceStation != null && hasFork) {
-            throw new RuntimeException("SolverLN: layer '" + model.getName()
+            throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("Fork"), "SolverLN: layer '" + model.getName()
                     + "' carries both an AND fork and an open stream (an async call or an entry "
                     + "arrival); the fork-join transform needs a Source of its own");
         }
@@ -2938,19 +3081,18 @@ public class SolverLN extends EnsembleSolver {
                                                 int f = fIdx + 1; // MATLAB uses 1-based indexing
                                                 forkClassStack.add(curClass);
                                                 P.addConnection(curClass, curClass, forkNode, forkOutputRouter.get(f), 1.0);
-                                                P.addConnection(curClass, aidxclass.get(nextaidx), forkOutputRouter.get(f), hstn.get(m), 1.0);
+                                                P.addConnection(curClass, aidxclass.get(nextaidx), forkOutputRouter.get(f), hstn.get(m), 1.0 / nhstn);
                                             } else {
                                                 // If nextaidx is not a post-and activity, use default routing without fork
-                                                P.addConnection(curClass, aidxclass.get(nextaidx), clientDelay, hstn.get(m), lqn.graph.get(aidx, nextaidx));
+                                                P.addConnection(curClass, aidxclass.get(nextaidx), clientDelay, hstn.get(m), lqn.graph.get(aidx, nextaidx) / nhstn);
                                             }
                                         } else {
                                             if (isPreAndAct.get(0, aidx) != 0) {
                                                 JobClass forkClass = (JobClass) forkClassStack.pop();
-                                                applyJoinQuorum(joinNode, forkClass, nextaidx);
                                                 P.addConnection(curClass, forkClass, clientDelay, joinNode, 1.0);
-                                                P.addConnection(forkClass, aidxclass.get(nextaidx), joinNode, hstn.get(m), 1.0);
+                                                P.addConnection(forkClass, aidxclass.get(nextaidx), joinNode, hstn.get(m), 1.0 / nhstn);
                                             } else {
-                                                P.addConnection(curClass, aidxclass.get(nextaidx), clientDelay, hstn.get(m), lqn.graph.get(aidx, nextaidx));
+                                                P.addConnection(curClass, aidxclass.get(nextaidx), clientDelay, hstn.get(m), lqn.graph.get(aidx, nextaidx) / nhstn);
                                             }
                                         }
                                         hstn.get(m).setService(aidxclass.get(nextaidx), lqn.hostdem.get(nextaidx));
@@ -3032,7 +3174,6 @@ public class SolverLN extends EnsembleSolver {
                                     } else {
                                         if (isPreAndAct.get(0, aidx) != 0) {
                                             JobClass forkClass = (JobClass) forkClassStack.pop();
-                                            applyJoinQuorum(joinNode, forkClass, nextaidx);
                                             P.addConnection(curClass, forkClass, clientDelay, joinNode, 1.0);
                                             P.addConnection(forkClass, aidxclass.get(nextaidx), joinNode, clientDelay, 1.0);
                                         } else {
@@ -3070,19 +3211,18 @@ public class SolverLN extends EnsembleSolver {
                                                 if (foundNextaidx && f > 0 && forkOutputRouter.containsKey(f)) {
                                                     forkClassStack.add(curClass);
                                                     P.addConnection(curClass, curClass, forkNode, forkOutputRouter.get(f), 1.0);
-                                                    P.addConnection(curClass, aidxclass.get(nextaidx), forkOutputRouter.get(f), hstn.get(m), 1.0);
+                                                    P.addConnection(curClass, aidxclass.get(nextaidx), forkOutputRouter.get(f), hstn.get(m), 1.0 / nhstn);
                                                 } else {
                                                     // If nextaidx is not a post-and activity or routing is unavailable, use default routing
-                                                    P.addConnection(curClass, aidxclass.get(nextaidx), finalCacheNode, hstn.get(m), lqn.graph.get(aidx, nextaidx));
+                                                    P.addConnection(curClass, aidxclass.get(nextaidx), finalCacheNode, hstn.get(m), lqn.graph.get(aidx, nextaidx) / nhstn);
                                                 }
                                             } else {
                                                 if (isPreAndAct.get(0, aidx) != 0) {
                                                     JobClass forkClass = (JobClass) forkClassStack.pop();
-                                                    applyJoinQuorum(joinNode, forkClass, nextaidx);
                                                     P.addConnection(curClass, forkClass, finalCacheNode, joinNode, 1.0);
-                                                    P.addConnection(forkClass, aidxclass.get(nextaidx), joinNode, hstn.get(m), 1.0);
+                                                    P.addConnection(forkClass, aidxclass.get(nextaidx), joinNode, hstn.get(m), 1.0 / nhstn);
                                                 } else {
-                                                    P.addConnection(curClass, aidxclass.get(nextaidx), finalCacheNode, hstn.get(m), lqn.graph.get(aidx, nextaidx));
+                                                    P.addConnection(curClass, aidxclass.get(nextaidx), finalCacheNode, hstn.get(m), lqn.graph.get(aidx, nextaidx) / nhstn);
                                                 }
                                             }
                                             Distribution baseService = lqn.hostdem.get(nextaidx);
@@ -3095,6 +3235,9 @@ public class SolverLN extends EnsembleSolver {
                                     } else {
                                         for (int m = 1; m <= nhstn; m++) {
                                         Queue fromStn = curStations.get(Math.min(m, curStations.size()));
+                                        // replica m stays on replica m; a job arriving from one
+                                        // station spreads over the replicas (BUG-110)
+                                        double fromShare = curStations.size() == nhstn ? 1.0 : nhstn;
                                         if (isNextPrecFork.get(0, aidx) != 0) {
                                             P.addConnection(curClass, curClass, fromStn, forkNode, 1.0);
                                             // Find the index of nextaidx within the subset of Post-And activities (matching MATLAB)
@@ -3109,19 +3252,18 @@ public class SolverLN extends EnsembleSolver {
                                                 int f = fIdx + 1; // MATLAB uses 1-based indexing
                                                 forkClassStack.add(curClass);
                                                 P.addConnection(curClass, curClass, forkNode, forkOutputRouter.get(f), 1.0);
-                                                P.addConnection(curClass, aidxclass.get(nextaidx), forkOutputRouter.get(f), hstn.get(m), 1.0);
+                                                P.addConnection(curClass, aidxclass.get(nextaidx), forkOutputRouter.get(f), hstn.get(m), 1.0 / nhstn);
                                             } else {
                                                 // If nextaidx is not a post-and activity, use default routing without fork
-                                                P.addConnection(curClass, aidxclass.get(nextaidx), fromStn, hstn.get(m), lqn.graph.get(aidx, nextaidx));
+                                                P.addConnection(curClass, aidxclass.get(nextaidx), fromStn, hstn.get(m), lqn.graph.get(aidx, nextaidx) / fromShare);
                                             }
                                         } else {
                                             if (isPreAndAct.get(0, aidx) != 0) {
                                                 JobClass forkClass = (JobClass) forkClassStack.pop();
-                                                applyJoinQuorum(joinNode, forkClass, nextaidx);
                                                 P.addConnection(curClass, forkClass, fromStn, joinNode, 1.0);
-                                                P.addConnection(forkClass, aidxclass.get(nextaidx), joinNode, hstn.get(m), 1.0);
+                                                P.addConnection(forkClass, aidxclass.get(nextaidx), joinNode, hstn.get(m), 1.0 / nhstn);
                                             } else {
-                                                P.addConnection(curClass, aidxclass.get(nextaidx), fromStn, hstn.get(m), lqn.graph.get(aidx, nextaidx));
+                                                P.addConnection(curClass, aidxclass.get(nextaidx), fromStn, hstn.get(m), lqn.graph.get(aidx, nextaidx) / fromShare);
                                             }
                                         }
                                         hstn.get(m).setService(aidxclass.get(nextaidx), lqn.hostdem.get(nextaidx));
@@ -3163,7 +3305,6 @@ public class SolverLN extends EnsembleSolver {
                                         } else {
                                             if (isPreAndAct.get(0, aidx) != 0) {
                                                 JobClass forkClass = (JobClass) forkClassStack.pop();
-                                                applyJoinQuorum(joinNode, forkClass, nextaidx);
                                                 P.addConnection(curClass, forkClass, fromStn, joinNode, 1.0);
                                                 P.addConnection(forkClass, aidxclass.get(nextaidx), joinNode, clientDelay, 1.0);
                                             } else {
@@ -3471,11 +3612,12 @@ public class SolverLN extends EnsembleSolver {
                 }
             }
         }
-        // A caller merged into a reference chain no longer carries its thread pool as a population, so the pool is
-        // declared as an admission bound on the layer's server instead, BUT ONLY WHEN THE LAYER SOLVER CAN HONOUR
-        // ONE. Under the default factory a region would switch the layer from MVA to a region-capable solver, and
-        // the pool has a second carrier needing no region: the thread-acquisition wait updateRefPathStages charges
-        // at every descent gate and into every hop stage. See _kb/06-solver-catalog.md (LN section).
+        // A caller merged into a reference chain does not carry its thread pool as a population, so
+        // the pool is declared as an admission bound on the layer's server instead, BUT ONLY WHEN
+        // THE LAYER SOLVER CAN HONOUR ONE. Under the default factory a region would switch the
+        // layer from MVA to a region-capable solver, and the pool has a second carrier needing no
+        // region: the thread-acquisition wait updateRefPathStages charges at every descent gate and
+        // into every hop stage. See _kb/06-solver-catalog.md (LN section).
         if (rpath.on && layerSolverDeclaresRegion()) {
             List<Double> brp = new ArrayList<Double>();
             List<double[]> Arp = refPathPoolRows(rpath, model, ishostlayer, aidxclass, cidxclass, entriesOfSet, brp);
@@ -3758,7 +3900,7 @@ public class SolverLN extends EnsembleSolver {
                 forks.add(enclosingFork(i, ashift));
             }
             if (forks.size() > 1 || forks.contains(-1)) {
-                line_error(mfilename(new Object() {
+                line_error(jline.io.ErrorId.unsupported("Structure"), mfilename(new Object() {
                 }), "Activity '" + lqn.hashnames.get(j) + "' joins branches of different AND forks; "
                         + "SolverLN supports only properly nested (series-parallel) fork-join graphs.");
             }
@@ -3822,10 +3964,50 @@ public class SolverLN extends EnsembleSolver {
                 }
             }
         }
+        // A reference task trapped at a zero-capacity processor or task is answered structurally; the elements only it
+        // reaches are dropped from the layers. Mirrors MATLAB SolverLN.construct and ln_zero_capacity.
+        this.zerocap = LnZeroCapacity.compute(lqn);
+        if (!this.zerocap.reason.isEmpty()) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Structure"), this.zerocap.reason);
+        }
+        if (this.zerocap.anyTrapped() && "nlp".equals(lnRequestedMethod(options == null ? null : options.method))) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Method"), "method='nlp' cannot solve a model whose "
+                    + "reference task is trapped at a zero-capacity element; use a layered method.");
+        }
+        if (this.zerocap.anyDead()) {
+            // The layer builder overwrites lqn.mult with maxmult, and the struct is the model's own cached one: a
+            // private copy keeps a later solver on the same model reading the declared multiplicities, as MATLAB's
+            // value-semantics struct does.
+            this.lqn = this.lqn.copy();
+        }
+        for (int idx = 0; idx < lqn.nidx; idx++) {
+            if (this.zerocap.ignore[idx]) {
+                this.ignore.set(idx, 0, 1.0);
+            }
+        }
+        if (this.zerocap.anyTrapped()) {
+            // size the thread pools as if the trapped reference tasks were absent
+            Matrix declared = lqn.mult;
+            Matrix liveMult = declared.copy();
+            for (int idx = 0; idx < liveMult.length(); idx++) {
+                if (this.zerocap.trapped[idx]) {
+                    liveMult.set(0, idx, 0.0);
+                }
+            }
+            lqn.mult = liveMult;
+            Matrix maxmult = jline.api.lsn.LsnMaxMultiplicity.lsnMaxMultiplicity(lqn);
+            lqn.mult = declared;
+            Matrix mm = new Matrix(1, lqn.tshift + lqn.ntasks);
+            for (int idx = 0; idx < lqn.tshift + lqn.ntasks; idx++) {
+                mm.set(0, idx, maxmult.get(idx));
+            }
+            lqn.maxmult = mm;
+        }
 
         // initialize internal data structures
         this.nlayers = 0;
         this.singleReplicaTasks = new java.util.HashSet<>();
+        this.hostAllReplicaTasks = new java.util.HashMap<>();
         this.entrycdfrespt = new HashMap<Integer, Matrix>();
         this.hasconverged = false;
         this.momentPassDone = false;
@@ -3847,6 +4029,23 @@ public class SolverLN extends EnsembleSolver {
             if (serverIdx >= 0 && lqn.hostdem.containsKey(serverIdx)) {
                 callservtproc.put(cidx, lqn.hostdem.get(serverIdx));
             }
+        }
+
+        // method 'nlp' solves the model as ONE program and never decomposes it, so there is no ensemble to build and
+        // nothing for the fixed point to iterate over. Everything above is bookkeeping the analyzer still reads
+        // (ignore, in particular); everything below is layer machinery no one would solve. See SolverLNNlp. Nor is
+        // there when every reference task is trapped at a zero-capacity element (LnZeroCapacity).
+        if ("nlp".equals(lnRequestedMethod(options == null ? null : options.method)) || !this.zerocap.live) {
+            this.njobs = new Matrix(lqn.tshift + lqn.ntasks, lqn.tshift + lqn.ntasks, lqn.nidx * lqn.nidx);
+            this.idxhash = new ArrayList<>();
+            if (this.zerocap.live) {
+                this.lnmethod = "nlp";
+            }
+            this.nlayers = 0;
+            this.ensemble = new Network[0];
+            this.solvers = new NetworkSolver[0];
+            this.njobsorig = new Matrix(this.njobs);
+            return;
         }
 
         assertSeriesParallelForks();
@@ -4100,13 +4299,18 @@ public class SolverLN extends EnsembleSolver {
                 double N = this.ensemble[e].getNumberOfJobs().elementSum();
                 if (N > 0) {
                     double IterErr;
-                    try {
-                        Matrix difference01 = metric.sub(1, metric_1);
-                        difference01.removeNaN();
-                        difference01.absEq();
-                        IterErr = difference01.elementMax() / N;
-                    } catch (Exception exception) {
+                    if (metric == null || metric_1 == null) {
                         IterErr = 0.0;
+                    } else {
+                        try {
+                            Matrix difference01 = metric.sub(1, metric_1);
+                            difference01.removeNaN();
+                            difference01.absEq();
+                            IterErr = difference01.elementMax() / N;
+                        } catch (org.ejml.MatrixDimensionException exception) {
+                            // layer shape changed between iterations: MATLAB's converged.m also scores it 0
+                            IterErr = 0.0;
+                        }
                     }
                     this.maxitererr.set(it, this.maxitererr.get(it) + IterErr);
                 }
@@ -4186,6 +4390,10 @@ public class SolverLN extends EnsembleSolver {
             }
         }
 
+        // ITER_MIN DOES NOT FLOOR THE STOP TEST OF A WARM-STARTED RUN: it keeps a cold iterate from reading the early
+        // plateau of bare host demands as convergence, and a seeded one starts past it. iter_min still sizes the
+        // smoothing window above. The floor of 3 is where maxitererr first holds three REAL errors (it = 2, 3, 4).
+        int stopFloor = this.warmstarted ? 3 : iter_min;
         // Check convergence. Do not allow to converge in less than 2 iterations.
         if (it > 1 && this.maxitererr != null) {
             line_debug(options.verbose, String.format("LN convergence check: it=%d, maxerr=%e, tol=%e",
@@ -4193,7 +4401,7 @@ public class SolverLN extends EnsembleSolver {
         }
         if (it == 0 && (this.options.verbose != VerboseLevel.SILENT)) {
             // Debug output removed
-        } else if ((it > iter_min) && (this.maxitererr.get(it) < this.options.iter_tol) && (this.maxitererr.get(it - 1) < this.options.iter_tol) && (this.maxitererr.get(it - 2) < this.options.iter_tol)) {
+        } else if ((it > stopFloor) && (this.maxitererr.get(it) < this.options.iter_tol) && (this.maxitererr.get(it - 1) < this.options.iter_tol) && (this.maxitererr.get(it - 2) < this.options.iter_tol)) {
             // if potential convergence has just been detected, do a hard reset of every layer to check that this is
             // really the fixed point
             if (!this.hasconverged) {
@@ -4288,16 +4496,16 @@ public class SolverLN extends EnsembleSolver {
         if (it <= burnin) {
             // pure Picard burn-in; no averaging or convergence testing yet
             this.maxitererr.set(it, Double.POSITIVE_INFINITY);
-            if (this.options.verbose != VerboseLevel.SILENT) {
-                System.out.printf("Stochastic iteration burn-in %d/%d.", it, burnin);
-            }
+            jline.io.LineConsole.iter(it, "layer iteration %d: stochastic burn-in %d/%d", it, it, burnin);
             return false;
         }
 
         if (this.stochiterStart == null) {
             this.stochiterStart = it;
-            if (this.options.verbose != VerboseLevel.SILENT) {
-                System.out.print(" Started Robbins-Monro averaging (stochastic layer solvers detected).");
+            if (jline.io.LineConsole.isActive()) {
+                jline.io.LineConsole.step("started Robbins-Monro averaging (stochastic layer solvers detected)");
+            } else if (this.options.verbose == VerboseLevel.DEBUG) {
+                System.out.println("Started Robbins-Monro averaging (stochastic layer solvers detected).");
             }
         }
 
@@ -4325,14 +4533,11 @@ public class SolverLN extends EnsembleSolver {
                 // drift of the averaged queue lengths, normalized by population
                 double N = this.ensemble[e].getNumberOfJobs().elementSum();
                 if (N > 0 && avg.QN != null && prev.QN != null) {
-                    try {
-                        Matrix drift = avg.QN.sub(1, prev.QN);
-                        drift.removeNaN();
-                        drift.absEq();
-                        err += drift.elementMax() / N;
-                    } catch (Exception exception) {
-                        // dimension mismatch across iterations; skip layer
-                    }
+                    // polyakAvg returns prev on a shape change, so avg.QN and prev.QN always conform here
+                    Matrix drift = avg.QN.sub(1, prev.QN);
+                    drift.removeNaN();
+                    drift.absEq();
+                    err += drift.elementMax() / N;
                 }
             }
             this.stochAvg.put(e, avg);
@@ -4349,9 +4554,8 @@ public class SolverLN extends EnsembleSolver {
         }
 
         this.maxitererr.set(it, err);
-        if (this.options.verbose != VerboseLevel.SILENT) {
-            System.out.printf("RMIterErr=%.6e (tol=%.6e, omega=%.3f, k=%d)", err, this.options.iter_tol, this.relax_omega, k);
-        }
+        jline.io.LineConsole.iter(it, "layer iteration %d: RMIterErr=%.6e (tol=%.6e, omega=%.3f, k=%d)",
+                it, err, this.options.iter_tol, this.relax_omega, k);
 
         // Stop when the averaged-iterate drift stays below tolerance
         int conseq = this.options.config.stochiter_conseq;
@@ -4432,6 +4636,14 @@ public class SolverLN extends EnsembleSolver {
 
     public AvgTable getAvgTable() {
         return jline.io.LineResultRecorder.around(this, "layered", () -> getAvgTableImpl());
+    }
+
+    /**
+     * The per-element layered table, under the name SolverLDES and SolverLQNS give it; the same table as
+     * {@link #getAvgTable()}, since a SolverLN always holds a LayeredNetwork.
+     */
+    public AvgTable getLNAvgTable() {
+        return getAvgTable();
     }
 
     /**
@@ -4546,6 +4758,14 @@ public class SolverLN extends EnsembleSolver {
      * @see #getSensitivityTable()
      */
     public LayeredNetworkSensitivityTable getSensitivityTable(String method, double step, String scheme) {
+        // The derivatives below are each layer solver's own, so a method that builds no layers has none to
+        // concatenate. An empty table would read as "no sensitivities here" rather than "this method has no layers".
+        if ("nlp".equals(this.lnmethod)) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Analysis"),
+                    "method='nlp' states the model as one program and builds no layers, so there are no per-layer "
+                    + "sensitivities to report. Use a layered method ('srvn', 'srvn.ph', 'flat.cs') for "
+                    + "getSensitivityTable.");
+        }
         // The layer solvers must sit at the converged fixed point, so the ensemble is
         // solved first if it has not been already.
         if (this.results == null || this.results.isEmpty()) {
@@ -4639,10 +4859,12 @@ public class SolverLN extends EnsembleSolver {
             double u = upper ? bnd.UN_up[i] : bnd.UN_lo[i];
             Tval.add(Double.isNaN(t) ? 0.0 : t);
             Uval.add(Double.isNaN(u) ? 0.0 : u);
-            Qval.add(0.0);
-            Rval.add(0.0);
-            Residval.add(0.0);
-            Aval.add(0.0);
+            // the box bounds say nothing about queue lengths and times: NaN, not a
+            // zero that reads as a measured value
+            Qval.add(Double.NaN);
+            Rval.add(Double.NaN);
+            Residval.add(Double.NaN);
+            Aval.add(Double.NaN);
         }
 
         List<String> nodeNames = new ArrayList<>(lqn.names.values());
@@ -4663,6 +4885,62 @@ public class SolverLN extends EnsembleSolver {
         AvgTable.setNodeTypes(nodeTypes);
         AvgTable.setOptions(this.options);
         return AvgTable;
+    }
+
+    /**
+     * Block-diagonal aggregate STEADY tables {QN, UN, TN}, in the layout {@link #getTranAvg()} returns.
+     *
+     * <p>Three (M x K) matrices over the aggregate station x class space of LayeredNetwork.getEnvStruct: layer e
+     * occupies a disjoint block of rows (its stations) and columns (its classes), and every off-block cell is 0,
+     * because no station of one layer carries a class of another. This is NOT getAvg, which is getEnsembleAvg over
+     * the LQN's own nodes (hosts, tasks, entries, activities) and carries no station or class meaning.
+     *
+     * <p>Reads the layer solvers' own averages and does NOT re-run the layered fixed point. A NaN or Inf cell is
+     * ABSENT, not a number, and is left at 0. Mirrors MATLAB SolverLN.getBlockAvg.
+     *
+     * @return {QN, UN, TN}
+     */
+    public Matrix[] getBlockAvg() {
+        int[] Msz = new int[nlayers];
+        int[] Ksz = new int[nlayers];
+        int Mtot = 0;
+        int Ktot = 0;
+        for (int e = 0; e < nlayers; e++) {
+            if (this.ensemble[e] != null) {
+                Msz[e] = this.ensemble[e].getNumberOfStations();
+                Ksz[e] = this.ensemble[e].getNumberOfClasses();
+            }
+            Mtot += Msz[e];
+            Ktot += Ksz[e];
+        }
+        Matrix QN = new Matrix(Mtot, Ktot);
+        Matrix UN = new Matrix(Mtot, Ktot);
+        Matrix TN = new Matrix(Mtot, Ktot);
+        int roff = 0;
+        int coff = 0;
+        for (int e = 0; e < nlayers; e++) {
+            if (this.ensemble[e] != null && this.solvers[e] != null) {
+                SolverResult re = this.solvers[e].getAvg();
+                Matrix[] src = new Matrix[]{re.QN, re.UN, re.TN};
+                Matrix[] dst = new Matrix[]{QN, UN, TN};
+                for (int t = 0; t < 3; t++) {
+                    if (src[t] == null) {
+                        continue;
+                    }
+                    for (int i = 0; i < Math.min(Msz[e], src[t].getNumRows()); i++) {
+                        for (int r = 0; r < Math.min(Ksz[e], src[t].getNumCols()); r++) {
+                            double v = src[t].get(i, r);
+                            if (Double.isFinite(v)) {
+                                dst[t].set(roff + i, coff + r, v);
+                            }
+                        }
+                    }
+                }
+            }
+            roff += Msz[e];
+            coff += Ksz[e];
+        }
+        return new Matrix[]{QN, UN, TN};
     }
 
     /**
@@ -5345,28 +5623,67 @@ public class SolverLN extends EnsembleSolver {
     //GC
     @Override
     public AvgTable getEnsembleAvg() {
-        return getEnsembleAvgInternal();
+        long lnStart = System.nanoTime();
+        AvgTable table = getEnsembleAvgInternal();
+        if (table != null) {
+            reportCompletion((System.nanoTime() - lnStart) / 1e9);
+        }
+        return table;
+    }
+
+    /**
+     * Closing banner of an LN run, the line every NetworkSolver prints from
+     * setAvgResults. SolverLN is an EnsembleSolver and never passes through it,
+     * so a run ended on its iteration log without naming the method or the
+     * runtime. Mirrors MATLAB SolverLN.reportCompletion: the method is printed
+     * as requested/resolved when the layering resolved to a different name.
+     *
+     * @param runtime elapsed seconds of the ensemble solve
+     */
+    private void reportCompletion(double runtime) {
+        if (this.options == null || this.options.verbose == VerboseLevel.SILENT) {
+            return;
+        }
+        String method = (this.options.method == null || this.options.method.isEmpty()) ? "default" : this.options.method;
+        if (this.lnmethod != null && !this.lnmethod.isEmpty() && !this.lnmethod.equals(method)) {
+            method = method + "/" + this.lnmethod;
+        }
+        int iter = (this.results == null) ? 0 : this.results.size();
+        jline.io.LineConsole.deferPrint(
+                "LN analysis [method: %s; type: %s; lang: java; env: %s] completed in %fs. Iterations: %d.\n",
+                method, jline.solvers.MethodType.of("LN", method), System.getProperty("java.version"), runtime, iter);
+        System.out.flush();
     }
 
     private AvgTable getEnsembleAvgInternal() {
-        // Check if solver was properly constructed (may have returned early due to unsupported features)
-        if (this.ensemble == null || this.ensemble.length == 0) {
+        // method 'nlp' is tested BEFORE the empty-ensemble guard below: it never builds an ensemble
+        if ("nlp".equals(this.lnmethod)) {
+            Matrix[] r = SolverLNNlp.analyze(this);
+            return assembleAvgTable(r[0], r[1], r[2], r[3], r[4], r[5]);
+        }
+        // Check if solver was properly constructed (may have returned early due to unsupported features).
+        // With every reference task trapped at a zero-capacity element there is nothing to layer.
+        boolean trappedOnly = this.zerocap != null && !this.zerocap.live;
+        if ((this.ensemble == null || this.ensemble.length == 0) && !trappedOnly) {
             return null;
         }
-        line_debug(options.verbose, String.format("LN: starting ensemble iteration with %d layers", nlayers));
-        try {
-            this.iterate();
-        } catch (Exception e) {
-            line_warning(mfilename(new Object(){}.getClass().getEnclosingMethod()),
-                "SolverLN iteration failed: %s at %s", e.getMessage(),
-                e.getStackTrace().length > 0 ? e.getStackTrace()[0].toString() : "unknown");
-            e.printStackTrace();
-            return null;
+        if (!trappedOnly) {
+            line_debug(options.verbose, String.format("LN: starting ensemble iteration with %d layers", nlayers));
+            // A failed layer solve propagates: returning null here handed the caller an NPE on .print()
+            // in place of the layer solver's own refusal, as MATLAB's getEnsembleAvg does not.
+            try {
+                this.iterate();
+            } catch (RuntimeException e) {
+                throw e;
+            } catch (Exception e) {
+                throw new RuntimeException("SolverLN iteration failed: " + e.getMessage(), e);
+            }
         }
         // the layers of method 'srvn.ph' carry one class per caller task, so the
         // per-element results are rebuilt analytically -- see getEnsembleAvgPH
         if (isPHEncoding()) {
             Matrix[] r = getEnsembleAvgPH();
+            trappedOverlay(r[0], r[2], r[3], r[5]);
             return assembleAvgTable(r[0], r[1], r[2], r[3], r[4], r[5]);
         }
 
@@ -5374,7 +5691,7 @@ public class SolverLN extends EnsembleSolver {
         // different values returned by getAvg() in MATLAB and LINE on these examples
 
         // Check if results were populated during iteration
-        if (this.results == null || this.results.isEmpty()) {
+        if (!trappedOnly && (this.results == null || this.results.isEmpty())) {
             line_warning(mfilename(new Object(){}.getClass().getEnclosingMethod()),
                 "SolverLN iteration did not produce results. Returning null AvgTable.");
             return null;
@@ -5462,6 +5779,23 @@ public class SolverLN extends EnsembleSolver {
                             PN.set(0, aidx, PN.get(aidx) + this.results.get(this.results.size()).get(e).UN.get(hs - 1, c));
                         }
                         PN.set(0, hidx, PN.get(hidx) + this.results.get(this.results.size()).get(e).UN.get(hs - 1, c));
+                    } else if (type == LayeredNetworkElement.ENTRY
+                            && this.ensemble[e].getClasses().get(c) instanceof OpenClass
+                            && stationIdxOfClass(e, c) == hs) {
+                        // an entry's own open stream is served here for its bound activity's
+                        // demand, so its busy time belongs to that activity, its task and
+                        // this processor like any other
+                        int eidxo = this.ensemble[e].getClasses().get(c).getAttribute()[1];
+                        int tidxo = (int) this.lqn.parent.get(0, eidxo);
+                        int aidxo = boundActivityOf(eidxo);
+                        double uo = this.results.get(this.results.size()).get(e).UN.get(hs - 1, c);
+                        for (int idxo : new int[]{aidxo, tidxo}) {
+                            if (idxo >= 0) {
+                                if (Double.isNaN(PN.get(idxo))) PN.set(0, idxo, 0);
+                                PN.set(0, idxo, PN.get(idxo) + uo);
+                            }
+                        }
+                        PN.set(0, hidx, PN.get(hidx) + uo);
                     }
                 }
                 TN.set(0, hidx, Double.NaN); // Added for consistency with LQNS
@@ -5493,6 +5827,19 @@ public class SolverLN extends EnsembleSolver {
 
                     case LayeredNetworkElement.ENTRY:
                         eidx = this.ensemble[e].getClasses().get(c).getAttribute()[1];
+                        if (this.ensemble[e].getClasses().get(c) instanceof OpenClass) {
+                            // the entry's own open stream, on top of what its callers send: it
+                            // rides a class of its own in the host layer, so its rate adds to
+                            // the entry, its task and its bound activity
+                            double to = this.results.get(this.results.size()).get(e).TN.get(sourceIdx - 1, c);
+                            for (int idxo : new int[]{eidx, (int) this.lqn.parent.get(0, eidx), boundActivityOf(eidx)}) {
+                                if (idxo >= 0) {
+                                    if (Double.isNaN(TN.get(idxo))) TN.set(idxo, 0);
+                                    TN.set(idxo, TN.get(idxo) + to);
+                                }
+                            }
+                            break;
+                        }
 //                        tidx = (int) this.lqn.parent.get(eidx);  //unused parameter
                         // For phase-2 models, use residt (caller's view with overtaking)
                         // Otherwise use servt (total service time = response time)
@@ -5703,9 +6050,19 @@ public class SolverLN extends EnsembleSolver {
             scaleIdx.add(tidx);
             if (this.lqn.entriesof.get(tidx) != null) scaleIdx.addAll(this.lqn.entriesof.get(tidx));
             if (this.lqn.actsof.get(tidx) != null) scaleIdx.addAll(this.lqn.actsof.get(tidx));
+            // read from a host layer that held every replica (BUG-110): the client row
+            // is already the total, a server station holds one host replica's share
+            Integer hrep = this.hostAllReplicaTasks == null ? null : this.hostAllReplicaTasks.get(tidx);
+            List<Integer> acts = this.lqn.actsof.get(tidx);
             for (int idx : scaleIdx) {
-                if (!Double.isNaN(TN.get(idx))) TN.set(idx, nrep * TN.get(idx));
-                if (!Double.isNaN(PN.get(idx))) PN.set(idx, nrep * PN.get(idx));
+                double tscale = nrep;
+                double pscale = nrep;
+                if (hrep != null) {
+                    pscale = hrep;
+                    tscale = (acts != null && acts.contains(idx)) ? hrep : 1;
+                }
+                if (!Double.isNaN(TN.get(idx))) TN.set(idx, tscale * TN.get(idx));
+                if (!Double.isNaN(PN.get(idx))) PN.set(idx, pscale * PN.get(idx));
             }
         }
         for (int hidx = 0; hidx < this.lqn.nhosts; hidx++) {
@@ -5756,7 +6113,7 @@ public class SolverLN extends EnsembleSolver {
         // cells. Its component holds no reference task, so nothing reaches it and
         // every measure it HAS is zero -- but the measures its kind never has stay
         // NaN, exactly as they do for a reachable element. A flat zero over all six
-        // columns broke the table's NaN mask (a processor with a queue length of 0,
+        // columns would break the table's NaN mask (a processor with a queue length of 0,
         // an arrival rate reported where no solver reports one), and the mask is
         // part of the answer: see _kb/06-solver-catalog.md. Reported columns are
         // QLen=UN, Util=PN, RespT=SN, ResidT=WN, ArvR=AN, Tput=TN, so the pre-swap
@@ -5801,7 +6158,49 @@ public class SolverLN extends EnsembleSolver {
         QN = UN.copy();
         UN = PN.copy();
         RN = SN.copy();
+        trappedOverlay(QN, RN, TN, WN);
         return assembleAvgTable(QN, UN, RN, TN, AN, WN);
+    }
+
+    /**
+     * Nested blocking of the reference tasks trapped at a zero-capacity element (see LnZeroCapacity): every element
+     * on a blocked call path holds the requests stuck below it and never completes one. A processor keeps its NaN
+     * queue length. Mirrors the trappedOverlay subfunction of MATLAB SolverLN/getEnsembleAvg.m; writes in place.
+     */
+    private void trappedOverlay(Matrix QN, Matrix RN, Matrix TN, Matrix WN) {
+        LnZeroCapacity zc = this.zerocap;
+        if (zc == null || !zc.anyTrapped()) {
+            return;
+        }
+        for (int idx = 0; idx < lqn.nidx; idx++) {
+            if (!zc.onroute[idx]) {
+                continue;
+            }
+            boolean ignored = this.ignore.get(idx) != 0;
+            switch ((int) lqn.type.get(idx)) {
+                case LayeredNetworkElement.TASK:
+                    // a task the live part also reaches keeps its own requests and rate
+                    if (ignored || !Double.isFinite(QN.get(idx))) {
+                        QN.set(idx, 0.0);
+                    }
+                    QN.set(idx, QN.get(idx) + zc.held[idx]);
+                    if (ignored && lqn.isref.get(0, idx) == 0) {
+                        WN.set(idx, Double.POSITIVE_INFINITY);
+                    }
+                    break;
+                case LayeredNetworkElement.ENTRY:
+                case LayeredNetworkElement.ACTIVITY:
+                    QN.set(idx, zc.held[idx]);
+                    RN.set(idx, Double.POSITIVE_INFINITY);
+                    TN.set(idx, 0.0);
+                    if ((int) lqn.type.get(idx) == LayeredNetworkElement.ACTIVITY) {
+                        WN.set(idx, Double.POSITIVE_INFINITY);
+                    }
+                    break;
+                default:
+                    break;
+            }
+        }
     }
 
     /**
@@ -6030,30 +6429,31 @@ public class SolverLN extends EnsembleSolver {
         String initMode = this.options.config.layer_init;
         if (initMode != null && (initMode.equalsIgnoreCase("bound")
                 || initMode.equalsIgnoreCase("boxbound") || initMode.equalsIgnoreCase("mw"))) {
-            try {
-                jline.api.lqn.Lqn_boxbounds.Result bnd = jline.api.lqn.Lqn_boxbounds.compute(this.lqn);
-                for (int idx = 0; idx < this.lqn.nidx; idx++) {
-                    double u = bnd.TN_up[idx];
-                    double l = bnd.TN_lo[idx];
-                    double x;
-                    if (!Double.isNaN(u) && !Double.isNaN(l) && u > 0 && l > 0) {
-                        x = Math.sqrt(u * l);
-                    } else if (!Double.isNaN(u)) {
-                        x = u;
-                    } else if (!Double.isNaN(l)) {
-                        x = l;
-                    } else {
-                        x = 0;
-                    }
-                    if (x > 0) {
-                        this.tput.set(idx, x);
-                        this.tputproc.put(idx, Exp.fitRate(x));
-                    }
-                }
-                line_debug(options.verbose, "LN init: throughputs initialized from robust box bounds");
-            } catch (Exception ex) {
-                line_debug(options.verbose, "LN box-bound initialization skipped: " + ex.getMessage());
+            // No catch: the seed was asked for by name and Lqn_boxbounds refuses nothing, so a throw is a bug (as in MATLAB)
+            jline.api.lqn.Lqn_boxbounds.Result bnd = jline.api.lqn.Lqn_boxbounds.compute(this.lqn);
+            if (bnd.refidx == null || bnd.refidx.length == 0) {
+                line_warning(mfilename(new Object() {}), "layer_init='%s' bounds the reference-task chains, and this model has none "
+                        + "(open arrivals only), so the layer throughputs start from zero.\n", initMode);
             }
+            for (int idx = 0; idx < this.lqn.nidx; idx++) {
+                double u = bnd.TN_up[idx];
+                double l = bnd.TN_lo[idx];
+                double x;
+                if (Double.isFinite(u) && Double.isFinite(l) && u > 0 && l > 0) {
+                    x = Math.sqrt(u * l);
+                } else if (Double.isFinite(u)) {
+                    x = u;
+                } else if (Double.isFinite(l)) {
+                    x = l;
+                } else {
+                    x = 0;
+                }
+                if (x > 0) {
+                    this.tput.set(idx, x);
+                    this.tputproc.put(idx, Exp.fitRate(x));
+                }
+            }
+            line_debug(options.verbose, "LN init: throughputs initialized from robust box bounds");
         }
 
         // Resolve the stochastic iteration mode. Simulation-based or Monte
@@ -6070,7 +6470,8 @@ public class SolverLN extends EnsembleSolver {
         }
         String stochMode = this.options.config.stochiter;
         if (stochMode == null) stochMode = "auto";
-        this.stochiterAuto = stochMode.equalsIgnoreCase("auto");
+        // a forced 'rm' resolves like 'auto': with no stochastic layer the averaged iterate is biased by the burn-in (P167)
+        this.stochiterAuto = stochMode.equalsIgnoreCase("auto") || stochMode.equalsIgnoreCase("rm");
         if (this.stochiterAuto) {
             stochMode = anyStochasticLayer() ? "rm" : "off";
         }
@@ -6080,6 +6481,20 @@ public class SolverLN extends EnsembleSolver {
         this.stochAvgCount = 0;
         this.stochServtAvg = null;
         this.stochResidtAvg = null;
+
+        // warmstart replaces the starting point, and comes LAST so it wins over layer_init: both write the iterate,
+        // and a seed is a solution of the WHOLE model where a box bound is an envelope of one layer's throughput.
+        this.warmstarted = false;
+        String warm = configWarmstart();
+        if ("nlp".equals(warm)) {
+            double obj = SolverLNNlp.nlpWarmStart(this);
+            line_debug(options.verbose, String.format("LN init: iterate seeded from the QD-AMVA program "
+                    + "(objective %.3e); iter_min does not apply", obj));
+        } else if ("mol".equals(warm)) {
+            double resid = SolverLNNlp.molWarmStart(this);
+            line_debug(options.verbose, String.format("LN init: iterate seeded from the Method of Layers "
+                    + "(residual %.3e); iter_min does not apply", resid));
+        }
     }
 
     private boolean anyStochasticLayer() {
@@ -6173,11 +6588,12 @@ public class SolverLN extends EnsembleSolver {
             solvers[e - 1].reset();
         }
 
-        if (this.options.config.interlocking) {
-            for (int e = 0; e < this.nlayers; e++) {
-                ensemble[e].refreshJobs();
-            }
-        }
+        // No population refresh here, matching MATLAB post(): the interlock
+        // correction is a rescale of callresidt, callservt, residt and servt in
+        // updatePopulations and changes no class population, so there is nothing
+        // for a refresh to pick up. A refreshJobs() loop here rebuilt each layer's
+        // struct (a full refreshStruct) on every iteration only to write back the
+        // job counts it already held.
 
         if (it == 1) {
             // Keep the gate armed: see the note in the init() loop above.
@@ -6528,6 +6944,17 @@ public class SolverLN extends EnsembleSolver {
                 this.tput.set(aidx, this.results.get(results.size()).get(layerIdx_0).TN.get(nodeidx - 1, classidx - 1));
             }
 
+            // A host layer holding every replica of the task spreads its class evenly
+            // over the host's identical replica stations, and what was read is one of
+            // them: the residence and rate are the sum over all (BUG-110)
+            if (aidx >= lqn.ashift && (int) lqn.parent.get(0, (int) lqn.parent.get(0, aidx)) == idx) {
+                Integer hrep = this.hostAllReplicaTasks == null ? null : this.hostAllReplicaTasks.get((int) lqn.parent.get(0, aidx));
+                if (hrep != null && hrep > 1) {
+                    this.residt.set(aidx, hrep * this.residt.get(aidx));
+                    this.tput.set(aidx, hrep * this.tput.get(aidx));
+                }
+            }
+
             // NO Immediate CLAMP HERE. An Immediate host demand is a RATE of
             // GlobalConstants.Immediate = 1/FineTol, so its layer response time is
             // 1e-08 and not 0, and MATLAB, python and C++ all carry that through.
@@ -6666,6 +7093,25 @@ public class SolverLN extends EnsembleSolver {
         // obtain the call residence time
         this.callservt = new Matrix(1, lqn.ncalls, lqn.ncalls);
         this.callresidt = new Matrix(1, lqn.ncalls, lqn.ncalls);
+        // A call into a replicated callee registers ONE ROW PER REPLICA STATION, each
+        // rewriting the same entry, so a Little residence read off one station keeps one
+        // replica's share. The replicas are symmetric, so the whole call is that share times
+        // the number of DISTINCT stations (rows would also count a call reached from several
+        // graph positions). Without it 51-replication's B1 read a response time of 44.2
+        // against MATLAB's 99.9 (BUG-103; updateMetricsDefault.m callRowsPerLayer).
+        int nCallRows = this.call_classes_updmap.getNumRows();
+        double[] callRowsPerLayer = new double[nCallRows];
+        for (int r = 1; r < nCallRows; r++) {
+            java.util.Set<Integer> stations = new java.util.HashSet<>();
+            for (int q = 1; q < nCallRows; q++) {
+                if (this.call_classes_updmap.get(q, 1) == this.call_classes_updmap.get(r, 1)
+                        && this.call_classes_updmap.get(q, 2) == this.call_classes_updmap.get(r, 2)
+                        && this.call_classes_updmap.get(q, 3) > 1) {
+                    stations.add((int) this.call_classes_updmap.get(q, 3));
+                }
+            }
+            callRowsPerLayer[r] = Math.max(1, stations.size());
+        }
         for (int r = 1; r < this.call_classes_updmap.getNumRows(); r++) {
             int idx = (int) this.call_classes_updmap.get(r, 1);     // layer
             int cidx = (int) this.call_classes_updmap.get(r, 2);    // call
@@ -6686,7 +7132,7 @@ public class SolverLN extends EnsembleSolver {
                     // then count the call once per entry.
                     double callTNref = chainRefTput(eidxLayer, classidx - 1, layerRes);
                     if (callTNref > GlobalConstants.FineTol) {
-                        this.callresidt.set(cidx, layerRes.QN.get(nodeidx - 1, classidx - 1) / callTNref + fcrWait);
+                        this.callresidt.set(cidx, callRowsPerLayer[r] * layerRes.QN.get(nodeidx - 1, classidx - 1) / callTNref + fcrWait);
                     } else {
                         this.callresidt.set(cidx, layerRes.WN.get(nodeidx - 1, classidx - 1) + fcrWait);
                     }
@@ -6777,16 +7223,39 @@ public class SolverLN extends EnsembleSolver {
                 }
             }
             entry_servt.set(eidx, 0, Math.max(corrected, 0));
+            // The quorum tail lengthens the thread's holding time but not the caller's wait
+            // (hasQuorumTail switched hasPhase2 on for it).
+            for (int aidx = 1; aidx < this.jointTail.getNumCols(); aidx++) {
+                double tail = this.jointTail.get(0, aidx);
+                if (tail > 0 && this.servtmatrix.get(eidx, aidx) > 0) {
+                    entry_servt.set(eidx, 0, entry_servt.get(eidx, 0) + tail);
+                    entry_servt_ph2.set(eidx, 0, entry_servt_ph2.get(eidx, 0) + tail);
+                }
+            }
         }
 
-        // A SetupTask's cold start is charged HERE, to the entry, and with the
-        // probability that the thread was actually found powered down. It is not
-        // host demand, so it does not belong to any activity's residence:
-        // reporting it there put RespT(A2) at 1.29479 on lqn_setup against the
-        // 0.333178 LDES measures, which is the bare demand. See setupCharge.
+        // A SetupTask's cold start is charged HERE, to the entry. It is not host
+        // demand, so it does not belong to any activity's residence: reporting it
+        // there put RespT(A2) at 1.29479 on lqn_setup against the 0.333178 LDES
+        // measures, which is the bare demand. The charge is computed ONCE per task
+        // from the base service of a request, the sum of its entries' services
+        // before any charge. See setupCharge.
+        Map<Integer, Double> charge_su = new HashMap<Integer, Double>();
         for (int eidx = lqn.eshift; eidx < lqn.eshift + lqn.nentries; eidx++) {
             int tidx_su = (int) lqn.parent.get(0, eidx);
-            entry_servt.set(eidx, 0, entry_servt.get(eidx, 0) + setupCharge(tidx_su));
+            if (!charge_su.containsKey(tidx_su)) {
+                double S_su = 0;
+                for (int e2 = lqn.eshift; e2 < lqn.eshift + lqn.nentries; e2++) {
+                    if ((int) lqn.parent.get(0, e2) == tidx_su) {
+                        S_su += entry_servt.get(e2, 0);
+                    }
+                }
+                charge_su.put(tidx_su, setupCharge(tidx_su, S_su));
+            }
+        }
+        for (int eidx = lqn.eshift; eidx < lqn.eshift + lqn.nentries; eidx++) {
+            int tidx_su = (int) lqn.parent.get(0, eidx);
+            entry_servt.set(eidx, 0, entry_servt.get(eidx, 0) + charge_su.get(tidx_su));
         }
 
         // this block fixes the problem that ResidT is scaled so that the task as Vtask = 1,
@@ -6953,7 +7422,10 @@ public class SolverLN extends EnsembleSolver {
         // servt_ph1 + prOvertake*servt_ph2, and not for the layer response time read above, which counts the whole
         // phase-2 tail. Mirrors the closing hasPhase2 block of MATLAB updateMetricsDefault.m; without it the caller
         // was charged the phase-2 tail and every model with a phase-2 entry settled at a different fixed point.
-        if (this.hasPhase2) {
+        // Under srvn layering the callee's layer already serves residt (updateLayers), so the response read from it
+        // is residt plus the callee's queueing and must stand: overriding it with a residt computed before
+        // updatePopulations charges the caller a value the callee no longer serves (BUGS.md BUG-103).
+        if (this.hasPhase2 && (isFlatLayering() || it == 1)) {
             for (int cidx = 0; cidx < lqn.ncalls; cidx++) {
                 if (lqn.calltype.get(cidx) != CallType.SYNC) {
                     continue;
@@ -7131,7 +7603,7 @@ public class SolverLN extends EnsembleSolver {
     public void updateMetricsMomentBased(int it) {
         LayeredNetworkStruct lqn = this.lqn;
 
-        // This method propagates through the layers 3 moments of the
+        // Propagates through the layers 3 moments of the
         // response time distribution computed from the CDF obtained by the
         // solvers of the individual layers. In the present implementation,
         // calls are still assumed to be exponentially distributed.
@@ -7387,13 +7859,8 @@ public class SolverLN extends EnsembleSolver {
                         SolverFluid fluidSolver = new SolverFluid(ensemble[submodelidx - 1], fluidOpts);
                         repo.put(submodelidx, fluidSolver.getCdfRespT());
                     } catch (Exception e) {
-                        try {
-                            DistributionResult cdfResult = this.solvers[submodelidx - 1].getCdfRespT();
-                            repo.put(submodelidx, cdfResult);
-                        } catch (Exception e2) {
-                            // Skip if cannot get CDF
-                            continue;
-                        }
+                        // as MATLAB: the layer solver's own CDF is the fallback, and its failure propagates
+                        repo.put(submodelidx, this.solvers[submodelidx - 1].getCdfRespT());
                     }
                 }
 
@@ -7426,29 +7893,17 @@ public class SolverLN extends EnsembleSolver {
                             SolverFluid fluidSolver = new SolverFluid(ensemble[submodelidx - 1], fluidOpts2);
                             repo.put(submodelidx, fluidSolver.getCdfRespT());
                         } catch (Exception e) {
-                            try {
-                                DistributionResult cdfResult = this.solvers[submodelidx - 1].getCdfRespT();
-                                repo.put(submodelidx, cdfResult);
-                            } catch (Exception e2) {
-                                continue;
-                            }
+                            // as MATLAB: the layer solver's own CDF is the fallback, and its failure propagates
+                            repo.put(submodelidx, this.solvers[submodelidx - 1].getCdfRespT());
                         }
                     }
 
-                    try {
-                        DistributionResult cdfResult = repo.get(submodelidx);
-                        if (cdfResult != null && cdfResult.cdfData != null &&
-                            nodeidx - 1 < cdfResult.cdfData.size() &&
-                            classidx - 1 < cdfResult.cdfData.get(nodeidx - 1).size()) {
-                            this.callservtcdf.put(cidx, cdfResult.cdfData.get(nodeidx - 1).get(classidx - 1));
-                        }
-                    } catch (Exception e) {
-                        // Fallback: create default CDF matrix
-                        Matrix defaultCdf = new Matrix(3, 2);
-                        defaultCdf.set(0, 0, 0); defaultCdf.set(0, 1, 0);
-                        defaultCdf.set(1, 0, 0.5); defaultCdf.set(1, 1, 0);
-                        defaultCdf.set(2, 0, 1); defaultCdf.set(2, 1, 0);
-                        this.callservtcdf.put(cidx, defaultCdf);
+                    // the bounds are checked here, so no catch is needed (the old one planted an all-zero "CDF")
+                    DistributionResult callCdfResult = repo.get(submodelidx);
+                    if (callCdfResult != null && callCdfResult.cdfData != null &&
+                        nodeidx - 1 < callCdfResult.cdfData.size() &&
+                        classidx - 1 < callCdfResult.cdfData.get(nodeidx - 1).size()) {
+                        this.callservtcdf.put(cidx, callCdfResult.cdfData.get(nodeidx - 1).get(classidx - 1));
                     }
 
                     // Also set callresidt from WN (includes visit multiplicity)
@@ -7709,6 +8164,31 @@ public class SolverLN extends EnsembleSolver {
      * table and counts source tasks directly.
      */
     @SuppressWarnings("unchecked")
+    /**
+     * True when the interlock correction would act on this model: some server has interlocked
+     * sources (il_num_sources > 0 with common parent entries). The tables only read lqn, so they
+     * are built here when absent. Read by the 'srvn' alias: srvn.ph builds no call classes and
+     * switches the correction off, which reported the uncorrected answer on an interlocked model
+     * (10-interlock 0.2236 against lqns's 0.25), so the alias takes srvn.cs there. Mirrors MATLAB
+     * SolverLN.hasInterlock.
+     */
+    private boolean hasInterlock() {
+        if (!this.options.config.interlocking) {
+            return false;
+        }
+        if (this.il_num_sources == null) {
+            initInterlock();
+        }
+        for (int s = 0; s < this.il_num_sources.length; s++) {
+            List<Integer> ce = (this.il_common_entries != null && s < this.il_common_entries.length)
+                    ? this.il_common_entries[s] : null;
+            if (this.il_num_sources[s] > 0 && ce != null && !ce.isEmpty()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private void initInterlock() {
         LayeredNetworkStruct lqn = this.lqn;
 
@@ -7859,6 +8339,19 @@ public class SolverLN extends EnsembleSolver {
 
         if (clientEntryPairs.size() < 2) return empty;
 
+        // A client entry that reaches the server only from its own phase 2 has REPLIED by then, so a
+        // parent above it runs concurrently with that request and can meet it at the server: that branch
+        // is not interlocked. traceInterlockPaths cuts a nested phase 2 for the same reason.
+        boolean[] reachPh1 = new boolean[lqn.nentries];
+        for (int[] pair : clientEntryPairs) {
+            for (int se_num : serverEntryNums) {
+                if (il_ph1[pair[1]][se_num] > 0) {
+                    reachPh1[pair[1]] = true;
+                    break;
+                }
+            }
+        }
+
         // Find common parent entries (branch points)
         Set<Integer> commonEntriesSet = new LinkedHashSet<Integer>();
         int nPairs = clientEntryPairs.size();
@@ -7879,6 +8372,8 @@ public class SolverLN extends EnsembleSolver {
                             int ey_num = ey - lqn.eshift;
                             if (ex_num < 0 || ey_num < 0 || ex_num >= lqn.nentries || ey_num >= lqn.nentries) continue;
                             if (il_all[ex_num][entryA_num] > 0 && il_all[ey_num][entryC_num] > 0) {
+                                if (!(reachPh1[entryA_num] || ex_num == entryA_num)
+                                        || !(reachPh1[entryC_num] || ey_num == entryC_num)) continue;
                                 if (isBranchPointCheck(lqn, ex, entryA_num + lqn.eshift, ey, entryC_num + lqn.eshift, il_all)) {
                                     commonEntriesSet.add(ex);
                                 }
@@ -8162,9 +8657,6 @@ public class SolverLN extends EnsembleSolver {
     // Interlock: flow computation (called each iteration)
     // ========================================================================
 
-    /**
-     * Compute interlock probability for a (client, server) pair.
-     */
     /** True when the layer solver applies Eq. (4.7) inside its own MVA. */
     private boolean layerTakesInterlock(int e) {
         // Only the MVA layer solver reads options.config.interlock, and only a layer whose sole
@@ -8388,6 +8880,50 @@ public class SolverLN extends EnsembleSolver {
         Matrix residt_orig = this.residt.copy();
         boolean adjusted = false;
 
+        // Every layer starts the pass without a matrix, so a server that stops being
+        // interlocked does not keep the previous iteration's correction alive.
+        for (int e = 0; e < this.nlayers; e++) {
+            if (this.solvers[e] != null && this.solvers[e].options != null && this.solvers[e].options.config != null) {
+                this.solvers[e].options.config.interlock = null;
+            }
+        }
+
+        // Pass 0: a TASK layer whose MVA carries Eq. (4.7) takes the interlock as a class matrix, as a
+        // host layer does in pass 2. Correcting its calls after the solve (pass 1) shortens the callers'
+        // residence while the layer's own throughput keeps the full waiting, so the server's throughput
+        // stops matching the sum of its callers' (BUGS.md BUG-103).
+        boolean[] ilInLayer = new boolean[lqn.nidx + 1];
+        for (int server_tidx = lqn.tshift; server_tidx < lqn.tshift + lqn.ntasks; server_tidx++) {
+            if (server_tidx >= this.il_common_entries.length || this.il_common_entries[server_tidx] == null
+                    || this.il_common_entries[server_tidx].isEmpty()) {
+                continue;
+            }
+            int layerOfTask = (server_tidx < idxhash.size() && !Double.isNaN(idxhash.get(server_tidx)))
+                    ? idxhash.get(server_tidx).intValue() - 1 : -1;
+            if (layerOfTask < 0 || !layerTakesInterlock(layerOfTask)) {
+                continue;
+            }
+            List<Integer> client_tasks = new ArrayList<Integer>();
+            for (int cidx = 0; cidx < lqn.ncalls; cidx++) {
+                if (lqn.calltype.get(cidx) != CallType.SYNC) continue;
+                if ((int) lqn.parent.get(0, (int) lqn.callpair.get(cidx, 1)) != server_tidx) continue;
+                int ctidx = (int) lqn.parent.get(0, (int) lqn.callpair.get(cidx, 0));
+                if (!client_tasks.contains(ctidx)) {
+                    client_tasks.add(ctidx);
+                }
+            }
+            double[] task_prIL = new double[client_tasks.size()];   // IR, Eq. (4)
+            double[] task_PrIL = new double[client_tasks.size()];   // Pr(IL), Eq. (3)
+            for (int ti = 0; ti < client_tasks.size(); ti++) {
+                double[] ilp = computeInterlockProb(lqn, client_tasks.get(ti), server_tidx, false);
+                task_prIL[ti] = ilp[0];
+                task_PrIL[ti] = ilp[1];
+            }
+            ilInLayer[server_tidx] = true;
+            this.solvers[layerOfTask].options.config.interlock =
+                    buildLayerInterlock(layerOfTask, client_tasks, task_prIL, task_PrIL);
+        }
+
         // Pass 1: For each sync call, check if destination server has interlock
         for (int cidx = 0; cidx < lqn.ncalls; cidx++) {
             if (lqn.calltype.get(cidx) != CallType.SYNC) continue;
@@ -8408,7 +8944,17 @@ public class SolverLN extends EnsembleSolver {
                     }
                 }
             }
-            if (server_for_il < 0) continue;
+            if (server_for_il < 0 || ilInLayer[server_for_il]) continue;
+            // A HOST whose layer carries Eq. (4.7) in its own MVA (Pass 2 hands it the matrix) has
+            // already discounted the processor queueing this call's residence reads, so scaling the
+            // call again removes the same waiting twice and shortens the caller's cycle while the
+            // callee's layer keeps the full wait: flow stopped balancing across the call, above the
+            // demand bound lqsim sits on (BUGS.md BUG-107).
+            if (server_for_il <= lqn.nhosts) {
+                int layerOfHostIl = (server_for_il < idxhash.size() && !Double.isNaN(idxhash.get(server_for_il)))
+                        ? idxhash.get(server_for_il).intValue() - 1 : -1;
+                if (layerOfHostIl >= 0 && layerTakesInterlock(layerOfHostIl)) continue;
+            }
 
             // Get client task (activity -> task via parent)
             int src_aidx = (int) lqn.callpair.get(cidx, 0);
@@ -8442,13 +8988,6 @@ public class SolverLN extends EnsembleSolver {
         }
 
         // Pass 2: Host-level interlock -- reduce processor queueing in residt.
-        // Every layer starts the pass without a matrix, so a host that stops being
-        // interlocked does not keep the previous iteration's correction alive.
-        for (int e = 0; e < this.nlayers; e++) {
-            if (this.solvers[e] != null && this.solvers[e].options != null && this.solvers[e].options.config != null) {
-                this.solvers[e].options.config.interlock = null;
-            }
-        }
         for (int h = 0; h < lqn.nhosts; h++) {
             int hidx = h;
             if (this.il_common_entries[hidx] == null || this.il_common_entries[hidx].isEmpty()) continue;
@@ -8512,8 +9051,8 @@ public class SolverLN extends EnsembleSolver {
                 // Weight by the share of host utilization that is interlocked. The rate is the
                 // SAME Eq. (5) product IR*Pr(IL) that pass 1 applies to a call and that
                 // buildLayerInterlock puts in the layer matrix -- IR alone is a flow SHARE, ~1
-                // whenever a layer has a single common source, and using it here removed the
-                // whole processor queueing rather than the interlocked part of it, which broke
+                // whenever a layer has a single common source, and using it here would remove
+                // the whole processor queueing rather than the interlocked part of it, breaking
                 // flow balance across a call.
                 double effective_prIL = task_prIL[ti] * task_PrIL[ti] * il_fraction;
                 List<Integer> entries = lqn.entriesof.get(tidx);
@@ -8522,10 +9061,13 @@ public class SolverLN extends EnsembleSolver {
                         List<Integer> acts = lqn.actsof.get(eidx);
                         if (acts != null) {
                             for (int aidx : acts) {
+                                // D is per VISIT and residt per CYCLE (visits times response): take the
+                                // waiting from the per-visit servt and apply the cut as a ratio, as pass 1
+                                // does for a call. Subtracting D from residt dropped a loop's visit count.
                                 double D = lqn.hostdem_mean.containsKey(aidx) ? lqn.hostdem_mean.get(aidx) : 0;
-                                if (D > 0 && this.residt.get(aidx) > D + GlobalConstants.FineTol) {
-                                    double W_proc = this.residt.get(aidx) - D;
-                                    this.residt.set(aidx, D + (1 - effective_prIL) * W_proc);
+                                double R = this.servt.get(aidx);
+                                if (D > 0 && R > D + GlobalConstants.FineTol) {
+                                    this.residt.set(aidx, this.residt.get(aidx) * (D + (1 - effective_prIL) * (R - D)) / R);
                                     adjusted = true;
                                 }
                             }
@@ -8549,6 +9091,37 @@ public class SolverLN extends EnsembleSolver {
         Matrix entry_servt_new = new Matrix(this.servtmatrix.getNumRows(), 1, this.servtmatrix.getNumRows());
         this.servtmatrix.mult(out_new.transpose(), entry_servt_new);
 
+        // The same split updateMetricsDefault uses: phase-2 activities and the calls they make. A correction
+        // landing in phase 2 must not shrink phase 1, and the caller-visible residt is rebuilt from the two
+        // parts rather than scaled with the whole entry (BUGS.md BUG-103).
+        Matrix entry_ph2_old = null;
+        Matrix entry_ph2_new = null;
+        if (this.hasPhase2) {
+            Matrix ph2_old = out_old.copy();
+            Matrix ph2_new = out_new.copy();
+            for (int i = 0; i < lqn.nidx; i++) {
+                boolean ph2act = i >= lqn.ashift && i < lqn.ashift + lqn.nacts
+                        && lqn.actphase.get(0, i - lqn.ashift) > 1;
+                if (!ph2act) {
+                    ph2_old.set(0, i, 0);
+                    ph2_new.set(0, i, 0);
+                }
+            }
+            for (int cidx = 0; cidx < lqn.ncalls; cidx++) {
+                int caidx = (int) lqn.callpair.get(cidx, 0);
+                boolean ph2call = caidx >= lqn.ashift && caidx < lqn.ashift + lqn.nacts
+                        && lqn.actphase.get(0, caidx - lqn.ashift) > 1;
+                if (!ph2call) {
+                    ph2_old.set(0, lqn.nidx + cidx, 0);
+                    ph2_new.set(0, lqn.nidx + cidx, 0);
+                }
+            }
+            entry_ph2_old = new Matrix(this.servtmatrix.getNumRows(), 1, this.servtmatrix.getNumRows());
+            this.servtmatrix.mult(ph2_old.transpose(), entry_ph2_old);
+            entry_ph2_new = new Matrix(this.servtmatrix.getNumRows(), 1, this.servtmatrix.getNumRows());
+            this.servtmatrix.mult(ph2_new.transpose(), entry_ph2_new);
+        }
+
         // The entry servt is rescaled only when it was itself assembled from these
         // residence times, which is the default path. After the moment3 pass it is
         // the MEAN OF AN APH CONVOLUTION of the activities' own response laws, and a
@@ -8561,6 +9134,36 @@ public class SolverLN extends EnsembleSolver {
         for (int eidx = lqn.eshift; eidx < lqn.eshift + lqn.nentries; eidx++) {
             if (entry_servt_old.get(eidx, 0) > GlobalConstants.FineTol) {
                 double ratio = entry_servt_new.get(eidx, 0) / entry_servt_old.get(eidx, 0);
+                if (!momentLaws && entry_ph2_old != null && this.servt_ph2.get(eidx) > GlobalConstants.FineTol) {
+                    double old1 = entry_servt_old.get(eidx, 0) - entry_ph2_old.get(eidx, 0);
+                    double new1 = entry_servt_new.get(eidx, 0) - entry_ph2_new.get(eidx, 0);
+                    double r1 = old1 > GlobalConstants.FineTol ? new1 / old1 : 1.0;
+                    double r2 = entry_ph2_old.get(eidx, 0) > GlobalConstants.FineTol
+                            ? entry_ph2_new.get(eidx, 0) / entry_ph2_old.get(eidx, 0) : 1.0;
+                    this.servt_ph1.set(eidx, this.servt_ph1.get(eidx) * r1);
+                    this.servt_ph2.set(eidx, this.servt_ph2.get(eidx) * r2);
+                    this.servt.set(eidx, this.servt_ph1.get(eidx) + this.servt_ph2.get(eidx));
+                    if (this.servt.get(eidx) > 0) {
+                        this.servtproc.put(eidx, Exp.fitMean(this.servt.get(eidx)));
+                    }
+                    // residt as updateMetricsDefault builds it: the full servt for a reference task or an entry
+                    // with no synchronous caller, else phase 1 plus the overtaken share of phase 2
+                    int tidx = (int) lqn.parent.get(0, eidx);
+                    boolean hasSyncCallers = false;
+                    for (int i = 0; i < lqn.nidx; i++) {
+                        if (lqn.issynccaller.get(i, eidx) > 0) {
+                            hasSyncCallers = true;
+                            break;
+                        }
+                    }
+                    if ((tidx > 0 && lqn.isref.get(tidx) != 0) || !hasSyncCallers) {
+                        this.residt.set(eidx, this.servt.get(eidx));
+                    } else {
+                        this.residt.set(eidx, this.servt_ph1.get(eidx)
+                                + this.prOvertake.get(eidx - lqn.eshift) * this.servt_ph2.get(eidx));
+                    }
+                    continue;
+                }
                 if (!momentLaws) {
                     this.servt.set(eidx, this.servt.get(eidx) * ratio);
                     if (this.servt.get(eidx) > 0) {
@@ -8840,29 +9443,51 @@ public class SolverLN extends EnsembleSolver {
                 && (layering.equalsIgnoreCase("flat") || layering.equalsIgnoreCase("squashed"));
     }
 
+    /** SetupTask cold-start charge per task, as last computed by setupCharge(tidx, S). */
+    private final Map<Integer, Double> setupcharge = new HashMap<Integer, Double>();
+
     /**
-     * Mean cold start one request of task TIDX pays, 0 when it declares none.
-     *
-     * <p>A SetupTask powers a thread down when it goes idle and pays a setup before
-     * it can serve again. The thread is released at a reply and starts a delay-off
-     * countdown D of mean d; it powers off only if D expires before the next
-     * request arrives, and a request arriving first cancels the countdown and pays
-     * nothing. With the idle interval I seen by one thread and exponential D,</p>
-     *
-     * <pre>  p = P(D &lt; I) = E[I] / (E[I] + d),   and the charge is  p * s.</pre>
-     *
-     * <p>E[I] comes from the current iterate. Admission takes an ACTIVE idle thread
-     * before it wakes a sleeping one, so the pool that actually cycles is only as
-     * large as the load needs: with offered load b = X*S = rho*mult threads, about
-     * max(1,b) stay hot, each seeing arrivals at rate X/max(1,b) and busy S per
-     * arrival, so E[I] = (max(1,b) - b) / X. At mult = 1 this is (1-rho)/X and is
-     * EXACT given p, returning p = a/(a+d) for the one-customer model that
-     * SolverLDESLayeredSetupTest checks against. Above one thread it is an
-     * approximation, the exact answer for c servers with setup being
-     * matrix-analytic (Gandhi, Harchol-Balter and Adan, Performance Evaluation
-     * 67(11), 2010). Twin of MATLAB lqn_setup_charge.m.</p>
+     * Mean extra time one request of task TIDX spends because threads power down,
+     * as last computed for this iteration; the setup mean before any.
      */
-    private double setupCharge(int tidx) {
+    double setupCharge(int tidx) {
+        return setupCharge(tidx, Double.NaN);
+    }
+
+    /**
+     * Mean extra time one request of task TIDX spends because threads power down,
+     * 0 when it declares no setup.
+     *
+     * <p>A SetupTask powers a thread down when its delay-off countdown expires
+     * while it is idle, and a request that finds no warm thread waits for a setup.
+     * The task's thread pool is therefore an M/M/k queue with setup and
+     * delayed-off servers (Gandhi, Harchol-Balter and Adan, Performance Evaluation
+     * 67(11), 2010), with k the multiplicity and the admission rules of the LDES
+     * engine, and it is solved EXACTLY by {@code Qbd_setupdelayoff_mmk}, at the
+     * callers' population N and complementary delay Z = (N - Q)/X of the layer
+     * where TIDX is the server (or at its arrival rate X when a visiting class is
+     * open), and at the base service time S of a request, i.e. the entry service
+     * before any charge. The layer serves the pool as a plain M/M/k, so the
+     * charge is the EQUIVALENT extra service:</p>
+     *
+     * <pre>  charge = S' - S,  with  R_M/M/k(S') = QN/X (setup, delay-off),</pre>
+     *
+     * <p>S' found by bisection. Subtracting the two response times instead
+     * counted the queueing behind a setup twice, once in the chain and again in
+     * the layer, and ran the one-thread model of test_ln_setup 5.6% below LDES.
+     * The result is continuous in the load and exact at any thread count; it
+     * replaces a closure that assumed max(1, b) hot threads at offered load b,
+     * which dropped the charge to zero above one busy thread and oscillated at the
+     * kink (BUG-78).</p>
+     *
+     * <p>Called with S, it computes the charge from the current layer solution and
+     * stores it, as the metric update does once per iteration; called with NaN,
+     * it returns the stored value, so every consumer of one iteration charges the
+     * same cold start. Before anything has been computed the thread is down when
+     * the first request arrives, and the charge is the setup mean. Twin of MATLAB
+     * lqn_setup_charge.m.</p>
+     */
+    private double setupCharge(int tidx, double S) {
         if (tidx < 0 || lqn.hassetup == null || lqn.hassetup.getNumCols() <= tidx
                 || lqn.hassetup.get(0, tidx) == 0) {
             return 0;
@@ -8876,22 +9501,177 @@ public class SolverLN extends EnsembleSolver {
         if (Double.isInfinite(mult) || Double.isNaN(mult) || mult <= 0) {
             return 0; // an infinite-server task holds no thread to power down
         }
-        if (this.tput == null || this.util == null
-                || this.tput.length() <= tidx || this.util.length() <= tidx) {
-            return s; // nothing has arrived yet, so the thread is down when the first does
+        if (Double.isNaN(S)) {
+            Double c = this.setupcharge.get(tidx);
+            return c == null ? s : c;
         }
-        double X = this.tput.get(tidx);
-        if (!(X > GlobalConstants.FineTol) || Double.isNaN(X) || Double.isInfinite(X)) {
+        double c = setupChargeExact(tidx, (int) Math.round(mult), S, s, d);
+        this.setupcharge.put(tidx, c);
+        return c;
+    }
+
+    /** The charge of setupCharge from the layer where TIDX is the server. */
+    private double setupChargeExact(int tidx, int k, double S, double s, double d) {
+        // nothing has arrived yet, so the thread is down when the first does
+        if (!(S > GlobalConstants.FineTol) || this.idxhash == null || tidx >= this.idxhash.size()
+                || this.idxhash.get(tidx) == null || Double.isNaN(this.idxhash.get(tidx))
+                || this.results == null || this.results.isEmpty()) {
             return s;
         }
-        double rho = this.util.get(tidx);
-        if (Double.isNaN(rho) || Double.isInfinite(rho) || rho < 0) {
-            rho = 0;
+        int e = this.idxhash.get(tidx).intValue() - 1;
+        Map<Integer, SolverResult> last = this.results.get(this.results.size());
+        if (last == null || last.get(e) == null || last.get(e).TN == null || last.get(e).QN == null) {
+            return s;
         }
-        rho = FastMath.min(rho, 1 - GlobalConstants.FineTol);
-        double b = rho * mult;                    // offered load, in threads
-        double EI = (FastMath.max(1, b) - b) / X; // idle interval of a hot thread
-        return s * EI / (EI + d);
+        Matrix TN = last.get(e).TN;
+        Matrix QN = last.get(e).QN;
+        int sIdx = stationIdxOf(e, tidx) - 1;
+        // per replica: the layer's station is one representative replica
+        double X = 0, Q = 0;
+        for (int r = 0; r < TN.getNumCols(); r++) {
+            if (!Double.isNaN(TN.get(sIdx, r))) X += TN.get(sIdx, r);
+            if (!Double.isNaN(QN.get(sIdx, r))) Q += QN.get(sIdx, r);
+        }
+        if (!(X > GlobalConstants.FineTol) || Double.isInfinite(X)) {
+            return s;
+        }
+        // N is the population of every CHAIN that visits the station: under
+        // 'srvn.cs' a caller's jobs sit in a class of the chain other than the
+        // one served here
+        NetworkStruct sne = this.ensemble[e].getStruct(false);
+        double N = 0;
+        boolean isopen = false;
+        for (int ch = 0; ch < sne.nchains; ch++) {
+            boolean visits = false;
+            double pop = 0;
+            for (int r = 0; r < Math.min(sne.nclasses, TN.getNumCols()); r++) {
+                if (sne.chains.get(ch, r) == 0) {
+                    continue;
+                }
+                if (TN.get(sIdx, r) > 0) {
+                    visits = true;
+                }
+                pop += sne.njobs.get(r);
+            }
+            if (!visits) {
+                continue;
+            }
+            if (Double.isInfinite(pop)) {
+                isopen = true;
+            } else {
+                N += pop;
+            }
+        }
+        double mu = 1.0 / S;
+        double ascv = setupScvOf(lqn.setuptime, tidx);
+        double bscv = setupScvOf(lqn.delayofftime, tidx);
+        Qbd_setupdelayoff_mmk.Result res;
+        final int kk = k;
+        final double Xo = X;
+        if (isopen || N <= 0) {
+            if (X >= k * mu) {
+                return 0; // a saturated pool never idles, so no thread powers down
+            }
+            res = Qbd_setupdelayoff_mmk.qbd_setupdelayoff_mmk(k, Double.POSITIVE_INFINITY, X, mu,
+                    1.0 / s, ascv, 1.0 / d, bscv);
+            if (!(res.XN > GlobalConstants.FineTol)) {
+                return s;
+            }
+            // the layer serves the pool as a plain M/M/k, so the charge is what
+            // that station needs on top of S to answer in the setup pool's time
+            return mmkEquivService(new java.util.function.DoubleUnaryOperator() {
+                public double applyAsDouble(double Sp) {
+                    return mmkOpenResp(kk, Xo, 1.0 / Sp);
+                }
+            }, S, res.QN / res.XN, k / X) - S;
+        } else {
+            int pop = (int) Math.round(N);
+            double Z = Math.max((pop - Math.min(Q, pop)) / X, GlobalConstants.FineTol);
+            res = Qbd_setupdelayoff_mmk.qbd_setupdelayoff_mmk(k, pop, Z, mu,
+                    1.0 / s, ascv, 1.0 / d, bscv);
+            if (!(res.XN > GlobalConstants.FineTol)) {
+                return s;
+            }
+            final double Zc = Z;
+            return mmkEquivService(new java.util.function.DoubleUnaryOperator() {
+                public double applyAsDouble(double Sp) {
+                    return mmkClosedResp(kk, pop, Zc, 1.0 / Sp);
+                }
+            }, S, res.QN / res.XN, res.QN / res.XN) - S;
+        }
+    }
+
+    /**
+     * Service time S' &gt;= S at which the M/M/k response time RESP(S') equals Rs,
+     * found by bisection on [S, hi]; S itself when the pool already answers in Rs.
+     */
+    private static double mmkEquivService(java.util.function.DoubleUnaryOperator resp,
+                                          double S, double Rs, double hi) {
+        double lo = S;
+        if (resp.applyAsDouble(lo) >= Rs) {
+            return S;
+        }
+        for (int it = 0; it < 200; it++) {
+            double mid = 0.5 * (lo + hi);
+            if (resp.applyAsDouble(mid) < Rs) {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+            if (hi - lo <= 1e-12 * hi) {
+                break;
+            }
+        }
+        return 0.5 * (lo + hi);
+    }
+
+    /**
+     * Mean response time of an M/M/k station visited by N customers that spend a
+     * mean Z elsewhere: the birth-death chain of the machine-repairman model.
+     */
+    private static double mmkClosedResp(int k, int N, double Z, double mu) {
+        double[] p = new double[N + 1];
+        p[0] = 1.0;
+        for (int n = 1; n <= N; n++) {
+            p[n] = p[n - 1] * ((N - n + 1) / Z) / (Math.min(n, k) * mu);
+            if (p[n] > 1e250) {
+                for (int i = 0; i <= n; i++) {
+                    p[i] /= p[n];
+                }
+            }
+        }
+        double tot = 0, Qs = 0, Xs = 0;
+        for (int n = 0; n <= N; n++) {
+            tot += p[n];
+        }
+        for (int n = 0; n <= N; n++) {
+            Qs += n * p[n] / tot;
+            Xs += (N - n) / Z * p[n] / tot;
+        }
+        return Qs / Xs;
+    }
+
+    /** Mean response time of an open M/M/k queue (Erlang C). */
+    private static double mmkOpenResp(int k, double lam, double mu) {
+        double a = lam / mu;
+        double rho = a / k;
+        double term = 1, acc = 1;
+        for (int i = 1; i < k; i++) {
+            term *= a / i;
+            acc += term;
+        }
+        double tk = term * a / k;
+        double C = tk / (1 - rho) / (acc + tk / (1 - rho));
+        return 1.0 / mu + C / (k * mu - lam);
+    }
+
+    /** SCV of a setup or delay-off process of task TIDX, 1 when it declares none. */
+    private double setupScvOf(Map<Integer, Distribution> procs, int tidx) {
+        if (procs == null || procs.get(tidx) == null) {
+            return 1;
+        }
+        double v = procs.get(tidx).getSCV();
+        return (Double.isNaN(v) || Double.isInfinite(v) || v <= 0) ? 1 : v;
     }
 
     /** Mean of a setup or delay-off process of task TIDX, 0 when it declares none. */
@@ -8944,6 +9724,45 @@ public class SolverLN extends EnsembleSolver {
      * class on: with a caller or a forwarding source the stream rides a class of its own
      * and closing the caller chain on the rate as well would load the layer twice.
      */
+    /**
+     * Residence time of the synchronous calls the activities ACTS make. A thread of a chain
+     * closed on a known rate (an open-arrival or forwarding target) cycles through these calls
+     * as well as its host demand, so its think time must leave room for them. Leaving them out
+     * throttled the chain below the rate it is closed on: lqns 0.1 against LN 0.0870 for an
+     * open stream into an entry with one call (BUG-103).
+     */
+    private double syncCallResidtOf(List<Integer> acts) {
+        double total = 0;
+        if (acts == null || this.lqn.callsof == null || this.callresidt == null || this.lqn.calltype == null) {
+            return 0;
+        }
+        for (int aidx : acts) {
+            List<Integer> calls = this.lqn.callsof.get(aidx);
+            if (calls == null) {
+                continue;
+            }
+            for (int cidx : calls) {
+                if (this.lqn.calltype.get(cidx) == CallType.SYNC && cidx - 1 < this.callresidt.getNumCols()) {
+                    double r = this.callresidt.get(cidx);
+                    if (!Double.isNaN(r) && !Double.isInfinite(r)) {
+                        total += r;
+                    }
+                }
+            }
+        }
+        return total;
+    }
+
+    /** First activity bound to entry EIDX, or -1 when it has none. */
+    private int boundActivityOf(int eidx) {
+        for (int cand = 0; cand < this.lqn.nidx; cand++) {
+            if (this.lqn.graph.get(eidx, cand) > 0) {
+                return cand;
+            }
+        }
+        return -1;
+    }
+
     private double openArrivalRateOf(int tidx) {
         if (this.lqn.isref.get(tidx) != 0 || this.lqn.arrival == null) {
             return 0;
@@ -9038,7 +9857,7 @@ public class SolverLN extends EnsembleSolver {
 
                     // obtain total self.utilization of task t
                     Matrix UmatrixExtracted = this.results.get(this.results.size()).get(layer_t).UN;
-                    this.util.set(tidx, UmatrixExtracted.sumRows(station_t));
+                    this.util.set(tidx, threadBusyFraction(layer_t, station_t, UmatrixExtracted));
 
                     if (this.lqn.sched.get(tidx) == SchedStrategy.INF) { // first we consider the update where t is an infinite server
                         // key LQN think-time update: in LINE an infinite-server self.utilization is dimensionally a mean number of jobs
@@ -9108,6 +9927,7 @@ public class SolverLN extends EnsembleSolver {
                                             host_residt += this.residt.get(aidx_arv);
                                         }
                                     }
+                                    host_residt += syncCallResidtOf(arvActs);
                                 }
                             }
                         }
@@ -9161,6 +9981,7 @@ public class SolverLN extends EnsembleSolver {
                                 for (int aidx_fwd : targetActs) {
                                     host_residt += this.residt.get(aidx_fwd);
                                 }
+                                host_residt += syncCallResidtOf(targetActs);
                             }
                             this.thinkt.set(tidx, FastMath.max(GlobalConstants.Zero, njobs_fwd / arrival_rate - host_residt - tidx_thinktime));
                         } else {
@@ -9210,7 +10031,7 @@ public class SolverLN extends EnsembleSolver {
                     case SSA:
                         return new SolverSSA(model, options);
                     default:
-                        line_error(mfilename(new Object() {}), "Unsupported solver type: " + solverType);
+                        line_error(ErrorId.unsupported("LayerSolver"), mfilename(new Object() {}), "Unsupported solver type: " + solverType);
                         return null; // This line will never be reached due to line_error
                 }
             }
@@ -9241,7 +10062,7 @@ public class SolverLN extends EnsembleSolver {
                     case SSA:
                         return new SolverSSA(model, solverOptions);
                     default:
-                        line_error(mfilename(new Object() {}), "Unsupported solver type: " + solverType);
+                        line_error(ErrorId.unsupported("LayerSolver"), mfilename(new Object() {}), "Unsupported solver type: " + solverType);
                         return null; // This line will never be reached due to line_error
                 }
             }
@@ -9267,35 +10088,6 @@ public class SolverLN extends EnsembleSolver {
     }
 
     /**
-     * <p>Picks the first solver whose feature set covers a layer carrying an
-     * admission constraint. The order is by decreasing accuracy: CTMC is exact
-     * but state-space bound, LDES and SSA simulate. Selection is by
-     * SolverX.supports so it self-corrects if another solver later declares
-     * Region.</p>
-     *
-     * @param model   the layer model
-     * @param verbose verbosity inherited from the layer solver options
-     * @return a solver whose feature set covers the layer
-     */
-    /**
-     * <p>Waiting time absorbed by an admission constraint in a layer, recovered by
-     * Little's law from the layer population deficit. A job blocked at the
-     * constraint is counted at no station (JMT WAITQ convention), so its wait is
-     * absent from RN; without this the caller never sees the blocking and the
-     * fixed point loses flow balance.</p>
-     *
-     * <p>The population is conserved per chain, not per class: a job in a layer
-     * switches class along the activity graph, so the call class itself carries
-     * population 0. Splitting the chain deficit by throughput gives every
-     * region-visiting class the same wait.</p>
-     *
-     * @param eidxLayer zero-based ensemble index of the layer
-     * @param nodeidx   zero-based station index of the constrained server
-     * @param classidx  zero-based class index of the call
-     * @param res       this iteration's layer result
-     * @return the recovered waiting time, or 0 where the layer is unconstrained
-     */
-    /**
      * Interlock tracking method a run will actually use, asked as a query (port of ln_interlock_method.m).
      *
      * <p>ONE QUERY, TWO CALLERS: buildLayers asks it on the run path and stores the answer in interlockMethod, and
@@ -9314,7 +10106,7 @@ public class SolverLN extends EnsembleSolver {
             ilm = config.interlock_method.toLowerCase();
         }
         if (!"ilrate".equals(ilm) && !"refpath".equals(ilm) && !"none".equals(ilm)) {
-            line_error(mfilename(new Object() {}), String.format(
+            line_error(jline.io.ErrorId.input("Option"), mfilename(new Object() {}), String.format(
                     "Unknown config.interlock_method '%s', use 'ilrate', 'refpath' or 'none'.", ilm));
         }
         // The master switch wins over the tracking method: interlocking=false means no correction of any kind.
@@ -9360,7 +10152,8 @@ public class SolverLN extends EnsembleSolver {
         if (lnm == null || lnm.isEmpty()) {
             lnm = lnRequestedMethod(this.options.method);
             if ("srvn".equals(lnm)) {
-                lnm = "srvn.ph"; // the alias prefers srvn.ph, so the answer errs toward 'ilrate'
+                // the alias prefers srvn.ph, except on an interlocked model (see hasInterlock)
+                lnm = hasInterlock() ? "srvn.cs" : "srvn.ph";
             }
         }
         return lnInterlockMethod(this.lqn, this.options.config, lnm);
@@ -9443,6 +10236,24 @@ public class SolverLN extends EnsembleSolver {
         return res.TN.get(refstat_k, refclass_c);
     }
 
+    /**
+     * <p>Waiting time absorbed by an admission constraint in a layer, recovered by
+     * Little's law from the layer population deficit. A job blocked at the
+     * constraint is counted at no station (JMT WAITQ convention), so its wait is
+     * absent from RN; without this the caller never sees the blocking and the
+     * fixed point loses flow balance.</p>
+     *
+     * <p>The population is conserved per chain, not per class: a job in a layer
+     * switches class along the activity graph, so the call class itself carries
+     * population 0. Splitting the chain deficit by throughput gives every
+     * region-visiting class the same wait.</p>
+     *
+     * @param eidxLayer zero-based ensemble index of the layer
+     * @param nodeidx   zero-based station index of the constrained server
+     * @param classidx  zero-based class index of the call
+     * @param res       this iteration's layer result
+     * @return the recovered waiting time, or 0 where the layer is unconstrained
+     */
     double regionWait(int eidxLayer, int nodeidx, int classidx, SolverResult res) {
         if (this.layerHasRegion == null || eidxLayer < 0 || eidxLayer >= this.layerHasRegion.length
                 || !this.layerHasRegion[eidxLayer]) {
@@ -9485,6 +10296,17 @@ public class SolverLN extends EnsembleSolver {
         return 0.0;
     }
 
+    /**
+     * <p>Picks the first solver whose feature set covers a layer carrying an
+     * admission constraint. The order is by decreasing accuracy: CTMC is exact
+     * but state-space bound, LDES and SSA simulate. Selection is by
+     * SolverX.supports so it self-corrects if another solver later declares
+     * Region.</p>
+     *
+     * @param model   the layer model
+     * @param verbose verbosity inherited from the layer solver options
+     * @return a solver whose feature set covers the layer
+     */
     static NetworkSolver regionCapableLayerSolver(Network model, VerboseLevel verbose) {
         FeatureSet featUsed = model.getUsedLangFeatures();
         if (FeatureSet.supports(SolverCTMC.getFeatureSet(), featUsed)) {
@@ -9502,7 +10324,7 @@ public class SolverLN extends EnsembleSolver {
             o.verbose = verbose;
             return new jline.solvers.ssa.SolverSSA(model, o);
         }
-        throw new RuntimeException("LN layer " + model.getName()
+        throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("Region"), "LN layer " + model.getName()
                 + " carries an admission constraint but none of SolverCTMC, SolverLDES, SolverSSA supports it. Supply a layer solver factory explicitly.");
     }
 
@@ -9651,12 +10473,15 @@ public class SolverLN extends EnsembleSolver {
      */
     public void updateSolver(SolverFactory newSolverFactory) {
         this.solverFactory = newSolverFactory;
+        // the declared type described the factory being replaced, not this one
+        this.layerSolverType = null;
 
         // Replace all layer solvers
         for (int e = 0; e < nlayers; e++) {
             solvers[e] = silenced(newSolverFactory.at(ensemble[e]));
             assertLayerSolverSupportsModel(solvers[e], ensemble[e], e);
         }
+        assertCallGroupLayerSolvers();
     }
 
     /**
@@ -9708,7 +10533,7 @@ public class SolverLN extends EnsembleSolver {
         if (layerSolver instanceof SolverJMT) {
             NetworkStruct lsn = layerModel.getStruct(false);
             if (lsn.immfeed != null && lsn.immfeed.elementSum() > 0) {
-                line_error(mfilename(new Object() {}), String.format(
+                line_error(ErrorId.unsupported("ImmediateFeedback"), mfilename(new Object() {}), String.format(
                     "SolverJMT cannot solve LN layer %d: the layer carries immediate feedback (sn.immfeed), which SolverJMT does not support, so LN would fail at the first iteration. Use the default layer factory (MVA/NC) or another layer solver that supports immediate feedback.",
                     e));
             }
@@ -10152,8 +10977,8 @@ public class SolverLN extends EnsembleSolver {
             if (graph.get(tail, joinaidx) <= 0) {
                 continue;
             }
-            if (tail <= ashift || tail > ashift + nacts) {
-                continue; // not an activity
+            if (tail < ashift || tail >= ashift + nacts) {
+                continue; // not an activity (0-based: activities are ashift..ashift+nacts-1)
             }
             List<Integer> chain = new ArrayList<>();
             chain.add(tail);
@@ -10166,7 +10991,7 @@ public class SolverLN extends EnsembleSolver {
                 int prev = -1;
                 int nprev = 0;
                 for (int p = 0; p < graph.getNumRows(); p++) {
-                    if (p != cur && graph.get(p, cur) > 0 && p > ashift && p <= ashift + nacts) {
+                    if (graph.get(p, cur) > 0 && p >= ashift && p < ashift + nacts) {
                         prev = p;
                         nprev++;
                     }
@@ -10196,6 +11021,7 @@ public class SolverLN extends EnsembleSolver {
     private Matrix updateJoinDelays() {
         int nidx = this.lqn.nidx;
         this.joint = new Matrix(1, nidx, nidx);
+        this.jointTail = new Matrix(1, nidx, nidx);
         Matrix excess = new Matrix(1, nidx, nidx);
         if (this.lqn.actpretype == null) {
             return excess;
@@ -10256,8 +11082,35 @@ public class SolverLN extends EnsembleSolver {
             double jt = FJ_quorum.quorumMoments(branchTimes, vars, quorum)[0];
             this.joint.set(0, aidx, jt);
             excess.set(0, aidx, jt - total);
+            if (quorum < n) {
+                // The n-k stragglers still hold the thread until the LAST branch ends.
+                double jtAll = FJ_quorum.quorumMoments(branchTimes, vars, n)[0];
+                this.jointTail.set(0, aidx, Math.max(0, jtAll - jt));
+            }
         }
         return excess;
+    }
+
+    /**
+     * True when some AND-join fires on a quorum below its branch count (MATLAB ln_has_quorum_tail).
+     *
+     * <p>Such a join replies after k of its n branches, but the n-k stragglers still run on the
+     * task's thread, which therefore stays busy after the reply exactly as in a second phase.
+     * The layer's Join therefore waits for ALL branches, as in MATLAB and Python, and the
+     * caller's shorter quorum wait comes back through residt. Releasing the layer's thread at
+     * the quorum instead left T1 at 0.242 against E2 at 0.385 on one closed chain.</p>
+     */
+    private boolean hasQuorumTail() {
+        if (this.lqn.actquorum == null) {
+            return false;
+        }
+        for (int aidx = 0; aidx < this.lqn.actquorum.getNumCols(); aidx++) {
+            int q = (int) this.lqn.actquorum.get(0, aidx);
+            if (q > 0 && q < branchMembers(aidx).size()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -10277,33 +11130,6 @@ public class SolverLN extends EnsembleSolver {
             }
         }
         return count;
-    }
-
-    /**
-     * Apply the quorum of an AND-join to the Join node for the class active at the fork.
-     *
-     * <p>A join whose quorum equals its branch count waits for all branches, which is already
-     * the default JoinStrategy.STD, so nothing is set in that case. Only a genuine quorum
-     * k &lt; n switches the node to JoinStrategy.Quorum.</p>
-     *
-     * @param joinNode      the Join node of the layer
-     * @param forkClass     the job class active at the corresponding fork
-     * @param joinTargetIdx global index of the join target activity
-     */
-    private void applyJoinQuorum(Join joinNode, JobClass forkClass, int joinTargetIdx) {
-        if (joinNode == null || forkClass == null || this.lqn.actquorum == null) {
-            return;
-        }
-        if (joinTargetIdx < 1 || joinTargetIdx >= this.lqn.actquorum.getNumCols()) {
-            return;
-        }
-        int quorum = (int) this.lqn.actquorum.get(0, joinTargetIdx);
-        int nbranches = countPreAndPredecessors(joinTargetIdx);
-        if (quorum < 1 || nbranches < 1 || quorum >= nbranches) {
-            return;
-        }
-        joinNode.setStrategy(forkClass, JoinStrategy.Quorum);
-        joinNode.setRequired(forkClass, quorum);
     }
 
     /**
@@ -10366,6 +11192,40 @@ public class SolverLN extends EnsembleSolver {
             return 0;
         }
         return v;
+    }
+
+    /**
+     * Fraction of a task's threads kept busy, read from its station in the layer
+     * where it serves: the [0,1] quantity the thread-cycle closure in
+     * updateThinkTimes assumes.
+     *
+     * A station declaring a class or joint dependence reports Util = T*S/peak,
+     * which divides by the declared peak scaling INSTEAD of the server count, so
+     * a five-thread task with peak 2 read 1.49 and abs(1 - U) turned it into a
+     * think time that broke flow balance across the call (T0 1.4341 against
+     * E1/E2 1.9489). The peak is undone per class and the sum divided by the
+     * server count, leaving T*S/c as for any other multiserver.
+     *
+     * @param layer_t 0-based layer of the task as a server
+     * @param station_t 0-based station of the task in that layer
+     * @param UN utilization matrix of that layer
+     * @return busy fraction of the task's threads
+     */
+    private double threadBusyFraction(int layer_t, int station_t, Matrix UN) {
+        NetworkStruct lsn = this.ensemble[layer_t].getStruct(false);
+        Station lst = lsn.stations.get(station_t);
+        Matrix cdpk = lsn.cdscalingpeak != null ? lsn.cdscalingpeak.get(lst) : null;
+        Matrix jdpk = lsn.jdscalingpeak != null ? lsn.jdscalingpeak.get(lst) : null;
+        double c = lsn.nservers.get(station_t, 0);
+        if ((cdpk == null && jdpk == null) || Double.isInfinite(c) || c <= 0) {
+            return UN.sumRows(station_t);
+        }
+        double busy = 0;
+        for (int r = 0; r < UN.getNumCols(); r++) {
+            double peak = (cdpk != null ? cdpk.get(0, r) : 1.0) * (jdpk != null ? jdpk.get(0, r) : 1.0);
+            busy += UN.get(station_t, r) * peak;
+        }
+        return busy / c;
     }
 
     /**
@@ -10468,6 +11328,9 @@ public class SolverLN extends EnsembleSolver {
     double[] phProcresid;
     double[] phActthinkt;
     double[] phCalltotal;
+    // overlap SAVED by an AND fork on the processor and on each callee
+    double[] phProcsave;
+    double[][] phCallsave;  // [caller task][called task]
 
     PHLayer[] phLayers;      // indexed by element idx
 
@@ -10476,9 +11339,6 @@ public class SolverLN extends EnsembleSolver {
     // Layer construction
     // =====================================================================
 
-    /**
-     * Build the ensemble under method 'srvn.ph'.
-     */
     /**
      * Answer whether method 'srvn.ph' can serve this model, without disturbing
      * the solver.
@@ -10504,6 +11364,9 @@ public class SolverLN extends EnsembleSolver {
         }
     }
 
+    /**
+     * Build the ensemble under method 'srvn.ph'.
+     */
     public void buildLayersPH() {
         buildLayersPH(false);
     }
@@ -10936,15 +11799,15 @@ public class SolverLN extends EnsembleSolver {
         int nelem = lqn.nhosts + lqn.ntasks;
         for (int i = 0; i < nelem; i++) {
             if (lqn.repl.get(0, i) > 1) {
-                throw new IllegalStateException("method='flat.ph' does not support replicated processors "
+                throw new LineUnsupportedException(ErrorId.unsupported("Replication"), "method='flat.ph' does not support replicated processors "
                         + "or tasks, whose replicas need a submodel each. Use method='srvn.ph'.");
             }
             if (lqn.iscache != null && i < lqn.iscache.getNumCols() && lqn.iscache.get(0, i) != 0) {
-                throw new IllegalStateException(
+                throw new LineUnsupportedException(ErrorId.unsupported("CacheTask"), 
                         "method='flat.ph' does not support cache tasks. Use method='default'.");
             }
             if (lqn.hassetup != null && i < lqn.hassetup.getNumCols() && lqn.hassetup.get(0, i) != 0) {
-                throw new IllegalStateException("method='flat.ph' does not support setup tasks, whose "
+                throw new LineUnsupportedException(ErrorId.unsupported("SetupDelayOff"), "method='flat.ph' does not support setup tasks, whose "
                         + "powered-down threads are per-layer state. Use method='srvn.ph'.");
             }
         }
@@ -11174,6 +12037,8 @@ public class SolverLN extends EnsembleSolver {
         phProcresid = new double[n];
         phActthinkt = new double[n];
         phCalltotal = new double[n];
+        phProcsave = new double[n];
+        phCallsave = new double[n][n];
         phLayers = new PHLayer[lqn.nhosts + lqn.ntasks + 1];
         Arrays.fill(phEntryscv, 1.0);
         Arrays.fill(phOverlap, 1.0);
@@ -11212,6 +12077,32 @@ public class SolverLN extends EnsembleSolver {
         }
     }
 
+    /** True when an activity of entry EIDX opens an AND fork, the only place the branches can overlap. */
+    private boolean phHasAndFork(int eidx) {
+        for (int aidx : phActsOf(eidx)) {
+            if (aidx < lqn.actposttype.getNumCols()
+                    && lqn.actposttype.get(0, aidx) == ActivityPrecedenceType.ID_POST_AND) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * True when the processor of entry EIDX's task serves one job at a time, so the branches of an AND fork cannot
+     * run on it concurrently. Declared multiplicity, not maxmult: maxmult caps a host by its tasks' threads, and a
+     * fork adds threads.
+     */
+    private boolean phSingleServerHost(int eidx) {
+        int tidx = (int) lqn.parent.get(0, eidx);
+        int hidx = (int) lqn.parent.get(0, tidx);
+        if (lqn.sched.get(hidx) == SchedStrategy.INF) {
+            return false;
+        }
+        double m = lqn.mult.get(0, hidx);
+        return !Double.isInfinite(m) && !Double.isNaN(m) && m <= 1;
+    }
+
     /**
      * Recompose the entry service laws from the current fixed-point iterate.
      * <p>
@@ -11225,6 +12116,7 @@ public class SolverLN extends EnsembleSolver {
     public void phComposeEntryLaws() {
         double[] entrySetupShare = new double[lqn.nidx + 1];
         Arrays.fill(phOverlap, 1.0);
+        boolean[] hostserial = new boolean[lqn.nidx + 1];
 
         for (int e = 0; e < lqn.nentries; e++) {
             int eidx = lqn.eshift + e;
@@ -11235,9 +12127,11 @@ public class SolverLN extends EnsembleSolver {
             double[] ex = phExecs[eidx];
             double entrysum = 0;
             double procsum = 0;
+            double pres = 0;
             for (int aidx : phActsOf(eidx)) {
                 double m = this.residt.get(aidx) + actThinkTime(lqn, aidx);
                 procsum += ex[aidx] * m;
+                pres += ex[aidx] * this.residt.get(aidx);
                 w.setActivityDemandMean(lqn.names.get(aidx), FastMath.max(m, GlobalConstants.FineTol));
                 for (int cidx : phCallsOf(aidx)) {
                     if (lqn.calltype.get(cidx) != CallType.SYNC) {
@@ -11263,13 +12157,27 @@ public class SolverLN extends EnsembleSolver {
                 T = T.scale(m1 / procsum); // scale() returns a new matrix, it does not mutate
                 m1 = procsum;
             }
+            // On a SINGLE-SERVER host that bound is not enough: the branches queue for
+            // the one server, so their host demand is not overlapped at all and only the
+            // rest of the entry is. The law is stretched in time by the overlap the host
+            // lost, and every layer then charges the host serially (see the aggregates).
+            if (phHasAndFork(eidx) && phSingleServerHost(eidx)) {
+                hostserial[eidx] = true;
+                if (entrysum > GlobalConstants.FineTol) {
+                    double add = (1 - FastMath.min(1, m1 / entrysum)) * pres;
+                    if (add > GlobalConstants.FineTol) {
+                        T = T.scale(m1 / (m1 + add));
+                        m1 = m1 + add;
+                    }
+                }
+            }
             // A SetupTask powers a thread down when it goes idle, so a request may
             // find it off and pay a cold start before the entry runs at all. The
             // setup is not part of the activity graph and never enters the
             // series-parallel reduction: it is prefixed to the composed law
             // afterwards, as the mixture p*(setup THEN entry) + (1-p)*entry, which
             // is again phase-type. See phSetupProb for p.
-            double p = phSetupProb(eidx);
+            double p = phSetupProb(eidx, m1);
             if (p > GlobalConstants.FineTol) {
                 Pair<Matrix, Matrix> sl = phSetupLaw((int) lqn.parent.get(0, eidx));
                 if (sl != null) {
@@ -11298,7 +12206,12 @@ public class SolverLN extends EnsembleSolver {
             phEntryT[eidx] = T;
             phEntrymean[eidx] = m1;
             phEntryscv[eidx] = scv;
-            if (entrysum > GlobalConstants.FineTol) {
+            if (hostserial[eidx]) {
+                // only the non-host part of the entry overlaps: pres + r*(entrysum-pres) = m1
+                if (entrysum - pres > GlobalConstants.FineTol) {
+                    phOverlap[eidx] = FastMath.min(1, FastMath.max(0, (m1 - pres) / (entrysum - pres)));
+                }
+            } else if (entrysum > GlobalConstants.FineTol) {
                 phOverlap[eidx] = FastMath.min(1, m1 / entrysum);
             }
         }
@@ -11320,10 +12233,17 @@ public class SolverLN extends EnsembleSolver {
         for (int i = 0; i < lqn.nidx; i++) {
             Arrays.fill(phNcalls[i], 0.0);
             Arrays.fill(phCalltime[i], 0.0);
+            Arrays.fill(phCallsave[i], 0.0);
         }
         Arrays.fill(phProcresid, 0.0);
         Arrays.fill(phActthinkt, 0.0);
         Arrays.fill(phCalltotal, 0.0);
+        // The overlap SAVED on the processor and on each callee: a station charges its
+        // demand in full, serial, so the layer holding it must take the saving back out
+        // of the delay, or that layer's cycle is the serial sum and not the composed law.
+        // Only an entry with an AND fork can save anything, so only those carry it: a
+        // ratio of 1-eps elsewhere would subtract eps*calltime and cancel, see phDelayMean.
+        Arrays.fill(phProcsave, 0.0);
 
         for (int t = 0; t < lqn.ntasks; t++) {
             int tidx = lqn.tshift + t;
@@ -11337,8 +12257,13 @@ public class SolverLN extends EnsembleSolver {
                 }
                 double[] ex = phExecs[eidx];
                 double r = phOverlap[eidx];
+                double sv = phHasAndFork(eidx) ? 1 - r : 0;
+                // a single-server host is charged serially, so it neither overlaps nor saves
+                double rp = hostserial[eidx] ? 1 : r;
+                double svp = hostserial[eidx] ? 0 : sv;
                 for (int aidx : phActsOf(eidx)) {
-                    phProcresid[tidx] += w * r * ex[aidx] * this.residt.get(aidx);
+                    phProcresid[tidx] += w * rp * ex[aidx] * this.residt.get(aidx);
+                    phProcsave[tidx] += w * svp * ex[aidx] * this.residt.get(aidx);
                     phActthinkt[tidx] += w * r * ex[aidx] * actThinkTime(lqn, aidx);
                     for (int cidx : phCallsOf(aidx)) {
                         if (lqn.calltype.get(cidx) != CallType.SYNC) {
@@ -11351,6 +12276,7 @@ public class SolverLN extends EnsembleSolver {
                         phNcalls[tidx][tgte] += w * ex[aidx] * lqn.callproc_mean.getOrDefault(cidx, 0.0);
                         phCalltime[tidx][tgtt] += w * r * ex[aidx] * this.callservt.get(cidx);
                         phCalltotal[tidx] += w * r * ex[aidx] * this.callservt.get(cidx);
+                        phCallsave[tidx][tgtt] += w * sv * ex[aidx] * this.callservt.get(cidx);
                     }
                 }
             }
@@ -11521,8 +12447,14 @@ public class SolverLN extends EnsembleSolver {
         // The caller's own processor residence, unless this model holds that
         // processor as a station of its own.
         int hidx = (int) lqn.parent.get(c);
+        // A station held here charges its demand SERIAL, while the cycle holds it only
+        // at the overlap ratio of the AND forks it sits in, so the saving comes back out
+        // of the delay. Every layer then cycles in z + the composed entry mean, and flow
+        // balances across the call (lqn_workflows, _kb/06-solver-catalog.md).
         if (!phServedHere(idx, hidx)) {
             z += phProcresid[c];
+        } else {
+            z -= phProcsave[c];
         }
         // And the time spent at every callee this model does not hold. Every
         // term is SUMMED in rather than obtained by subtracting from a total.
@@ -11537,6 +12469,8 @@ public class SolverLN extends EnsembleSolver {
             int tidx = lqn.tshift + t;
             if (!phServedHere(idx, tidx)) {
                 z += phCalltime[c][tidx];
+            } else {
+                z -= phCallsave[c][tidx];
             }
         }
         if (Double.isNaN(z) || Double.isInfinite(z) || z < 0) {
@@ -11629,7 +12563,13 @@ public class SolverLN extends EnsembleSolver {
                 // models ONE representative replica, so X is one replica's rate and the
                 // element's own rate is REPL times it. The matching per replica quantity
                 // is phXdemand, which the think-time closure divides down for the same reason.
-                taskTput[c] += lqn.repl.get(0, c) * X;
+                // A host with fewer replicas than C holds ALL of C's threads in the one
+                // class (see phLayerPopulation), so X is already the total (BUG-110).
+                double rc = lqn.repl.get(0, c);
+                if (rc > 1 && this.njobs.get(c, hidx) >= lqn.maxmult.get(0, c) * rc) {
+                    rc = 1;
+                }
+                taskTput[c] += rc * X;
                 for (int eidx : phEntriesOf(c)) {
                     double w = FastMath.max(phShare[eidx], 0) * X;
                     inflNum[eidx] += w * f;
@@ -11884,7 +12824,7 @@ public class SolverLN extends EnsembleSolver {
                         njobs = phMaxNjobs(tidx);
                     }
                     double z = FastMath.max(GlobalConstants.Zero,
-                            njobs / arvrate - phHostResid(tidx) - ztask);
+                            njobs / arvrate - phHostResid(tidx) - phSyncCallResid(tidx, arvrate) - ztask);
                     double om = this.relax_omega;
                     if (om < 1.0 && it > 1 && !Double.isNaN(this.thinkt_prev.get(tidx))) {
                         z = om * z + (1 - om) * this.thinkt_prev.get(tidx);
@@ -11984,6 +12924,28 @@ public class SolverLN extends EnsembleSolver {
             }
         }
         return rate;
+    }
+
+    /**
+     * Synchronous call residence per arriving request of task TIDX, each entry's calls
+     * weighted by that entry's share of the arrivals (BUG-103, see syncCallResidtOf).
+     */
+    private double phSyncCallResid(int tidx, double arvrate) {
+        if (!(arvrate > 0) || lqn.arrival == null) {
+            return 0;
+        }
+        double total = 0;
+        for (int eidx : phEntriesOf(tidx)) {
+            Distribution d = lqn.arrival.get(eidx);
+            if (d == null) {
+                continue;
+            }
+            double m = d.getMean();
+            if (!Double.isNaN(m) && !Double.isInfinite(m) && m > GlobalConstants.FineTol) {
+                total += (1 / m) / arvrate * syncCallResidtOf(lqn.actsof.get(eidx));
+            }
+        }
+        return total;
     }
 
     /** Response time the caller class of task TIDX sees at its processor phLayers. */
@@ -12171,19 +13133,19 @@ public class SolverLN extends EnsembleSolver {
     private void assertSrvnPHSupported(boolean flat) {
         String mname = flat ? "flat.ph" : "srvn.ph";
         if (this.hasPhase2) {
-            throw new IllegalStateException("method='" + mname + "' does not support second-phase activities: "
+            throw new LineUnsupportedException(ErrorId.unsupported("Phase2"), "method='" + mname + "' does not support second-phase activities: "
                     + "the composed entry law has no reply point. Use method='default'.");
         }
         for (int cidx = 0; cidx < lqn.ncalls; cidx++) {
             if (lqn.calltype.get(cidx) == CallType.FWD) {
-                throw new IllegalStateException("method='" + mname + "' does not support forwarding calls, whose "
+                throw new LineUnsupportedException(ErrorId.unsupported("ForwardCall"), "method='" + mname + "' does not support forwarding calls, whose "
                         + "target is not part of the caller's activity graph. Use method='default'.");
             }
         }
         if (lqn.iscache != null) {
             for (int i = 0; i < lqn.iscache.getNumCols(); i++) {
                 if (lqn.iscache.get(0, i) != 0) {
-                    throw new IllegalStateException(
+                    throw new LineUnsupportedException(ErrorId.unsupported("CacheTask"), 
                             "method='" + mname + "' does not support cache tasks. Use method='default'.");
                 }
             }
@@ -12210,17 +13172,17 @@ public class SolverLN extends EnsembleSolver {
             // callees, and the composed law folds every call into one visit, so
             // the order has nowhere to be expressed. Squashing does not recover
             // it: 'flat.cs' is the only encoding that dispatches a group.
-            throw new IllegalStateException("method='" + mname + "' does not support routed call groups, "
+            throw new LineUnsupportedException(ErrorId.unsupported("CallGroup"), "method='" + mname + "' does not support routed call groups, "
                     + "whose dispatch order is a routing property. Use method='flat.cs'.");
         }
         if (lqn.lincon != null && !lqn.lincon.isEmpty()) {
-            throw new IllegalStateException("method='" + mname + "' does not support admission constraints on a "
+            throw new LineUnsupportedException(ErrorId.unsupported("AdmissionConstraint"), "method='" + mname + "' does not support admission constraints on a "
                     + "phLayers station. Use method='default'.");
         }
         // A queue-dependent service rate is a property of the layer STATION, and the
         // composed law replaces that station by an entry law, so the scaling has nowhere
-        // to attach. Only buildLayersRecursive emits it; this encoding used to DROP it in
-        // silence, which reads as a solved model rather than a refused one.
+        // to attach. Only buildLayersRecursive emits it; this encoding must refuse it, since
+        // dropping it in silence reads as a solved model rather than a refused one.
         assertNoRateDependence(lqn.lldscaling, "lldscaling", mname);
         assertNoRateDependence(lqn.cdscaling, "cdscaling", mname);
         assertNoRateDependence(lqn.jdscaling, "jdscaling", mname);
@@ -12233,7 +13195,7 @@ public class SolverLN extends EnsembleSolver {
             return;
         }
         int sidx = Collections.min(dep.keySet());
-        throw new IllegalStateException("method='" + mname + "' does not support queue-dependent "
+        throw new LineUnsupportedException(ErrorId.unsupported("LoadDependence"), "method='" + mname + "' does not support queue-dependent "
                 + "service rates on a layer station ('" + lqn.names.get(sidx) + "' declares "
                 + fname + "). Use method='srvn.cs'.");
     }
@@ -12471,10 +13433,11 @@ public class SolverLN extends EnsembleSolver {
     /**
      * Probability that a request for entry EIDX finds its task's thread powered
      * off. ONE closure for both methods: SolverLN.setupCharge returns p*s, so p
-     * is that over s. It also answers p = 1 during construction, before the first
-     * solve has sized tput or util.
+     * is that over s, evaluated at M1, the mean of the composed entry law before
+     * any setup. It also answers p = 1 during construction, before the first
+     * layer solve.
      */
-    private double phSetupProb(int eidx) {
+    private double phSetupProb(int eidx, double m1) {
         int tidx = (int) lqn.parent.get(0, eidx);
         if (lqn.hassetup == null || lqn.hassetup.getNumCols() <= tidx || lqn.hassetup.get(0, tidx) == 0) {
             return 0;
@@ -12484,7 +13447,7 @@ public class SolverLN extends EnsembleSolver {
         if (!(d > GlobalConstants.FineTol) || !(s > GlobalConstants.FineTol)) {
             return 0;
         }
-        return FastMath.min(1, FastMath.max(0, setupCharge(tidx) / s));
+        return FastMath.min(1, FastMath.max(0, setupCharge(tidx, m1) / s));
     }
 
     /** Phase-type law of task TIDX's setup time, null when it declares none. */

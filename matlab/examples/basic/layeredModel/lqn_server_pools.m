@@ -27,8 +27,8 @@ function lqn_server_pools()
 % Copyright (c) 2012-2026, Imperial College London
 % All rights reserved.
 
-opt = SolverLN.defaultOptions;
-opt.method = 'srvn.cs';
+options = SolverLN.defaultOptions;
+options.method = 'srvn.cs';
 
 for variant = {'homogeneous','compatibility'}
     kind = variant{1};
@@ -58,6 +58,6 @@ for variant = {'homogeneous','compatibility'}
     end
 
     fprintf('\n--- %s pool on P1 ---\n', kind);
-    LN(model, @(m) MVA(m), opt).getAvgTable
+    LN(model, @(m) MVA(m), options).getAvgTable
 end
 end

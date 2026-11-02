@@ -22,6 +22,10 @@ public class LN extends SolverLN {
         super(model);
     }
 
+    public LN(LayeredNetwork model, Object... varargin) {
+        super(model, varargin);
+    }
+
     public LN(LayeredNetwork model, SolverType solverType) {
         super(model, solverType);
     }

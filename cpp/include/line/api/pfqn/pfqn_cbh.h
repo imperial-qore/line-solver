@@ -67,7 +67,7 @@ T cbh_hier(const std::vector<T>& L, int N, const T& Z, std::size_t c, bool upper
             const T iT = num_traits<T>::from_int(i);
             const T den = upper ? T(Rc + T(iT - one) * Lac) : T(Rc + T(iT - one) * Lbc);
             const T B = T(iT / den);  // BJB fill; upper fill -> upper bound
-            if (B == zero) throw NumericError("pfqn_cbh: zero balanced-job-bound fill");
+            if (B == zero) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_cbh: zero balanced-job-bound fill");
             g[static_cast<std::size_t>(i)] = T(g[static_cast<std::size_t>(i) - 1] / B);
         }
     }
@@ -99,7 +99,7 @@ T cbh_hier(const std::vector<T>& L, int N, const T& Z, std::size_t c, bool upper
         }
         g = gfull;
     }
-    if (g[static_cast<std::size_t>(N)] == zero) throw NumericError("pfqn_cbh: zero normalizing constant");
+    if (g[static_cast<std::size_t>(N)] == zero) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_cbh: zero normalizing constant");
     return T(g[static_cast<std::size_t>(N) - 1] / g[static_cast<std::size_t>(N)]);
 }
 

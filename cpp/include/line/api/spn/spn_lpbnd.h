@@ -25,20 +25,16 @@
  * reachable markings, each of which is m0 + C h for some nonnegative integer h,
  * so the mean satisfies m0 + C u for some nonnegative real u.
  *
- * ONE LEVEL PER PLACE, NOT PER (PLACE, CLASS), and a multiclass net is REFUSED.
- * The other three codebases carry (nnodes x nclasses) arc matrices and so give
- * a multiclass net P*R place levels. This port reads
- * `NetworkStruct::transparam`, whose arcs are per (mode, NODE) with no class
- * dimension, the same restriction `spn_mdd` states and enforces. A coloured net
- * is a different model, not an approximation of this one, so it is refused
- * rather than collapsed. `spn_sinvariants` is class-summed here for the same
- * reason, which makes the invariant family (8) below the coarser one -- still a
- * genuine invariant, just not the finest.
+ * ONE LEVEL PER (PLACE, CLASS), place-major, as in the reference: the arcs are
+ * read per class off `TransitionParam::enabling / inhibiting / firing`, so a
+ * multiclass net gets P*R place levels (level l = pp*R + k) and the per-level
+ * invariant family (8) is the finest one. A single-class net has one level per
+ * place, as before.
  *
- * THE INITIAL MARKING COMES FROM THE REFERENCE STATION of each closed class, or
- * from `SpnLpOptions::init`: unlike the object-graph codebases, a NetworkStruct
- * carries no per-place state to read instead. A net whose tokens do not all
- * start at the reference station must pass `init`.
+ * THE INITIAL MARKING is read, in the reference's order, from the declared
+ * per-place state (`NetworkStruct::initmarking`, `Place.setState`) when any
+ * place declares tokens, else from the reference station of each closed class
+ * through `spn_sinvariants`; `SpnLpOptions::init` overrides both.
  *
  * THE TOKEN COUNTS CREATED BY A FIRING ARE DETERMINISTIC IN LINE, which removes
  * a whole branch of the reference: it allows sigma_(t,p)(n) to be random and
@@ -74,7 +70,9 @@
 
 #include <cmath>
 #include <cstddef>
+#include <cstdio>
 #include <limits>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -101,10 +99,12 @@ struct SpnLpOptions {
     bool markovian = true;
     /** true adds the two liveness rows, valid only on a live net. */
     bool assumelive = false;
-    /** Initial tokens per place level; empty takes the reference stations. */
+    /** Initial tokens per place level (P * R, place-major); empty reads the model. */
     std::vector<double> init;
     /** Slack added to the inequality sides. */
     double tol = 0.0;
+    /** Print the LP size, as the reference's options.verbose does. */
+    bool verbose = false;
 };
 
 /** One (transition, mode) pair over place levels. */
@@ -128,6 +128,7 @@ struct SpnLpBounds {
     std::vector<double> mode_util_lo, mode_util_hi;
     std::vector<double> bound;           ///< a priori per-level cap, inf where none
     std::size_t nplacelevels = 0;
+    std::size_t nclasses = 1;            ///< R, the stride of the place-major levels
     bool markovian = true;
     std::size_t nvars = 0;
     std::size_t nrows = 0;
@@ -149,7 +150,7 @@ inline double spn_lp_opt(lp::LpModel<double>& m, const std::vector<double>& c, b
 /**
  * Bracket the mean tokens and the throughputs of a stochastic Petri net.
  *
- * @param sn a NetworkStruct holding Places and Transitions, single class
+ * @param sn a NetworkStruct holding Places and Transitions
  * @param options the relaxation options
  * @return the brackets, per place level and per mode
  */
@@ -157,16 +158,6 @@ template <class T>
 SpnLpBounds spn_lpbnd(const qn::NetworkStruct<T>& sn,
                       const SpnLpOptions& options = SpnLpOptions()) {
     const double inf = std::numeric_limits<double>::infinity();
-
-    // ONE LEVEL PER PLACE, so a coloured net is a different model. Same refusal
-    // spn_mdd makes, and for the same reason.
-    if (sn.nclasses > 1)
-        throw UnsupportedError(
-            "spn_lpbnd: the net has " + std::to_string(sn.nclasses) +
-            " classes, and this translation puts ONE LEVEL PER PLACE; a coloured net needs a "
-            "level per (place, class) pair, which the moment relaxation would then be written "
-            "over. Solve the single-class net, or use the MATLAB, JAR or python twin, which "
-            "carry the class dimension.");
 
     std::vector<std::size_t> places, transitions;
     for (std::size_t i = 1; i <= sn.nodes.size(); ++i) {
@@ -176,7 +167,8 @@ SpnLpBounds spn_lpbnd(const qn::NetworkStruct<T>& sn,
     if (places.empty() || transitions.empty())
         throw InputError("spn_lpbnd: the model holds no Place or no Transition node");
     const std::size_t P = places.size();
-    const std::size_t L = P;
+    const std::size_t R = sn.nclasses;
+    const std::size_t L = P * R;  // place levels, place-major: l = pp * R + k
 
     // ---- the (transition, mode) table. spn_mdd builds the same one, but only
     // as a step of reachable-set construction, which is the cost this bound
@@ -190,19 +182,19 @@ SpnLpBounds spn_lpbnd(const qn::NetworkStruct<T>& sn,
         const qn::TransitionParam<T>& tp = it->second;
         for (std::size_t m = 0; m < tp.nmodes; ++m) {
             if (m < tp.timing.size() && tp.timing[m] == lang::TimingStrategy::IMMEDIATE)
-                throw UnsupportedError("spn_lpbnd: mode " + std::to_string(m + 1) + " of node " +
+                throw UnsupportedError(ErrorKind{"Immediate"}, "spn_lpbnd: mode " + std::to_string(m + 1) + " of node " +
                                        std::to_string(ind) +
                                        " is IMMEDIATE; the moment relaxation is written for a net "
                                        "whose transitions all have finite rates, so vanishing "
                                        "states must be eliminated first");
             if (m < tp.firingdep.size() && tp.firingdep[m])
-                throw UnsupportedError("spn_lpbnd: mode " + std::to_string(m + 1) + " of node " +
+                throw UnsupportedError(ErrorKind{"MarkingDependence"}, "spn_lpbnd: mode " + std::to_string(m + 1) + " of node " +
                                        std::to_string(ind) +
                                        " has a marking-dependent firing rate; the uniformization "
                                        "step needs one rate per mode");
             const double srv = m < tp.nmodeservers.size() ? tp.nmodeservers[m] : 1.0;
             if (srv != 1.0)
-                throw UnsupportedError("spn_lpbnd: mode " + std::to_string(m + 1) + " of node " +
+                throw UnsupportedError(ErrorKind{"MultiServer"}, "spn_lpbnd: mode " + std::to_string(m + 1) + " of node " +
                                        std::to_string(ind) + " has " + std::to_string(srv) +
                                        " servers; the relaxation is derived under single-server "
                                        "semantics, where the firing rate is mu*q. Its "
@@ -218,16 +210,22 @@ SpnLpBounds spn_lpbnd(const qn::NetworkStruct<T>& sn,
             e.enab.assign(L, 0.0);
             e.inhib.assign(L, inf);
             e.fire.assign(L, 0.0);
-            // The net is single class here (refused above), so the class-summed
-            // arc IS the arc; `arc_total` is what says that out loud.
-            const std::vector<T> en_t = qn::TransitionParam<T>::arc_total(tp.enabling, m);
-            const std::vector<T> ih_t = qn::TransitionParam<T>::inhibit_total(tp.inhibiting, m);
-            const std::vector<T> fi_t = qn::TransitionParam<T>::arc_total(tp.firing, m);
+            // the reference's i_arcvec: the per-class arc at (place, class), 0
+            // (max'ed) for enabling and firing, Inf for an absent inhibitor
+            const Matrix<T>* en = m < tp.enabling.size() ? &tp.enabling[m] : nullptr;
+            const Matrix<T>* ih = m < tp.inhibiting.size() ? &tp.inhibiting[m] : nullptr;
+            const Matrix<T>* fi = m < tp.firing.size() ? &tp.firing[m] : nullptr;
             for (std::size_t pp = 0; pp < P; ++pp) {
                 const std::size_t q = places[pp] - 1;  // arcs are indexed by node
-                if (q < en_t.size()) e.enab[pp] = std::max(0.0, num_traits<T>::to_double(en_t[q]));
-                if (q < ih_t.size()) e.inhib[pp] = num_traits<T>::to_double(ih_t[q]);
-                if (q < fi_t.size()) e.fire[pp] = std::max(0.0, num_traits<T>::to_double(fi_t[q]));
+                for (std::size_t k = 0; k < R; ++k) {
+                    const std::size_t l = pp * R + k;
+                    if (en && q < en->rows() && k < en->cols())
+                        e.enab[l] = std::max(0.0, num_traits<T>::to_double((*en)(q, k)));
+                    if (ih && q < ih->rows() && k < ih->cols())
+                        e.inhib[l] = num_traits<T>::to_double((*ih)(q, k));
+                    if (fi && q < fi->rows() && k < fi->cols())
+                        e.fire[l] = std::max(0.0, num_traits<T>::to_double((*fi)(q, k)));
+                }
             }
             // A PHASE-TYPE FIRING LAW IS WHERE THE TWO VARIANTS PART. The mean
             // of a (D0,D1) pair is all the operational bound needs; the
@@ -236,7 +234,7 @@ SpnLpBounds spn_lpbnd(const qn::NetworkStruct<T>& sn,
             const mam::Map<T> proc = lang::dist_to_map(tp.firingproc[m]);
             const std::size_t nph = proc.order();
             if (options.markovian && nph > 1)
-                throw UnsupportedError("spn_lpbnd: mode " + std::to_string(m + 1) + " of node " +
+                throw UnsupportedError(ErrorKind{"NonExponential"}, "spn_lpbnd: mode " + std::to_string(m + 1) + " of node " +
                                        std::to_string(ind) +
                                        " has a phase-type firing time; the relaxation is written "
                                        "over the marking alone, and a phase-type mode needs the "
@@ -267,7 +265,26 @@ SpnLpBounds spn_lpbnd(const qn::NetworkStruct<T>& sn,
     // population" family for UNWEIGHTED cycles; spn_sinvariants returns the
     // weighted invariants S m = V, which are equally linear and strictly
     // tighter, so those are what is emitted.
-    const SpnInvariants inv = spn_sinvariants(sn, options.init);
+    // The reference's i_initmarking: the declared per-place state first
+    // (State.initialOccupancy), and when no place declares a token the
+    // reference-station default spn_sinvariants builds; options.init overrides.
+    std::vector<double> init = options.init;
+    if (init.empty()) {
+        std::vector<double> declared(L, 0.0);
+        bool anyset = false;
+        for (std::size_t pp = 0; pp < P; ++pp) {
+            const typename std::map<std::size_t, std::vector<T>>::const_iterator it =
+                sn.initmarking.find(places[pp]);
+            if (it == sn.initmarking.end()) continue;
+            for (std::size_t k = 0; k < R && k < it->second.size(); ++k) {
+                const double v = num_traits<T>::to_double(it->second[k]);
+                declared[pp * R + k] = v > 0 ? v : 0.0;
+                anyset = anyset || v > 0;
+            }
+        }
+        if (anyset) init = declared;
+    }
+    const SpnInvariants inv = spn_sinvariants(sn, init);
     const std::vector<std::vector<long long>>& S = inv.S;
     const std::vector<long long>& V = inv.V;
     const std::vector<long long>& m0 = inv.m0;
@@ -553,6 +570,16 @@ SpnLpBounds spn_lpbnd(const qn::NetworkStruct<T>& sn,
             lpm.emit_ge(-tol);
         }
 
+    if (options.verbose) {
+        // the reference's line: equalities and inequalities counted apart
+        std::size_t neq = 0;
+        for (std::size_t i = 0; i < lpm.num_rows(); ++i)
+            if (lpm.sense(i) == lp::LpSense::EQ) ++neq;
+        std::printf("\nSPN -> LP: %zu place levels, %zu modes, %zu variables, %zu equalities, "
+                    "%zu inequalities\n",
+                    L, E, nv, neq, lpm.num_rows() - neq);
+    }
+
     SpnLpBounds out;
     out.tokens_lo.assign(L, 0.0);
     out.tokens_hi.assign(L, 0.0);
@@ -591,10 +618,13 @@ SpnLpBounds spn_lpbnd(const qn::NetworkStruct<T>& sn,
 
     out.places = places;
     out.levelname.resize(L);
-    for (std::size_t pp = 0; pp < P; ++pp) out.levelname[pp] = sn.nodes[places[pp] - 1].name;
+    for (std::size_t pp = 0; pp < P; ++pp)
+        for (std::size_t k = 0; k < R; ++k)
+            out.levelname[pp * R + k] = sn.nodes[places[pp] - 1].name + "." + sn.classes[k].name;
     out.modes = md;
     out.bound = B;
     out.nplacelevels = L;
+    out.nclasses = R;
     out.markovian = options.markovian;
     out.nvars = nv;
     out.nrows = lpm.num_rows();

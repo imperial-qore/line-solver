@@ -53,10 +53,34 @@
  * it for every stage, so "the stage solver is the calling solver" is literally
  * true there. The second constructor here takes an `EnvStageAvgFn`, the same
  * thing as a callable, and the no-factory path runs `stage_solver`: the fluid
- * analyzer, or with `ctmc` the enumerated chain at `stage_cutoff` (an ensemble built
- * on SolverCTMC stages). Without a factory an MVA or NC caller would silently be
- * answered by a fluid solve, and even an FLD caller would lose its own
- * `FluidOptions` (method, timespan, tolerances) on the way in.
+ * analyzer, with `ctmc` the enumerated chain at `stage_cutoff` (an ensemble built
+ * on SolverCTMC stages), with `mva` / `nc` the MVA or NC runner at `stage_mva` /
+ * `stage_nc` (an ensemble built on SolverMVA / SolverNC stages). The callable is
+ * what `map_env_approx` uses, so that the CALLING solver's own options reach
+ * every stage.
+ *
+ * `occupation`, `SolverENV.solveEnvOccupation`, is the `dec` twin for an
+ * environment that need not be ergodic. Each stage is solved in steady state
+ * as `dec` solves it, but weighted by the time the environment is expected to
+ * spend there from the initial stage law `EnvOptions::env_init` (default: stage
+ * 1), so the environment may be ABSORBING. Over a finite horizon [0,T] the
+ * occupation is int_0^T pi0 exp(A t) dt and the weights occupation/T, the
+ * time-averaged stage law, which needs exponential arcs to integrate. With
+ * T = Inf and absorbing stages the occupation is pi0_t (-A_tt)^-1 over the
+ * transient stages and the weights are the absorption probabilities; with no
+ * absorbing stage the weights are probEnv, as `dec`. The T = Inf cases read the
+ * embedded chain and the mean holding times only, so they hold for a
+ * semi-Markov environment too. A stage of weight zero is not solved.
+ *
+ * `occupation` is also the one limit that takes LAYERED stages, as the
+ * reference does: each is run by its own `SolverLN` (`EnvOptions::lqn`) to the
+ * fixed point and read over its LQN ELEMENTS (`SolverLN.getAvg`, an nidx x 1
+ * table), not over its layers: a zero-capacity stage shares the elements with
+ * the others while its layers do not (ln_zero_capacity drops the layers only a
+ * trapped reference task reaches). The stages must then be all layered with the
+ * same elements, which `Environment::set_lqn_stage` enforces.
+ * The reference solves stages sharing one model object once; a stage here holds
+ * its model by value, so there is no identity to share and each is solved.
  */
 
 #include <algorithm>
@@ -77,7 +101,11 @@
 #include "line/solvers/env/solver_env.h"
 #include "line/solvers/fluid/fluid_runner.h"
 #include "line/solvers/fluid/solver_fluid.h"
+#include "line/solvers/mva/solver_mva_runner.h"
+#include "line/solvers/nc/solver_nc_runner.h"
 #include "line/util/error.h"
+#include "line/util/expm.h"
+#include "line/util/linalg.h"
 #include "line/util/matrix.h"
 
 namespace line {
@@ -100,10 +128,10 @@ struct EnvStageAvg {
  * The stage solver, as a callable: the C++ spelling of the MATLAB function
  * handle `SolverENV(renv, @(m) SolverX(m, opts))` passes.
  *
- * Keeping it a `std::function` is what lets `env/` name a stage solver without
- * including one: this header sits ABOVE the MVA and NC runners in the include
- * graph (`env/solver_env.h` -> `ln/solver_ln.h` -> `mva/solver_mva.h`), so a
- * direct include would be a cycle.
+ * It is how a caller binds ITS OWN options into every stage (`map_env_approx`);
+ * the named stage solvers of `EnvOptions::stage_solver` cover the plain
+ * ensemble. There is no include cycle in the way of either: the MVA and NC
+ * runners reach no `env/` header (`ln/solver_ln.h` already includes both).
  */
 template <class T>
 using EnvStageAvgFn = std::function<EnvStageAvg<T>(const qn::NetworkStruct<T>&)>;
@@ -112,11 +140,20 @@ using EnvStageAvgFn = std::function<EnvStageAvg<T>(const qn::NetworkStruct<T>&)>
 struct EnvLimitSolution {
     /** Environment-averaged metrics, (nstations x nclasses). */
     Matrix<double> QN, UN, TN;
-    /** The limit that ran: `avg` or `dec`. */
+    /** The limit that ran: `avg`, `dec` or `occupation`. */
     std::string method;
-    /** `dec` only: each stage's own steady state, before the probEnv blend. */
+    /**
+     * `dec` and `occupation`: each stage's own steady state, before the blend.
+     * A stage `occupation` does not solve (weight zero) stays all zeros.
+     */
     std::vector<Matrix<double> > QStage, UStage, TStage;
-    /** The stage probabilities the blend used. */
+    /**
+     * `occupation` only (`getStageOccupation`): the expected time spent in each
+     * stage over the horizon, Inf for a stage the environment ends in when the
+     * horizon is unbounded, and the weight of each stage in the blend.
+     */
+    std::vector<double> occupation, occupation_weight;
+    /** The stage probabilities the blend used: probEnv, or the occupation weights. */
     std::vector<double> prob_env;
     /**
      * The environment-blended cache surface, one entry per Cache node.
@@ -150,23 +187,189 @@ public:
         init();
     }
 
-    EnvLimitSolution solve() { return dec_ ? solve_dec() : solve_avg(); }
+    EnvLimitSolution solve() {
+        if (occ_) return solve_occupation();
+        return dec_ ? solve_dec() : solve_avg();
+    }
+
+    /**
+     * `stageOccupation_`: the expected time spent in each stage over the
+     * horizon and the weight of each stage, read off the initialised
+     * environment without solving any stage. See the file header.
+     */
+    static void stage_occupation(const Environment<T>& env, const EnvOptions& o,
+                                 std::vector<double>& occ, std::vector<double>& w) {
+        const std::size_t E = env.nstages();
+        const std::vector<double> pi0 = env_init_prob(o, E);
+        const double inf = std::numeric_limits<double>::infinity();
+        const double hz = env_horizon(o);
+        occ.assign(E, 0.0);
+        w.assign(E, 0.0);
+        if (std::isfinite(hz)) {
+            // [A I; 0 0] * T, whose exponential carries int_0^T exp(A t) dt in its
+            // upper-right block; A is the generator of the exponential arcs.
+            Matrix<double> X(2 * E, 2 * E, 0.0);
+            for (std::size_t e = 0; e < E; ++e) {
+                double out = 0.0;
+                for (std::size_t h = 0; h < E; ++h) {
+                    if (h == e) continue;
+                    const EnvArc<T>& a = env.arc(e, h);
+                    if (!a.enabled || a.dist.disabled) continue;
+                    const double r = 1.0 / num_traits<T>::to_double(a.dist.mean);
+                    X(e, h) = r * hz;
+                    out += r;
+                }
+                X(e, e) = -out * hz;
+                X(e, E + e) = hz;
+            }
+            const Matrix<double> Z = expm(X);
+            for (std::size_t h = 0; h < E; ++h) {
+                double s = 0.0;
+                for (std::size_t e = 0; e < E; ++e) s += pi0[e] * Z(e, E + h);
+                occ[h] = s;
+                w[h] = s / hz;
+            }
+            return;
+        }
+        std::vector<char> absorb(E, 0);
+        bool any = false;
+        for (std::size_t e = 0; e < E; ++e) {
+            absorb[e] = !(env.rate[e] > 0.0);
+            any = any || absorb[e];
+        }
+        if (!any) {
+            for (std::size_t e = 0; e < E; ++e) {
+                w[e] = env.prob_env[e];
+                occ[e] = w[e] == 0.0 ? 0.0 : inf;
+            }
+            return;
+        }
+        // The mean-equivalent generator diag(lambda) (Pemb - I), restricted to
+        // the transient stages.
+        std::vector<std::size_t> tr;
+        for (std::size_t e = 0; e < E; ++e)
+            if (!absorb[e]) tr.push_back(e);
+        const std::size_t nt = tr.size();
+        Matrix<double> N(nt, nt, 0.0);
+        for (std::size_t a = 0; a < nt; ++a)
+            for (std::size_t b = 0; b < nt; ++b)
+                N(a, b) = -env.rate[tr[a]] * (env.pemb(tr[a], tr[b]) - (a == b ? 1.0 : 0.0));
+        Matrix<double> Ninv;
+        double rc = 0.0;
+        try {
+            Ninv = inverse(N);
+            const double n1 = norm1(N), ni = norm1(Ninv);
+            rc = (n1 > 0.0 && std::isfinite(ni)) ? 1.0 / (n1 * ni) : 0.0;
+        } catch (const NumericError&) {
+            rc = 0.0;
+        }
+        if (!(rc >= lang::GlobalConstants::FineTol))
+            throw UnsupportedError(ErrorKind{"Structure"},
+                "SolverENV: method 'occupation' with timespan(2) = Inf needs every non-absorbing "
+                "stage to reach an absorbing one: some stages form a closed class. Set a finite "
+                "horizon, timespan [0,T].");
+        for (std::size_t b = 0; b < nt; ++b) {
+            double s = 0.0;
+            for (std::size_t a = 0; a < nt; ++a) s += pi0[tr[a]] * Ninv(a, b);
+            occ[tr[b]] = s;
+        }
+        for (std::size_t h = 0; h < E; ++h) {
+            if (!absorb[h]) continue;
+            double s = pi0[h];
+            for (std::size_t a = 0; a < nt; ++a)
+                s += occ[tr[a]] * env.rate[tr[a]] * env.pemb(tr[a], h);
+            w[h] = s;
+            if (s > 0.0) occ[h] = inf;
+        }
+    }
+
+    /**
+     * `occupationRefusal_`: a finite horizon integrates exp(A t), which only an
+     * environment of exponential arcs has; T = Inf reads the embedded chain and
+     * mean holding times, which any semi-Markov stage has. The initial stage
+     * law must be a distribution over the stages.
+     */
+    static void occupation_refusal(const Environment<T>& env, const EnvOptions& o) {
+        const std::size_t E = env.nstages();
+        if (std::isfinite(env_horizon(o))) {
+            for (std::size_t e = 0; e < E; ++e) {
+                if (env.is_kernel_stage(e))
+                    throw UnsupportedError(ErrorKind{"Structure"},
+                        "Stage " + std::to_string(e + 1) + " has kernel transitions, but method "
+                        "'occupation' over a finite timespan needs exponential transitions to "
+                        "integrate the stage law. Use timespan(2) = Inf.");
+                for (std::size_t h = 0; h < E; ++h) {
+                    const EnvArc<T>& a = env.arc(e, h);
+                    if (h == e || !a.enabled || a.dist.disabled ||
+                        a.dist.type == lang::ProcessType::EXP)
+                        continue;
+                    throw UnsupportedError(ErrorKind{"Structure"},
+                        "The environment transition from stage " + std::to_string(e + 1) +
+                        " to " + std::to_string(h + 1) + " is a " +
+                        lang::process_to_text(a.dist.type) +
+                        ": method 'occupation' over a finite timespan needs exponential "
+                        "transitions. Expand it into exponential stages, or use timespan(2) = "
+                        "Inf.");
+                }
+            }
+        }
+        const std::vector<double> pi0 = env_init_prob(o, E);
+        double tot = 0.0;
+        bool neg = false;
+        for (double v : pi0) {
+            tot += v;
+            if (!(v >= 0.0)) neg = true;
+        }
+        if (pi0.size() != E || neg || std::fabs(tot - 1.0) > lang::GlobalConstants::CoarseTol)
+            throw InputError("options.config.env_init must be a probability vector over the " +
+                             std::to_string(E) + " stages of the environment.");
+    }
+
+    /** `envInitProb_`: `options.config.env_init`, default the first stage. */
+    static std::vector<double> env_init_prob(const EnvOptions& o, std::size_t E) {
+        if (!o.env_init.empty()) return o.env_init;
+        std::vector<double> pi0(E, 0.0);
+        pi0[0] = 1.0;
+        return pi0;
+    }
+
+    /** `envHorizon_`: the length of SolverENV's timespan, Inf when unbounded. */
+    static double env_horizon(const EnvOptions& o) {
+        if (std::isfinite(o.env_timespan_start) && std::isfinite(o.env_timespan_end))
+            return o.env_timespan_end - o.env_timespan_start;
+        return std::numeric_limits<double>::infinity();
+    }
 
 private:
+    /** The 1-norm, the column-sum maximum `rcond` is taken in. */
+    static double norm1(const Matrix<double>& A) {
+        double m = 0.0;
+        for (std::size_t j = 0; j < A.cols(); ++j) {
+            double s = 0.0;
+            for (std::size_t i = 0; i < A.rows(); ++i) s += std::fabs(A(i, j));
+            if (!std::isfinite(s)) return std::numeric_limits<double>::infinity();
+            m = std::max(m, s);
+        }
+        return m;
+    }
+
     void init() {
-        if (opt.method != "avg" && opt.method != "dec")
-            throw UnsupportedError("SolverENV limit: '" + opt.method +
+        if (opt.method != "avg" && opt.method != "dec" && opt.method != "occupation")
+            throw UnsupportedError(ErrorKind{"Method"}, "SolverENV limit: '" + opt.method +
                                    "' is not a closed-form environment limit; the two are 'avg' "
-                                   "(fast environment) and 'dec' (slow environment)");
+                                   "(fast environment) and 'dec' (slow environment), and "
+                                   "'occupation' is the occupation-weighted 'dec'");
         dec_ = (opt.method == "dec");
-        if (!stage_fn_ && opt.stage_solver != "fluid" && opt.stage_solver != "ctmc")
-            throw UnsupportedError(
+        occ_ = (opt.method == "occupation");
+        if (!stage_fn_ && opt.stage_solver != "fluid" && opt.stage_solver != "ctmc" &&
+            opt.stage_solver != "mva" && opt.stage_solver != "nc")
+            throw UnsupportedError(ErrorKind{"Option"},
                 "SolverENV limit: stage solver '" + opt.stage_solver +
                 "' is not available; the limits solve each stage in STEADY STATE, by the fluid "
-                "analyzer or the enumerated CTMC. Hand a stage solver to the EnvStageAvgFn "
-                "constructor to run another one");
+                "analyzer, the enumerated CTMC, MVA or NC. Hand a stage solver to the "
+                "EnvStageAvgFn constructor to run another one");
         if (!std::is_same<T, double>::value)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Arithmetic"},
                 "SolverENV limit: a fluid stage integrates its drift with LSODA, which is double "
                 "only; rerun with --arith double");
 
@@ -175,14 +378,33 @@ private:
         // rates -- and a layered stage has no station rate table to weight. The
         // reference has no branch for it either: `solveEnvLimit` reaches for
         // `self.ensemble{1}.nodes`, which a LayeredNetwork does not carry.
-        envObj.reject_lqn_stages(
+        // `occupation` reads a layered stage in its block layout instead.
+        if (!occ_) envObj.reject_lqn_stages(
             "SolverENV limit",
             "the fast/slow limits read a stage's station rates directly -- 'dec' solves each "
             "stage network in steady state and 'avg' builds one network at the probEnv-weighted "
             "rates -- and a layered model has no such rate table, only the layers SolverLN "
             "derives from it");
+        if (occ_) {
+            occupation_refusal(envObj, opt);
+        } else {
+            envObj.refuse_semi_markov(opt.method);
+            envObj.refuse_absorbing(opt.method);
+        }
         envObj.init();
         const std::size_t E = envObj.nstages();
+        lqn_ = envObj.has_lqn_stages();
+        if (lqn_) {
+            for (std::size_t e = 0; e < E; ++e)
+                if (!envObj.is_lqn(e))
+                    throw InputError(
+                        "SolverENV occupation: stage " + std::to_string(e + 1) + " is a Network and "
+                        "another stage a LayeredNetwork; the metrics are blended entrywise, so "
+                        "every stage must be read in one layout");
+            M = envObj.stage(0).lqn_model.nidx;
+            K = 1;
+            return;
+        }
         M = envObj.stage(0).model.nstations;
         K = envObj.stage(0).model.nclasses;
         for (std::size_t e = 1; e < E; ++e)
@@ -407,6 +629,69 @@ private:
         return out;
     }
 
+    /**
+     * `solveEnvOccupation`: each stage of nonzero weight in steady state, as
+     * `dec` solves it, blended by the occupation weights. A NaN or Inf cell is
+     * an ABSENT metric (`local_absent_zero`) and adds nothing to the blend.
+     */
+    EnvLimitSolution solve_occupation() {
+        const std::size_t E = envObj.nstages();
+        EnvLimitSolution out;
+        out.method = "occupation";
+        stage_occupation(envObj, opt, out.occupation, out.occupation_weight);
+        out.prob_env = out.occupation_weight;
+        out.QN = Matrix<double>(M, K, 0.0);
+        out.UN = Matrix<double>(M, K, 0.0);
+        out.TN = Matrix<double>(M, K, 0.0);
+        out.QStage.assign(E, Matrix<double>(M, K, 0.0));
+        out.UStage.assign(E, Matrix<double>(M, K, 0.0));
+        out.TStage.assign(E, Matrix<double>(M, K, 0.0));
+        for (std::size_t e = 0; e < E; ++e) {
+            const double w = out.occupation_weight[e];
+            if (w == 0.0) continue;
+            const EnvStageAvg<T> s = lqn_ ? lqn_stage_steady_state(e) : stage_steady_state(envObj.stage(e).model);
+            for (std::size_t i = 0; i < M; ++i)
+                for (std::size_t r = 0; r < K; ++r) {
+                    out.QStage[e](i, r) = s.QN(i, r);
+                    out.UStage[e](i, r) = s.UN(i, r);
+                    out.TStage[e](i, r) = s.TN(i, r);
+                    if (std::isfinite(s.QN(i, r))) out.QN(i, r) += w * s.QN(i, r);
+                    if (std::isfinite(s.UN(i, r))) out.UN(i, r) += w * s.UN(i, r);
+                    if (std::isfinite(s.TN(i, r))) out.TN(i, r) += w * s.TN(i, r);
+                }
+        }
+        return out;
+    }
+
+    /**
+     * A LAYERED stage in steady state: its own `SolverLN` run to the fixed point
+     * and read over its LQN elements, as the reference reads `SolverLN.getAvg`
+     * (row i is element i+1). An undefined cell is NaN, an absent metric that
+     * `solve_occupation` leaves out of the blend.
+     */
+    EnvStageAvg<T> lqn_stage_steady_state(std::size_t e) const {
+        const lqn::LqnStruct<T>& model = envObj.stage(e).lqn_model;
+        if (model.nidx != M)
+            throw InputError(
+                "SolverENV occupation: stage " + std::to_string(e + 1) + " has " +
+                std::to_string(model.nidx) + " LQN elements where stage 1 has " + std::to_string(M) +
+                "; the layered stages are blended element by element, so they must have the same "
+                "hosts, tasks, entries and activities");
+        ln::SolverLN<T> s(model, opt.lqn);
+        const ln::LnSolution<T> r = s.get_ensemble_avg();
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        EnvStageAvg<T> out;
+        out.QN = Matrix<double>(M, 1, nan);
+        out.UN = Matrix<double>(M, 1, nan);
+        out.TN = Matrix<double>(M, 1, nan);
+        for (std::size_t i = 1; i <= M; ++i) {
+            if (r.defined_Q[i]) out.QN(i - 1, 0) = num_traits<T>::to_double(r.QN[i]);
+            if (r.defined_U[i]) out.UN(i - 1, 0) = num_traits<T>::to_double(r.UN[i]);
+            if (r.defined_T[i]) out.TN(i - 1, 0) = num_traits<T>::to_double(r.TN[i]);
+        }
+        return out;
+    }
+
     /** The fast-environment limit: one rate-averaged model, solved once. */
     EnvLimitSolution solve_avg() {
         EnvLimitSolution out;
@@ -458,6 +743,20 @@ private:
     EnvStageAvg<T> stage_steady_state(const qn::NetworkStruct<T>& sn) const {
         if (stage_fn_) return stage_fn_(sn);
         if (opt.stage_solver == "ctmc") return ctmc_stage_steady(sn, opt.stage_cutoff);
+        if (opt.stage_solver == "mva" || opt.stage_solver == "nc") {
+            // `SolverENV(env, @SolverMVA)` / `@SolverNC`: the stage's own getAvg,
+            // at the options the ensemble was built with, from no warm start.
+            const mva::AvgResult<T> r =
+                opt.stage_solver == "mva"
+                    ? mva::solver_mva_run_analyzer<T>(sn, opt.stage_mva, Matrix<T>())
+                    : nc::solver_nc_run_analyzer<T>(sn, opt.stage_nc);
+            EnvStageAvg<T> out;
+            out.QN = to_double(r.QN);
+            out.UN = to_double(r.UN);
+            out.TN = to_double(r.TN);
+            out.cache = r.cache;
+            return out;
+        }
         fluid::FluidOptions fo = opt.stage;
         // A limit starts from nothing carried over -- there is no entry state to
         // seed with, which is the whole content of the approximation.
@@ -527,6 +826,8 @@ private:
     EnvStageAvgFn<T> stage_fn_;
     std::size_t M = 0, K = 0;
     bool dec_ = false;
+    bool occ_ = false;
+    bool lqn_ = false;  ///< `occupation` over layered stages
 };
 
 /** `solveEnvLimit` on the original stages. */
@@ -534,6 +835,21 @@ template <class T>
 EnvLimitSolution solver_env_limit(Environment<T>& e, const EnvOptions& o) {
     SolverEnvLimit<T> s(e, o);
     return s.solve();
+}
+
+/**
+ * `getStageOccupation`: method `occupation`'s per-stage expected occupation and
+ * blend weight. It initialises the environment and solves no stage, so it is
+ * the cheap reading; `solver_env_limit` reports the same two vectors.
+ */
+template <class T>
+void stage_occupation(Environment<T>& e, const EnvOptions& o, std::vector<double>& occ,
+                      std::vector<double>& w) {
+    if (o.method != "occupation")
+        throw InputError("getStageOccupation is defined for SolverENV method 'occupation'.");
+    SolverEnvLimit<T>::occupation_refusal(e, o);
+    e.init();
+    SolverEnvLimit<T>::stage_occupation(e, o, occ, w);
 }
 
 /** `solveEnvLimit` with the CALLING solver running every stage. */

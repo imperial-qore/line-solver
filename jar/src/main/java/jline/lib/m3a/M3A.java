@@ -7,7 +7,7 @@ import org.apache.commons.math3.util.FastMath;
 /**
  * M3A (Markovian Arrival Process with 3-moment Approximation) tool for MMAP compression.
  *
- * This class implements various compression methods based on the M3A methodology,
+ * Implements various compression methods based on the M3A methodology,
  * which focuses on preserving the first three moments and correlation structure
  * of the original MMAP while reducing its complexity.
  */

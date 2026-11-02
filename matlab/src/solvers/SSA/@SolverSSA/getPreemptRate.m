@@ -17,7 +17,7 @@ if isempty(self.result) || ~isfield(self.result,'preemptRate') || isempty(self.r
     self.runAnalyzer(options);
 end
 if ~isfield(self.result,'preemptRate') || isempty(self.result.preemptRate)
-    line_error(mfilename,'This solver run produced no PREEMPT rates; they are available for lang=''matlab'' runs only.');
+    line_error('LINE:unsupported:Backend', mfilename,'This solver run produced no PREEMPT rates; they are available for lang=''matlab'' runs only.');
 end
 PreemptN = self.result.preemptRate;
 end

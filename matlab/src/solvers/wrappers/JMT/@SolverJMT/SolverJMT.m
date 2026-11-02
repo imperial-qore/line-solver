@@ -138,7 +138,7 @@ classdef SolverJMT < NetworkSolver
     
     
     methods (Access = 'public')
-        getProbNormConstAggr(self); % jmva
+        lNormConst = getProbNormConstAggr(self); % jmva
         %% StateAggr methods
         Pr = getProbAggr(self, node, state_a);
         [Pi_t, SSnode_a] = getTranProbAggr(self, node);
@@ -156,6 +156,20 @@ classdef SolverJMT < NetworkSolver
             bool = true;
         end
 
+        function errId = unsupportedRefusalId(self, method, reason)
+            % ERRID = UNSUPPORTEDREFUSALID(METHOD, REASON)
+            % A cache refusal keeps the id the JSIM writer throws for it
+            % (jmtStructuralRefusalId); any other refusal is the base rule.
+            if nargin < 3
+                reason = '';
+            end
+            if strcmp(jmtStructuralRefusalId(self.getStruct(), reason), 'LINE:unsupported:Cache')
+                errId = 'LINE:unsupported:Cache';
+            else
+                errId = unsupportedRefusalId@NetworkSolver(self, method, reason);
+            end
+        end
+
         function method = resolveMethod(self, options) %#ok<INUSL>
             % METHOD = RESOLVEMETHOD(OPTIONS)
             % 'default' runs JSIM: the steady-state arm, or on a finite timespan
@@ -171,10 +185,9 @@ classdef SolverJMT < NetworkSolver
         function [allMethods] = listValidMethods(self)
             % allMethods = LISTVALIDMETHODS()
             % List valid methods for this solver
-            sn = self.model.getStruct();
-            allMethods = {'default','jsim','jmva','jmva.amva','jmva.mva','jmva.recal',...
-                'jmva.comom','jmva.chow','jmva.bs','jmva.aql',...
-                'jmva.lin','jmva.dmlin'};
+            % The names and their order are this solver's row of the method
+            % registry (doc/line-methods.json, lineMethodRegistry).
+            allMethods = lineMethodRegistry('JMT');
         end
 
         function reason = unsupportedMethodReason(self, method) %#ok<INUSL>
@@ -448,7 +461,7 @@ classdef SolverJMT < NetworkSolver
                 'RoutingStrategy_RROBIN',...
                 'RoutingStrategy_WRROBIN',...
                 'RoutingStrategy_JSQ',...
-                'RoutingStrategy_SQ',...
+                ... % RoutingStrategy_SQ not declared: JMT's PowerOfK draws d DISTINCT candidates (JSQ once d >= #outputs), LINE's SQ(d) draws with replacement
                 'SchedStrategy_EXT',...
                 'ClosedClass','SelfLoopingClass',...
                 'OpenClass',...
@@ -557,6 +570,11 @@ classdef SolverJMT < NetworkSolver
             featUsed = model.getUsedLangFeatures();
             featSupported = SolverJMT.getFeatureSet();
             bool = SolverFeatureSet.supports(featSupported, featUsed);
+            % The structural rules runAnalyzer refuses at run time for the default
+            % (JSIM) method, so a model this answers true for is one JMT will run.
+            if bool && isa(model, 'Network')
+                bool = isempty(jmtMethodRefusal(model.getStruct(), 'default', SolverJMT.defaultOptions()));
+            end
         end
         
         function jsimgOpen(filename)

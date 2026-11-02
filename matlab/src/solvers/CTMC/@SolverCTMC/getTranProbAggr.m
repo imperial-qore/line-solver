@@ -2,8 +2,8 @@ function [Pi_t, SSnode_a] = getTranProbAggr(self, node)
 % [PI_T, SSNODE_A] = GETTRANPROBSTATEAGGR(NODE)
 
 
-if isfield(self.options,'lang') && strcmp(self.options.lang,'cpp')
-    [Pi_t, SSnode_a] = CPPLINE.tranProb(self.name, self.model, self.options, node.index, true);
+[served, Pi_t, SSnode_a] = LineBackend.serve(self, 'ctmcGetTranProbAggr', node);
+if served
     return
 end
 
@@ -17,10 +17,15 @@ if isfield(options,'timespan')  && isfinite(options.timespan(2))
     % returned a 1x1 cell rather than the node's per-class counts, whatever the
     % model. See getTranProb.m for the analyzer's output list.
     [t,pi_t,~,~,~,~,~,~,~,~,SSa] = solver_ctmc_transient_analyzer(sn, options);
-    jnd = node.index;
-    SSnode_a = SSa(:,(jnd-1)*sn.nclasses+1:jnd*sn.nclasses);
+    % SSa is station-major (K columns per station, as QNt reads it), so a node index would
+    % shift the slice whenever a non-station node precedes the station.
+    ist = sn.nodeToStation(node.index);
+    if isnan(ist)
+        line_error('LINE:input:Argument', mfilename,'getTranProbAggr in SolverCTMC requires the input node to be a station.');
+    end
+    SSnode_a = SSa(:,(ist-1)*sn.nclasses+1:ist*sn.nclasses);
     Pi_t = [t, pi_t];
 else
-    line_error(mfilename,'getTranProbAggr in SolverCTMC requires to specify a finite timespan T, e.g., SolverCTMC(model,''timespan'',[0,T]).');
+    line_error('LINE:input:Option', mfilename,'getTranProbAggr in SolverCTMC requires to specify a finite timespan T, e.g., SolverCTMC(model,''timespan'',[0,T]).');
 end
 end

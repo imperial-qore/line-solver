@@ -2,6 +2,8 @@ package jline.api.fes;
 
 import jline.api.mc.Dtmc_stochcomp;
 import jline.api.pfqn.ld.Ljd;
+import jline.api.pfqn.mva.Pfqn_mvams;
+import jline.io.Ret;
 import jline.lang.ClosedClass;
 import jline.lang.JobClass;
 import jline.lang.Network;
@@ -12,17 +14,16 @@ import jline.lang.nodes.Queue;
 import jline.lang.nodes.Station;
 import jline.lang.processes.Disabled;
 import jline.lang.processes.Exp;
-import jline.solvers.mva.SolverMVA;
 import jline.util.Utils;
 import jline.util.matrix.Matrix;
 
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedList;
 import java.util.List;
 
+import jline.io.ErrorId;
+import jline.io.LineUnsupportedException;
 /**
  * Flow-Equivalent Server (FES) Aggregation (Internal Implementation).
  *
@@ -130,7 +131,7 @@ public final class FESAggregator {
             } else if (origStation instanceof Delay) {
                 newStation = new Delay(fesModel, origStation.getName());
             } else {
-                throw new IllegalArgumentException("Unsupported station type: " + origStation.getClass());
+                throw new LineUnsupportedException(ErrorId.unsupported("StationType"), "Unsupported station type: " + origStation.getClass());
             }
             stationMap.put(i, newStation);
         }
@@ -350,28 +351,50 @@ public final class FESAggregator {
         return pi;
     }
 
-    private static void validateInputs(Network model, List<Station> stationSubset) {
+    /** Outcome of {@link #fes_validate}: validity flag and error message (empty when valid). */
+    public static final class FesValidation {
+        public final boolean isValid;
+        public final String errorMsg;
+
+        FesValidation(boolean isValid, String errorMsg) {
+            this.isValid = isValid;
+            this.errorMsg = errorMsg;
+        }
+    }
+
+    /**
+     * Validates the inputs of the FES aggregation. Java port of
+     * {@code fes_validate.m}: returns (isValid, errorMsg) instead of throwing,
+     * with the same checks in the same order (empty subset, open classes,
+     * proper subset, station membership/type, duplicate stations).
+     */
+    public static FesValidation fes_validate(Network model, List<Station> stationSubset) {
+        if (model == null) {
+            return new FesValidation(false, "First argument must be a network model.");
+        }
+        if (stationSubset == null) {
+            return new FesValidation(false, "Station subset must be a list of stations.");
+        }
         if (stationSubset.isEmpty()) {
-            throw new IllegalArgumentException("Station subset cannot be empty");
+            return new FesValidation(false, "Station subset cannot be empty.");
         }
 
         NetworkStruct sn = model.getStruct(true);
         for (int k = 0; k < sn.nclasses; k++) {
             if (Utils.isInf(sn.njobs.get(k))) {
-                throw new IllegalArgumentException("FES aggregation only applies to closed queueing networks");
+                return new FesValidation(false,
+                        "FES aggregation only applies to closed queueing networks. Model contains open classes.");
             }
         }
 
         List<Station> modelStations = model.getStations();
-        if (stationSubset.size() >= modelStations.size()) {
-            throw new IllegalArgumentException("Cannot aggregate all stations");
+        int M = modelStations.size();
+        if (stationSubset.size() >= M) {
+            return new FesValidation(false,
+                    "Cannot aggregate all stations. The subset must be a proper subset of the network.");
         }
 
         for (Station station : stationSubset) {
-            if (!(station instanceof Queue) && !(station instanceof Delay)) {
-                throw new IllegalArgumentException("FES aggregation only supports Queue and Delay stations");
-            }
-
             boolean found = false;
             for (Station ms : modelStations) {
                 if (station == ms) {
@@ -380,8 +403,33 @@ public final class FESAggregator {
                 }
             }
             if (!found) {
-                throw new IllegalArgumentException("Station " + station.getName() + " does not belong to the model");
+                return new FesValidation(false, "Station " + (station == null ? "null" : station.getName())
+                        + " is invalid. Must be a station of the model.");
             }
+            if (!(station instanceof Queue) && !(station instanceof Delay)) {
+                return new FesValidation(false, "Station " + station.getName() + " has type "
+                        + station.getClass().getSimpleName()
+                        + ". FES aggregation only supports Queue and Delay stations.");
+            }
+        }
+
+        // length(unique(subset)) ~= length(subset)
+        for (int i = 0; i < stationSubset.size(); i++) {
+            for (int j = i + 1; j < stationSubset.size(); j++) {
+                if (stationSubset.get(i) == stationSubset.get(j)) {
+                    return new FesValidation(false, "Station subset contains duplicate stations.");
+                }
+            }
+        }
+
+        return new FesValidation(true, "");
+    }
+
+    private static void validateInputs(Network model, List<Station> stationSubset) {
+        // as @ModelAdapter/aggregateFES.m: line_error(errorMsg) when not valid
+        FesValidation v = fes_validate(model, stationSubset);
+        if (!v.isValid) {
+            throw new IllegalArgumentException(v.errorMsg);
         }
     }
 
@@ -415,7 +463,7 @@ public final class FESAggregator {
             } else if (origStation instanceof Delay) {
                 newStation = new Delay(isolatedModel, origStation.getName());
             } else {
-                throw new IllegalArgumentException("Unsupported station type");
+                throw new LineUnsupportedException(ErrorId.unsupported("StationType"), "Unsupported station type");
             }
             newStations.add(newStation);
         }
@@ -495,82 +543,221 @@ public final class FESAggregator {
         return isolatedModel;
     }
 
-    private static List<Matrix> computeThroughputs(Network isolatedModel, Matrix cutoffs, FESOptions options, double[][] pexit) {
-        int K = isolatedModel.getClasses().size();
-        int tableSize = computeTableSize(cutoffs);
+    /** Demands, servers, delay flags and rates of the isolated subnetwork (stations in subset order). */
+    private static final class IsolatedData {
+        Matrix L;
+        Matrix mi;
+        boolean[] isDelay;
+        Matrix rates;
+    }
 
-        ArrayList<Matrix> throughputTable = new ArrayList<Matrix>();
+    /**
+     * (L, mi, isDelay) of the isolated subnetwork, read from its network
+     * structure: L(i,k) = visits(i,k)/rates(i,k) with the visits normalised at
+     * the first subset station (the isolated model's reference station), as
+     * {@code fes_build_isolated.m} produces them; mi(i) = Inf for Delay
+     * stations and max(1, nservers) otherwise.
+     */
+    private static IsolatedData isolatedData(Network isolatedModel) {
+        NetworkStruct si = isolatedModel.getStruct(true);
+        int M = si.nstations;
+        int K = si.nclasses;
+        Matrix visits = new Matrix(M, K);
+        for (Integer c : si.visits.keySet()) {
+            Matrix vc = si.visits.get(c);
+            for (int i = 0; i < M; i++) {
+                for (int k = 0; k < K; k++) {
+                    double v = vc.get(i, k);
+                    if (Double.isFinite(v)) {
+                        visits.set(i, k, visits.get(i, k) + v);
+                    }
+                }
+            }
+        }
+        IsolatedData d = new IsolatedData();
+        d.L = new Matrix(M, K);
+        d.mi = new Matrix(1, M);
+        d.isDelay = new boolean[M];
+        d.rates = new Matrix(M, K);
+        for (int i = 0; i < M; i++) {
+            int nodeIdx = (int) si.stationToNode.get(i);
+            d.isDelay[i] = si.nodetype.get(nodeIdx) == jline.lang.constant.NodeType.Delay;
+            if (d.isDelay[i]) {
+                d.mi.set(0, i, Double.POSITIVE_INFINITY);
+            } else {
+                double ns = si.nservers.get(i);
+                if (Double.isNaN(ns) || ns < 1) {
+                    ns = 1;
+                }
+                d.mi.set(0, i, ns);
+            }
+            for (int k = 0; k < K; k++) {
+                double rate = si.rates.get(i, k);
+                d.rates.set(i, k, rate);
+                if (Double.isNaN(rate) || rate <= 0 || Double.isInfinite(rate)) {
+                    d.L.set(i, k, 0.0);
+                } else {
+                    d.L.set(i, k, visits.get(i, k) / rate);
+                }
+            }
+        }
         for (int k = 0; k < K; k++) {
-            throughputTable.add(new Matrix(1, tableSize));
+            if (visits.get(0, k) > 0) {
+                for (int i = 0; i < M; i++) {
+                    d.L.set(i, k, d.L.get(i, k) / visits.get(0, k));
+                }
+            }
+        }
+        return d;
+    }
+
+    /**
+     * Throughputs of the isolated subnetwork at every population state. Java
+     * port of {@code fes_compute_throughputs.m}: breadth-first over the
+     * population lattice, exact MVA ({@code pfqn_mvams}) with the Delay
+     * stations folded into Z, and the closed form N(k)/Z(k) when there are no
+     * Queue stations. A solver failure is NOT caught (a zero table would be a
+     * wrong aggregate), as in MATLAB.
+     *
+     * @param L       (M_sub x K) service demands
+     * @param mi      (1 x M_sub) number of servers (Inf for Delay stations)
+     * @param isDelay (M_sub) Delay station flags
+     * @param cutoffs (1 x K) per-class population cutoffs
+     * @param verbose print progress
+     * @return K tables, each (1 x prod(cutoffs+1)) indexed by {@link Ljd#ljd_linearize}
+     */
+    public static List<Matrix> fes_compute_throughputs(Matrix L, Matrix mi, boolean[] isDelay,
+                                                       Matrix cutoffs, boolean verbose) {
+        int M_sub = L.getNumRows();
+        int K = L.getNumCols();
+
+        List<Integer> queueIdx = new ArrayList<Integer>();
+        List<Integer> delayIdx = new ArrayList<Integer>();
+        for (int i = 0; i < M_sub; i++) {
+            if (isDelay[i]) {
+                delayIdx.add(i);
+            } else {
+                queueIdx.add(i);
+            }
+        }
+        int M_queue = queueIdx.size();
+
+        Matrix L_queue = new Matrix(M_queue, K);
+        Matrix mi_queue = new Matrix(M_queue, 1);
+        for (int a = 0; a < M_queue; a++) {
+            int i = queueIdx.get(a);
+            for (int k = 0; k < K; k++) {
+                L_queue.set(a, k, L.get(i, k));
+            }
+            mi_queue.set(a, 0, mi.get(i));
+        }
+        Matrix Z = new Matrix(1, K);
+        for (int i : delayIdx) {
+            for (int k = 0; k < K; k++) {
+                Z.set(0, k, Z.get(0, k) + L.get(i, k));
+            }
         }
 
-        HashSet<String> visited = new HashSet<String>();
-        LinkedList<int[]> queue = new LinkedList<int[]>();
-        queue.add(new int[K]);
+        int tableSize = computeTableSize(cutoffs);
+        List<Matrix> scalingTable = new ArrayList<Matrix>();
+        for (int k = 0; k < K; k++) {
+            scalingTable.add(new Matrix(1, tableSize));
+        }
 
-        while (!queue.isEmpty()) {
-            int[] nvec = queue.poll();
-            String stateKey = Arrays.toString(nvec);
+        if (verbose) {
+            System.out.printf("Computing FES throughputs for %d states (%d Queue, %d Delay stations)...%n",
+                    tableSize, M_queue, delayIdx.size());
+        }
 
-            if (visited.contains(stateKey)) continue;
-            visited.add(stateKey);
+        LinkedList<int[]> stateQueue = new LinkedList<int[]>();
+        stateQueue.add(new int[K]); // Start with zero population
+        boolean[] visited = new boolean[tableSize];
+        int nStates = 0;
 
-            int totalPop = 0;
-            for (int v : nvec) totalPop += v;
+        while (!stateQueue.isEmpty()) {
+            int[] nvec = stateQueue.poll();
 
             Matrix nvecMatrix = new Matrix(1, K);
-            for (int i = 0; i < K; i++) nvecMatrix.set(0, i, (double) nvec[i]);
+            int totalPop = 0;
+            for (int k = 0; k < K; k++) {
+                nvecMatrix.set(0, k, (double) nvec[k]);
+                totalPop += nvec[k];
+            }
             int idx = Ljd.ljd_linearize(nvecMatrix, cutoffs);
+            if (visited[idx]) {
+                continue;
+            }
+            visited[idx] = true;
+            nStates++;
 
             if (totalPop == 0) {
                 for (int k = 0; k < K; k++) {
-                    throughputTable.get(k).set(0, idx, 0.0);
+                    scalingTable.get(k).set(0, idx, 0.0);
                 }
             } else {
-                try {
+                double[] XN = new double[K];
+                if (M_queue > 0) {
+                    Ret.pfqnMVA ret = Pfqn_mvams.pfqn_mvams(new Matrix(1, K), L_queue, nvecMatrix, Z,
+                            Matrix.ones(M_queue, 1), mi_queue);
                     for (int k = 0; k < K; k++) {
-                        ((ClosedClass) isolatedModel.getClasses().get(k)).setPopulation((double) nvec[k]);
+                        XN[k] = ret.X.get(k);
                     }
-                    // see _kb/03-api-layer.md for rationale
-                    isolatedModel.resetStruct();
-
-                    SolverMVA solver = new SolverMVA(isolatedModel);
-                    solver.runAnalyzer();
-                    Object result = solver.result;
-
-                    // Departure rate per class = sum_j T_{j,r} * P_r(j->complement),
-                    // using per-station throughputs TN of the isolated subnetwork.
-                    Matrix TN = (Matrix) result.getClass().getField("TN").get(result);
+                } else {
                     for (int k = 0; k < K; k++) {
-                        if (nvec[k] > 0 && TN != null) {
-                            double dep = 0.0;
-                            for (int a = 0; a < pexit[k].length; a++) {
-                                dep += TN.get(a, k) * pexit[k][a];
-                            }
-                            throughputTable.get(k).set(0, idx, dep);
-                        } else {
-                            throughputTable.get(k).set(0, idx, 0.0);
+                        if (nvec[k] > 0 && Z.get(0, k) > 0) {
+                            XN[k] = nvec[k] / Z.get(0, k);
                         }
                     }
-                } catch (Exception e) {
-                    for (int k = 0; k < K; k++) {
-                        throughputTable.get(k).set(0, idx, 0.0);
-                    }
+                }
+                for (int k = 0; k < K; k++) {
+                    scalingTable.get(k).set(0, idx, nvec[k] > 0 ? XN[k] : 0.0);
                 }
             }
 
             for (int k = 0; k < K; k++) {
-                if (nvec[k] < (int) cutoffs.get(0, k)) {
+                if (nvec[k] < (int) cutoffs.get(k)) {
                     int[] newState = nvec.clone();
                     newState[k] = newState[k] + 1;
-                    String newKey = Arrays.toString(newState);
-                    if (!visited.contains(newKey)) {
-                        queue.add(newState);
+                    Matrix newStateMatrix = new Matrix(1, K);
+                    for (int j = 0; j < K; j++) {
+                        newStateMatrix.set(0, j, (double) newState[j]);
+                    }
+                    int newIdx = Ljd.ljd_linearize(newStateMatrix, cutoffs);
+                    if (!visited[newIdx]) {
+                        stateQueue.add(newState);
                     }
                 }
             }
         }
 
+        if (verbose) {
+            System.out.printf("Computed throughputs for %d states.%n", nStates);
+        }
+        return scalingTable;
+    }
+
+    private static List<Matrix> computeThroughputs(Network isolatedModel, Matrix cutoffs, FESOptions options, double[][] pexit) {
+        IsolatedData d = isolatedData(isolatedModel);
+        int K = d.L.getNumCols();
+        List<Matrix> throughputTable = fes_compute_throughputs(d.L, d.mi, d.isDelay, cutoffs, options.isVerbose());
+
+        // Norton escape factors per class, as @ModelAdapter/aggregateFES.m:
+        // escape(r) = sum_a V(a,r) * P_r(a -> complement), V(a,r) = L(a,r)*rates(a,r)
+        for (int k = 0; k < K; k++) {
+            double escape = 0.0;
+            for (int a = 0; a < pexit[k].length && a < d.L.getNumRows(); a++) {
+                double Vjr = d.L.get(a, k) * d.rates.get(a, k);
+                if (Double.isFinite(Vjr)) {
+                    escape += Vjr * pexit[k][a];
+                }
+            }
+            if (escape > jline.GlobalConstants.FineTol) {
+                Matrix tk = throughputTable.get(k);
+                for (int idx = 0; idx < tk.getNumCols(); idx++) {
+                    tk.set(0, idx, tk.get(0, idx) * escape);
+                }
+            }
+        }
         return throughputTable;
     }
 
@@ -596,6 +783,99 @@ public final class FESAggregator {
     }
 
     /**
+     * Per-station queue lengths and utilizations of the isolated subnetwork at
+     * every population state. Java port of {@code fes_compute_metrics.m}: exact
+     * MVA ({@code pfqn_mvams}) on the Queue stations with the Delay stations
+     * folded into Z, then U = X.*L/max(1,mi) for Queue stations and Q = X.*L,
+     * U = Q for Delay stations. A solver failure is not caught, as in MATLAB.
+     *
+     * @param L       (M_sub x K) service demands
+     * @param mi      (1 x M_sub) number of servers (Inf for Delay stations)
+     * @param isDelay (M_sub) Delay station flags
+     * @param cutoffs (1 x K) per-class population cutoffs
+     * @return the per-population tables indexed by {@link Ljd#ljd_linearize}
+     */
+    public static ConditionalMetrics fes_compute_metrics(Matrix L, Matrix mi, boolean[] isDelay, Matrix cutoffs) {
+        int M_sub = L.getNumRows();
+        int K = L.getNumCols();
+        List<Integer> queueIdx = new ArrayList<Integer>();
+        List<Integer> delayIdx = new ArrayList<Integer>();
+        for (int i = 0; i < M_sub; i++) {
+            if (isDelay[i]) {
+                delayIdx.add(i);
+            } else {
+                queueIdx.add(i);
+            }
+        }
+        int M_queue = queueIdx.size();
+        Matrix L_queue = new Matrix(M_queue, K);
+        Matrix mi_queue = new Matrix(M_queue, 1);
+        for (int a = 0; a < M_queue; a++) {
+            int i = queueIdx.get(a);
+            for (int k = 0; k < K; k++) {
+                L_queue.set(a, k, L.get(i, k));
+            }
+            mi_queue.set(a, 0, mi.get(i));
+        }
+        Matrix Z = new Matrix(1, K);
+        for (int i : delayIdx) {
+            for (int k = 0; k < K; k++) {
+                Z.set(0, k, Z.get(0, k) + L.get(i, k));
+            }
+        }
+
+        int tableSize = computeTableSize(cutoffs);
+        ArrayList<Matrix> QN = new ArrayList<Matrix>();
+        ArrayList<Matrix> UN = new ArrayList<Matrix>();
+        for (int idx = 0; idx < tableSize; idx++) {
+            QN.add(new Matrix(M_sub, K));
+            UN.add(new Matrix(M_sub, K));
+        }
+        for (int idx = 0; idx < tableSize; idx++) {
+            Matrix nvec = Ljd.ljd_delinearize(idx, cutoffs);
+            double total = 0;
+            for (int k = 0; k < K; k++) total += nvec.get(0, k);
+            if (total == 0) {
+                continue; // an empty subnetwork holds nothing and serves nothing
+            }
+            double[] XN = new double[K];
+            Matrix QNq = null;
+            if (M_queue > 0) {
+                Ret.pfqnMVA ret = Pfqn_mvams.pfqn_mvams(new Matrix(1, K), L_queue, nvec, Z,
+                        Matrix.ones(M_queue, 1), mi_queue);
+                for (int k = 0; k < K; k++) {
+                    XN[k] = ret.X.get(k);
+                }
+                QNq = ret.Q;
+            } else {
+                for (int k = 0; k < K; k++) {
+                    if (nvec.get(0, k) > 0 && Z.get(0, k) > 0) {
+                        XN[k] = nvec.get(0, k) / Z.get(0, k);
+                    }
+                }
+            }
+            Matrix Q = new Matrix(M_sub, K);
+            Matrix U = new Matrix(M_sub, K);
+            for (int a = 0; a < M_queue; a++) {
+                int i = queueIdx.get(a);
+                for (int k = 0; k < K; k++) {
+                    Q.set(i, k, QNq.get(a, k));
+                    U.set(i, k, XN[k] * L_queue.get(a, k) / Math.max(1.0, mi_queue.get(a, 0)));
+                }
+            }
+            for (int i : delayIdx) {
+                for (int k = 0; k < K; k++) {
+                    Q.set(i, k, XN[k] * L.get(i, k));
+                    U.set(i, k, Q.get(i, k));
+                }
+            }
+            QN.set(idx, Q);
+            UN.set(idx, U);
+        }
+        return new ConditionalMetrics(QN, UN);
+    }
+
+    /**
      * Per-station metrics of the ISOLATED subnetwork at every population state.
      *
      * <p>The companion of {@code computeThroughputs}. That returns the aggregate
@@ -605,7 +885,8 @@ public final class FESAggregator {
      * population, E[Q_i] = sum_n P(N_fes = n) * Q_i(n) -- the Chandy-Herzog-Woo
      * hierarchical decomposition, exact when the subnetwork is product-form.
      * This supplies the Q_i(n) and U_i(n) that sum is taken over, indexed by
-     * {@code Ljd.ljd_linearize} exactly as the throughput table is.</p>
+     * {@code Ljd.ljd_linearize} exactly as the throughput table is, via
+     * {@link #fes_compute_metrics} on the isolated (L, mi, isDelay).</p>
      *
      * @param isolatedModel the isolated subnetwork built by the transform
      * @param cutoffs per-class population cutoffs
@@ -613,40 +894,7 @@ public final class FESAggregator {
      */
     public static ConditionalMetrics computeConditionalMetrics(Network isolatedModel,
                                                                Matrix cutoffs) {
-        int K = isolatedModel.getClasses().size();
-        int M = isolatedModel.getStations().size();
-        int tableSize = computeTableSize(cutoffs);
-        ArrayList<Matrix> QN = new ArrayList<Matrix>();
-        ArrayList<Matrix> UN = new ArrayList<Matrix>();
-        for (int idx = 0; idx < tableSize; idx++) {
-            QN.add(new Matrix(M, K));
-            UN.add(new Matrix(M, K));
-        }
-        for (int idx = 0; idx < tableSize; idx++) {
-            Matrix nvec = jline.api.pfqn.ld.Ljd.ljd_delinearize(idx, cutoffs);
-            double total = 0;
-            for (int k = 0; k < K; k++) total += nvec.get(0, k);
-            if (total == 0) {
-                continue; // an empty subnetwork holds nothing and serves nothing
-            }
-            try {
-                for (int k = 0; k < K; k++) {
-                    ((ClosedClass) isolatedModel.getClasses().get(k))
-                            .setPopulation(nvec.get(0, k));
-                }
-                isolatedModel.resetStruct();
-                SolverMVA solver = new SolverMVA(isolatedModel);
-                solver.runAnalyzer();
-                Object result = solver.result;
-                Matrix Q = (Matrix) result.getClass().getField("QN").get(result);
-                Matrix U = (Matrix) result.getClass().getField("UN").get(result);
-                if (Q != null) QN.set(idx, Q.copy());
-                if (U != null) UN.set(idx, U.copy());
-            } catch (Exception e) {
-                // A population the isolated subnetwork cannot hold contributes
-                // nothing; the reduced chain gives it probability zero anyway.
-            }
-        }
-        return new ConditionalMetrics(QN, UN);
+        IsolatedData d = isolatedData(isolatedModel);
+        return fes_compute_metrics(d.L, d.mi, d.isDelay, cutoffs);
     }
 }

@@ -20,39 +20,24 @@ public final class SnHasProductForm {
      * Checks if the network has a known product-form solution.
      *
      * @param sn NetworkStruct object for the queueing network model
-     * @return boolean
      */
     public static boolean snHasProductForm(NetworkStruct sn) {
         boolean ret = true;
-        boolean hasLcfs = false;
-        boolean hasLcfspr = false;
-        int lcfsCount = 0;
-        int lcfsprCount = 0;
 
+        // MATLAB: all(sched==INF | PS | FCFS | LCFSPR | LCFS | EXT); LCFS is admitted
+        // unconditionally (no LCFS/LCFSPR pairing rule).
         for (int i = 0; i < sn.sched.size(); i++) {
             SchedStrategy sched = sn.sched.get(sn.stations.get(i));
-            if (sched == SchedStrategy.LCFS) {
-                hasLcfs = true;
-                lcfsCount++;
-            } else if (sched == SchedStrategy.LCFSPR) {
-                hasLcfspr = true;
-                lcfsprCount++;
-            } else if (sched == SchedStrategy.INF
+            if (sched == SchedStrategy.INF
                     || sched == SchedStrategy.PS
                     || sched == SchedStrategy.FCFS
+                    || sched == SchedStrategy.LCFSPR
+                    || sched == SchedStrategy.LCFS
                     || sched == SchedStrategy.EXT) {
                 // ok
             } else {
                 ret = false;
             }
-        }
-
-        // see _kb/03-api-layer.md for rationale
-        if (hasLcfs && hasLcfspr && lcfsCount == 1 && lcfsprCount == 1) {
-            // This is a valid product-form configuration
-        } else if (hasLcfs) {
-            // LCFS alone (without LCFSPR pairing) is not product-form
-            ret = false;
         }
 
         ret = ret && !SnHasMultiClassHeterFCFS.snHasMultiClassHeterFCFS(sn);

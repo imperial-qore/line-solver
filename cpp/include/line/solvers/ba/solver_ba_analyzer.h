@@ -257,7 +257,7 @@ struct DemandStats {
 
 template <class T>
 DemandStats<T> ba_demand_stats(const std::vector<T>& D) {
-    if (D.empty()) throw UnsupportedError("solver_ba_analyzer: the model has no queueing station");
+    if (D.empty()) throw UnsupportedError(ErrorKind{"Topology"}, "solver_ba_analyzer: the model has no queueing station");
     DemandStats<T> st;
     st.sum = num_traits<T>::from_int(0);
     st.max = D[0];
@@ -339,7 +339,7 @@ inline bool ba_is_single_class_family(const std::string& fam) {
     return fam == "auto" || fam == "aba" || fam == "bjb" || fam == "pb" || fam == "sb" ||
            fam == "gb" || fam == "harel" || fam == "lr" || fam == "pbh" || fam == "bjbh" ||
            fam == "cbh" || fam == "ssd" || fam == "sib" || fam == "scb" ||
-           fam == "ldac" || fam == "mapamva";
+           fam == "ldac" || fam == "mapamva" || fam == "qrf";
 }
 
 /**
@@ -553,7 +553,18 @@ BaSolution<T> solver_ba_analyzer(const qn::NetworkStruct<T>& L, const BaOptions&
     // real answer of zero is the defect class this gate exists to remove.
     {
         const std::string refusal = method_refusal(L, method);
-        if (!refusal.empty()) throw UnsupportedError("solver_ba_analyzer: " + refusal);
+        if (!refusal.empty()) throw UnsupportedError(ErrorKind{"Structure"}, "solver_ba_analyzer: " + refusal);
+    }
+    // The Petri-net split, which list_valid_methods applies as a sieve: no family but spnlp has a
+    // representation of a marking. Asked here rather than in method_refusal so method_degenerate
+    // still reads a net's ldac regime.
+    if (method.compare(0, 5, "spnlp") != 0) {
+        for (std::size_t i = 0; i < L.nodes.size(); ++i)
+            if (L.nodes[i].nodetype == lang::NodeType::Transition)
+                throw UnsupportedError(ErrorKind{"Structure"},
+                                       "solver_ba_analyzer: Method '" + method + "' is parameterized by demands and a "
+                                       "population, which the marking of a Petri net is not. Use "
+                                       "'spnlp2.upper'/'spnlp2.lower' or the 'spnlp1.upper'/'spnlp1.lower' pair on this model.");
     }
 
     // AUTO composite: evaluate every noniterative bound and keep the tightest
@@ -591,7 +602,7 @@ BaSolution<T> solver_ba_analyzer(const qn::NetworkStruct<T>& L, const BaOptions&
             }
         }
         if (!have)
-            throw UnsupportedError("solver_ba_analyzer: method '" + method +
+            throw UnsupportedError(ErrorKind{"Infeasible"}, "solver_ba_analyzer: method '" + method +
                                    "' found no feasible bound for this model");
         return detail::ba_fill(L, sc.V, sc.N, Xbest, sc.Z, sc.D, up);
     }
@@ -664,7 +675,7 @@ BaSolution<T> solver_ba_analyzer(const qn::NetworkStruct<T>& L, const BaOptions&
             // rather than drop its think time.
             for (std::size_t i = 0; i < L.nstations; ++i)
                 if (detail::ba_is_delay(L, i))
-                    throw UnsupportedError("solver_ba_analyzer: method '" + method +
+                    throw UnsupportedError(ErrorKind{"DelayStation"}, "solver_ba_analyzer: method '" + method +
                                            "' does not support infinite-server stations");
             T A1 = zero, A2 = zero, A3 = zero;
             for (const T& d : D) {
@@ -682,7 +693,7 @@ BaSolution<T> solver_ba_analyzer(const qn::NetworkStruct<T>& L, const BaOptions&
             }
             // The (N-1)-st root of the N-th power sum has no field expression.
             if constexpr (!num_traits<T>::has_transcendental) {
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Arithmetic"},
                     "solver_ba_analyzer: method 'sb.lower' needs an (N-1)-st root and is "
                     "unavailable in exact arithmetic");
             } else {
@@ -698,7 +709,7 @@ BaSolution<T> solver_ba_analyzer(const qn::NetworkStruct<T>& L, const BaOptions&
         }
         // gb: the geometric bounds solve a quadratic in the throughput.
         if constexpr (!num_traits<T>::has_transcendental) {
-            throw UnsupportedError("solver_ba_analyzer: the geometric bounds '" + method +
+            throw UnsupportedError(ErrorKind{"Arithmetic"}, "solver_ba_analyzer: the geometric bounds '" + method +
                                    "' solve a quadratic and are unavailable in exact arithmetic");
         } else {
             const bool up = (method == "gb.upper");
@@ -743,7 +754,7 @@ BaSolution<T> solver_ba_analyzer(const qn::NetworkStruct<T>& L, const BaOptions&
         const detail::ScDemands<T> sc = detail::ba_sc_demands(L);
         for (std::size_t i = 0; i < L.nstations; ++i)
             if (detail::ba_is_delay(L, i))
-                throw UnsupportedError("solver_ba_analyzer: method '" + method +
+                throw UnsupportedError(ErrorKind{"DelayStation"}, "solver_ba_analyzer: method '" + method +
                                        "' does not support delay (infinite-server) stations");
         const bool up = (method == "lr.upper");
         const std::size_t M = L.nstations;
@@ -764,7 +775,7 @@ BaSolution<T> solver_ba_analyzer(const qn::NetworkStruct<T>& L, const BaOptions&
         // reference builds it with repmat, so a job leaves any station for j
         // with the same probability V_j / sum V.
         par.r = Matrix<T>(M, M, zero);
-        if (totV == zero) throw NumericError("solver_ba_analyzer: the visit ratios are all zero");
+        if (totV == zero) throw NumericError(ErrorKind{"Degenerate"}, "solver_ba_analyzer: the visit ratios are all zero");
         for (std::size_t i = 0; i < M; ++i)
             for (std::size_t j = 0; j < M; ++j) par.r(i, j) = T(V[j] / totV);
 
@@ -774,7 +785,7 @@ BaSolution<T> solver_ba_analyzer(const qn::NetworkStruct<T>& L, const BaOptions&
             const mapqn::LrPfResult<T> r =
                 mapqn::mapqn_bnd_lr_pf(par, static_cast<int>(ti) + 1, sense);
             if (!r.ok)
-                throw NumericError("solver_ba_analyzer: the '" + method +
+                throw NumericError(ErrorKind{"NonConvergence"}, "solver_ba_analyzer: the '" + method +
                                    "' linear program did not solve (" + r.status + ")");
             U[ti] = r.objective;
         }
@@ -803,13 +814,14 @@ BaSolution<T> solver_ba_analyzer(const qn::NetworkStruct<T>& L, const BaOptions&
 
     if (method == "mapamva.upper" || method == "mapamva.lower") {
         // MAP-AMVA (Casale-Smirni, DSN 2009): the LP over the EXACT mean-value
-        // balance equations of a closed MAP queueing network. It is the only
-        // family here that consumes the CORRELATION between successive services
+        // balance equations of a closed MAP queueing network. Like the QRF
+        // family, it consumes the CORRELATION between successive services
         // rather than the service mean alone -- its variables are the per-phase
         // queue lengths QN(i,k) and utilizations UN(i,k), so a workload whose
         // burstiness moves the bottleneck between stations is bounded rather
         // than averaged into a renewal process. That is why 'MAP' and 'MMPP2'
-        // reach this family's feature set and no other.
+        // reach this family's feature set (and the QRF and snc ones, which also
+        // read the (D0,D1) law).
         //
         // The LP carries phases at ONE queue and requires it to be the LAST --
         // q(i,j,k,h) reads the scalar muM(i) for i < M and the (D0,D1) pair
@@ -819,7 +831,7 @@ BaSolution<T> solver_ba_analyzer(const qn::NetworkStruct<T>& L, const BaOptions&
         const detail::ScDemands<T> sc = detail::ba_sc_demands(L);
         for (std::size_t i = 0; i < L.nstations; ++i)
             if (detail::ba_is_delay(L, i))
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"DelayStation"},
                     "solver_ba_analyzer: method '" + method +
                     "' does not support delay (infinite-server) stations: the MAP-AMVA program "
                     "of Casale-Smirni (DSN 2009) is written for a network of queues and the "
@@ -852,7 +864,7 @@ BaSolution<T> solver_ba_analyzer(const qn::NetworkStruct<T>& L, const BaOptions&
             std::string names;
             for (std::size_t j = 0; j < phased.size(); ++j)
                 names += (j ? ", " : "") + std::to_string(phased[j] + 1);
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"NonExponential"},
                 "solver_ba_analyzer: method '" + method +
                 "' carries phases at ONE station: the LP gives queue M the (D0,D1) pair and "
                 "every other queue a scalar rate. Stations " + names + " are all "
@@ -920,7 +932,7 @@ BaSolution<T> solver_ba_analyzer(const qn::NetworkStruct<T>& L, const BaOptions&
             const mapqn::MapqnBndLrMvaResult<T> rq =
                 mapqn::mapqn_bnd_lr_mva(par, ti, -1, sense, mapqn::MapqnObjectiveVar::QN);
             if (!ru.ok || !rl.ok || !rq.ok)
-                throw NumericError("solver_ba_analyzer: the '" + method +
+                throw NumericError(ErrorKind{"NonConvergence"}, "solver_ba_analyzer: the '" + method +
                                    "' linear program did not solve (" +
                                    (ru.ok ? (rl.ok ? rq.status : rl.status) : ru.status) + ")");
             umax[a] = ru.objective;
@@ -948,7 +960,7 @@ BaSolution<T> solver_ba_analyzer(const qn::NetworkStruct<T>& L, const BaOptions&
             }
         }
         if (!any)
-            throw NumericError("solver_ba_analyzer: method '" + method +
+            throw NumericError(ErrorKind{"Degenerate"}, "solver_ba_analyzer: method '" + method +
                                "' found no station with both a positive visit ratio and a "
                                "positive mean service time");
         const T xb = up ? x_up : x_lo;
@@ -1125,7 +1137,7 @@ BaSolution<T> solver_ba_analyzer(const qn::NetworkStruct<T>& L, const BaOptions&
     if (method == "harel.upper" || method == "harel.lower") {
         const detail::ScDemands<T> sch = detail::ba_sc_demands(L);
         if (!(sch.Z == zero))
-            throw UnsupportedError("solver_ba_analyzer: method '" + method +
+            throw UnsupportedError(ErrorKind{"DelayStation"}, "solver_ba_analyzer: method '" + method +
                                    "' does not support think times (infinite-server stations)");
         const int Nh = static_cast<int>(sch.N);
         const int maxUB = Nh < 7 ? Nh : 7;
@@ -1151,7 +1163,7 @@ BaSolution<T> solver_ba_analyzer(const qn::NetworkStruct<T>& L, const BaOptions&
                       method == "scb.upper" || method == "scb.lower" ||
                       method == "ldac.lower";
     if (!hier)
-        throw UnsupportedError("solver_ba_analyzer: unknown bound method '" + method + "'");
+        throw UnsupportedError(ErrorKind{"Method"}, "solver_ba_analyzer: unknown bound method '" + method + "'");
 
     const detail::ScDemands<T> sc = detail::ba_sc_demands(L);
     const bool up = method.size() > 6 && method.compare(method.size() - 6, 6, ".upper") == 0;
@@ -1177,7 +1189,7 @@ BaSolution<T> solver_ba_analyzer(const qn::NetworkStruct<T>& L, const BaOptions&
         const pfqn::LdBcmpBound<T> b =
             pfqn::pfqn_ldbcmp(sc.D, Nt, sc.Z, cz, num_traits<T>::from_double(1e-10));
         if (!b.applicable)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Population"},
                 "solver_ba_analyzer: method 'ldac.lower' requires the asymptotic regime N >= "
                 "Qhat");
         return detail::ba_fill(L, sc.V, sc.N, b.Xlo, sc.Z, sc.D, false);
@@ -1190,7 +1202,7 @@ BaSolution<T> solver_ba_analyzer(const qn::NetworkStruct<T>& L, const BaOptions&
         // absent from the auto candidate list -- mixing it with families that
         // bracket this model's own solution would compare two different quantities.
         if (!(sc.Z == zero))
-            throw UnsupportedError("solver_ba_analyzer: method '" + method +
+            throw UnsupportedError(ErrorKind{"DelayStation"}, "solver_ba_analyzer: method '" + method +
                                    "' supports Z=0 (no delay station) only; Theorem 3 rests on "
                                    "the delay-free balanced-network throughput");
         const pfqn::ScbBounds<T> b = pfqn::pfqn_scb(sc.D, sc.N);
@@ -1210,11 +1222,11 @@ BaSolution<T> solver_ba_analyzer(const qn::NetworkStruct<T>& L, const BaOptions&
     }
     // sib
     if (!(sc.Z == zero))
-        throw UnsupportedError("solver_ba_analyzer: method '" + method +
+        throw UnsupportedError(ErrorKind{"DelayStation"}, "solver_ba_analyzer: method '" + method +
                                "' supports Z=0 (no delay station) only; delay needs the SIB "
                                "Section-3.2 extension");
     if constexpr (!num_traits<T>::has_transcendental) {
-        throw UnsupportedError("solver_ba_analyzer: method '" + method +
+        throw UnsupportedError(ErrorKind{"Arithmetic"}, "solver_ba_analyzer: method '" + method +
                                "' solves a quadratic and is unavailable in exact arithmetic");
     } else {
         const pfqn::SibBounds<T> b = pfqn::pfqn_sib(sc.D, static_cast<int>(sc.N), zero, lvl);

@@ -69,6 +69,7 @@
 #include "line/num/number.h"
 #include "line/solvers/mva/solver_mva_runner.h"
 #include "line/util/error.h"
+#include "line/solvers/method_registry.h"
 
 namespace line {
 namespace uq {
@@ -155,7 +156,8 @@ inline std::string uq_resolve_method(const std::string& m) {
 
 /** `UQ.listValidMethods`. */
 inline std::vector<std::string> uq_list_valid_methods() {
-    return std::vector<std::string>{"default", "dd", "quad", "mc"};
+    // the names and their order are this solver's row of the method registry (doc/line-methods.json)
+    return ::line::method_registry::methods("UQ");
 }
 
 /**
@@ -205,7 +207,7 @@ std::vector<PriorSite<T>> uq_detect_priors(const qn::NetworkStruct<T>& sn) {
             const lang::Distrib<T>& d = sn.service[ist - 1][r - 1];
             if (!d.is_prior()) continue;
             if (!servicer && !source)
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Prior"},
                     "SolverUQ: node '" + sn.nodes[nd - 1].name +
                     "' carries a Prior, but a Prior is expanded only where the reference expands "
                     "one: the service process of a Queue or a Delay, or the arrival process of a "
@@ -292,7 +294,7 @@ std::vector<UqDesignPoint<T>> uq_build_design(const std::vector<PriorSite<T>>& s
     for (std::size_t l = 0; l < L; ++l) {
         marg[l] = lang::prior_discretize(sites[l].prior, n, "quad", rng);
         counts[l] = marg[l].dists.size();
-        if (counts[l] == 0) throw NumericError("SolverUQ: a Prior discretized to no alternative");
+        if (counts[l] == 0) throw NumericError(ErrorKind{"Degenerate"}, "SolverUQ: a Prior discretized to no alternative");
         // SATURATE RATHER THAN OVERFLOW: the product of a dozen 11-node Priors
         // does not fit a size_t, and a wrapped one would pass the cap check.
         if (total > kMaxDesignPoints / counts[l]) {
@@ -302,7 +304,7 @@ std::vector<UqDesignPoint<T>> uq_build_design(const std::vector<PriorSite<T>>& s
         total *= counts[l];
     }
     if (total > kMaxDesignPoints)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"StateSpace"},
             "SolverUQ: the tensor-product design has " + std::to_string(total) +
             " points, above the limit of " + std::to_string(kMaxDesignPoints) +
             "; use method 'mc', whose cost does not grow with the number of Priors, or "
@@ -339,7 +341,7 @@ void accumulate(Matrix<T>& M, const Matrix<T>& A, const T& w) {
     if (A.empty()) return;
     if (M.empty()) M = Matrix<T>(A.rows(), A.cols(), num_traits<T>::from_int(0));
     if (M.rows() != A.rows() || M.cols() != A.cols())
-        throw NumericError("SolverUQ: two design points reported metrics of different shape");
+        throw NumericError(ErrorKind{"Degenerate"}, "SolverUQ: two design points reported metrics of different shape");
     for (std::size_t i = 0; i < A.rows(); ++i)
         for (std::size_t j = 0; j < A.cols(); ++j) M(i, j) = T(M(i, j) + w * A(i, j));
 }
@@ -349,7 +351,7 @@ void accumulate(std::vector<T>& v, const std::vector<T>& a, const T& w) {
     if (a.empty()) return;
     if (v.empty()) v.assign(a.size(), num_traits<T>::from_int(0));
     if (v.size() != a.size())
-        throw NumericError("SolverUQ: two design points reported vectors of different length");
+        throw NumericError(ErrorKind{"Degenerate"}, "SolverUQ: two design points reported vectors of different length");
     for (std::size_t i = 0; i < a.size(); ++i) v[i] = T(v[i] + w * a[i]);
 }
 
@@ -490,7 +492,7 @@ public:
         for (std::size_t e = 1; e <= sol.design.size(); ++e) analyze(it, e);
         post(it);
         if (!converged(it))
-            throw NumericError("SolverUQ: the design did not converge in one iteration");
+            throw NumericError(ErrorKind{"NonConvergence"}, "SolverUQ: the design did not converge in one iteration");
         finish();
         return sol;
     }
@@ -750,7 +752,7 @@ template <class T>
 std::pair<T, T> uq_prior_mean_range(const lang::Distrib<T>& prior, std::size_t n) {
     lang::PriorRng rng(0);
     const lang::PriorDesign<T> g = lang::prior_discretize(prior, n, "quad", rng);
-    if (g.dists.empty()) throw NumericError("uq_prior_mean_range: the Prior has no alternative");
+    if (g.dists.empty()) throw NumericError(ErrorKind{"Degenerate"}, "uq_prior_mean_range: the Prior has no alternative");
     T lo = g.dists[0].mean, up = g.dists[0].mean;
     for (const lang::Distrib<T>& d : g.dists) {
         if (d.mean < lo) lo = d.mean;
@@ -806,7 +808,7 @@ UqInterval<T> uq_interval_by_mva(const qn::NetworkStruct<T>& sn,
                                  const std::vector<PriorSite<T>>& sites, std::size_t nodes) {
     const T zero = num_traits<T>::from_int(0), one = num_traits<T>::from_int(1);
     const std::size_t M = sn.nstations;
-    if (sn.visits.empty()) throw NumericError("uq_interval_by_mva: the model carries no visits");
+    if (sn.visits.empty()) throw NumericError(ErrorKind{"Degenerate"}, "uq_interval_by_mva: the model carries no visits");
     std::vector<T> V(M, zero), STlo(M, zero), STup(M, zero);
     std::vector<bool> inf(M, false);
     for (std::size_t i = 0; i < M; ++i) {
@@ -836,7 +838,7 @@ UqInterval<T> uq_interval_by_mva(const qn::NetworkStruct<T>& sn,
         }
     }
     if (qidx.empty())
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Topology"},
             "uq_interval_by_mva: the model has no queueing station, so there is no MVA recursion "
             "to bound; a pure delay model's metrics are the demand intervals themselves");
 

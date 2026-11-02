@@ -20,6 +20,7 @@ import jline.solvers.SolverOptions;
 import jline.solvers.mva.MVAResult;
 import jline.solvers.mva.handlers.Solver_amva;
 import jline.solvers.mva.handlers.Solver_sqd;
+import jline.solvers.mva.handlers.Solver_mvablo;
 import jline.solvers.mva.handlers.Solver_mva;
 import jline.solvers.mva.handlers.Solver_mva_sum;
 import jline.solvers.mva.handlers.Solver_qna;
@@ -31,11 +32,12 @@ public final class Solver_mva_analyzer {
     private Solver_mva_analyzer() {}
 
     /**
-     * Detects a closed single-chain network with Blocking-After-Service (BAS) finite-buffer
+     * Detects a closed single-class network with Blocking-After-Service (BAS) finite-buffer
      * blocking, which the {@link Solver_sqd} approximation handles but exact/AMVA MVA does not.
+     * Mirrors MATLAB sn_is_bas_model (tests nclasses, not nchains).
      */
     public static boolean isBasModel(NetworkStruct sn) {
-        if (sn.nchains != 1 || sn.nclosedjobs <= 0 || sn.droprule == null) {
+        if (sn.nclasses != 1 || sn.nclosedjobs <= 0 || sn.droprule == null) {
             return false;
         }
         for (int r = 0; r < sn.nclasses; r++) {
@@ -75,6 +77,16 @@ public final class Solver_mva_analyzer {
      * matrix falls back on the caller's own handling rather than on a changed algorithm.</p>
      */
     public static boolean mvaCarriesInterlock(NetworkStruct sn, SolverOptions options) {
+        // A fork-join model is solved on its MMT/HT transformation, whose auxiliary classes the
+        // class-indexed matrix does not cover and whose dispatch this test cannot see, so no path
+        // of it carries the matrix.
+        if (sn.nodetype != null) {
+            for (jline.lang.constant.NodeType nt : sn.nodetype) {
+                if (nt == jline.lang.constant.NodeType.Fork) {
+                    return false;
+                }
+            }
+        }
         String method = options == null || options.method == null ? "default" : options.method;
         method = method.replaceFirst("^amva\\.", "");
         boolean hasOpenClass = false, hasClosedClass = false, hasFiniteServer = false;
@@ -156,6 +168,8 @@ public final class Solver_mva_analyzer {
             ret.iter = 0;
         } else if ("sqd".equals(method)) {
             ret = Solver_sqd.solver_sqd(sn, options);
+        } else if ("mvablo".equals(method)) {
+            ret = Solver_mvablo.solver_mvablo(sn, options);
         } else if ("sum".equals(method) || "esum".equals(method)) {
             ret = Solver_mva_sum.solver_mva_sum(sn, options);
         } else if ("qna".equals(method)) {
@@ -261,11 +275,10 @@ public final class Solver_mva_analyzer {
             ret = Solver_amva.solver_amva(sn, options);
             method = ret.method;
         } else {
-            // An unsupported method must FAIL by name. Returning a result whose
-            // every metric is null left the caller to dereference them, so the
-            // failure surfaced as a NullPointerException naming neither the
-            // method nor this analyzer, and with verbose SILENT there was no
-            // message at all. Matches the line_error in
+            // An unsupported method must FAIL by name. A result whose every
+            // metric is null would surface as a NullPointerException naming
+            // neither the method nor this analyzer, and with verbose SILENT as
+            // no message at all. Matches the line_error in
             // matlab/src/solvers/MVA/solver_mva_analyzer.m.
             throw new RuntimeException("solver_mva_analyzer: the '" + method
                     + "' method is not dispatched by solver_mva_analyzer. Supported: default, "

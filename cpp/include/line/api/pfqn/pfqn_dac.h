@@ -205,13 +205,13 @@ DacResult<T> pfqn_dac(const Matrix<T>& L, const std::vector<int>& N, const std::
         for (std::size_t j = 0; j < J; ++j)
             for (int n = 1; n <= k + 1; ++n) {
                 const T mur = mux(j, static_cast<std::size_t>(n) - 1);
-                if (mur == zero) throw NumericError("pfqn_dac: zero load-dependent rate");
+                if (mur == zero) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_dac: zero load-dependent rate");
                 c[j] += T(num_traits<T>::from_int(n) / mur) *
                         marg(j, static_cast<std::size_t>(n) - 1);
             }
         T den = zero;
         for (std::size_t j = 0; j < J; ++j) den += r[j] * c[j];
-        if (den == zero) throw NumericError("pfqn_dac: zero cycle time for the added customer");
+        if (den == zero) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_dac: zero cycle time for the added customer");
         lam = T(one / den);
         Lq.assign(J, zero);
         for (std::size_t j = 0; j < J; ++j) Lq[j] = T(lam * r[j] * c[j]);
@@ -296,7 +296,7 @@ DacResult<T> pfqn_dac(const Matrix<T>& L, const std::vector<int>& N, const std::
     res.CN.assign(R, zero);
     for (std::size_t idx = 0; idx < D; ++idx) {
         const std::size_t r = active[idx];
-        if (res.XN[r] == zero) throw NumericError("pfqn_dac: zero chain throughput");
+        if (res.XN[r] == zero) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_dac: zero chain throughput");
         res.CN[r] = T(num_traits<T>::from_int(N[r]) / res.XN[r] - Zv[r]);
     }
     return res;

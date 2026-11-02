@@ -14,6 +14,7 @@ reference ``pfqn_momlin.m`` and the JAR ``Pfqn_momlin``.
 """
 
 import numpy as np
+from line_solver.api.io.errors import LineUnsupportedError, LineUnsupportedValueError
 
 
 class PfqnMomlin:
@@ -78,7 +79,7 @@ def pfqn_momlin(L: np.ndarray, N: np.ndarray, Z: np.ndarray = None,
     else:
         Z = np.asarray(Z, dtype=np.float64).flatten()
     if np.any(np.isinf(N)):
-        raise ValueError("pfqn_momlin supports closed classes only.")
+        raise LineUnsupportedValueError("pfqn_momlin supports closed classes only.", error_id='LINE:unsupported:OpenClass')
 
     # Schweitzer coefficients c[r, s] = (N_s - delta_rs)/N_s
     c = np.ones((R, R))

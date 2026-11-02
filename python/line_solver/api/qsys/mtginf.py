@@ -23,7 +23,7 @@ def _as_array(f: Callable, x: np.ndarray) -> np.ndarray:
             return y
         if y.size == 1:
             return np.full(x.shape, float(y))
-    except Exception:
+    except (TypeError, ValueError):  # a scalar-only handle: evaluate point by point
         pass
     return np.array([float(f(float(xi))) for xi in x])
 

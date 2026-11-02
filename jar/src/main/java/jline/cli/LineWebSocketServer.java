@@ -104,7 +104,7 @@ public class LineWebSocketServer extends WebSocketServer {
 
     /**
      * Called when a message is received from a client.
-     * This method processes the message, saves the client data to a temporary file,
+     * Processes the message, saves the client data to a temporary file,
      * and invokes the LINE Solver with the specified arguments.
      *
      * @param conn    the WebSocket connection.
@@ -160,7 +160,8 @@ public class LineWebSocketServer extends WebSocketServer {
     public void onMessage(WebSocket conn, ByteBuffer message) {
         // Binary messages are not supported by LINE server
         // All communication should be text-based for model definitions and commands
-        line_error(mfilename(new Object(){}), "Warning: Received unsupported binary message from " + conn.getRemoteSocketAddress());
+        line_error(jline.io.ErrorId.unsupported("Format"), mfilename(new Object(){}),
+                "Warning: Received unsupported binary message from " + conn.getRemoteSocketAddress());
     }
 
     /**
@@ -176,7 +177,7 @@ public class LineWebSocketServer extends WebSocketServer {
 
     /**
      * Called when the server is started.
-     * This method prints the server's address and port to the console.
+     * Prints the server's address and port to the console.
      */
     @Override
     public void onStart() {

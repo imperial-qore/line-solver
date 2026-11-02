@@ -47,7 +47,6 @@ public class WfCommonsOptions {
 
     /**
      * Set the distribution type for task service times.
-     * @param distributionType Distribution type
      * @return this for chaining
      */
     public WfCommonsOptions setDistributionType(DistributionType distributionType) {
@@ -65,7 +64,6 @@ public class WfCommonsOptions {
 
     /**
      * Set the default SCV for APH/HyperExp distributions.
-     * @param defaultSCV Default SCV value
      * @return this for chaining
      */
     public WfCommonsOptions setDefaultSCV(double defaultSCV) {

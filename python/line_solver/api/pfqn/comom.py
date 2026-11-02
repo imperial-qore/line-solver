@@ -23,6 +23,7 @@ from typing import Tuple, Optional, Dict, Any, NamedTuple
 from scipy.special import gammaln
 
 from .utils import factln, factln_vec, multichoose, matchrow, oner
+from ...constants import GlobalConstants
 
 
 class ComomResult(NamedTuple):
@@ -266,7 +267,7 @@ def _genmatrix(L: np.ndarray, N: np.ndarray, Z: np.ndarray, r: int,
 
 
 def pfqn_comomrm(L: np.ndarray, N: np.ndarray, Z: np.ndarray,
-                 m: int = 1, atol: float = 1e-8) -> ComomResult:
+                 m: int = 1, atol: float = 1e-14) -> ComomResult:
     """
     CoMoM for finite repairman model.
 
@@ -305,7 +306,7 @@ def pfqn_comomrm(L: np.ndarray, N: np.ndarray, Z: np.ndarray,
     if R == 0:
         return ComomResult(lG=lG0, lGbasis=None)
 
-    zerothinktimes = np.where(Z < 1e-6)[0]
+    zerothinktimes = np.where(Z < GlobalConstants.FineTol)[0]
 
     # Initialize
     nvec = np.zeros(R)
@@ -331,7 +332,10 @@ def pfqn_comomrm(L: np.ndarray, N: np.ndarray, Z: np.ndarray,
     else:
         lh = np.zeros(2)
 
-    h = np.exp(lh - np.max(lh)) if len(lh) > 0 else np.zeros(2)
+    # h = exp(lh) as in MATLAB pfqn_comomrm.m: normalizing the initial basis by
+    # exp(-max(lh)) would be absorbed into scale(nt) and never removed, biasing
+    # lG by -max(lh) whenever a zero- and a nonzero-think-time class coexist.
+    h = np.exp(lh)
 
     if len(zerothinktimes) == R:
         lGbasis = lh
@@ -403,29 +407,117 @@ def pfqn_comomrm(L: np.ndarray, N: np.ndarray, Z: np.ndarray,
 
 
 def pfqn_comomrm_orig(L: np.ndarray, N: np.ndarray, Z: np.ndarray,
-                      m: int = 1, atol: float = 1e-8) -> ComomResult:
+                      atol: float = 1e-8) -> float:
     """
-    Original CoMoM implementation for repairman model.
+    Original CoMoM implementation for the finite repairman model.
 
-    This is the original implementation of CoMoM without optimizations.
-    Kept for reference and validation.
+    Faithful port of MATLAB pfqn_comomrm_orig: the demands are rescaled by the
+    per-class maximum of L (or Z where L is zero), the classes are sorted by
+    increasing think time, and the A/DA/B transfer matrices of the original
+    formulation are used, with m = 1 as in the reference.
 
     Args:
         L: Service demand matrix (1 x R)
         N: Population vector (R,)
         Z: Think time vector (R,)
-        m: Replication factor (default: 1)
-        atol: Absolute tolerance
+        atol: Absolute tolerance passed to pfqn_nc_sanitize
 
     Returns:
-        ComomResult with lG and lGbasis
+        lG: Logarithm of the normalizing constant
 
     References:
         Original MATLAB: matlab/src/api/pfqn/pfqn_comomrm_orig.m
     """
-    # This is essentially the same algorithm as pfqn_comomrm
-    # but implemented more directly following the original MATLAB code
-    return pfqn_comomrm(L, N, Z, m, atol)
+    L = np.atleast_2d(np.asarray(L, dtype=float))
+    N = np.asarray(N, dtype=float).flatten()
+    Z = np.asarray(Z, dtype=float).flatten()
+
+    if L.shape[0] != 1:
+        raise ValueError("pfqn_comomrm_orig: accepts at most a single queueing station.")
+    # m is read below (A(1+s,1+s) = -m*L(1,s)) on every path; MATLAB fixes m = 1
+    m = 1
+
+    from .utils import pfqn_nc_sanitize
+
+    lam = np.zeros(len(N))
+    lam, L, N, Z, lG0 = pfqn_nc_sanitize(lam, L, N, Z, atol)
+    L = np.atleast_2d(np.asarray(L, dtype=float))
+    N = np.asarray(N, dtype=float).flatten()
+    Z = np.asarray(Z, dtype=float).flatten()
+    M, R = L.shape
+    if R == 0:
+        return float(lG0)
+
+    # rescale demands
+    Lmax = L[0, :].copy()  # use L
+    Lmax[Lmax < atol] = Z[Lmax < atol]  # unless zero
+    L = L / Lmax.reshape(1, -1)
+    Z = Z / Lmax
+    # sort from smallest to largest think time
+    rsort = np.argsort(Z, kind='stable')
+    L = L[:, rsort]
+    Z = Z[rsort]
+    N = N[rsort]
+    Lmax = Lmax[rsort]
+
+    # initialize
+    nvec = np.zeros(R)
+    h = np.ones(2)
+    lh = np.log(h) + factln(np.sum(nvec) + M - 1) - np.sum(factln_vec(nvec))
+    h = np.exp(lh)
+    scale = np.zeros(int(np.sum(N)))
+    h_1 = h.copy()
+    nt = 0
+    F1r = None
+    F2r = None
+    # iterate
+    for r in range(R):
+        rm = r + 1  # 1-based class index, as in MATLAB
+        for Nr in range(1, int(N[r]) + 1):
+            nvec[r] += 1
+            if Nr == 1:
+                if rm > 1:
+                    r1 = rm - 1
+                    P = np.zeros((2 * r1, 2 * rm))
+                    P[:r1, :r1] = np.eye(r1)
+                    P[r1:2 * r1, rm:2 * rm - 1] = np.eye(r1)
+                    h1 = (h.reshape(1, -1) @ P).flatten()
+                    h1[rm - 1] = h_1[0] * nvec[r1 - 1] / (np.sum(nvec) - 1) / scale[nt - 1]
+                    h1[-1] = h_1[r1] * nvec[r1 - 1] / (np.sum(nvec) - 1) / scale[nt - 1]
+                    h = h1
+                A = np.zeros((2 * rm, 2 * rm))
+                DA = np.zeros((2 * rm, 2 * rm))
+                B = np.zeros((2 * rm, 2 * rm))
+                # 1 CE for G+
+                A[0, 0] = 1
+                A[0, 1:rm] = -L[0, :rm - 1]
+                A[0, rm] = -1
+                B[0, 0] = L[0, r]
+                # Class-1..(R-1) PCs for G
+                for s in range(rm - 1):
+                    A[1 + s, rm] = N[s]
+                    A[1 + s, rm + 1 + s] = -Z[s]
+                    A[1 + s, 1 + s] = -m * L[0, s]
+                # Class-R PCs for G and Gr (r=1...R-1)
+                A[rm:2 * rm, rm:2 * rm] = Nr * np.eye(rm)
+                DA[rm:2 * rm, rm:2 * rm] = np.eye(rm)
+                B[rm:2 * rm, :rm] = m * L[0, r] * np.eye(rm)
+                B[rm:2 * rm, rm:2 * rm] = Z[r] * np.eye(rm)
+                C = A[:rm, :rm]
+                A12 = A[:rm, rm:2 * rm]
+                B1r = B[:rm, :]
+                B2r = B[rm:2 * rm, :]
+                F1r = np.vstack([np.linalg.solve(C, B1r), 0 * B2r])
+                F2r = np.vstack([-np.linalg.solve(C, A12) @ B2r, B2r])
+            h_1 = h.copy()
+            h = (nvec[r] * F1r + F2r) @ h_1 / (np.sum(nvec) + M - 1)
+            nt = int(np.sum(nvec))
+            scale[nt - 1] = np.abs(np.sum(np.sort(h)))
+            h = np.abs(h) / scale[nt - 1]  # rescale so that |h|=1
+    # unscale and return the log of the normalizing constant
+    lG = (lG0 + np.log(h[len(h) - R]) + factln(np.sum(N)) - np.sum(factln_vec(N))
+          + float(np.dot(N, np.log(Lmax))) + np.sum(np.log(scale)))
+    return float(lG)
 
 
 def pfqn_comomrm_ms(L: np.ndarray, N: np.ndarray, Z: np.ndarray,
@@ -795,39 +887,76 @@ def _nnzcmp(i1: np.ndarray, i2: np.ndarray) -> int:
         return 0
 
 
-def pfqn_procomom2(L: np.ndarray, N: np.ndarray, Z: np.ndarray = None,
-                   atol: float = 1e-8) -> float:
+def pfqn_procomom2(L: np.ndarray, N: np.ndarray, Z: np.ndarray,
+                   mu: Optional[np.ndarray] = None, m: int = 1
+                   ) -> Tuple[np.ndarray, float, float, list, np.ndarray, np.ndarray]:
     """
-    Projected CoMoM method for normalizing constant.
+    Product-form CoMoM for a 2-station repairman model (queue + delay).
 
-    Uses a projection-based approach to compute the normalizing constant,
-    which can be more efficient for certain model structures.
+    Marginal state probabilities of the queue in a model consisting of a
+    queueing station and a delay station only, computed from the transfer
+    matrices T{r} of the original CoMoM formulation.
 
     Args:
-        L: Service demand matrix (M x R)
+        L: Service demand vector (1 x R)
         N: Population vector (R,)
-        Z: Think time vector (R,), default zeros
-        atol: Absolute tolerance
+        Z: Think time vector (R,)
+        mu: Load-dependent rates of the queue (optional; default all ones)
+        m: Replication factor (default: 1)
 
     Returns:
-        lG: Logarithm of the normalizing constant
+        Tuple of (pk, lG, G, T, F, B):
+            pk: Marginal state probabilities of the queue (sum(N)+1,), pk[n] = P(n jobs)
+            lG: Logarithm of the normalizing constant
+            G: Normalizing constant
+            T: List of the R transfer matrices
+            F: Product transfer matrix
+            B: Combined transfer matrix
 
     References:
         Original MATLAB: matlab/src/api/pfqn/pfqn_procomom2.m
     """
-    L = np.atleast_2d(np.asarray(L, dtype=float))
+    from math import factorial
+    L = np.asarray(L, dtype=float).flatten()
     N = np.asarray(N, dtype=float).flatten()
-
-    M, R = L.shape
-
-    if Z is None:
-        Z = np.zeros(R)
+    Z = np.asarray(Z, dtype=float).flatten()
+    R = len(N)
+    Nt = int(np.sum(N))
+    if mu is None or np.size(mu) == 0:
+        mu = np.ones(Nt + 1)
     else:
-        Z = np.asarray(Z, dtype=float).flatten()
-
-    # For now, fall back to standard CoMoM
-    # Full implementation would use projection techniques
-    return pfqn_comom(L, N, Z, atol)
+        # MATLAB: mu = [1, mu(:)'] (column-major flattening)
+        mu = np.concatenate(([1.0], np.asarray(mu, dtype=float).flatten(order='F')))
+    # compute solution for [1,0,0,...,0]
+    p0 = np.zeros(Nt + 1)
+    p0[-1] = 1.0
+    # compute the rest
+    T = []
+    for r in range(R):
+        Tr = np.zeros((Nt + 1, Nt + 1))
+        for n in range(Nt, 0, -1):
+            row = Nt - n  # 0-based
+            Tr[row, row] = Z[r]
+            Tr[row, row + 1] = (n + m - 1) * L[r] / mu[n]
+        Tr[Nt, Nt] = Z[r]
+        T.append(Tr)
+    F = np.eye(Nt + 1)
+    B = np.eye(Nt + 1)
+    for r in range(R):
+        F = F @ np.linalg.matrix_power(T[r], int(N[r])) / factorial(int(N[r]))
+        B = B @ T[r]
+    pk = (F @ p0).flatten()
+    G = float(np.sum(pk))
+    if not np.isfinite(pk[0]) or not np.isfinite(G):
+        with np.errstate(divide='ignore'):
+            lpk = np.log(pk)
+        lmax = np.max(lpk)
+        lG = float(lmax + np.log(np.sum(np.exp(lpk - lmax))))
+    else:
+        lG = float(np.log(G))
+    pk = pk / G
+    pk = pk[::-1]
+    return pk, lG, G, T, F, B
 
 
 __all__ = [

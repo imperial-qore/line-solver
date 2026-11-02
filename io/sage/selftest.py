@@ -149,6 +149,27 @@ check("fractional exponent refused in a field", r["status"], "error")
 r = call(server.handle_fluid_odes, {"rhs": ["-min(x, 1)"], "vars": ["x"], "want": ["latex"]})
 check("min in drift", r["status"], "ok")
 
+# --- closed-model equilibria under the population constraint ---------------
+# Delay (rate 1, S=3) + PS queue (rate 2), N = 3, pstar = 8. Without the
+# constraint the solution set is a continuum and solve() on the eighth roots
+# never returns; with it the radicals are eliminated and one point is left.
+_p8 = ["(-1)*(x1/(1 + ((1e-08 + x1)/3)^8)^(1/8)) + (2)*(x2/(1 + ((1e-08 + x2)/1)^8)^(1/8))",
+       "(1)*(x1/(1 + ((1e-08 + x1)/3)^8)^(1/8)) + (-2)*(x2/(1 + ((1e-08 + x2)/1)^8)^(1/8))"]
+r = ok(call(server.handle_fluid_odes, {"rhs": _p8, "vars": ["x1", "x2"], "want": ["equilibria"],
+                                       "constraints": ["x1 + x2 - 3"],
+                                       "domain": "nonnegative"}))
+check("constrained equilibria method", r.get("equilibria_method"), "algebraic")
+check("constrained equilibria count", len(r["equilibria"]), 1)
+check_true("constrained equilibrium x2",
+           abs(float(r["equilibria"][0]["x2"]) - 1.09179727877768234) < 1e-12,
+           str(r["equilibria"]))
+r = ok(call(server.handle_fluid_odes, {"rhs": ["-x1/(1 + x1/3) + 2*x2/(1 + x2)",
+                                               "x1/(1 + x1/3) - 2*x2/(1 + x2)"],
+                                       "vars": ["x1", "x2"], "want": ["equilibria"],
+                                       "constraints": ["x1 + x2 - 3"],
+                                       "domain": "nonnegative"}))
+check("quadratic equilibrium is exact", r["equilibria_exact"], [True])
+
 # --- the parser refuses what it cannot evaluate safely ---------------------
 r = call(server.handle_simplify, {"exprs": ["__import__('os').system('id')"], "form": "cancel"})
 check("no eval escape", r["status"], "error")

@@ -4,6 +4,8 @@
  */
 package jline.solvers.mva.analyzers;
 
+import jline.io.LineUnsupportedException;
+import jline.io.ErrorId;
 import jline.api.pfqn.mva.Pfqn_qzgblow;
 import jline.api.pfqn.mva.Pfqn_qzgbup;
 import jline.api.pfqn.mva.Pfqn_xzgsblow;
@@ -62,7 +64,7 @@ public final class Solver_mva_bound_analyzer {
                     int i = 0;
                     while (i < sn.nservers.getNumRows()) {
                         if (sn.sched.get(sn.stations.get(i)) != SchedStrategy.INF && sn.nservers.get(i) > 1) {
-                            throw new RuntimeException("Unsupported method for a model with multi-server stations.");
+                            throw new LineUnsupportedException(ErrorId.unsupported("MultiServer"), "Unsupported method for a model with multi-server stations.");
                         }
                         i++;
                     }
@@ -147,7 +149,7 @@ public final class Solver_mva_bound_analyzer {
                     int i = 0;
                     while (i < sn.nservers.getNumRows()) {
                         if (sn.sched.get(sn.stations.get(i)) != SchedStrategy.INF && sn.nservers.get(i) > 1) {
-                            throw new RuntimeException("Unsupported method for a model with multi-server stations.");
+                            throw new LineUnsupportedException(ErrorId.unsupported("MultiServer"), "Unsupported method for a model with multi-server stations.");
                         }
                         i++;
                     }
@@ -227,7 +229,7 @@ public final class Solver_mva_bound_analyzer {
                     int i = 0;
                     while (i < sn.nservers.getNumRows()) {
                         if (sn.sched.get(sn.stations.get(i)) != SchedStrategy.INF && sn.nservers.get(i) > 1) {
-                            throw new RuntimeException("Unsupported method for a model with multi-server stations.");
+                            throw new LineUnsupportedException(ErrorId.unsupported("MultiServer"), "Unsupported method for a model with multi-server stations.");
                         }
                         i++;
                     }
@@ -316,7 +318,7 @@ public final class Solver_mva_bound_analyzer {
                     int i = 0;
                     while (i < sn.nservers.getNumRows()) {
                         if (sn.sched.get(sn.stations.get(i)) != SchedStrategy.INF && sn.nservers.get(i) > 1) {
-                            throw new RuntimeException("Unsupported method for a model with multi-server stations.");
+                            throw new LineUnsupportedException(ErrorId.unsupported("MultiServer"), "Unsupported method for a model with multi-server stations.");
                         }
                         i++;
                     }
@@ -401,7 +403,7 @@ public final class Solver_mva_bound_analyzer {
                     int i = 0;
                     while (i < sn.nservers.getNumRows()) {
                         if (sn.sched.get(sn.stations.get(i)) != SchedStrategy.INF && sn.nservers.get(i) > 1) {
-                            throw new RuntimeException("Unsupported method for a model with multi-server stations.");
+                            throw new LineUnsupportedException(ErrorId.unsupported("MultiServer"), "Unsupported method for a model with multi-server stations.");
                         }
                         i++;
                     }
@@ -493,7 +495,7 @@ public final class Solver_mva_bound_analyzer {
                     int i = 0;
                     while (i < sn.nservers.getNumRows()) {
                         if (sn.sched.get(sn.stations.get(i)) != SchedStrategy.INF && sn.nservers.get(i) > 1) {
-                            throw new RuntimeException("Unsupported method for a model with multi-server stations.");
+                            throw new LineUnsupportedException(ErrorId.unsupported("MultiServer"), "Unsupported method for a model with multi-server stations.");
                         }
                         i++;
                     }
@@ -581,10 +583,10 @@ public final class Solver_mva_bound_analyzer {
                     int i = 0;
                     while (i < sn.nservers.getNumRows()) {
                         if (sn.sched.get(sn.stations.get(i)) != SchedStrategy.INF && sn.nservers.get(i) > 1) {
-                            throw new RuntimeException("Unsupported method for a model with multi-server stations.");
+                            throw new LineUnsupportedException(ErrorId.unsupported("MultiServer"), "Unsupported method for a model with multi-server stations.");
                         }
                         if (sn.sched.get(sn.stations.get(i)) == SchedStrategy.INF) {
-                            throw new RuntimeException("Unsupported method for a model with infinite-server stations.");
+                            throw new LineUnsupportedException(ErrorId.unsupported("InfiniteServer"), "Unsupported method for a model with infinite-server stations.");
                         }
                         i++;
                     }
@@ -677,10 +679,10 @@ public final class Solver_mva_bound_analyzer {
                     int i = 0;
                     while (i < sn.nservers.getNumRows()) {
                         if (sn.sched.get(sn.stations.get(i)) != SchedStrategy.INF && sn.nservers.get(i) > 1) {
-                            throw new RuntimeException("Unsupported method for a model with multi-server stations.");
+                            throw new LineUnsupportedException(ErrorId.unsupported("MultiServer"), "Unsupported method for a model with multi-server stations.");
                         }
                         if (sn.sched.get(sn.stations.get(i)) == SchedStrategy.INF) {
-                            throw new RuntimeException("Unsupported method for a model with infinite-server stations.");
+                            throw new LineUnsupportedException(ErrorId.unsupported("InfiniteServer"), "Unsupported method for a model with infinite-server stations.");
                         }
                         i++;
                     }
@@ -767,7 +769,7 @@ public final class Solver_mva_bound_analyzer {
                     int i = 0;
                     while (i < sn.nservers.getNumRows()) {
                         if (sn.sched.get(sn.stations.get(i)) != SchedStrategy.INF && sn.nservers.get(i) > 1) {
-                            throw new RuntimeException("Unsupported method for a model with multi-server stations.");
+                            throw new LineUnsupportedException(ErrorId.unsupported("MultiServer"), "Unsupported method for a model with multi-server stations.");
                         }
                         i++;
                     }
@@ -858,7 +860,7 @@ public final class Solver_mva_bound_analyzer {
                     int i = 0;
                     while (i < sn.nservers.getNumRows()) {
                         if (sn.sched.get(sn.stations.get(i)) != SchedStrategy.INF && sn.nservers.get(i) > 1) {
-                            throw new RuntimeException("Unsupported method for a model with multi-server stations.");
+                            throw new LineUnsupportedException(ErrorId.unsupported("MultiServer"), "Unsupported method for a model with multi-server stations.");
                         }
                         i++;
                     }
@@ -948,10 +950,10 @@ public final class Solver_mva_bound_analyzer {
                     int i = 0;
                     while (i < sn.nservers.getNumRows()) {
                         if (sn.sched.get(sn.stations.get(i)) != SchedStrategy.INF && sn.nservers.get(i) > 1) {
-                            throw new RuntimeException("Unsupported method for a model with multi-server stations.");
+                            throw new LineUnsupportedException(ErrorId.unsupported("MultiServer"), "Unsupported method for a model with multi-server stations.");
                         }
                         if (sn.sched.get(sn.stations.get(i)) == SchedStrategy.INF) {
-                            throw new RuntimeException("Harel bounds do not support models with think times (infinite-server stations).");
+                            throw new LineUnsupportedException(ErrorId.unsupported("InfiniteServer"), "Harel bounds do not support models with think times (infinite-server stations).");
                         }
                         i++;
                     }
@@ -1061,7 +1063,7 @@ public final class Solver_mva_bound_analyzer {
             if (sn.nclosedjobs > 0 && !isOpen) {
                 for (int i = 0; i < sn.nservers.getNumRows(); i++) {
                     if (sn.sched.get(sn.stations.get(i)) != SchedStrategy.INF && sn.nservers.get(i) > 1) {
-                        throw new RuntimeException("Unsupported method for a model with multi-server stations.");
+                        throw new LineUnsupportedException(ErrorId.unsupported("MultiServer"), "Unsupported method for a model with multi-server stations.");
                     }
                 }
                 Ret.snGetDemands chainReturn = SnGetDemandsChain.snGetDemandsChain(sn);
@@ -1163,7 +1165,7 @@ public final class Solver_mva_bound_analyzer {
             Matrix V = sn.visits.get(0);
             double N = (double) sn.nclosedjobs;
             if (sn.nclasses != 1 || sn.nclosedjobs <= 0) {
-                throw new RuntimeException("Method '" + method + "' supports single-class closed networks only.");
+                throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("Structure"), "Method '" + method + "' supports single-class closed networks only.");
             }
             double Zt = baThink(sn, V);
             Matrix D = baQueueDemands(sn, V);
@@ -1177,7 +1179,7 @@ public final class Solver_mva_bound_analyzer {
             } else if (method.startsWith("ldac")) {
                 double[] xb = Pfqn_ldbcmp.pfqn_ldbcmp(D, N, Zt, new Matrix(D.getNumRows(), 1));
                 if (Double.isNaN(xb[0])) {
-                    throw new RuntimeException(String.format("Method '%s' requires the asymptotic regime N >= Qhat (Qhat=%.4f > N=%d).", method, xb[2], (int) N));
+                    throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("Structure"), String.format("Method '%s' requires the asymptotic regime N >= Qhat (Qhat=%.4f > N=%d).", method, xb[2], (int) N));
                 }
                 X = xb[0]; up = false;
             } else if (method.startsWith("scb")) {
@@ -1190,7 +1192,7 @@ public final class Solver_mva_bound_analyzer {
                 // quantities.
                 baRejectMultiserver(sn, method);
                 if (Zt > 0) {
-                    throw new RuntimeException("Method '" + method + "' supports Z=0 (no delay station) only; Theorem 3 rests on the delay-free balanced-network throughput.");
+                    throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("Delay"), "Method '" + method + "' supports Z=0 (no delay station) only; Theorem 3 rests on the delay-free balanced-network throughput.");
                 }
                 double[] xb = Pfqn_scb.pfqn_scb(D, (int) N);
                 X = up ? xb[1] : xb[0];
@@ -1205,7 +1207,7 @@ public final class Solver_mva_bound_analyzer {
                     xb = Pfqn_bjbk.pfqn_bjbk(D, N, Zt, level);
                 } else { // sib
                     if (Zt > 0) {
-                        throw new RuntimeException("Method '" + method + "' supports Z=0 (no delay station) only; delay needs the SIB Section-3.2 extension.");
+                        throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("Delay"), "Method '" + method + "' supports Z=0 (no delay station) only; delay needs the SIB Section-3.2 extension.");
                     }
                     xb = Pfqn_sib.pfqn_sib(D, N, 0.0, level);
                 }
@@ -1226,11 +1228,11 @@ public final class Solver_mva_bound_analyzer {
                 if (Double.isInfinite(sn.njobs.get(0, r))) isOpen = true;
             }
             if (sn.nclosedjobs <= 0 || isOpen) {
-                throw new RuntimeException("Method '" + method + "' supports fully closed networks only.");
+                throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("Structure"), "Method '" + method + "' supports fully closed networks only.");
             }
             for (int i = 0; i < sn.nservers.getNumRows(); i++) {
                 if (sn.sched.get(sn.stations.get(i)) != SchedStrategy.INF && sn.nservers.get(i) > 1) {
-                    throw new RuntimeException("Method '" + method + "' does not support multi-server stations (use 'ssd').");
+                    throw new LineUnsupportedException(ErrorId.unsupported("MultiServer"), "Method '" + method + "' does not support multi-server stations (use 'ssd').");
                 }
             }
             Ret.snGetDemands cr = SnGetDemandsChain.snGetDemandsChain(sn);
@@ -1288,11 +1290,11 @@ public final class Solver_mva_bound_analyzer {
                 if (Double.isInfinite(sn.njobs.get(0, r))) isOpen = true;
             }
             if (sn.nclosedjobs <= 0 || isOpen) {
-                throw new RuntimeException("Method '" + method + "' supports fully closed networks only.");
+                throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("Structure"), "Method '" + method + "' supports fully closed networks only.");
             }
             for (int i = 0; i < sn.nservers.getNumRows(); i++) {
                 if (sn.sched.get(sn.stations.get(i)) != SchedStrategy.INF && sn.nservers.get(i) > 1) {
-                    throw new RuntimeException("Method '" + method + "' does not support multi-server stations (use 'ssd').");
+                    throw new LineUnsupportedException(ErrorId.unsupported("MultiServer"), "Method '" + method + "' does not support multi-server stations (use 'ssd').");
                 }
             }
             Ret.snGetDemands cr = SnGetDemandsChain.snGetDemandsChain(sn);
@@ -1429,7 +1431,7 @@ public final class Solver_mva_bound_analyzer {
     private static MVAResult baAuto(NetworkStruct sn, SolverOptions options, String method) {
         long tstart = System.nanoTime();
         if (sn.nclasses != 1 || sn.nclosedjobs <= 0) {
-            throw new RuntimeException("Method '" + method + "' supports single-class closed networks only.");
+            throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("Structure"), "Method '" + method + "' supports single-class closed networks only.");
         }
         Matrix V = sn.visits.get(0);
         double N = (double) sn.nclosedjobs;
@@ -1446,7 +1448,7 @@ public final class Solver_mva_bound_analyzer {
                 MVAResult r = solver_mva_bound_analyzer(sn, oc);
                 if (r.XN == null || r.XN.isEmpty()) continue;
                 Xc = r.XN.get(0, 0);
-            } catch (RuntimeException e) {
+            } catch (jline.io.LineException e) {
                 continue;
             }
             if (!Double.isFinite(Xc) || Xc <= 0) continue;
@@ -1455,7 +1457,7 @@ public final class Solver_mva_bound_analyzer {
             }
         }
         if (Double.isNaN(Xbest)) {
-            throw new RuntimeException("Method '" + method + "' found no feasible bound for this model.");
+            throw new jline.io.LineNumericalException(jline.io.ErrorId.numerical("Infeasible"), "Method '" + method + "' found no feasible bound for this model.");
         }
         Matrix[] fill = baFill(sn, V, N, Xbest, Zt, D, up);
         MVAResult res = new MVAResult();
@@ -1521,7 +1523,7 @@ public final class Solver_mva_bound_analyzer {
     private static void baRejectMultiserver(NetworkStruct sn, String method) {
         for (int i = 0; i < sn.nservers.getNumRows(); i++) {
             if (sn.sched.get(sn.stations.get(i)) != SchedStrategy.INF && sn.nservers.get(i) > 1) {
-                throw new RuntimeException("Method '" + method + "' does not support multi-server stations (use 'ssd').");
+                throw new LineUnsupportedException(ErrorId.unsupported("MultiServer"), "Method '" + method + "' does not support multi-server stations (use 'ssd').");
             }
         }
     }

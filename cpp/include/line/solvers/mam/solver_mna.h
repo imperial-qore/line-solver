@@ -149,11 +149,11 @@ void check_gates(const qn::NetworkStruct<T>& L, const std::string& who) {
     // The Fork test comes first because a Fork-Join model also fails the
     // stateful-count test, and the reference's own refusal is the Fork one.
     if (L.has_fork())
-        throw UnsupportedError(who +
+        throw UnsupportedError(ErrorKind{"Fork"}, who +
                                ": Fork nodes are not supported yet by the QNA-family solvers, as "
                                "the reference's line_error states");
     if (L.nof_stateful() != L.nstations)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Topology"},
             who + ": the reference indexes the stateful-indexed sn.rt with station indices, which "
                   "is only correct when every stateful node is a station; this model has " +
             std::to_string(L.nof_stateful()) + " stateful nodes and " +
@@ -382,7 +382,7 @@ mva::MvaSolution<T> solver_mna_open(const qn::NetworkStruct<T>& L, const MamOpti
         (void)L;
         (void)opt;
         (void)cfg;
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_mna_open: the flow fixed point stops on a tolerance, the APH arrival fit takes "
             "a ceiling of a real reciprocal, and the MMAP[K]/PH[K]/1 station solve runs the ADDA "
             "doubling iteration; rerun this model with --arith double or --arith real");
@@ -395,11 +395,11 @@ mva::MvaSolution<T> solver_mna_open(const qn::NetworkStruct<T>& L, const MamOpti
     check_gates(L, "solver_mna_open");
     for (const qn::JobClass& c : L.classes)
         if (std::isfinite(c.population))
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"ClosedClass"},
                 "solver_mna_open: MNA's open analyzer takes its arrival rates from the class "
                 "sources; a closed chain has none and belongs to solver_mna_closed");
     if (cfg.dep_scv == "etaqa")
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Option"},
             "solver_mna_open: config.dep_scv = 'etaqa' reads the departure SCV off "
             "qbd_depproc_jointmom, and the MATLAB routine of that name raises a dimension error "
             "on EVERY input this branch can hand it -- it slices the level-0 vector as pi(1,:) "
@@ -409,7 +409,7 @@ mva::MvaSolution<T> solver_mna_open(const qn::NetworkStruct<T>& L, const MamOpti
             "qbd_depproc_jointmom takes the correct slice and SUCCEEDS; running it here would "
             "report a departure SCV the reference never produces. Use the default 'qna'");
     if (cfg.dep_scv != "qna")
-        throw UnsupportedError("solver_mna_open: unknown config.dep_scv '" + cfg.dep_scv +
+        throw UnsupportedError(ErrorKind{"Option"}, "solver_mna_open: unknown config.dep_scv '" + cfg.dep_scv +
                                "'; the reference offers 'qna' and 'etaqa'");
 
     Matrix<T> S(M, K, zero), scv(M, K, zero);
@@ -455,7 +455,7 @@ mva::MvaSolution<T> solver_mna_open(const qn::NetworkStruct<T>& L, const MamOpti
     // row index into the 1 x C vector d2c is that same station, so MATLAB
     // itself only evaluates this when the station is the first one.
     if (sourceIdx != 1)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Topology"},
             "solver_mna_open: the reference seeds the source departure SCV with "
             "d2c(sourceIdx,:), indexing the 1 x nchains vector d2c by the reference STATION " +
             std::to_string(sourceIdx) +
@@ -524,7 +524,7 @@ mva::MvaSolution<T> solver_mna_open(const qn::NetworkStruct<T>& L, const MamOpti
                     U(i, r) = T(Tp(i, r) * S(i, r) / mi);
                 }
             } else if (sched != SchedStrategy::EXT) {
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"SchedStrategy"},
                     std::string("solver_mna_open: no isolated-station solution for ") +
                     lang::sched_to_text(sched) + " scheduling at station '" +
                     L.stations[i].name + "'");
@@ -657,7 +657,7 @@ mva::MvaSolution<T> solver_mna_closed(const qn::NetworkStruct<T>& L, const MamOp
     if constexpr (!num_traits<T>::has_transcendental) {
         (void)L;
         (void)opt;
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_mna_closed: the throughput bisection and the inner flow fixed point stop on a "
             "tolerance, the APH arrival fit takes a ceiling of a real reciprocal, and the "
             "MMAP[K]/PH[K]/1 station solve runs the ADDA doubling iteration; rerun this model "
@@ -673,7 +673,7 @@ mva::MvaSolution<T> solver_mna_closed(const qn::NetworkStruct<T>& L, const MamOp
 
     check_gates(L, "solver_mna_closed");
     if (C != K)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"MultiClass"},
             "solver_mna_closed: the reference drives its bisection over classes but stores the "
             "throughput in the chain-indexed lambda, and renormalizes chain c's queue lengths "
             "with the class-indexed sn.njobs(c); both are only correct when each chain holds "
@@ -682,7 +682,7 @@ mva::MvaSolution<T> solver_mna_closed(const qn::NetworkStruct<T>& L, const MamOp
     std::vector<double> Npop(K, 0.0);
     for (std::size_t r = 0; r < K; ++r) {
         if (!std::isfinite(L.classes[r].population))
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"OpenClass"},
                 "solver_mna_closed: MNA's closed analyzer brackets each class's throughput by its "
                 "population; an open class has none and belongs to solver_mna_open");
         Npop[r] = L.classes[r].population;
@@ -724,7 +724,7 @@ mva::MvaSolution<T> solver_mna_closed(const qn::NetworkStruct<T>& L, const MamOp
             }
         }
         if (!any)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Topology"},
                 "solver_mna_closed: class '" + L.classes[r].name +
                 "' is served at no finite-server station, so the reference's throughput upper "
                 "bound min(sn.rates(sn.nservers<Inf,k)) is empty and the assignment fails");
@@ -828,7 +828,7 @@ mva::MvaSolution<T> solver_mna_closed(const qn::NetworkStruct<T>& L, const MamOp
                     R(i, r) = (Tp(i, r) > zero) ? T(Q(i, r) / Tp(i, r)) : zero;
                 }
             } else if (sched != SchedStrategy::EXT) {
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"SchedStrategy"},
                     std::string("solver_mna_closed: no isolated-station solution for ") +
                     lang::sched_to_text(sched) + " scheduling at station '" +
                     L.stations[i].name + "'");

@@ -24,6 +24,7 @@ from typing import List, Tuple
 import numpy as np
 
 from ...lib.kpctoolbox.aph import aph_fit
+from line_solver.api.io.errors import LineNumericalError
 
 __all__ = ['aph2_assemble', 'aph2_fitall', 'aph2_adjust', 'aph2_fit']
 
@@ -81,27 +82,31 @@ def aph2_fitall(M1: float, M2: float, M3: float) -> List[List[np.ndarray]]:
 
     tmp1 = 3 * np.sqrt(tmp0)
     tmp2 = M3 - 3 * M1 * M2
-    tmp3 = 6 * M2 - 12 * M1 ** 2
+    # IEEE division, as in MATLAB: an exponential (SCV = 1) gives tmp3 = 0 and so
+    # non-finite h1/h2, which the feasibility test below rejects
+    tmp3 = np.float64(6 * M2 - 12 * M1 ** 2)
 
     # maximum number of solutions: when tmp0 == 0 the diagonal of D0 is uniform
     n = 1 if tmp0 == 0.0 else 2
 
     h1v = np.zeros(n)
     h2v = np.zeros(n)
-    if n == 1:
-        h2v[0] = tmp2 / tmp3
-        h1v[0] = h2v[0]
-    else:
-        h2v[0] = (tmp2 + tmp1) / tmp3
-        h2v[1] = (tmp2 - tmp1) / tmp3
-        h1v[1] = h2v[0]
-        h1v[0] = h2v[1]
+    with np.errstate(divide='ignore', invalid='ignore'):
+        if n == 1:
+            h2v[0] = tmp2 / tmp3
+            h1v[0] = h2v[0]
+        else:
+            h2v[0] = (tmp2 + tmp1) / tmp3
+            h2v[1] = (tmp2 - tmp1) / tmp3
+            h1v[1] = h2v[0]
+            h1v[0] = h2v[1]
+        r1v = (M1 - h1v) / h2v
 
     APHS = []
     for j in range(n):
         h1 = h1v[j]
         h2 = h2v[j]
-        r1 = (M1 - h1) / h2
+        r1 = r1v[j]
         if h1 > 0 and h2 > 0 and -degentol <= r1 <= 1 + degentol:
             # feasible (or almost feasible) solution
             r1 = max(min(r1, 1.0), 0.0)
@@ -180,7 +185,7 @@ def aph2_fit(M1: float, M2: float, M3: float) -> List[np.ndarray]:
         M2a, M3a = aph2_adjust(M1, M2, M3)
         APHS = aph2_fitall(M1, M2a, M3a)
         if not APHS:
-            raise RuntimeError('Fitting APH(2): feasibility could not be restored')
+            raise LineNumericalError('Fitting APH(2): feasibility could not be restored', error_id='LINE:numerical:Infeasible')
 
     return APHS[0]
 

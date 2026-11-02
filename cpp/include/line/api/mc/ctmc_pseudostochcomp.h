@@ -104,7 +104,7 @@ PseudoStochCompResult<T> ctmc_pseudostochcomp(const Matrix<T>& Q,
         y[b] = acc;
         sy += acc;
     }
-    if (sy == zero) throw NumericError("ctmc_pseudostochcomp: no flow returns to the retained set");
+    if (sy == zero) throw NumericError(ErrorKind{"Degenerate"}, "ctmc_pseudostochcomp: no flow returns to the retained set");
     for (std::size_t b = 0; b < nk; ++b) y[b] = T(y[b] / sy);
 
     // Q12 1 y: the row sums of Q12 spread over the re-entry law.

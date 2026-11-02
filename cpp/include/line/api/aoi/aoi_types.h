@@ -83,7 +83,7 @@ inline void require_positive(const T& v, const char* fn, const char* what) {
 template <class T>
 inline void require_stable(const T& rho, const char* fn) {
     if (rho >= num_traits<T>::from_int(1))
-        throw NumericError(std::string(fn) + ": unstable system, rho >= 1");
+        throw NumericError(ErrorKind{"Instability"}, std::string(fn) + ": unstable system, rho >= 1");
 }
 
 /**
@@ -140,7 +140,7 @@ inline T bisect(const F& f, T lo, T hi, const char* fn, unsigned max_iter = 200)
     T flo = f(lo);
     const T fhi = f(hi);
     if ((flo > zero && fhi > zero) || (flo < zero && fhi < zero))
-        throw NumericError(std::string(fn) + ": the root is not bracketed by [0.001, 0.999]");
+        throw NumericError(ErrorKind{"NonConvergence"}, std::string(fn) + ": the root is not bracketed by [0.001, 0.999]");
     for (unsigned it = 0; it < max_iter; ++it) {
         const T mid = (lo + hi) / num_traits<T>::from_int(2);
         if (mid == lo || mid == hi) break;

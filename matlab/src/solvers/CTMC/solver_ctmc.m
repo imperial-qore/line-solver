@@ -18,7 +18,7 @@ function [Q,stateSpace,stateSpaceAggr,Dfilt,arvRates,depRates,sn,DfiltAux]=solve
 % and SolverSSA ask as well: one body, so the report and this run cannot differ.
 [stateOk, stateWhy] = solver_ctmc_state_supports(sn, 'SolverCTMC');
 if ~stateOk
-    line_error(mfilename, stateWhy);
+    line_error('LINE:unsupported:Structure', mfilename, stateWhy);
 end
 % see _kb/06-solver-catalog.md (CTMC section, support gates) for rationale, incl. the REPLY-signal exception
 if isfield(sn,'issignal') && ~isempty(sn.issignal) && any(sn.issignal)
@@ -88,7 +88,7 @@ hasGD = isfield(sn,'gdscaling') && ~isempty(sn.gdscaling);
 gdFactor = [];
 if hasGD
     if fcrWaitq
-        line_error(mfilename,'A global dependence (setGlobalDependence) cannot be combined with finite capacity regions: the region generator builds its own transitions and would ignore the scaling.');
+        line_error('LINE:unsupported:GlobalDependence', mfilename,'A global dependence (setGlobalDependence) cannot be combined with finite capacity regions: the region generator builds its own transitions and would ignore the scaling.');
     end
     gdFactor = solver_ctmc_gdfactor(sn, stateSpaceAggr, options);
 end
@@ -253,7 +253,7 @@ for a=1:A
                     for ip=1:size(new_state_p,1)
                         if node_p ~= local
                             if new_state_p ~= -1
-                                if sn.isstatedep(node_a,3)
+                                if sn.isstatedep(node_a,3) && isa(sync{a}.passive{1}.prob,'function_handle') % per sync: a node may mix SDR and PROB classes
                                     newStateCell = stateCell;
                                     if immfeedSync(a)
                                         % the intermediate is off-space; read the raw vector
@@ -317,7 +317,7 @@ for a=1:A
                             if ns>0
                                 if ~isnan(rate_a)
                                     if node_p < local && ~csmask(class_a, class_p) && rate_a(ia) * prob_sync_p >0 && (sn.nodetype(node_p)~=NodeType.Source)
-                                        line_error(mfilename,sprintf('Error: state-dependent routing at node %d (%s) violates the class switching mask (node %s -> node %s, class %s -> class %s).', node_a, sn.nodenames{node_a}, sn.nodenames{node_a}, sn.nodenames{node_p}, sn.classnames{class_a}, sn.classnames{class_p}));
+                                        line_error('LINE:input:Model', mfilename,sprintf('Error: state-dependent routing at node %d (%s) violates the class switching mask (node %s -> node %s, class %s -> class %s).', node_a, sn.nodenames{node_a}, sn.nodenames{node_a}, sn.nodenames{node_p}, sn.classnames{class_a}, sn.classnames{class_p}));
                                     end
                                     if size(Dfilt{a}) >= [s,ns] % check needed as D{a} is a sparse matrix
                                         Dfilt{a}(s,ns) = Dfilt{a}(s,ns) + rate_a(ia) * prob_sync_p;

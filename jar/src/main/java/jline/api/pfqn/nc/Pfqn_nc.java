@@ -9,6 +9,7 @@ import jline.GlobalConstants;
 import jline.VerboseLevel;
 import jline.io.InputOutput;
 import jline.io.InputOutput;
+import jline.api.pfqn.mva.Pfqn_mva;
 import jline.io.Ret;
 import jline.solvers.SolverOptions;
 import jline.util.Maths;
@@ -19,6 +20,8 @@ import org.apache.commons.math3.util.FastMath;
 import java.util.ArrayList;
 import java.util.List;
 
+import jline.io.ErrorId;
+import jline.io.LineUnsupportedException;
 public final class Pfqn_nc {
 
     private Pfqn_nc() {
@@ -115,8 +118,11 @@ public final class Pfqn_nc {
         Matrix N_tmp = new Matrix(N_new.getNumRows(), 0);
         Matrix Z_tmp = new Matrix(Z_new.getNumRows(), 0);
         Matrix lambda_tmp = new Matrix(lambda_new.getNumRows(), 0);
+        // nnzClasses: original indices of the classes kept (N>0), used to map X/Q back
+        List<Integer> nnzClasses = new ArrayList<Integer>();
         for (int i = 0; i < N_new.length(); i++) {
             if (FastMath.abs(N_new.get(i)) >= GlobalConstants.FineTol) {
+                nnzClasses.add(i);
                 Matrix L_col = Matrix.extractColumn(L_new, i, null);
                 Matrix N_col = Matrix.extractColumn(N_new, i, null);
                 Matrix Z_col = Matrix.extractColumn(Z_new, i, null);
@@ -241,6 +247,19 @@ public final class Pfqn_nc {
             lG = (Maths.factln(N_new.elementSum()) - Matrix.factln(N_new).elementSum() + N_new.elementMult(tmp1, null)
                     .elementSum() + N_new.mult(tmp2.transpose()).get(0));
             return new Ret.pfqnNcXQ(lG, X, Q, method);
+        } else if (identicalRows(L_new) && (Z_new.isEmpty() || Z_new.elementSum() < options.tol)) {
+            // M identical replicas and no think time (pfqn_nc.m):
+            // lG = factln(sum(N)+M-1) - sum(factln(N)) + sum(N.*log(L(1,:))) + N*log(scalevec)' - factln(M-1)
+            Matrix tmp1 = new Matrix(1, R);
+            Matrix tmp2 = scalevec.copy();
+            for (int i = 0; i < R; i++) {
+                tmp1.set(i, FastMath.log(L_new.get(0, i)));
+                tmp2.set(i, FastMath.log(tmp2.get(i)));
+            }
+            lG = (Maths.factln(N_new.elementSum() + M - 1) - Matrix.factln(N_new).elementSum()
+                    + N_new.elementMult(tmp1, null).elementSum() + N_new.mult(tmp2.transpose()).get(0)
+                    - Maths.factln(M - 1));
+            return new Ret.pfqnNcXQ(lG, X, Q, method);
         }
 
         List<Integer> zeroDemandClasses = new ArrayList<Integer>();
@@ -343,18 +362,23 @@ public final class Pfqn_nc {
             // the nonzero-demand classes, in that order, on demands divided by
             // scalevec. Undo all three, or the caller silently reads a permuted
             // throughput of the wrong magnitude. Mirrors the MATLAB pfqn_nc.
+            // Columns are mapped back to the ORIGINAL class index through nnzClasses, as
+            // MATLAB does with X(1,[zClasses, nnzClasses]) = [Xz, Xnnz]: an open (N=Inf,
+            // reset to 0) or empty class shifts the reduced indices otherwise.
             int Rfull = lambda_new.length();
             int Mfull = L.getNumRows();
             X = new Matrix(1, Rfull);
             X.fill(0.0);
             for (int j = 0; j < nonzeroDemandClasses.size(); j++) {
                 int c = nonzeroDemandClasses.get(j);
-                X.set(0, c, Xnnzdem.get(j) / scalevec.get(c));
+                X.set(0, nnzClasses.get(c), Xnnzdem.get(j) / scalevec.get(c));
             }
-            for (int c : zeroDemandClasses) {
-                // the whole class sits in the delay, so X = N / Z
-                double zc = Z.getNumCols() > c ? Z.sumCols(c) : 0.0;
-                X.set(0, c, zc > options.tol ? N.get(c) / zc : 0.0);
+            for (int j = 0; j < zeroDemandClasses.size(); j++) {
+                int c = zeroDemandClasses.get(j);
+                // the whole class sits in the delay, so X = Nz ./ sum(Zz,1) ./ scalevec
+                double zc = Zz.getNumCols() > j ? Zz.sumCols(j) : 0.0;
+                double nz = Nz.length() > j ? Nz.get(j) : 0.0;
+                X.set(0, nnzClasses.get(c), zc > 0 ? nz / zc / scalevec.get(c) : 0.0);
             }
             Q = new Matrix(Mfull, Rfull);
             Q.fill(0.0);
@@ -362,7 +386,7 @@ public final class Pfqn_nc {
                 for (int j = 0; j < nonzeroDemandClasses.size(); j++) {
                     // Q is invariant under the per-class demand scaling, since
                     // it only ever sees the product L(i,r)*X(r)
-                    Q.set(demStations.get(i), nonzeroDemandClasses.get(j), _q.get(i, j));
+                    Q.set(demStations.get(i), nnzClasses.get(nonzeroDemandClasses.get(j)), _q.get(i, j));
                 }
             }
             for (int c : ocl) {
@@ -515,7 +539,7 @@ public final class Pfqn_nc {
                     method = "exact";
                 } else {
                     if (N.elementSum() < 10000) {
-                        Ret.pfqnComomrm ret = Pfqn_comomrm.pfqn_comomrm(L, N, Z_colSum, 1, GlobalConstants.Zero);
+                        Ret.pfqnComomrm ret = Pfqn_comomrm.pfqn_comomrm(L, N, Z_colSum, 1, options.tol);
                         lG = ret.lG;
                         method = "comom";
                     } else {
@@ -532,11 +556,11 @@ public final class Pfqn_nc {
             method = "is";
         } else if ("sampling".equals(options.method)) {
             if (M == 1) {
-                Ret.pfqnNc ret = Pfqn_mmsample2.pfqn_mmsample2(L, N, Z.sumCols(), options.samples);
+                Ret.pfqnNc ret = Pfqn_mmsample2.pfqn_mmsample2(L, N, Z.sumCols(), options.samples, (long) options.seed);
                 lG = ret.lG;
                 method = "sampling";
             } else if (M > R) {
-                Ret.pfqnNc ret = Pfqn_mci.pfqn_mci(L, N, Z.sumCols(), options.samples, "imci");
+                Ret.pfqnNc ret = Pfqn_mci.pfqn_mci(L, N, Z.sumCols(), options.samples, "imci", (long) options.seed);
                 lG = ret.lG;
                 method = "imci";
             } else {
@@ -640,7 +664,7 @@ public final class Pfqn_nc {
             Ret.pfqnNc ret = Pfqn_ls.pfqn_ls(L, N, Z.sumCols(), (long) options.samples, (long) options.seed);
             lG = ret.lG;
         } else if ("mci".equals(options.method) || "imci".equals(options.method)) {
-            Ret.pfqnNc ret = Pfqn_mci.pfqn_mci(L, N, Z.sumCols(), options.samples, options.method);
+            Ret.pfqnNc ret = Pfqn_mci.pfqn_mci(L, N, Z.sumCols(), options.samples, options.method, (long) options.seed);
             lG = ret.lG;
         } else if ("exact".equals(options.method)) {
             if (M >= R || N.elementSum() > 10 || Z.elementSum() > 0) {
@@ -656,18 +680,14 @@ public final class Pfqn_nc {
             if (R > 1) {
                 // see _kb/03-api-layer.md for rationale
                 if (M > 1) {
-                    InputOutput.line_error("pfqn_nc", String.format(
+                    InputOutput.line_error(ErrorId.unsupported("MultiStation"), "pfqn_nc", String.format(
                             "The 'comom' method supports a single queueing station, but this model has %d. "
                                     + "Use 'default' or 'ca' for an exact normalizing constant, or SolverJMT "
                                     + "with method 'jmva.comom'.", M));
                 }
-                try {
-                    Ret.pfqnComomrm ret = Pfqn_comomrm.pfqn_comomrm(L, N, Z, 1, options.tol);
-                    lG = ret.lG;
-                } catch (Exception e) {
-                    e.printStackTrace();
-                    lG = Double.NaN;
-                }
+                // No catch, as in MATLAB pfqn_nc.m: a failed solve used to return lG = NaN as if it had answered.
+                Ret.pfqnComomrm ret = Pfqn_comomrm.pfqn_comomrm(L, N, Z, 1, options.tol);
+                lG = ret.lG;
             } else {
                 Ret.pfqnNc ret = Pfqn_ca.pfqn_ca(L, N, Z.sumCols());
                 lG = ret.lG;
@@ -675,16 +695,10 @@ public final class Pfqn_nc {
             }
         } else if ("comomld".equals(options.method)) {
             if (R > 1 && M <= 1) {
-                try {
-                    Ret.pfqnComomrm ret = Pfqn_comomrm.pfqn_comomrm(L, N, Z, 1, options.tol);
-                    lG = ret.lG;
-                    method = "comom";
-                } catch (Exception e) {
-                    e.printStackTrace();
-                    Ret.pfqnNc ret = Pfqn_ca.pfqn_ca(L, N, Z.sumCols());
-                    lG = ret.lG;
-                    method = "ca";
-                }
+                // No catch: a CoMoM failure surfaces rather than being swapped silently for 'ca'.
+                Ret.pfqnComomrm ret = Pfqn_comomrm.pfqn_comomrm(L, N, Z, 1, options.tol);
+                lG = ret.lG;
+                method = "comom";
             } else {
                 Ret.pfqnNc ret = Pfqn_ca.pfqn_ca(L, N, Z.sumCols());
                 lG = ret.lG;
@@ -709,7 +723,8 @@ public final class Pfqn_nc {
                 }
                 try {
                     lG = Pfqn_rgfmc.pfqn_rgfmc(L, Nv, Zv).lG;
-                } catch (RuntimeException e) {
+                } catch (IllegalStateException | jline.io.LineNumericalException e) {
+                    // pfqn_rgfmc refuses with IllegalStateException (cancellation, maxterms, zero factor): exact convolution instead
                     Ret.pfqnNc ret = Pfqn_ca.pfqn_ca(L, N, Zs);
                     lG = ret.lG;
                     method = "rgf/ca";
@@ -719,11 +734,43 @@ public final class Pfqn_nc {
                 double Ztot = Zsum.isEmpty() ? 0.0 : Zsum.get(0, 0);
                 lG = Pfqn_rgf.pfqn_rgf(L, N.get(0, 0), Ztot).lG;
             }
+        } else if ("mva".equals(options.method)) {
+            lG = Pfqn_mva.pfqn_mva(L, N, Z.sumCols()).lGN;
+        } else if ("pana".equals(options.method)) {
+            Ret.pfqnNc ret = Pfqn_panacea.pfqn_panacea(L, N, Z.sumCols());
+            lG = ret.lG;
+            if (lG == null || Double.isNaN(lG)) {
+                // Outside normal usage the {phi(n)} series diverges and pfqn_panacea
+                // answers NaN. MATLAB bails out with an empty constant (lG = []); the
+                // port signals out-of-domain by throwing, as the mmint2/gleint arm does.
+                throw new LineUnsupportedException(ErrorId.unsupported("NormalUsage"), "Model is not in normal usage, pana cannot continue.");
+            }
+        } else if ("propfair".equals(options.method)) {
+            lG = Pfqn_propfair.pfqn_propfair(L, N, Z.sumCols()).lG;
+        } else if ("recal".equals(options.method)) {
+            // Stated for models WITHOUT think time; MATLAB returns an empty constant
+            // (lG = []) there, which the port signals by throwing, as the
+            // mmint2/gleint arm does.
+            if (Z.elementSum() > 0) {
+                throw new LineUnsupportedException(ErrorId.unsupported("ThinkTime"), "RECAL is currently available only for models without think times.");
+            }
+            lG = Pfqn_recal.pfqn_recal(L, N, Z.sumCols()).lG;
         } else {
-            InputOutput.line_warning("pfqn_nc", "unrecognized method \"%s\"", options.method);
-            lG = Double.NaN;
-            method = options.method;
+            // An unrecognized token must not degrade into an empty normalizing constant
+            throw new RuntimeException("pfqn_nc: Unrecognized method: " + options.method);
         }
         return new Ret.pfqnNcXQ(lG, X, Q, method);
+    }
+
+    /** size(unique(L,'rows'),1)==1: every row of L equals the first one. */
+    private static boolean identicalRows(Matrix L) {
+        for (int i = 1; i < L.getNumRows(); i++) {
+            for (int j = 0; j < L.getNumCols(); j++) {
+                if (L.get(i, j) != L.get(0, j)) {
+                    return false;
+                }
+            }
+        }
+        return true;
     }
 }

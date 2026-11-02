@@ -21,7 +21,8 @@ line-*-rest services; the solve routes are POST:
   /api/v1/simplify           {exprs, form}                    -> {results}
   /api/v1/diff               {exprs, var, order}              -> {results}
   /api/v1/eval               {exprs, values}                  -> {exact, values}
-  /api/v1/fluid/odes         {rhs, vars, want}                -> {jacobian, equilibria, latex}
+  /api/v1/fluid/odes         {rhs, vars, want, constraints, domain}
+                                                              -> {jacobian, equilibria, latex}
 
 Every response is a JSON object with a "status" field, "ok" or "error". On
 error it carries "message" and a machine-readable "code".
@@ -54,13 +55,19 @@ from decimal import Decimal, InvalidOperation
 from fractions import Fraction
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-from sage.all import (QQ, SR, ZZ, PolynomialRing, copy, diff, exp, gcd, latex,
-                      log, matrix, max_symbolic, min_symbolic, solve, sqrt,
-                      var, version)
+from sage.all import (AA, QQ, SR, ZZ, PolynomialRing, RealField, copy, diff,
+                      exp, gcd, latex, log, matrix, max_symbolic, min_symbolic,
+                      solve, sqrt, var, version)
+import operator as _operator
+from sage.symbolic.operators import add_vararg as _add_vararg
+from sage.symbolic.operators import mul_vararg as _mul_vararg
 
 API_PREFIX = "/api/v1"
 API_VERSION = "v1"
-SERVICE_VERSION = "1.0.0"
+SERVICE_VERSION = "1.1.0"
+# Capabilities beyond the route list, so a client can refuse an older image by
+# name instead of sending it a request it would silently misread.
+FEATURES = ["fluid_odes_constraints"]
 DEFAULT_TIMEOUT_S = 300
 MAX_BODY_BYTES = 64 * 1024 * 1024
 
@@ -573,6 +580,7 @@ def handle_info(_payload):
             "sage_version": version(),
             "python_version": sys.version.split()[0],
             "endpoints": sorted(list(META_ROUTES) + list(ROUTES)),
+            "features": FEATURES,
             "citation": CITATION,
             "notice": NOTICE}
 
@@ -1046,12 +1054,151 @@ def handle_fluid_odes(payload):
     if "latex" in want:
         result["latex"] = [_to_str(latex(fi)) for fi in f]
     if "equilibria" in want:
-        try:
-            sols = solve([fi == 0 for fi in f], xs, solution_dict=True)
-        except (ValueError, TypeError, NotImplementedError) as err:
-            raise LineSymError("compute", "cannot solve for equilibria: %s" % err)
-        result["equilibria"] = [{str(k): _to_str(v) for k, v in s.items()} for s in sols]
+        # Optional invariants g(x) = 0 that the drift conserves but cannot see,
+        # e.g. sum x = N per closed chain: without them a closed model's
+        # equilibria are a continuum, and solve() on its radicals never returns.
+        cons_in = payload.get("constraints", [])
+        if not isinstance(cons_in, list):
+            raise LineSymError("input", "\"constraints\" must be a list")
+        g = [parser.parse(e) for e in cons_in]
+        domain = str(payload.get("domain", "real"))
+        if domain not in ("real", "nonnegative"):
+            raise LineSymError("input", "\"domain\" must be \"real\" or \"nonnegative\"")
+        alg = _algebraic_equilibria(f, g, xs, domain)
+        if alg is not None:
+            result["equilibria"], result["equilibria_exact"] = alg
+            result["equilibria_method"] = "algebraic"
+        else:
+            try:
+                sols = solve([fi == 0 for fi in f] + [gi == 0 for gi in g], xs,
+                             solution_dict=True)
+            except (ValueError, TypeError, NotImplementedError) as err:
+                raise LineSymError("compute", "cannot solve for equilibria: %s" % err)
+            # On a system it cannot solve (e.g. the exp() of a softmin drift)
+            # Maxima hands the equations back, which solution_dict keys by the
+            # unsolved left side; those are not solutions, so they go to
+            # "equilibria_unsolved" and only true assignments are reported.
+            names = set(str(x) for x in xs)
+            solved, unsolved = [], []
+            for s in sols:
+                if all(str(k) in names for k in s):
+                    solved.append({str(k): _to_str(v) for k, v in s.items()})
+                else:
+                    unsolved.extend(_to_str(k - v) for k, v in s.items())
+            result["equilibria"] = solved
+            if unsolved:
+                result["equilibria_unsolved"] = unsolved
+            result["equilibria_method"] = "solve"
     return result
+
+
+class _NotAlgebraic(Exception):
+    pass
+
+
+def _algebraic_equilibria(f, g, xs, domain):
+    """Real solutions of f = 0, g = 0 for an algebraic drift, or None.
+
+    The p-norm drift carries terms b^(m/n) (eighth roots under pstar = 8), on
+    which solve() hands Maxima a radical system it does not finish. Each
+    radical becomes an auxiliary y with y^n = b, so the system is polynomial
+    over QQ; the y are eliminated, and the real points of the remaining
+    zero-dimensional ideal are exact algebraic numbers. Elimination merges the
+    root branches, so each point is checked against the ORIGINAL system at
+    200 bits before it is kept. Returns None (caller falls back to solve())
+    when the drift is not algebraic (min, exp, ...) or the solution set is not
+    finite, e.g. a closed model sent without its population constraint.
+    """
+    xnames = [str(x) for x in xs]
+    nrad = [0]
+
+    def count(e):
+        op = e.operator()
+        if op is None:
+            return
+        ops = e.operands()
+        if op is _operator.pow and ops[1] in QQ and QQ(ops[1]).denominator() != 1:
+            nrad[0] += 1
+        for o in ops:
+            count(o)
+
+    for e in list(f) + list(g):
+        count(e)
+    ynames = ["lineaux%d" % k for k in range(nrad[0])]
+    R = PolynomialRing(QQ, ynames + xnames, order="degrevlex")
+    F = R.fraction_field()
+    ys = list(R.gens()[:len(ynames)])
+    xmap = dict(zip(xnames, R.gens()[len(ynames):]))
+    aux = []  # (y, base, n), one per distinct radical base and index
+
+    def walk(e):
+        if e in QQ:
+            return F(QQ(e))
+        if e.is_symbol():
+            if str(e) not in xmap:
+                raise _NotAlgebraic()
+            return F(xmap[str(e)])
+        op = e.operator()
+        ops = e.operands()
+        if op is _add_vararg or op is _operator.add:
+            return sum((walk(o) for o in ops), F.zero())
+        if op is _mul_vararg or op is _operator.mul:
+            r = F.one()
+            for o in ops:
+                r *= walk(o)
+            return r
+        if op is _operator.pow and ops[1] in QQ:
+            q = QQ(ops[1])
+            b = walk(ops[0])
+            if q.denominator() == 1:
+                return b ** q.numerator()
+            n = q.denominator()
+            for (y, bb, nn) in aux:
+                if nn == n and bb == b:
+                    return F(y) ** q.numerator()
+            y = ys[len(aux)]
+            aux.append((y, b, n))
+            return F(y) ** q.numerator()
+        raise _NotAlgebraic()
+
+    try:
+        eqs = [walk(e).numerator() for e in list(f) + list(g)]
+    except _NotAlgebraic:
+        return None
+    eqs += [y ** n * b.denominator() - b.numerator() for (y, b, n) in aux]
+    eqs += ys[len(aux):]  # radical slots counted but deduplicated away
+    eqs = [p for p in eqs if p != 0]
+    I = R.ideal(eqs)
+    J = I.elimination_ideal(ys) if ys else I
+    S = PolynomialRing(QQ, xnames, order="lex")
+    Jx = S.ideal([S(p) for p in J.gens()] or [S.zero()])
+    if Jx.dimension() != 0:
+        return None
+    RF = RealField(200)
+    sols, exact = [], []
+    for pt in Jx.variety(AA):
+        vals = [pt[S.gen(i)] for i in range(len(xnames))]
+        if domain == "nonnegative" and any(v < 0 for v in vals):
+            continue
+        sub = dict((x, RF(v)) for x, v in zip(xs, vals))
+        ok = True
+        for e in list(f) + list(g):
+            r = e.subs(sub).n(prec=200)
+            if abs(r) > RF(10) ** -30 * (1 + max(abs(RF(v)) for v in vals)):
+                ok = False
+                break
+        if not ok:
+            continue
+        row, ex = {}, True
+        for nm, v in zip(xnames, vals):
+            if v.minpoly().degree() <= 2:
+                row[nm] = _to_str(v.radical_expression())
+            else:
+                row[nm] = str(v.n(digits=30))
+                ex = False
+        sols.append(row)
+        exact.append(ex)
+    return sols, exact
 
 
 # GET routes: metadata only, no request body.

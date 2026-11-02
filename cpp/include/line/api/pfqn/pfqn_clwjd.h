@@ -327,7 +327,7 @@ ClwResult<T> pfqn_clwjd(const std::vector<T>& Z, const std::vector<int>& N,
     std::vector<detail::Cx<T>> w(p);
     const detail::Cx<T> gv = detail::clw_invert(0, w, Nk, l, r, p, gbar);
     if (!(gv.re > zero))
-        throw NumericError("pfqn_clwjd: the inverted generating function is not positive");
+        throw NumericError(ErrorKind{"Degenerate"}, "pfqn_clwjd: the inverted generating function is not positive");
 
     T lG = log(gv.re);
     for (std::size_t j = 0; j < p; ++j)

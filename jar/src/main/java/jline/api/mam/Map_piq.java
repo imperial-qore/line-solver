@@ -18,7 +18,7 @@ public final class Map_piq {
     /**
      * Computes the steady-state vector (pi) of the Continuous-Time Markov Chain (CTMC) underlying a Markovian Arrival Process (MAP).
      *
-     * This function calculates the steady-state distribution of the CTMC by solving for the stationary distribution of the infinitesimal
+     * Calculates the steady-state distribution of the CTMC by solving for the stationary distribution of the infinitesimal
      * generator matrix Q, which is obtained by summing the hidden (D0) and visible (D1) transition matrices.
      *
      * @param D0 The hidden transition matrix of the MAP, representing transitions without visible events.

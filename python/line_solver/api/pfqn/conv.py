@@ -19,14 +19,27 @@ from typing import Optional, List, Tuple
 from scipy.special import gammaln
 
 from ..io.logging import line_warning
+from line_solver.api.io.errors import LineUnsupportedError
+
+
+def _pfqn_strides(N: np.ndarray) -> np.ndarray:
+    """Precompute linear-index strides for population lattice 0..N."""
+    R = len(N)
+    if R <= 1:
+        return np.ones(R, dtype=int)
+    strides = np.ones(R, dtype=int)
+    for r in range(1, R):
+        strides[r] = strides[r - 1] * (int(N[r - 1]) + 1)
+    return strides
 
 
 def _hashpop(n: np.ndarray, N: np.ndarray) -> int:
     """Map population vector to linear index (0-based)."""
     idx = 0
-    R = len(N)
-    for r in range(R):
-        idx += int(np.prod(N[:r] + 1)) * int(n[r])
+    prod = 1
+    for r in range(len(N)):
+        idx += prod * int(n[r])
+        prod *= int(N[r]) + 1
     return idx
 
 
@@ -48,6 +61,44 @@ def _cd_peak_scaling(beta, NK: np.ndarray, K: int) -> float:
                 bmax = max(bmax, float(np.max(v)))
         n = _pprod_next(n, NK)
     return bmax
+
+
+def _check_conv_product_form(Xm: np.ndarray, Lrow: np.ndarray, N: np.ndarray, cdh, ist: int) -> None:
+    """Refuse a class/joint scaling under which the station factor depends on the path (pfqn_conv.m).
+
+    The recursion walks each population vector along its FIRST busy class; the result is the station's
+    product-form factor only if every other class gives the same value, i.e. if the scaled rates satisfy
+    Kolmogorov's criterion. A joint scaling such as eta(n) = min(n_A, c) does not (it is zero whenever no
+    class-A job is present), and class B alone was then never served: QLen 0 with Tput 2.
+    """
+    R = len(N)
+    n = _pprod_init(N)
+    while n[0] >= 0:
+        tot = float(np.sum(n))
+        if tot > 0:
+            idx = _hashpop(n, N)
+            bval = np.atleast_1d(np.asarray(cdh(n), dtype=float))
+            for r in range(R):
+                if n[r] > 0 and Lrow[r] > 0:
+                    beta = float(bval[r]) if bval.size > 1 else float(bval[0])
+                    if not beta > 0:
+                        raise LineUnsupportedError(
+                            "The class/joint dependence at station %d stops class %d in the population %s (zero "
+                            "rate): the network has no product form, so the normalizing constant does not apply. "
+                            "Use SolverCTMC, SolverSSA or SolverLDES." % (ist + 1, r + 1, list(map(int, n))),
+                            error_id='LINE:unsupported:ClassDependence')
+                    nr = float(n[r])
+                    n[r] -= 1
+                    idxp = _hashpop(n, N)
+                    n[r] += 1
+                    cand = (tot / nr) * (Lrow[r] / beta) * Xm[idxp]
+                    if abs(cand - Xm[idx]) > 1e-8 * max(abs(Xm[idx]), np.finfo(float).tiny):
+                        raise LineUnsupportedError(
+                            "The class/joint dependence at station %d does not satisfy Kolmogorov's criterion "
+                            "(population %s): the network has no product form, so the normalizing constant does "
+                            "not apply. Use SolverCTMC, SolverSSA or SolverLDES." % (ist + 1, list(map(int, n))),
+                            error_id='LINE:unsupported:ClassDependence')
+        n = _pprod_next(n, N)
 
 
 def _pprod_init(N: np.ndarray) -> np.ndarray:
@@ -86,6 +137,110 @@ def _fz(Z: np.ndarray, n: np.ndarray) -> float:
     return np.exp(log_f)
 
 
+def _pfqn_conv_table(
+    L: np.ndarray,
+    N: np.ndarray,
+    Z: Optional[np.ndarray] = None,
+    cdscaling: Optional[List] = None,
+) -> np.ndarray:
+    """Compute the full convolution DP table G_curr[0..prod(N+1)-1] on lattice 0..N."""
+    L = np.atleast_2d(L)
+    M, R = L.shape
+    N = np.asarray(N, dtype=int).flatten()
+    strides = _pfqn_strides(N)
+
+    if Z is None:
+        Z = np.zeros(R)
+    else:
+        Z = np.asarray(Z).flatten()
+
+    if cdscaling is None:
+        cdscaling = [None] * M
+
+    # Total state space size
+    state_space_size = int(np.prod(N + 1))
+
+    # Identify which stations carry a class-dependence function
+    is_cd = [ist < len(cdscaling) and cdscaling[ist] is not None for ist in range(M)]
+
+    # --- Precompute X_m(n) tables for class-dependent stations ---
+    Xm = [None] * M
+    for ist in range(M):
+        if is_cd[ist]:
+            Xm[ist] = np.zeros(state_space_size)
+            Xm[ist][0] = 1.0  # X_m(0) = 1
+
+            n = _pprod_init(N)
+            while n[0] >= 0:
+                idx = int(np.dot(n, strides))
+                if np.sum(n) == 0:
+                    Xm[ist][idx] = 1.0
+                else:
+                    for r in range(R):
+                        if n[r] > 0:
+                            # see _kb/03-api-layer.md for rationale
+                            bval = np.atleast_1d(
+                                np.asarray(cdscaling[ist](n), dtype=float))
+                            beta = float(bval[r]) if bval.size > 1 else float(bval[0])
+
+                            # see _kb/03-api-layer.md for rationale
+                            tot = float(np.sum(n))
+                            nr = float(n[r])
+                            idx_prev = idx - int(strides[r])
+                            if beta > 0:
+                                Xm[ist][idx] = (tot / nr) * (L[ist, r] / beta) * Xm[ist][idx_prev]
+                            else:
+                                Xm[ist][idx] = 0.0
+                            break
+                n = _pprod_next(n, N)
+            _check_conv_product_form(Xm[ist], L[ist, :], N, cdscaling[ist], ist)
+
+    # --- Convolution ---
+    G_curr = np.zeros(state_space_size)
+
+    # Initialize G_0(n) = F_Z(n)
+    n = _pprod_init(N)
+    while n[0] >= 0:
+        idx = int(np.dot(n, strides))
+        G_curr[idx] = _fz(Z, n)
+        n = _pprod_next(n, N)
+
+    # Convolve one station at a time
+    for ist in range(M):
+        if is_cd[ist]:
+            # class-dependent station: direct convolution sum
+            G_old = G_curr.copy()
+            G_curr = np.zeros(state_space_size)
+
+            n = _pprod_init(N)
+            while n[0] >= 0:
+                idx_n = int(np.dot(n, strides))
+                conv_sum = 0.0
+
+                # Inner loop: enumerate all i from 0 to n
+                i = _pprod_init(n)
+                while i[0] >= 0:
+                    idx_i = int(np.dot(i, strides))
+                    idx_nmi = idx_n - idx_i
+                    conv_sum += Xm[ist][idx_i] * G_old[idx_nmi]
+                    i = _pprod_next(i, n)
+
+                G_curr[idx_n] = conv_sum
+                n = _pprod_next(n, N)
+        else:
+            # LI station: efficient recurrence
+            n = _pprod_init(N)
+            while n[0] >= 0:
+                idx_n = int(np.dot(n, strides))
+                for r in range(R):
+                    if n[r] >= 1:
+                        idx_n1r = idx_n - int(strides[r])
+                        G_curr[idx_n] += L[ist, r] * G_curr[idx_n1r]
+                n = _pprod_next(n, N)
+
+    return G_curr
+
+
 def pfqn_conv(
     L: np.ndarray,
     N: np.ndarray,
@@ -115,103 +270,7 @@ def pfqn_conv(
     Returns:
         (G, lG) where G is the normalizing constant and lG = log(G)
     """
-    L = np.atleast_2d(L)
-    M, R = L.shape
-    N = np.asarray(N, dtype=int).flatten()
-
-    if Z is None:
-        Z = np.zeros(R)
-    else:
-        Z = np.asarray(Z).flatten()
-
-    if cdscaling is None:
-        cdscaling = [None] * M
-
-    # Total state space size
-    state_space_size = int(np.prod(N + 1))
-
-    # Identify which stations carry a class-dependence function
-    is_cd = [ist < len(cdscaling) and cdscaling[ist] is not None for ist in range(M)]
-
-    # --- Precompute X_m(n) tables for class-dependent stations ---
-    Xm = [None] * M
-    for ist in range(M):
-        if is_cd[ist]:
-            Xm[ist] = np.zeros(state_space_size)
-            Xm[ist][0] = 1.0  # X_m(0) = 1
-
-            n = _pprod_init(N)
-            while n[0] >= 0:
-                idx = _hashpop(n, N)
-                if np.sum(n) == 0:
-                    Xm[ist][idx] = 1.0
-                else:
-                    for r in range(R):
-                        if n[r] > 0:
-                            # see _kb/03-api-layer.md for rationale
-                            bval = np.atleast_1d(
-                                np.asarray(cdscaling[ist](n), dtype=float))
-                            beta = float(bval[r]) if bval.size > 1 else float(bval[0])
-
-                            # see _kb/03-api-layer.md for rationale
-                            tot = float(np.sum(n))
-                            nr = float(n[r])
-                            n[r] -= 1
-                            idx_prev = _hashpop(n, N)
-                            n[r] += 1
-                            if beta > 0:
-                                Xm[ist][idx] = (tot / nr) * (L[ist, r] / beta) * Xm[ist][idx_prev]
-                            else:
-                                Xm[ist][idx] = 0.0
-                            break
-                n = _pprod_next(n, N)
-
-    # --- Convolution ---
-    G_curr = np.zeros(state_space_size)
-
-    # Initialize G_0(n) = F_Z(n)
-    n = _pprod_init(N)
-    while n[0] >= 0:
-        idx = _hashpop(n, N)
-        G_curr[idx] = _fz(Z, n)
-        n = _pprod_next(n, N)
-
-    # Convolve one station at a time
-    for ist in range(M):
-        if is_cd[ist]:
-            # class-dependent station: direct convolution sum
-            G_old = G_curr.copy()
-            G_curr = np.zeros(state_space_size)
-
-            n = _pprod_init(N)
-            while n[0] >= 0:
-                idx_n = _hashpop(n, N)
-                conv_sum = 0.0
-
-                # Inner loop: enumerate all i from 0 to n
-                i = _pprod_init(n.copy())
-                while i[0] >= 0:
-                    idx_i = _hashpop(i, N)
-                    nmi = n - i
-                    idx_nmi = _hashpop(nmi, N)
-                    conv_sum += Xm[ist][idx_i] * G_old[idx_nmi]
-                    i = _pprod_next(i, n.copy())
-
-                G_curr[idx_n] = conv_sum
-                n = _pprod_next(n, N)
-        else:
-            # LI station: efficient recurrence
-            n = _pprod_init(N)
-            while n[0] >= 0:
-                idx_n = _hashpop(n, N)
-                for r in range(R):
-                    if n[r] >= 1:
-                        n[r] -= 1
-                        idx_n1r = _hashpop(n, N)
-                        n[r] += 1
-                        G_curr[idx_n] += L[ist, r] * G_curr[idx_n1r]
-                n = _pprod_next(n, N)
-
+    G_curr = _pfqn_conv_table(L, N, Z, cdscaling)
     G = G_curr[-1]  # G(N) is at the last index
     lG = np.log(G) if G > 0 else -np.inf
     return G, lG
@@ -257,10 +316,10 @@ def solver_nc_conv(sn, options=None):
     # dependence is closed-only" has to be said; twin of the guard in
     # cpp/include/line/solvers/nc/solver_nc_conv.h.
     if np.any(np.isinf(Nchain)):
-        raise RuntimeError(
+        raise LineUnsupportedError(
             "solver_nc_conv: the multichain convolution requires a closed queueing "
             "network; this model has an open class"
-        )
+        , error_id='LINE:unsupported:OpenClass')
     NK = np.rint(Nchain).astype(int)
     Ldemand = Lchain
 
@@ -302,17 +361,19 @@ def solver_nc_conv(sn, options=None):
                 else:
                     cdscaling_conv[qi] = (lambda cf, jf: (lambda n: np.asarray(cf(n), dtype=float) * np.asarray(jf(n), dtype=float)))(cd_h, jd_h)
 
-    # Compute G(N)
-    G_N, lG = pfqn_conv(L_conv, NK, Z_conv, cdscaling_conv)
+    # Compute full G table on 0..NK once
+    strides = _pfqn_strides(NK)
+    G_table = _pfqn_conv_table(L_conv, NK, Z_conv, cdscaling_conv)
+    G_N = G_table[-1]
+    lG = np.log(G_N) if G_N > 0 else -np.inf
 
-    # Compute G(N - e_k) for each class -> throughput
+    # Compute G(N - e_k) for each class -> throughput directly from G_table
     XN = np.zeros(K)
-    for k in range(K):
-        if NK[k] > 0:
-            NK_minus = NK.copy()
-            NK_minus[k] -= 1
-            G_Nk, _ = pfqn_conv(L_conv, NK_minus, Z_conv, cdscaling_conv)
-            if G_N > 0:
+    if G_N > 0:
+        last_idx = len(G_table) - 1
+        for k in range(K):
+            if NK[k] > 0:
+                G_Nk = G_table[last_idx - int(strides[k])]
                 XN[k] = G_Nk / G_N
 
     # Per-station throughput
@@ -339,7 +400,7 @@ def solver_nc_conv(sn, options=None):
 
         n = _pprod_init(NK)
         while n[0] >= 0:
-            idx = _hashpop(n, NK)
+            idx = int(np.dot(n, strides))
             if np.sum(n) > 0:
                 if is_cd_station:
                     for r in range(K):
@@ -352,38 +413,34 @@ def solver_nc_conv(sn, options=None):
                             # beta=1 this is the LI multinomial recurrence.
                             tot = float(np.sum(n))
                             nr = float(n[r])
-                            n[r] -= 1
-                            idx_prev = _hashpop(n, NK)
-                            n[r] += 1
+                            idx_prev = idx - int(strides[r])
                             if beta > 0:
                                 Xm_qi[idx] = (tot / nr) * (L_conv[qi, r] / beta) * Xm_qi[idx_prev]
                             break
                 else:
                     for r in range(K):
                         if n[r] > 0:
-                            n[r] -= 1
-                            idx_prev = _hashpop(n, NK)
-                            n[r] += 1
+                            idx_prev = idx - int(strides[r])
                             Xm_qi[idx] += L_conv[qi, r] * Xm_qi[idx_prev]
             n = _pprod_next(n, NK)
 
-        # Build complement: all stations except qi
+        # Build complement: all stations except qi, and compute its full DP table ONCE
         L_comp = np.delete(L_conv, qi, axis=0)
         cd_comp = [cdscaling_conv[j] for j in range(n_queues) if j != qi]
+        G_comp_table = _pfqn_conv_table(L_comp, NK, Z_conv, cd_comp)
 
         # Compute Q_m_k using marginal
-        n = _pprod_init(NK)
-        while n[0] >= 0:
-            if np.any(n > 0):
-                idx = _hashpop(n, NK)
-                nmi = NK - n
-                if np.all(nmi >= 0):
-                    G_comp, _ = pfqn_conv(L_comp, nmi, Z_conv, cd_comp)
-                    if G_N > 0:
-                        prob = Xm_qi[idx] * G_comp / G_N
-                        for k in range(K):
-                            QN[ist, k] += n[k] * prob
-            n = _pprod_next(n, NK)
+        if G_N > 0:
+            last_idx = state_space_size - 1
+            n = _pprod_init(NK)
+            while n[0] >= 0:
+                if np.any(n > 0):
+                    idx = int(np.dot(n, strides))
+                    G_comp = G_comp_table[last_idx - idx]
+                    prob = Xm_qi[idx] * G_comp / G_N
+                    for k in range(K):
+                        QN[ist, k] += n[k] * prob
+                n = _pprod_next(n, NK)
 
     # Remaining metrics. RN is the PER-VISIT response time Qchain/Tchain: the
     # deaggregation below multiplies the visit ratio back in, so dividing by

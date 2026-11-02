@@ -22,6 +22,7 @@ import numpy as np
 from typing import Tuple, Optional, Dict, Any, List
 from dataclasses import dataclass
 from collections import deque
+from line_solver.api.io.errors import LineInputError, LineUnsupportedError, LineUnsupportedValueError
 
 
 @dataclass
@@ -161,7 +162,7 @@ def fes_aggregate_with_options(model, station_subset, solver='mva',
             if nservers < float('inf'):
                 new_station.setNumberOfServers(nservers)
         else:
-            raise ValueError(f"Unsupported station type: {type(orig_station)}")
+            raise LineUnsupportedValueError(f"Unsupported station type: {type(orig_station)}", error_id='LINE:unsupported:NodeType')
         station_map[i] = new_station
 
     # Create FES station (PS, 1 server)
@@ -385,7 +386,7 @@ def _validate_inputs(model, station_subset):
     from ...lang.nodes import Queue, Delay
 
     if not station_subset:
-        raise RuntimeError("Station subset cannot be empty")
+        raise LineInputError("Station subset cannot be empty", error_id='LINE:input:Argument')
 
     sn = model.get_struct()
     njobs = np.asarray(sn.njobs).flatten()
@@ -393,16 +394,16 @@ def _validate_inputs(model, station_subset):
     # Check closed network
     for k in range(sn.nclasses):
         if np.isinf(njobs[k]):
-            raise RuntimeError("FES aggregation only applies to closed queueing networks")
+            raise LineUnsupportedError("FES aggregation only applies to closed queueing networks", error_id='LINE:unsupported:OpenClass')
 
     model_stations = model.get_stations()
     if len(station_subset) >= len(model_stations):
-        raise RuntimeError("Cannot aggregate all stations")
+        raise LineInputError("Cannot aggregate all stations", error_id='LINE:input:Argument')
 
     # Validate each station
     for station in station_subset:
         if not isinstance(station, (Queue, Delay)):
-            raise RuntimeError("FES aggregation only supports Queue and Delay stations")
+            raise LineUnsupportedError("FES aggregation only supports Queue and Delay stations", error_id='LINE:unsupported:NodeType')
         found = False
         for ms in model_stations:
             if station is ms:
@@ -410,7 +411,10 @@ def _validate_inputs(model, station_subset):
                 break
         if not found:
             station_name = station.name
-            raise RuntimeError(f"Station {station_name} does not belong to the model")
+            raise LineInputError(f"Station {station_name} does not belong to the model", error_id='LINE:input:Argument')
+
+    if len(set(id(st) for st in station_subset)) != len(station_subset):
+        raise LineInputError("Station subset contains duplicate stations", error_id='LINE:input:Argument')
 
 
 def _build_isolated_model(model, station_subset, subset_indices, stoch_comp_s, sn):
@@ -442,7 +446,7 @@ def _build_isolated_model(model, station_subset, subset_indices, stoch_comp_s, s
             if nservers < float('inf'):
                 new_station.setNumberOfServers(nservers)
         else:
-            raise RuntimeError("Unsupported station type")
+            raise LineUnsupportedError("Unsupported station type", error_id='LINE:unsupported:NodeType')
         new_stations.append(new_station)
 
     # Create closed classes with population 1 (updated during enumeration)
@@ -460,7 +464,8 @@ def _build_isolated_model(model, station_subset, subset_indices, stoch_comp_s, s
         new_station = new_stations[i]
         for k in range(K):
             rate = rates[orig_idx, k]
-            if rate > 0 and not np.isnan(rate):
+            # MATLAB fes_build_isolated: L = 0 when rate is NaN, <= 0 or Inf
+            if rate > 0 and not np.isnan(rate) and not np.isinf(rate):
                 new_station.setService(new_classes[k], Exp(rate))
             else:
                 new_station.setService(new_classes[k], Disabled())
@@ -706,146 +711,291 @@ def _compute_table_size(cutoffs):
     return size
 
 
-def fes_validate(sn) -> bool:
+def fes_validate(sn, subsetIndices=None):
     """
-    Validate that a network is suitable for FES analysis.
+    Validate inputs for FES aggregation.
+
+    Port of matlab/src/api/fes/fes_validate.m. Checks that ``sn`` is a network
+    structure with the required fields, that ``subsetIndices`` is a non-empty
+    numeric array of distinct valid (0-based) station indices forming a proper
+    subset of a closed network, and that every station is a Queue or a Delay.
 
     Args:
-        sn: Network structure
+        sn: Network structure (NetworkStruct)
+        subsetIndices: 0-based station indices to aggregate
 
     Returns:
-        True if network is valid for FES analysis
+        Tuple (isValid, errorMsg): isValid is True when the inputs are valid,
+        otherwise errorMsg says why.
     """
-    if hasattr(sn, 'classswitch') and sn.classswitch is not None:
-        if np.any(sn.classswitch):
-            return False
+    from ...lang.base import NodeType
+    from ..sn.predicates import sn_is_open_model
 
-    if hasattr(sn, 'fj') and sn.fj is not None:
-        if np.any(sn.fj):
-            return False
+    isValid = False
+    errorMsg = ''
 
-    if hasattr(sn, 'nclosedjobs'):
-        if sn.nclosedjobs == 0:
-            return False
+    if sn is None or isinstance(sn, (int, float, str, list, tuple, np.ndarray)):
+        errorMsg = 'First argument must be a network structure (sn).'
+        return isValid, errorMsg
 
-    return True
+    requiredFields = ['nstations', 'nclasses', 'njobs', 'nodetype', 'stationToNode']
+    for fld in requiredFields:
+        if not hasattr(sn, fld) or getattr(sn, fld) is None:
+            errorMsg = f'Network structure missing required field: {fld}'
+            return isValid, errorMsg
+
+    if subsetIndices is None or isinstance(subsetIndices, (str, dict)):
+        errorMsg = 'Station subset must be a numeric array of station indices.'
+        return isValid, errorMsg
+    try:
+        subset = np.asarray(subsetIndices, dtype=float).ravel()
+    except (TypeError, ValueError):
+        errorMsg = 'Station subset must be a numeric array of station indices.'
+        return isValid, errorMsg
+
+    if subset.size == 0:
+        errorMsg = 'Station subset cannot be empty.'
+        return isValid, errorMsg
+
+    if sn_is_open_model(sn):
+        errorMsg = 'FES aggregation only applies to closed queueing networks. Model contains open classes.'
+        return isValid, errorMsg
+
+    M = int(sn.nstations)
+
+    if subset.size >= M:
+        errorMsg = 'Cannot aggregate all stations. The subset must be a proper subset of the network.'
+        return isValid, errorMsg
+
+    for stationIdx in subset:
+        if stationIdx < 0 or stationIdx > M - 1 or stationIdx != np.floor(stationIdx):
+            errorMsg = (f'Station index {stationIdx:g} is invalid. '
+                        f'Must be an integer between 0 and {M - 1}.')
+            return isValid, errorMsg
+
+        nodeIdx = int(np.asarray(sn.stationToNode).ravel()[int(stationIdx)])
+        nodeType = sn.nodetype[nodeIdx]
+
+        if nodeType != NodeType.QUEUE and nodeType != NodeType.DELAY:
+            errorMsg = (f'Station {int(stationIdx)} has type {NodeType.toText(nodeType)}. '
+                        f'FES aggregation only supports Queue and Delay stations.')
+            return isValid, errorMsg
+
+    if len(np.unique(subset)) != subset.size:
+        errorMsg = 'Station subset contains duplicate stations.'
+        return isValid, errorMsg
+
+    isValid = True
+    return isValid, errorMsg
 
 
-def fes_compute_throughputs(sn, mu_fes: np.ndarray,
-                             population: Optional[np.ndarray] = None
-                             ) -> FesResult:
+def fes_compute_throughputs(L, mi, isDelay, cutoffs, options=None):
     """
-    Compute throughputs using FES decomposition.
+    Compute the throughput table of the isolated subnetwork for all population
+    states, by BFS enumeration from the zero population.
+
+    Port of matlab/src/api/fes/fes_compute_throughputs.m.
 
     Args:
-        sn: Network structure
-        mu_fes: Load-dependent service rates of the FES (chain x population)
-        population: Population vector (default: from sn)
+        L: Service demands of the isolated subnetwork (M_sub x K)
+        mi: Number of servers per station (M_sub,), inf for Delay
+        isDelay: Boolean flags (M_sub,) marking Delay stations
+        cutoffs: Per-class population cutoffs (K,)
+        options: optional dict; key 'verbose' (default False)
 
     Returns:
-        FesResult with throughput, queue_length, response_time
+        scalingTable: list of K arrays, scalingTable[k][idx-1] = X_k(nvec) with
+        idx = ljd_linearize(nvec, cutoffs) (1-based, as in MATLAB).
     """
-    if population is None:
-        if hasattr(sn, 'njobs'):
-            population = sn.njobs
+    from ..pfqn.ljd import ljd_linearize
+    from ..pfqn.mvald import pfqn_mvams
+
+    if options is None:
+        options = {}
+    verbose = bool(options.get('verbose', False)) if isinstance(options, dict) \
+        else bool(getattr(options, 'verbose', False))
+
+    L = np.atleast_2d(np.asarray(L, dtype=float))
+    mi = np.asarray(mi, dtype=float).ravel()
+    isDelay = np.asarray(isDelay, dtype=bool).ravel()
+    cutoffs = np.asarray(cutoffs, dtype=int).ravel()
+    M_sub, K = L.shape
+
+    queueIdx = np.where(~isDelay)[0]
+    delayIdx = np.where(isDelay)[0]
+    M_queue = len(queueIdx)
+
+    if M_queue > 0:
+        L_queue = L[queueIdx, :]
+        mi_queue = mi[queueIdx]
+    else:
+        L_queue = np.zeros((0, K))
+        mi_queue = np.zeros(0)
+
+    if delayIdx.size > 0:
+        Z = np.sum(L[delayIdx, :], axis=0)
+    else:
+        Z = np.zeros(K)
+
+    tableSize = int(np.prod(cutoffs + 1))
+
+    scalingTable = [np.zeros(tableSize) for _ in range(K)]
+
+    if verbose:
+        print(f'Computing FES throughputs for {tableSize} states '
+              f'({M_queue} Queue, {len(delayIdx)} Delay stations)...')
+
+    stateQueue = deque([np.zeros(K, dtype=int)])
+    visited = np.zeros(tableSize, dtype=bool)
+    nStates = 0
+
+    while stateQueue:
+        nvec = stateQueue.popleft()
+
+        idx = int(ljd_linearize(nvec, cutoffs)) - 1  # ljd_linearize is 1-based
+        if visited[idx]:
+            continue
+        visited[idx] = True
+        nStates += 1
+
+        totalPop = int(np.sum(nvec))
+
+        if totalPop == 0:
+            for k in range(K):
+                scalingTable[k][idx] = 0.0
         else:
-            raise ValueError("Population must be provided")
-
-    population = np.asarray(population, dtype=int).flatten()
-    mu_fes = np.atleast_2d(np.asarray(mu_fes, dtype=float))
-
-    nchains = len(population)
-
-    if nchains == 1:
-        N = population[0]
-        L = np.zeros(N + 1)
-        W = np.zeros(N + 1)
-        X = np.zeros(N + 1)
-
-        for n in range(1, N + 1):
-            mu_n = mu_fes[0, n - 1] if mu_fes.shape[1] >= n else mu_fes[0, -1]
-            if mu_n > 0:
-                W[n] = (1 + L[n - 1]) / mu_n
+            # A solver failure is NOT caught: an FES table silently filled with
+            # zeros is a wrong aggregate, not a degraded one.
+            if M_queue > 0:
+                XN = pfqn_mvams(np.zeros(K), L_queue, nvec.astype(float), Z,
+                                np.ones(M_queue), mi_queue)[0]
+                XN = np.asarray(XN, dtype=float).ravel()
             else:
-                W[n] = np.inf
-            X[n] = n / W[n] if W[n] > 0 else 0
-            L[n] = X[n] * W[n]
+                XN = np.zeros(K)
+                for k in range(K):
+                    if nvec[k] > 0 and Z[k] > 0:
+                        XN[k] = nvec[k] / Z[k]
 
-        return FesResult(
-            throughput=np.array([X[N]]),
-            queue_length=np.array([L[N]]),
-            response_time=np.array([W[N]])
-        )
-    else:
-        X = np.zeros(nchains)
-        Q = np.zeros(nchains)
-        W = np.zeros(nchains)
+            for k in range(K):
+                if nvec[k] > 0:
+                    scalingTable[k][idx] = XN[k]
+                else:
+                    scalingTable[k][idx] = 0.0
 
-        for c in range(nchains):
-            N_c = population[c]
-            if N_c > 0 and mu_fes.shape[0] > c:
-                mu_n = mu_fes[c, N_c - 1] if mu_fes.shape[1] >= N_c else mu_fes[c, -1]
-                if mu_n > 0:
-                    W[c] = 1.0 / mu_n
-                    X[c] = N_c / W[c] if W[c] > 0 else 0
-                    Q[c] = X[c] * W[c]
+        for k in range(K):
+            if nvec[k] < cutoffs[k]:
+                newState = nvec.copy()
+                newState[k] += 1
+                newIdx = int(ljd_linearize(newState, cutoffs)) - 1
+                if not visited[newIdx]:
+                    stateQueue.append(newState)
 
-        return FesResult(throughput=X, queue_length=Q, response_time=W)
+    if verbose:
+        print(f'Computed throughputs for {nStates} states.')
+
+    return scalingTable
 
 
-def fes_build_isolated(sn, subsystem_nodes: np.ndarray) -> Dict[str, Any]:
+def fes_build_isolated(sn, subsetIndices, stochCompS):
     """
-    Build an isolated subsystem for FES analysis.
+    Build the data of the isolated subnetwork of a station subset.
+
+    Port of matlab/src/api/fes/fes_build_isolated.m. Per-class visit ratios
+    are the stationary distributions of the per-class routing matrices read
+    off the stochastic complement ``stochCompS`` of the subset; demands are
+    visits times service times, normalised by the visits of the first station
+    of the subset.
 
     Args:
-        sn: Network structure
-        subsystem_nodes: Node indices belonging to the subsystem
+        sn: Network structure (NetworkStruct)
+        subsetIndices: 0-based station indices of the subset (M_sub,)
+        stochCompS: stochastic complement of sn.rt on the subset rows/columns
+            ((M_sub*K) x (M_sub*K)), ordered station-major, class-minor
 
     Returns:
-        Dictionary with subsystem parameters
+        Tuple (L, mi, visits, isDelay): demands (M_sub x K), servers (M_sub,)
+        with inf for Delay, visit ratios (M_sub x K), Delay flags (M_sub,).
     """
-    subsystem_nodes = np.asarray(subsystem_nodes, dtype=int).flatten()
+    from ...lang.base import NodeType
+    from ...constants import GlobalConstants
 
-    stations = []
-    for node in subsystem_nodes:
-        if hasattr(sn, 'nodeToStation') and sn.nodeToStation[node] >= 0:
-            stations.append(sn.nodeToStation[node])
+    FineTol = GlobalConstants.FineTol
+    subsetIndices = np.asarray(subsetIndices, dtype=int).ravel()
+    stochCompS = np.atleast_2d(np.asarray(stochCompS, dtype=float))
+    K = int(sn.nclasses)
+    M_sub = len(subsetIndices)
+    rates = np.asarray(sn.rates, dtype=float)
+    nservers = np.asarray(sn.nservers, dtype=float).ravel()
+    stationToNode = np.asarray(sn.stationToNode).ravel()
 
-    stations = np.array(stations, dtype=int)
+    L = np.zeros((M_sub, K))
+    mi = np.zeros(M_sub)
+    isDelay = np.zeros(M_sub, dtype=bool)
 
-    if len(stations) == 0:
-        return {'D': np.array([]), 'Z': np.array([]), 'N': np.array([]), 'nservers': np.array([])}
+    for i in range(M_sub):
+        origIdx = int(subsetIndices[i])
+        nodeIdx = int(stationToNode[origIdx])
+        nodeType = sn.nodetype[nodeIdx]
 
-    if hasattr(sn, 'proc') and sn.proc is not None:
-        D = np.zeros((len(stations), sn.nclasses))
-        for i, ist in enumerate(stations):
-            for r in range(sn.nclasses):
-                if sn.proc[ist, r] is not None:
-                    D[i, r] = sn.proc[ist, r].get('mean', 0)
-    else:
-        D = np.zeros((len(stations), sn.nclasses))
+        if nodeType == NodeType.DELAY:
+            isDelay[i] = True
+            mi[i] = np.inf
+        else:
+            isDelay[i] = False
+            mi[i] = nservers[origIdx]
+            if np.isnan(mi[i]) or mi[i] < 1:
+                mi[i] = 1.0
 
-    Z = np.zeros(sn.nclasses)
-    if hasattr(sn, 'nodetype'):
-        from ...lang.base import NodeType
-        for node in subsystem_nodes:
-            if sn.nodetype[node] == NodeType.DELAY:
-                ist = sn.nodeToStation[node]
-                if ist >= 0 and hasattr(sn, 'proc'):
-                    for r in range(sn.nclasses):
-                        if sn.proc[ist, r] is not None:
-                            Z[r] += sn.proc[ist, r].get('mean', 0)
+    visits = np.zeros((M_sub, K))
 
-    N = sn.njobs if hasattr(sn, 'njobs') else np.zeros(sn.nclasses)
-    nservers = sn.nservers[stations] if hasattr(sn, 'nservers') else np.ones(len(stations))
+    for k in range(K):
+        P_k = np.zeros((M_sub, M_sub))
+        for i in range(M_sub):
+            rowIdx = i * K + k
+            for j in range(M_sub):
+                colIdx = j * K + k
+                if rowIdx < stochCompS.shape[0] and colIdx < stochCompS.shape[1]:
+                    P_k[i, j] = stochCompS[rowIdx, colIdx]
 
-    return {
-        'D': D,
-        'Z': Z,
-        'N': N,
-        'nservers': nservers,
-        'stations': stations
-    }
+        for i in range(M_sub):
+            rowSum = np.sum(P_k[i, :])
+            if rowSum > FineTol and abs(rowSum - 1) > FineTol:
+                P_k[i, :] = P_k[i, :] / rowSum
+            elif rowSum < FineTol:
+                P_k[i, i] = 1.0
+
+        I = np.eye(M_sub)
+        e = np.ones((M_sub, 1))
+        A = I - P_k.T + (e @ e.T) / M_sub
+
+        if np.linalg.matrix_rank(A) == M_sub:
+            pi_k = np.linalg.solve(A, e / M_sub).ravel()
+        else:
+            pi_k = np.ones(M_sub) / M_sub
+
+        pi_k = np.maximum(pi_k, 0)
+        if np.sum(pi_k) > 0:
+            pi_k = pi_k / np.sum(pi_k)
+        else:
+            pi_k = np.ones(M_sub) / M_sub
+
+        visits[:, k] = pi_k
+
+    for i in range(M_sub):
+        origIdx = int(subsetIndices[i])
+        for k in range(K):
+            rate = rates[origIdx, k]
+            if np.isnan(rate) or rate <= 0 or np.isinf(rate):
+                L[i, k] = 0.0
+            else:
+                serviceTime = 1.0 / rate
+                L[i, k] = visits[i, k] * serviceTime
+
+    for k in range(K):
+        if visits[0, k] > 0:
+            L[:, k] = L[:, k] / visits[0, k]
+
+    return L, mi, visits, isDelay
 
 
 from .map_fes import (

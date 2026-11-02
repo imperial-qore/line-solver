@@ -31,7 +31,7 @@ PH = sn.proc;
 % the tables sn_to_qrf_blocking derives. see _kb/06-solver-catalog.md
 refusal = ba_method_refusal(sn, options.method, options);
 if ~isempty(refusal)
-    line_error(mfilename, '%s', refusal);
+    line_error('LINE:unsupported:Structure', mfilename, '%s', refusal);
 end
 [alpha_sn, ~, ~, qrfPeak] = sn_to_qrf_alpha(sn);
 
@@ -134,7 +134,7 @@ switch options.method
         if isempty(qp)
             [blk, blkMsg] = sn_to_qrf_blocking(sn, options);
             if ~isempty(blkMsg)
-                line_error(mfilename, ['qrf.bas.mmi cannot be applied to this model: %s ' ...
+                line_error('LINE:unsupported:Structure', mfilename, ['qrf.bas.mmi cannot be applied to this model: %s ' ...
                     'Supply options.config.qrf_params explicitly to override the derivation.'], blkMsg);
             end
             qp = blk;
@@ -153,7 +153,7 @@ switch options.method
             % derivation serves both rather than only the LP arm.
             [blk, blkMsg] = sn_to_qrf_blocking(sn, options);
             if ~isempty(blkMsg)
-                line_error(mfilename, ['qrf.bas.mem cannot be applied to this model: %s ' ...
+                line_error('LINE:unsupported:Structure', mfilename, ['qrf.bas.mem cannot be applied to this model: %s ' ...
                     'Supply options.config.qrf_params explicitly to override the derivation.'], blkMsg);
             end
             qp = blk;
@@ -183,7 +183,7 @@ switch options.method
         if isempty(qp)
             [blk, blkMsg] = sn_to_qrf_blocking(sn, options);
             if ~isempty(blkMsg)
-                line_error(mfilename, ['qrf.bas.bethe cannot be applied to this model: %s ' ...
+                line_error('LINE:unsupported:Structure', mfilename, ['qrf.bas.bethe cannot be applied to this model: %s ' ...
                     'Supply options.config.qrf_params explicitly to override the derivation.'], blkMsg);
             end
             qp = blk;
@@ -213,7 +213,7 @@ switch options.method
         [UN_qrf, QN_qrf] = derive_qn_from_bounds(result.U(:)', M, N, S, PH, sn);
 
     otherwise
-        line_error(mfilename, 'Unknown QRF method: %s', options.method);
+        line_error('LINE:unsupported:Method', mfilename, 'Unknown QRF method: %s', options.method);
 end
 
 % The alpha-free arms return no BN because their alpha is identically 1, and
@@ -421,7 +421,7 @@ end
 % setClassCapacity and the reachable population in, which sn.cap alone does not.
 [Fcap, ~, capMsg] = sn_to_qrf_capacity(sn);
 if ~isempty(capMsg)
-    line_error(mfilename, 'The ''%s'' method cannot be applied: %s', options.method, capMsg);
+    line_error('LINE:unsupported:Structure', mfilename, 'The ''%s'' method cannot be applied: %s', options.method, capMsg);
 end
 params.F = Fcap;
 
@@ -445,7 +445,7 @@ if needBlocking && isempty(qp)
     % as long as the tables had to be invented; they do not, so they are built.
     [blk, blkMsg] = sn_to_qrf_blocking(sn, options);
     if ~isempty(blkMsg)
-        line_error(mfilename, ['The ''%s'' method cannot be applied to this model: %s ' ...
+        line_error('LINE:unsupported:Structure', mfilename, ['The ''%s'' method cannot be applied to this model: %s ' ...
             'Supply options.config.qrf_params explicitly to override the derivation.'], ...
             options.method, blkMsg);
     end
@@ -466,7 +466,7 @@ elseif ~isempty(qp)
         required_bas = {'f', 'MR', 'BB', 'MM', 'MM1', 'ZZ', 'ZM'};
         for idx = 1:length(required_bas)
             if ~isfield(qp, required_bas{idx})
-                line_error(mfilename, 'qrf_params must contain field ''%s'' for qrf.bas method.', required_bas{idx});
+                line_error('LINE:input:Option', mfilename, 'qrf_params must contain field ''%s'' for qrf.bas method.', required_bas{idx});
             end
         end
     end

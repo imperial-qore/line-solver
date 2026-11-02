@@ -18,7 +18,7 @@ function [G,V] = pfqn_lcfsqn_ca(alpha,beta,N)
 % [G,V] = PFQN_LCFSQN_CA(ALPHA, BETA, N)
 % Convolution algorithm for multiclass LCFS queueing networks
 %
-% This function computes the normalizing constant for a 2-station closed
+% Computes the normalizing constant for a 2-station closed
 % queueing network with:
 %   - Station 1: LCFS (Last-Come-First-Served, non-preemptive)
 %   - Station 2: LCFS-PR (LCFS with Preemption-Resume)

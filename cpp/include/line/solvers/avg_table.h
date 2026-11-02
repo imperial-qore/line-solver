@@ -49,6 +49,13 @@ struct AvgTable {
     std::vector<double> ListCost;
     /** The reference's own warning text, empty when it did not warn. */
     std::string warning;
+    /**
+     * Confidence half-widths of the six metric columns, row for row; EMPTY unless
+     * `SolverOptions::confint` asked for them and the engine reports them (JMT, LDES).
+     */
+    std::vector<double> QLenCI, UtilCI, RespTCI, ResidTCI, ArvRCI, TputCI;
+    /** Whether the half-width columns are filled. */
+    bool has_ci() const { return !QLenCI.empty(); }
 
     /** One cell of the table, by station and class NAME; NaN when absent. */
     double get(const std::string& column, const std::string& station,
@@ -90,6 +97,79 @@ struct AvgTable {
 };
 
 std::ostream& operator<<(std::ostream& out, const AvgTable& table);
+
+/**
+ * `getAvgQLenTable()`, `getAvgUtilTable()`, `getAvgRespTTable()`, `getAvgTputTable()`: the Station and
+ * JobClass columns of `getAvgTable` with ONE metric column, row for row, as `getAvgMetricTable.m` builds them.
+ */
+struct AvgMetricTable {
+    std::vector<std::string> Station, JobClass;
+    /** The metric's values, aligned with the rows; `metric` names the column (QLen, Util, RespT, Tput). */
+    std::vector<double> Value;
+    std::string metric;
+    std::size_t size() const { return Station.size(); }
+    bool empty() const { return Station.empty(); }
+};
+
+/** The one-metric view of `table`, keeping every row of it. */
+inline AvgMetricTable avg_metric_view(const AvgTable& table, const std::string& metric) {
+    AvgMetricTable v;
+    v.Station = table.Station;
+    v.JobClass = table.JobClass;
+    v.Value = table.column(metric);
+    v.metric = metric;
+    return v;
+}
+
+/**
+ * `getAvgSysTable()`: one row per CHAIN, the cycle time and the completing throughput at
+ * the chain's reference station, as `@NetworkSolver/getAvgSysTable.m` reports them.
+ */
+struct AvgSysTable {
+    std::vector<std::string> Chain, JobClasses;
+    std::vector<double> SysRespT, SysTput;
+    /** Print the chain table. */
+    void print(std::ostream& out) const;
+    void print() const;
+    std::size_t size() const { return Chain.size(); }
+    bool empty() const { return Chain.empty(); }
+};
+
+std::ostream& operator<<(std::ostream& out, const AvgSysTable& table);
+
+/**
+ * `getAvgChainTable`: the station table aggregated by CHAIN, one row per (station, chain),
+ * row-major over (station, chain) and with no row filter, as `@NetworkSolver/getAvgChainTable.m`.
+ */
+struct AvgChainTable {
+    std::vector<std::string> Station, Chain, JobClasses;
+    std::vector<double> QLen, Util, RespT, ResidT, ArvR, Tput;
+    /** Print the station-chain table. */
+    void print(std::ostream& out) const;
+    void print() const;
+    std::size_t size() const { return Station.size(); }
+    bool empty() const { return Station.empty(); }
+};
+
+std::ostream& operator<<(std::ostream& out, const AvgChainTable& table);
+
+/**
+ * `getAvgFJTable()`: one row per (Fork/Join pair, class) with a nonzero metric, the fork-join SECTION
+ * metrics of `fjFixedPoint.m` (MVA, NC, Fluid), JMT and LDES. FJRespT is the time from the Fork to the
+ * matching Join, FJTput the throughput through the pair, FJQLen the jobs inside it. Empty on a model
+ * without a Fork/Join pair and for a solver that does not compute them.
+ */
+struct AvgFJTable {
+    std::vector<std::string> Fork, Join, JobClass;
+    std::vector<double> FJQLen, FJRespT, FJTput;
+    /** Print the labelled pair-class table. */
+    void print(std::ostream& out) const;
+    void print() const;
+    std::size_t size() const { return Fork.size(); }
+    bool empty() const { return Fork.empty(); }
+};
+
+std::ostream& operator<<(std::ostream& out, const AvgFJTable& table);
 
 /** `SolverBA(model, method).getBoundsTable()`. */
 struct BoundsTable {

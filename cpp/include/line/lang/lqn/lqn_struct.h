@@ -374,6 +374,30 @@ struct LqnStruct {
         if (type[idx] == LqnElement::TASK) return parent[idx];
         return parent[parent[idx]];
     }
+
+    /**
+     * Servers of the host of element `idx` that its work can reach: the divisor of every
+     * LQN Util column (SolverLN, SolverLQNS, SolverLDES). It is maxmult capped by the
+     * declared multiplicity, and 1 at an infinite server or where there is no host.
+     */
+    double host_reach_mult(std::size_t idx) const {
+        std::size_t cur = idx;
+        for (std::size_t hops = 0; hops <= nidx; ++hops) {
+            if (cur < 1 || cur > nidx || cur >= type.size()) return 1.0;
+            if (type[cur] == LqnElement::HOST) {
+                // An INF host is never divided, whatever multiplicity a reader stored for it.
+                if (cur < sched.size() && sched[cur] == SchedStrategy::INF) return 1.0;
+                double m = cur < mult.size() ? mult[cur] : 1.0;
+                if (cur < maxmult.size() && maxmult[cur] > 0.0 && maxmult[cur] < m) m = maxmult[cur];
+                // A host stored with multiplicity MaxInt is unbounded and divides by 1, as in MATLAB.
+                return (m > 0.0 && std::isfinite(m) && m < line::lang::GlobalConstants::MaxInt) ? m : 1.0;
+            }
+            const std::size_t p = cur < parent.size() ? parent[cur] : 0;
+            if (p == 0 || p == cur) return 1.0;
+            cur = p;
+        }
+        return 1.0;
+    }
 };
 
 }  // namespace lqn

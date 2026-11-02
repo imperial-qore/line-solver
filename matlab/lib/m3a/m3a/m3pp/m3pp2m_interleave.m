@@ -3,6 +3,22 @@ function s = m3pp2m_interleave(m3pps)
 
 L = length(m3pps);
 
+% a one-phase component is a marked Poisson flow (what m3pp2m_fitc returns when
+% the flow is not overdispersed): it switches no level and fires at every level
+deg = cellfun(@(x) size(x{1},1) == 1, m3pps);
+if all(deg)
+    s = cell(1,2);
+    s{1} = 0;
+    for i = 1:L
+        for j = 1:(size(m3pps{i},2)-2)
+            s{end+1} = m3pps{i}{2+j}; %#ok<AGROW>
+        end
+    end
+    s{2} = sum(cell2mat(s(3:end)));
+    s{1} = -s{2};
+    return
+end
+
 symbolic = 0;
 for i = 1:L
     if map_issym(m3pps{i})
@@ -16,13 +32,15 @@ if symbolic
 else
     r = zeros(2,L);
 end
-r(1,L) = m3pps{L}{1}(1,2);
-for i = (L-1):-1:1
-    r(1,i) = m3pps{i}{1}(1,2) - sum(r(1,(i+1):end));
+for i = L:-1:1
+    if ~deg(i)
+        r(1,i) = m3pps{i}{1}(1,2) - sum(r(1,(i+1):end));
+    end
 end
-r(2,1) = m3pps{1}{1}(2,1);
-for i = 2:L
-    r(2,i) = m3pps{i}{1}(2,1) - sum(r(2,1:(i-1)));
+for i = 1:L
+    if ~deg(i)
+        r(2,i) = m3pps{i}{1}(2,1) - sum(r(2,1:(i-1)));
+    end
 end
 
 M = 0;

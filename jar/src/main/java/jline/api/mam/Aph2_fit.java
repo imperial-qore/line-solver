@@ -16,7 +16,7 @@ public final class Aph2_fit {
     /**
      * Fits an acyclic phase-type (APH) distribution with two phases (APH(2)) to match the given moments of a random variable.
      *
-     * This method attempts to fit an APH(2) distribution based on the first three moments (M1, M2, M3) of the distribution.
+     * Attempts to fit an APH(2) distribution based on the first three moments (M1, M2, M3) of the distribution.
      * If a valid APH(2) distribution cannot be directly obtained, the method adjusts the moments and retries the fitting process.
      * If the fitting still fails, it throws an exception indicating that feasibility could not be restored.
      *

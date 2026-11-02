@@ -137,16 +137,6 @@ public class MatrixMethodODE implements FirstOrderDifferentialEquations {
     }
 
     /**
-     * The mass in service, i.e. theta(x) of Ruuskanen et al., PEVA 151 (2021):
-     * eq. (12) without smoothing, eq. (26)-(27) with an exponent set.
-     *
-     * <p>The analyzer reads the metrics off this same theta: eq. (23) takes the
-     * utilization from the share the ODE integrated, so U and T must not revert
-     * to the hard min() after a smoothed solve. The state multiplier is NOT
-     * applied here, since the throughput scales by it while the utilization
-     * does not.</p>
-     */
-    /**
      * Turns on the variance-carrying saturation term and declares which states
      * belong to INF stations, which carry no min() to close at all.
      */
@@ -157,6 +147,16 @@ public class MatrixMethodODE implements FirstOrderDifferentialEquations {
         }
     }
 
+    /**
+     * The mass in service, i.e. theta(x) of Ruuskanen et al., PEVA 151 (2021):
+     * eq. (12) without smoothing, eq. (26)-(27) with an exponent set.
+     *
+     * <p>The analyzer reads the metrics off this same theta: eq. (23) takes the
+     * utilization from the share the ODE integrated, so U and T must not revert
+     * to the hard min() after a smoothed solve. The state multiplier is NOT
+     * applied here, since the throughput scales by it while the utilization
+     * does not.</p>
+     */
     public Matrix theta(Matrix x) {
         MatrixEquation calculateSumXQa = new MatrixEquation();
         calculateSumXQa.alias(x, "x", SQ, "SQ", GlobalConstants.FineTol, "distribZero");
@@ -181,7 +181,11 @@ public class MatrixMethodODE implements FirstOrderDifferentialEquations {
             double sVal = SQa.get(i, 0);
             if (smoothed && !(isInfState != null && i < isInfState.length && isInfState[i])) {
                 double pVal = pQa.get(i, 0);
-                double ghatVal = 1.0 / FastMath.pow(1 + FastMath.pow(sumVal / sVal, pVal), 1.0 / pVal);
+                double r = sumVal / sVal;
+                // Above capacity use (1/r) / (1 + r^-p)^(1/p): the same value, but r^p overflows for large p
+                double ghatVal = r > 1
+                        ? (1.0 / r) / FastMath.pow(1 + FastMath.pow(1.0 / r, pVal), 1.0 / pVal)
+                        : 1.0 / FastMath.pow(1 + FastMath.pow(r, pVal), 1.0 / pVal);
                 theta.set(i, 0, Double.isNaN(ghatVal) ? 0.0 : xVal * ghatVal);
             } else if (smoothed) {
                 theta.set(i, 0, xVal);

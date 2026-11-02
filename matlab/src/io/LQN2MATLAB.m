@@ -26,7 +26,9 @@ function varargout = LQN2MATLAB(varargin)
 %   MODEL = LQN2MATLAB(FILENAME)
 %   MODEL = LQN2MATLAB(FILENAME, MODELNAME)
 %
-% parses a .lqnx/.xml layered model and, when MODELNAME is given, renames it.
+% parses a .lqnx/.xml layered model (or SRVN text: a .in file, or a .lqn/.xml/.lqnx
+% whose first non-blank character is not '<', see srvn_is_file) and, when MODELNAME is
+% given, renames it.
 %
 % See also QN2MATLAB, LQN2JAVA, LINE2MATLAB, LayeredNetwork.parseXML
 
@@ -34,7 +36,7 @@ function varargout = LQN2MATLAB(varargin)
 % All rights reserved.
 
 if nargin < 1
-    line_error(mfilename, 'LQN2MATLAB requires a LayeredNetwork or a file name.');
+    line_error('LINE:input:Argument', mfilename, 'LQN2MATLAB requires a LayeredNetwork or a file name.');
 end
 first = varargin{1};
 if isa(first, 'LayeredNetwork')
@@ -45,7 +47,7 @@ if isa(first, 'LayeredNetwork')
 elseif ischar(first) || isstring(first)
     varargout{1} = lqn2matlab_load(varargin{:});
 else
-    line_error(mfilename, sprintf(['LQN2MATLAB expects a LayeredNetwork (code generation) ', ...
+    line_error('LINE:input:Argument', mfilename, sprintf(['LQN2MATLAB expects a LayeredNetwork (code generation) ', ...
         'or a .lqnx/.xml file name (loading), got a %s.'], class(first)));
 end
 end
@@ -56,14 +58,19 @@ function model = lqn2matlab_load(filename, modelName)
 filename = char(filename);
 [~,~,fext] = fileparts(filename);
 switch lower(fext)
-    case {'.lqnx','.xml'}
-        model = LayeredNetwork.parseXML(filename, false);
+    case {'.lqnx','.xml','.lqn','.in'}
+        % SRVN text (.in, or any of these that does not open with '<') goes through srvn2lqnx
+        if strcmpi(fext, '.in') || (exist(filename, 'file') == 2 && srvn_is_file(filename))
+            model = LayeredNetwork.parseSRVN(filename, false);
+        else
+            model = LayeredNetwork.parseXML(filename, false);
+        end
         if nargin < 2 || isempty(modelName)
             [~, modelName] = fileparts(filename); % parseXML names the model after the full path
         end
         model.setName(char(modelName));
     otherwise
-        line_error(mfilename, 'File extension must be .lqnx or .xml');
+        line_error('LINE:input:Format', mfilename, 'File extension must be .lqnx, .xml, .lqn or .in');
 end
 end
 
@@ -80,7 +87,7 @@ ownsFid = false;
 if ischar(fid) || isstring(fid)
     fid = fopen(char(fid), 'w');
     if fid < 0
-        line_error(mfilename, 'Cannot open the output file for writing.');
+        line_error('LINE:external:FileSystem', mfilename, 'Cannot open the output file for writing.');
     end
     ownsFid = true;
 end
@@ -446,7 +453,7 @@ if id == RoutingStrategy.RROBIN
 elseif id == RoutingStrategy.JSQ
     s = 'RoutingStrategy.JSQ';
 else
-    line_error(mfilename, sprintf('Call groups carry RROBIN or JSQ; routing strategy %d cannot be written out.', id));
+    line_error('LINE:unsupported:Routing', mfilename, sprintf('Call groups carry RROBIN or JSQ; routing strategy %d cannot be written out.', id));
 end
 end
 
@@ -548,7 +555,7 @@ if isscalar(v)
     return
 end
 if ndims(v) > 2 %#ok<ISMAT>
-    line_error(mfilename, 'LQN2MATLAB cannot write an array of more than two dimensions.');
+    line_error('LINE:unsupported:Structure', mfilename, 'LQN2MATLAB cannot write an array of more than two dimensions.');
 end
 rows = cell(1, size(v,1));
 for i = 1:size(v,1)

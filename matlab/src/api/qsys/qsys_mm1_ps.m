@@ -53,7 +53,7 @@ end
 
 alpha = 1 - sum(lambda ./ mu);
 if alpha <= 0
-    line_error(mfilename, sprintf('System is unstable: utilization %.6f >= 1', 1 - alpha));
+    line_error('LINE:numerical:Instability', mfilename, sprintf('System is unstable: utilization %.6f >= 1', 1 - alpha));
 end
 
 W = zeros(1, R);

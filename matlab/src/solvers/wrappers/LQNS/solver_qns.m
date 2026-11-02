@@ -50,7 +50,7 @@ if any(sn.nservers>1 & sn.nservers<Inf)
     % the same one @SolverLQNS/supportsModelMethod asks.
     [msok, msreason] = qns_multiserver_refusal(sn, options.config.multiserver);
     if ~msok
-        line_error(mfilename, '%s', msreason);
+        line_error('LINE:unsupported:Structure', mfilename, '%s', msreason);
     end
     switch options.config.multiserver
         case {'default','conway'}
@@ -206,6 +206,16 @@ for c=1:sn.nchains
                 Xchain(c) = Tchain(i,c) / Vchain(i,c);
                 break;
             end
+        end
+    end
+end
+% The Source is not written to the JMVA file, so qnsolver reports no row for
+% it and its chain throughput read 0: the Source row vanished and every ArvR
+% derived from it was 0.
+for c=1:sn.nchains
+    for i=1:sn.nstations
+        if Tchain(i,c) == 0 && Vchain(i,c) > 0
+            Tchain(i,c) = Xchain(c) * Vchain(i,c);
         end
     end
 end

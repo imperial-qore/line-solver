@@ -17,7 +17,7 @@ public final class Map_sum {
     /**
      * Computes the Markovian Arrival Process (MAP) representing the sum of n identical MAPs.
      *
-     * This method constructs a new MAP with transition matrices D0 and D1 by summing n identical MAPs
+     * Constructs a new MAP with transition matrices D0 and D1 by summing n identical MAPs
      * specified by the input MAP. The result is a larger MAP with n times the number of states in the original MAP,
      * where transitions in the resulting MAP are structured to reflect the cumulative behavior of n MAPs.
      *

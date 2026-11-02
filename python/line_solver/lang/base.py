@@ -22,6 +22,7 @@ import numpy as np
 from ..constants import (SchedStrategy, SchedStrategyType, RoutingStrategy,
                          HeteroSchedPolicy, DropStrategy, JobClassType, NodeType,
                          _strategy_name)
+from line_solver.api.io.errors import LineUnsupportedError, LineUnsupportedValueError
 
 
 class ElementType(IntEnum):
@@ -145,6 +146,23 @@ class RetrialPolicy(IntEnum):
     fromText = from_text
 
 
+def closed_reneging_refusal(classname, where=''):
+    """Refuse RENEGING on a CLOSED class (LINE:input:Model), as MATLAB closedRenegingRefusal.
+
+    A renege removes the waiting job from the network (after_event_station, EventType.RENEGE),
+    which a closed class cannot do: its population is fixed. Before this was refused, solvers
+    disagreed with no warning (CTMC dropped the transition, SSA/JMT/LDES destroyed jobs). One
+    sentence for Queue.set_patience, JobClass.set_patience and the struct refresh, which catches
+    a model built any other way (e.g. JSON).
+    """
+    from line_solver.api.io.errors import LineInputError
+    raise LineInputError(
+        'Class "%s" is closed, but reneging%s removes a waiting job from the network, which would '
+        'change a closed population. Reneging is defined for open classes only; model the abandonment '
+        'as a routing (e.g. a probabilistic exit back to the reference station) or use an open class.'
+        % (classname, where), error_id='LINE:input:Model')
+
+
 class ImpatienceType(IntEnum):
     """Enumeration of customer impatience types."""
     RENEGING = 1  # Customer abandons after joining (timer-based)
@@ -258,6 +276,12 @@ class Element(ABC):
         """Get the element name ."""
         return self._name
 
+    def set_name(self, value: str) -> None:
+        """Set the element name (explicit: the alias fallback would otherwise resolve set_name to the name STRING)."""
+        self.name = value
+
+    setName = set_name
+
     @property
     def element_type(self) -> ElementType:
         """Get the element type."""
@@ -296,19 +320,19 @@ class Element(ABC):
         Not available in the native Python implementation; the native Python
         solver operates independently of the JVM.
         """
-        raise NotImplementedError(
+        raise LineUnsupportedError(
             "to_java() is not available in the native Python implementation. "
             "The native Python solver operates independently of the JVM."
-        )
+        , error_id='LINE:unsupported:Java')
 
     def __repr__(self) -> str:
         return f"{self.__class__.__name__}('{self._name}', index={self.get_index()})"
 
     # API-parity fallback: resolve documented alias spellings
     # (snake/camel/accessor-prefix) to the implemented methods (see _aliasing.py)
-    def __getattr__(self, name):
-        from .._aliasing import alias_getattr
-        return alias_getattr(self, name)
+    __getattr__ = staticmethod(None)  # placeholder replaced below
+from .._aliasing import alias_getattr as _element_alias_getattr  # noqa: E402
+Element.__getattr__ = _element_alias_getattr
 
 
 class NetworkElement(Element):
@@ -527,6 +551,9 @@ class JobClass(NetworkElement):
             raise TypeError(
                 "impatience_type must be an ImpatienceType, got %r"
                 % (impatience_type,))
+        from .classes import ClosedClass
+        if impatience_type == ImpatienceType.RENEGING and isinstance(self, ClosedClass):
+            closed_reneging_refusal(self.name)
         self._patience_type = impatience_type
         self._patience_distribution = distribution
         self._invalidate_java()
@@ -600,8 +627,8 @@ class JobClass(NetworkElement):
 
     def setNumberOfJobs(self, njobs):
         """Set the class population; only meaningful for closed classes."""
-        raise NotImplementedError(
-            "setNumberOfJobs is only available for closed classes")
+        raise LineUnsupportedError(
+            "setNumberOfJobs is only available for closed classes", error_id='LINE:unsupported:OpenClass')
 
     get_number_of_jobs = getNumberOfJobs
     set_number_of_jobs = setNumberOfJobs
@@ -858,9 +885,20 @@ class Node(NetworkElement):
                 if d_par < 1:
                     raise ValueError("SQ parameter d must be a positive integer")
                 if len(params) >= 2 and params[1] is not None and int(params[1]) != 0:
-                    raise ValueError(
-                        "SQ with dispatcher memory is not supported. Only SQ(d) is available.")
+                    raise LineUnsupportedValueError(
+                        "SQ with dispatcher memory is not supported. Only SQ(d) is available.", error_id='LINE:unsupported:RoutingStrategy_SQ')
                 self._routing_params[jobclass] = (d_par,)
+            elif strategy_value == RoutingStrategy.PROB.value and len(params) >= 2:
+                # The (destination, probability) pair is what the struct builder
+                # merges into the routing matrix (node._prob_routing). Stored only
+                # as a routing PARAMETER, as it was here, a Router on an add_link
+                # topology kept its default even split: set_prob_routing(c, q1,
+                # 0.8) split 0.5/0.5 with no warning.
+                destination, prob = params[0], float(params[1])
+                if not hasattr(self, '_prob_routing') or self._prob_routing is None:
+                    self._prob_routing = {}
+                self._prob_routing.setdefault(jobclass, {})[destination] = prob
+                self._routing_params[jobclass] = params
             elif strategy_value == RoutingStrategy.WRROBIN.value and len(params) >= 2:
                 destination, weight = params[0], params[1]
                 # see _kb/01-model-classes.md (Enumerations) for rationale
@@ -1060,9 +1098,19 @@ class StatefulNode(Node):
             return {}
         return self._prob_routing.get(jobclass, {})
 
+    def _split_candidate_states(self, value):
+        """Several stacked candidate initial states become the space the prior weights, with probability 1 on the first."""
+        value = np.array(value)
+        if value.ndim == 2 and value.shape[0] > 1:
+            self._state_space = value.copy()
+            self._state_prior = np.zeros(value.shape[0])
+            self._state_prior[0] = 1.0
+            return value[0, :].copy()
+        return value
+
     def setState(self, value: np.ndarray) -> None:
         """Set current state ."""
-        self._state = np.array(value)
+        self._state = self._split_candidate_states(value)
         self._state_explicitly_set = True
         self._invalidate_java()
         # Invalidate the model struct so _refresh_state() runs again
@@ -1183,10 +1231,11 @@ class Station(StatefulNode):
         Set number of servers.
 
         Args:
-            value: Number of servers (1, >1, or np.inf for infinite)
+            value: Number of servers (0, 1, >1, or np.inf for infinite). Zero is a station that never
+                completes a job, which traps any closed chain visiting it (see sn_zero_capacity).
         """
-        if value < 1 and not np.isinf(value):
-            raise ValueError(f"[{self.name}] Number of servers must be >= 1, got {value}")
+        if value < 0 and not np.isinf(value):
+            raise ValueError(f"[{self.name}] Number of servers must be >= 0, got {value}")
         self._number_of_servers = value
         self._invalidate_java()
         self._invalidate_struct()
@@ -1261,6 +1310,38 @@ class Station(StatefulNode):
     def get_class_capacity(self, jobclass: JobClass) -> float:
         """Get per-class capacity limit."""
         return self._class_capacity.get(jobclass, self._capacity)
+
+    def set_chain_capacity(self, values) -> None:
+        """Cap the jobs of each chain at this station: every class of chain c gets capacity values[c].
+
+        A class the station does not serve is left unbounded, and the station capacity becomes the smaller of its
+        current value and the sum of the class caps. Twin of MATLAB Station.setChainCapacity; a cap above the chain
+        population is reduced to it when the struct is refreshed (see Network.refresh_capacity).
+        """
+        sn = self._model.get_struct()
+        values = np.atleast_1d(np.asarray(values, dtype=float)).ravel()
+        nchains = int(sn.nchains)
+        if values.size != nchains:
+            raise ValueError("[%s] set_chain_capacity requires a capacity value for each of the %d chains, got %d."
+                             % (self.name, nchains, values.size))
+        classes = self._model.get_classes()
+        disabled = getattr(self, 'is_service_disabled', None)
+        caps = []
+        for c in range(nchains):
+            for r in np.asarray(sn.inchain[c]).ravel().astype(int):
+                jc = classes[r]
+                cap = float('inf') if (callable(disabled) and disabled(jc)) else float(values[c])
+                if cap <= 0 and not np.isinf(cap):
+                    raise ValueError(f"[{self.name}] Class capacity must be > 0, got {cap}")
+                self._class_capacity[jc] = cap
+                if cap > 0:
+                    caps.append(cap)
+        total = float(np.sum(caps)) if caps else float('inf')
+        self.capacity = min(total, self._capacity)
+        self._invalidate_java()
+        self._invalidate_struct()
+
+    setChainCapacity = set_chain_capacity
 
     def set_load_dependence(self, alpha: np.ndarray) -> None:
         """

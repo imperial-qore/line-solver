@@ -298,7 +298,7 @@ Mamap22FsFitResult<T> mamap22_fit_fs_multiclass(
                 hi = std::min(hi, std::max(a, b));
             }
             if (!(lo <= hi))
-                throw NumericError(
+                throw NumericError(ErrorKind{"Infeasible"},
                     "mamap22_fit_fs_multiclass: the non-canonical forward fit has an empty "
                     "feasible interval for this (p, F)");
             double x = dv(F[0]);
@@ -334,7 +334,7 @@ Mamap22FsFitResult<T> mamap22_fit_fs_multiclass(
                     hi = std::min(hi, std::max(a, b));
                 }
                 if (!(lo <= hi))
-                    throw NumericError(
+                    throw NumericError(ErrorKind{"Infeasible"},
                         "mamap22_fit_fs_multiclass: the degenerate forward fit has an empty "
                         "feasible interval for this (p, F)");
                 double x = dv(F[0]);
@@ -368,7 +368,7 @@ Mamap22FsFitResult<T> mamap22_fit_fs_multiclass(
                                                p1 * p1 - (1.0 - p1) * (1.0 - p1)));
             const double hi = p1 * p1;
             if (lo > hi)
-                throw NumericError(
+                throw NumericError(ErrorKind{"Infeasible"},
                     "mamap22_fit_fs_multiclass: the sigma repair of the gamma < 0 degeneracy is "
                     "infeasible for this (p, r1)");
             double s11 = dv(S(0, 0));
@@ -399,7 +399,7 @@ Mamap22FsFitResult<T> mamap22_fit_fs_multiclass(
         finish(q1, q2, q3);
         return out;
     }
-    throw UnsupportedError(
+    throw UnsupportedError(ErrorKind{"Infeasible"},
         "mamap22_fit_fs_multiclass: the closed-form forward-plus-sigma inverse is infeasible for "
         "these targets, and the reference's repair solves a NONCONVEX bilinear program with "
         "YALMIP's bmibnb, a spatial branch-and-bound returning a GLOBAL optimum. That solver is "
@@ -458,7 +458,7 @@ Mmap<T> mamap22_fit_gamma_fs(const T& M1, const T& M2, const T& M3, const T& GAM
         }
     }
     if (!have)
-        throw NumericError(
+        throw NumericError(ErrorKind{"Infeasible"},
             "mamap22_fit_gamma_fs: no AMAP(2) form admits a feasible forward-plus-sigma marking "
             "for these targets");
     return best;

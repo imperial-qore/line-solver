@@ -8,10 +8,8 @@ function [bool, reason] = fluid_qsys_admits(sn, method)
 % of the network drift, so they cannot answer any other shape. Three of them
 % are limits for a queue customers ABANDON and need a reneging patience law;
 % three need a finite server count (the Erlang formula of 'mol', the sqrt(n)
-% fluctuation of 'ggingi', the staffing of 'tvms'). Every rule here used to be an
-% inline error inside SOLVER_FLUID_QSYS_ANALYZER, invisible to a caller: a
-% report offered 'mol' on a Source -> Delay -> Sink model and the run stopped on
-% the infinite server count.
+% fluctuation of 'ggingi', the staffing of 'tvms'). The rules live here, not as
+% inline errors in SOLVER_FLUID_QSYS_ANALYZER, so a report can see them.
 %
 % A time-varying SERVICE law is refused too: the analyzer reads the service ccdf
 % off a stationary MAP pair and a schedule slot (NHPP/MAPt/PHt) is not one, so

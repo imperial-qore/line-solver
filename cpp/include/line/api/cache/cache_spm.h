@@ -231,7 +231,7 @@ CacheSpmResult<T> cache_spm(const Matrix<T>& gamma_in, const std::vector<int>& m
     }
 
     const T detC = detail::cache_det(C);
-    if (detC == zero) throw NumericError("cache_spm: the saddle-point Hessian is singular");
+    if (detC == zero) throw NumericError(ErrorKind{"Singular"}, "cache_spm: the saddle-point Hessian is singular");
 
     const T pi = acos(num_traits<T>::from_int(-1));
     const T s2pi = sqrt(two * pi);

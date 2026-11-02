@@ -86,7 +86,7 @@ CacheXiFpResult<T> cache_xi_fp(const Matrix<T>& gamma, const std::vector<int>& m
             T d = zero;
             for (std::size_t k = 0; k < n; ++k) d += pi0_1[k] * gamma(k, l);
             if (d == zero)
-                throw NumericError("cache_xi_fp: a list has zero aggregate access factor");
+                throw NumericError(ErrorKind{"Degenerate"}, "cache_xi_fp: a list has zero aggregate access factor");
             xi[l] = num_traits<T>::from_int(static_cast<long>(m[l])) / d;
         }
 

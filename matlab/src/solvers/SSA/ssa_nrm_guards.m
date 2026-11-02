@@ -6,8 +6,8 @@ function g = ssa_nrm_guards(sn)
 % because its explicit 'nrm' arm falls back to the serial engine with a warning
 % that names the offending construct, so it has to know WHICH test failed.
 % SSA_NRM_ELIGIBLE reads them together to answer "should the NRM be preferred".
-% SSA_NRM_REFUSAL reads only `sched`, because that is the one condition the
-% explicit arm does not fall back on.
+% SSA_NRM_REFUSAL reads only `sched` and `firingdep`, because those are the
+% two conditions the explicit arm does not fall back on.
 %
 % These were local functions of SOLVER_SSA_ANALYZER until 2026-09-05, which is
 % why the eligibility test could not be asked from a gate. Moving them here is
@@ -25,6 +25,9 @@ function g = ssa_nrm_guards(sn)
 %   immfeed no EFFECTIVE immediate feedback (sn_has_immfeed: declared AND a
 %           self-loop in sn.rt, so a declaration nothing can exercise is inert)
 %   reply   no synchronous call (REPLY signal) holds a server anywhere
+%   sdr     no state-dependent (SDR) routing, which only the serial engine reads
+%   firingdep no marking-dependent firing rate (setFiringRateDependence), which
+%           the reaction builder has no form for (SSA_FIRINGDEP_REFUSAL)
 
 % see _kb/06-solver-catalog.md for rationale (SSA NRM dispatch, EXT-source exclusion)
 allowedSched = [SchedStrategy.INF, SchedStrategy.EXT, SchedStrategy.PS, ...
@@ -99,6 +102,12 @@ g.immfeed = ~sn_has_immfeed(sn);
 % drives State.afterEventStationReply like SolverCTMC.
 g.reply = ~(isfield(sn,'replyblock') && ~isempty(sn.replyblock) && any(sn.replyblock(:) > 0));
 
+% State-dependent routing (setStateDepRouting) draws the destination from the
+% state through sn.rtfun, which the serial engine evaluates on every departure
+% (refreshSync). The NRM's routing draw reads the static sn.rtnodes, so an SDR
+% node would be simulated as plain probabilistic routing.
+g.sdr = ~(isfield(sn,'routing') && ~isempty(sn.routing) && any(sn.routing(:) == RoutingStrategy.SDR));
+
 % The NRM builds one propensity closure per reaction from the per-station
 % population slice; a global handle reads the whole population matrix, which
 % that closure does not receive. SOLVER_SSA (serial) carries the factor.
@@ -127,9 +136,11 @@ g.fcr = true;
 % it RAISED from inside the builder, which the default dispatch reached
 % unconditionally on every net; the serial engine (State.afterGlobalEvent)
 % serves all four, so they are a fallback condition and not a solver refusal.
-% A marking-dependent firing rate is NOT among them: no SSA engine applies the
-% g(marking) multiplier, and SSA_FIRINGDEP_REFUSAL refuses it under every
-% method before an engine is chosen.
+% A marking-dependent firing rate is NOT among them: the serial engine applies
+% the g(marking) multiplier (State.afterGlobalEvent, as SolverCTMC does), but
+% the explicit 'nrm' arm REFUSES it rather than falling back, so it is a field
+% of its own, `firingdep`, which SSA_NRM_REFUSAL reads as well.
+[g.firingdep, ~] = ssa_firingdep_refusal(sn);
 g.spn = true;
 if any(sn.nodetype == NodeType.Transition)
     R = sn.nclasses;

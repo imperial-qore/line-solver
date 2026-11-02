@@ -17,7 +17,7 @@ public final class Map_infgen {
     /**
      * Computes the infinitesimal generator matrix (Q) of the Continuous-Time Markov Chain (CTMC) underlying a Markovian Arrival Process (MAP).
      *
-     * This function calculates the Q matrix by summing the hidden (D0) and visible (D1) transition matrices of the MAP.
+     * Calculates the Q matrix by summing the hidden (D0) and visible (D1) transition matrices of the MAP.
      * The resulting matrix Q represents the infinitesimal generator of the CTMC, which describes the rate of transitions between states.
      *
      * @param D0 The hidden transition matrix of the MAP, representing transitions without visible events.

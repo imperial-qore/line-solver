@@ -23,6 +23,7 @@ from ...mam.dtime import (dmap_compress, dmap_compress_batch, dmap_lambda, dmap_
                           dmap_thin, dmap_is_renewal, dmap_to_dph, dph_from_dist,
                           dph_to_dmap, mg1_dt_queue, q_dt_map_map_1, q_dt_ph_ph_1)
 from ...sn.predicates import sn_is_open_model
+from line_solver.api.io.errors import LineInputError, LineUnsupportedError
 
 __all__ = ['solver_mam_dt']
 
@@ -74,7 +75,7 @@ def solver_mam_dt(sn, options, slot_length: float = 1.0) -> DTResult:
         else:
             queue_idx.append(ist)
     if source_idx is None:
-        raise RuntimeError("The discrete-time path requires an open model with a Source.")
+        raise LineUnsupportedError("The discrete-time path requires an open model with a Source.", error_id='LINE:unsupported:ClosedClass')
 
     max_num_comp = _int_config(options, 'dt_maxlevel', 1000)
     space_max = _int_config(options, 'space_max', 128)
@@ -108,14 +109,14 @@ def solver_mam_dt(sn, options, slot_length: float = 1.0) -> DTResult:
 def _assert_scope(sn):
     """Reject the model features the discrete-time path cannot represent."""
     if not sn_is_open_model(sn):
-        raise RuntimeError(
+        raise LineUnsupportedError(
             "The discrete-time path supports open models only. A closed slotted model needs a "
-            "level-dependent discrete chain, which the Q-MAM discrete-time catalogue does not cover.")
+            "level-dependent discrete chain, which the Q-MAM discrete-time catalogue does not cover.", error_id='LINE:unsupported:ClosedClass')
     if sn.nclasses > 1:
-        raise RuntimeError(
+        raise LineUnsupportedError(
             "The discrete-time path supports one class only. Independent per-class lattice sources "
             "fire in the same slot with positive probability, and a batch of simultaneous arrivals "
-            "of different classes is not an MMAP[K], which is what Q_DT_MMAPK_PHK_1 consumes.")
+            "of different classes is not an MMAP[K], which is what Q_DT_MMAPK_PHK_1 consumes.", error_id='LINE:unsupported:MultiClass')
     sched = sn.sched if isinstance(sn.sched, dict) else {}
     nservers = np.asarray(sn.nservers).flatten() if sn.nservers is not None else None
     for ist in range(sn.nstations):
@@ -123,14 +124,14 @@ def _assert_scope(sn):
         if _enum_name(s) == 'EXT':
             continue
         if _enum_name(s) != 'FCFS':
-            raise RuntimeError(
+            raise LineUnsupportedError(
                 f"Station {ist} uses scheduling {s}. The discrete-time path supports FCFS "
-                "single-server stations and the Source only.")
+                "single-server stations and the Source only.", error_id='LINE:unsupported:Scheduling')
         if nservers is not None and ist < len(nservers) and nservers[ist] > 1:
-            raise RuntimeError(
+            raise LineUnsupportedError(
                 f"Station {ist} has {nservers[ist]} servers. The discrete-time path models one "
                 "server per station: a slotted multiserver queue needs the level-dependent "
-                "boundary of Geo/Geo/c.")
+                "boundary of Geo/Geo/c.", error_id='LINE:unsupported:MultiServer')
 
 
 def _station_law(sn, ist: int, r: int, slot_length: float) -> List[np.ndarray]:
@@ -141,8 +142,8 @@ def _station_law(sn, ist: int, r: int, slot_length: float) -> List[np.ndarray]:
 
     if _enum_name(proc_type) == 'DMAP':
         if slot_length != 1.0:
-            raise RuntimeError("A DMAP is defined on its own slot, so it cannot be combined "
-                               f"with config.slotlength={slot_length}.")
+            raise LineInputError("A DMAP is defined on its own slot, so it cannot be combined "
+                               f"with config.slotlength={slot_length}.", error_id='LINE:input:Model')
         proc = sn.proc[ist][r]
         return [np.asarray(proc[0], dtype=float), np.asarray(proc[1], dtype=float)]
 
@@ -232,7 +233,7 @@ def _arrivals(SRC, DEP, P, idx, space_max):
             ARV = dmap_super(ARV, contrib)
             ARV = dmap_compress_batch(ARV, space_max)
     if ARV is None:
-        raise RuntimeError(f"Queue {idx} receives no arrivals in the discrete-time routing matrix.")
+        raise LineInputError(f"Queue {idx} receives no arrivals in the discrete-time routing matrix.", error_id='LINE:input:Model')
     return ARV
 
 

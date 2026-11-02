@@ -4,7 +4,7 @@ function [Q,U,R,T,C,X,lG,runtime,totiter,actualmethod] = solver_mva_qsys_sizebas
 % Analyzer for M/G/1 queueing systems with size-based scheduling.
 % Supports: SRPT, PSJF, FB/LAS, LRPT, SETF
 %
-% This function handles multiclass open queueing systems with size-based
+% Handles multiclass open queueing systems with size-based
 % scheduling policies using the analytical formulas from:
 %   A. Wierman and M. Harchol-Balter, "Classifying scheduling policies with
 %   respect to unfairness in an M/GI/1", SIGMETRICS 2003.
@@ -45,7 +45,7 @@ end
 
 % Check for valid parameters
 if any(lambda <= 0) || any(mu <= 0)
-    line_error(mfilename, 'Invalid arrival or service rates (must be positive).');
+    line_error('LINE:input:Model', mfilename, 'Invalid arrival or service rates (must be positive).');
 end
 
 % Compute total utilization
@@ -77,7 +77,7 @@ switch schedType
         [W, ~] = qsys_mg1_setf(lambda, mu, cs);
         actualmethod = 'mg1.setf';
     otherwise
-        line_error(mfilename, 'Unsupported scheduling type for size-based analyzer.');
+        line_error('LINE:unsupported:Scheduling', mfilename, 'Unsupported scheduling type for size-based analyzer.');
 end
 
 % Initialize result matrices

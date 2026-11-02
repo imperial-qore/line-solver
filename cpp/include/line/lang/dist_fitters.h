@@ -85,7 +85,7 @@ Distrib<T> ph_from_map(const mam::Map<T>& m, bool acyclic) {
         for (std::size_t j = 0; j < n; ++j) alpha[j] = T(m.D1(i, j) / out);
         return Distrib<T>::phase_type(alpha, m.D0, acyclic);
     }
-    throw NumericError("ph_from_map: no phase completes, so the fitted PH has no alpha");
+    throw NumericError(ErrorKind{"Degenerate"}, "ph_from_map: no phase completes, so the fitted PH has no alpha");
 }
 
 // ---------------------------------------------------------------------------
@@ -220,8 +220,8 @@ Distrib<T> cox2_fit_central(const T& mean, const T& var, const T& skew) {
         for (int k = 0; k < 2; ++k) {
             const T phi = T(one - mu2[k] * e1 + mu2[k] / mu1[k]);
             if (num_traits<T>::to_double(phi) >= 0.0 && num_traits<T>::to_double(phi) <= 1.0 &&
-                num_traits<T>::to_double(mu1[k]) >= 0.0 && num_traits<T>::to_double(mu2[k]) >= 0.0)
-                return Distrib<T>::cox2(mu1[k], mu2[k], phi);
+                num_traits<T>::to_double(mu1[k]) > 0.0 && num_traits<T>::to_double(mu2[k]) > 0.0)
+                return Distrib<T>::cox2(mu1[k], mu2[k], phi);  // strictly: SCV 1 yields a zero-rate phase 2
         }
     }
     if (num_traits<T>::to_double(scv) >= 0.5) return coxian_fit_mean_scv(mean, scv);

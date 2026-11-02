@@ -9,6 +9,8 @@ import jline.util.Maths;
 import jline.util.matrix.Matrix;
 import jline.util.matrix.MatrixCell;
 
+import jline.io.ErrorId;
+import jline.io.LineUnsupportedException;
 public final class Map_count_moment {
     private Map_count_moment() {}
 
@@ -34,55 +36,40 @@ public final class Map_count_moment {
         return results;
     }
 
-    private static double mgfunc(double z, MatrixCell MAP, double t, Matrix theta, Matrix e) {
+    private static double computeHigherOrderMoment(MatrixCell MAP, double t, Matrix theta, Matrix e, int order) {
+        // Analytic derivative of M(z) = theta*expm(D0*t + exp(z)*D1*t)*e at z=0, as in MATLAB and C++ (_kb/03-api-layer.md).
+        // B(z) = (D0+D1)t + sum_j (D1 t/j!) z^j is carried mod z^(K+1) in a block Toeplitz G; block (0,K) of expm(G) is coeff z^K.
+        if (order < 0) {
+            throw new LineUnsupportedException(ErrorId.unsupported("MomentOrder"),
+                    "map_count_moment needs a non-negative order; got order " + order);
+        }
         Matrix D0 = MAP.get(0);
         Matrix D1 = MAP.get(1);
-
-        double expZ = Math.exp(z);
-        Matrix D1_scaled = D1.scale(expZ);
-        Matrix generator = D0.add(1.0, D1_scaled);
-
-        Matrix generatorScaled = generator.scale(t);
-        Matrix expMatrix = Maths.matrixExp(generatorScaled);
-
-        Matrix temp = theta.mult(expMatrix);
-        return temp.mult(e).get(0, 0);
-    }
-
-    private static double computeHigherOrderMoment(MatrixCell MAP, double t, Matrix theta, Matrix e, int order) {
-        // Order-th derivative of the count MGF at z=0 via a consistent 5-point central
-        // stencil (mirrors MATLAB map_count_moment's numerical branch, derivest orders 1..4).
-        // The 5-point stencils are O(h^4) accurate for orders 1-2 and O(h^2) for orders 3-4;
-        // the step is chosen per order to balance truncation against floating-point rounding.
-        final int points = 5;
-        double[] weights = computeFiniteDifferenceWeights(order);
-        double h = (order <= 2) ? 1e-3 : 5e-3;
-        int offset = points / 2; // 2
-
-        double result = 0.0;
-        for (int i = 0; i < points; i++) {
-            double z = (i - offset) * h;
-            double mgf_val = mgfunc(z, MAP, t, theta, e);
-            result += weights[i] * mgf_val;
+        int n = D0.getNumRows();
+        int K = order;
+        Matrix G = new Matrix((K + 1) * n, (K + 1) * n);
+        double fact = 1.0;
+        for (int j = 0; j <= K; j++) {
+            if (j > 0) {
+                fact *= j;
+            }
+            Matrix Bj = (j == 0) ? D0.add(1.0, D1).scale(t) : D1.scale(t / fact);
+            for (int p = 0; p + j <= K; p++) {
+                int q = p + j;
+                for (int r = 0; r < n; r++) {
+                    for (int c = 0; c < n; c++) {
+                        G.set(p * n + r, q * n + c, Bj.get(r, c));
+                    }
+                }
+            }
         }
-
-        return result / Math.pow(h, (double) order);
-    }
-
-    /**
-     * Central-difference stencil weights on the 5-point grid {-2h,-h,0,h,2h} for the
-     * derivative of the given order. Only orders 1-4 are supported numerically; higher
-     * orders require symbolic differentiation (not available without a CAS).
-     */
-    private static double[] computeFiniteDifferenceWeights(int order) {
-        switch (order) {
-            case 1: return new double[]{1.0 / 12.0, -2.0 / 3.0, 0.0, 2.0 / 3.0, -1.0 / 12.0};
-            case 2: return new double[]{-1.0 / 12.0, 4.0 / 3.0, -5.0 / 2.0, 4.0 / 3.0, -1.0 / 12.0};
-            case 3: return new double[]{-0.5, 1.0, 0.0, -1.0, 0.5};
-            case 4: return new double[]{1.0, -4.0, 6.0, -4.0, 1.0};
-            default:
-                throw new UnsupportedOperationException(
-                        "map_count_moment supports numerical moments of order 1-4; got order " + order);
+        Matrix EG = Maths.matrixExp(G);
+        Matrix block = new Matrix(n, n);
+        for (int r = 0; r < n; r++) {
+            for (int c = 0; c < n; c++) {
+                block.set(r, c, EG.get(r, K * n + c));
+            }
         }
+        return fact * theta.mult(block).mult(e).get(0, 0);
     }
 }

@@ -20,6 +20,7 @@ from enum import IntEnum
 from ...pfqn.utils import pfqn_lldfun, pfqn_cdfun, pfqn_jdfun
 # Import SchedStrategy from the canonical source
 from ....lang.base import SchedStrategy
+from line_solver.api.io.errors import LineUnsupportedError, LineUnsupportedValueError
 
 SCHED_INF, SCHED_FCFS, SCHED_SIRO, SCHED_PS, SCHED_HOL, SCHED_LCFSPR, SCHED_EXT = 0, 1, 2, 3, 4, 5, 6
 
@@ -112,7 +113,7 @@ class AmvaldOptions:
     @dataclass
     class Config:
         multiserver: str = 'default'
-        # np_priority: 'cl'/'chandy-lakshmi' (default) is Chandy-Lakshmi [ChaL83] in the
+        # np_priority: 'default'/'cl' is Chandy-Lakshmi [ChaL83] in the
         # arrival-instant utilization form of Eager-Lipscomb [EagL88]; 'shadow' is Sevcik
         # [Sev77]. [ChaL83] derives it for PREEMPTIVE priority; it is applied here at
         # non-preemptive (HOL) stations.
@@ -437,6 +438,11 @@ def solver_amvald_forward(
                     if nservers[k] > 0 and not np.isinf(nservers[k]):
                         msterm[k] = 1.0 / nservers[k]
 
+    # a finite pool solver_amvald re-marked INF (servers >= jobs) serves each job at full rate
+    for k in range(M):
+        if sched.get(k, SchedStrategy.FCFS) == SchedStrategy.INF:
+            msterm[k] = 1.0
+
     # Compute class-dependent scaling term (cdterm)
     # MATLAB: solver_amvald_forward.m lines 82-104
     cdterm = np.ones((M, K))
@@ -673,23 +679,19 @@ def solver_amvald_forward(
                 if STeff[k, r] > 0:
                     ns = nservers[k]
 
-                    # Compute Uchain_r with tau correction (MATLAB line 368)
-                    Uchain_r = np.zeros_like(Uchain_in)
-                    for s_idx in range(K):
-                        if Xchain_in[s_idx] > 0:
-                            Uchain_r[:, s_idx] = Uchain_in[:, s_idx] / Xchain_in[s_idx] * (Xchain_ref[s_idx] + tau[r, s_idx])
-                        else:
-                            Uchain_r[:, s_idx] = Uchain_in[:, s_idx]
-
                     # Compute multiserver correction Bk (MATLAB lines 370-380)
                     if ns > 1 and not np.isinf(ns):
                         deltaclass_r = np.ones(K)
                         deltaclass_r[r] = deltaclass[r]
                         rho_sum = np.sum(deltaclass_r * Xchain_in * Vchain_in[k, :] * STeff[k, :])
+                        # all-servers-busy probability is a property of the station, so it reads the TOTAL utilization;
+                        # per-class rho_r^(c-1) vanishes with K classes and lets the station exceed capacity
+                        # NOT Rolia's U^c (MOL as in Franks-Woodside MASCOTS'04 eq. 5): steeper at U=1, the fixed point
+                        # stops converging on a saturated station (see _kb/06-solver-catalog.md, Bk bullet)
                         if rho_sum < 0.75:
-                            Bk = deltaclass_r * Xchain_in * Vchain_in[k, :] * STeff[k, :]
+                            Bk = np.full(K, rho_sum)
                         else:
-                            Bk = (deltaclass_r * Xchain_in * Vchain_in[k, :] * STeff[k, :]) ** (ns - 1)
+                            Bk = np.full(K, rho_sum ** (ns - 1))
                         Bk = np.where(np.isfinite(Bk), Bk, 1.0)
                     else:
                         Bk = np.ones(K)
@@ -709,14 +711,14 @@ def solver_amvald_forward(
                     else:
                         # Multiserver or non-LD: depends on config (MATLAB lines 407-437)
                         if multiserver_config == 'softmin':
-                            # Softmin: no (ns-1) serial think time term (MATLAB lines 408-421)
-                            Wchain[k, r] = STeff[k, r]
-                            if r in ocl:
-                                Wchain[k, r] += (STeff[k, r] * stationaryQlen[k, r] * Bk[r] +
-                                                np.sum(STeff[k, sd] * stationaryQlen[k, sd] * Bk[sd]))
-                            else:
-                                Wchain[k, r] += (STeff[k, r] * selfArvlQlenSeenByClosed[k, r] * Bk[r] +
-                                                np.sum(STeff[k, sd] * stationaryQlen[k, sd] * Bk[sd]))
+                            # Softmin: own service is the full S = STeff/msterm; of the n_B jobs found, softmin(n,c)-1 hold
+                            # other servers, so only (n_B+1-softmin)/n_B of the backlog queues. One class: S(1+n_B)/softmin
+                            selfQ = stationaryQlen[k, r] if r in ocl else selfArvlQlenSeenByClosed[k, r]
+                            nB = selfQ + np.sum(stationaryQlen[k, sd])
+                            Wq = STeff[k, r] * selfQ + np.sum(STeff[k, sd] * stationaryQlen[k, sd])
+                            Wchain[k, r] = STeff[k, r] / msterm[k]
+                            if nB > 0:
+                                Wchain[k, r] += Wq * max(0.0, nB + 1.0 - 1.0 / msterm[k]) / nB
                         elif multiserver_config == 'suri':
                             # Suri multiserver: W = S * (1 + L_m * suriFactor)
                             Wchain[k, r] = STeff[k, r]
@@ -750,11 +752,11 @@ def solver_amvald_forward(
                 if STeff[k, r] > 0:
                     ns = nservers[k]
                     if ns > 1 and not np.isinf(ns):
-                        raise ValueError(
+                        raise LineUnsupportedValueError(
                             f"Station {k} uses FCFSPRPRIO with {int(ns)} servers. The "
                             "preemptive-resume priority arm (priomva) is implemented for "
                             "single-server stations only; use SolverCTMC or SolverSSA for "
-                            "multiserver PRS.")
+                            "multiserver PRS.", error_id='LINE:unsupported:MultiServer')
 
                     tol = options.tol if hasattr(options, 'tol') and options.tol else 1e-6
 
@@ -786,12 +788,16 @@ def solver_amvald_forward(
                     sdprio = [c for c in nnzclasses_ehprio.get(r, []) if c != r]
 
                     tol = options.tol if hasattr(options, 'tol') and options.tol else 1e-6
+                    # softmin and suri leave STeff above S/c, so the priority utilization and residual use the per-server time
+                    STps = STeff[k, :]
+                    if ns > 1 and np.isfinite(ns) and multiserver_config in ('softmin', 'suri'):
+                        STps = STeff[k, :] / msterm[k] / ns
                     UHigherPrio = 0.0
                     for h in hprio:
                         if options.config.np_priority == 'shadow':  # Sevcik's shadow server
-                            UHigherPrio += Vchain_in[k, h] * STeff[k, h] * Xchain_ref[h]
+                            UHigherPrio += Vchain_in[k, h] * STps[h] * Xchain_ref[h]
                         else:  # Chandy-Lakshmi [ChaL83], arrival-instant utilization form of Eager-Lipscomb [EagL88]
-                            UHigherPrio += Vchain_in[k, h] * STeff[k, h] * (Xchain_ref[h] + tau[r, h])
+                            UHigherPrio += Vchain_in[k, h] * STps[h] * (Xchain_ref[h] + tau[r, h])
 
                     # MATLAB: prioScaling = min([max([options.tol,1-UHigherPrio]),1-options.tol])
                     prioScaling = max(tol, 1.0 - UHigherPrio)
@@ -815,33 +821,48 @@ def solver_amvald_forward(
                             # Closed class: use selfArvlQlenSeenByClosed
                             Wchain[k, r] += (STeff[k, r] * selfArvlQlenSeenByClosed[k, r] + sdprioQlen + npResidual) / prioScaling
                     else:
-                        # Multi-server (Seidmann, matches lines 527-542); use
+                        # Multi-server, per multiserver rule as in MATLAB; use
                         # deltaclass, not deltaclass_r, for HOL priority.
-                        if np.sum(deltaclass * Xchain_in * Vchain_in[k, :] * STeff[k, :]) < 0.75:
-                            # Light load case: Bk = utilization / ns (seidmann)
-                            Bk = (deltaclass * Xchain_in * Vchain_in[k, :] * STeff[k, :]) / ns
+                        # softmin: STeff already divides by softmin(n, c), so Bk takes no /ns
+                        # all-servers-busy is a station property: Bk reads the TOTAL utilization, the same for every class.
+                        # default/seidmann use the FCFS factor itself (arrival discount on r only, power ns-1, STeff already
+                        # per server), so a station whose classes all tie in priority reproduces FCFS exactly
+                        if multiserver_config == 'softmin':
+                            util_tot = float(np.sum(deltaclass * Xchain_in * Vchain_in[k, :] * STeff[k, :]))
                         else:
-                            # High load case: power of ns (seidmann)
-                            Bk = ((deltaclass * Xchain_in * Vchain_in[k, :] * STeff[k, :]) / ns) ** ns
+                            deltaclass_r = np.ones(K)
+                            deltaclass_r[r] = deltaclass[r]
+                            util_tot = float(np.sum(deltaclass_r * Xchain_in * Vchain_in[k, :] * STeff[k, :]))
+                        if multiserver_config == 'suri':
+                            Bk = np.ones(K)  # not used; suriFactor handles the multiserver correction
+                        elif util_tot < 0.75:
+                            Bk = np.full(K, util_tot)  # light load: Bk = utilization
+                        else:
+                            # High load case: power of ns (Rolia) for softmin, ns-1 as at FCFS otherwise
+                            Bk = np.full(K, util_tot ** ns if multiserver_config == 'softmin' else util_tot ** (ns - 1))
                         Bk = np.where(np.isfinite(Bk), Bk, 1.0)
 
                         npResidual = 0.0
                         for l in lprio:
-                            npResidual += (Vchain_in[k, l] * STeff[k, l] * (Xchain_ref[l] + tau[r, l])
-                                           * STeff[k, l] * Bk[l])
+                            npResidual += (Vchain_in[k, l] * STps[l] * (Xchain_ref[l] + tau[r, l])
+                                           * STps[l] * Bk[l])
                         sdprioQlenBk = float(np.sum(STeff[k, sdprio] * Bk[sdprio] * stationaryQlen[k, sdprio])) if sdprio else 0.0
+                        sdprioQlen = float(np.sum(STeff[k, sdprio] * stationaryQlen[k, sdprio])) if sdprio else 0.0
+                        ownQlen = stationaryQlen[k, r] if r in ocl else selfArvlQlenSeenByClosed[k, r]
 
-                        # Multi-server correction with serial think time
-                        # (1/nservers term already in STeff via msterm)
-                        Wchain[k, r] = STeff[k, r] * (ns - 1)
-                        Wchain[k, r] += STeff[k, r]  # own service is not overtaken
-
-                        if r in ocl:
-                            # Open class
-                            Wchain[k, r] += (STeff[k, r] * stationaryQlen[k, r] * Bk[r] + sdprioQlenBk + npResidual) / prioScaling
+                        if multiserver_config == 'softmin':
+                            # own service is the full S (STeff/msterm): only the backlog sees softmin(n, c), discounted by Bk
+                            Wchain[k, r] = STps[r] * ns
+                            Wchain[k, r] += (STeff[k, r] * ownQlen * Bk[r] + sdprioQlenBk + npResidual) / prioScaling
+                        elif multiserver_config == 'suri':
+                            Wchain[k, r] = STeff[k, r]
+                            Wchain[k, r] += ((STeff[k, r] * ownQlen + sdprioQlen) * suriFactor[k] + npResidual) / prioScaling
                         else:
-                            # Closed class
-                            Wchain[k, r] += (STeff[k, r] * selfArvlQlenSeenByClosed[k, r] * Bk[r] + sdprioQlenBk + npResidual) / prioScaling
+                            # Multi-server correction with serial think time
+                            # (1/nservers term already in STeff via msterm)
+                            Wchain[k, r] = STeff[k, r] * (ns - 1)
+                            Wchain[k, r] += STeff[k, r]  # own service is not overtaken
+                            Wchain[k, r] += (STeff[k, r] * ownQlen * Bk[r] + sdprioQlenBk + npResidual) / prioScaling
 
             else:
                 # Default: same as FCFS
@@ -1020,6 +1041,29 @@ def solver_amvald(
 
     classprio = _chain_priorities(sn, K)
 
+    # A station with at least as many servers as the closed jobs that can ever reach it never
+    # queues, whatever its (single-server-per-job) discipline, so the forward pass treats it
+    # as the exact delay it is. The multiserver terms err there: a 6-server FCFS station
+    # visited by 4 jobs read R = 1.177 against the exact S = 1.1085, enough to give each
+    # layer of an LQN its own chain throughput. Load-, class- and joint-dependent stations
+    # keep their own rates and are excluded. Mirrors solver_amvald.m.
+    schedfw = dict(sched)
+    _exact_delay_sched = (SchedStrategy.FCFS, SchedStrategy.SIRO, SchedStrategy.LCFS, SchedStrategy.LCFSPR,
+                          SchedStrategy.PS, SchedStrategy.HOL, SchedStrategy.FCFSPRIO, SchedStrategy.FCFSPRPRIO)
+    for k in range(M):
+        vis = (Vchain[k, :] > 0) & (STchain[k, :] > 0)
+        if not np.isfinite(nservers[k]) or not np.any(vis) or np.any(np.isinf(Nchain[vis])) \
+                or np.sum(Nchain[vis]) > nservers[k]:
+            continue
+        if sched.get(k, SchedStrategy.FCFS) not in _exact_delay_sched:
+            continue
+        has_ld = lldscaling is not None and np.size(lldscaling) > 0 and lldscaling.shape[0] > k \
+            and np.any(lldscaling[k, :] != 1)
+        has_cd = cdscaling is not None and len(cdscaling) > k and cdscaling[k] is not None
+        has_jd = jdscaling is not None and len(jdscaling) > k and jdscaling[k] is not None
+        if not has_ld and not has_cd and not has_jd:
+            schedfw[k] = SchedStrategy.INF
+
     # Initialize Q, X, U
     Uchain = np.zeros((M, K))
     Tchain = np.zeros((M, K))
@@ -1120,7 +1164,7 @@ def solver_amvald(
 
                         # Forward step at N-1_s
                         Wchain_s, STeff_s = solver_amvald_forward(
-                            M, K, nservers, schedparam, lldscaling, cdscaling, jdscaling, sched, classprio, gamma, tau,
+                            M, K, nservers, schedparam, lldscaling, cdscaling, jdscaling, schedfw, classprio, gamma, tau,
                             Xchain_ref, Qchain_s_1, Xchain_s_1, Uchain_s_1, STchain, Vchain, Nchain_s, options,
                             fjauxchain
                         )
@@ -1199,7 +1243,7 @@ def solver_amvald(
 
             # Forward step
             Wchain, STeff = solver_amvald_forward(
-                M, K, nservers, schedparam, lldscaling, cdscaling, jdscaling, sched, classprio, gamma, tau,
+                M, K, nservers, schedparam, lldscaling, cdscaling, jdscaling, schedfw, classprio, gamma, tau,
                 Xchain_ref, Qchain_1, Xchain_1, Uchain_1, STchain, Vchain, Nchain, options,
                 fjauxchain
             )

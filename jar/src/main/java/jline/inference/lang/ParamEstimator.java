@@ -4,6 +4,8 @@
  */
 package jline.inference.lang;
 
+import jline.io.ErrorId;
+import jline.io.LineUnsupportedException;
 import jline.inference.api.Infer_compute_ql_at_arrival;
 import jline.inference.api.Infer_fmlps;
 import jline.inference.api.Infer_gibbs;
@@ -498,7 +500,7 @@ public class ParamEstimator {
         List<JobClass> jobClasses = model.getJobClasses();
 
         if (!(node instanceof Queue) || sn.sched.get(sn.stations.get(((Queue) node).getStationIdx())) != SchedStrategy.PS) {
-            throw new IllegalStateException("ERPS method is only available for PS stations.");
+            throw new LineUnsupportedException(ErrorId.unsupported("SchedStrategy"), "ERPS method is only available for PS stations.");
         }
 
         double[][] avgRespT = new double[R][];
@@ -544,9 +546,42 @@ public class ParamEstimator {
         return estVal;
     }
 
+    /**
+     * Struct for evaluating the model at candidate demands. An Exp(NaN) "to be estimated" service compiles to
+     * DISABLED with a NaN rate, which the visit computation reads as a class that cannot reach the station: on an
+     * open model every visit then collapses to zero and any solver returns zero metrics. The placeholders at the
+     * given nodes get a unit mean while the struct is built, then are restored; visits do not depend on the rate
+     * value. Same rule as MATLAB's ParamEstimator.getEvalStruct.
+     */
+    private NetworkStruct evalStruct(List<Station> nodes) {
+        List<JobClass> jobClasses = model.getJobClasses();
+        List<Station> heldNodes = new ArrayList<Station>();
+        List<JobClass> heldClasses = new ArrayList<JobClass>();
+        List<Distribution> heldDists = new ArrayList<Distribution>();
+        for (Station nd : nodes) {
+            if (!(nd instanceof Queue)) continue;
+            for (JobClass jc : jobClasses) {
+                Distribution dist = ((Queue) nd).getService(jc);
+                if (dist instanceof Exp && Double.isNaN(dist.getMean())) {
+                    nd.setService(jc, new Exp(1.0));
+                    heldNodes.add(nd);
+                    heldClasses.add(jc);
+                    heldDists.add(dist);
+                }
+            }
+        }
+        if (!heldNodes.isEmpty()) model.reset();
+        NetworkStruct sn = model.getStruct(false);
+        for (int h = 0; h < heldNodes.size(); h++) {
+            heldNodes.get(h).setService(heldClasses.get(h), heldDists.get(h));
+        }
+        if (!heldNodes.isEmpty()) model.reset();
+        return sn;
+    }
+
     private Matrix estimatorEkf(List<Station> nodes) {
         Station node = nodes.get(0);
-        NetworkStruct sn = model.getStruct(false);
+        NetworkStruct sn = evalStruct(nodes.subList(0, 1));
         int R = sn.nclasses;
         List<JobClass> jobClasses = model.getJobClasses();
 
@@ -574,12 +609,17 @@ public class ParamEstimator {
         double[] x;
         if (options.x0 != null) {
             x = Arrays.copyOf(options.x0, options.x0.length);
+            boolean positive = x.length == R;
+            for (double v : x) positive &= v > 0;
+            if (!positive)
+                throw new IllegalArgumentException("ParamEstimator.ekf: x0 must contain one positive demand per class.");
         } else {
             x = new double[R];
             for (int r = 0; r < R; r++) {
                 double mx = 0;
                 for (double v : avgR[r]) if (v > mx) mx = v;
                 x[r] = Math.random() * mx;
+                if (!(x[r] > 0)) x[r] = Math.max(1e-9, 0.5 * mx);
             }
         }
         double[][] p = new double[R][R];
@@ -646,10 +686,9 @@ public class ParamEstimator {
                 x[i] = Math.min(upper, Math.max(lower, sum));
             }
 
-            double xs = 0.0;
-            for (double v : x) xs += v;
-            if (xs < 0) {
-                for (int i = 0; i < x.length; i++) x[i] = -x[i];
+            // positivity guard: a step that would make a demand non-positive shrinks the previous estimate instead
+            for (int i = 0; i < R; i++) {
+                if (!(x[i] > 0)) x[i] = (1.0 - stepBound) * xN[i];
             }
 
             double[][] IKH = new double[R][R];
@@ -695,24 +734,20 @@ public class ParamEstimator {
             if (nd instanceof Delay) {
                 for (int r = 0; r < R; r++) {
                     if (sn.njobs.get(r) < Double.MAX_VALUE / 2) {
-                        Object dist = ((Delay) nd).getService(jobClasses.get(r));
+                        Distribution dist = ((Delay) nd).getService(jobClasses.get(r));
                         if (dist != null) {
-                            try {
-                                Z[r] += (Double) dist.getClass().getMethod("getMean").invoke(dist);
-                            } catch (Exception e) {}
+                            Z[r] += dist.getMean();
                         }
                     }
                 }
             } else if (nd instanceof Source) {
                 for (int r = 0; r < R; r++) {
                     if (sn.njobs.get(r) >= Double.MAX_VALUE / 2) {
-                        Object dist = ((Source) nd).getArrivalProcess(jobClasses.get(r));
+                        Distribution dist = ((Source) nd).getArrivalProcess(jobClasses.get(r));
                         if (dist != null) {
-                            try {
-                                double mean = (Double) dist.getClass().getMethod("getMean").invoke(dist);
-                                double lambdaR = 1.0 / mean;
-                                Z[r] = P[r] / lambdaR;
-                            } catch (Exception e) {}
+                            double mean = dist.getMean();
+                            double lambdaR = 1.0 / mean;
+                            Z[r] = P[r] / lambdaR;
                         }
                     }
                 }
@@ -720,32 +755,68 @@ public class ParamEstimator {
         }
 
         int M = nodes.size();
-        List<double[]> avgQLList = new ArrayList<double[]>();
+        // per-class samples when every class has them; otherwise the aggregate, which identifies only
+        // sum_r Q(i,r), so it is shared equally by the classes (no sample tells the classes apart)
+        double[][][] qlData = new double[M][R][];
         for (int n = 0; n < M; n++) {
-            SampledMetric qlData = getAggrQLen(nodes.get(n));
-            if (qlData == null) throw new IllegalStateException("Queue-length data missing for node " + n);
-            avgQLList.add(qlData.data);
-        }
-
-        int experiments = avgQLList.get(0).length;
-        Matrix avgQL = new Matrix(M, R);
-        for (int i = 0; i < M; i++) {
-            double[] arr = avgQLList.get(i);
-            double avg = 0.0;
-            for (double v : arr) avg += v;
-            if (arr.length > 0) avg /= arr.length;
+            boolean perClass = true;
             for (int r = 0; r < R; r++) {
-                avgQL.set(i, r, avg);
+                List<SampledMetric> qr = getQLen(nodes.get(n), jobClasses.get(r));
+                if (qr.size() != 1) {
+                    perClass = false;
+                    break;
+                }
+                qlData[n][r] = qr.get(0).data;
+            }
+            if (!perClass) {
+                SampledMetric aggr = getAggrQLen(nodes.get(n));
+                if (aggr == null) {
+                    throw new IllegalStateException("Transient queue-length data for node "
+                            + model.getNodeIndex(nodes.get(n)) + " is missing.");
+                }
+                for (int r = 0; r < R; r++) {
+                    double[] shared = new double[aggr.data.length];
+                    for (int t = 0; t < shared.length; t++) shared[t] = aggr.data[t] / R;
+                    qlData[n][r] = shared;
+                }
             }
         }
 
-        Map<Integer, Matrix> visits = sn.visits;
-        return mcmcData(avgQL, visits, experiments, options.iterMax, P, Z);
+        // MATLAB stacks the M stations' samples into one column, so N counts all of them
+        int T = qlData[0][0].length;
+        int experiments = T * M;
+        Matrix avgQL = new Matrix(M, R);
+        for (int i = 0; i < M; i++) {
+            for (int r = 0; r < R; r++) {
+                double[] arr = qlData[i][r];
+                if (arr.length != T) {
+                    throw new IllegalArgumentException("Sampled metrics have different number of samples, "
+                            + "use interpolate() before starting this estimation algorithm.");
+                }
+                double avg = 0.0;
+                for (double v : arr) avg += v;
+                avgQL.set(i, r, avg / T);
+            }
+        }
+
+        // visit ratio of each class at each estimated node, to turn demands into mean service times;
+        // visits{c} rows are STATEFUL indices, which coincide with MATLAB's station index on these models
+        NetworkStruct esn = evalStruct(nodes);
+        Matrix V = new Matrix(M, R);
+        for (int n = 0; n < M; n++) {
+            int isf = (int) esn.nodeToStateful.get(model.getNodeIndex(nodes.get(n)));
+            for (int r = 0; r < R; r++) {
+                int c = 0;
+                while (esn.chains.get(c, r) == 0) c++;
+                V.set(n, r, esn.visits.get(c).get(isf, r));
+            }
+        }
+        return mcmcData(avgQL, V, experiments, options.iterMax, P, Z);
     }
 
     private Matrix estimatorMle(List<Station> nodes) {
         Station node = nodes.get(0);
-        final NetworkStruct sn = model.getStruct(false);
+        final NetworkStruct sn = evalStruct(nodes.subList(0, 1));
         final int R = sn.nclasses;
         List<JobClass> jobClasses = model.getJobClasses();
 
@@ -831,7 +902,7 @@ public class ParamEstimator {
         List<JobClass> jobClasses = model.getJobClasses();
 
         if (sn.sched.get(sn.stations.get(node.getStationIdx())) != SchedStrategy.PS) {
-            throw new IllegalStateException("MLPS method is only available for PS stations.");
+            throw new LineUnsupportedException(ErrorId.unsupported("SchedStrategy"), "MLPS method is only available for PS stations.");
         }
 
         boolean hasOpen = false;
@@ -928,7 +999,7 @@ public class ParamEstimator {
         List<JobClass> jobClasses = model.getJobClasses();
 
         if (sn.sched.get(sn.stations.get(node.getStationIdx())) != SchedStrategy.PS) {
-            throw new IllegalStateException("FMLPS method is only available for PS stations.");
+            throw new LineUnsupportedException(ErrorId.unsupported("SchedStrategy"), "FMLPS method is only available for PS stations.");
         }
 
         boolean hasOpen = false;
@@ -955,8 +1026,10 @@ public class ParamEstimator {
         for (int r = 0; r < R; r++) {
             SampledMetric arvData = getArvR(node, jobClasses.get(r));
             if (arvData == null) throw new IllegalStateException("Arrival data missing for class " + r);
+            if (!arvData.isTrace()) throw new IllegalStateException("FMLPS requires trace-format data.");
             SampledMetric rtData = getRespT(node, jobClasses.get(r));
             if (rtData == null) throw new IllegalStateException("Response time data missing for class " + r);
+            if (!rtData.isTrace()) throw new IllegalStateException("FMLPS requires trace-format data.");
 
             for (int i = 0; i < rtData.data.length; i++) {
                 rtAll.add(rtData.data[i]);
@@ -1038,24 +1111,20 @@ public class ParamEstimator {
             if (nd instanceof Delay) {
                 for (int r = 0; r < R; r++) {
                     if (sn.njobs.get(r) < Double.MAX_VALUE / 2) {
-                        Object dist = ((Delay) nd).getService(jobClasses.get(r));
+                        Distribution dist = ((Delay) nd).getService(jobClasses.get(r));
                         if (dist != null) {
-                            try {
-                                Z[r] += (Double) dist.getClass().getMethod("getMean").invoke(dist);
-                            } catch (Exception e) {}
+                            Z[r] += dist.getMean();
                         }
                     }
                 }
             } else if (nd instanceof Source) {
                 for (int r = 0; r < R; r++) {
                     if (sn.njobs.get(r) >= Double.MAX_VALUE / 2) {
-                        Object dist = ((Source) nd).getArrivalProcess(jobClasses.get(r));
+                        Distribution dist = ((Source) nd).getArrivalProcess(jobClasses.get(r));
                         if (dist != null) {
-                            try {
-                                double mean = (Double) dist.getClass().getMethod("getMean").invoke(dist);
-                                double lambdaR = 1.0 / mean;
-                                Z[r] = N[r] / lambdaR;
-                            } catch (Exception e) {}
+                            double mean = dist.getMean();
+                            double lambdaR = 1.0 / mean;
+                            Z[r] = N[r] / lambdaR;
                         }
                     }
                 }
@@ -1133,7 +1202,7 @@ public class ParamEstimator {
         for (int r = 0; r < R; r++) {
             for (int s = 0; s < R; s++) {
                 if (r != s && sn.csmask.get(r, s) > 0) {
-                    throw new IllegalArgumentException(
+                    throw new LineUnsupportedException(ErrorId.unsupported("ClassSwitch"), 
                             "The variational estimator does not support class switching.");
                 }
             }
@@ -1155,7 +1224,7 @@ public class ParamEstimator {
                     || ss == SchedStrategy.SIRO || ss == SchedStrategy.LCFS) {
                 sched[i] = 1;
             } else {
-                throw new IllegalArgumentException(
+                throw new LineUnsupportedException(ErrorId.unsupported("SchedStrategy"), 
                         "The variational estimator does not support scheduling " + ss
                                 + " at station " + (i + 1) + ".");
             }
@@ -1200,7 +1269,7 @@ public class ParamEstimator {
         }
         if (P == 0) {
             throw new IllegalArgumentException(
-                    "No station-class pair with a positive service rate was selected.");
+                    "No station-class pair with a positive service rate was selected: the variational estimator centres its Gamma priors on the current rates, so give each unknown service an initial guess instead of NaN.");
         }
 
         int narcs = arcList.size();
@@ -1350,24 +1419,20 @@ public class ParamEstimator {
             if (nd instanceof Delay) {
                 for (int r = 0; r < R; r++) {
                     if (sn.njobs.get(r) < Double.MAX_VALUE / 2) {
-                        Object dist = ((Delay) nd).getService(jobClasses.get(r));
+                        Distribution dist = ((Delay) nd).getService(jobClasses.get(r));
                         if (dist != null) {
-                            try {
-                                Z[r] += (Double) dist.getClass().getMethod("getMean").invoke(dist);
-                            } catch (Exception e) {}
+                            Z[r] += dist.getMean();
                         }
                     }
                 }
             } else if (nd instanceof Source) {
                 for (int r = 0; r < R; r++) {
                     if (sn.njobs.get(r) >= Double.MAX_VALUE / 2) {
-                        Object dist = ((Source) nd).getArrivalProcess(jobClasses.get(r));
+                        Distribution dist = ((Source) nd).getArrivalProcess(jobClasses.get(r));
                         if (dist != null) {
-                            try {
-                                double mean = (Double) dist.getClass().getMethod("getMean").invoke(dist);
-                                double lambdaR = 1.0 / mean;
-                                Z[r] = (double) Nopen / lambdaR;
-                            } catch (Exception e) {}
+                            double mean = dist.getMean();
+                            double lambdaR = 1.0 / mean;
+                            Z[r] = (double) Nopen / lambdaR;
                         }
                     }
                 }
@@ -1402,17 +1467,14 @@ public class ParamEstimator {
             }
         }
 
-        Object P = eqModel.initRoutingMatrix();
+        RoutingMatrix P = eqModel.initRoutingMatrix();
         List<Node> nodeList = new ArrayList<Node>();
         nodeList.add(eqDelay);
         nodeList.add(eqQueue);
         for (int r = 0; r < R; r++) {
-            try {
-                java.lang.reflect.Method setM = P.getClass().getMethod("set", JobClass.class, Object.class);
-                setM.invoke(P, eqClasses[r], Network.serialRouting(nodeList));
-            } catch (Exception e) {}
+            P.set(eqClasses[r], Network.serialRouting(nodeList));
         }
-        eqModel.link((RoutingMatrix) P);
+        eqModel.link(P);
 
         return new Pair<Network, Queue>(eqModel, eqQueue);
     }
@@ -1470,8 +1532,8 @@ public class ParamEstimator {
         for (int c = 0; c < R; c++) {
             double[] xPert = Arrays.copyOf(x, x.length);
             xPert[c] += delta;
-            NetworkStruct snPert = model.getStruct(true);
-            double[] hPert = getPredictedMeasurement(xPert, R, snPert, stIdx, solverAnalyzer);
+            // sn, not a fresh model struct: the latter would lose the visits of Exp(NaN) placeholders
+            double[] hPert = getPredictedMeasurement(xPert, R, sn, stIdx, solverAnalyzer);
             for (int i = 0; i <= R; i++) {
                 Hx[i][c] = (hPert[i] - h0[i]) / delta;
             }
@@ -1479,24 +1541,46 @@ public class ParamEstimator {
         return Hx;
     }
 
-    private Matrix mcmcData(Matrix avgQL, Map<Integer, Matrix> visits, int experiments, int iterMax,
+    private Matrix mcmcData(Matrix avgQL, Matrix V, int experiments, int iterMax,
                              double[] P, double[] Z) {
         int M = avgQL.getNumRows();
         int R = avgQL.getNumCols();
+        int N = experiments;
         int S = 100;
 
-        String mciVariant = "imci";
-        double maxQL = 0.0;
+        // a demand cannot exceed 1/X(c) (unit utilization), and X(c) is at least
+        // (P(c)-sum_i Q(i,c))/Z(c) when the rest of the population thinks at Z(c)
+        double upper = 0.0;
         for (int i = 0; i < M; i++) {
             for (int j = 0; j < R; j++) {
-                if (avgQL.get(i, j) > maxQL) maxQL = avgQL.get(i, j);
+                if (avgQL.get(i, j) > upper) upper = avgQL.get(i, j);
             }
         }
-        double thetaStep = maxQL / 400;
-        List<Double> stepsList = new ArrayList<Double>();
-        for (double t = 0.0; t <= maxQL; t += thetaStep) stepsList.add(t);
-        double[] steps = new double[stepsList.size()];
-        for (int i = 0; i < steps.length; i++) steps[i] = stepsList.get(i);
+        for (int c = 0; c < R; c++) {
+            double qc = 0.0;
+            for (int i = 0; i < M; i++) qc += avgQL.get(i, c);
+            if (Z[c] > 0 && P[c] > qc) {
+                upper = Math.max(upper, Z[c] / (P[c] - qc));
+            }
+        }
+        double thetaStep = upper / 400;
+        // same lattice as MATLAB's 0:thetaStep:upper
+        int nsteps = (int) Math.floor(upper / thetaStep + 1e-10) + 1;
+        double[] steps = new double[nsteps];
+        for (int st = 0; st < nsteps; st++) steps[st] = st * thetaStep;
+        double logPrior = Math.log(thetaStep / upper);
+
+        Matrix popMatrix = new Matrix(1, R);
+        Matrix thinkMatrix = new Matrix(1, R);
+        double latticeSize = 1.0;
+        for (int c = 0; c < R; c++) {
+            popMatrix.set(0, c, P[c]);
+            thinkMatrix.set(0, c, Z[c]);
+            latticeSize *= P[c] + 1;
+        }
+        // exact convolution while the population lattice is small, else pfqn_nc
+        boolean exactG = latticeSize <= 1e4;
+        jline.solvers.SolverOptions ncOptions = jline.solvers.nc.SolverNC.defaultOptions();
 
         double[][][] theta = new double[S + 1][M][R];
 
@@ -1506,38 +1590,26 @@ public class ParamEstimator {
             for (int i = 0; i < M; i++) sampleTheta[i] = Arrays.copyOf(theta[s][i], R);
             for (int i = 0; i < M; i++) {
                 for (int c = 0; c < R; c++) {
-                    Matrix thetaMatrix = new Matrix(M, R);
-                    for (int ii = 0; ii < M; ii++) {
-                        for (int cc = 0; cc < R; cc++) {
-                            thetaMatrix.set(ii, cc, sampleTheta[ii][cc]);
-                        }
-                    }
-                    Matrix popMatrix = new Matrix(1, R);
-                    for (int cc = 0; cc < R; cc++) popMatrix.set(0, cc, P[cc]);
-                    Matrix thinkMatrix = new Matrix(1, R);
-                    for (int cc = 0; cc < R; cc++) thinkMatrix.set(0, cc, Z[cc]);
-
-                    Object gResult = jline.api.pfqn.nc.Pfqn_mci.pfqn_mci(thetaMatrix, popMatrix, thinkMatrix, experiments, mciVariant);
-                    double logG;
-                    try {
-                        java.lang.reflect.Field lGf = gResult.getClass().getField("lG");
-                        java.lang.reflect.Field Gf = gResult.getClass().getField("G");
-                        Object lGv = lGf.get(gResult);
-                        if (lGv != null && Double.isFinite(((Number) lGv).doubleValue())) {
-                            logG = ((Number) lGv).doubleValue();
-                        } else {
-                            logG = Math.log(((Number) Gf.get(gResult)).doubleValue() + 1e-15);
-                        }
-                    } catch (Exception ex) {
-                        logG = 0.0;
-                    }
-                    double logPrior = Math.log(thetaStep / maxQL);
-
                     double[] logPosteriors = new double[steps.length];
                     for (int st = 0; st < steps.length; st++) {
                         double stepTheta = steps[st];
-                        logPosteriors[st] = experiments * avgQL.get(i, c) * Math.log(stepTheta + 1e-15) -
-                                experiments * logG + logPrior;
+                        // the normalizing constant is a function of the candidate
+                        // demand, so it is evaluated with theta(i,c) set to it
+                        Matrix candTheta = new Matrix(M, R);
+                        for (int ii = 0; ii < M; ii++) {
+                            for (int cc = 0; cc < R; cc++) {
+                                candTheta.set(ii, cc, sampleTheta[ii][cc]);
+                            }
+                        }
+                        candTheta.set(i, c, stepTheta);
+                        double lG;
+                        if (exactG) {
+                            lG = jline.api.pfqn.nc.Pfqn_ca.pfqn_ca(candTheta, popMatrix, thinkMatrix).lG;
+                        } else {
+                            lG = jline.api.pfqn.nc.Pfqn_nc.pfqn_nc(new Matrix(1, R), candTheta, popMatrix,
+                                    thinkMatrix, ncOptions, false).lG;
+                        }
+                        logPosteriors[st] = N * avgQL.get(i, c) * Math.log(stepTheta) - N * lG + logPrior;
                     }
 
                     double maxLogPost = Double.NEGATIVE_INFINITY;
@@ -1566,35 +1638,21 @@ public class ParamEstimator {
             }
         }
 
-        if (visits != null) {
-            for (int s = 0; s <= S; s++) {
-                for (int i = 0; i < M; i++) {
-                    for (int c = 0; c < R; c++) {
-                        Matrix chainVisits = visits.get(c);
-                        if (chainVisits != null) {
-                            double visitVal = chainVisits.get(i + 1, c);
-                            if (visitVal != 0.0) {
-                                theta[s][i][c] /= visitVal;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        int cutoff = S / 2;
-        Matrix thetaAvg = new Matrix(M, R);
+        // posterior mean of the demands over the second half of the chain (MATLAB theta(cutoff:end), with
+        // cutoff = round(S/2) as a 1-based row of the S+1 stored samples), divided by the visit ratios
+        int cutoff = (int) Math.round(S / 2.0) - 1;
+        Matrix demEst = new Matrix(M, R);
         for (int i = 0; i < M; i++) {
             for (int c = 0; c < R; c++) {
                 double sum = 0.0;
                 for (int s = cutoff; s <= S; s++) {
                     sum += theta[s][i][c];
                 }
-                thetaAvg.set(i, c, sum / (S - cutoff + 1));
+                demEst.set(i, c, sum / (S - cutoff + 1) / V.get(i, c));
             }
         }
 
-        return thetaAvg;
+        return demEst;
     }
 
     private double[][] invertMatrix(double[][] A) {
@@ -1646,7 +1704,7 @@ public class ParamEstimator {
         if ("ubo".equals(method)) return "ArvR (per-class) + RespT (per-class) + Util (aggregate)";
         if ("erps".equals(method)) return "RespT (per-class) + QLen (aggregate, conditional on class arrivals). PS stations only.";
         if ("ekf".equals(method)) return "RespT (per-class) + Util (aggregate). Sequential/recursive estimation.";
-        if ("mcmc".equals(method)) return "QLen (aggregate). Gibbs sampling with MCMC. Open/mixed via closed equivalence.";
+        if ("mcmc".equals(method)) return "QLen (per-class, or aggregate shared equally by the classes). Gibbs sampling with MCMC. Open/mixed via closed equivalence.";
         if ("mle".equals(method)) return "ArvR (per-class) + RespT (per-class) + Util (aggregate)";
         if ("mlps".equals(method)) return "ArvR (per-class, trace) + RespT (per-class, trace). PS stations only.";
         if ("fmlps".equals(method)) return "ArvR (per-class, trace) + RespT (per-class, trace). PS stations only.";

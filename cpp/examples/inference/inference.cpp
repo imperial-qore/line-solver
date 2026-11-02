@@ -20,7 +20,7 @@
  * Gibbs, MLPS and FMLPS adapters around their existing API leaves.
  *
  * THE SYNTHETIC DATA. Every reference script draws its samples from numpy,
- * whose Mersenne Twister has no C++ counterpart, and eight of the seventeen do
+ * whose Mersenne Twister has no C++ counterpart, and six of the seventeen do
  * not even seed it, so their own numbers change from run to run. Where an
  * estimator needs individual observations the realized draws are carried as
  * literals, with the call and seed named. Otherwise the examples carry the
@@ -372,12 +372,15 @@ void est_ekf_closed() {
     model_line(m);
 
     const std::size_t n = 100;
-    // np.random.seed(1): arvr = 1.5 - rand(n)*0.1, so the mean structure is 1.45.
-    const std::vector<double> arvr = filled(n, 1.45);
+    // Closed model at the true demand 0.4: exact MVA gives X = 2/(0.4*(1+2/7)+1) with N=2, Z=1.
+    // np.random.seed(1): arvr = X*(1 - rand(n)*0.01), so the mean structure is 0.995*X;
+    // U = 0.4*X and R = N/X - Z.
+    const double X = 2.0 / (0.4 * (1.0 + 2.0 / 7.0) + 1.0);
+    const std::vector<double> arvr = filled(n, 0.995 * X);
     std::vector<double> util(n, 0.0), respt(n, 0.0);
     for (std::size_t i = 0; i < n; ++i) {
         util[i] = 0.4 * arvr[i];
-        respt[i] = 0.4 / (1.0 - util[i]);
+        respt[i] = 2.0 / arvr[i] - 1.0;
     }
     sampled("ArvR", "Queue1", "Class1", arvr);
     sampled("RespT", "Queue1", "Class1", respt);
@@ -389,9 +392,9 @@ void est_ekf_closed() {
     std::printf("Estimated demand: [[%.8f]]\n", ekf(0, 0));
     std::printf("\n=== autoMethod selection ===\n");
     infer::ParamEstimator automatic(m);
+    // Throughput and utilization alone select ubr, the regression U = sum_r X_r*D_r, which holds in
+    // any network; ubo, chosen once RespT is added, fits the open law R = D/(1-U) and is biased here
     automatic.add_samples(infer::SampledMetric(lang::MetricType::ArvR, timestamps(n), arvr,
-                                                queue, 1));
-    automatic.add_samples(infer::SampledMetric(lang::MetricType::RespT, timestamps(n), respt,
                                                 queue, 1));
     automatic.add_samples(
         infer::SampledMetric(lang::MetricType::Util, timestamps(n), util, queue));
@@ -409,11 +412,14 @@ void est_ekf_open() {
     model_line(m);
 
     const std::size_t n = 100;
-    // Deterministic part only: the reference adds randn noise from an UNSEEDED stream.
+    // Deterministic part only: the reference adds seeded randn noise to arvr.
+    // M/M/1 at the true demand 0.4: U = lambda*D and R = D/(1-U).
     const std::vector<double> arvr = filled(n, 1.0);
-    const std::vector<double> util = filled(n, 0.4);
-    std::vector<double> respt(n, 0.0);
-    for (std::size_t i = 0; i < n; ++i) respt[i] = 0.4 / (1.0 - util[i]);
+    std::vector<double> util(n, 0.0), respt(n, 0.0);
+    for (std::size_t i = 0; i < n; ++i) {
+        util[i] = 0.4 * arvr[i];
+        respt[i] = 0.4 / (1.0 - util[i]);
+    }
     sampled("ArvR", "Queue1", "Class1", arvr);
     sampled("RespT", "Queue1", "Class1", respt);
     sampled("Util", "Queue1", "(aggr)", util);
@@ -519,16 +525,17 @@ void est_mcmc_closed() {
 /** `est_mle_open.py`: maximum likelihood over an MVA prediction, two open classes. */
 void est_mle_open() {
     std::size_t delay = 0, queue = 0;
-    Net m = open4(SchedStrategy::FCFS, {D::exp_mean(1.0), D::exp_mean(1.0)},
+    Net m = open4(SchedStrategy::PS, {D::exp_mean(1.0), D::exp_mean(1.0)},
                   {Exp(1.0), Exp(0.5)}, delay, queue);
     model_line(m);
 
     const std::size_t n = 100;
-    // Deterministic part only: the reference adds randn noise from an UNSEEDED stream.
+    // Deterministic part only: the reference adds seeded randn noise to the arrival rates.
+    // PS station: U = sum_r lambda_r*D_r and R_r = D_r/(1-U), at the true demands (0.1, 0.3).
     const std::vector<double> a1 = filled(n, 1.0), a2 = filled(n, 0.5);
-    const std::vector<double> util = filled(n, 0.25);
-    std::vector<double> r1(n, 0.0), r2(n, 0.0);
+    std::vector<double> util(n, 0.0), r1(n, 0.0), r2(n, 0.0);
     for (std::size_t i = 0; i < n; ++i) {
+        util[i] = 0.1 * a1[i] + 0.3 * a2[i];
         r1[i] = 0.1 / (1.0 - util[i]);
         r2[i] = 0.3 / (1.0 - util[i]);
     }
@@ -666,6 +673,9 @@ void est_vi_closed() {
 /**
  * `est_trace_closed.py`: the three trace-driven estimators on one PS station.
  *
+ * The trace is uniform draws, not sampled from the model, so there is no true
+ * demand to recover and the three estimators are expected to disagree.
+ *
  * THE GIBBS NUMBER WILL NOT MATCH THE REFERENCE DIGIT FOR DIGIT and is not
  * meant to. The estimator draws its test set and each coordinate update from a
  * uniform stream; the port takes an explicit `McRng` instead of reproducing
@@ -715,7 +725,7 @@ void est_trace_closed() {
     const Matrix<double> gibbs = run_trace("gibbs");
     std::printf("Gibbs demand: Class1=%.4f\n", gibbs(0, 0));
 
-    std::printf("\n=== Comparison (true demand ~ 0.5) ===\n");
+    std::printf("\n=== Comparison (synthetic trace, no ground truth) ===\n");
     std::printf("MLPS:  %.4f\n", mlps(0, 0));
     std::printf("FMLPS: %.4f\n", fmlps(0, 0));
     std::printf("Gibbs: %.4f\n", gibbs(0, 0));
@@ -846,15 +856,21 @@ void est_ubo_variants_closed() {
     Net m = closed2({1.0, 3.0}, delay, queue);
     model_line(m);
 
+    // The data sit at the closed model's own steady state at the true demands (0.1, 0.3); the
+    // reference perturbs each series by a seeded +/-1%, this port carries the mean structure.
+    m.set_service(queue, 1, D::exp_mean(0.1));
+    m.set_service(queue, 2, D::exp_mean(0.3));
+    mva::MvaOptions mva_options;
+    Matrix<double> init;
+    const mva::AvgResult<double> truth =
+        mva::solver_mva_run_analyzer(m.get_struct(), mva_options, init);
+    m.set_service(queue, 1, unestimated());
+    m.set_service(queue, 2, unestimated());
+
     const std::size_t n = 1000;
-    // np.random.seed(1): arvr1 = 2 - rand*0.15 and arvr2 = 1 - rand*0.15.
-    const std::vector<double> a1 = filled(n, 1.925), a2 = filled(n, 0.925);
-    std::vector<double> util(n, 0.0), r1(n, 0.0), r2(n, 0.0);
-    for (std::size_t i = 0; i < n; ++i) {
-        util[i] = 0.1 * a1[i] + 0.3 * a2[i];
-        r1[i] = 0.1 / (1.0 - util[i]);
-        r2[i] = 0.3 / (1.0 - util[i]);
-    }
+    const std::vector<double> a1 = filled(n, truth.TN(1, 0)), a2 = filled(n, truth.TN(1, 1));
+    const std::vector<double> util = filled(n, truth.UN(1, 0) + truth.UN(1, 1));
+    const std::vector<double> r1 = filled(n, truth.RN(1, 0)), r2 = filled(n, truth.RN(1, 1));
     sampled("ArvR", "Queue1", "Class1", a1);
     sampled("ArvR", "Queue1", "Class2", a2);
     sampled("RespT", "Queue1", "Class1", r1);
@@ -867,6 +883,7 @@ void est_ubo_variants_closed() {
     std::printf("\n=== MLE Estimator ===\n");
     const Matrix<double> mle = run_observation_estimator(
         m, "mle", queue, timestamps(n), {a1, a2}, {r1, r2}, util, {0.1, 0.3});
+    // UBO fits the open law R = D/(1-U), so closed-network data bias it; MLE evaluates the closed model
     std::printf("\n=== Comparison ===\n");
     std::printf("True demands: Class1=0.1000, Class2=0.3000\n");
     std::printf("UBO:  Class1=%.4f, Class2=%.4f\n", ubo(0, 0), ubo(0, 1));

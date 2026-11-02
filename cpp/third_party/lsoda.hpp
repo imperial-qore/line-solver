@@ -41,7 +41,9 @@
 #include <array>
 #include <cassert>
 #include <cmath>
+#include <cstdarg>
 #include <cstddef>
+#include <cstdio>
 #include <iostream>
 #include <memory>
 #include <vector>
@@ -69,6 +71,17 @@ inline std::ostream& lsoda_diag() {
     static std::ostream discard(nullptr);
     std::ostream* s = lsoda_diagnostic_stream();
     return s ? *s : discard;
+}
+/** printf-style twin of lsoda_diag() for the messages that kept their original fprintf form. */
+inline void lsoda_diagf(const char* fmt, ...) {
+    std::ostream* s = lsoda_diagnostic_stream();
+    if (!s) return;
+    char buf[512];
+    va_list ap;
+    va_start(ap, fmt);
+    std::vsnprintf(buf, sizeof buf, fmt, ap);
+    va_end(ap);
+    *s << buf;
 }
 
 
@@ -544,13 +557,13 @@ inline void LSODA::lsoda(LSODA_ODE_SYSTEM_TYPE f, const size_t neq, vector<doubl
         return;
     }
     if (itask < 1 || itask > 5) {
-        fprintf(stderr, "[lsoda] illegal itask = %d\n", itask);
+        lsoda_diagf("[lsoda] illegal itask = %d\n", itask);
         terminate(istate);
         throw runtime_error("LSODA failed to compute.");
         return;
     }
     if (init == 0 && (*istate == 2 || *istate == 3)) {
-        fprintf(stderr, "[lsoda] istate > 1 but lsoda not initialized\n");
+        lsoda_diagf("[lsoda] istate > 1 but lsoda not initialized\n");
         terminate(istate);
         return;
     }
@@ -718,12 +731,12 @@ inline void LSODA::lsoda(LSODA_ODE_SYSTEM_TYPE f, const size_t neq, vector<doubl
             if (itol_ == 2 || itol_ == 4)
                 atoli = atol_[i];
             if (rtoli < 0.) {
-                fprintf(stderr, "[lsoda] rtol = %g is less than 0.\n", rtoli);
+                lsoda_diagf("[lsoda] rtol = %g is less than 0.\n", rtoli);
                 terminate(istate);
                 return;
             }
             if (atoli < 0.) {
-                fprintf(stderr, "[lsoda] atol = %g is less than 0.\n", atoli);
+                lsoda_diagf("[lsoda] atol = %g is less than 0.\n", atoli);
                 terminate(istate);
                 return;
             }
@@ -748,8 +761,8 @@ inline void LSODA::lsoda(LSODA_ODE_SYSTEM_TYPE f, const size_t neq, vector<doubl
         if (itask == 4 || itask == 5) {
             tcrit = rworks[0];
             if ((tcrit - tout) * (tout - *t) < 0.) {
-                fprintf(
-                    stderr, "[lsoda] itask = 4 or 5 and tcrit behind tout\n");
+                lsoda_diagf(
+                    "[lsoda] itask = 4 or 5 and tcrit behind tout\n");
                 terminate(istate);
                 return;
             }
@@ -820,8 +833,7 @@ inline void LSODA::lsoda(LSODA_ODE_SYSTEM_TYPE f, const size_t neq, vector<doubl
             tdist = fabs(tout - *t);
             w0 = max(fabs(*t), fabs(tout));
             if (tdist < 2. * LINE_LSODA_ETA * w0) {
-                fprintf(stderr,
-                    "[lsoda] tout too close to t to start integration\n ");
+                lsoda_diagf("[lsoda] tout too close to t to start integration\n ");
                 terminate(istate);
                 return;
             }
@@ -874,8 +886,7 @@ inline void LSODA::lsoda(LSODA_ODE_SYSTEM_TYPE f, const size_t neq, vector<doubl
             if ((tn_ - tout) * h_ >= 0.) {
                 intdy(tout, 0, y, &iflag);
                 if (iflag != 0) {
-                    fprintf(stderr,
-                        "[lsoda] trouble from intdy, itask = %d, tout = %g\n",
+                    lsoda_diagf("[lsoda] trouble from intdy, itask = %d, tout = %g\n",
                         itask, tout);
                     terminate(istate);
                     return;
@@ -891,8 +902,7 @@ inline void LSODA::lsoda(LSODA_ODE_SYSTEM_TYPE f, const size_t neq, vector<doubl
         case 3:
             tp = tn_ - hu * (1. + 100. * LINE_LSODA_ETA);
             if ((tp - tout) * h_ > 0.) {
-                fprintf(stderr,
-                    "[lsoda] itask = %d and tout behind tcur - hu\n", itask);
+                lsoda_diagf("[lsoda] itask = %d and tout behind tcur - hu\n", itask);
                 terminate(istate);
                 return;
             }
@@ -903,22 +913,21 @@ inline void LSODA::lsoda(LSODA_ODE_SYSTEM_TYPE f, const size_t neq, vector<doubl
         case 4:
             tcrit = rworks[0];
             if ((tn_ - tcrit) * h_ > 0.) {
-                fprintf(
-                    stderr, "[lsoda] itask = 4 or 5 and tcrit behind tcur\n");
+                lsoda_diagf(
+                    "[lsoda] itask = 4 or 5 and tcrit behind tcur\n");
                 terminate(istate);
                 return;
             }
             if ((tcrit - tout) * h_ < 0.) {
-                fprintf(
-                    stderr, "[lsoda] itask = 4 or 5 and tcrit behind tout\n");
+                lsoda_diagf(
+                    "[lsoda] itask = 4 or 5 and tcrit behind tout\n");
                 terminate(istate);
                 return;
             }
             if ((tn_ - tout) * h_ >= 0.) {
                 intdy(tout, 0, y, &iflag);
                 if (iflag != 0) {
-                    fprintf(stderr,
-                        "[lsoda] trouble from intdy, itask = %d, tout = %g\n",
+                    lsoda_diagf("[lsoda] trouble from intdy, itask = %d, tout = %g\n",
                         itask, tout);
                     terminate(istate);
                     return;
@@ -933,8 +942,7 @@ inline void LSODA::lsoda(LSODA_ODE_SYSTEM_TYPE f, const size_t neq, vector<doubl
             if (itask == 5) {
                 tcrit = rworks[0];
                 if ((tn_ - tcrit) * h_ > 0.) {
-                    fprintf(stderr,
-                        "[lsoda] itask = 4 or 5 and tcrit behind tcur\n");
+                    lsoda_diagf("[lsoda] itask = 4 or 5 and tcrit behind tcur\n");
                     terminate(istate);
                     return;
                 }
@@ -992,19 +1000,18 @@ inline void LSODA::lsoda(LSODA_ODE_SYSTEM_TYPE f, const size_t neq, vector<doubl
         if (tolsf > 0.01) {
             tolsf = tolsf * 200.;
             if (nst == 0) {
-                fprintf(stderr,
-                    "lsoda -- at start of problem, too much accuracy\n");
-                fprintf(
-                    stderr, "         requested for precision of machine,\n");
-                fprintf(
-                    stderr, "         suggested scaling factor = %g\n", tolsf);
+                lsoda_diagf("lsoda -- at start of problem, too much accuracy\n");
+                lsoda_diagf(
+                    "         requested for precision of machine,\n");
+                lsoda_diagf(
+                    "         suggested scaling factor = %g\n", tolsf);
                 terminate(istate);
                 return;
             }
-            fprintf(stderr, "lsoda -- at t = %g, too much accuracy requested\n",
+            lsoda_diagf("lsoda -- at t = %g, too much accuracy requested\n",
                 *t);
-            fprintf(stderr, "         for precision of machine, suggested\n");
-            fprintf(stderr, "         scaling factor = %g\n", tolsf);
+            lsoda_diagf("         for precision of machine, suggested\n");
+            lsoda_diagf("         scaling factor = %g\n", tolsf);
             *istate = -2;
             terminate2(y, t);
             return;
@@ -1013,13 +1020,11 @@ inline void LSODA::lsoda(LSODA_ODE_SYSTEM_TYPE f, const size_t neq, vector<doubl
         if ((tn_ + h_) == tn_) {
             nhnil++;
             if (nhnil <= mxhnil) {
-                fprintf(stderr,
-                    "lsoda -- warning..internal t = %g and h_ = %g are\n", tn_,
+                lsoda_diagf("lsoda -- warning..internal t = %g and h_ = %g are\n", tn_,
                     h_);
-                fprintf(stderr,
-                    "         such that in the machine, t + h_ = t on the next "
+                lsoda_diagf("         such that in the machine, t + h_ = t on the next "
                     "step\n");
-                fprintf(stderr, "         solver will continue anyway.\n");
+                lsoda_diagf("         solver will continue anyway.\n");
                 if (nhnil == mxhnil) {
                     cerr
                         << "lsoda -- above warning has been issued " << nhnil
@@ -1133,17 +1138,16 @@ inline void LSODA::lsoda(LSODA_ODE_SYSTEM_TYPE f, const size_t neq, vector<doubl
            kflag = -2, convergence failed repeatedly or with fabs(h_) = hmin.
         */
         if (kflag == -1 || kflag == -2) {
-            fprintf(stderr, "lsoda -- at t = %g and step size h_ = %g, the\n",
+            lsoda_diagf("lsoda -- at t = %g and step size h_ = %g, the\n",
                 tn_, h_);
             if (kflag == -1) {
-                fprintf(stderr, "         error test failed repeatedly or\n");
-                fprintf(stderr, "         with fabs(h_) = hmin\n");
+                lsoda_diagf("         error test failed repeatedly or\n");
+                lsoda_diagf("         with fabs(h_) = hmin\n");
                 *istate = -4;
             }
             if (kflag == -2) {
-                fprintf(stderr,
-                    "         corrector convergence failed repeatedly or\n");
-                fprintf(stderr, "         with fabs(h_) = hmin\n");
+                lsoda_diagf("         corrector convergence failed repeatedly or\n");
+                lsoda_diagf("         with fabs(h_) = hmin\n");
                 *istate = -5;
             }
             big = 0.;
@@ -1562,14 +1566,13 @@ inline void LSODA::intdy(double t, int k, vector<double>& dky, int* iflag)
 
     *iflag = 0;
     if (k < 0 || k > (int)nq) {
-        fprintf(stderr, "[intdy] k = %d illegal\n", k);
+        lsoda_diagf("[intdy] k = %d illegal\n", k);
         *iflag = -1;
         return;
     }
     tp = tn_ - hu - 100. * LINE_LSODA_ETA * (tn_ + hu);
     if ((t - tp) * (t - tn_) > 0.) {
-        fprintf(stderr,
-            "intdy -- t = %g illegal. t not in interval tcur - hu to tcur\n",
+        lsoda_diagf("intdy -- t = %g illegal. t not in interval tcur - hu to tcur\n",
             t);
         *iflag = -2;
         return;
@@ -1790,7 +1793,7 @@ inline void LSODA::prja(
        If miter = 2, make n calls to f to approximate J.
     */
     if (miter != 2) {
-        fprintf(stderr, "[prja] miter != 2\n");
+        lsoda_diagf("[prja] miter != 2\n");
         return;
     }
     if (miter == 2) {

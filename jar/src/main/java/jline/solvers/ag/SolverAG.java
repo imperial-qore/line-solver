@@ -4,6 +4,10 @@
  */
 package jline.solvers.ag;
 
+import jline.solvers.MethodRegistry;
+
+import jline.io.LineUnsupportedException;
+import jline.io.ErrorId;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -54,14 +58,13 @@ import static jline.io.InputOutput.mfilename;
  * Rota Bulo and Balsamo, "A Numerical Algorithm for the Decomposition of
  * Cooperating Structured Markov Processes", MASCOTS 2012.</p>
  *
- * <p>These methods used to live in SolverMAM. They are the only algorithms in
- * LINE that read {@code sn.issignal}, so the G-network feature names belong here
- * and to no other solver.</p>
+ * <p>These are the only algorithms in LINE that read {@code sn.issignal}, so the
+ * G-network feature names belong here and to no other solver.</p>
  */
 public class SolverAG extends NetworkSolver {
 
-    private static final String[] RCAT_METHODS =
-            new String[]{"default", "inap", "inaprc", "inapinf", "exact"};
+    /** SolverAG's row of the method registry (doc/line-methods.json, MethodRegistry). */
+    private static final String[] RCAT_METHODS = MethodRegistry.methods("AG").toArray(new String[0]);
 
     public SolverAG(Network model) {
         super(model, "SolverAG", new AGOptions());
@@ -113,7 +116,9 @@ public class SolverAG extends NetworkSolver {
                 "Delay", "DelayStation", "Queue",
                 "APH", "Coxian", "Erlang", "Exp", "HyperExp", "MAP", "MMPP2",
                 "Det", "Gamma", "Lognormal", "Pareto", "Uniform", "Weibull",
-                "StatelessClassSwitcher", "InfiniteServer",
+                // class switching is read off sn.rt by the action builder,
+                // including a switch INTO a removal signal (SUS-9)
+                "ClassSwitch", "StatelessClassSwitcher", "InfiniteServer",
                 "SharedServer", "Buffer", "Dispatcher",
                 "Server", "JobSink", "RandomSource", "ServiceTunnel",
                 "SchedStrategy_INF", "SchedStrategy_PS",
@@ -155,8 +160,12 @@ public class SolverAG extends NetworkSolver {
      * off-diagonal rates and a single arrival per epoch.
      *
      * <p>The list is an ALLOW-list on purpose: a process type nobody has checked
-     * against this construction must be refused, not answered. Compare BY NAME
-     * across codebases, never by the raw ordinal.</p>
+     * against this construction must be refused, not answered. Refused are the
+     * laws whose matrices are not a generator (ME, RAP), those that are not
+     * time-homogeneous (NHPP, MAPt, PHt), those that are not continuous-time
+     * (DMAP), and those that arrive in batches (BMAP, MMAP), since a batch moves
+     * the level by more than one. Compare BY NAME across codebases, never by the
+     * raw ordinal.</p>
      */
     public static boolean rcatSupportsProcess(ProcessType pt) {
         if (pt == null) {
@@ -254,7 +263,7 @@ public class SolverAG extends NetworkSolver {
         if (this.enableChecks) {
             String reason = this.supportsModelMethod(this.options.method);
             if (!reason.isEmpty()) {
-                line_error(mfilename(new Object() {
+                line_error(unsupportedRefusalId(this.options.method, reason), mfilename(new Object() {
                 }), "This model contains features not supported by the solver. " + reason);
                 return;
             }
@@ -263,7 +272,7 @@ public class SolverAG extends NetworkSolver {
         // Finite Capacity Region: the RCAT decomposition has no aggregate
         // per-region job limit and would silently return the unconstrained answer.
         if (this.model.getStruct(false).nregions > 0) {
-            throw new RuntimeException("This model uses a Finite Capacity Region (addRegion), "
+            throw new LineUnsupportedException(ErrorId.unsupported("Region"), "This model uses a Finite Capacity Region (addRegion), "
                     + "which is not supported by SolverAG. Use SolverCTMC, SolverJMT, "
                     + "SolverSSA or SolverLDES, or setCapacity for a single-station limit.");
         }

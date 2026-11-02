@@ -7,30 +7,13 @@ if GlobalConstants.DummyMode
 end
 
 if nargin<2 %~exist('node','var')
-    line_error(mfilename,'sampleAggr requires to specify a node.');
+    line_error('LINE:input:Argument', mfilename,'sampleAggr requires to specify a node.');
 end
 
-if strcmp(self.getOptions.lang,'java')
-    % THE TRAJECTORY, NOT THE PROBABILITY. getProbAggr IS served over the bridge
-    % (see @SolverJMT/getProbAggr.m): the JAR runs its own linkAndLog, parses the
-    % per-node CSVs and returns the scalar. What has no twin is this function's
-    % RETURN VALUE, a MATLAB struct whose .state is one cell per class and whose
-    % .event carries Event objects; jline's SampleResult keeps the state as one
-    % matrix and reports no events at all ("Event processing is unavailable from
-    % JMT output"), so a marshalled struct would be missing the field callers
-    % index and silently shaped like the real thing.
-    JLINE.javaUnsupported(self.name, 'sampleAggr (event trace)', ...
-        ['jline SampleResult carries no per-event data and shapes the state as one matrix ' ...
-        'rather than one cell per class; getProbAggr IS served over the bridge']);
-end
-if strcmp(self.getOptions.lang,'cpp')
-    % Same reason as lang='java', and see sampleSysAggr: the trajectory is read
-    % back from the per-node CSV logs linkAndLog asks JMT to write, and
-    % line-cli's -s jmt arm reports an AvgTable rather than writing them.
-    CPPLINE.cppUnsupported(self.name, 'sampleAggr/getProbAggr', ...
-        ['log-based sampling reads the per-node CSV logs linkAndLog asks JMT to write, and ' ...
-        'line-cli''s -s jmt arm reports an AvgTable rather than writing them']);
-end
+% The trajectory is read back from the per-node CSV logs linkAndLog asks JMT to
+% write, which neither the JAR nor line-cli hands back; both backends refuse it
+% by name (the probability getters ARE served). See jmtSampleAggr.
+LineBackend.serve(self, 'jmtSampleAggr');
 
 if nargin<4
     markActivePassive = false;
@@ -59,7 +42,7 @@ end
 Plinked = sn.rtorig;
 isNodeLogged = max(isNodeClassLogged,[],2);
 logpath = lineTempDir;
-modelCopy.linkAndLog(Plinked, isNodeLogged, logpath);
+modelCopy.linkAndLog(Plinked, isNodeLogged, logpath, true);
 % simulate the model copy and retrieve log data
 solverjmt = SolverJMT(modelCopy, self.getOptions);
 if nargin>=3 && numEvents > 0

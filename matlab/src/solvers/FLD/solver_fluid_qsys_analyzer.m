@@ -48,7 +48,7 @@ actualmethod = method;
 % FLUID_QSYS_ADMITS, which SolverFLD.supportsModelMethod asks as well.
 [shapeOk, shapeWhy] = fluid_qsys_admits(sn, method);
 if ~shapeOk
-    line_error(mfilename, shapeWhy);
+    line_error('LINE:unsupported:Structure', mfilename, shapeWhy);
 end
 source_ist = sn.nodeToStation(sn.nodetype == NodeType.Source);
 queue_ist = sn.nodeToStation(sn.nodetype == NodeType.Queue);
@@ -62,6 +62,10 @@ s = sn.nservers(queue_ist);
 ca = sqrt(sn.scv(source_ist));
 cs = sqrt(sn.scv(queue_ist));
 hpat = sn_patience_handles(sn, queue_ist, 1);
+patWhy = sn_patience_refusal(sn, queue_ist, 1);  % the same refusal fluid_method_refusal gives
+if ~isempty(patWhy)
+    line_error('LINE:unsupported:Structure', mfilename, patWhy);
+end
 
 % The service ccdf, needed by the two Mt/G methods: they are exact in the
 % service DISTRIBUTION, not in its mean, which is the whole point of the
@@ -142,7 +146,7 @@ switch method
         actualmethod = 'mol';
 
     otherwise
-        line_error(mfilename,sprintf('The ''%s'' method is not a single-station fluid limit.',method));
+        line_error('LINE:unsupported:Method', mfilename,sprintf('The ''%s'' method is not a single-station fluid limit.',method));
 end
 
 runtime = toc(T0);
@@ -155,7 +159,7 @@ function [t0, t1] = local_horizon(options)
 % and one predicate with two callers is what keeps the two answers the same.
 [bool, reason, t0, t1] = fluid_qsys_horizon(options);
 if ~bool
-    line_error(mfilename, reason);
+    line_error('LINE:unsupported:Structure', mfilename, reason);
 end
 end
 

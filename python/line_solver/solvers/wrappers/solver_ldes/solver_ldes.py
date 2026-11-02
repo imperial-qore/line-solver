@@ -13,6 +13,7 @@ import platform
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 import urllib.request
@@ -23,11 +24,15 @@ import pandas as pd
 from typing import Optional, Any, List, Tuple
 
 from .ldes_options import LDESOptions, LDESResult, LNLDESResult
-from ...base import NetworkSolver
+from ....api.io.logging import line_debug
+from ...base import NetworkSolver, method_label, method_type, print_solver_banner
 from ....api.sn.transforms import sn_get_residt_from_respt
 from ....api.sn.network_struct import NodeType
 from ....constants import GlobalConstants
 from ....io.linemodel_io import save_model
+from ...config_validate import validate_options
+from line_solver.api.io.errors import LineExternalError, LineInputError, LineUnsupportedError, LineUnsupportedValueError
+from line_solver.api.io.error_bridge import foreign_line_error
 
 
 # ---------------------------------------------------------------------------
@@ -58,10 +63,10 @@ def _jsim_file_to_network(filename: str):
 
     ext = os.path.splitext(filename)[1].lower()
     if ext == '.jmva':
-        raise ValueError(
+        raise LineUnsupportedValueError(
             f"JMVA file format is not yet supported for direct LDES loading: {filename}. "
             "Convert to JSIMG first using JMT."
-        )
+        , error_id='LINE:unsupported:Format')
 
     tree = ET.parse(filename)
     root = tree.getroot()
@@ -528,6 +533,90 @@ def _jsim_set_wrrobin_routing(node, cls, wrr_param: ET.Element,
 
 # ---------------------------------------------------------------------------
 
+
+
+def _ldes_loud(verbose):
+    """Whether LDES may print progress lines: not at VerboseLevel.SILENT.
+
+    The checks used to compare the option to the STRING 'silent', so
+    verbose=VerboseLevel.SILENT (the documented spelling) still printed the
+    command line. None asks the global level (GlobalConstants.set_verbose).
+    """
+    from ....constants import GlobalConstants, VerboseLevel
+    if verbose is None:
+        try:
+            verbose = GlobalConstants.get_verbose()
+        except AttributeError:
+            return True
+    if verbose is False:
+        return False
+    if isinstance(verbose, str):
+        return verbose.lower() != 'silent'
+    return getattr(verbose, 'value', verbose) != VerboseLevel.SILENT.value
+
+
+def _closed_population_warnings(sn, QN) -> List[str]:
+    """Closed-chain population conservation check on a steady-state QN (MATLAB parseSteady).
+
+    A closed chain must conserve its population in the reported queue lengths.
+    Engine builds that drop blocked closed jobs at a finite-capacity station
+    (pre-guard ldes.jar) leak population silently, and the reported means then
+    describe a different model. FCR models are excluded (a WAITQ waiter is parked
+    outside the station rows), and so are fork-join models (a forked job is
+    counted once per sibling task, so the rows sum to more than the population by
+    construction). A chain is flagged when |sum(QN) - N| > max(0.05*N, 0.05),
+    NaN entries being omitted from the sum.
+
+    Returns one message per failing chain, empty when none fails.
+    """
+    out: List[str] = []
+    if sn is None or QN is None:
+        return out
+    QN = np.atleast_2d(np.asarray(QN, dtype=float))
+    if QN.size == 0 or int(getattr(sn, 'nregions', 0) or 0) != 0:
+        return out
+    nodetype = getattr(sn, 'nodetype', None)
+    if nodetype is not None and np.any(np.asarray(nodetype) == NodeType.FORK):
+        return out
+    chains = getattr(sn, 'chains', None)
+    njobs = getattr(sn, 'njobs', None)
+    if chains is None or njobs is None:
+        return out
+    chains = np.atleast_2d(np.asarray(chains))
+    njobs = np.asarray(njobs, dtype=float).ravel()
+    for nc in range(int(getattr(sn, 'nchains', 0) or 0)):
+        inchain = [r for r in np.flatnonzero(chains[nc, :]) if r < QN.shape[1]]
+        njobs_chain = float(np.sum(njobs[np.flatnonzero(chains[nc, :])]))
+        if np.isfinite(njobs_chain) and njobs_chain > 0:
+            qtot = float(np.nansum(QN[:, inchain]))
+            if abs(qtot - njobs_chain) > max(0.05 * njobs_chain, 0.05):
+                out.append('LDES returned %.3f jobs for closed chain %d, whose population is %g: '
+                           'the engine dropped blocked jobs at a finite-capacity station, so these averages '
+                           'describe a different model. Use SolverCTMC/SolverSSA for capped closed networks, '
+                           'or rebuild common/ldes.jar.' % (qtot, nc + 1, njobs_chain))
+    return out
+
+
+def ldes_ln_refusal(model):
+    """(reason, error id) when the LDES layered engine cannot simulate this LayeredNetwork, else ('', '').
+
+    The layered engine (JAR Solver_ssj_ln) serves a processor or task at its
+    nominal rate: it has no load-, class- or joint-dependent rate. Simulated
+    anyway, the model answered as if none were declared (manual 6.5.2, P147/P159
+    of the Python walkthrough), so they are refused by name, as in the JAR
+    analyzer. Routed call groups are dispatched by the engine.
+    """
+    for el in list(getattr(model, 'processors', [])) + list(getattr(model, 'tasks', [])):
+        if getattr(el, 'lld_scaling', None) is not None:
+            return ("SolverLDES does not simulate the load-dependent rate of '%s' "
+                    "(setLoadDependence): the layered engine serves it at its nominal rate. "
+                    "Use SolverLN." % el.name, 'LINE:unsupported:LoadDependence')
+        if getattr(el, 'lcd_scaling', None) is not None or getattr(el, 'ljd_scaling', None) is not None:
+            return ("SolverLDES does not simulate the class- or joint-dependent rate of '%s' "
+                    "(setClassDependence/setJointDependence): the layered engine serves it at its "
+                    "nominal rate. Use SolverLN." % el.name, 'LINE:unsupported:ClassDependence')
+    return '', ''
+
 class SolverLDES(NetworkSolver):
     """
     Native Python LDES solver.
@@ -575,11 +664,25 @@ class SolverLDES(NetworkSolver):
         self.model = model
         self.options = options or LDESOptions()
 
-        # Apply kwargs to options
+        # Apply kwargs to options. An unknown keyword is an error, as it is for
+        # MVA/CTMC/SSA: it used to be dropped silently, so LDES(model,
+        # lang='cpp') or a misspelt option ran as if never given.
         for key, value in kwargs.items():
-            if hasattr(self.options, key):
-                setattr(self.options, key, value)
+            if key == 'lang' and str(value).lower() not in ('python', 'native'):
+                raise LineUnsupportedError(
+                    "SolverLDES has no lang option: it always runs the LDES engine itself "
+                    "(the native binary, else ldes.jar), so lang='%s' cannot apply." % value,
+                    error_id='LINE:unsupported:Backend')
+            if key == 'lang':
+                continue
+            if not hasattr(self.options, key):
+                from ..._solver_base import generic_option_keys
+                if key in generic_option_keys():
+                    continue  # a generic option LDES does not read, accepted and ignored as in MATLAB
+                raise TypeError("SolverLDES got an unexpected keyword argument '%s'" % key)
+            setattr(self.options, key, value)
 
+        validate_options(self.options, 'LDES')
         # options.events (DES event budget) overrides options.samples when set;
         # samples remains accepted as a deprecated alias for the event budget.
         if getattr(self.options, 'events', None):
@@ -611,16 +714,7 @@ class SolverLDES(NetworkSolver):
                 return model._sn
 
         if hasattr(model, 'getStruct'):
-            try:
-                return model.getStruct()
-            except Exception:
-                pass
-
-        if hasattr(model, 'obj'):
-            try:
-                return model.getStruct()
-            except Exception:
-                pass
+            return model.getStruct()
 
         if hasattr(model, 'nclasses') and hasattr(model, 'nstations'):
             return model
@@ -655,10 +749,7 @@ class SolverLDES(NetworkSolver):
             self._station_names = [f'Station{i}' for i in range(num_stations)]
 
         if hasattr(sn, 'classnames') and sn.classnames is not None:
-            try:
-                self._class_names = list(sn.classnames)
-            except Exception:
-                self._class_names = [f'Class{i}' for i in range(sn.nclasses)]
+            self._class_names = list(sn.classnames)
         else:
             num_classes = int(sn.nclasses) if hasattr(sn, 'nclasses') else 1
             self._class_names = [f'Class{i}' for i in range(num_classes)]
@@ -674,6 +765,11 @@ class SolverLDES(NetworkSolver):
         steady-state mean queue lengths are used instead and rounded to an
         integer placement that conserves each closed-class population.
 
+        The placement is applied as the model initial state via
+        initFromMarginal, as for every other state-driven solver, and LDES
+        starts the run from it. Note that this modifies the initial state of
+        the model object shared with any other solver instance.
+
         Since the simulation starts (approximately) in steady state, the
         transient removal filter is disabled (tranfilter='fixed' with
         warmupfrac=0), so every simulated sample contributes to the
@@ -686,13 +782,7 @@ class SolverLDES(NetworkSolver):
         Returns:
             self, for chaining
         """
-        from ...warmstart import warm_start_placement
-
-        placement = warm_start_placement(init_solver, self._sn)
-
-        # LDES consumes the placement through options.init_sol (station-major
-        # vector) rather than the model initial state.
-        self.options.init_sol = placement.flatten()
+        super().initFromSolver(init_solver)
         self.options.tranfilter = 'fixed'
         self.options.warmupfrac = 0.0
         return self
@@ -708,13 +798,13 @@ class SolverLDES(NetworkSolver):
 
     @staticmethod
     def _get_common_dir() -> str:
-        """Get path to common/ directory in the repository root."""
-        package_dir = os.path.dirname(os.path.abspath(__file__))
-        # Navigate: solver_ldes -> wrappers -> solvers -> line_solver -> python
-        python_dir = os.path.dirname(os.path.dirname(os.path.dirname(
-            os.path.dirname(package_dir))))
-        root_dir = os.path.dirname(python_dir)
-        return os.path.join(root_dir, 'common')
+        """The directory that holds ldes/ldes.jar: the checkout's common/ or,
+        for an installed package, ~/.line/common ($LINE_JAR_CACHE overrides),
+        i.e. jar_dispatch.jar_cache_dir, where jline.jar and line-cli live too.
+        Dirname arithmetic from __file__ used to land OUTSIDE site-packages
+        (venv/lib/pythonX.Y/common), a directory no uninstall reclaims."""
+        from ...jar_dispatch import jar_cache_dir
+        return jar_cache_dir()
 
     @staticmethod
     def _native_candidate_paths() -> List[str]:
@@ -893,16 +983,18 @@ class SolverLDES(NetworkSolver):
         os.makedirs(common_dir, exist_ok=True)
         ldes_url = 'https://line-solver.sourceforge.net/latest/ldes.jar'
         try:
-            print(f"ldes.jar not found in {common_dir}")
-            print("Attempting to download ldes.jar...")
+            if _ldes_loud(None):
+                print(f"ldes.jar not found in {common_dir}")
+                print("Attempting to download ldes.jar...")
             urllib.request.urlretrieve(ldes_url, ldes_path)
-            print(f"Successfully downloaded ldes.jar to {common_dir}")
+            if _ldes_loud(None):
+                print(f"Successfully downloaded ldes.jar to {common_dir}")
             return ldes_path
-        except Exception as e:
-            raise RuntimeError(
+        except OSError as e:
+            raise LineExternalError(
                 f"ldes.jar not found and download failed: {e}\n"
                 f"Please manually download from {ldes_url} and place in {common_dir}"
-            )
+            , error_id='LINE:external:LDES')
 
     def _build_cli_args(self, model_path: str, result_path: str,
                          trajectory: bool = False,
@@ -946,17 +1038,11 @@ class SolverLDES(NetworkSolver):
         # force the jar.
         if respt_samples:
             native_path = None
-        # A LayeredNetwork is served by the JVM engine only: the C++ LDES CLI
-        # reads the Network document alone, so offering the native binary first
-        # would buy a failed process before the fall-through.
-        if self._is_layered():
-            native_path = None
-        # Storage cost caps postdate the prebuilt binary too; running them on
-        # it would silently simulate the UNCAPPED cache.
-        for nd in getattr(self.model, '_nodes', []) or []:
-            if getattr(nd, '_cost_cap', None) is not None:
-                native_path = None
-                break
+        # A LayeredNetwork and storage cost caps used to force the jar as well.
+        # Since 2026-10-31 the C++ binary solves a LayeredNetwork document
+        # (ldes_ln_engine, the layered ldes-result of LDESResultIO.saveLN minus
+        # UCallLN/TCallLN/UEntryClassLN, which no getter here reads) and
+        # measures hitList/itemProb/listCost under costCaps, so neither does.
         flags = self._build_flag_args(respt_samples=respt_samples,
                                       trajectory=trajectory,
                                       export_histogram=export_histogram)
@@ -978,7 +1064,7 @@ class SolverLDES(NetworkSolver):
             # Neither a usable native binary (absent, wrong CPU architecture,
             # or a non-Linux host) nor a JVM for ldes.jar: tell the user to
             # install a runtime rather than fail with a cryptic error.
-            raise RuntimeError(self._no_backend_message())
+            raise LineExternalError(self._no_backend_message(), error_id='LINE:external:LDES')
         return runners
 
     def _build_flag_args(self, trajectory: bool = False,
@@ -1066,6 +1152,12 @@ class SolverLDES(NetworkSolver):
         if getattr(opts, 'init_sol', None) is not None:
             init_vals = np.asarray(opts.init_sol).flatten()
             cmd.extend(['--initsol', ','.join(repr(float(v)) for v in init_vals)])
+        init_jobs = getattr(opts, 'init_jobs', None)
+        if init_jobs is not None and np.size(init_jobs) > 0:
+            rows = np.atleast_2d(np.asarray(init_jobs, dtype=float))
+            cmd.extend(['--initjobs', ';'.join(','.join(repr(float(v)) for v in row) for row in rows)])
+        if getattr(opts, 'track_jobs', False):
+            cmd.append('--trackjobs')
         if respt_samples:
             cmd.append('--respt-samples')
         if trajectory:
@@ -1107,7 +1199,7 @@ class SolverLDES(NetworkSolver):
         }
         body = json.dumps(payload).encode('utf-8')
 
-        if self.options.verbose not in ('silent',):
+        if _ldes_loud(self.options.verbose):
             print(f"SolverLDES REST: POST {url} ({' '.join(payload['flags'])})")
 
         _tmo = float(getattr(self.options, 'timeout', float('inf')))
@@ -1121,16 +1213,17 @@ class SolverLDES(NetworkSolver):
                 payload_out = json.loads(resp.read().decode('utf-8'))
         except urllib.error.HTTPError as e:
             detail = e.read().decode('utf-8', errors='ignore')
-            raise RuntimeError(
-                f"LDES REST solve failed (HTTP {e.code}): {detail}") from None
+            raise LineExternalError(
+                f"LDES REST solve failed (HTTP {e.code}): {detail}", error_id='LINE:external:LDES') from None
         except urllib.error.URLError as e:
-            raise RuntimeError(
-                f"LDES REST request to {url} failed: {e.reason}") from None
+            raise LineExternalError(
+                f"LDES REST request to {url} failed: {e.reason}", error_id='LINE:external:LDES') from None
 
         if payload_out.get('status') != 'ok':
-            raise RuntimeError(
+            raise foreign_line_error(
                 "LDES REST solve failed: %s %s" % (payload_out.get('message', 'unspecified error'),
-                                                   payload_out.get('stderr', '')))
+                                                   payload_out.get('stderr', '')),
+                '%s %s' % (payload_out.get('message', ''), payload_out.get('stderr', '')), 'LDES', payload_out)
         with open(result_path, 'w') as f:
             json.dump(payload_out['result'], f)
 
@@ -1186,7 +1279,7 @@ class SolverLDES(NetworkSolver):
 
         # Check for error
         if 'error' in data:
-            raise RuntimeError(f"LDES solver error: {data['error']}")
+            raise foreign_line_error(f"LDES solver error: {data['error']}", data['error'], 'LDES', data)
 
         # A layered run emits a DIFFERENT document, keyed by LQN element rather
         # than by (station, class); it is declared by modelType.
@@ -1213,6 +1306,14 @@ class SolverLDES(NetworkSolver):
             if val is not None:
                 arr = self._json_array_to_numpy(val)
                 setattr(result, key, arr)
+
+        # Closed-chain population check, steady state only, as MATLAB's parseSteady runs it.
+        _ts = getattr(self.options, 'timespan', None)
+        _transient = _ts is not None and len(_ts) >= 2 and math.isfinite(float(_ts[1]))
+        if not _transient and _ldes_loud(getattr(self.options, 'verbose', None)):
+            from ....api.io.logging import line_warning
+            for _msg in _closed_population_warnings(self._sn, getattr(result, 'QN', None)):
+                line_warning('SolverLDES', '%s', _msg)
 
         # Parse the exact joint-state residence-time histogram (present when the
         # simulation was run with --export-histogram). Used by get_avg_reward to
@@ -1247,6 +1348,12 @@ class SolverLDES(NetworkSolver):
                     'count': np.asarray(tgt.get('count', []), dtype=float),
                 })
 
+        # Parse the job-level end state (present under --trackjobs / --initjobs).
+        js = data.get('jobState')
+        if js is not None:
+            result.final_jobs = np.asarray(js.get('finalJobs', []), dtype=float).reshape(-1, 8)
+            result.job_departures = np.asarray(js.get('jobDepartures', []), dtype=float).reshape(-1, 4)
+
         # Parse per-cache hit/miss/latency metrics (keyed by cache node name)
         cm = data.get('cacheMetrics', {})
         if cm:
@@ -1267,6 +1374,9 @@ class SolverLDES(NetworkSolver):
                 val = fcr.get(key)
                 if val is not None:
                     setattr(result, key, self._json_array_to_numpy(val))
+
+        # Fork-join section metrics for getAvgFJ, from the top-level "forkJoin" block
+        result.FJ = self._parse_fork_join(data, self._sn, nclasses or None)
 
         # Parse confidence intervals
         ci = data.get('confidenceIntervals', {})
@@ -1373,6 +1483,48 @@ class SolverLDES(NetworkSolver):
         return result
 
     @staticmethod
+    def _parse_fork_join(data, sn, R=None):
+        """Map the engine's "forkJoin" block onto the Fork/Join pairs of sn.fj.
+
+        Port of MATLAB ldesParseForkJoin. Rows of the block are matched to the pairs by
+        (fork name, join name); a pair the block does not name, and any non-finite entry,
+        reports zero. None when the model has no pair or the engine wrote no block (an
+        engine that predates the block, or a transient run).
+        """
+        from ....api.fjnative.fj_section_metrics import fj_zero_result
+        if sn is None or not isinstance(data, dict) or not isinstance(data.get('forkJoin'), dict):
+            return None
+        out = fj_zero_result(sn, R)
+        if len(out['forks']) == 0:
+            return None
+        blk = data['forkJoin']
+        efork = [str(v) for v in (blk.get('forks') or [])]
+        ejoin = [str(v) for v in (blk.get('joins') or [])]
+        R = out['QLen'].shape[1]
+        mats = {}
+        for key, tgt in (('FJQLen', 'QLen'), ('FJRespT', 'RespT'), ('FJTput', 'Tput')):
+            val = blk.get(key)
+            if val is None:
+                continue
+            arr = np.atleast_2d(SolverLDES._json_array_to_numpy(val)) if len(val) else np.zeros((0, R))
+            mats[tgt] = arr
+        if 'RespT' not in mats:
+            return out
+        names = list(sn.nodenames)
+        for p, (f, j) in enumerate(zip(out['forks'], out['joins'])):
+            e = next((k for k in range(min(len(efork), len(ejoin)))
+                      if efork[k] == names[f] and ejoin[k] == names[j]), None)
+            if e is None:
+                continue
+            for tgt, arr in mats.items():
+                if e < arr.shape[0]:
+                    n = min(R, arr.shape[1])
+                    out[tgt][p, :n] = arr[e, :n]
+        for tgt in ('QLen', 'RespT', 'Tput'):
+            out[tgt][~np.isfinite(out[tgt])] = 0.0
+        return out
+
+    @staticmethod
     def _json_array_to_numpy(val) -> np.ndarray:
         """Convert a JSON 2D array (with possible null) to numpy array."""
         if isinstance(val, list) and len(val) > 0 and isinstance(val[0], list):
@@ -1410,7 +1562,19 @@ class SolverLDES(NetworkSolver):
         """
         start_time = time.time()
 
-        with tempfile.TemporaryDirectory(prefix='line_ldes_') as temp_dir:
+        if self._is_layered():
+            why, why_id = ldes_ln_refusal(self.model)
+            if why:
+                raise LineUnsupportedError(why, error_id=why_id)
+
+        if getattr(self.options, 'keep', False):
+            import contextlib
+            tmp_ctx = contextlib.nullcontext(tempfile.mkdtemp(prefix='line_ldes_'))
+        else:
+            tmp_ctx = tempfile.TemporaryDirectory(prefix='line_ldes_')
+        with tmp_ctx as temp_dir:
+            if getattr(self.options, 'keep', False) and _ldes_loud(self.options.verbose):
+                print(f"SolverLDES: keeping the model and result files in {temp_dir}")
             model_path = os.path.join(temp_dir, 'model.json')
             result_path = os.path.join(temp_dir, 'result.json')
 
@@ -1435,8 +1599,8 @@ class SolverLDES(NetworkSolver):
                                                   export_histogram=export_histogram)
                 cmd = runners[0]
 
-                if self.options.verbose not in ('silent',):
-                    print(f"SolverLDES command: {' '.join(cmd)}")
+                # MATLAB prints no command line, so only DEBUG shows it
+                line_debug("SolverLDES command: %s", ' '.join(cmd), options=self.options)
 
                 # Wall-clock time budget (options.timeout, seconds). The CLI also gets
                 # a cooperative --maxtime flag (see _build_cli_args); this subprocess
@@ -1487,8 +1651,9 @@ class SolverLDES(NetworkSolver):
                     last_err = (f"exit code {proc.returncode}\nstdout: {stdout}\n"
                                 f"stderr: {stderr}")
                 else:
-                    raise RuntimeError(
-                        f"LDES simulation failed on all {len(runners)} runner(s): {last_err}")
+                    # The engine's own [LINE:...] id survives (a refusal stays a refusal); otherwise it is LDES's failure.
+                    raise foreign_line_error(
+                        f"LDES simulation failed on all {len(runners)} runner(s): {last_err}", last_err, 'LDES')
 
             # Parse result JSON
             self._result = self._parse_result_json(result_path)
@@ -1499,6 +1664,12 @@ class SolverLDES(NetworkSolver):
         self._apply_cache_metrics()
 
         self._result.runtime = time.time() - start_time
+        if _ldes_loud(self.options.verbose) and not getattr(self._result, 'timedOut', False):
+            # The same banner MATLAB's setAvgResults and the JAR print after an LDES run
+            lbl = method_label(self.options.method, getattr(self._result, 'method', None))
+            env = '%d.%d.%d' % sys.version_info[:3]
+            print_solver_banner("LDES analysis [method: %s; type: %s; lang: python; env: %s] completed in %fs."
+                                % (lbl, method_type('LDES', lbl), env, self._result.runtime))
         return self._result
 
     def _apply_cache_metrics(self):
@@ -1554,6 +1725,65 @@ class SolverLDES(NetworkSolver):
                 if list_cost is not None and hasattr(cnode, 'set_result_list_cost'):
                     cnode.set_result_list_cost(np.atleast_1d(list_cost))
 
+    def initFromJobs(self, jobs) -> 'SolverLDES':
+        """Start the simulation from a job-level initial state.
+
+        jobs has one row per job, [station, class, remaining, elapsed, qage,
+        sage, order, id], with 0-based station and class indexes. remaining is
+        the service work the job still owes (-1 draws a fresh service time,
+        -2 the residual given the attained service elapsed); qage and sage are
+        the times already spent at the station and in the system; order ranks
+        the jobs of a station, the first ones taking the servers; and id is an
+        optional tag (-1 untagged). The layout is the one getFinalJobs
+        returns, so a run can be continued exactly where an earlier one
+        stopped::
+
+            s2.initFromJobs(s1.getFinalJobs()[0])
+
+        Unlike initFromMarginal, which restores counts only and so restarts
+        every job with a fresh service, this keeps each job's residual work.
+        It is LDES-specific, so it is held by the solver (options.init_jobs)
+        rather than by the model, takes precedence over the model initial
+        state and over options.init_sol, and enables options.track_jobs.
+        Supported at FCFS queues, the PS family and Delays.
+
+        Returns:
+            self, for chaining
+        """
+        J = np.atleast_2d(np.asarray(jobs, dtype=float))
+        if J.size == 0 or J.shape[1] < 7:
+            raise LineInputError('initFromJobs needs one row per job with the columns [station, class, '
+                                 'remaining, elapsed, qage, sage, order, id], id optional.',
+                                 error_id='LINE:input:Argument')
+        self.options.init_jobs = J
+        self.options.track_jobs = True
+        self._result = None
+        return self
+
+    init_from_jobs = initFromJobs
+
+    def getFinalJobs(self):
+        """Job-level state at the end of the run, to continue it from there.
+
+        Returns (final_jobs, job_departures): final_jobs has one row per job,
+        [station, class, remaining, elapsed, qage, sage, order, id], the layout
+        of options.init_jobs, so passing it back as options.init_jobs restarts
+        each job with its residual service work rather than a fresh draw;
+        job_departures has one row [id, station, class, time] per departure of
+        a tagged init_jobs job. Runs the analyzer with track_jobs when the
+        current result carries no job state.
+        """
+        if self._result is None or getattr(self._result, 'final_jobs', None) is None:
+            if not getattr(self.options, 'track_jobs', False):
+                self.options.track_jobs = True
+                self._result = None
+            self.runAnalyzer()
+        if getattr(self._result, 'final_jobs', None) is None:
+            raise LineExternalError('The LDES engine returned no job-level state.', error_id='LINE:external:LDES')
+        return self._result.final_jobs, self._result.job_departures
+
+    get_final_jobs = getFinalJobs
+
     def getAvgBusyPeriod(self, stations=None, jobclass=-1, n=1):
         """Mean busy period of order n for a set of stations, measured by LDES.
 
@@ -1591,7 +1821,7 @@ class SolverLDES(NetworkSolver):
             self.runAnalyzer()
         targets = getattr(self._result, 'busy_periods', None)
         if not targets:
-            raise RuntimeError('The LDES engine returned no busy period measurement.')
+            raise LineExternalError('The LDES engine returned no busy period measurement.', error_id='LINE:external:LDES')
 
         if stations is None:
             table = np.full((len(targets), int(orders.max())), np.nan)
@@ -1708,11 +1938,8 @@ class SolverLDES(NetworkSolver):
             acc = 0.0
             for s in range(space.shape[0]):
                 reward_state = RewardState(space[s, :], sn, nodes_to_station, classes_to_idx)
-                try:
-                    val = reward_fn(reward_state, sn) if n_params >= 2 else reward_fn(reward_state)
-                    acc += w[s] * float(val)
-                except Exception:
-                    pass
+                val = reward_fn(reward_state, sn) if n_params >= 2 else reward_fn(reward_state)
+                acc += w[s] * float(val)
             R.append(acc)
         return np.array(R), names
 
@@ -1787,10 +2014,7 @@ class SolverLDES(NetworkSolver):
             reward_state = RewardState(space[s, :], sn, nodes_to_station, classes_to_idx)
             for n in names:
                 fn = rewards_dict[n]
-                try:
-                    Rt[n][s] = float(fn(reward_state, sn) if n_params[n] >= 2 else fn(reward_state))
-                except Exception:
-                    Rt[n][s] = 0.0
+                Rt[n][s] = float(fn(reward_state, sn) if n_params[n] >= 2 else fn(reward_state))
         return Rt, t, names
 
     get_tran_reward = getTranReward
@@ -1836,7 +2060,6 @@ class SolverLDES(NetworkSolver):
         """
         return self._computeAvgMetrics()
 
-    get_avg = getAvg
 
     def _computeAvgMetrics(self):
         """Assemble the station x class average matrices from the last
@@ -1847,11 +2070,11 @@ class SolverLDES(NetworkSolver):
         # class) grid used to die on the missing attribute; refuse by name and
         # send the caller to the layered table instead.
         if self._is_layered():
-            raise RuntimeError(
+            raise LineUnsupportedError(
                 "the average metrics of a LayeredNetwork are indexed by LQN element, "
                 "not by (station, class); use getLNAvgTable() for the table, "
                 "getEnsembleAvg() for the raw vectors, and getCdfRespTLN() for the "
-                "per-entry response time distribution.")
+                "per-entry response time distribution.", error_id='LINE:unsupported:Analysis')
         if self._result is None:
             self._ensureAvgResults()
 
@@ -1892,17 +2115,14 @@ class SolverLDES(NetworkSolver):
                 # even though they are served. Trust the simulation there, like
                 # fork-join.
                 spawn_fed = np.zeros(chains_arr.shape[0], dtype=bool)
-                try:
-                    classes = self.model.get_classes()
-                    idx_of = {id(jc): j for j, jc in enumerate(classes)}
-                    for jc in classes:
-                        tgt = jc.get_spawn_class() if hasattr(jc, 'get_spawn_class') else None
-                        if tgt is not None:
-                            tj = idx_of.get(id(tgt))
-                            if tj is not None and tj < chains_arr.shape[1]:
-                                spawn_fed |= chains_arr[:, tj] > 0
-                except Exception:
-                    pass
+                classes = self.model.get_classes()
+                idx_of = {id(jc): j for j, jc in enumerate(classes)}
+                for jc in classes:
+                    tgt = jc.get_spawn_class() if hasattr(jc, 'get_spawn_class') else None
+                    if tgt is not None:
+                        tj = idx_of.get(id(tgt))
+                        if tj is not None and tj < chains_arr.shape[1]:
+                            spawn_fed |= chains_arr[:, tj] > 0
                 for k in range(K):
                     chains_with_class = np.where(chains_arr[:, k] > 0)[0] if k < chains_arr.shape[1] else []
                     if len(chains_with_class) > 0:
@@ -1926,10 +2146,7 @@ class SolverLDES(NetworkSolver):
         # Compute residence times from response times using visit ratios
         WN = None
         if RN is not None and sn is not None and hasattr(sn, 'visits') and sn.visits:
-            try:
-                WN = sn_get_residt_from_respt(sn, RN, None)
-            except Exception:
-                WN = RN.copy() if RN is not None else None
+            WN = sn_get_residt_from_respt(sn, RN, None)
 
         return QN, UN, RN, TN, AN, WN
 
@@ -1940,6 +2157,12 @@ class SolverLDES(NetworkSolver):
         Returns:
             DataFrame with columns: Station, JobClass, QLen, Util, RespT, ResidT, ArvR, Tput
         """
+        tran = self._tran_avg_table()  # a finite timespan reports the averages at its end, as MATLAB
+        if tran is not None:
+            return tran
+        # a LayeredNetwork answers with its element table, as MATLAB SolverLDES and SolverLN/SolverLQNS do
+        if self._is_layered():
+            return self.getLNAvgTable()
         QN, UN, RN, TN, AN, WN = self._computeAvgMetrics()
         M = len(self._station_names)
         K = len(self._class_names)
@@ -2014,6 +2237,22 @@ class SolverLDES(NetworkSolver):
 
         df = pd.DataFrame(rows)
 
+        from ...base import parse_confint, append_ci_columns
+        ci_on, ci_level = parse_confint(getattr(self.options, 'confint', False))
+        if ci_on:
+            if abs(ci_level - 0.95) > 1e-12:
+                raise LineUnsupportedValueError(
+                    "SolverLDES computes 95%% confidence intervals; confint=%g is not available" % ci_level,
+                    error_id='LINE:unsupported:Option')
+            res = self._result
+            ci = {k: getattr(res, k + 'NCI', None) for k in ('Q', 'U', 'R', 'T', 'A', 'W')}
+            # The native engine computes the Q, U and T intervals only and leaves RNCI an all-zero matrix: a zero
+            # half-width would read as an exact value, so an interval the engine never formed is shown as NaN.
+            for k in ('R', 'A', 'W'):
+                if ci[k] is None or not np.any(np.asarray(ci[k], dtype=float) > 0):
+                    ci[k] = None
+            df = append_ci_columns(df, list(self._station_names), list(self._class_names), ci)
+
         if not self._table_silent and len(df) > 0:
             print(df.to_string(index=False))
 
@@ -2028,7 +2267,8 @@ class SolverLDES(NetworkSolver):
         hits into the hit ratio, so hit + miss sum to one at the cache.
         """
         from ....api.sn.getters import (sn_get_node_arvr_from_tput,
-                                       sn_get_node_tput_from_tput)
+                                       sn_get_node_tput_from_tput,
+                                       _cache_downstream_arvr)
 
         if self._result is None:
             self._ensureAvgResults()
@@ -2053,6 +2293,8 @@ class SolverLDES(NetworkSolver):
 
         ANn = sn_get_node_arvr_from_tput(sn, TN, TH, AN)
         TNn = sn_get_node_tput_from_tput(sn, TN, TH, ANn)
+        # MATLAB getAvgNode.m: ClassSwitch/Sink take each cache hit/miss class at the Cache's rate
+        ANn, TNn = _cache_downstream_arvr(sn, ANn, TNn, TN, TH)
 
         QNn = np.zeros((I, R))
         UNn = np.zeros((I, R))
@@ -2116,6 +2358,8 @@ class SolverLDES(NetworkSolver):
         and MemOcc (time-average memory occupation). Row sums over the classes of
         a region give the region aggregates.
         """
+        if self._result is None:
+            self._ensureAvgResults()  # it returned an empty frame when called before any other getter
         result = self._result
         sn = self._sn
         nregions = int(getattr(sn, 'nregions', 0) or 0)
@@ -2128,6 +2372,17 @@ class SolverLDES(NetworkSolver):
             AN = np.asarray(result.ANfcr, dtype=float) if result.ANfcr is not None else None
             WG = np.asarray(result.WeightNfcr, dtype=float) if result.WeightNfcr is not None else None
             MO = np.asarray(result.MemOccNfcr, dtype=float) if result.MemOccNfcr is not None else None
+            # the engine leaves the region RespT/ResidT/ArvR at 0: RespT by Little's law, ArvR = carried + dropped
+            if TN is not None:
+                with np.errstate(divide='ignore', invalid='ignore'):
+                    lit = np.where(TN > 0, QN / TN, 0.0)
+                if RN is None or not np.any(RN):
+                    RN = lit
+                if WN is None or not np.any(WN):
+                    WN = RN
+                DR = getattr(result, 'DropRateNfcr', None)
+                if AN is None or not np.any(AN):
+                    AN = TN + (np.asarray(DR, dtype=float) if DR is not None else 0.0)
             nclasses = QN.shape[1]
             for f in range(nregions):
                 region_name = f'FCRegion{f + 1}'
@@ -2168,87 +2423,21 @@ class SolverLDES(NetworkSolver):
     get_avg_item_table = getAvgItemTable
     avg_item_table = getAvgItemTable
 
-    def getAvgChainTable(self) -> pd.DataFrame:
+    def getTranAvg(self, *args):
         """
-        Get average performance metrics aggregated by chain.
-
-        Returns:
-            DataFrame with columns: Chain, QLen, Util, RespT, Tput
-        """
-        if self._result is None:
-            self._ensureAvgResults()
-
-        result = self._result
-        nchains = self._sn.nchains if hasattr(self._sn, 'nchains') else self._sn.nclasses
-        inchain = self._sn.inchain if hasattr(self._sn, 'inchain') else None
-
-        rows = []
-        for c in range(nchains):
-            chain_name = f'Chain{c+1}'
-
-            if inchain is not None and c in inchain:
-                chain_classes = np.asarray(inchain[c]).flatten().astype(int)
-            else:
-                chain_classes = [c]
-
-            total_qlen = 0.0
-            total_util = 0.0
-            total_respt = 0.0
-            total_tput = 0.0
-
-            M = self._sn.nstations
-            for i in range(M):
-                for k in chain_classes:
-                    if k < result.QN.shape[1] if result.QN is not None else 0:
-                        total_qlen += result.QN[i, k] if result.QN is not None and not np.isnan(result.QN[i, k]) else 0.0
-                        total_util += result.UN[i, k] if result.UN is not None and not np.isnan(result.UN[i, k]) else 0.0
-                        total_respt += result.RN[i, k] if result.RN is not None and not np.isnan(result.RN[i, k]) else 0.0
-                        total_tput = max(total_tput, result.TN[i, k] if result.TN is not None and not np.isnan(result.TN[i, k]) else 0.0)
-
-            rows.append({
-                'Chain': chain_name,
-                'QLen': total_qlen,
-                'Util': total_util,
-                'RespT': total_respt,
-                'Tput': total_tput,
-            })
-
-        # five SIGNIFICANT digits like MATLAB's table, not pandas' five decimals
-        from line_solver.indexed_table import IndexedTable
-        return IndexedTable(pd.DataFrame(rows))
-
-    def getAvgSysTable(self) -> pd.DataFrame:
-        """
-        Get system-level average performance metrics.
-
-        Returns:
-            DataFrame with columns: Chain, SysRespT, SysTput
-        """
-        if self._result is None:
-            self._ensureAvgResults()
-
-        chain_table = self.getAvgChainTable()
-        CN = []
-        XN = []
-        for _, row in chain_table.iterrows():
-            CN.append(row['RespT'])
-            XN.append(row['Tput'])
-        return self._make_sys_table(CN, XN)
-
-    # =========================================================================
-    # Transient analysis
-    # =========================================================================
-
-    def getTranAvg(self) -> LDESResult:
-        """
-        Run transient analysis and return result with time-series metrics.
+        Run transient analysis and return the time-series metrics.
 
         If options.timespan is not set, defaults to [0, 30/min_rate].
-        The result will contain QNt, UNt, TNt, t fields with trajectory data.
+
+        Args:
+            *args: Optional transient handles (Qt, Ut, Tt), accepted for MATLAB API compatibility.
 
         Returns:
-            LDESResult with transient time-series data populated.
+            Tuple (QNt, UNt, TNt), each an [M][K] nested list of TranResult(t, metric), as
+            CTMC and FLD return; None where the engine reports no series. The raw engine
+            result stays in self._tran_result.
         """
+        from ....constants import TranResult
         if self.options.timespan is None:
             sn = self._sn
             min_rate = float('inf')
@@ -2261,7 +2450,20 @@ class SolverLDES(NetworkSolver):
                 min_rate = 1.0
             self.options.timespan = [0.0, 30.0 / min_rate]
 
-        return self.runAnalyzer(trajectory=True)
+        result = self.runAnalyzer(trajectory=True)
+        self._tran_result = result
+        M, K = int(self._sn.nstations), int(self._sn.nclasses)
+        out = []
+        for series in (result.QNt, result.UNt, result.TNt):
+            grid = [[None] * K for _ in range(M)]
+            for i in range(min(M, len(series or []))):
+                for k in range(min(K, len(series[i]))):
+                    d = series[i][k]
+                    # each engine series is [metric, t]; an empty one means the class never visits
+                    if d is not None and d.ndim == 2 and d.shape[0] > 0:
+                        grid[i][k] = TranResult(d[:, 1].copy(), d[:, 0].copy())
+            out.append(grid)
+        return tuple(out)
 
     # =========================================================================
     # Sampling methods
@@ -2431,9 +2633,9 @@ class SolverLDES(NetworkSolver):
         space = getattr(result, 'state_histogram_space', None)
         time_arr = getattr(result, 'state_histogram_time', None)
         if space is None or time_arr is None:
-            raise RuntimeError(
+            raise LineExternalError(
                 'SolverLDES: the engine returned no state histogram, so no state '
-                'probability can be read from this run.')
+                'probability can be read from this run.', error_id='LINE:external:LDES')
         space = np.atleast_2d(np.asarray(space, dtype=float))
         time_arr = np.asarray(time_arr, dtype=float).flatten()
         return space, time_arr
@@ -2518,6 +2720,8 @@ class SolverLDES(NetworkSolver):
         space, time_arr = self._state_histogram()
         return float(sum(self._hist_prob(space, time_arr, [ist], [nir[r, :]])
                          for r in range(nir.shape[0])))
+
+    prob = getProb
 
     def getProbAggr(self, node, state_aggr: Optional[np.ndarray] = None) -> float:
         """
@@ -2628,10 +2832,10 @@ class SolverLDES(NetworkSolver):
             (station, class) pair the run observed nothing at.
         """
         if self._is_layered():
-            raise RuntimeError(
+            raise LineUnsupportedError(
                 "getTranCdfRespT is indexed by (station, class) and this solver holds a "
                 "LayeredNetwork, whose response times belong to entries and whose engine "
-                "reports steady state only. Use getCdfRespTLN().")
+                "reports steady state only. Use getCdfRespTLN().", error_id='LINE:unsupported:Analysis')
         return self.getCdfRespT()
 
     def getCdfRespTLN(self):
@@ -2654,9 +2858,9 @@ class SolverLDES(NetworkSolver):
                 no samples.
         """
         if not self._is_layered():
-            raise RuntimeError(
+            raise LineUnsupportedError(
                 "getCdfRespTLN requires a LayeredNetwork; this solver holds a Network, "
-                "whose response times are indexed by (station, class). Use getCdfRespT().")
+                "whose response times are indexed by (station, class). Use getCdfRespT().", error_id='LINE:unsupported:Analysis')
 
         result = self.runAnalyzer(respt_samples=True)
         samples_all = getattr(result, 'entryRespTimeSamples', None)
@@ -2684,14 +2888,14 @@ class SolverLDES(NetworkSolver):
     def _lnResultOrRun(self, caller: str) -> 'LNLDESResult':
         """The LNLDESResult of this model, running the simulation if needed."""
         if not self._is_layered():
-            raise RuntimeError(
-                "%s requires a LayeredNetwork; this solver holds a Network." % caller)
+            raise LineUnsupportedError(
+                "%s requires a LayeredNetwork; this solver holds a Network." % caller, error_id='LINE:unsupported:Analysis')
         if not isinstance(self._result, LNLDESResult):
             self.runAnalyzer()
         if not isinstance(self._result, LNLDESResult):
-            raise RuntimeError(
+            raise LineExternalError(
                 "%s expected a layered ldes-result and the run returned %s; the engine "
-                "was given a Network document." % (caller, type(self._result).__name__))
+                "was given a Network document." % (caller, type(self._result).__name__), error_id='LINE:external:LDES')
         return self._result
 
     def getEnsembleAvg(self):
@@ -2711,29 +2915,8 @@ class SolverLDES(NetworkSolver):
 
     @staticmethod
     def _hostProcessorMult(lsn, idx: int) -> float:
-        """Multiplicity of the processor `idx` ultimately runs on.
-
-        Twin of SolverLDES.hostProcessorMult in the JAR. An infinite server
-        reports 1.0 so that its utilization keeps the mean-busy-servers value,
-        which is the LINE convention and may exceed 1.
-        """
-        from ....layered import LayeredNetworkElement
-        nidx = int(lsn.nidx)
-        cur = int(idx)
-        types = np.asarray(lsn.type).ravel()
-        parents = np.asarray(lsn.parent).ravel()
-        mult = np.asarray(lsn.mult, dtype=float).ravel()
-        for _ in range(nidx + 1):
-            if cur < 0 or cur >= nidx:
-                return 1.0
-            if int(types[cur]) == int(LayeredNetworkElement.PROCESSOR):
-                m = float(mult[cur])
-                return m if (m > 0 and not np.isinf(m)) else 1.0
-            p = int(parents[cur])
-            if p < 0 or p == cur:
-                return 1.0
-            cur = p
-        return 1.0
+        """Util divisor of element `idx`: the reachable servers of its host (lsn.hostReachMult)."""
+        return lsn.hostReachMult(idx)
 
     def getLNAvgTable(self) -> pd.DataFrame:
         """Mean metrics of a LayeredNetwork, one row per LQN element.
@@ -2775,7 +2958,7 @@ class SolverLDES(NetworkSolver):
             is_proc = t == int(LayeredNetworkElement.PROCESSOR)
             is_task = t == int(LayeredNetworkElement.TASK)
             # Per-server fraction, as everywhere else in LINE: the engine
-            # accumulates mean busy servers over the multiplicity.
+            # accumulates mean busy servers over the reachable multiplicity.
             m = self._hostProcessorMult(lsn, i)
             util = ULN[i] / m if m > 1.0 else ULN[i]
             rows.append({
@@ -2977,12 +3160,6 @@ class SolverLDES(NetworkSolver):
     avg_node_table = getAvgNodeTable
     get_avg_node = getAvgNode
     avg_node = getAvgNode
-    get_avg_chain_table = getAvgChainTable
-    avg_chain_table = getAvgChainTable
-    aCT = getAvgChainTable
-    chainAvgT = getAvgChainTable
-    get_avg_sys_table = getAvgSysTable
-    avg_sys_table = getAvgSysTable
 
     @property
     def result(self) -> Optional[LDESResult]:
@@ -3017,7 +3194,10 @@ class SolverLDES(NetworkSolver):
         the SSA parallel analyzer uses for its replica count. 'para' is its
         short spelling, as in SolverSSA.
         """
-        return ['default', 'para', 'parallel']
+        # the names and their order are this solver's row of the method registry
+        # (doc/line-methods.json, line_solver.solvers.method_registry)
+        from line_solver.solvers import method_registry
+        return method_registry.methods('LDES')
 
     list_valid_methods = listValidMethods
 

@@ -34,16 +34,24 @@ import jline.VerboseLevel;
  *
  * <p>It extends {@code RuntimeException}, which is what {@code line_error} threw
  * before, so every existing {@code catch (RuntimeException)} still catches it.</p>
+ *
+ * <p>It carries an {@link ErrorId} from the cross-codebase vocabulary
+ * ({@code _kb/17-error-vocabulary.md}); one subclass per category
+ * ({@link LineUnsupportedException}, {@link LineNumericalException},
+ * {@link LineInputException}, {@link LineExternalException},
+ * {@link LineInternalException}) lets a caller catch by category.</p>
  */
 public class LineException extends RuntimeException {
 
     private static final long serialVersionUID = 1L;
 
+    private final ErrorId errorId;
+
     /**
      * @param message the already-formatted diagnostic
      */
     public LineException(String message) {
-        this(message, null);
+        this(ErrorId.UNCLASSIFIED, message, null);
     }
 
     /**
@@ -51,8 +59,59 @@ public class LineException extends RuntimeException {
      * @param cause   the failure being re-reported, or null
      */
     public LineException(String message, Throwable cause) {
+        this(ErrorId.UNCLASSIFIED, message, cause);
+    }
+
+    /**
+     * @param errorId the identifier from the error vocabulary
+     * @param message the already-formatted diagnostic
+     * @param cause   the failure being re-reported, or null
+     */
+    public LineException(ErrorId errorId, String message, Throwable cause) {
         // (message, cause, enableSuppression, writableStackTrace). Suppression
         // stays on so try-with-resources behaves as usual; only the trace goes.
         super(message, cause, true, GlobalConstants.Verbose == VerboseLevel.DEBUG);
+        this.errorId = errorId == null ? ErrorId.UNCLASSIFIED : errorId;
+    }
+
+    /**
+     * Builds the subclass that matches the id's category, so that
+     * {@code catch (LineUnsupportedException e)} sees every refusal however it
+     * was raised.
+     */
+    public static LineException create(ErrorId errorId, String message, Throwable cause) {
+        if (errorId == null || errorId.getCategory() == null) {
+            return new LineException(ErrorId.UNCLASSIFIED, message, cause);
+        }
+        switch (errorId.getCategory()) {
+            case ErrorId.UNSUPPORTED:
+                return new LineUnsupportedException(errorId, message, cause);
+            case ErrorId.NUMERICAL:
+                return new LineNumericalException(errorId, message, cause);
+            case ErrorId.INPUT:
+                return new LineInputException(errorId, message, cause);
+            case ErrorId.EXTERNAL:
+                return new LineExternalException(errorId, message, cause);
+            default:
+                return new LineInternalException(errorId, message, cause);
+        }
+    }
+
+    /** The identifier, {@code LINE:Error} when the diagnostic is unclassified. */
+    public ErrorId getErrorId() {
+        return errorId;
+    }
+
+    /** The identifier as a string, e.g. {@code LINE:unsupported:Cache}. */
+    public String getIdentifier() {
+        return errorId.toString();
+    }
+
+    /**
+     * The vocabulary id of any throwable: its own for a {@link LineException},
+     * {@code LINE:Error} otherwise.
+     */
+    public static ErrorId errorIdOf(Throwable t) {
+        return t instanceof LineException ? ((LineException) t).getErrorId() : ErrorId.UNCLASSIFIED;
     }
 }

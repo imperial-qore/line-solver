@@ -8,7 +8,7 @@
  % @brief Computes aggregated demand parameters per chain
  %
  % @details
- % This function aggregates class-level service demands and related parameters
+ % Aggregates class-level service demands and related parameters
  % to chain-level parameters, computing total demands, service times, visits,
  % and aggregation factors.
  %

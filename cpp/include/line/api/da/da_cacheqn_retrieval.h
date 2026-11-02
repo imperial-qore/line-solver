@@ -103,22 +103,22 @@ CacheqnRetrievalResult<T> da_cacheqn_retrieval(
     for (std::size_t nd = 0; nd < I; ++nd)
         if (sn.nodes[nd].nodetype == qn::NodeType::Cache) caches.push_back(nd);
     if (caches.size() != 1)
-        throw UnsupportedError("da_cacheqn_retrieval: requires exactly one Cache node");
+        throw UnsupportedError(ErrorKind{"CacheRetrieval"}, "da_cacheqn_retrieval: requires exactly one Cache node");
     const std::size_t ci = caches[0];
     const qn::CacheParam<T> ch = sn.nodeparam.at(ci + 1);
 
     if (ch.retrieval_queues.empty())
-        throw UnsupportedError("da_cacheqn_retrieval: the Cache carries no retrieval system");
+        throw UnsupportedError(ErrorKind{"CacheRetrieval"}, "da_cacheqn_retrieval: the Cache carries no retrieval system");
     const std::size_t readClass = ch.retrieval_queues.begin()->first + 1;  // 1-based
     const std::vector<std::size_t>& queueNodes = ch.retrieval_queues.begin()->second;
     if (queueNodes.size() != 1)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"CacheRetrieval"},
             "da_cacheqn_retrieval: currently supports a single-station (single-backend) retrieval "
             "system; this cache fetches through " + std::to_string(queueNodes.size()));
     const std::size_t fetchNode = queueNodes[0];           // 1-based
     const std::size_t fetchStation = sn.nodes[fetchNode - 1].station;
     if (fetchStation == 0)
-        throw UnsupportedError("da_cacheqn_retrieval: the retrieval node is not a station");
+        throw UnsupportedError(ErrorKind{"CacheRetrieval"}, "da_cacheqn_retrieval: the retrieval node is not a station");
 
     const std::size_t nitems = ch.nitems;
     long totcap = 0;
@@ -131,7 +131,7 @@ CacheqnRetrievalResult<T> da_cacheqn_retrieval(
         if (std::isfinite(c.population)) Npop_d += c.population;
     const std::size_t Npop = static_cast<std::size_t>(std::llround(Npop_d));
     if (Npop == 0)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"CacheRetrieval"},
             "da_cacheqn_retrieval: the closed delayed-hit decomposition needs a positive closed "
             "population");
 
@@ -158,7 +158,7 @@ CacheqnRetrievalResult<T> da_cacheqn_retrieval(
     T psum = zero;
     for (const T& v : pread) psum += v;
     if (!(psum > zero))
-        throw UnsupportedError("da_cacheqn_retrieval: the read class has no item popularity");
+        throw UnsupportedError(ErrorKind{"CacheRetrieval"}, "da_cacheqn_retrieval: the read class has no item popularity");
     for (T& v : pread) v = T(v / psum);
 
     CacheqnRetrievalResult<T> outr;
@@ -210,7 +210,7 @@ CacheqnRetrievalResult<T> da_cacheqn_retrieval(
         for (std::size_t col = 0; col < I * K; ++col) sn.rtnodes(ci * K + r, col) = zero;
         const std::size_t hc = ch.hitclass.at(r), mc = ch.missclass.at(r);
         if (hc == 0 || mc == 0)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"CacheRetrieval"},
                 "da_cacheqn_retrieval: the read class has no hit or miss class");
         sn.rtnodes(ci * K + r, ci * K + (hc - 1)) = hp;
         for (std::size_t i = 0; i < nitems; ++i) {

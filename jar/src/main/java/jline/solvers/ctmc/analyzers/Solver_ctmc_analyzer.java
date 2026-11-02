@@ -1,5 +1,7 @@
 package jline.solvers.ctmc.analyzers;
 
+import jline.io.LineNumericalException;
+import jline.io.ErrorId;
 import jline.api.mam.*;
 import jline.api.mc.Ctmc_makeinfgen;
 import jline.api.mc.Ctmc_solve;
@@ -40,6 +42,8 @@ public class Solver_ctmc_analyzer {
     public static SolverCTMC.AnalyzerResult solver_ctmc_analyzer(NetworkStruct snInput, SolverOptions options) {
         // see _kb/06-solver-catalog.md for rationale
         NetworkStruct sn = SnNonmarkovToPh.snNonmarkovToPh(snInput, options, false);
+        if (options.config != null && "none".equalsIgnoreCase(options.config.nonmkv))
+            SnNonmarkovToPh.refuseUnconverted(sn, "SolverCTMC");
         int M = sn.nstations;
         int K = sn.nclasses;
         Matrix S = sn.nservers;
@@ -113,7 +117,7 @@ public class Solver_ctmc_analyzer {
         jline.io.LineConsole.step("stationary distribution obtained, computing the mean metrics");
 
         if (probSysState.hasNaN() || probSysState.isEmpty()) {
-            throw new RuntimeException("CTMC solver failed to compute steady-state probabilities for this cache model. " +
+            throw new LineNumericalException(ErrorId.numerical("Singular"), "CTMC solver failed to compute steady-state probabilities for this cache model. " +
                     "This may indicate numerical instability or an invalid model configuration.");
         }
 
@@ -263,8 +267,9 @@ public class Solver_ctmc_analyzer {
                     }
                 }
                 boolean[] signalLossy = jline.solvers.ctmc.handlers.CtmcSignalLossy.signalLossyClasses(sn, arvAtStation);
+                boolean[] reneging = jline.solvers.ctmc.handlers.CtmcSignalLossy.renegingClasses(sn, i);
                 for (int r = 0; r < K; r++) {
-                    canDropClass[r] = canDropClass[r] || signalLossy[r];
+                    canDropClass[r] = canDropClass[r] || signalLossy[r] || reneging[r];
                 }
                 SchedStrategy schedStrategy = schedid.get(sn.stations.get(i));
                 if (schedStrategy == SchedStrategy.INF) {
@@ -783,25 +788,18 @@ public class Solver_ctmc_analyzer {
 
                         // Retrieval-system expected latency (eq. latency tot), by Little's law
                         // over the retrieval sub-system rather than the FPI approximation
-                        // SolverMVA reports:
+                        // SolverMVA reports, averaged over ALL read requests (hits wait 0):
                         //
-                        //   Z_k = (sum_i phi_{i,k} + sum_i d_{i,k}) / (miss_k + delayed_k)
+                        //   Z_k = (sum_i phi_{i,k} + sum_i d_{i,k}) / (hit_k + delayed_k + miss_k)
                         //
                         // Numerator: the requests the sub-system holds, namely the primary
                         // request of every in-flight fetch (retrievalinflight) plus the
                         // secondary requests merged onto those fetches (delayedhitqlenclass).
-                        // Denominator: the rate at which requests enter it, that is the miss
-                        // rate plus the exact delayed-hit rate. Both are exact state and
-                        // transition rewards of this CTMC, so Z_k is exact up to the state
-                        // space cutoff, which truncates block B and so approaches the exact
-                        // value from below. See _kb/06-solver-catalog.md.
-                        double dRate = 0;
-                        if (cacheParam.delayedhitrate != null && cacheParam.delayedhitrate.length() > k) {
-                            dRate = cacheParam.delayedhitrate.get(k);
-                            if (h != -1) {
-                                dRate = Math.min(dRate, TNcache.get(isf, h));
-                            }
-                        }
+                        // Denominator: the total read rate of class k at the cache. Delayed
+                        // hits depart in the hit class, so this is the hit-class plus the
+                        // miss-class departure rate. Both are exact rewards of this CTMC, so
+                        // Z_k is exact up to the state space cutoff, which truncates block B
+                        // and so approaches the exact value from below. See _kb/06-solver-catalog.md.
                         double actualresidt = Double.NaN;
                         List<Integer> retrievalSystemQueueIndices =
                                 (cacheParam.retrievalSystemQueueIndices != null)
@@ -813,15 +811,18 @@ public class Solver_ctmc_analyzer {
                             double dk = (cacheParam.delayedhitqlenclass != null
                                     && cacheParam.delayedhitqlenclass.length() > k)
                                     ? cacheParam.delayedhitqlenclass.get(k) : 0;
-                            double retrRate = dRate;
-                            if (m != -1) {
-                                retrRate += TNcache.get(isf, m);
+                            double readRate = 0;
+                            if (h != -1) {
+                                readRate += TNcache.get(isf, h);
                             }
-                            if (retrRate > jline.GlobalConstants.Zero) {
-                                actualresidt = (inflightk + dk) / retrRate;
+                            if (m != -1) {
+                                readRate += TNcache.get(isf, m);
+                            }
+                            if (readRate > jline.GlobalConstants.Zero) {
+                                actualresidt = (inflightk + dk) / readRate;
                             } else if (!retrievalLatencyWarned) {
                                 InputOutput.line_warning("solver_ctmc_analyzer",
-                                        "Retrieval system is never entered; reporting NaN expected latency.");
+                                        "Cache is never read; reporting NaN expected latency.");
                                 retrievalLatencyWarned = true;
                             }
                         }

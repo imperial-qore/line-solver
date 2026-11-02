@@ -5,6 +5,8 @@
 
 package jline.lang.processes;
 
+import jline.io.ErrorId;
+import jline.io.LineUnsupportedException;
 import jline.util.matrix.Matrix;
 import jline.util.matrix.MatrixCell;
 
@@ -123,7 +125,7 @@ public class RAP extends Markovian {
      */
     public static RAP fitMomentsAndCorrelations(double[] moments, double[] correlations) {
         // This will be implemented after RAPFromMomentsAndCorrelations is available
-        throw new UnsupportedOperationException(
+        throw new LineUnsupportedException(ErrorId.unsupported("Method"), 
                 "RAP.fitMomentsAndCorrelations() requires RAPFromMomentsAndCorrelations from BuTools. " +
                 "Use the RAP(H0, H1) constructor directly for now.");
     }
@@ -138,7 +140,7 @@ public class RAP extends Markovian {
      */
     public static RAP fitMoments(double[] moments) {
         // This will be implemented after RAPFromMoments is available
-        throw new UnsupportedOperationException(
+        throw new LineUnsupportedException(ErrorId.unsupported("Method"), 
                 "RAP.fitMoments() requires RAPFromMoments from BuTools. " +
                 "Use the RAP(H0, H1) constructor directly for now.");
     }

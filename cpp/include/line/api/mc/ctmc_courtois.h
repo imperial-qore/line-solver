@@ -176,7 +176,7 @@ std::vector<T> eig_moduli(const Matrix<T>& Ain) {
                     }
                     nn -= 2;
                 } else {
-                    if (its == 60) throw NumericError("eig_moduli: QR iteration did not converge");
+                    if (its == 60) throw NumericError(ErrorKind{"NonConvergence"}, "eig_moduli: QR iteration did not converge");
                     if (its == 10 || its == 20 || its == 30 || its == 40 || its == 50) {
                         // Exceptional shift, to break a cycle the Wilkinson
                         // shift cannot resolve.

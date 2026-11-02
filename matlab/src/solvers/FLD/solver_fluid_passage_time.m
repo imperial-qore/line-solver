@@ -169,16 +169,11 @@ for i = 1:sn.nstations
                         end
 
                         %% Horizon extension - extend while the TAIL misses the law
-                        % The test is on the LAST grid point. It used to read the
-                        % FIRST, RT{i,c,2}(1), which is the CDF at the start of the
-                        % horizon: the marked class holds all of fluid_c at t=0 by
-                        % construction, so that value is 0 whatever the horizon is,
-                        % and lengthening the horizon cannot move it. The loop it
-                        % guarded was therefore unreachable, and reachable only into
-                        % harm -- its body REPLACED the refined curve with a fresh
-                        % 2-point-tspan solve, discarding the grid the refinement
-                        % rounds above had just paid for. Extending forward is what
-                        % a missing tail actually needs.
+                        % The test is on the LAST grid point: the FIRST,
+                        % RT{i,c,2}(1), is 0 whatever the horizon, since the marked
+                        % class holds all of fluid_c at t=0. Extend FORWARD from
+                        % where the trajectory stopped; do not replace the refined
+                        % curve with a fresh solve.
                         maxExtendIterations = 10;
                         extendIter = 0;
                         while RT{i,c,2}(end) < 0.99 && extendIter < maxExtendIterations

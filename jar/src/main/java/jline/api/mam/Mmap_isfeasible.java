@@ -18,7 +18,7 @@ public final class Mmap_isfeasible {
     /**
      * Checks the feasibility of a Markovian Arrival Process with marked arrivals (MMAP).
      *
-     * This method verifies whether the given MMAP is feasible, which includes checking:
+     * Verifies whether the given MMAP is feasible, which includes checking:
      * 1. The underlying MAP (formed by matrices D0 and D1) is feasible.
      * 2. The elements of each additional event matrix (D1c) are non-negative.
      * 3. The sum of the matrices representing different event types (D1c) does not exceed the visible transition matrix (D1) in absolute value.

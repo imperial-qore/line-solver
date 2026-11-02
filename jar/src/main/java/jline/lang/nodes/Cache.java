@@ -5,6 +5,9 @@
 
 package jline.lang.nodes;
 
+import jline.util.SerialCopy;
+import jline.io.ErrorId;
+import jline.io.LineUnsupportedException;
 import jline.lang.*;
 import jline.lang.constant.*;
 import jline.lang.processes.DiscreteSampler;
@@ -421,7 +424,7 @@ public class Cache extends StatefulNode implements Serializable {
             }
         }
         if (this.replcStrategy == ReplacementStrategy.CLIMB) {
-            throw new IllegalArgumentException("Storage cost caps are not supported with the CLIMB replacement strategy.");
+            throw new LineUnsupportedException(ErrorId.unsupported("CacheItemSize"), "Storage cost caps are not supported with the CLIMB replacement strategy.");
         }
         this.costCap = cp;
     }
@@ -751,7 +754,7 @@ public class Cache extends StatefulNode implements Serializable {
      */
     @Override
     public void removeJobClass(JobClass jobClass) {
-        throw new UnsupportedOperationException(
+        throw new LineUnsupportedException(ErrorId.unsupported("Cache"), 
             "Cannot dynamically remove classes in models with caches. You need to re-instantiate the model.");
     }
 
@@ -761,12 +764,7 @@ public class Cache extends StatefulNode implements Serializable {
             this.cacheServer.inputJobClasses.put(jobClass.getIndex(), new CacheClassSwitcher.InputJobClassesObj(jobClass, this.schedPolicy, DropStrategy.WaitingQueue));
             Distribution distribution_copy = null;
             try {
-                ByteArrayOutputStream bos = new ByteArrayOutputStream();
-                ObjectOutputStream out = new ObjectOutputStream(bos);
-                out.writeObject(distribution);
-                ByteArrayInputStream bis = new ByteArrayInputStream(bos.toByteArray());
-                ObjectInputStream in = new ObjectInputStream(bis);
-                distribution_copy = (Distribution) in.readObject();
+                distribution_copy = (Distribution) SerialCopy.deepCopy(distribution);
             } catch (IOException | ClassNotFoundException e) {
                 e.printStackTrace();
                 line_error(mfilename(new Object() {
@@ -800,12 +798,7 @@ public class Cache extends StatefulNode implements Serializable {
             this.cacheServer.inputJobClasses.put(jobClass.getIndex(), new CacheClassSwitcher.InputJobClassesObj(jobClass, this.schedPolicy, DropStrategy.WaitingQueue));
             Distribution popularity_copy = null;
             try {
-                ByteArrayOutputStream bos = new ByteArrayOutputStream();
-                ObjectOutputStream out = new ObjectOutputStream(bos);
-                out.writeObject(popularity);
-                ByteArrayInputStream bis = new ByteArrayInputStream(bos.toByteArray());
-                ObjectInputStream in = new ObjectInputStream(bis);
-                popularity_copy = (Distribution) in.readObject();
+                popularity_copy = (Distribution) SerialCopy.deepCopy(popularity);
             } catch (IOException | ClassNotFoundException e) {
                 line_error(mfilename(new Object() {
                 }), "Could not copy the distribution in the setReadItemEntry method of CacheExamples.java");
@@ -896,22 +889,6 @@ public class Cache extends StatefulNode implements Serializable {
         setItemRoutingProbability(jobinClass, item, source, dest, probability);
     }
 
-    /**
-     * Initializes the retrieval system when a job of class jobinClass arrives at the cache node.
-     * Neither service rates nor routing matrices are initialized and both must be set later.
-     *
-     * <p>
-     *     To set service rates for an item at a queue call queue.setItemServiceRate(Cache cache,
-     *     JobClass jobinClass, int item, double rate).
-     *     To set the retrieval routing for an item call cacheNode.setItemRoutingProb(JobClass jobinClass,
-     *     int item, Node source, Node dest, double probability). source/dest are a retrieval queue or the
-     *     cache itself: pass the cache as source for a cache->queue entry, or as dest for a queue->cache exit.
-     * </p>
-     *
-     * @param jobinClass The job class for a request that can be routed through this system.
-     * @param missClass The job class for retrieval misses.
-     * @param queues Array of queues in the retrieval system.
-     */
     /**
      * Normalise a hit/miss class argument: one class shared by every item, or one per item.
      */
@@ -1051,6 +1028,34 @@ public class Cache extends StatefulNode implements Serializable {
         }
     }
 
+    /**
+     * Initializes a retrieval system made of a single queue, as MATLAB and Python accept a lone queue.
+     *
+     * @param jobinClass The job class for a request that can be routed through this system.
+     * @param missClass The job class for retrieval misses.
+     * @param queue The single queue of the retrieval system.
+     * @see #setRetrievalSystem(JobClass, JobClass, Queue[])
+     */
+    public void setRetrievalSystem(JobClass jobinClass, JobClass missClass, Queue queue) {
+        setRetrievalSystem(jobinClass, missClass, new Queue[]{queue});
+    }
+
+    /**
+     * Initializes the retrieval system when a job of class jobinClass arrives at the cache node.
+     * Neither service rates nor routing matrices are initialized and both must be set later.
+     *
+     * <p>
+     *     To set service rates for an item at a queue call queue.setItemServiceRate(Cache cache,
+     *     JobClass jobinClass, int item, double rate).
+     *     To set the retrieval routing for an item call cacheNode.setItemRoutingProb(JobClass jobinClass,
+     *     int item, Node source, Node dest, double probability). source/dest are a retrieval queue or the
+     *     cache itself: pass the cache as source for a cache->queue entry, or as dest for a queue->cache exit.
+     * </p>
+     *
+     * @param jobinClass The job class for a request that can be routed through this system.
+     * @param missClass The job class for retrieval misses.
+     * @param queues Array of queues in the retrieval system.
+     */
     public void setRetrievalSystem(JobClass jobinClass, JobClass missClass, Queue[] queues) {
         int nQueues = queues.length;
         int nItems = this.items.getNumberOfItems();
@@ -1113,11 +1118,6 @@ public class Cache extends StatefulNode implements Serializable {
     }
 
     /**
-     * Sets the actual hit probabilities from simulation or analysis results.
-     *
-     * @param actualHitProb Matrix containing the observed hit probabilities
-     */
-    /**
      * Sets the per-item delayed-hit queue length: the mean number of secondary
      * requests waiting on the in-flight fetch of each item (d1), and the same count
      * including the request that triggered the fetch (dfull).
@@ -1148,6 +1148,11 @@ public class Cache extends StatefulNode implements Serializable {
         return this.cacheServer.actualDelayedHitQLenFull;
     }
 
+    /**
+     * Sets the actual hit probabilities from simulation or analysis results.
+     *
+     * @param actualHitProb Matrix containing the observed hit probabilities
+     */
     public void setResultHitProb(Matrix actualHitProb) {
         this.cacheServer.actualHitProb = padPerClass(actualHitProb);
     }
@@ -1203,17 +1208,22 @@ public class Cache extends StatefulNode implements Serializable {
      *
      * <p>Normalising HERE, not at each analyzer, makes the invariant hold for all of
      * them at once, and it is what keeps the MISS side right: an analyzer computes
-     * 1-hitprob on its own SHORT vector, so the complement is taken BEFORE the zero
+     * 1-hitprob on its own SHORT vector, so the complement is taken BEFORE the NaN
      * padding is appended and a non-reading class never acquires a miss probability
      * of 1.
      *
      * <p>An empty matrix is left empty: it is the "this solver wrote nothing" sentinel
      * that clears an earlier solve's value, and padding it would resurrect a result no
-     * solver produced. A row already at least nclasses wide is returned untouched, so
-     * a NaN written for a non-reading class survives.
+     * solver produced.
+     *
+     * <p>A class that does not read the cache reads NaN, in every solver and every
+     * codebase (BUG-101): NaN is the "not applicable" sentinel the node-throughput
+     * reconstruction branches on, while 0 would claim a measured hit ratio of zero.
+     * The fill keys on {@link #readsCache(int)}, never on the value, so a reading class
+     * whose hit ratio is genuinely 0 keeps it.
      *
      * @param v per-class row as the analyzer produced it
-     * @return the same row padded with zeros to nclasses
+     * @return the row widened to nclasses, NaN for every class that does not read
      */
     private Matrix padPerClass(Matrix v) {
         if (v == null || v.isEmpty() || this.model == null) {
@@ -1221,15 +1231,32 @@ public class Cache extends StatefulNode implements Serializable {
         }
         int R = this.model.getNumberOfClasses();
         int n = v.getNumElements();
-        if (n >= R) {
-            return v;
-        }
-        Matrix out = new Matrix(1, R);
-        out.zero();
-        for (int k = 0; k < n; k++) {
-            out.set(0, k, v.get(k));
+        Matrix out = new Matrix(1, Math.max(n, R));
+        for (int k = 0; k < out.getNumCols(); k++) {
+            out.set(0, k, (k < n && readsCache(k)) ? v.get(k) : Double.NaN);
         }
         return out;
+    }
+
+    /**
+     * Whether job class {@code r} (0-based) reads this cache: it has a read
+     * (popularity) distribution other than {@code Disabled}, or a hit or miss class.
+     *
+     * @param r 0-based job class index
+     * @return true when class r reads the cache
+     */
+    public boolean readsCache(int r) {
+        for (PopularityKey key : this.popularity.keySet()) {
+            Distribution d = this.popularity.get(key);
+            // link() fills every non-reading class with Disabled
+            if (key.y == r && d != null && !(d instanceof jline.lang.processes.Disabled)) {
+                return true;
+            }
+        }
+        Matrix hc = this.cacheServer.hitClass;
+        Matrix mc = this.cacheServer.missClass;
+        return (hc != null && r < hc.getNumElements() && hc.get(r) >= 0)
+                || (mc != null && r < mc.getNumElements() && mc.get(r) >= 0);
     }
 
     /**

@@ -8,6 +8,9 @@
  */
 package jline.api.aoi;
 
+
+import jline.io.ErrorId;
+import jline.io.LineNumericalException;
 public final class Aoi_fcfs_md1 {
     private Aoi_fcfs_md1() {}
 
@@ -28,7 +31,7 @@ public final class Aoi_fcfs_md1 {
 
         double rho = lambda * d;
         if (!(rho < 1)) {
-            throw new IllegalArgumentException(String.format("System unstable: rho = lambda*d = %.4f >= 1", rho));
+            throw new LineNumericalException(ErrorId.numerical("Instability"), String.format("System unstable: rho = lambda*d = %.4f >= 1", rho));
         }
 
         // Service time moments (deterministic)

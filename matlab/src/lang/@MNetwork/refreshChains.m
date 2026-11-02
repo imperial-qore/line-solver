@@ -85,7 +85,14 @@ self.sn = sn;
 %% compute visits
 if propagate
     LineConsole.compileDetail('solving the routing DTMC for the visit ratios');
-    [visits, nodevisits, sn] = sn_refresh_visits(sn, sn.chains, rt, rtnodes);
+    % retrieval maps come from the nodes: nodeparam, which also carries them, is built after the visits
+    retrieval = cell(1, sn.nnodes);
+    for ind = find(sn.nodetype(:)' == NodeType.Cache)
+        if isprop(self.nodes{ind}.server, 'retrievalClasses')
+            retrieval{ind} = self.nodes{ind}.server.retrievalClasses;
+        end
+    end
+    [visits, nodevisits, sn] = sn_refresh_visits(sn, sn.chains, rt, rtnodes, retrieval);
 end
 
 self.sn = sn;

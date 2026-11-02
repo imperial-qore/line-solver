@@ -28,9 +28,9 @@ public class AGOptions extends SolverOptions {
      *
      * Named "parallel", with "para" accepted as an alias -- the same pair
      * SolverSSA's replica analyzer answers to, so one spelling convention covers
-     * both solvers. It was called "threads" until 2026-08-19; that name is no
-     * longer accepted, and {@link AgExec#isParallel(String)} is the only place
-     * either spelling is recognised.
+     * both solvers. The retired name "threads" is refused, and
+     * {@link AgExec#isParallel(String)} is the only place either spelling is
+     * recognised.
      */
     public static final String EXEC_PARALLEL = "parallel";
     /** The accepted alias of {@link #EXEC_PARALLEL}, as SolverSSA spells it. */

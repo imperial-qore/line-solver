@@ -81,8 +81,20 @@ end
 prio = zeros(1, R);
 
 V = double(D > 0);
-S = D;
-[Xlo, Xup] = pfqn_mwrbb(V, S, Nref, Zref, schedH, prio);
+% pfqn_mwrbb bounds a network of SINGLE-server stations, and a processor may
+% have c cores. A c-core processor is never faster than one server c times as
+% fast, nor slower than one server at the per-core speed, so the upper bound is
+% taken on demands D/c and the lower bound on D. Feeding D to both read every
+% processor as one core: the 2-core P1 of gallery_lqn_basic capped T1 at 6.67,
+% half the true 13.3, under the name of an upper bound.
+multH = ones(nH, 1);
+for h = 1:nH
+    if isfinite(lqn.mult(h)) && lqn.mult(h) >= 1
+        multH(h) = lqn.mult(h);
+    end
+end
+[~, Xup] = pfqn_mwrbb(V, D ./ multH, Nref, Zref, schedH, prio);
+[Xlo, ~] = pfqn_mwrbb(V, D, Nref, Zref, schedH, prio);
 
 % propagate to all LQN elements
 TN_lo = nan(nidx, 1); TN_up = nan(nidx, 1);
@@ -94,8 +106,9 @@ for idx = 1:nidx
     end
 end
 for h = 1:nH
-    UN_lo(h) = sum(Xlo .* D(h, :));
-    UN_up(h) = sum(Xup .* D(h, :));
+    % utilization is the busy fraction of the cores, X*D/c
+    UN_lo(h) = sum(Xlo .* D(h, :)) / multH(h);
+    UN_up(h) = sum(Xup .* D(h, :)) / multH(h);
 end
 
 out = struct('refidx', refidx, 'Xlo', Xlo, 'Xup', Xup, ...

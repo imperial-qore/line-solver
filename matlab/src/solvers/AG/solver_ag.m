@@ -56,7 +56,7 @@ end
 % the rule of AG_INF_SUPPORTS, which SolverAG.supportsModelMethod also asks.
 [infOk, infWhy] = ag_inf_supports(sn);
 if ~infOk
-    line_error(mfilename, infWhy);
+    line_error('LINE:unsupported:Structure', mfilename, infWhy);
 end
 
 % Build RCAT model from network structure
@@ -73,7 +73,7 @@ if strcmp(meta.exec.mode, 'cluster') && strcmpi(options.method, 'inapinf')
     % the scalar-tail detection that precedes it -- which the worker does not
     % carry, and answering with the finite solve instead would silently change
     % the method. Refuse by name rather than substitute.
-    line_error(mfilename, ['The ''cluster'' execution backend does not carry the ' ...
+    line_error('LINE:unsupported:Method', mfilename, ['The ''cluster'' execution backend does not carry the ' ...
         '''inapinf'' agent solve (the matrix-geometric tail of an open agent runs ' ...
         'on the coordinator only). Use exec ''serial'' or ''parallel'' with ' ...
         '''inapinf'', or method ''inap''/''inaprc'' with ''cluster''.']);
@@ -163,7 +163,7 @@ switch method
         [x, pi, Q, iter] = inap(R, AP, meta, tol, maxiter, 'inap');
 
     otherwise
-        line_error(mfilename, 'Unknown method: %s\n', method);
+        line_error('LINE:unsupported:Method', mfilename, 'Unknown method: %s\n', method);
 end
 
 % Convert RCAT solution to LINE metrics
@@ -783,6 +783,7 @@ for p = 1:numProcesses
     % Service completion: level down, arrival phase untouched (qbd_mapmap1).
     pi_p.Dsvc = kron(eye(pi_p.na), pi_p.Ds1);
     pi_p.N = pi_p.nlev * pi_p.mph;
+    pi_p.probVoid = 0;  % departures turned into a signal that finds no process
     pinfo{p} = pi_p;
 
     N(p) = pi_p.N;
@@ -841,6 +842,51 @@ for ist = queueStations
                             actionMap(actionIdx).removalDistribution = removalDist;
                         end
                     end
+                end
+            end
+
+            % A departure that class-switches into a signal. The signal has no
+            % process of its own: it acts on arrival at jst and is annihilated
+            % there, so it is an action whose passive side is the positive
+            % process it removes from. Skipping it, as the loop above does for
+            % any destination without a process, deletes that share of the
+            % service completions and inflates the queue (SUS-9).
+            for jst = queueStations
+                for s = 1:K
+                    if ~sn.issignal(s)
+                        continue;
+                    end
+                    prob_ij_rs = rt((ist-1)*K + r, (jst-1)*K + s);
+                    if ~(prob_ij_rs > 0)
+                        continue;
+                    end
+                    [isRem, isCat, remDist] = rcat_signal_kind(sn, s);
+                    if ~isRem
+                        line_error('LINE:unsupported:Structure', mfilename, sprintf(['Class %s switches into signal class %s at station %s, ' ...
+                            'but only a NEGATIVE or CATASTROPHE signal has a G-network effect RCAT can represent.'], ...
+                            sn.classnames{r}, sn.classnames{s}, sn.nodenames{sn.stationToNode(jst)}));
+                    end
+                    targets = find(processMap(jst, :) > 0);
+                    if numel(targets) > 1
+                        line_error('LINE:unsupported:Structure', mfilename, sprintf(['Signal class %s, produced by departures of class %s, reaches ' ...
+                            'station %s, which serves %d positive classes. A departure synchronizes with ONE ' ...
+                            'component in RCAT, so the removal cannot be split across classes.'], ...
+                            sn.classnames{s}, sn.classnames{r}, sn.nodenames{sn.stationToNode(jst)}, numel(targets)));
+                    end
+                    if isempty(targets)
+                        % nothing to remove: the job leaves the network
+                        pinfo{processMap(ist, r)}.probVoid = pinfo{processMap(ist, r)}.probVoid + prob_ij_rs;
+                        continue;
+                    end
+                    actionIdx = actionIdx + 1;
+                    actionMap(actionIdx).from_station = ist;
+                    actionMap(actionIdx).from_class = r;
+                    actionMap(actionIdx).to_station = jst;
+                    actionMap(actionIdx).to_class = targets(1);
+                    actionMap(actionIdx).prob = prob_ij_rs;
+                    actionMap(actionIdx).isNegative = true;
+                    actionMap(actionIdx).isCatastrophe = isCat;
+                    actionMap(actionIdx).removalDistribution = remDist;
                 end
             end
         end
@@ -965,6 +1011,19 @@ if isempty(D0)
     end
     D0 = -rate;
     D1 = rate;
+end
+end
+
+function [isRem, isCat, remDist] = rcat_signal_kind(sn, s)
+% Removal semantics of signal class S: whether it removes jobs at all, whether
+% it removes ALL of them, and the batch-size law of a batch removal.
+isRem = ~isnan(sn.signaltype{s}) && ...
+    (sn.signaltype{s} == SignalType.NEGATIVE || sn.signaltype{s} == SignalType.CATASTROPHE);
+isCat = isRem && ((isfield(sn, 'iscatastrophe') && ~isempty(sn.iscatastrophe) && sn.iscatastrophe(s) > 0) ...
+    || sn.signaltype{s} == SignalType.CATASTROPHE);
+remDist = [];
+if isRem && ~isCat && isfield(sn, 'signalremdist') && ~isempty(sn.signalremdist) && s <= length(sn.signalremdist)
+    remDist = sn.signalremdist{s};
 end
 end
 
@@ -1141,6 +1200,10 @@ if ~isnan(rate) && rate > 0
             end
         end
     end
+
+    % A departure turned into a signal at a station with no positive process
+    % removes nothing and leaves, exactly as a departure to a Sink does.
+    prob_sink = prob_sink + p.probVoid;
 
     % Self-routing (stays at same station, same class)
     prob_self = rt((ist-1)*K + r, (ist-1)*K + r);

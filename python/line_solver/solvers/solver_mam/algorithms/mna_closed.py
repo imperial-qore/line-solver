@@ -39,6 +39,7 @@ from typing import Tuple, Optional
 
 from . import MAMAlgorithm, MAMResult
 from ..utils.network_adapter import check_closed_network, extract_visit_counts
+from line_solver.api.io.errors import LineUnsupportedError
 
 
 class MNAClosedAlgorithm(MAMAlgorithm):
@@ -64,29 +65,26 @@ class MNAClosedAlgorithm(MAMAlgorithm):
         # a queue is not by itself a confinement, and reading refstat instead
         # refused multiclass models that MATLAB solves.
         from ....constants import GlobalConstants
-        try:
-            sched = sn.sched
-            V = extract_visit_counts(sn)
-            njobs = np.asarray(sn.njobs, dtype=float).ravel()
-            for k in range(sn.nclasses):
-                # njobs is Inf for an open class (see mna self-looping note above)
-                if not np.isfinite(njobs[k]):
-                    continue
-                vis = np.flatnonzero(V[:, k] > GlobalConstants.FineTol)
-                if vis.size != 1:
-                    continue
-                st = int(vis[0])
-                s = sched.get(st, None) if isinstance(sched, dict) else sched[st]
-                sname = s.name if hasattr(s, 'name') else str(s)
-                if sname not in ('INF', 'EXT'):
-                    return False, (
-                        "The mna method does not support self-looping classes "
-                        "(class %d is confined to station %d with no "
-                        "inter-station flow to decompose). Use the dec.source method."
-                        % (k + 1, st + 1)
-                    )
-        except Exception:
-            pass
+        sched = sn.sched
+        V = extract_visit_counts(sn)
+        njobs = np.asarray(sn.njobs, dtype=float).ravel()
+        for k in range(sn.nclasses):
+            # njobs is Inf for an open class (see mna self-looping note above)
+            if not np.isfinite(njobs[k]):
+                continue
+            vis = np.flatnonzero(V[:, k] > GlobalConstants.FineTol)
+            if vis.size != 1:
+                continue
+            st = int(vis[0])
+            s = sched.get(st, None) if isinstance(sched, dict) else sched[st]
+            sname = s.name if hasattr(s, 'name') else str(s)
+            if sname not in ('INF', 'EXT'):
+                return False, (
+                    "The mna method does not support self-looping classes "
+                    "(class %d is confined to station %d with no "
+                    "inter-station flow to decompose). Use the dec.source method."
+                    % (k + 1, st + 1)
+                )
 
         return True, None
 
@@ -293,7 +291,7 @@ def solver_mna_closed(sn, options=None) -> MAMResult:
                     U[ist, k] = T[ist, k] * S[ist, k] / nservers[ist]
                     R[ist, k] = Q[ist, k] / T[ist, k] if T[ist, k] > 0 else 0.0
             elif _node_name(sn.nodetype[ind]) == 'FORK':
-                raise RuntimeError('Fork nodes not supported yet by QNA solver.')
+                raise LineUnsupportedError('Fork nodes not supported yet by QNA solver.', error_id='LINE:unsupported:Fork')
 
         # splitting: update the flow SCVs
         for ist in range(M):

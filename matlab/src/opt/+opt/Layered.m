@@ -129,6 +129,19 @@ classdef Layered
             name = proc.getName();
         end
 
+        function name = activityTaskName(model, activityName)
+            % Name of the task an activity is bound to ([] if unbound). The LN
+            % method decides how a host layer names its classes: 'srvn.cs' after
+            % the ACTIVITY, 'srvn.ph' (what the 'srvn' default resolves to when
+            % the model admits it) after the caller TASK, so HostDemand.sensKeys
+            % needs both names to read the sensitivity table.
+            name = [];
+            task = opt.Layered.taskOfActivity(model, activityName);
+            if ~isempty(task)
+                name = task.getName();
+            end
+        end
+
         function name = taskProcessorName(model, taskName)
             % Name of the processor a task is deployed on ([] if undeployed).
             name = [];
@@ -184,8 +197,11 @@ classdef Layered
             end
             sens = configureDictionary('string', 'cell');
             for r = 1:height(SensTable)
-                st = SensTable.Station{r};
-                cl = SensTable.JobClass{r};
+                % drop SolverLN's layer-node type tag ('P:P1', 'A:AS1', 'R:T1' for a reference
+                % task) so rows are keyed by element name, as HostDemand.sensKeys spells them;
+                % call rows keep their target tag
+                st = regexprep(SensTable.Station{r}, '^[PRTCEIA]:', '', 'once');
+                cl = regexprep(SensTable.JobClass{r}, '^[PRTCEIA]:', '', 'once');
                 key = [st '||' cl];
                 entry = struct('Tput', SensTable.dTput_dRate(r), ...
                     'RespT', SensTable.dRespT_dRate(r), ...

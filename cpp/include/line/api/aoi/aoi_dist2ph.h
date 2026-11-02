@@ -110,7 +110,7 @@ AoiPh<T> aoi_dist2ph(const Matrix<T>& D0, const Matrix<T>& D1) {
         if (theta[i] < zero) theta[i] = zero;
         mass += theta[i];
     }
-    if (mass == zero) throw NumericError("aoi_dist2ph: the phase process has no stationary law");
+    if (mass == zero) throw NumericError(ErrorKind{"Instability"}, "aoi_dist2ph: the phase process has no stationary law");
     for (std::size_t i = 0; i < n; ++i) theta[i] = theta[i] / mass;
 
     std::vector<T> completion(n, zero);
@@ -129,7 +129,7 @@ AoiPh<T> aoi_dist2ph(const Matrix<T>& D0, const Matrix<T>& D1) {
         out.alpha = theta;  // no completions anywhere: fall back on theta
         T s = zero;
         for (std::size_t i = 0; i < n; ++i) s += out.alpha[i];
-        if (s == zero) throw NumericError("aoi_dist2ph: alpha cannot be normalized");
+        if (s == zero) throw NumericError(ErrorKind{"Degenerate"}, "aoi_dist2ph: alpha cannot be normalized");
         for (std::size_t i = 0; i < n; ++i) out.alpha[i] = out.alpha[i] / s;
     }
 

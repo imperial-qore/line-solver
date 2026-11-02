@@ -32,8 +32,10 @@ from ...api.sn.transforms import sn_get_residt_from_respt
 from ...api.sn import NodeType
 from ..base import NetworkSolver, avg_table_drop_empty_rows, method_label, method_type
 from ..fork_join_driver import ForkJoinDriverMixin
+from ..config_validate import validate_options
 from ...constants import GlobalConstants, VerboseLevel
 from ...indexed_table import IndexedTable
+from line_solver.api.io.errors import LineNumericalError, LineUnsupportedError, LineUnsupportedValueError
 
 # Import base SolverOptions for type checking
 try:
@@ -70,7 +72,7 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
     allowing seamless switching between different solution methods while
     maintaining consistent result formats and performance metrics.
 
-    This class follows the SolverMAM design pattern with:
+    Follows the SolverMAM design pattern with:
     - Lazy method resolution (user-facing aliases map to internal implementation)
     - Consistent result accessors (getAvgQLen, getAvgRespT, etc.)
     - Method chaining support (runAnalyzer returns self)
@@ -287,7 +289,8 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
             base_opts = method_or_options
             method = getattr(base_opts, 'method', 'default')
             opts_kwargs = {}
-            for attr in ['method', 'tol', 'iter_max', 'iter_tol', 'verbose', 'timespan', 'samples', 'stiff', 'lang', 'arith']:
+            for attr in ['method', 'tol', 'iter_max', 'iter_tol', 'verbose', 'timespan', 'samples', 'stiff', 'lang', 'arith',
+                         'config']:
                 if hasattr(base_opts, attr):
                     val = getattr(base_opts, attr)
                     if val is not None:
@@ -300,7 +303,7 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
             opts_kwargs = {k: v for k, v in method_or_options.items()
                           if k in ['method', 'tol', 'iter_max', 'iter_tol', 'pstar',
                                    'Tmax', 'verbose', 'init_point', 'timespan',
-                                   'samples', 'stiff']}
+                                   'samples', 'stiff', 'config', 'lang']}
             options = SolverFLDOptions(**opts_kwargs)
         else:
             # method_or_options is 'default' string
@@ -328,6 +331,11 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
         options = _copy.copy(options)
         if isinstance(getattr(options, 'config', None), dict):
             options.config = dict(options.config)
+        validate_options(options, 'FLD')
+        # MATLAB and the JAR read the p-norm exponent from options.config.pstar; the native
+        # integrators read options.pstar, so a config entry is lifted when no top-level one is set.
+        if options.pstar is None and isinstance(options.config, dict) and options.config.get('pstar') is not None:
+            options.pstar = options.config['pstar']
         self.options = options
         self.result = None
         self.runtime = 0.0
@@ -458,7 +466,10 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
         The Jacobian is what tells a fixed point apart from a limit cycle and
         gives the local convergence rate of the fluid approximation, neither of
         which a numerical integration reports. The equilibria, returned only
-        when asked for, are the solutions of f(x) = 0; they can be empty when
+        when asked for, are the nonnegative solutions of f(x) = 0 together with
+        the population of every closed chain (and the mass at every Source),
+        which the drift conserves but f(x) = 0 alone cannot see; they can be
+        empty when
         the system is beyond what the engine solves in closed form, which is a
         limitation of the solve and not an assertion that none exist.
 
@@ -468,7 +479,11 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
 
         The engine is the one named by options.config['symbolic']: sympy
         natively, or the line-sage-rest service when 'sage' or a URL is asked
-        for, mirroring the toolbox/service split of MATLAB's SAGE.m.
+        for, mirroring the toolbox/service split of MATLAB's SAGE.m. When no
+        backend is named and equilibria are asked for, the service is tried
+        first, as in MATLAB, the JAR and C++; sympy is used only when no usable
+        service of version 1.1.0 or newer is reachable, with a warning naming
+        why.
 
         Parameters
         ----------
@@ -488,20 +503,41 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
         """
         if options is None:
             options = self.options
-        rhs, variables, _ = self.getSymbolicDrift(options)
+        rhs, variables, sys = self.getSymbolicDrift(options)
+        # Each closed chain's population (and each Source's mass) is conserved
+        # by the drift but invisible to f(x) = 0: without these equations a
+        # closed model's equilibria are a continuum, which the engine returns
+        # as a free-parameter family or, on p-norm radicals, never finishes.
+        constraints = []
+        if equilibria:
+            from .symodes import conservation_constraints
+            constraints = conservation_constraints(sys, self.sn)
 
         config = getattr(options, 'config', None) or {}
         backend = str(config.get('symbolic', 'auto')).strip()
         timeout = config.get('symbolic_timeout', 300)
 
-        if backend.lower() == 'sage' or backend.lower().startswith('http'):
+        engine = None
+        if equilibria and backend.lower() in ('', 'auto'):
+            # No backend named: the service solves these systems at any pstar,
+            # so it goes first; sympy is the fallback, said out loud.
+            from ...api.sym.sage_client import resolve_fluid_equilibria
+            engine, why = resolve_fluid_equilibria()
+            if engine is None:
+                from ...api.io.logging import line_warning
+                line_warning('getJacobian',
+                             'Solving the fluid equilibria with sympy because %s; sympy may '
+                             'not finish on larger pstar.' % why)
+        elif backend.lower() == 'sage' or backend.lower().startswith('http'):
             from ...api.sym import resolve as _resolve_sym, require as _require_sym
             engine = _resolve_sym(backend)
             if engine is None:
                 engine = _require_sym(backend)
+        if engine is not None:
             engine.timeout_s = timeout
             want = ['jacobian'] + (['equilibria'] if equilibria else [])
-            r = engine.fluid_odes(rhs, variables, want)
+            r = engine.fluid_odes(rhs, variables, want, constraints=constraints,
+                                  domain='nonnegative')
             return (r['jacobian'], rhs, variables,
                     r.get('equilibria') if equilibria else None)
 
@@ -522,7 +558,18 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
              for expr in exprs]
         sols = None
         if equilibria:
-            raw = sympy.solve(exprs, syms, dict=True)
+            cons = [parse_expr(e, local_dict=local, transformations=transformations)
+                    for e in constraints]
+            # The p-norm radicals are algebraic: eliminate them exactly, as the
+            # sage service does, since sympy.solve never finishes on them.
+            from .symodes import algebraic_equilibria
+            sols = algebraic_equilibria(exprs, cons, syms, nonnegative=True)
+            if sols is not None:
+                return J, rhs, variables, sols
+            raw = sympy.solve(exprs + cons, syms, dict=True)
+            # A fluid state is a mass: drop roots with a negative coordinate.
+            raw = [s for s in raw
+                   if not any(v.is_number and v.is_real and v < 0 for v in s.values())]
             sols = [dict((str(k), str(v).replace('**', '^')) for k, v in s.items())
                     for s in raw]
         return J, rhs, variables, sols
@@ -906,6 +953,12 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
         # can be resolved, because resolveMethod inspects the phase-resolved
         # state and the gate must validate the method that will actually run.
         model = getattr(self, 'model', None)
+        # a non-Markovian reneging patience is refused by name, also with checks off
+        if model is not None and hasattr(model, 'getStruct'):
+            from ...api.sn.patience import sn_patience_refusal
+            _pat_why = sn_patience_refusal(model.getStruct())
+            if _pat_why:
+                raise LineUnsupportedError(_pat_why, error_id='LINE:unsupported:Structure')
         if model is not None and hasattr(model, 'get_used_lang_features'):
             self.runAnalyzerChecks(self.options)
 
@@ -927,10 +980,10 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
         # them it is still true.
         if getattr(self.sn, 'nregions', 0) > 0 and \
                 resolved_method not in ('dae', 'fld.dae'):
-            raise RuntimeError('This model uses a Finite Capacity Region (addRegion), which is '
+            raise LineUnsupportedError('This model uses a Finite Capacity Region (addRegion), which is '
                                'not supported by SolverFLD (the region\'s aggregate job limit is '
                                'not enforced). Use options.method=\'dae\', or SolverCTMC, '
-                               'SolverJMT, SolverSSA or SolverLDES.')
+                               'SolverJMT, SolverSSA or SolverLDES.', error_id='LINE:unsupported:Region')
 
         # A BINDING STATION BUFFER WAS SILENTLY IGNORED, by every fluid method
         # including this one: nothing in the fluid tree reads sn.cap or
@@ -946,14 +999,17 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
         # refusing a capped station would refuse the only shape the method
         # answers. The other single-station limits assume an unbounded waiting
         # room and keep the guard.
-        if resolved_method not in ('dae', 'fld.dae', 'mol', 'fld.mol'):
+        # The AoI arm of 'mfq' is a bufferless or single-buffer queue, so its buffer is the model too
+        # (MATLAB fluid_method_refusal's isAoI); refusing it left getAvgAoI unreachable.
+        if resolved_method not in ('dae', 'fld.dae', 'mol', 'fld.mol') \
+                and not self._mfq_runs_aoi(resolved_method):
             model = getattr(self, 'model', None)
             if model is not None and hasattr(model, 'get_used_lang_features'):
                 ok, reason = NetworkSolver.checkBindingCapacity(model, 'SolverFLD')
                 if not ok:
-                    raise RuntimeError(
+                    raise LineUnsupportedError(
                         "%s Use options.method='dae', which carries the buffer as an algebraic "
-                        "constraint on the drift." % reason)
+                        "constraint on the drift." % reason, error_id='LINE:unsupported:FiniteCapacity')
 
         # Fork-join: the same solver-agnostic fixed point MVA and NC drive
         # (ForkJoinDriverMixin), with a fluid inner solve. The MMT transformation
@@ -967,9 +1023,14 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
             # cannot disagree about which forks this method serves; without it
             # an open fork-join model surfaced the DAE form's missing unknowns
             # as an UnboundLocalError from inside the transform.
+            # The REQUESTED name and its resolution are both asked: this port
+            # aliases 'statedep' to 'matrix' and 'softmin' to 'closing', which
+            # carry a Source, while the reference refuses both by name.
             fj_ok, fj_reason = SolverFLD.forkJoinAdmits(self.sn, self.options.method)
+            if fj_ok:
+                fj_ok, fj_reason = SolverFLD.forkJoinAdmits(self.sn, self.resolveMethod(self.options))
             if not fj_ok:
-                raise RuntimeError(fj_reason)
+                raise LineUnsupportedError(fj_reason, error_id='LINE:unsupported:Fork')
             fj_t0 = time.time()
             fj_result = self._run_fork_join_analysis()
             if fj_result is not None:
@@ -1000,8 +1061,16 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
             total_combinations *= s
 
         if total_combinations <= 1:
-            # Single state - no pprod loop needed
-            self.result = self._dispatch_method(method_key)
+            # Single state - no pprod loop needed. MATLAB solver_fluid_analyzer still starts the ODE
+            # from sn.state (solver_fluid_initsol), so a state set by initFromMarginal is honoured.
+            saved_init_sol = self.options.init_sol
+            if saved_init_sol is None and n_nodes > 0 and self.network.has_init_state():
+                raw_state_per_isf = {isf: per_node_spaces[i][0] for i, (ind, isf) in enumerate(stateful_nodes)}
+                self.options.init_sol = self._build_init_sol_from_raw_states(raw_state_per_isf, self.sn)
+            try:
+                self.result = self._dispatch_method(method_key)
+            finally:
+                self.options.init_sol = saved_init_sol
         else:
             # pprod loop over all initial state combinations
             # (matching MATLAB runAnalyzer.m lines 122-208)
@@ -1252,6 +1321,16 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
             return 'closing', reason
         return 'matrix', reason
 
+    def _mfq_runs_aoi(self, method) -> bool:
+        """True when METHOD reaches the MFQ branch AND that branch runs its AoI arm on this model."""
+        if self.METHODS.get(method, method) != 'mfq':
+            return False
+        model = getattr(self, 'model', None)
+        if model is None or not hasattr(model, 'getStruct'):
+            return False
+        from .mfq_admits import fluid_mfq_admits
+        return fluid_mfq_admits(model.getStruct())[2]
+
     def _blocked_resolves_to_dae(self) -> bool:
         """Does method='default' stand for 'dae' on this model?
 
@@ -1325,13 +1404,16 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
         the gate and the dispatch from disagreeing.
         """
         requested = getattr(options, 'method', 'default')
-        if requested in ('default', 'fld.default'):
+        # Only the 'fld.' prefix and the aoi -> mfq alias are canonicalised, as in
+        # MATLAB; every other name (pnorm, softmin, statedep, ...) runs and is
+        # gated as itself, whatever METHODS maps it to inside the dispatch.
+        resolved = SolverFLD.canonicalMethod(requested)
+        if resolved == 'default':
             if self.sn is None:
                 self.sn = self._get_network_struct(self.network)
             if self._is_petri_net():
                 return 'dae'
             return self._resolve_default_method()[0]
-        resolved = self.METHODS.get(requested, requested)
         if resolved in ('rmf', 'refined'):
             return 'rmf' if self._has_cache_nodes() else 'refined'
         # 'mfq' AND ITS ALIASES RESOLVE TO 'matrix' OFF THE SINGLE-QUEUE SHAPE,
@@ -1346,7 +1428,7 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
             from .mfq_admits import fluid_mfq_admits
             if not fluid_mfq_admits(self.sn)[0]:
                 return 'matrix'
-        return resolved
+        return requested
 
     resolve_method = resolveMethod
 
@@ -1436,12 +1518,15 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
                 state = np.array(self.sn.state).flatten()
                 if len(state) > 0 and np.sum(state) > 0:
                     init_sol = state
-            except:
+            except ValueError:  # ragged per-node state vectors: no flat init_sol to take
                 pass
 
         # Convert options to handler format
-        # Only pass pstar when explicitly set (matching MATLAB default: no p-norm smoothing)
-        pstar_list = [self.options.pstar] * self.sn.nstations if self.options.pstar is not None else None
+        # The exponent in force: options.pstar / config.pstar when set, else 20 under 'pnorm'
+        # (MATLAB fluid_pstar), else None for the hard min of the plain matrix drift.
+        from .fluid_pstar import fluid_pstar
+        _, pstar_arr = fluid_pstar(self.options.method, self.options, self.sn.nstations)
+        pstar_list = None if pstar_arr is None else [float(p) for p in pstar_arr]
         handler_opts = HandlerFLDOptions(
             method=self.options.method,
             tol=self.options.tol,
@@ -1452,7 +1537,11 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
             pstar=pstar_list,
             num_cdf_pts=200,
             init_sol=init_sol,
-            tranpoints=getattr(self.options, 'tranpoints', None)
+            tranpoints=getattr(self.options, 'tranpoints', None),
+            # Without these the matrix route never hid immediate phases, and on a
+            # fork-join model integrated a 1e8 rate against a 1e-8 one (BUG-100).
+            hide_immediate=bool(getattr(self.options, 'hide_immediate', True)),
+            config=dict(getattr(self.options, 'config', None) or {})
         )
 
         # Solve
@@ -1577,10 +1666,10 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
             return PetriSolver(self.sn, self.options).solve()
 
         if self._has_cache_nodes():
-            raise ValueError(
+            raise LineUnsupportedValueError(
                 "The dae method does not support caching stations: a cache model is solved by "
                 "decomposition, so it has no single drift to constrain. Use "
-                "options.method='minnormal' for the same closure, or 'rmf'.")
+                "options.method='minnormal' for the same closure, or 'rmf'.", error_id='LINE:unsupported:Cache')
 
         method = DaeSolver(self.sn, self.options)
         return method.solve()
@@ -1634,6 +1723,21 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
             return result
         if not admits:
             return self._mfq_fallback_to_matrix(reason)
+
+        # Distinct class priorities: the fluid PRIORITY queue (solver_mfq_prio),
+        # the same switch solver_fluid_analyzer.m makes after the AoI arm.
+        classprio = np.asarray(getattr(self.sn, 'classprio', np.array([]))).reshape(-1)
+        if classprio.size and np.unique(classprio).size > 1:
+            from .methods.mfq_prio import solve_mfq_prio
+            result, why = solve_mfq_prio(self.sn, self.options)
+            if result is None:
+                from ...api.io.logging import line_warning
+                line_warning('solver_mfq_prio',
+                             'MFQ-prio not applicable (%s); falling back to matrix method.' % why)
+                self._fallback_method = 'matrix'
+                result = self._solve_matrix()
+                result.method = 'matrix'
+            return result
 
         # MFQ IS A SINGLE-QUEUE METHOD AND FALLS BACK, which is what the
         # reference does: solver_fluid_analyzer.m warns "MFQ not applicable:
@@ -1812,9 +1916,11 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
                 n = ch.nitems
 
                 if it == 1:
-                    # Initial random arrival rates
+                    # Constant seed, as MATLAB da_cacheqn and the C++ one: a draw
+                    # from the global numpy stream made the converged point
+                    # depend on the RNG history of the process (BUG-102)
                     for r in input_classes:
-                        lambda_1[r] = np.random.rand()
+                        lambda_1[r] = 0.5
                     lambda_arr = lambda_1.copy()
                     sn.nodetype[ind] = NodeType.CLASSSWITCH
 
@@ -1870,12 +1976,12 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
                 elif _rs == ReplacementStrategy.SFIFO:
                     _, missrate, _, _ = cache_miss_sfifo_rmf(gamma, m, lambda_cache, accost=Rcost)
                 else:
-                    raise RuntimeError(
+                    raise LineUnsupportedError(
                         "SolverFLD supports only RANDOM(m)/FIFO(m) (refined mean "
                         "field) and strict FIFO(m) (position-resolved mean field) "
                         "cache replacement; replacement strategy %s has no "
                         "drift-based fluid model. Use SolverNC/SolverMVA or "
-                        "SolverLDES for this cache." % str(_rs))
+                        "SolverLDES for this cache." % str(_rs), error_id='LINE:unsupported:ReplacementStrategy')
 
                 if missrate is not None:
                     for r in input_classes:
@@ -2196,11 +2302,11 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
                     xref = pi_mf + V / nitems
                     if np.all(np.isfinite(xref)):
                         x = xref
-                except Exception:
+                except (ValueError, np.linalg.LinAlgError):  # singular reduction: keep the plain fixed point, as rmf.py does
                     pass
                 W = cache_rmf_lna(x, p, m, nitems, h, dim)
                 pi0 = np.clip(x[:nitems], 0.0, 1.0)
-            except Exception:
+            except (ValueError, np.linalg.LinAlgError):  # cache_rmf_lna: no stationary covariance at an unstable point
                 continue
 
             W00 = W[:nitems, :nitems]
@@ -2262,10 +2368,10 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
             elif strat == ReplacementStrategy.SFIFO:
                 fn = cache_miss_sfifo_rmf
             else:
-                raise RuntimeError(
+                raise LineUnsupportedError(
                     "Transient cache analysis is only available for RANDOM(m)/"
                     "FIFO(m) and strict FIFO(m) replacement via a drift-based "
-                    "mean field; strategy %s has none." % str(strat))
+                    "mean field; strategy %s has none." % str(strat), error_id='LINE:unsupported:ReplacementStrategy')
             # The access graph enters the transient drift too, as in the steady
             # solve and in MATLAB solver_fld_cacheqn_tran.
             res = fn(gamma, m, lam, tspan=tsp, x0init=x0, accost=ci.get('Rcost'))
@@ -2295,6 +2401,9 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
         Returns:
             DataFrame with columns: Station, JobClass, QLen, Util, RespT, ResidT, ArvR, Tput
         """
+        tran = self._tran_avg_table()  # a finite timespan reports the averages at its end, as MATLAB
+        if tran is not None:
+            return tran
         if self.result is None:
             self._ensureAvgResults()
 
@@ -2340,31 +2449,38 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
             # Fallback: ResidT = RespT (no visit information available)
             WN = RN.copy()
 
-        rows = []
-        for i in range(nstations):
-            for r in range(nclasses):
-                qlen = QN[i, r] if i < QN.shape[0] and r < QN.shape[1] else 0
-                util = UN[i, r] if i < UN.shape[0] and r < UN.shape[1] else 0
-                respt = RN[i, r] if i < RN.shape[0] and r < RN.shape[1] else 0
-                residt = WN[i, r] if i < WN.shape[0] and r < WN.shape[1] else respt
-                tput = TN[i, r] if i < TN.shape[0] and r < TN.shape[1] else 0
-                arvr = AN[i, r] if i < AN.shape[0] and r < AN.shape[1] else tput
+        from ..base import build_avg_table
+        station_labels = [station_names[i] if i < len(station_names) else f'Station{i}' for i in range(nstations)]
+        class_labels = [class_names[r] if r < len(class_names) else f'Class{r}' for r in range(nclasses)]
+        if (QN.shape[:2] == (nstations, nclasses) and UN.shape[:2] == (nstations, nclasses) and
+                RN.shape[:2] == (nstations, nclasses) and WN.shape[:2] == (nstations, nclasses) and
+                AN.shape[:2] == (nstations, nclasses) and TN.shape[:2] == (nstations, nclasses)):
+            df = build_avg_table(station_labels, class_labels, QN, UN, RN, WN, AN, TN)
+        else:
+            rows = []
+            for i in range(nstations):
+                for r in range(nclasses):
+                    qlen = QN[i, r] if i < QN.shape[0] and r < QN.shape[1] else 0
+                    util = UN[i, r] if i < UN.shape[0] and r < UN.shape[1] else 0
+                    respt = RN[i, r] if i < RN.shape[0] and r < RN.shape[1] else 0
+                    residt = WN[i, r] if i < WN.shape[0] and r < WN.shape[1] else respt
+                    tput = TN[i, r] if i < TN.shape[0] and r < TN.shape[1] else 0
+                    arvr = AN[i, r] if i < AN.shape[0] and r < AN.shape[1] else tput
 
-                rows.append({
-                    'Station': station_names[i] if i < len(station_names) else f'Station{i}',
-                    'JobClass': class_names[r] if r < len(class_names) else f'Class{r}',
-                    'QLen': qlen,
-                    'Util': util,
-                    'RespT': respt,
-                    'ResidT': residt,
-                    'ArvR': arvr,
-                    'Tput': tput,
-                })
-
-        df = avg_table_drop_empty_rows(pd.DataFrame(rows))
+                    rows.append({
+                        'Station': station_labels[i],
+                        'JobClass': class_labels[r],
+                        'QLen': qlen,
+                        'Util': util,
+                        'RespT': respt,
+                        'ResidT': residt,
+                        'ArvR': arvr,
+                        'Tput': tput,
+                    })
+            df = avg_table_drop_empty_rows(pd.DataFrame(rows))
 
         # Wrap in IndexedTable for consistent formatting
-        result = IndexedTable(df)
+        result = IndexedTable(df, copy=False)
 
         if len(df) > 0 and not getattr(self, '_table_silent', False):
             print(result)
@@ -2653,7 +2769,7 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
             }
 
         except Exception as e:
-            raise RuntimeError(f"Passage time computation failed: {str(e)}")
+            raise LineNumericalError(f"Passage time computation failed: {str(e)}", error_id='LINE:numerical:Integration') from e
 
     def getTranCdfPassT(self, station: int = 0, job_class: int = 0,
                        t: float = 1.0) -> float:
@@ -2732,32 +2848,10 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
         >>> for m in methods:
         ...     print(f"  - {m}")
         """
-        return [
-            'default',
-            'matrix', 'fld.matrix', 'pnorm', 'fld.pnorm',
-            'softmin', 'fld.softmin',
-            'statedep', 'fld.statedep',
-            'closing', 'fld.closing',
-            'minnormal', 'fld.minnormal',
-            'refined', 'fld.refined',
-            'tbi', 'fld.tbi',
-            'diffusion', 'fld.diffusion',
-            'mfq', 'fld.mfq',
-            'rmf', 'fld.rmf',
-            'aoi', 'fld.aoi',
-            'kp', 'fld.kp',
-            'dae', 'fld.dae',
-            # The single-station fluid limits (Source -> Queue -> Sink, one
-            # class). Unlike the MATLAB twin this list is static, so they are
-            # named on every model and the analyzer refuses the shapes they are
-            # not stated for -- the convention this solver already follows for
-            # 'mfq' and the rest.
-            'ggisgi', 'fld.ggisgi',
-            'ggingi', 'fld.ggingi',
-            'tvms', 'fld.tvms',
-            'mtginf', 'fld.mtginf',
-            'mol', 'fld.mol',
-        ]
+        # the names and their order are this solver's row of the method registry
+        # (doc/line-methods.json, line_solver.solvers.method_registry)
+        from line_solver.solvers import method_registry
+        return method_registry.methods('FLD')
 
     @staticmethod
     def supports(sn, method: str) -> Tuple[bool, Optional[str]]:
@@ -2821,6 +2915,12 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
         """Feature envelope of a method, narrowed for 'kp' and for GPS."""
         feats = SolverFLD.getFeatureSet()
         m = SolverFLD.canonicalMethod(method)
+        # 'default' is gated as the method it resolves to, as MATLAB getMethodFeatureSet does: gating the literal
+        # name stripped the Petri-net features on a net that 'default' answers through 'dae', so AUTO skipped FLD.
+        if m == 'default' and getattr(self, 'network', None) is not None:
+            if self.sn is None:
+                self.sn = self._get_network_struct(self.network)
+            m = 'dae' if self._is_petri_net() else SolverFLD.canonicalMethod(self._resolve_default_method()[0])
         # A NAME THAT RESOLVES IS GATED AS ITS RESOLUTION (see resolveMethod).
         # 'mfq' resolves to 'matrix' off the single-queue shape fluid_mfq_admits
         # decides, so every mfq delta below binds only where it runs as itself,
@@ -2879,6 +2979,12 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
         # as if the classes shared the server proportionally.
         if m != 'mfq':
             feats = set(feats) - {'SchedStrategy_HOL'}
+        # DPS is a WEIGHTED share and only the closing family reads the weights:
+        # the matrix drift is the PS aggregate (refused by name at run time for
+        # matrix and pnorm), rmf steps that same drift, kp shares min(n,c)/n
+        # equally and the diffusion SDE refuses DPS. MATLAB getMethodFeatureSet.
+        if m in ('matrix', 'pnorm', 'rmf', 'kp', 'diffusion'):
+            feats = set(feats) - {'SchedStrategy_DPS'}
         # A stochastic Petri net has no drift outside the DAE form: its conserved
         # quantities are P-invariants rather than chain populations, and an
         # immediate transition is an algebraic FLOW rather than an event with a
@@ -2888,7 +2994,7 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
         # zeros without a warning.
         if m != 'dae':
             feats = set(feats) - {'Place', 'Transition', 'Enabling', 'Inhibiting',
-                                  'Timing', 'Firing', 'Storage', 'Linkage'}
+                                  'Timing', 'Firing', 'Storage', 'Linkage', 'FluidPlace'}
         if m == 'dae':
             feats = set(feats)
             # A CAPACITY LIMIT IS A LINEAR INEQUALITY ON THE STATE, which the DAE
@@ -2985,6 +3091,9 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
         """The structural finite-capacity gate runAnalyzer enforces at solve
         time, stated here so that a CALLER can see it before running.
 
+        A non-Markovian reneging patience is refused by name for every method,
+        ahead of the feature set (which would only say "Reneging").
+
         Nothing in the fluid tree reads sn.cap or sn.classcap, so every method
         but two integrates a capped station as an unbounded one. 'dae' carries
         the buffer as an algebraic constraint on the drift, and 'mol' is stated
@@ -2998,6 +3107,12 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
         BAS-blocking model of cqn_bas_blocking, each of which then raised when
         asked to run. Mirrors MATLAB @SolverFLD/supportsModelMethod.
         """
+        model = getattr(self, 'model', None)
+        if model is not None and hasattr(model, 'getStruct'):
+            from ...api.sn.patience import sn_patience_refusal
+            why = sn_patience_refusal(model.getStruct())
+            if why:
+                return False, why
         ok, reason = super().supportsModelMethod(method)
         if ok:
             ok, reason = self._single_station_shape_admits(method)
@@ -3021,7 +3136,14 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
         if ok:
             model = getattr(self, 'model', None)
             if model is not None and hasattr(model, 'get_struct'):
+                # gated as its resolution, as runAnalyzer asks it: 'rmf' with no
+                # Cache node is 'refined'
+                fj_method = self.METHODS.get(method, method)
+                if fj_method in ('rmf', 'refined'):
+                    fj_method = 'rmf' if self._has_cache_nodes() else 'refined'
                 fok, freason = SolverFLD.forkJoinAdmits(model.get_struct(), method)
+                if fok:
+                    fok, freason = SolverFLD.forkJoinAdmits(model.get_struct(), fj_method)
                 if not fok:
                     return False, freason
         # 'default' IS ASKED THROUGH ITS RESOLUTION, not as a name of its own:
@@ -3029,7 +3151,8 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
         # so gating the literal name would refuse the very run that succeeds.
         if ok and method in ('default', 'fld.default') and self._blocked_resolves_to_dae():
             return ok, reason
-        if ok and method not in ('dae', 'fld.dae', 'mol', 'fld.mol'):
+        if ok and method not in ('dae', 'fld.dae', 'mol', 'fld.mol') \
+                and not self._mfq_runs_aoi(method):
             model = getattr(self, 'model', None)
             if model is not None and hasattr(model, 'get_used_lang_features'):
                 ok, reason = NetworkSolver.checkBindingCapacity(model, 'SolverFLD')
@@ -3043,16 +3166,15 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
         """Can ``method`` run the fluid fork-join fixed point on this model?
 
         A fork-join model is not integrated as one drift: the MMT transform
-        replaces the fork by auxiliary classes and the answer is the fixed point
-        of solving that transformed model repeatedly. On a CLOSED model the
-        transform stays closed and every fluid method takes it. On an OPEN one
-        the auxiliary classes arrive at a Source, and the DAE form has no
-        unknowns for them: the inner solve fails on the class count rather than
-        returning a drift, so the method is refused by name instead.
-
-        'refined' is NOT listed here even though it fails the same way, because
-        it is already refused on every open model, fork-join or not, by its own
-        closed-model restriction (see getMethodFeatureSet).
+        replaces the fork by auxiliary OPEN classes arriving at a Source it adds,
+        CLOSED MODEL OR NOT (ModelAdapter.mmt), and the answer is the fixed point
+        of solving that mixed model repeatedly. A method refused on a mixed
+        network is therefore refused here by name rather than by a failure inside
+        the fixed point: 'softmin' and 'statedep' have no EXT branch, 'refined' is
+        closed-only, and on an OPEN model the DAE form has no unknowns for the
+        auxiliary classes. This said the transform of a closed model stayed
+        closed, and so admitted all three: statedep answered where the reference
+        refuses, and refined failed inside the fixed point (BUG-100).
 
         Called by runAnalyzer, so the run stops on it, and by
         supportsModelMethod, so a caller sees the same verdict before paying for
@@ -3066,10 +3188,32 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
         Returns:
             (ok, reason); reason is '' when ok is True.
         """
-        if method not in ('dae', 'fld.dae'):
-            return True, ''
         nodetype = np.ravel(np.asarray(sn.nodetype, dtype=int))
         if not np.any(nodetype == int(NodeType.FORK)):
+            return True, ''
+        m = SolverFLD.canonicalMethod(method)
+        if m in ('softmin', 'statedep'):
+            return False, (
+                "The %s method has no route through the fork-join fixed point: the MMT "
+                "transform hands the inner solve a mixed network with a Source, and its ODE "
+                "has no branch for one (it refuses open models). Use "
+                "options.method='closing'." % m)
+        if m == 'refined':
+            return False, (
+                "The refined method has no route through the fork-join fixed point: the MMT "
+                "transform hands the inner solve a mixed network, and refined is a "
+                "closed-model method. Use options.method='minnormal', the same closure "
+                "without the 1/N term.")
+        if m == 'tbi':
+            # This port's tbi refuses open classes (its featset), so on the mixed
+            # network the transform hands it the inner solve failed after the gate
+            # had admitted it. The JAR and C++ refuse it the same way; MATLAB's tbi
+            # integrates the mixed network and answers.
+            return False, (
+                "The tbi method has no route through the fork-join fixed point: the MMT "
+                "transform hands the inner solve a mixed network with a Source, and tbi "
+                "refuses open classes. Use options.method='closing'.")
+        if m != 'dae':
             return True, ''
         if not np.any(np.isinf(np.ravel(np.asarray(sn.njobs, dtype=float)))):
             return True, ''
@@ -3123,7 +3267,7 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
             qi = _station_of_type(sn, NodeType.QUEUE)
             if qi is None:
                 qi = _station_of_type(sn, NodeType.DELAY)
-        except Exception:
+        except Exception:  # noqa: BLE001 - struct build failure defers to the analyzer's own check
             # A struct this port cannot build here says nothing about the
             # shape; the analyzer's own check still stands behind the gate.
             return True, ''
@@ -3132,10 +3276,7 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
             return False, ("The '%s' method is a single-station limit: it needs one open "
                            "class through one Source and one queueing station." % method)
         if method in self._ABANDONMENT_METHODS:
-            try:
-                h = sn_patience_handles(sn, qi, 0)
-            except Exception:
-                h = None
+            h = sn_patience_handles(sn, qi, 0)
             if not h:
                 return False, ("The '%s' method needs a reneging patience law on the queue "
                                "(Queue.setPatience): it is a limit for a queue customers "
@@ -3243,10 +3384,16 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
             # its threshold; see _kb/06-solver-catalog.md.
             'Place', 'Transition', 'Enabling', 'Inhibiting', 'Timing', 'Firing',
             'Storage', 'Linkage',
+            # Fluid stochastic Petri nets (Place.set_fluid, Transition.set_fluid_rate
+            # and its guards, impulses and level dependence): 'dae' only, as one
+            # more coordinate per fluid place in the same min-normal drift.
+            'FluidPlace',
             # closing family only, see getMethodFeatureSet
             'LoadDependence',
             'SchedStrategy_INF', 'SchedStrategy_PS',
             'SchedStrategy_DPS', 'SchedStrategy_FCFS',
+            # HOL: the single-queue mfq priority branch only, see getMethodFeatureSet
+            'SchedStrategy_HOL',
             # GPS is served only by the second-order closure: its share depends
             # on the backlog INDICATOR, which a first-order closure collapses to
             # the constant w_r/sum(w). See methods/minnormal.py.
@@ -3751,6 +3898,8 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
     # AGE OF INFORMATION METHODS
     # =====================================================================
 
+    prob = getProb
+
     def _get_aoi_results(self) -> Dict[str, Any]:
         result = self._ensure_result()
         aoi_results = getattr(result, 'aoiResults', None)
@@ -3967,7 +4116,12 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
         if self.sn is None:
             self.sn = self._get_network_struct(self.network)
         _resolved_tran = self._resolve_method()
-        if _resolved_tran in ('minnormal', 'refined'):
+        # MATLAB getTranAvg sends 'default' to 'closing' on every model, and the closing gate refuses a Petri net by
+        # name: the net's transient is offered under method='dae' only, as in the JAR and C++.
+        if self._is_petri_net() and self.options.method in ('default', 'fld.default'):
+            self.options.method = 'closing'
+            self.result = None
+        elif _resolved_tran in ('minnormal', 'refined'):
             if self.options.method not in ('default', 'fld.default'):
                 from ...api.io.logging import line_warning
                 line_warning('getTranAvg',
@@ -4193,26 +4347,18 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
         QN, UN, RN, WN, AN, TN = self.getAvgChain()
 
         nstations, nchains = QN.shape
-        rows = []
 
-        station_names = getattr(self.sn, 'nodenames', None) or [f'Station{i}' for i in range(nstations)]
+        raw_station_names = getattr(self.sn, 'nodenames', None) or [f'Station{i}' for i in range(nstations)]
+        station_names = [raw_station_names[i] if i < len(raw_station_names) else f'Station{i}' for i in range(nstations)]
+        chain_names = [f'Chain{c + 1}' for c in range(nchains)]
 
-        for i in range(nstations):
-            for c in range(nchains):
-                rows.append({
-                    'Station': station_names[i] if i < len(station_names) else f'Station{i}',
-                    'Chain': f'Chain{c + 1}',  # 1-based to match MATLAB
-                    'QLen': QN[i, c],
-                    'Util': UN[i, c],
-                    'RespT': RN[i, c],
-                    'ResidT': WN[i, c],
-                    'ArvR': AN[i, c],
-                    'Tput': TN[i, c],
-                })
-
-        # five SIGNIFICANT digits like MATLAB's table, not pandas' five decimals
+        from ..base import build_avg_table
         from line_solver.indexed_table import IndexedTable
-        return IndexedTable(pd.DataFrame(rows))
+        df = build_avg_table(
+            station_names, chain_names, QN, UN, RN, WN, AN, TN,
+            col0_name='Station', col1_name='Chain', drop_empty=False,
+        )
+        return IndexedTable(df, copy=False)
 
     # =====================================================================
     # NODE-LEVEL METHODS
@@ -4370,71 +4516,17 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
         QNn, UNn, RNn, WNn, ANn, TNn = self.getAvgNode()
 
         sn = self.sn
-        nodenames = list(sn.nodenames) if hasattr(sn, 'nodenames') and sn.nodenames else []
         class_names = list(sn.classnames) if hasattr(sn, 'classnames') and sn.classnames else \
                       [f'Class{r}' for r in range(sn.nclasses)]
 
-        rows = []
-        for node_idx in range(sn.nnodes):
-            node_name = nodenames[node_idx] if node_idx < len(nodenames) else f'Node{node_idx}'
-            for r in range(sn.nclasses):
-                class_name = class_names[r] if r < len(class_names) else f'Class{r}'
-
-                # Filter out all-zero rows
-                if abs(QNn[node_idx, r]) < 1e-10 and abs(UNn[node_idx, r]) < 1e-10 and \
-                   abs(RNn[node_idx, r]) < 1e-10 and abs(ANn[node_idx, r]) < 1e-10 and abs(TNn[node_idx, r]) < 1e-10:
-                    continue
-
-                rows.append({
-                    'Node': node_name,
-                    'JobClass': class_name,
-                    'QLen': QNn[node_idx, r],
-                    'Util': UNn[node_idx, r],
-                    'RespT': RNn[node_idx, r],
-                    'ResidT': WNn[node_idx, r],
-                    'ArvR': ANn[node_idx, r],
-                    'Tput': TNn[node_idx, r],
-                })
-
-        df = pd.DataFrame(rows)
-        result = IndexedTable(df)
+        from ..base import build_node_avg_table
+        df = build_node_avg_table(sn, class_names, QNn, UNn, RNn, WNn, ANn, TNn)
+        result = IndexedTable(df, copy=False)
 
         if len(df) > 0 and not getattr(self, '_table_silent', False):
             print(result)
 
         return result
-
-    def getAvgNodeChain(self) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-        """Get average metrics by node and chain."""
-        return self.getAvgChain()
-
-    def getAvgNodeChainTable(self) -> pd.DataFrame:
-        """Get average metrics by node and chain as DataFrame."""
-        return self.getAvgChainTable()
-
-    def getAvgNodeQLenChain(self) -> np.ndarray:
-        """Get average queue lengths by node aggregated by chain."""
-        return self.getAvgQLenChain()
-
-    def getAvgNodeUtilChain(self) -> np.ndarray:
-        """Get average utilizations by node aggregated by chain."""
-        return self.getAvgUtilChain()
-
-    def getAvgNodeRespTChain(self) -> np.ndarray:
-        """Get average response times by node aggregated by chain."""
-        return self.getAvgRespTChain()
-
-    def getAvgNodeResidTChain(self) -> np.ndarray:
-        """Get average residence times by node aggregated by chain."""
-        return self.getAvgResidTChain()
-
-    def getAvgNodeTputChain(self) -> np.ndarray:
-        """Get average throughputs by node aggregated by chain."""
-        return self.getAvgTputChain()
-
-    def getAvgNodeArvRChain(self) -> np.ndarray:
-        """Get average arrival rates by node aggregated by chain."""
-        return self.getAvgArvRChain()
 
     def getAvgSys(self) -> Tuple[np.ndarray, np.ndarray]:
         """Get system-level average metrics.
@@ -4514,7 +4606,7 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
         Raises:
             NotImplementedError: FLD is an analytical solver
         """
-        raise NotImplementedError("sample() not supported for analytical FLD solver. Use SSA instead.")
+        raise LineUnsupportedError("sample() not supported for analytical FLD solver. Use SSA instead.", error_id='LINE:unsupported:Analysis')
 
     def sampleAggr(self, node: int = 0, numEvents: int = 1000) -> np.ndarray:
         """Sample aggregated states (not supported for FLD).
@@ -4522,7 +4614,7 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
         Raises:
             NotImplementedError: FLD is an analytical solver
         """
-        raise NotImplementedError("sampleAggr() not supported for analytical FLD solver. Use SSA instead.")
+        raise LineUnsupportedError("sampleAggr() not supported for analytical FLD solver. Use SSA instead.", error_id='LINE:unsupported:Analysis')
 
     def sampleSys(self, numEvents: int = 1000) -> np.ndarray:
         """Sample system states (not supported for FLD).
@@ -4530,7 +4622,7 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
         Raises:
             NotImplementedError: FLD is an analytical solver
         """
-        raise NotImplementedError("sampleSys() not supported for analytical FLD solver. Use SSA instead.")
+        raise LineUnsupportedError("sampleSys() not supported for analytical FLD solver. Use SSA instead.", error_id='LINE:unsupported:Analysis')
 
     def sampleSysAggr(self, numEvents: int = 1000) -> np.ndarray:
         """Sample aggregated system states (not supported for FLD).
@@ -4538,7 +4630,7 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
         Raises:
             NotImplementedError: FLD is an analytical solver
         """
-        raise NotImplementedError("sampleSysAggr() not supported for analytical FLD solver. Use SSA instead.")
+        raise LineUnsupportedError("sampleSysAggr() not supported for analytical FLD solver. Use SSA instead.", error_id='LINE:unsupported:Analysis')
 
     # =====================================================================
     # PASCALCASE ALIASES (MATLAB compatibility)
@@ -4705,34 +4797,27 @@ class SolverFLD(ForkJoinDriverMixin, NetworkSolver):
         return self.getCdfPassT(station=station, job_class=job_class, t_span=t_span)
 
     # Node-chain specific aliases
-    GetAvgNodeQLenChain = getAvgNodeQLenChain
-    GetAvgNodeUtilChain = getAvgNodeUtilChain
-    GetAvgNodeRespTChain = getAvgNodeRespTChain
-    GetAvgNodeResidTChain = getAvgNodeResidTChain
-    GetAvgNodeTputChain = getAvgNodeTputChain
-    GetAvgNodeArvRChain = getAvgNodeArvRChain
 
     # Short aliases (MATLAB compatibility)
     aT = getAvgTable
     aNT = getAvgNodeTable
     aCT = getAvgChainTable
-    aNCT = getAvgNodeChainTable
     aST = getAvgSysTable
     avgT = getAvgTable
     nodeAvgT = getAvgNodeTable
     chainAvgT = getAvgChainTable
-    nodeChainAvgT = getAvgNodeChainTable
     sysAvgT = getAvgSysTable
 
     # Snake case aliases
     avg_node_table = getAvgNodeTable
     avg_chain_table = getAvgChainTable
-    avg_node_chain_table = getAvgNodeChainTable
     avg_sys_table = getAvgSysTable
     run_analyzer = runAnalyzer
     cdf_resp_t = getCdfRespT
     cdf_respt = getCdfRespT
     get_cdf_resp_t = getCdfRespT
+    cdf_pt = getCdfPT
+    get_cdf_pt = getCdfPT
     perct_resp_t = getPerctRespT
     perct_respt = getPerctRespT
     avg_qlen = getAvgQLen

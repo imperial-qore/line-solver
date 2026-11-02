@@ -15,6 +15,7 @@ function [A, Jr] = fluid_petri_jacobian(terms, x, s2, phi, th)
 %   kind 3               : zero, the arrival rate is a constant
 %   kind 4/5             : zero, an immediate flow and a server latch are
 %                          independent unknowns of the DAE, not functions of x
+%   kind 6               : rateBase * dTHETA, a fluid flow per running server
 %
 % THE VARIANCES ARE HELD, as they are in FLUID_PETRI_THETA and in the queueing
 % twin FLUID_DRIFT_JACOBIAN: the closure covariance is pinned by its own
@@ -50,6 +51,18 @@ for e = 1:terms.nev
     j = terms.evMode(e);
     md = terms.modes(j);
     base = terms.rateBase(e);
+    if k == 6
+        fm = 1;
+        if ~isempty(th.fmul{j})
+            t = terms.evFlow(e);
+            fm = th.fmul{j}(t);
+            if ~isempty(th.fmslot{j}{t})
+                Jr(e, th.fmslot{j}{t}) = Jr(e, th.fmslot{j}{t}) + base * th.theta(j) * th.fmval{j}{t}.';
+            end
+        end
+        Jr(e, th.dslot{j}) = Jr(e, th.dslot{j}) + base * fm * th.dval{j}.';
+        continue
+    end
     if md.nph == 1
         Jr(e, th.dslot{j}) = Jr(e, th.dslot{j}) + base * th.dep(j) * th.dval{j}.';
         if ~isempty(th.depslot{j})

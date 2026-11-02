@@ -190,7 +190,7 @@ T pfqn_jointmarg(const std::vector<int>& n, const Matrix<T>& L, const std::vecto
     if (N.size() != R) throw InputError("pfqn_jointmarg: L and N disagree on the class count");
     if (n.size() != M) throw InputError("pfqn_jointmarg: the occupancy vector has the wrong length");
     const T zero = num_traits<T>::from_int(0);
-    if (G == zero) throw NumericError("pfqn_jointmarg: the normalizing constant is zero");
+    if (G == zero) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_jointmarg: the normalizing constant is zero");
     for (std::size_t k = 0; k < infset.size(); ++k)
         if (infset[k] >= M) throw InputError("pfqn_jointmarg: infset indexes a station outside L");
 

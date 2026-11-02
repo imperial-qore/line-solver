@@ -51,7 +51,7 @@ void require_ph(const lang::Distrib<T>& d, const mam::Map<T>& m, const std::stri
     if (pt == lang::ProcessType::MAP || pt == lang::ProcessType::MMPP2 ||
         pt == lang::ProcessType::MMAP || pt == lang::ProcessType::ME ||
         pt == lang::ProcessType::RAP)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"HeteroServers"},
             "SolverCTMC serves a heterogeneous server pool with a renewal phase-type law; class '" +
             cname + "' at station '" + name + "' has a " + std::string(lang::process_to_text(pt)) +
             " law in " + what + ".");
@@ -73,7 +73,7 @@ void require_ph(const lang::Distrib<T>& d, const mam::Map<T>& m, const std::stri
         }
     }
     if (bad || err > lang::GlobalConstants::CoarseTol * std::max(1.0, d1n))
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"HeteroServers"},
             "SolverCTMC serves a heterogeneous server pool with a renewal phase-type law; class '" +
             cname + "' at station '" + name + "' has a correlated or matrix-exponential law in " +
             what + ".");
@@ -132,7 +132,7 @@ void refuse_features(const qn::NetworkStruct<T>& sn, std::size_t ind, std::size_
     else if (rr) why = "round-robin routing";
     else if (sig) why = "signals";
     if (!why.empty())
-        throw UnsupportedError("SolverCTMC does not combine heterogeneous server pools with " + why +
+        throw UnsupportedError(ErrorKind{"HeteroServers"}, "SolverCTMC does not combine heterogeneous server pools with " + why +
                                " (station '" + sn.nodes[ind - 1].name + "').");
 }
 
@@ -151,14 +151,14 @@ void pool_station(qn::NetworkStruct<T>& sn, std::size_t ind, std::size_t ist) {
         case lang::SchedStrategy::SIRO:
             break;
         default:
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"HeteroServers"},
                 "SolverCTMC supports heterogeneous server pools under FCFS, HOL, FCFSPRIO, LCFS, "
                 "LCFSPRIO and SIRO; station '" + name + "' uses " +
                 std::string(lang::sched_to_text(st.sched)) + ".");
     }
     refuse_features(sn, ind, ist);
     if (sn.nvars_of(ind) > 0)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"HeteroServers"},
             "Station '" + name + "' combines heterogeneous server pools with another feature that "
             "owns a local variable (polling, BAS blocking, breakdown, a modulated process); "
             "SolverCTMC cannot represent both.");
@@ -193,7 +193,7 @@ void pool_station(qn::NetworkStruct<T>& sn, std::size_t ind, std::size_t ist) {
             if (pool.compat[t][r]) pool.pools[r].push_back(t + 1);
         const std::string& cname = sn.classes[r].name;
         if (pool.pools[r].empty())
-            throw UnsupportedError("Station '" + name +
+            throw UnsupportedError(ErrorKind{"Model"}, "Station '" + name +
                                    "' declares no server pool compatible with class '" + cname +
                                    "', so a job of that class would wait forever.");
         mam::Map<T> basemap;
@@ -212,7 +212,7 @@ void pool_station(qn::NetworkStruct<T>& sn, std::size_t ind, std::size_t ist) {
                 require_ph(sv[r], law, name, cname, "pool '" + st.server_types[t - 1].name + "'");
             } else {
                 if (!baseOk)
-                    throw UnsupportedError(
+                    throw UnsupportedError(ErrorKind{"Model"},
                         "Server pool '" + st.server_types[t - 1].name + "' of station '" + name +
                         "' accepts class '" + cname + "' but declares no law for it, and the "
                         "station's own service for the class is disabled.");
@@ -308,7 +308,7 @@ template <class T>
 bool ctmc_pools(const qn::NetworkStruct<T>& in, qn::NetworkStruct<T>& out) {
     if (!ctmc_has_pools(in)) return false;
     if (in.isfjaugmented)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"HeteroServers"},
             "SolverCTMC does not combine heterogeneous server pools with fork-join: the tag "
             "augmentation adds sibling classes the pool compatibility does not name.");
     out = in;
@@ -322,7 +322,7 @@ bool ctmc_pools(const qn::NetworkStruct<T>& in, qn::NetworkStruct<T>& out) {
         const auto sp = in.statespace.find(ind);
         if (sp == in.statespace.end() || sp->second.rows() == 0) continue;
         if (sp->second.rows() > 1)
-            throw UnsupportedError("SolverCTMC cannot place a distribution over initial states on "
+            throw UnsupportedError(ErrorKind{"HeteroServers"}, "SolverCTMC cannot place a distribution over initial states on "
                                    "the heterogeneous server pools of station '" +
                                    in.nodes[ind - 1].name + "'.");
         std::vector<T> row(sp->second.cols());

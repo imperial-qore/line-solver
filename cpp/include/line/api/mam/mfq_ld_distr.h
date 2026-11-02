@@ -154,7 +154,7 @@ Matrix<T> integ_exp_singular(const Matrix<T>& M, const T& L) {
     T lr = num_traits<T>::from_int(0);
     for (std::size_t i = 0; i < n; ++i) lr += l[i] * r[i];
     if (lr == num_traits<T>::from_int(0))
-        throw NumericError("mfq_ld_distr: the null vectors of a regime exponent are orthogonal");
+        throw NumericError(ErrorKind{"Degenerate"}, "mfq_ld_distr: the null vectors of a regime exponent are orthogonal");
     for (T& v : l) v /= lr;
 
     Matrix<T> rl(n, n);  // the rank-one r l

@@ -38,14 +38,18 @@ from .algorithms import (
     INAPInfAlgorithm,
 )
 from ..avg_results import AvgResultsMixin
-from ..base import NetworkSolver
+from ..base import NetworkSolver, feature_refusal_id
+from ..config_validate import validate_options
 from ...constants import default_verbose
 from ...api.io.logging import LineError
+from line_solver.api.io.errors import LineUnsupportedError
 from ...api.sn.getters import sn_get_arvr_from_tput
 from ...api.sn.transforms import sn_get_residt_from_respt
 
 # The RCAT family: every method this solver serves.
-_AG_METHODS = ('default', 'inap', 'inaprc', 'inapinf', 'exact')
+# SolverAG's row of the method registry (doc/line-methods.json)
+from line_solver.solvers.method_registry import methods as _registry_methods
+_AG_METHODS = tuple(_registry_methods('AG'))
 
 # Process types the RCAT phase construction can represent. An ALLOW-list on
 # purpose: a type nobody has checked against this construction must be refused,
@@ -147,6 +151,7 @@ class SolverAG(AvgResultsMixin, NetworkSolver):
             if hasattr(options, key):
                 setattr(options, key, value)
         self.options = options
+        validate_options(self.options, 'AG')
         self.result = None
         self.enableChecks = kwargs.get('enableChecks', True)
 
@@ -170,8 +175,10 @@ class SolverAG(AvgResultsMixin, NetworkSolver):
         return list(_AG_METHODS)
 
     def resolveMethod(self, options=None):
-        method = getattr(options or self.options, 'method', 'default')
-        return 'inap' if method in ('default', 'exact') else method
+        """The identity, as MATLAB SolverAG (which has no override): 'default'
+        is gated as itself. The dispatch maps 'default' and the vestigial
+        'exact' onto inap in runAnalyzer, where MATLAB does."""
+        return getattr(options or self.options, 'method', 'default')
 
     @staticmethod
     def getFeatureSet() -> set:
@@ -186,7 +193,9 @@ class SolverAG(AvgResultsMixin, NetworkSolver):
             'Delay', 'DelayStation', 'Queue',
             'APH', 'Coxian', 'Erlang', 'Exp', 'HyperExp', 'MAP', 'MMPP2',
             'Det', 'Gamma', 'Lognormal', 'Pareto', 'Uniform', 'Weibull',
-            'StatelessClassSwitcher', 'InfiniteServer',
+            # class switching is read off sn.rt by the action builder,
+            # including a switch INTO a removal signal (SUS-9)
+            'ClassSwitch', 'StatelessClassSwitcher', 'InfiniteServer',
             'SharedServer', 'Buffer', 'Dispatcher',
             'Server', 'JobSink', 'RandomSource', 'ServiceTunnel',
             'SchedStrategy_INF', 'SchedStrategy_PS',
@@ -327,11 +336,15 @@ class SolverAG(AvgResultsMixin, NetworkSolver):
         if getattr(self, 'enableChecks', True):
             ok, reason = self.supportsModelMethod(method)
             if not ok:
-                raise LineError(
-                    'This model contains features not supported by the solver. ' + reason)
+                raise LineUnsupportedError(
+                    'This model contains features not supported by the solver. ' + reason,
+                    error_id=feature_refusal_id(reason))
 
         start_time = time.time()
 
+        # 'default' and 'exact' run as inap (MATLAB runAnalyzer); the gate above asked the requested name.
+        if method in ('default', 'exact'):
+            method = 'inap'
         algo_class = self.ALGORITHMS.get(method)
         if algo_class is None:
             raise ValueError(

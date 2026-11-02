@@ -20,6 +20,14 @@ function tf = mva_carries_interlock(sn, options)
 % Copyright (c) 2012-2026, QORE Lab, Imperial College London
 % All rights reserved.
 
+% A fork-join model is solved on its MMT/HT transformation (fjFixedPoint), whose
+% auxiliary classes the class-indexed matrix does not cover and whose dispatch
+% this test cannot see, so no path of it carries the matrix.
+if any(sn.nodetype == NodeType.Fork)
+    tf = false;
+    return
+end
+
 method = 'default';
 if isfield(options,'method') && ~isempty(options.method)
     method = regexprep(options.method, '^amva\.', '');

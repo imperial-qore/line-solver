@@ -32,6 +32,10 @@
  * convergence criteria, and are exposed as parameters: a reachability
  * probability below 1e-15 is treated as unreachable, and a state whose column
  * of |Q| sums below 1e-12 is treated as having no incoming rate.
+ *
+ * With an initial vector `pin` the answer is the limiting law reached FROM
+ * `pin`, `absorb_limiting(pin)` as the reference computes it; `pis` and `pi0`
+ * still report the uniform-start law of every component.
  */
 
 #include <algorithm>
@@ -40,6 +44,7 @@
 
 #include "line/api/mc/ctmc_solve.h"
 #include "line/api/mc/stronglyconncomp.h"
+#include "line/lang/lang_types.h"
 #include "line/num/number.h"
 #include "line/util/error.h"
 #include "line/util/lu.h"
@@ -79,10 +84,16 @@ BlkDecompResult<T> ctmc_solve_reducible_blkdecomp(const Matrix<T>& Qin, const st
 
     const Matrix<T> Q = ctmc_makeinfgen(Qin);
 
-    // Adjacency from the off-diagonal entries, which are non-negative in a
-    // generator, so "non-zero" and MATLAB's "> 0" coincide.
+    // Adjacency from the off-diagonal entries, `abs(Adj) > GlobalConstants.ArcTol`
+    // as the reference tests it: an entry at or below the arc tolerance is not
+    // an edge.
+    const T arctol = num_traits<T>::from_double(lang::GlobalConstants::ArcTol);
     Matrix<T> Adj = Q;
-    for (std::size_t i = 0; i < N; ++i) Adj(i, i) = zero;
+    for (std::size_t i = 0; i < N; ++i) {
+        Adj(i, i) = zero;
+        for (std::size_t j = 0; j < N; ++j)
+            if (i != j && !(num_abs(T(Adj(i, j))) > arctol)) Adj(i, j) = zero;
+    }
     const SccResult s = stronglyconncomp(Adj);
     const std::size_t numSCC = s.numSCC();
 
@@ -112,7 +123,7 @@ BlkDecompResult<T> ctmc_solve_reducible_blkdecomp(const Matrix<T>& Qin, const st
     std::sort(recStates.begin(), recStates.end());
     const std::size_t nt = transStates.size(), nr = recStates.size();
     if (nr == 0)
-        throw NumericError(
+        throw NumericError(ErrorKind{"Infeasible"},
             "ctmc_solve_reducible_blkdecomp: no recurrent class, the chain admits no limiting "
             "distribution");
 
@@ -120,18 +131,15 @@ BlkDecompResult<T> ctmc_solve_reducible_blkdecomp(const Matrix<T>& Qin, const st
     Matrix<T> Q_ttT(nt, nt), Q_ta(nt, nr);
     std::vector<std::size_t> lupiv;
     Matrix<T> LU;
+    bool lu_ready = false;
     if (nt > 0) {
         for (std::size_t a = 0; a < nt; ++a) {
             for (std::size_t b = 0; b < nt; ++b) Q_ttT(b, a) = Q(transStates[a], transStates[b]);
             for (std::size_t b = 0; b < nr; ++b) Q_ta(a, b) = Q(transStates[a], recStates[b]);
         }
-        LU = Q_ttT;
-        lupiv = lu_factor(LU);
     }
 
     const T rtol = num_traits<T>::from_double(reachTol);
-    r.pis = Matrix<T>(numSCC, N, zero);
-    r.pi0 = Matrix<T>(numSCC, N, zero);
     // Position of each state within recStates, for the per-class gather below.
     std::vector<std::size_t> recPos(N, static_cast<std::size_t>(-1));
     for (std::size_t k = 0; k < nr; ++k) recPos[recStates[k]] = k;
@@ -139,12 +147,39 @@ BlkDecompResult<T> ctmc_solve_reducible_blkdecomp(const Matrix<T>& Qin, const st
     // is solved once and reused: re-solving it per component cost one dense LU per SCC.
     std::vector<std::vector<T>> pirec(numSCC);
 
-    for (std::size_t c = 0; c < numSCC; ++c) {
-        std::vector<T> p0(N, zero);
-        const T w = one / num_traits<T>::from_int(static_cast<long>(s.members[c].size()));
-        for (std::size_t a : s.members[c]) p0[a] = w;
-        for (std::size_t j = 0; j < N; ++j) r.pi0(c, j) = p0[j];
+    // The expected sojourn in the transient block from p0_t, the reference's
+    // `sojourn = (-p0_t) / Q_tt`: above GMRES_MIN_STATES the Krylov route is
+    // tried first (ctmc_gmres, then ctmc_bicgstab) and the direct solve is the
+    // fallback, as in the reference; below it, and under exact arithmetic, the
+    // LU of Q_tt' is factored once and reused for every starting vector.
+    auto transient_sojourn = [&](const std::vector<T>& rhs) {
+        std::vector<T> sojourn;
+        if constexpr (num_traits<T>::has_transcendental) {
+            if (nt > GMRES_MIN_STATES) {
+                const GmresResult<T> g = ctmc_gmres(Q_ttT, rhs);
+                if (g.flag == 0) {
+                    sojourn = g.x;
+                } else {
+                    const BicgstabResult<T> bb = ctmc_bicgstab(Q_ttT, rhs);
+                    if (bb.flag == 0) sojourn = bb.x;
+                }
+            }
+        }
+        if (sojourn.empty()) {
+            if (!lu_ready) {
+                LU = Q_ttT;
+                lupiv = lu_factor(LU);
+                lu_ready = true;
+            }
+            sojourn = rhs;
+            lu_solve(LU, lupiv, sojourn);
+        }
+        return sojourn;
+    };
 
+    // The reference's absorb_limiting(p0): the limiting law reached from p0.
+    auto absorb_limiting = [&](const std::vector<T>& p0) {
+        std::vector<T> piv(N, zero);
         std::vector<T> hit(nr, zero);
         if (nt > 0) {
             bool anyT = false;
@@ -155,8 +190,7 @@ BlkDecompResult<T> ctmc_solve_reducible_blkdecomp(const Matrix<T>& Qin, const st
             }
             if (anyT) {
                 // Solve sojourn * Q_tt = -p0_t, i.e. Q_tt' * sojourn' = -p0_t'.
-                std::vector<T> sojourn = rhs;
-                lu_solve(LU, lupiv, sojourn);
+                const std::vector<T> sojourn = transient_sojourn(rhs);
                 for (std::size_t b = 0; b < nr; ++b) {
                     T acc = zero;
                     for (std::size_t a = 0; a < nt; ++a) acc += sojourn[a] * Q_ta(a, b);
@@ -172,20 +206,33 @@ BlkDecompResult<T> ctmc_solve_reducible_blkdecomp(const Matrix<T>& Qin, const st
             for (std::size_t a : idx) reach += hit[recPos[a]];
             if (reach < rtol) continue;
             if (idx.size() == 1) {
-                r.pis(c, idx[0]) = reach;
+                piv[idx[0]] = reach;
             } else {
                 if (pirec[cr].empty()) pirec[cr] = ctmc_solve(detail::submatrix(Q, idx));
                 const std::vector<T>& pi_c = pirec[cr];
-                for (std::size_t k = 0; k < idx.size(); ++k) r.pis(c, idx[k]) = pi_c[k] * reach;
+                for (std::size_t k = 0; k < idx.size(); ++k) piv[idx[k]] = pi_c[k] * reach;
             }
         }
+        return piv;
+    };
+
+    r.pis = Matrix<T>(numSCC, N, zero);
+    r.pi0 = Matrix<T>(numSCC, N, zero);
+    for (std::size_t c = 0; c < numSCC; ++c) {
+        std::vector<T> p0(N, zero);
+        const T w = one / num_traits<T>::from_int(static_cast<long>(s.members[c].size()));
+        for (std::size_t a : s.members[c]) p0[a] = w;
+        for (std::size_t j = 0; j < N; ++j) r.pi0(c, j) = p0[j];
+        const std::vector<T> piv = absorb_limiting(p0);
+        for (std::size_t j = 0; j < N; ++j) r.pis(c, j) = piv[j];
     }
 
-    // Probability of starting in each component.
-    std::vector<T> pinl(numSCC, zero);
+    r.pi.assign(N, zero);
     if (pin.empty()) {
+        // Probability of starting in each component: uniform over the components
+        // that have some incoming rate.
+        std::vector<T> pinl(numSCC, one);
         const T ztol = num_traits<T>::from_double(zeroColTol);
-        for (std::size_t c = 0; c < numSCC; ++c) pinl[c] = one;
         for (std::size_t j = 0; j < N; ++j) {
             T cs = zero;
             for (std::size_t i = 0; i < N; ++i) cs += num_abs(T(Q(i, j)));
@@ -199,21 +246,24 @@ BlkDecompResult<T> ctmc_solve_reducible_blkdecomp(const Matrix<T>& Qin, const st
             for (std::size_t c = 0; c < numSCC; ++c)
                 pinl[c] = one / num_traits<T>::from_int(static_cast<long>(numSCC));
         }
-    } else {
         for (std::size_t c = 0; c < numSCC; ++c) {
-            T acc = zero;
-            for (std::size_t a : s.members[c]) acc += pin[a];
-            pinl[c] = acc;
+            if (!(pinl[c] > zero)) continue;
+            for (std::size_t j = 0; j < N; ++j) r.pi[j] += r.pis(c, j) * pinl[c];
         }
+        if (transSccIds.size() == 1)
+            for (std::size_t j = 0; j < N; ++j) r.pi[j] = r.pis(transSccIds[0], j);
+    } else {
+        // The reference: the limiting law of the GIVEN initial vector, computed
+        // directly as absorb_limiting(pin). Lumping pin onto the components and
+        // mixing the uniform-start rows is NOT the same thing when pin puts its
+        // mass unevenly inside a multi-state transient component.
+        std::vector<T> p0 = pin;
+        T tot0 = zero;
+        for (const T& v : p0) tot0 += v;
+        if (tot0 > zero)
+            for (T& v : p0) v /= tot0;
+        r.pi = absorb_limiting(p0);
     }
-
-    r.pi.assign(N, zero);
-    for (std::size_t c = 0; c < numSCC; ++c) {
-        if (!(pinl[c] > zero)) continue;
-        for (std::size_t j = 0; j < N; ++j) r.pi[j] += r.pis(c, j) * pinl[c];
-    }
-    if (transSccIds.size() == 1 && pin.empty())
-        for (std::size_t j = 0; j < N; ++j) r.pi[j] = r.pis(transSccIds[0], j);
 
     T tot = zero;
     for (const T& v : r.pi) tot += v;

@@ -16,28 +16,15 @@ from ...constants import default_verbose
 from ...api.sn.transforms import sn_get_residt_from_respt
 from ...api.sn.getters import sn_get_arvr_from_tput
 from ...api.io.logging import line_debug, line_warning, LineError
-from ..base import NetworkSolver, avg_table_drop_empty_rows, method_label, method_type
+from ..base import NetworkSolver, avg_table_drop_empty_rows, feature_refusal_id, method_label, method_type, solver_cdf_cell
 from ..fork_join_driver import ForkJoinDriverMixin
 from ..transform_driver import TransformSolveMixin
+from ..config_validate import validate_options
 from .nc_multiserver import nc_multiserver_policy, nc_lld_from_nservers
 
 
-class OptionsDict(dict):
-    """A dict that supports attribute-style access."""
-    def __getattr__(self, name):
-        try:
-            return self[name]
-        except KeyError:
-            raise AttributeError(f"'OptionsDict' object has no attribute '{name}'")
-
-    def __setattr__(self, name, value):
-        self[name] = value
-
-    def __delattr__(self, name):
-        try:
-            del self[name]
-        except KeyError:
-            raise AttributeError(f"'OptionsDict' object has no attribute '{name}'")
+from .._solver_base import OptionsDict  # noqa: E402  (one definition, shared)
+from line_solver.api.io.errors import LineInternalError, LineUnsupportedError, LineUnsupportedValueError
 
 
 # The refusal text for the two cache method names moved to nc_method_refusal, which is
@@ -76,34 +63,31 @@ def _is_lossn_fcr_case(sn) -> bool:
     This case is dispatched to solver_nc_lossn_analyzer."""
     if sn is None:
         return False
-    try:
-        from ...api.sn.predicates import sn_has_closed_classes
-        from ...lang.base import DropStrategy
-        if sn_has_closed_classes(sn):
-            return False
-        if not (getattr(sn, 'nregions', 0) == 1 and
-                getattr(sn, 'region', None) is not None and len(sn.region) > 0):
-            return False
-        region_matrix = sn.region[0]
-        K = sn.nclasses
-        M = sn.nstations
-        nservers = sn.nservers
-        stations_in_fcr = []
-        for i in range(M):
-            has_class = np.any(region_matrix[i, :K] >= 0)
-            has_global = region_matrix[i, K] >= 0 if region_matrix.shape[1] > K else False
-            if has_class or has_global:
-                stations_in_fcr.append(i)
-        if len(stations_in_fcr) != 1 or not np.isinf(nservers[stations_in_fcr[0]]):
-            return False
-        if getattr(sn, 'regionrule', None) is None:
-            return False
-        for r in range(K):
-            if sn.regionrule[0, r] != float(DropStrategy.DROP):
-                return False
-        return True
-    except Exception:
+    from ...api.sn.predicates import sn_has_closed_classes
+    from ...lang.base import DropStrategy
+    if sn_has_closed_classes(sn):
         return False
+    if not (getattr(sn, 'nregions', 0) == 1 and
+            getattr(sn, 'region', None) is not None and len(sn.region) > 0):
+        return False
+    region_matrix = sn.region[0]
+    K = sn.nclasses
+    M = sn.nstations
+    nservers = sn.nservers
+    stations_in_fcr = []
+    for i in range(M):
+        has_class = np.any(region_matrix[i, :K] >= 0)
+        has_global = region_matrix[i, K] >= 0 if region_matrix.shape[1] > K else False
+        if has_class or has_global:
+            stations_in_fcr.append(i)
+    if len(stations_in_fcr) != 1 or not np.isinf(nservers[stations_in_fcr[0]]):
+        return False
+    if getattr(sn, 'regionrule', None) is None:
+        return False
+    for r in range(K):
+        if sn.regionrule[0, r] != float(DropStrategy.DROP):
+            return False
+    return True
 
 
 def _partitions(n: int, Nmax: List[int]) -> List[List[int]]:
@@ -222,6 +206,7 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
                 self.method = self.method.lower()
 
         self.options = SolverNCOptions(method=self.method, **kwargs)
+        validate_options(self.options, 'NC')
 
         # Extract network structure
         self._extract_network_params()
@@ -386,11 +371,11 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
             for _v in np.asarray(self._sn.procid, dtype=object).ravel():
                 for _pt, _nm in _nc_reject.items():
                     if _v == _pt:
-                        raise RuntimeError(
+                        raise LineUnsupportedError(
                             "SolverNC does not support the %s process used by this "
                             "model (not in the NC feature set; a non-renewal MAP "
                             "cannot be captured by a product-form solver). Use "
-                            "SolverMAM, SolverCTMC, or SolverSSA." % _nm)
+                            "SolverMAM, SolverCTMC, or SolverSSA." % _nm, error_id='LINE:unsupported:Process')
 
         # see _kb/06-solver-catalog.md (NC: "Unknown NC methods are rejected, not silently defaulted")
         origmethod = self.options.method
@@ -437,7 +422,7 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         _refusal = nc_method_refusal(sn, getattr(self.options, 'method', 'default'),
                                      self.options, for_report=False)
         if _refusal:
-            raise ValueError(_refusal)
+            raise LineUnsupportedValueError(_refusal, error_id='LINE:unsupported:Structure')
 
         # Closed think+DPS network -> solver_nc_dps_analyzer (Morrison's heavy-usage
         # generating-function expansion), the DEFAULT for that shape. Intercepted
@@ -608,9 +593,9 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         # see _kb/06-solver-catalog.md (NC: "Analyzer routing order")
         if self.options.method == 'is' and sn is not None and sn.njobs is not None \
                 and bool(np.any(np.isinf(np.asarray(sn.njobs, dtype=float)))):
-            raise ValueError(
+            raise LineUnsupportedValueError(
                 "The 'is' importance-sampling method requires a closed queueing "
-                "network. Use 'sampling' (pfqn_mci/pfqn_ls) for open or mixed models.")
+                "network. Use 'sampling' (pfqn_mci/pfqn_ls) for open or mixed models.", error_id='LINE:unsupported:OpenClass')
 
         # MEM (Kouvatsos 1994): explicit request only; 'default' keeps the native analyzer.
         use_mem = self.options.method == 'mem'
@@ -775,6 +760,12 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
                         method=result.method
                     )
                     self._extract_names()
+                    if self.options.verbose:
+                        import sys
+                        py_version = f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
+                        from line_solver.solvers.base import print_solver_banner
+                        lbl = method_label(self.options.method, result.method)
+                        print_solver_banner(f"NC analysis [method: {lbl}; type: {method_type('NC', lbl)}; lang: python; env: {py_version}] completed in {result.runtime:.6f}s.")
                     return self
 
         # The token gates that used to stand here -- 'ms'/'erlangfp' and 'rec' off a
@@ -1025,7 +1016,7 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         """
         Run the NC cache analyzer for networks with Cache nodes.
 
-        This method distinguishes between:
+        Distinguishes between:
         1. Standalone cache networks (Source→Cache→Sink with no closed jobs):
            Uses solver_nc_cache_analyzer for direct cache analysis
         2. Cache+queueing networks (Cache nodes with queues and closed classes):
@@ -1144,6 +1135,8 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
 
         # Store cache-specific results
         self._cache_result = cache_result
+        # open retrieval analyzer: fetch arrival rates from its own flows (its read-class column is not routed by sn.rt)
+        self._result.AN = getattr(cache_result, 'AN', None) if has_retrieval_cache(sn) else None
 
         # Copy updated visits from cache analyzer to self._sn
         # (MATLAB: self.model.refreshStruct(true); sn = self.model.sn;)
@@ -1200,6 +1193,8 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
                             cidx = all_caches.index(ind) if ind in all_caches else -1
                             ipb = ipb[cidx] if 0 <= cidx < len(ipb) else None
                         lcs = getattr(cache_result, 'listcost', None)
+                        if isinstance(lcs, (list, tuple)):
+                            lcs = lcs[cidx] if 0 <= cidx < len(lcs) else None
                         if lcs is not None:
                             cache_param.actuallistcost = np.asarray(lcs)
                         if dhp is not None:
@@ -1298,34 +1293,28 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
             WN = self._result.R.copy()
 
         # Compute proper arrival rates (sets Source ArvR = 0)
-        AN = sn_get_arvr_from_tput(self._sn, self._result.T)
+        AN = self._arvr_from_tput(self._result.T)
 
-        rows = []
-        for i in range(nstations):
-            for r in range(nclasses):
-                station_name = self.station_names[i] if i < len(self.station_names) else f'Station{i}'
-                class_name = self.class_names[r] if r < len(self.class_names) else f'Class{r}'
+        station_names = [self.station_names[i] if i < len(self.station_names) else f'Station{i}' for i in range(nstations)]
+        class_names = [self.class_names[r] if r < len(self.class_names) else f'Class{r}' for r in range(nclasses)]
 
-                rows.append({
-                    'Station': station_name,
-                    'JobClass': class_name,
-                    'QLen': self._result.Q[i, r],
-                    'Util': self._result.U[i, r],
-                    'RespT': self._result.R[i, r],
-                    'ResidT': WN[i, r],
-                    'ArvR': AN[i, r],
-                    'Tput': self._result.T[i, r],
-                })
-
-        df = pd.DataFrame(rows)
-
-        df = avg_table_drop_empty_rows(df)
+        from ..base import build_avg_table
+        df = build_avg_table(
+            station_names,
+            class_names,
+            self._result.Q,
+            self._result.U,
+            self._result.R,
+            WN,
+            AN,
+            self._result.T,
+        )
 
         if not self._table_silent:
             print(df.to_string(index=False))
 
         from ...indexed_table import IndexedTable
-        return IndexedTable(df)
+        return IndexedTable(df, copy=False)
 
     # =========================================================================
     # Individual Metric Accessors
@@ -1390,6 +1379,13 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
             self._ensureAvgResults()
         return self._result.T.copy()
 
+    def _arvr_from_tput(self, TN):
+        """Arrival rates from the routing, or the open retrieval analyzer's own fetch flows when it supplied them."""
+        AN = getattr(self._result, 'AN', None)
+        if AN is not None:
+            return np.array(AN, dtype=float)
+        return sn_get_arvr_from_tput(self._sn, TN)
+
     def getAvgArvR(self) -> np.ndarray:
         """Get average arrival rates (M x K).
 
@@ -1398,7 +1394,7 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         """
         if self._result is None:
             self._ensureAvgResults()
-        return sn_get_arvr_from_tput(self._sn, self._result.T)
+        return self._arvr_from_tput(self._result.T)
 
     def getAvgSysRespT(self) -> np.ndarray:
         """Get system response times (cycle times) per chain (nchains,).
@@ -1491,10 +1487,10 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
 
         sn = self.model.getStruct()
         if int(sn.nchains) > 1:
-            raise ValueError(
+            raise LineUnsupportedValueError(
                 'The busy period of a subnetwork is defined for single-chain models '
                 'only. Section 5 of Daduna (1988) sketches the multichain extension, '
-                'which is not implemented.')
+                'which is not implemented.', error_id='LINE:unsupported:MultiClass')
 
         subnet = []
         if not isinstance(stations, (list, tuple, np.ndarray)):
@@ -1613,9 +1609,9 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         'rd' (`pfqn_stdf_heur`), as the reference does.
 
         Returns:
-            List of dicts with 'station', 'class', 't', 'p' keys. Only FCFS and
-            delay stations are populated, which is exactly the set the
-            reference fills; a PS or LCFS queue has no entry.
+            RD[i][r], an (n, 2) array of [F, t] (MATLAB's cell shape,
+            ``cdf_cell``). Only FCFS and delay stations are populated, which is
+            exactly the set the reference fills; a PS or LCFS queue is None.
 
         Raises:
             ValueError: on an open class. The tagged-job passage time is
@@ -1623,10 +1619,10 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         """
         if getattr(self.options, 'lang', 'python') == 'java':
             from ..jar_dispatch import cdf_respt_via_jar
-            return cdf_respt_via_jar(self)
+            return solver_cdf_cell(self, cdf_respt_via_jar(self))
         if getattr(self.options, 'lang', 'python') == 'cpp':
             from ..cpp_dispatch import cdf_respt_via_cpp
-            return cdf_respt_via_cpp(self)
+            return solver_cdf_cell(self, cdf_respt_via_cpp(self))
         if self._result is None:
             self._ensureAvgResults()
 
@@ -1669,8 +1665,15 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         rates = np.atleast_2d(np.asarray(sn.rates, dtype=float))
         # Horizon uses the STATION-space ids, since sn.rates is indexed by
         # station; the reference does the same (getCdfRespT.m:30).
-        T = float(np.max(np.sum(Npop) * np.mean(1.0 / rates[fcfs_node_ids, :], axis=1)))
-        tset = np.logspace(0.0, 2.0 * np.log10(T), 100)
+        # T is the time scale of a sojourn (sum(N) mean services at the slowest FCFS station; a Delay's
+        # own mean when longer, since its CDF uses the same grid), and the grid spans two decades below T
+        # to one above it. The former logspace(0, 2*log10(T)) started at t=1 whatever the scale, so a
+        # fast system was already at CDF~1 on its first point, and for T<1 it ran DOWN to T^2.
+        with np.errstate(divide='ignore'):
+            T = float(np.max(np.sum(Npop) * np.nanmean(1.0 / rates[fcfs_node_ids, :], axis=1)))
+            if delay_node_ids:
+                T = max(T, float(np.nanmax(1.0 / rates[delay_node_ids, :])))
+        tset = np.logspace(np.log10(T) - 2.0, np.log10(T) + 1.0, 100)
 
         # Non-delay rows, so rates lives in the SAME index space as D, S and
         # fcfs_nodes. MATLAB used to pass the FCFS rows only and crashed on
@@ -1708,7 +1711,7 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
                     continue
                 RD.append({'station': ist + 1, 'class': r + 1,
                            't': tset, 'p': np.ravel(map_cdf(D0, D1, tset))})
-        return RD
+        return solver_cdf_cell(self, RD)
 
     @staticmethod
     def _decode_proc(sn, ist, r):
@@ -1782,14 +1785,10 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         # SolverNC overrides getCdfRespT with the EXACT product-form sojourn
         # law, so a separate exponential fit here would make the two accessors
         # disagree with each other on the same model.
-        RD = self.getCdfRespT()
-        for entry in RD:
-            i = int(entry['station']) - 1
-            r = int(entry['class']) - 1
+        from ..base import cdf_cells
+        for i, r, probs, times in cdf_cells(self.getCdfRespT()):
             if jobclass is not None and (r + 1) != jobclass:
                 continue
-            times = np.ravel(np.asarray(entry['t'], dtype=float))
-            probs = np.ravel(np.asarray(entry['p'], dtype=float))
             if times.size < 2 or probs.size != times.size:
                 continue
             order = np.argsort(times)
@@ -1875,45 +1874,10 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         shared gate in NetworkSolver.runAnalyzerChecks refused three methods
         this solver implements and the other three codebases advertise.
         """
-        return [
-            # 'rayint' and 'spm' both name the SPM saddle point on a cache, which
-            # serves cache_spm_size once the items carry storage costs. On a retrieval
-            # model 'rayint' is instead the ray/WKB delayed-hit expansion, admissible
-            # only with an infinite-server fetch system; solver_nc_retrieval_analyzer
-            # branches on the token and warns and falls back to 'exact' anywhere else.
-            # 'divdiff' is the divided-difference closed form of Casale (SIGMETRICS
-            # 2017); it needs no think time, since a delay would ask for the integral
-            # form of Cor. 3.4, and pfqn_nc refuses one by name. Load-dependent rates
-            # ARE served: pfqn_ncld substitutes the limited load-dependent kernel of
-            # Casale-Harrison-Ong (Perform. Eval. 2021), Thm. 1, and reports itself as
-            # 'divdiff.ld/...'.
-            'default', 'exact', 'divdiff', 'rayint', 'spm', 'ms', 'erlangfp', 'mci', 'ca', 'clw',
-            'imci', 'ls',
-            'le', 'ble', 'aghq', 'mmint2', 'gleint', 'pana', 'panald',
-            'kt', 'bkt', 'lekt', 'bk', 'bkue', 'lc', 'lc.ue', 'sampling', 'is',
-            # Chen-O'Cinneide regularization; a Markov chain Monte Carlo estimator of
-            # the throughput RATIOS G(N-e_r)/G(N), which supplies no constant of its own
-            'mcmc',
-            'propfair', 'comom', 'comomld', 'cub', 'gm', 'rgf', 'ger',
-            'rd', 'nrl', 'nrp', 'nre', 'mem', 'sdr', 'sdr.mva',
-            # 'morrison' is the heavy-usage asymptotic expansion of the generating
-            # function for a closed think+DPS network (npfqn_dps_morrison,
-            # solver_nc_dps_analyzer). It is the DEFAULT on that shape and inadmissible
-            # anywhere else, where runAnalyzer refuses it: nothing else in NC can see
-            # the DPS weights. Non-product-form, so it returns no lG.
-            'morrison',
-            # 'rec' is the MDD-rec route for product-form Petri nets: it is the only
-            # method solver_nc_spn_analyzer serves and the only one admissible on a
-            # net, and on a loss network it is the exact normalizing constant without
-            # the residue transform's integrality demand. runAnalyzer already
-            # dispatched it (solver_nc.py:664) while this list withheld the name, so
-            # NetworkSolver.runAnalyzerChecks refused a method the solver implements.
-            'rec',
-            # Kijima-Matsui perfect sampling ('cftp') and its approximate
-            # rapidly-mixing chain ('cftp.approx'): iid draws from the closed
-            # single-class Gordon-Newell balance function, never a constant.
-            'cftp', 'cftp.approx',
-        ]
+        # the names and their order are this solver's row of the method registry
+        # (doc/line-methods.json, line_solver.solvers.method_registry)
+        from line_solver.solvers import method_registry
+        return method_registry.methods('NC')
 
     def isStochasticMethod(self, method):
         """NC is deterministic except for the Monte Carlo integration methods
@@ -1931,29 +1895,15 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
     is_stochastic_method = isStochasticMethod
 
     def resolveMethod(self, options):
-        """Feature-driven resolution of method='default': an open network with
-        non-Markovian (non-unit SCV) variability within the MEM feature set is
-        solved by the Maximum Entropy Method by default, since the
-        normalizing-constant path would silently exponentialize it. Mirrors the
-        dispatch below in runAnalyzer and the MATLAB SolverNC.resolveMethod."""
-        method = getattr(options, 'method', 'default')
-        if method != 'default':
-            return method
-        sn = getattr(self, '_sn', None)
-        if sn is None:
-            return method
-        try:
-            from ...api.me import solver_nc_mem_supports
-            if solver_nc_mem_supports(sn)[0]:
-                scv = getattr(sn, 'scv', None)
-                if scv is not None:
-                    scv = np.asarray(scv, dtype=float)
-                    scvv = scv[np.isfinite(scv)]
-                    if scvv.size and np.any(np.abs(scvv - 1.0) > 1e-8):
-                        return 'mem'
-        except Exception:
-            pass
-        return method
+        """'default' is NOT resolved ahead of the run: every route the default
+        dispatch can take is gated as 'default' itself, which is what runAnalyzer
+        asks. MATLAB SolverNC.resolveMethod (2026-09-05).
+
+        This used to resolve an open non-Markovian model to 'mem', a dispatch the
+        run does not take (mem runs on explicit request only), so the gate asked
+        mem's questions about a product-form run and findSolver reported
+        nc.default as running something it does not."""
+        return getattr(options, 'method', 'default')
 
     def getMethodFeatureSet(self, method):
         """Per-method feature deltas applied to the base NC envelope, as a set of
@@ -2219,12 +2169,17 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
     supports_exactness = supportsExactness
 
     def runAnalyzerChecks(self, options):
-        """NC feature gate. Unlike the base gate this does not raise on an
-        unrecognized method name: NC intentionally tolerates internal/auto names
-        (e.g. 'default/comomld') and, as a SolverLN layer backend, runs with
-        checks disabled. Only method-aware feature applicability is enforced."""
+        """NC feature gate. An unrecognized method name is refused as in the base
+        gate; internal names such as 'default/comomld' arrive only from the
+        SolverLN layer backend, which runs with checks disabled."""
         if not getattr(self, 'enableChecks', True):
             return
+        # an unknown name is refused as MATLAB/JAR do; before, 'oi' fell through to a raw pfqn_nc ValueError
+        req = getattr(options, 'method', 'default')
+        if req != 'default' and req not in self.listValidMethods():
+            moved = self.unsupportedMethodReason(req)
+            raise LineUnsupportedError(moved or "The '%s' method is unsupported by this solver." % req,
+                                       error_id='LINE:unsupported:Method')
         method = self.resolveMethod(options)
         ok, reason = self.supportsModelMethod(method)
         if ok:
@@ -2245,15 +2200,17 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
             from ...api.solvers.nc.solver_nc_cftp_analyzer import solver_nc_cftp_supports
             cftp_ok, cftp_reason = solver_nc_cftp_supports(sn, self.options)
             if not cftp_ok and reason == cftp_reason:
-                raise ValueError(reason)
+                # a refusal, as MATLAB runAnalyzer raises it; the ValueError base keeps older callers' handlers working
+                raise LineUnsupportedValueError(reason, error_id='LINE:unsupported:Structure')
         from .nc_method_refusal import nc_method_refusal
         if reason and reason == nc_method_refusal(sn, method, self.options):
             # A report-only refusal must not stop a run asked for by name: the
             # reference answers 'mmint2'/'gleint' with a zero table there.
             if not nc_method_refusal(sn, method, self.options, for_report=False):
                 return
-            raise ValueError(reason)
-        raise LineError('This model contains features not supported by the solver. %s' % reason)
+            raise LineUnsupportedValueError(reason, error_id='LINE:unsupported:Structure')
+        raise LineUnsupportedError('This model contains features not supported by the solver. %s' % reason,
+                                   error_id=feature_refusal_id(reason))
 
     resolve_method = resolveMethod
     supports_model_method = supportsModelMethod
@@ -2322,35 +2279,32 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         features used by the model. Prints warnings for unsupported features.
         """
         from ..base import SolverFeatureSet
-        try:
-            # Get used features from model
-            if hasattr(model, 'get_used_lang_features'):
-                feat_used = model.get_used_lang_features()
-            elif hasattr(model, 'getUsedLangFeatures'):
-                feat_used = model.getUsedLangFeatures()
+        # Get used features from model
+        if hasattr(model, 'get_used_lang_features'):
+            feat_used = model.get_used_lang_features()
+        elif hasattr(model, 'getUsedLangFeatures'):
+            feat_used = model.getUsedLangFeatures()
+        else:
+            # Fall back to basic check
+            if hasattr(model, 'nstations'):
+                nstations = model.nstations
+            elif hasattr(model, 'getNumberOfStations'):
+                nstations = model.getNumberOfStations()
             else:
-                # Fall back to basic check
-                if hasattr(model, 'nstations'):
-                    nstations = model.nstations
-                elif hasattr(model, 'getNumberOfStations'):
-                    nstations = model.getNumberOfStations()
-                else:
-                    return False
+                return False
 
-                if hasattr(model, 'nclasses'):
-                    nclasses = model.nclasses
-                elif hasattr(model, 'getNumberOfClasses'):
-                    nclasses = model.getNumberOfClasses()
-                else:
-                    return False
+            if hasattr(model, 'nclasses'):
+                nclasses = model.nclasses
+            elif hasattr(model, 'getNumberOfClasses'):
+                nclasses = model.getNumberOfClasses()
+            else:
+                return False
 
-                return nstations > 0 and nclasses > 0
+            return nstations > 0 and nclasses > 0
 
-            # Compare features using SolverFeatureSet
-            feat_supported = SolverNC.getFeatureSet()
-            return SolverFeatureSet.supports(feat_supported, feat_used)
-        except Exception:
-            return False
+        # Compare features using SolverFeatureSet
+        feat_supported = SolverNC.getFeatureSet()
+        return SolverFeatureSet.supports(feat_supported, feat_used)
 
     @staticmethod
     def defaultOptions() -> OptionsDict:
@@ -2361,21 +2315,32 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
             'iter_max': 1000,
             'iter_tol': 1e-4,
             'verbose': default_verbose(),
+            'config': OptionsDict(),  # as every MATLAB/JAR options object: options.config['symbolic'] = ...
         })
 
     # =========================================================================
     # Probability Methods
     # =========================================================================
 
-    def getProb(self, station: Optional[int] = None) -> float:
-        """The LOG probability of the declared state at a station.
+    def _refuse_open_prob(self, getter):
+        """State probabilities from normalizing constants exist only for CLOSED populations.
 
-        This is `@SolverNC/getProb.m`, and it returns a LOGARITHM even though
-        its name does not say so: `solver_nc_marg`'s first output is `lPr` and
-        both the MATLAB and the JAR reference hand it back unexponentiated
-        (`Pnir = ret.lPr; return Pnir.get(ist)`). Its sibling `getProbSys`
-        returns a plain probability, so the inconsistency is SolverNC's own and
-        is reproduced rather than repaired in one codebase alone.
+        An open class carried its infinite population into the recursion and failed with an
+        OverflowError at int(np.sum(Nchain)), naming no requirement. Mirrors MATLAB.
+        """
+        if np.any(np.isinf(np.asarray(self.model.getStruct().njobs, dtype=float))):
+            raise LineUnsupportedValueError(
+                "%s in SolverNC is defined on a CLOSED network; this model has an open class. "
+                "Use SolverCTMC, SolverSSA or SolverLDES for state probabilities with open classes." % getter,
+                error_id='LINE:unsupported:OpenClass')
+
+    def getProb(self, station: Optional[int] = None) -> float:
+        """The probability of the declared state at a station.
+
+        This is `@SolverNC/getProb.m`. `solver_nc_marg`'s first output is the
+        LOG probability `lPr`, which MATLAB and the JAR used to hand back
+        unexponentiated while SolverCTMC.getProb, SolverNC.getProbAggr/getProbSys
+        and the C++ port return a probability; all codebases now exponentiate.
 
         It used to return `(1-rho) * rho^n` over a guessed range -- an M/M/1
         queue-length curve fitted to the mean utilization, which is neither this
@@ -2387,24 +2352,23 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
             station: Station index (0-based). With None, every station's value.
 
         Returns:
-            The log probability, or the per-station vector of them.
+            The probability, or the per-station vector of them.
         """
         from line_solver.api.solvers.nc import solver_nc_marg
 
+        self._refuse_open_prob('getProb')
         if self._result is None:
             self._ensureAvgResults()
 
         if getattr(self.options, 'lang', 'python') == 'cpp':
             from ..cpp_dispatch import prob_aggr_via_cpp
-            p = prob_aggr_via_cpp(self)['prob']
-            with np.errstate(divide='ignore'):
-                lp = np.log(p)
-            return float(lp[int(station)]) if station is not None else lp
+            p = np.asarray(prob_aggr_via_cpp(self)['prob'], dtype=float)
+            return float(p[int(station)]) if station is not None else p
 
-        lPr = np.asarray(solver_nc_marg(self.model.getStruct(), self.options).lPr).flatten()
+        Pr = np.exp(np.asarray(solver_nc_marg(self.model.getStruct(), self.options).lPr, dtype=float).flatten())
         if station is None:
-            return lPr
-        return float(lPr[int(station)])
+            return Pr
+        return float(Pr[int(station)])
 
     def getProbAggr(self, ist) -> float:
         """Get probability of a specific per-class job distribution at a station.
@@ -2420,6 +2384,7 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         """
         from line_solver.api.solvers.nc import solver_nc_margaggr
 
+        self._refuse_open_prob('getProbAggr')
         # Convert node object to index if needed (like MATLAB)
         if not isinstance(ist, (int, np.integer)):
             ist = ist.get_station_index0()
@@ -2437,11 +2402,8 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         # see _kb/06-solver-catalog.md ("Python NC: shared-reference sn, RNG
         # seeding, and sample/seed forwarding") for the getStruct(true)-equivalent lag
         sn = self.model.get_struct()
-        try:
-            self.model._refresh_state()
-            sn = self.model._sn
-        except Exception:
-            sn = getattr(self.model, '_sn', None) or self._sn
+        self.model._refresh_state()
+        sn = self.model._sn
         if sn is None:
             raise RuntimeError("the model has no NetworkStruct to compute a state probability from")
 
@@ -2459,7 +2421,7 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         # not a zero-probability state: answering 0.0 made the two
         # indistinguishable. The result is the scalar MATLAB returns, not a row.
         if result.lPr is None:
-            raise RuntimeError("solver_nc_margaggr returned no marginal probabilities")
+            raise LineInternalError("solver_nc_margaggr returned no marginal probabilities", error_id='LINE:internal:Invariant')
         if not (0 <= int(ist) < len(result.lPr)):
             raise ValueError("station index %r is outside 0..%d" % (ist, len(result.lPr) - 1))
         return float(np.exp(np.asarray(result.lPr[int(ist)]).reshape(-1)[0]))
@@ -2507,7 +2469,7 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
 
         N = np.ravel(sn.njobs).astype(float)
         if not np.all(np.isfinite(N)):
-            raise ValueError("getProbMarg is not implemented for models with open classes")
+            raise LineUnsupportedValueError("getProbMarg is not implemented for models with open classes", error_id='LINE:unsupported:OpenClass')
         Ntotal = int(round(float(np.sum(N))))
 
         method = str(getattr(self.options, 'method', 'default') or 'default').lower()
@@ -2593,6 +2555,7 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         """
         # NC solver does not support detailed state probabilities,
         # delegate to aggregated version
+        self._refuse_open_prob('getProbSys')
         return self.getProbSysAggr()
 
     def getProbSysAggr(self) -> float:
@@ -2608,6 +2571,7 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         """
         from line_solver.api.solvers.nc import solver_nc_jointaggr
 
+        self._refuse_open_prob('getProbSysAggr')
         if self._result is None:
             self._ensureAvgResults()
 
@@ -2625,7 +2589,7 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
 
         # A missing Pr is a failed computation, not a zero-probability state.
         if not hasattr(result, 'Pr') or result.Pr is None:
-            raise RuntimeError("solver_nc_jointaggr returned no joint probability")
+            raise LineInternalError("solver_nc_jointaggr returned no joint probability", error_id='LINE:internal:Invariant')
         return float(result.Pr)
 
     def getProbSysMarg(self, nvec, engine: str = 'exact'):
@@ -2658,8 +2622,8 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         from line_solver.api.solvers.nc import solver_nc_jointmarg
 
         if getattr(self.options, 'lang', 'python') == 'cpp':
-            raise NotImplementedError(
-                "getProbSysMarg is not available under lang='cpp'; use lang='python'")
+            raise LineUnsupportedError(
+                "getProbSysMarg is not available under lang='cpp'; use lang='python'", error_id='LINE:unsupported:Lang')
 
         # see _kb/06-solver-catalog.md ("Python NC: shared-reference sn")
         self.model.reset_struct()
@@ -2769,24 +2733,20 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         """Get average metrics by chain as DataFrame."""
         QN, UN, RN, WN, AN, TN = self.getAvgChain()
         nstations, nchains = QN.shape
-        rows = []
 
         # Get station names (use actual names if available)
         station_names = getattr(self, 'station_names', None)
         if station_names is None or len(station_names) != nstations:
             station_names = [f'Station{i}' for i in range(nstations)]
+        chain_names = [f'Chain{c + 1}' for c in range(nchains)]
 
-        for i in range(nstations):
-            for c in range(nchains):
-                rows.append({
-                    'Station': station_names[i],
-                    'Chain': f'Chain{c + 1}',  # 1-based to match MATLAB
-                    'QLen': QN[i,c], 'Util': UN[i,c], 'RespT': RN[i,c],
-                    'ResidT': WN[i,c], 'ArvR': AN[i,c], 'Tput': TN[i,c]
-                })
-        # five SIGNIFICANT digits like MATLAB's table, not pandas' five decimals
+        from ..base import build_avg_table
         from line_solver.indexed_table import IndexedTable
-        return IndexedTable(pd.DataFrame(rows))
+        df = build_avg_table(
+            station_names, chain_names, QN, UN, RN, WN, AN, TN,
+            col0_name='Station', col1_name='Chain', drop_empty=False,
+        )
+        return IndexedTable(df, copy=False)
 
     def getAvgNode(self) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """
@@ -2807,7 +2767,7 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         UN = self._result.U
         RN = self._result.R
         TN = self._result.T
-        AN = sn_get_arvr_from_tput(self._sn, TN)  # Compute proper arrival rates from routing
+        AN = self._arvr_from_tput(TN)  # Compute proper arrival rates from routing
 
         sn = self._sn
         I = sn.nnodes
@@ -2872,38 +2832,12 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
         QNn, UNn, RNn, WNn, ANn, TNn = self.getAvgNode()
 
         sn = self._sn
-        nodenames = list(sn.nodenames) if hasattr(sn, 'nodenames') and sn.nodenames else []
         class_names = list(sn.classnames) if hasattr(sn, 'classnames') and sn.classnames else []
 
         from ..cache_table import retrieval_hidden_classes
+        from ..base import build_node_avg_table
         hidden = retrieval_hidden_classes(sn)
-
-        rows = []
-        for node_idx in range(sn.nnodes):
-            node_name = nodenames[node_idx] if node_idx < len(nodenames) else f'Node{node_idx}'
-
-            for r in range(sn.nclasses):
-                if r in hidden:
-                    continue  # auxiliary retrieval class - omit from node table
-                class_name = class_names[r] if r < len(class_names) else f'Class{r}'
-
-                # Filter out all-zero rows
-                if abs(QNn[node_idx, r]) < 1e-10 and abs(UNn[node_idx, r]) < 1e-10 and \
-                   abs(RNn[node_idx, r]) < 1e-10 and abs(ANn[node_idx, r]) < 1e-10 and abs(TNn[node_idx, r]) < 1e-10:
-                    continue
-
-                rows.append({
-                    'Node': node_name,
-                    'JobClass': class_name,
-                    'QLen': QNn[node_idx, r],
-                    'Util': UNn[node_idx, r],
-                    'RespT': RNn[node_idx, r],
-                    'ResidT': WNn[node_idx, r],
-                    'ArvR': ANn[node_idx, r],
-                    'Tput': TNn[node_idx, r],
-                })
-
-        df = pd.DataFrame(rows)
+        df = build_node_avg_table(sn, class_names, QNn, UNn, RNn, WNn, ANn, TNn, hidden=hidden)
 
         if not self._table_silent:
             print(df.to_string(index=False))
@@ -2937,38 +2871,6 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
 
     get_avg_item_table = getAvgItemTable
     avg_item_table = getAvgItemTable
-
-    def getAvgNodeChain(self) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-        """Get average metrics by node and chain."""
-        return self.getAvgChain()
-
-    def getAvgNodeChainTable(self) -> pd.DataFrame:
-        """Get average metrics by node and chain as DataFrame."""
-        return self.getAvgChainTable()
-
-    def getAvgNodeQLenChain(self) -> np.ndarray:
-        """Get average queue lengths by node aggregated by chain."""
-        return self.getAvgQLenChain()
-
-    def getAvgNodeUtilChain(self) -> np.ndarray:
-        """Get average utilizations by node aggregated by chain."""
-        return self.getAvgUtilChain()
-
-    def getAvgNodeRespTChain(self) -> np.ndarray:
-        """Get average response times by node aggregated by chain."""
-        return self.getAvgRespTChain()
-
-    def getAvgNodeResidTChain(self) -> np.ndarray:
-        """Get average residence times by node aggregated by chain."""
-        return self.getAvgResidTChain()
-
-    def getAvgNodeTputChain(self) -> np.ndarray:
-        """Get average throughputs by node aggregated by chain."""
-        return self.getAvgTputChain()
-
-    def getAvgNodeArvRChain(self) -> np.ndarray:
-        """Get average arrival rates by node aggregated by chain."""
-        return self.getAvgArvRChain()
 
     def getTranAvg(self) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
         """Get transient average metrics (not supported for NC).
@@ -3061,10 +2963,10 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
 
     def sample(self, node: int, numEvents: int) -> np.ndarray:
         """Sampling not supported by NC (analytical solver)."""
-        raise NotImplementedError(
+        raise LineUnsupportedError(
             "Sampling not supported by SolverNC. "
             "Use SolverSSA or SolverLDES for simulation-based analysis."
-        )
+        , error_id='LINE:unsupported:Analysis')
 
     GetProb = getProb
     GetProbAggr = getProbAggr
@@ -3086,8 +2988,6 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
     GetAvgChainTable = getAvgChainTable
     GetAvgNode = getAvgNode
     GetAvgNodeTable = getAvgNodeTable
-    GetAvgNodeChain = getAvgNodeChain
-    GetAvgNodeChainTable = getAvgNodeChainTable
     GetAvgSys = getAvgSys
     GetAvgSysTable = getAvgSysTable
     GetAvgQLenChain = getAvgQLenChain
@@ -3110,28 +3010,19 @@ class SolverNC(TransformSolveMixin, ForkJoinDriverMixin, NetworkSolver):
     GetTranAvg = getTranAvg
 
     # Node-chain specific aliases
-    GetAvgNodeQLenChain = getAvgNodeQLenChain
-    GetAvgNodeUtilChain = getAvgNodeUtilChain
-    GetAvgNodeRespTChain = getAvgNodeRespTChain
-    GetAvgNodeResidTChain = getAvgNodeResidTChain
-    GetAvgNodeTputChain = getAvgNodeTputChain
-    GetAvgNodeArvRChain = getAvgNodeArvRChain
 
     # Short aliases (MATLAB compatibility)
     aT = getAvgTable
     aNT = getAvgNodeTable
     aCT = getAvgChainTable
-    aNCT = getAvgNodeChainTable
     aST = getAvgSysTable
     avgT = getAvgTable
     nodeAvgT = getAvgNodeTable
     chainAvgT = getAvgChainTable
-    nodeChainAvgT = getAvgNodeChainTable
     sysAvgT = getAvgSysTable
     avg_sys_table = getAvgSysTable
     avg_node_table = getAvgNodeTable
     avg_chain_table = getAvgChainTable
-    avg_node_chain_table = getAvgNodeChainTable
     run_analyzer = runAnalyzer
     get_normalizing_constant = getNormalizingConstant
     get_log_normalizing_constant = getLogNormalizingConstant

@@ -117,7 +117,4 @@ def is_reply_class(sn, job_class):
     if st is None or job_class >= len(st) or st[job_class] is None:
         return False
     from ...lang.classes import SignalType
-    try:
-        return st[job_class] == SignalType.REPLY
-    except Exception:
-        return False
+    return st[job_class] == SignalType.REPLY

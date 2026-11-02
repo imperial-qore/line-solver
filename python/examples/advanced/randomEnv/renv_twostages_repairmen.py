@@ -44,7 +44,7 @@ for e in range(E):
 # %%
 # Display stage table
 print("Stage Table:")
-envModel.stage_table()
+print(envModel.stage_table())
 # %%
 # Configure solver options  
 from line_solver import SolverType

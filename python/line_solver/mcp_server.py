@@ -21,6 +21,7 @@ import functools
 import itertools
 
 from mcp.server.mcpserver import MCPServer
+from line_solver.api.io.errors import LineInputError, LineUnsupportedError, LineUnsupportedValueError
 
 # ---------------------------------------------------------------------------
 # Richer server instructions (enhancement 10)
@@ -39,7 +40,7 @@ LINE is an open-source queueing network solver for performance and capacity mode
 | `build_topology` | Build a multi-station network from a demand matrix, with no routing |
 | `build_from_gallery` | Build one of the ready-made gallery models |
 | `list_gallery` | The gallery catalogue, with the arguments each model takes |
-| `convert_model` | Convert a model to LINE json, JMT, PNML, .lqnx or Python |
+| `convert_model` | Convert a model to LINE json, JMT, PNML, .lqnx, SRVN or Python |
 | `sweep_model` | Sweep any field of any model description |
 | `solve_line_model` | Execute arbitrary LINE Python code (sandbox-restricted) |
 | `analyze_queue` | Build and solve ONE station from arguments: open, closed or mixed |
@@ -56,7 +57,7 @@ LINE is an open-source queueing network solver for performance and capacity mode
 ## Which Tool
 
 A model that already EXISTS as a file or as text is `solve_model_file`: it is
-the `line-cli` surface, so it reads `json`, JMT `jsimg`, layered `lqnx` and
+the `line-cli` surface, so it reads `json`, JMT `jsimg`, layered `lqnx` or SRVN `.in`, and
 `pnml`, takes any solver or `solver.method`, and serves every analysis LINE
 publishes -- transient, response-time CDF and percentiles, state probabilities,
 simulated samples, rewards, cache hit/miss, normalizing constants, busy
@@ -264,7 +265,7 @@ def _exec_with_timeout(code: str, namespace: dict, timeout: int = 120):
         def _worker():
             try:
                 exec(code, namespace)
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - user code exception handed to the calling thread
                 result["exc"] = e
 
         t = threading.Thread(target=_worker, daemon=True)
@@ -306,15 +307,26 @@ def _avg_table_to_json(avg_table, metadata: dict | None = None) -> str:
     return json.dumps(payload, indent=2, default=str)
 
 
-def _error(message: str, format: str = "text") -> str:
+def _exc_text(e) -> str:
+    """An exception as the CLIs print it: ``[<id>] <message>`` for a LINE error, the message alone otherwise."""
+    from line_solver.api.io.errors import LineError
+    return '[%s] %s' % (e.identifier, e) if isinstance(e, LineError) else str(e)
+
+
+def _error(message: str, format: str = "text", exc=None) -> str:
     """Render a tool-level error in the caller's requested format.
 
     A json caller must get json back even when the run never reached a result:
     sweep_parameter reads these replies with json.loads, and a plain-text error
-    surfaced there as a parse failure rather than as the reason it failed.
+    surfaced there as a parse failure rather than as the reason it failed. A LINE
+    failure also carries its vocabulary id as ``errorId``, as a JSON error response does.
     """
     if format == "json":
-        return json.dumps({"error": message}, indent=2, default=str)
+        payload = {"error": message}
+        from line_solver.api.io.errors import LineError
+        if isinstance(exc, LineError):
+            payload["errorId"] = exc.identifier
+        return json.dumps(payload, indent=2, default=str)
     return message
 
 
@@ -396,7 +408,7 @@ def _model_summary(model, model_id: str, origin: str) -> dict:
                      "kind": type(model).__name__}
     try:
         summary["name"] = model.getName()
-    except Exception:
+    except AttributeError:
         pass
     try:
         import numpy as np
@@ -411,7 +423,7 @@ def _model_summary(model, model_id: str, origin: str) -> dict:
         summary["closed_classes"] = int(np.sum(~np.isinf(njobs)))
         summary["population"] = [None if math.isinf(float(n)) else float(n)
                                  for n in njobs]
-    except Exception:
+    except (AttributeError, TypeError):
         # A LayeredNetwork or an Environment has no NetworkStruct of this
         # shape; the identity above is still worth returning.
         pass
@@ -465,7 +477,7 @@ def solve_line_model(code: str, format: str = "text", session_id: str = "") -> s
             exec_globals = _get_or_create_session(session_id)
         else:
             exec_globals = _make_exec_namespace()
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - MCP tool boundary: error returned to the client
         return _error(f"Error importing line_solver: {e}", format)
 
     # Capture stdout
@@ -477,7 +489,7 @@ def solve_line_model(code: str, format: str = "text", session_id: str = "") -> s
     except _TimeoutError as te:
         sys.stdout = old_stdout
         return _error(str(te), format)
-    except Exception:
+    except Exception:  # noqa: BLE001 - MCP tool boundary: error returned to the client
         sys.stdout = old_stdout
         output = captured.getvalue()
         tb = traceback.format_exc()
@@ -636,7 +648,7 @@ def _parse_distribution(spec, what: str):
         except (TypeError, ValueError):
             sig = "(...)"
         raise ValueError("%s: %s%s does not take %s: %s"
-                         % (what, cls.__name__, sig, list(args), e))
+                         % (what, cls.__name__, sig, list(args), e)) from e
 
 
 def _model_from_any_source(model_id: str = "", file: str = "", content: str = "",
@@ -679,13 +691,14 @@ def convert_model(
     """Convert a model between the formats LINE can read and write.
 
     Takes a model from any source and renders it as another format: the LINE
-    json interchange document, a JMT .jsimg, a PNML net, a layered .lqnx, or
-    the equivalent Python script. This is how a model built in conversation
+    json interchange document, a JMT .jsimg, a PNML net, a layered .lqnx or
+    LQNS SRVN .in, or the equivalent Python script. This is how a model built in conversation
     becomes something you can keep, edit, version or open in another tool.
 
     Args:
         target: json (LINE interchange), jsimg (JMT), pnml (Petri net),
-            lqnx (layered), or python (the equivalent script).
+            lqnx (layered), srvn (layered, LQNS .in text), or python (the
+            equivalent script).
         model_id: A model built here by build_network, build_topology or
             build_from_gallery.
         file: Path to a model document to convert instead.
@@ -705,7 +718,7 @@ def convert_model(
         model = _model_from_any_source(model_id, file, content, code, input_format)
 
         tgt = target.strip().lower()
-        targets = ("json", "jsimg", "pnml", "lqnx", "python")
+        targets = ("json", "jsimg", "pnml", "lqnx", "srvn", "python")
         if tgt not in targets:
             raise ValueError("unknown target '%s'; use one of: %s"
                              % (target, ", ".join(targets)))
@@ -765,11 +778,14 @@ def convert_model(
             from .layered import LayeredNetwork
 
             if not isinstance(model, LayeredNetwork):
-                raise ValueError("target 'lqnx' needs a LayeredNetwork; this model "
-                                 "is a %s" % type(model).__name__)
-            document = _via_file(".lqnx", lambda path: model.writeXML(path))
-    except Exception as e:
-        return _error("Error: %s" % e, format)
+                raise ValueError("target '%s' needs a LayeredNetwork; this model "
+                                 "is a %s" % (tgt, type(model).__name__))
+            if tgt == "srvn":
+                document = _via_file(".in", lambda path: model.writeSRVN(path))
+            else:
+                document = _via_file(".lqnx", lambda path: model.writeXML(path))
+    except Exception as e:  # noqa: BLE001 - MCP tool boundary: error returned to the client
+        return _error("Error: %s" % _exc_text(e), format, e)
 
     if document is None:
         message = "Wrote %s as %s to %s" % (type(model).__name__, tgt, output_file)
@@ -885,8 +901,8 @@ def sweep_model(
         if isinstance(current, int) and not isinstance(current, bool):
             points = [int(v) if isinstance(v, float) and v.is_integer() else v
                       for v in points]
-    except Exception as e:
-        return _error("Error: %s" % e, format)
+    except Exception as e:  # noqa: BLE001 - MCP tool boundary: error returned to the client
+        return _error("Error: %s" % _exc_text(e), format, e)
 
     rows, errors = [], []
     for value in points:
@@ -912,8 +928,8 @@ def sweep_model(
                 if isinstance(block, list):
                     for record in block:
                         rows.append(dict({param: value}, **record))
-        except Exception as e:
-            errors.append("%s=%s: %s" % (param, value, e))
+        except Exception as e:  # noqa: BLE001 - MCP tool boundary: error returned to the client
+            errors.append("%s=%s: %s" % (param, value, _exc_text(e)))
 
     if not rows:
         return _error("No successful runs.\n" + "\n".join(errors), format)
@@ -1018,8 +1034,8 @@ def build_from_gallery(name: str, params: str = "", format: str = "text") -> str
                                  'arguments, e.g. {"M": 3}')
 
         model = fn(**kwargs)
-    except Exception as e:
-        return _error("Error: %s" % e, format)
+    except Exception as e:  # noqa: BLE001 - MCP tool boundary: error returned to the client
+        return _error("Error: %s" % _exc_text(e), format, e)
 
     origin = "%s(%s)" % (fname, params.strip() or "")
     return _render_built(model, _register_model(model, origin), origin, format)
@@ -1133,11 +1149,11 @@ def build_network(
                 raise ValueError("duplicate station name '%s'" % nname)
             build = builders.get(ntype)
             if build is None:
-                raise ValueError(
+                raise LineUnsupportedValueError(
                     "station '%s': unsupported type '%s'. This tool builds %s; for "
                     "caches, Petri nets or layered models use build_from_gallery or "
                     "hand a document to solve_model_file."
-                    % (nname, spec["type"], ", ".join(sorted(builders))))
+                    % (nname, spec["type"], ", ".join(sorted(builders))), error_id='LINE:unsupported:NodeType')
             node = build(model, nname, spec)
             if spec.get("servers") is not None and ntype == "queue":
                 node.setNumberOfServers(int(spec["servers"]))
@@ -1239,8 +1255,8 @@ def build_network(
                       _station(str(frm), "routing"), _station(str(to), "routing"),
                       float(prob))
             model.link(P)
-    except Exception as e:
-        return _error("Error: %s" % e, format)
+    except Exception as e:  # noqa: BLE001 - MCP tool boundary: error returned to the client
+        return _error("Error: %s" % _exc_text(e), format, e)
 
     origin = "build_network(%d stations, %d classes)" % (len(nodes), len(jobclasses))
     return _render_built(model, _register_model(model, origin), origin, format)
@@ -1291,8 +1307,8 @@ def build_topology(
     try:
         model, k, D = _topology_model(kind, demands, population, think_time,
                                       arrival_rates, scheduling, servers)
-    except Exception as e:
-        return _error("Error: %s" % e, format)
+    except Exception as e:  # noqa: BLE001 - MCP tool boundary: error returned to the client
+        return _error("Error: %s" % _exc_text(e), format, e)
 
     origin = "%s(D=%dx%d)" % (k, D.shape[0], D.shape[1])
     return _render_built(model, _register_model(model, origin), origin, format)
@@ -1519,7 +1535,7 @@ def _queue_utilization(specs: list, servers: int):
             if spec["kind"] == "open":
                 rho += spec["service"].getMean() / spec["arrival"].getMean()
         return rho / servers
-    except Exception:
+    except ZeroDivisionError:
         return None
 
 
@@ -1653,8 +1669,8 @@ def _analyze_and_render(model, title: str, rows: list, warnings: list,
         results, _, solver_obj = _run_cli_analysis(
             lambda verbose: model, "silent", solver=solver, analysis=analysis,
             **knobs)
-    except Exception as e:
-        return _error("Error: %s" % e, format)
+    except Exception as e:  # noqa: BLE001 - MCP tool boundary: error returned to the client
+        return _error("Error: %s" % _exc_text(e), format, e)
 
     # `auto` is a request, not an answer: which solver it resolved to is part
     # of the result and is reported rather than left to be guessed.
@@ -1855,8 +1871,8 @@ def analyze_queue(
                 queue.setService(jobclass, spec["service"])
                 P.set(jobclass, jobclass, queue, queue, 1.0)
         model.link(P)
-    except Exception as e:
-        return _error("Error: %s" % e, format)
+    except Exception as e:  # noqa: BLE001 - MCP tool boundary: error returned to the client
+        return _error("Error: %s" % _exc_text(e), format, e)
 
     knobs = _analyze_knobs(method, node, class_idx, state, events, percentiles,
                            reward_name, seed, samples, cutoff, timespan, options)
@@ -1977,8 +1993,8 @@ def analyze_network(
         model, resolved, D = _topology_model(kind, demands, population,
                                              think_time, arrival_rates,
                                              scheduling, servers)
-    except Exception as e:
-        return _error("Error: %s" % e, format)
+    except Exception as e:  # noqa: BLE001 - MCP tool boundary: error returned to the client
+        return _error("Error: %s" % _exc_text(e), format, e)
 
     knobs = _analyze_knobs(method, node, class_idx, state, events, percentiles,
                            reward_name, seed, samples, cutoff, timespan, options)
@@ -2116,8 +2132,8 @@ def sweep_parameter(
         kwargs[param] = int(v) if param in integral else v
         try:
             data = json.loads(analyze_queue(**kwargs))
-        except Exception as exc:
-            errors.append("%s=%s: %s" % (param, v, exc))
+        except Exception as exc:  # noqa: BLE001 - MCP tool boundary: error returned to the client
+            errors.append("%s=%s: %s" % (param, v, _exc_text(exc)))
             continue
         if not isinstance(data, dict) or "results" not in data:
             errors.append("%s=%s: %s" % (param, v, data.get("error", data)
@@ -2294,15 +2310,15 @@ def visualize_model(code: str = "", model_id: str = "") -> str:
     if model_id.strip():
         try:
             model = _resolve_model(model_id.strip())
-        except Exception as e:
-            return "Error: %s" % e
+        except Exception as e:  # noqa: BLE001 - MCP tool boundary: error returned to the client
+            return "Error: %s" % _exc_text(e)
     elif code.strip():
         try:
             # _model_from_code resolves a LayeredNetwork and an Environment too,
             # where the loop this used to run saw only a Network.
             model = _model_from_code(code)
-        except Exception as e:
-            return "Error: %s" % e
+        except Exception as e:  # noqa: BLE001 - MCP tool boundary: error returned to the client
+            return "Error: %s" % _exc_text(e)
     else:
         return ("Error: no model given: pass `model_id` for a model built here, "
                 "or `code` that builds one.")
@@ -2310,7 +2326,7 @@ def visualize_model(code: str = "", model_id: str = "") -> str:
     try:
         sn = model.get_struct()
         return _generate_mermaid(sn)
-    except Exception:
+    except Exception:  # noqa: BLE001 - MCP tool boundary: error returned to the client
         return f"Error generating diagram:\n{traceback.format_exc()}"
 
 
@@ -2345,13 +2361,13 @@ def compare_solvers(code: str = "", solvers: str = "", model_id: str = "") -> st
     if model_id.strip():
         try:
             model = _resolve_model(model_id.strip())
-        except Exception as e:
-            return "Error: %s" % e
+        except Exception as e:  # noqa: BLE001 - MCP tool boundary: error returned to the client
+            return "Error: %s" % _exc_text(e)
     elif code.strip():
         try:
             model = _model_from_code(code)
-        except Exception as e:
-            return "Error: %s" % e
+        except Exception as e:  # noqa: BLE001 - MCP tool boundary: error returned to the client
+            return "Error: %s" % _exc_text(e)
     else:
         return ("Error: no model given: pass `model_id` for a model built here, "
                 "or `code` that builds one.")
@@ -2397,7 +2413,7 @@ def compare_solvers(code: str = "", solvers: str = "", model_id: str = "") -> st
             df = df.copy()
             df.insert(0, "Solver", solver_name)
             all_dfs.append(df)
-        except Exception:
+        except Exception:  # noqa: BLE001 - MCP tool boundary: error returned to the client
             errors.append(f"{solver_name}: {traceback.format_exc().splitlines()[-1]}")
 
     if not all_dfs:
@@ -2469,7 +2485,19 @@ def _sniff_input_format(content: str) -> str:
         return "lqnx"
     if "<sim" in head or "<archive" in head or "<jsim" in head:
         return "jsimg"
+    if _looks_like_srvn(content):
+        return "srvn"
     return "json"
+
+
+def _looks_like_srvn(content: str) -> bool:
+    """An SRVN (LQNS text) document: not markup, and its first token past comments and `$x = ...` lines is `G`."""
+    for raw in content.splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if not line or line.startswith("$"):
+            continue
+        return line.split()[0] == "G"
+    return False
 
 
 def _resolve_input_format(file: str, content: str, input_format: str) -> str:
@@ -2507,7 +2535,7 @@ def _load_cli_model(file: str, content: str, fmt: str, verbose: bool):
         return line_cli.load_model(file, fmt, verbose)
     # `mat` and `pkl` are byte formats and a JSON-RPC string cannot carry them.
     if fmt in ("mat", "pkl"):
-        raise ValueError("the '%s' format is binary and must be given as `file`, not inline" % fmt)
+        raise LineInputError("the '%s' format is binary and must be given as `file`, not inline" % fmt, error_id='LINE:input:Argument')
     with tempfile.NamedTemporaryFile(mode="w", suffix="." + fmt, delete=False) as fh:
         fh.write(content)
         path = fh.name
@@ -2628,8 +2656,8 @@ def _solve_and_format(
             sens_scheme=sens_scheme, sens_step=sens_step, options=options)
         formatted = line_cli.format_results(results, output, model,
                                             output_file or None)
-    except Exception as e:
-        message = "Error: %s" % e
+    except Exception as e:  # noqa: BLE001 - MCP tool boundary: error returned to the client
+        message = "Error: %s" % _exc_text(e)
         if level == "debug":
             message += "\n" + traceback.format_exc()
         return _error(message, err_format)
@@ -2808,7 +2836,7 @@ def solve_model_file(
             analysis below applies to the built model exactly as it would to a
             file.
         input_format: json (LINE's own interchange model), jsim/jsimg/jsimw
-            (JMT), lqnx/xml (layered), pnml (place/transition net), mat, pkl.
+            (JMT), lqnx/xml or srvn (layered; srvn is the LQNS .in/.lqn text), pnml (place/transition net), mat, pkl.
             Detected from the extension of file, or from the first bytes of
             content, when not stated.
         solver: Solver or solver.method. Network: auto, mva, nc, ctmc, mam,
@@ -2817,7 +2845,7 @@ def solve_model_file(
             high-level names auto, sim, exact, fast and accurate pick for you.
         analysis: One analysis or a comma-separated list. avg, sys, chain,
             node, nodechain, stage, all; cache, item; orbit, loss, region-loss,
-            deadline; normconst, busyperiod; cdf-respt, cdf-passt, perct-respt;
+            deadline, fj; normconst, busyperiod; cdf-respt, cdf-passt, perct-respt;
             tran-avg, tran-cdf-respt, tran-cdf-passt; prob, prob-aggr,
             prob-marg, prob-sys, prob-sys-aggr, prob-sys-marg; sample,
             sample-aggr, sample-sys, sample-sys-aggr; reward, reward-steady,
@@ -2941,8 +2969,8 @@ def find_solver(
             model = _load_cli_model(file, content,
                                     _resolve_input_format(file, content, input_format), False)
         table = model.findSolver(metric, show_all)
-    except Exception as e:
-        return _error("Error: %s" % e, format)
+    except Exception as e:  # noqa: BLE001 - MCP tool boundary: error returned to the client
+        return _error("Error: %s" % _exc_text(e), format, e)
 
     if format == "json":
         return json.dumps({"results": table.to_dict(orient="records")}, indent=2, default=str)
@@ -3008,6 +3036,7 @@ def list_solvers(format: str = "text") -> str:
             "json": list(line_cli.JSON_COMPATIBLE_SOLVERS),
             "jsim": list(line_cli.JSIM_COMPATIBLE_SOLVERS),
             "lqnx": list(line_cli.LQN_COMPATIBLE_SOLVERS),
+            "srvn": list(line_cli.LQN_COMPATIBLE_SOLVERS),
             "pnml": list(line_cli.PNML_COMPATIBLE_SOLVERS),
         },
     }
@@ -3072,9 +3101,9 @@ def check_install(format: str = "text") -> str:
         with _warnings.catch_warnings(record=True) as caught:
             _warnings.simplefilter("always")
             ok = line_install()
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - MCP tool boundary: error returned to the client
         sys.stdout = saved
-        return _error("Error: %s" % e, format)
+        return _error("Error: %s" % _exc_text(e), format, e)
     finally:
         sys.stdout = saved
 

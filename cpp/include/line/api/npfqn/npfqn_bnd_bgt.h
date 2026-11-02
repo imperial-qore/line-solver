@@ -147,7 +147,7 @@ BndBgt<T> npfqn_bnd_bgt(const std::vector<T>& lambda, const std::vector<std::vec
     }
     for (std::size_t j = 0; j < J; ++j)
         if (!(out.rhoStation[j] < one))
-            throw UnsupportedError("npfqn_bnd_bgt: station " + std::to_string(j + 1) +
+            throw NumericError(ErrorKind{"Instability"}, "npfqn_bnd_bgt: station " + std::to_string(j + 1) +
                                    " is saturated: the load condition of the reference fails");
 
     // ---- uniformization ----
@@ -195,11 +195,11 @@ BndBgt<T> npfqn_bnd_bgt(const std::vector<T>& lambda, const std::vector<std::vec
     m.set_cost(ig, one);
     lp::LpSolution<T> s = lp::lp_solve(m);
     if (!s.ok())
-        throw UnsupportedError(std::string("npfqn_bnd_bgt: GLP[dm] did not solve to optimality (") +
+        throw NumericError(ErrorKind{"NonConvergence"}, std::string("npfqn_bnd_bgt: GLP[dm] did not solve to optimality (") +
                                lp::lp_status_name(s.status) + ")");
     T gamma = s.objective;
     if (!(gamma > zero))
-        throw UnsupportedError(
+        throw NumericError(ErrorKind{"Infeasible"},
             "npfqn_bnd_bgt: GLP[dm] has no solution with gamma > 0: this network is not certified "
             "globally stable, so no finite piecewise-linear Lyapunov bound exists");
 

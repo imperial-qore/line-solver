@@ -13,7 +13,7 @@ public final class Cache_miss_rayint {
 
     /**
      * Estimates the cache miss rate and related metrics using the ray method for PDEs.
-     * This method computes the miss rate (M), user-specific miss rates (MU), item-specific miss rates (MI),
+     * Computes the miss rate (M), user-specific miss rates (MU), item-specific miss rates (MI),
      * initial state probabilities (pi0), and the logarithm of the normalizing constant (lZ).
      *
      * @param gamma  Matrix representing the cache access factors.

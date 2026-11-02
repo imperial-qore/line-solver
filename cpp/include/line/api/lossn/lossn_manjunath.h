@@ -222,7 +222,7 @@ T lossn_manjunath_series(const std::vector<std::vector<T>>& f, const std::vector
             last[j] = r;
         }
         if (!seen)
-            throw NumericError("lossn_manjunath: a constraint row with no nonzero entry reached the "
+            throw NumericError(ErrorKind{"Degenerate"}, "lossn_manjunath: a constraint row with no nonzero entry reached the "
                                "series; the rule was not reduced");
     }
 
@@ -238,7 +238,7 @@ T lossn_manjunath_series(const std::vector<std::vector<T>>& f, const std::vector
             for (std::size_t k = 0; k < j; ++k) pre *= curdim[k];
             for (std::size_t k = j + 1; k < J; ++k) post *= curdim[k];
             if (newdim != 0 && pre * post > options.max_live_states / newdim)
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"StateSpace"},
                     "lossn_manjunath: the exact transform would hold more than " +
                     std::to_string(options.max_live_states) +
                     " series coefficients at once. Peak memory is the product of (C_j+1) over the "
@@ -346,7 +346,7 @@ T lossn_manjunath_series(const std::vector<std::vector<T>>& f, const std::vector
     }
 
     if (ser.size() != 1)
-        throw NumericError("lossn_manjunath: a link was never integrated out; the elimination order is "
+        throw NumericError(ErrorKind{"Degenerate"}, "lossn_manjunath: a link was never integrated out; the elimination order is "
                            "inconsistent with the constraint rows");
     return ser[0];
 }
@@ -450,7 +450,7 @@ LossnManjunathResult<T> lossn_manjunath(const std::vector<T>& nu, const Matrix<T
 
     const T G = detail::lossn_manjunath_series(f, rule.A, rule.C, nmax, options, out.peak_states);
     if (G <= zero)
-        throw NumericError(
+        throw NumericError(ErrorKind{"Instability"},
             "lossn_manjunath: the admissible set is empty -- no state satisfies A n <= C, so the loss "
             "network has no stationary distribution");
     out.lG = num_traits<T>::log_as_double(G) + logscale + lGfree;

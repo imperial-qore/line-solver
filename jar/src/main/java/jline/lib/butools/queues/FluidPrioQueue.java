@@ -24,6 +24,14 @@ public final class FluidPrioQueue {
     private FluidPrioQueue() {}
 
     /**
+     * The precision of the FluFluQueue call that answers the highest-priority class. The
+     * reference ({@code FluidPrioQueue.m}) calls FluFluQueue without 'prec', i.e. at its own
+     * default 1e-14, NOT at the precision given here; passing it through made the JAR answer
+     * that class at, e.g., SolverFluid's options.tol = 1e-4 (1.3e-6 off MATLAB on a 3-class model).
+     */
+    private static final double FLUFLU_PREC = 1e-14;
+
+    /**
      * Returns performance measures of a continuous-time fluid priority queue.
      * Q (N,N) is the modulating generator, R (K,N) the per-class input rates, d
      * the constant service rate. measures alternates a name ("flMoms","stMoms",
@@ -153,12 +161,12 @@ public final class FluidPrioQueue {
                     } else if (opt.equals("flMoms")) {
                         int nm = (Integer) val;
                         jline.lib.butools.queues.FluFluResult r = jline.lib.butools.queues.FluFluQueue.fluFluQueue(
-                                Q, Rk, Matrix.zeros(1, 1), new Matrix(new double[][]{{d}}), false, nm, 0, prec);
+                                Q, Rk, Matrix.zeros(1, 1), new Matrix(new double[][]{{d}}), false, nm, 0, FLUFLU_PREC);
                         Ret.add(r.getFluidMoments());
                     } else if (opt.equals("flDistr")) {
                         double[] pts = (double[]) val;
                         jline.lib.butools.queues.FluFluResult r = jline.lib.butools.queues.FluFluQueue.fluFluQueue(
-                                Q, Rk, Matrix.zeros(1, 1), new Matrix(new double[][]{{d}}), false, 1, 0, prec);
+                                Q, Rk, Matrix.zeros(1, 1), new Matrix(new double[][]{{d}}), false, 1, 0, FLUFLU_PREC);
                         GeneralFluidSolution fs = r.getFluidSolution();
                         Matrix y = FluidStationaryDistr.fluidStationaryDistr(fs.getMass0(), fs.getIni(), fs.getK(), fs.getClo(), pts);
                         double[] res = new double[pts.length];

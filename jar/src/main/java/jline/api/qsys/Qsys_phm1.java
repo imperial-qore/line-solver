@@ -159,7 +159,7 @@ public final class Qsys_phm1 {
                 }
             }
             return new Pair<double[], double[][]>(alpha, T);
-        } catch (Exception e) {
+        } catch (jline.io.LineNumericalException e) {
             return null;
         }
     }

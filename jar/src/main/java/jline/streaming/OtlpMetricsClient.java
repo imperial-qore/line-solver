@@ -1,5 +1,7 @@
 package jline.streaming;
 
+import jline.io.ErrorId;
+import jline.io.LineExternalException;
 import io.grpc.ManagedChannel;
 import io.grpc.ManagedChannelBuilder;
 import io.opentelemetry.proto.collector.metrics.v1.ExportMetricsServiceRequest;
@@ -85,7 +87,7 @@ public class OtlpMetricsClient {
             this.blockingStub = null;
             this.connectionFailed = true;
             if (failOnConnectionError) {
-                throw new RuntimeException("OtlpMetricsClient failed to connect to " + host + ":" + port + ": " + e.getMessage(), e);
+                throw new LineExternalException(ErrorId.external("Metrics"), "OtlpMetricsClient failed to connect to " + host + ":" + port + ": " + e.getMessage(), e);
             }
             logger.log(Level.WARNING, "OtlpMetricsClient failed to connect to {0}:{1} - running in dry-run mode: {2}",
                     new Object[] { host, port, e.getMessage() });

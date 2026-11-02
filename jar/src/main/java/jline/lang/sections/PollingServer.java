@@ -115,7 +115,6 @@ public class PollingServer extends ServiceSection implements Serializable {
     /**
      * Sets the switchover time for a job class.
      *
-     * @param jobClass the job class
      * @param switchoverTime the switchover time distribution
      */
     public void setSwitchover(JobClass jobClass, Distribution switchoverTime) {
@@ -125,7 +124,6 @@ public class PollingServer extends ServiceSection implements Serializable {
     /**
      * Gets the switchover time for a job class.
      *
-     * @param jobClass the job class
      * @return the switchover time distribution
      */
     public Distribution getSwitchover(JobClass jobClass) {

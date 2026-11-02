@@ -17,6 +17,8 @@ import jline.util.matrix.MatrixCell;
 import java.util.HashMap;
 import java.util.Map;
 
+import jline.io.ErrorId;
+import jline.io.LineUnsupportedException;
 public final class Npfqn_traffic_merge_cs {
     private Npfqn_traffic_merge_cs() {}
 
@@ -26,7 +28,7 @@ public final class Npfqn_traffic_merge_cs {
      * @param MMAPs Map of MMAP traffic flows
      * @param prob  Probability matrix for class switching
      * @param config Configuration string ("default" or "super")
-     * @return Merged and normalized MMAP traffic flow
+     * @return Merged MMAP traffic flow after class switching (not normalized, as in MATLAB)
      */
     public static MatrixCell npfqn_traffic_merge_cs(Map<Integer, MatrixCell> MMAPs, Matrix prob, String config) {
         int n = MMAPs.size();
@@ -39,20 +41,24 @@ public final class Npfqn_traffic_merge_cs {
             Matrix P = new Matrix(R, R, R * R);
             for (int r = 0; r < R; r++) {
                 for (int s = 0; s < R; s++) {
-                    P.set(r, s, prob.get((i - 1) * R + r, s));
+                    P.set(r, s, prob.get(i * R + r, s)); // MATLAB prob((i-1)*R+r,s) with 1-based i
                 }
             }
             MMAP_copy.put(i, Mmap_mark.mmap_mark(MMAP_copy.get(i), P));
         }
-        MatrixCell SMMAP = new MatrixCell();
+        MatrixCell SMMAP;
         if (n == 1) {
-            SMMAP = MMAPs.get(0);
+            // the marked flow, as MATLAB returns MMAP{1} after mmap_mark
+            SMMAP = MMAP_copy.get(0);
         } else {
             if ("default".equals(config) || "super".equals(config)) {
-                SMMAP = MMAPs.get(0);
+                SMMAP = MMAP_copy.get(0);
                 for (int j = 1; j < n; j++) {
                     SMMAP = Mmap_super.mmap_super(SMMAP, MMAP_copy.get(j), "match");
                 }
+            } else {
+                // MATLAB's switch has no matching case and SMMAP is left unassigned (error)
+                throw new LineUnsupportedException(ErrorId.unsupported("ConfigKey"), "Unsupported configuration for merge: " + config);
             }
         }
         return SMMAP;

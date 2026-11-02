@@ -114,11 +114,26 @@ public final class Solver_ssa_analyzer_serial {
                 boolean classCapFinite = !Double.isInfinite(userClasscap.get(i, r)) && userClasscap.get(i, r) < Integer.MAX_VALUE;
                 canDropClass[r] = Double.isInfinite(sn.njobs.get(r)) && (stationCapFinite || classCapFinite);
             }
+            // A reneging job leaves unserved, so arrivals overstate the work served: Util comes from the departures
+            // instead, as in the CTMC analyzer (lam .8, mu 1, Exp(.5) patience: was 0.8 = ArvR/mu, served work ~0.595)
+            boolean[] reneging = jline.solvers.ctmc.handlers.CtmcSignalLossy.renegingClasses(sn, i);
+            for (int r = 0; r < K; r++) {
+                canDropClass[r] = canDropClass[r] || reneging[r];
+            }
             SchedStrategy sched = schedid.get(sn.stations.get(i));
             if (sched == SchedStrategy.INF) {
                 int k = 0;
                 while (k < K) {
                     UN.set(i, k, QN.get(i, k));
+                    // a global dependence re-times the think time too, so its declared peak normalizes the
+                    // delay row as well (T*E[S]/peak, as SolverCTMC and LDES)
+                    if (sn.gdscaling != null && sn.gdscalingpeak != null && i < sn.gdscalingpeak.getNumRows()) {
+                        double pk = sn.gdscalingpeak.get(i, k);
+                        double mu = sn.rates.get(i, k);
+                        if (pk > 0 && mu > 0 && Double.isFinite(mu)) {
+                            UN.set(i, k, TN.get(i, k) / mu / pk);
+                        }
+                    }
                     k++;
                 }
             } else if (sched == SchedStrategy.PS || sched == SchedStrategy.DPS || sched == SchedStrategy.GPS

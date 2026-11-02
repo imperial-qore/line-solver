@@ -1,23 +1,8 @@
 function RD = getCdfRespT(self, R)
 % RD = GETCDFRESPT(R)
 
-% lang='cpp' takes the sojourn law from line-cli (-s nc -a cdf), which
-% evaluates it on the same logarithmic time grid this function uses. It is the
-% same quantity, so recomputing it here would report a MATLAB evaluation as a
-% C++ one.
-%
-% A model with NO FCFS station carries no tagged-job law at all, and the branch
-% below then returns {} rather than a grid of empties. line-cli warns and sends
-% no curve, which the shared reader turns into an (nstations x nclasses) cell of
-% empties, so the shape is restated here: a caller testing isempty(RD) would
-% otherwise read "no law" as "a law everywhere, all of it missing". The two are
-% the same case here because the branch below fills EVERY station row whenever
-% it fills any.
-if isfield(self.options,'lang') && strcmp(self.options.lang,'cpp')
-    RD = CPPLINE.cdfRespT(self.name, self.model, self.options);
-    if all(cellfun(@isempty, RD(:)))
-        RD = {};
-    end
+[served, RD] = LineBackend.serve(self, 'ncGetCdfRespT');
+if served
     return
 end
 
@@ -43,7 +28,7 @@ if ~isempty(fcfsNodes)
     % and MATLAB failed with the unspecific 'MATLAB:nonaninf' ("NaN and Inf not
     % allowed"), naming neither the model nor the requirement.
     if any(isinf(N))
-        line_error(mfilename, 'The tagged-job sojourn-time law is defined on a CLOSED network; this model has an open class. Use SolverFluid or SolverMAM for a response-time distribution with open classes.');
+        line_error('LINE:unsupported:OpenClass', mfilename, 'The tagged-job sojourn-time law is defined on a CLOSED network; this model has an open class. Use SolverFluid or SolverMAM for a response-time distribution with open classes.');
     end
     % THREE index spaces meet here and mixing them is a crash, not a wrong
     % number. sn.rates is indexed by STATION, so the horizon uses fcfsNodeIds.
@@ -54,8 +39,16 @@ if ~isempty(fcfsNodes)
     % the two coincide only when every non-delay station is FCFS. On
     % Delay+PS+FCFS that made fcfsNodes=2 index a 1-row matrix and pfqn_stdf
     % died with "Index in position 1 exceeds array bounds".
-    T = max(sum(N) * mean(1./sn.rates(fcfsNodeIds,:)));
-    tset = logspace(0,2*log10(T),100);
+    % T is the time scale of a sojourn (sum(N) mean services at the slowest
+    % FCFS station; a Delay's own mean when longer, since its CDF uses the same
+    % grid). The grid spans two decades below T to one above it: the former
+    % logspace(0,2*log10(T)) started at t=1 whatever the scale, so a fast system
+    % was already at CDF~1 on its first point, and for T<1 it ran DOWN to T^2.
+    T = max(sum(N) * mean(1./sn.rates(fcfsNodeIds,:), 2, 'omitnan'));
+    if ~isempty(delayNodeIds)
+        T = max([T; max(1./sn.rates(delayNodeIds,:), [], 2)]);
+    end
+    tset = logspace(log10(T)-2, log10(T)+1, 100);
     rates = sn.rates(sn.sched ~= SchedStrategy.INF,:);
     switch config.algorithm
         case 'exact'

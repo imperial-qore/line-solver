@@ -79,7 +79,7 @@ for ind=1:I
                 if sn.nodetype(ind) == NodeType.Source
                     nir(r) = 1;
                 else
-                    line_error(mfilename, 'Infinite population error.');
+                    line_error('LINE:unsupported:OpenClass', mfilename, 'Infinite population error.');
                 end
             end
             nvec0((ind-1)*R + r,1) = nir(r);
@@ -246,7 +246,7 @@ n = 1;
 while n <= samples
     [dt, kfire] = min(tau);
     kfires(n) = kfire;
-    if isinf(dt), line_error(mfilename,'Deadlock. Quitting nrm method.'); end
+    if isinf(dt), line_error('LINE:numerical:Deadlock', mfilename,'Deadlock. Quitting nrm method.'); end
 
     t  = t + dt;
 

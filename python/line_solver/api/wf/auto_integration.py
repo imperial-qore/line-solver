@@ -33,7 +33,7 @@ class WfAutoIntegration:
     """
     Integration class connecting workflow analysis to the AUTO solver.
 
-    This class extends the AUTO solver's capabilities by incorporating
+    Extends the AUTO solver's capabilities by incorporating
     workflow pattern analysis and optimization techniques from the MDN toolbox.
     It provides intelligent solver selection based on detected workflow patterns.
     """
@@ -392,15 +392,12 @@ class WfAutoIntegration:
         Returns:
             True if validation passes
         """
-        try:
-            recommendation = self.recommend_solver_with_workflow_analysis()
-            analysis = self._workflow_analyzer.analyze_workflow()
+        recommendation = self.recommend_solver_with_workflow_analysis()
+        analysis = self._workflow_analyzer.analyze_workflow()
 
-            # Validate that recommendation is sensible
-            return (
-                recommendation.confidence > 0.1 and
-                len(recommendation.reasoning) > 0 and
-                self._workflow_analyzer.validate_analysis(analysis)
-            )
-        except Exception:
-            return False
+        # Validate that recommendation is sensible
+        return (
+            recommendation.confidence > 0.1 and
+            len(recommendation.reasoning) > 0 and
+            self._workflow_analyzer.validate_analysis(analysis)
+        )

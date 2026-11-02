@@ -22,11 +22,8 @@
  *
  * The formula has a removable singularity at rho = 1, where the true value is
  * 1/(K+1): the stationary law is uniform over 0..K, so the full state carries
- * 1/(K+1) like every other. This port RAISED there until 2026-09-13, while
- * MATLAB, the JAR and python all returned the limit, so the one caller that
- * reaches a saturated M/M/1/K got an exception from C++ and a number from the
- * other three. The limit is a rational, not an approximation, so it is exact
- * for T = Rational as well.
+ * 1/(K+1) like every other. Return the limit there, as MATLAB, the JAR and
+ * python do; do not raise. It is a rational, so exact for T = Rational too.
  */
 
 #include <cmath>

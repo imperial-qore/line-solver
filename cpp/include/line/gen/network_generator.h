@@ -21,20 +21,20 @@
  * than any single draw: every arm of the reference is reproduced, including the
  * multi-chain class-switch masks and the load bands.
  *
- * HOW IT DIFFERS FROM THE REFERENCES, and this is deliberate:
+ * HOW IT RELATES TO THE REFERENCES:
  *
- * 1. ONE SEEDED STREAM. MATLAB, the JAR and Python all leave part of the draw
- *    on a source `setSeed` does not reach -- the JAR's `randGraph` builds its
- *    own `new Random()` and `Collections.shuffle` uses the shared static one,
- *    and MATLAB's `randGraph` draws from the global stream while the object
- *    seeds nothing at all. A seeded run there is reproducible in its service
- *    laws and not in its topology. Here EVERY draw, the spanning tree and both
- *    permutations included, comes from one `rng::JavaRandom`, so `set_seed(s)`
- *    reproduces the whole model. The consequence is that this port is NOT
- *    sample-path identical to the JAR or MATLAB at a shared seed; it is a
- *    DISTRIBUTIONAL port, and the parity claim is over the family of models it
- *    can emit, not over one draw. Do not baseline a seeded golden across the
- *    codebases from this generator.
+ * 1. MATLAB'S STREAM, DRAW FOR DRAW. Every draw, the spanning tree and the
+ *    permutations included, comes from one `MatlabRng` (matlab_rng.h), which
+ *    yields MATLAB's stream after `rng(seed)`: `rand`, `randi`, `randperm` and
+ *    Stafford's `randfixedsum` as MATLAB computes them, in MATLAB's order. So
+ *    `NetworkGenerator<T> g(seed, kind)` builds the model MATLAB builds after
+ *    `rng(seed); NetworkGenerator('topologyFcn', ...)`, as do the JAR and
+ *    native Python. The topology probe draws (see the constructor), so seed
+ *    BEFORE it: through the constructor, or `set_seed` then `set_topology`. The only
+ *    departure is a RESAMPLED draw (point 3), which MATLAB never makes; the
+ *    first attempt is MATLAB's model. The DEFAULT flags differ too: MATLAB
+ *    turns varying rates, multiserver queues, random CS nodes and multi-chain
+ *    CS on, this port leaves them off, so set them to match a default MATLAB run.
  *
  * 2. LINKS ARE A ROUTING MATRIX, NOT `addLink`. The reference calls
  *    `model.addLink(a, b)` and then `setProbRouting`/`setRouting`; this port has
@@ -83,7 +83,7 @@
 #include "line/lang/qn/network_struct.h"
 #include "line/util/error.h"
 #include "line/util/matrix.h"
-#include "line/util/rng_ssj.h"
+#include "line/gen/matlab_rng.h"
 
 namespace line {
 namespace gen {
@@ -97,13 +97,12 @@ enum class TopologyKind { Rand, Cyclic };
 
 /**
  * `randSpanningTree(n)`: vertex i (i >= 1) is attached to a uniformly chosen
- * earlier vertex, which is a uniform draw over the labelled rooted trees this
- * construction reaches, and always a tree rooted at 0.
+ * earlier vertex, `randi(i)` in MATLAB's 1-based terms, and always a tree rooted at 0.
  */
-inline Matrix<double> rand_spanning_tree(std::size_t num_vertices, rng::JavaRandom& r) {
+inline Matrix<double> rand_spanning_tree(std::size_t num_vertices, MatlabRng& r) {
     Matrix<double> tree(num_vertices, num_vertices, 0.0);
     for (std::size_t i = 1; i < num_vertices; ++i)
-        tree(static_cast<std::size_t>(r.next_int(static_cast<int32_t>(i))), i) = 1.0;
+        tree(static_cast<std::size_t>(r.randi(1, int(i)) - 1), i) = 1.0;
     return tree;
 }
 
@@ -124,7 +123,7 @@ struct RandGraphState {
  * spanning tree into a strongly connected digraph without making it complete.
  */
 inline void strong_connect(Matrix<double>& g, std::size_t v, RandGraphState& st,
-                           rng::JavaRandom& r) {
+                           MatlabRng& r) {
     st.start_time[v] = st.global_start_time;
     st.inv_start_time[st.start_time[v]] = static_cast<int>(v);
     st.lowest_link[v] = st.start_time[v];
@@ -145,23 +144,13 @@ inline void strong_connect(Matrix<double>& g, std::size_t v, RandGraphState& st,
     }
 
     if (st.lowest_link[v] == st.start_time[v] && st.start_time[v] > 0) {
-        const int descendant = r.next_int(st.global_start_time - st.start_time[v]) + st.start_time[v];
-        const int ancestor = r.next_int(st.start_time[v]);
+        // MATLAB's randi([st, gst-1]) and randi([1, st-1]) over its 1-based start times.
+        const int descendant = r.randi(st.start_time[v] + 1, st.global_start_time) - 1;
+        const int ancestor = r.randi(1, st.start_time[v]) - 1;
         g(static_cast<std::size_t>(st.inv_start_time[descendant]),
           static_cast<std::size_t>(st.inv_start_time[ancestor])) = 1.0;
         st.lowest_link[v] = ancestor;
     }
-}
-
-/**
- * `java.util.Collections.shuffle(list, rnd)`, the Fisher-Yates sweep it
- * specifies: for i from n-1 down to 1, swap element i with a uniform element of
- * 0..i. Reproduced rather than replaced by `std::shuffle` so the permutation is
- * the reference's function of the stream.
- */
-inline void java_shuffle(std::vector<std::size_t>& v, rng::JavaRandom& r) {
-    for (std::size_t i = v.size(); i > 1; --i)
-        std::swap(v[i - 1], v[static_cast<std::size_t>(r.next_int(static_cast<int32_t>(i)))]);
 }
 
 }  // namespace detail
@@ -171,7 +160,7 @@ inline void java_shuffle(std::vector<std::size_t>& v, rng::JavaRandom& r) {
  * random spanning tree closed up by `strongConnect` and then relabelled by a
  * random permutation (without which vertex 0 would always be the DFS root).
  */
-inline Matrix<double> rand_graph(std::size_t num_vertices, rng::JavaRandom& r) {
+inline Matrix<double> rand_graph(std::size_t num_vertices, MatlabRng& r) {
     if (num_vertices == 0) throw InputError("randGraph: the number of vertices must be positive");
     if (num_vertices == 1) {
         Matrix<double> adj(1, 1, 0.0);
@@ -182,14 +171,15 @@ inline Matrix<double> rand_graph(std::size_t num_vertices, rng::JavaRandom& r) {
     detail::RandGraphState st(num_vertices);
     detail::strong_connect(g, 0, st, r);
 
-    std::vector<std::size_t> perm(num_vertices);
-    for (std::size_t i = 0; i < num_vertices; ++i) perm[i] = i;
-    detail::java_shuffle(perm, r);
+    // `reordernodes(g, randperm(n))`: new vertex k is old vertex perm[k].
+    const std::vector<std::size_t> perm = r.randperm(num_vertices);
+    std::vector<std::size_t> new_index(num_vertices);
+    for (std::size_t k = 0; k < num_vertices; ++k) new_index[perm[k]] = k;
 
     Matrix<double> out(num_vertices, num_vertices, 0.0);
     for (std::size_t i = 0; i < num_vertices; ++i)
         for (std::size_t j = 0; j < num_vertices; ++j)
-            if (g(i, j) > 0.0) out(perm[i], perm[j]) = 1.0;
+            if (g(i, j) > 0.0) out(new_index[i], new_index[j]) = 1.0;
     return out;
 }
 
@@ -209,24 +199,18 @@ inline Matrix<double> cyclic_graph(std::size_t num_vertices) {
 /**
  * `randfixedsumone(n)`: n probabilities summing to exactly 1.
  *
- * The reference's own recipe, quirks kept: n uniforms are normalised, each is
- * rounded UP to a multiple of 1e-3 (so the rounded vector oversums), and the
- * LARGEST entry absorbs the whole residual. Rounding to three digits is what
- * keeps the emitted `model.json` readable; the absorption is what keeps the row
- * stochastic to the last bit after it.
+ * The reference's own recipe, quirks kept: a uniform point of the simplex from
+ * Stafford's `randfixedsum` (which draws even at n = 1), each entry rounded UP to
+ * a multiple of 1e-3 (so the rounded vector oversums), and the FIRST LARGEST
+ * entry absorbing the whole residual. Rounding to three digits is what keeps the
+ * emitted `model.json` readable; the absorption keeps the row stochastic after it.
  */
-inline std::vector<double> randfixedsumone(std::size_t num_elems, rng::JavaRandom& r) {
+inline std::vector<double> randfixedsumone(std::size_t num_elems, MatlabRng& r) {
     if (num_elems == 0) return std::vector<double>();
-    if (num_elems == 1) return std::vector<double>(1, 1.0);
 
-    std::vector<double> values(num_elems, 0.0);
-    double sum = 0.0;
-    for (std::size_t i = 0; i < num_elems; ++i) {
-        values[i] = r.next_double();
-        sum += values[i];
-    }
+    std::vector<double> values = r.randfixedsum(num_elems, 1.0, 0.0, 1.0);
     for (std::size_t i = 0; i < num_elems; ++i)
-        values[i] = std::ceil(values[i] / sum * 1000.0) / 1000.0;
+        values[i] = std::ceil(values[i] * 1000.0) / 1000.0;
 
     std::size_t max_idx = 0;
     for (std::size_t i = 1; i < num_elems; ++i)
@@ -241,24 +225,19 @@ inline std::vector<double> randfixedsumone(std::size_t num_elems, rng::JavaRando
  * `randintfixedsum(s, n)`: n STRICTLY POSITIVE integers summing to s.
  *
  * The reference's recursion: draw the first part uniformly from 1..s-n (which
- * leaves at least one unit for each remaining part), recurse on the rest, and
- * shuffle so the first part carries no special distribution.
+ * leaves at least one unit for each remaining part) and recurse on the rest.
+ * There is no shuffle here: `genCSMask` permutes the result with `randperm`.
  */
-inline std::vector<int> randintfixedsum(int s, int n, rng::JavaRandom& r) {
+inline std::vector<int> randintfixedsum(int s, int n, MatlabRng& r) {
     if (n <= 0) throw InputError("randintfixedsum: the number of parts must be positive");
     if (s < n) throw InputError("randintfixedsum: the sum must be at least the number of parts");
     if (n == 1) return std::vector<int>(1, s);
     if (s == n) return std::vector<int>(static_cast<std::size_t>(n), 1);
 
-    const int first = r.next_int(s - n) + 1;
+    const int first = r.randi(1, s - n);
     std::vector<int> out = randintfixedsum(s - first, n - 1, r);
     out.insert(out.begin(), first);
-    std::vector<std::size_t> idx(out.size());
-    for (std::size_t i = 0; i < idx.size(); ++i) idx[i] = i;
-    detail::java_shuffle(idx, r);
-    std::vector<int> shuffled(out.size(), 0);
-    for (std::size_t i = 0; i < idx.size(); ++i) shuffled[i] = out[idx[i]];
-    return shuffled;
+    return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -275,11 +254,19 @@ inline std::vector<int> randintfixedsum(int s, int n, rng::JavaRandom& r) {
 template <class T>
 class NetworkGenerator {
   public:
-    NetworkGenerator() : rng_(0) {}
-    explicit NetworkGenerator(long long seed) : rng_(seed) {}
+    /**
+     * MATLAB's `rng(seed)` followed by `NetworkGenerator('topologyFcn', ...)`:
+     * the stream is seeded FIRST and the constructor then validates the topology
+     * on a two-vertex call, as MATLAB's `set.topologyFcn` does, so a `Random`
+     * topology costs the five draws of `randGraph(2)` and a `Cyclic` one none.
+     */
+    explicit NetworkGenerator(long long seed = 0, TopologyKind kind = TopologyKind::Rand)
+        : rng_(seed) {
+        set_topology(kind);
+    }
 
-    /** Reseed the single stream every draw comes from. */
-    void set_seed(long long seed) { rng_.set_seed(seed); }
+    /** Reseed the single stream every draw comes from, as MATLAB `rng(seed)`. */
+    void set_seed(long long seed) { rng_.reseed(seed); }
 
     /** The name given to the generated model. `nw` is the reference's. */
     void set_model_name(const std::string& nm) { model_name_ = nm; }
@@ -342,23 +329,23 @@ class NetworkGenerator {
     void set_multi_chain_cs(bool v) { multi_chain_cs_ = v; }
     bool multi_chain_cs() const { return multi_chain_cs_; }
 
-    /** Pick one of the two shipped topology generators. */
+    /** Pick one of the two shipped topology generators; validated like `set_topology_fcn`. */
     void set_topology(TopologyKind kind) {
         if (kind == TopologyKind::Cyclic)
-            topology_fcn_ = [](std::size_t n, rng::JavaRandom&) { return cyclic_graph(n); };
+            set_topology_fcn([](std::size_t n, MatlabRng&) { return cyclic_graph(n); });
         else
-            topology_fcn_ = [](std::size_t n, rng::JavaRandom& r) { return rand_graph(n, r); };
+            set_topology_fcn([](std::size_t n, MatlabRng& r) { return rand_graph(n, r); });
     }
 
     /**
      * A custom topology: any function from a vertex count (and the generator's
      * own stream, so a custom topology stays reproducible too) to a square 0/1
-     * adjacency matrix. Validated on a two-vertex call, as the reference does.
+     * adjacency matrix. Validated on a two-vertex call, as the reference does, and
+     * that call draws from the generator's own stream exactly as MATLAB's does.
      */
-    void set_topology_fcn(const std::function<Matrix<double>(std::size_t, rng::JavaRandom&)>& fcn) {
+    void set_topology_fcn(const std::function<Matrix<double>(std::size_t, MatlabRng&)>& fcn) {
         if (!fcn) throw InputError("NetworkGenerator: the topology function is empty");
-        rng::JavaRandom probe(0);
-        const Matrix<double> adj = fcn(2, probe);
+        const Matrix<double> adj = fcn(2, rng_);
         if (adj.rows() != 2 || adj.cols() != 2)
             throw InputError("NetworkGenerator: topologyFcn must take a positive integer and "
                              "return a square adjacency matrix of that order");
@@ -374,11 +361,13 @@ class NetworkGenerator {
 
     /**
      * The full form. `num_delays < 0` means "decide for me", which is the
-     * reference's `null`: one delay when there is a single queue, otherwise a
-     * coin flip between none and one.
+     * reference's `[]`: one delay when there is a single queue, otherwise a
+     * coin flip between none and one. `num_cclass < 0` likewise draws 1..4,
+     * after the delays, which is MATLAB's order.
      */
     qn::Network<T> generate(int num_queues, int num_delays, int num_oclass, int num_cclass) {
-        if (num_delays < 0) num_delays = (num_queues > 1) ? rng_.next_int(2) : 1;
+        if (num_delays < 0) num_delays = (num_queues > 1) ? rng_.randi(0, 1) : 1;
+        if (num_cclass < 0) num_cclass = rng_.randi(1, 4);  // after numDelays, as in MATLAB
         validate_args(num_queues, num_delays, num_oclass, num_cclass);
 
         std::string last_reject;
@@ -406,20 +395,20 @@ class NetworkGenerator {
 
     /** `generate(numQueues, numDelays, numOClass)`, closed-class count drawn 1..4. */
     qn::Network<T> generate(int num_queues, int num_delays, int num_oclass) {
-        return generate(num_queues, num_delays, num_oclass, rng_.next_int(4) + 1);
+        return generate(num_queues, num_delays, num_oclass, -1);
     }
     /** `generate(numQueues, numDelays)`, no open classes. */
     qn::Network<T> generate(int num_queues, int num_delays) {
-        return generate(num_queues, num_delays, 0, rng_.next_int(4) + 1);
+        return generate(num_queues, num_delays, 0, -1);
     }
     /** `generate(numQueues)`, delays decided by the rule above. */
     qn::Network<T> generate(int num_queues) {
-        return generate(num_queues, -1, 0, rng_.next_int(4) + 1);
+        return generate(num_queues, -1, 0, -1);
     }
     /** Everything drawn: 1..8 queues, 1..4 closed classes, no open classes. */
     qn::Network<T> generate() {
-        const int nq = rng_.next_int(8) + 1;
-        return generate(nq, -1, 0, rng_.next_int(4) + 1);
+        const int nq = rng_.randi(1, 8);
+        return generate(nq, -1, 0, -1);
     }
 
   private:
@@ -459,22 +448,21 @@ class NetworkGenerator {
     // -----------------------------------------------------------------------
 
     double choose_num_servers() {
-        return multi_server_queues_ ? double(rng_.next_int(MAX_SERVERS) + 1) : 1.0;
+        return multi_server_queues_ ? double(rng_.randi(1, MAX_SERVERS)) : 1.0;
     }
 
     double choose_num_jobs() {
         if (ieq(cclass_job_load_, "high")) return band(HIGH_LO, HIGH_HI);
         if (ieq(cclass_job_load_, "medium")) return band(MED_LO, MED_HI);
         if (ieq(cclass_job_load_, "low")) return band(LOW_LO, LOW_HI);
-        return double(rng_.next_int(HIGH_HI) + 1);  // randomize: the whole 1..40 range
+        return double(rng_.randi(1, HIGH_HI));  // randomize: the whole 1..40 range
     }
 
-    double band(int lo, int hi) { return double(rng_.next_int(hi - lo + 1) + lo); }
+    double band(int lo, int hi) { return double(rng_.randi(lo, hi)); }
 
     lang::SchedStrategy choose_sched_strat() {
         if (ieq(sched_strat_, "randomize"))
-            return (rng_.next_int(2) + 1) == 1 ? lang::SchedStrategy::FCFS
-                                               : lang::SchedStrategy::PS;
+            return rng_.randi(1, 2) == 1 ? lang::SchedStrategy::FCFS : lang::SchedStrategy::PS;
         return sched_from_name(sched_strat_);
     }
 
@@ -489,13 +477,13 @@ class NetworkGenerator {
         if (s == "ljf") return lang::SchedStrategy::LJF;
         if (s == "sept") return lang::SchedStrategy::SEPT;
         if (s == "lept") return lang::SchedStrategy::LEPT;
-        throw InputError("NetworkGenerator: scheduling strategy '" + s + "' is not supported");
+        throw UnsupportedError(ErrorKind{"SchedStrategy"}, "NetworkGenerator: scheduling strategy '" + s + "' is not supported");
     }
 
     /** "Random" or "Probabilities"; `randomize` picks between them per class. */
     std::string choose_routing_strat() {
         if (ieq(routing_strat_, "randomize"))
-            return (rng_.next_int(2) + 1) == 1 ? std::string("Random") : std::string("Probabilities");
+            return rng_.randi(1, 2) == 1 ? std::string("Random") : std::string("Probabilities");
         return routing_strat_;
     }
 
@@ -510,17 +498,17 @@ class NetworkGenerator {
         if (ieq(distribution_, "Exp")) id = 1;
         else if (ieq(distribution_, "Erlang")) id = 2;
         else if (ieq(distribution_, "HyperExp")) id = 3;
-        else id = rng_.next_int(3) + 1;
+        else id = rng_.randi(1, 3);
 
         const double mean =
-            varying_service_rates_ ? std::pow(2.0, double(rng_.next_int(13) - 6)) : 1.0;
+            varying_service_rates_ ? std::pow(2.0, double(rng_.randi(-6, 6))) : 1.0;
 
         if (id == 1) return lang::Distrib<T>::exp_rate(num_traits<T>::from_double(1.0 / mean));
         if (id == 2) {
-            const std::size_t k = std::size_t(std::pow(2.0, double(rng_.next_int(7))));
+            const std::size_t k = std::size_t(std::pow(2.0, double(rng_.randi(0, 6))));
             return lang::erlang_fit_mean_order(num_traits<T>::from_double(mean), k);
         }
-        const double scv = std::pow(2.0, double(rng_.next_int(7)));
+        const double scv = std::pow(2.0, double(rng_.randi(0, 6)));
         return fit_hyperexp(mean, scv);
     }
 
@@ -584,8 +572,7 @@ class NetworkGenerator {
             // `getNumberOfStations - (numOClass > 0)`, which excludes it; the
             // JAR draws over `getStations()`, which includes it and can hand a
             // closed class a Source reference station. MATLAB is ground truth.
-            const std::size_t ref =
-                stations_[std::size_t(rng_.next_int(static_cast<int32_t>(stations_.size())))];
+            const std::size_t ref = stations_[std::size_t(rng_.randi(1, int(stations_.size())) - 1)];
             for (int i = 0; i < num_cclass; ++i)
                 classes_.push_back(model.add_closed_class("CClass" + std::to_string(i + 1),
                                                           choose_num_jobs(), ref));
@@ -619,8 +606,8 @@ class NetworkGenerator {
             Matrix<double> grown(S + 2, S + 2, 0.0);
             for (std::size_t i = 0; i < S; ++i)
                 for (std::size_t j = 0; j < S; ++j) grown(i, j) = topo(i, j);
-            grown(S, std::size_t(rng_.next_int(static_cast<int32_t>(S)))) = 1.0;
-            grown(std::size_t(rng_.next_int(static_cast<int32_t>(S))), S + 1) = 1.0;
+            grown(S, std::size_t(rng_.randi(1, int(S)) - 1)) = 1.0;
+            grown(std::size_t(rng_.randi(1, int(S)) - 1), S + 1) = 1.0;
             topo = grown;
             row_node.push_back(source_);
             row_node.push_back(sink_);
@@ -672,14 +659,11 @@ class NetworkGenerator {
 
         std::vector<int> sizes;
         if (num_open > 0) {
-            const std::vector<int> s = randintfixedsum(
-                static_cast<int>(num_open), rng_.next_int(static_cast<int32_t>(num_open)) + 1, rng_);
+            const std::vector<int> s = assign_chains(static_cast<int>(num_open));
             sizes.insert(sizes.end(), s.begin(), s.end());
         }
         if (num_closed > 0) {
-            const std::vector<int> s =
-                randintfixedsum(static_cast<int>(num_closed),
-                                rng_.next_int(static_cast<int32_t>(num_closed)) + 1, rng_);
+            const std::vector<int> s = assign_chains(static_cast<int>(num_closed));
             sizes.insert(sizes.end(), s.begin(), s.end());
         }
         std::size_t start = 0;
@@ -690,6 +674,16 @@ class NetworkGenerator {
             start = end;
         }
         return mask;
+    }
+
+    /** `assignChains`: `randi(n)` chain sizes from `randintfixedsum`, permuted by `randperm`. */
+    std::vector<int> assign_chains(int num_classes) {
+        const int num_chains = rng_.randi(1, num_classes);
+        const std::vector<int> sizes = randintfixedsum(num_classes, num_chains, rng_);
+        const std::vector<std::size_t> perm = rng_.randperm(std::size_t(num_chains));
+        std::vector<int> out(sizes.size());
+        for (std::size_t i = 0; i < perm.size(); ++i) out[i] = sizes[perm[i]];
+        return out;
     }
 
     /** A ClassSwitch matrix: each row is a `randfixedsumone` over its mask. */
@@ -731,7 +725,7 @@ class NetworkGenerator {
             const std::size_t to = dest[d];
             const bool from_source = sn.nodes[from - 1].nodetype == lang::NodeType::Source;
             const bool to_sink = sn.nodes[to - 1].nodetype == lang::NodeType::Sink;
-            if (random_cs_nodes_ && rng_.next_boolean() && !from_source && !to_sink) {
+            if (random_cs_nodes_ && rng_.randi(0, 1) == 1 && !from_source && !to_sink) {
                 const Matrix<T> C = rand_class_switch_matrix(mask);
                 const std::size_t cs = model.add_class_switch(
                     "cs_" + sn.nodes[from - 1].name + "_" + sn.nodes[to - 1].name, C);
@@ -843,7 +837,7 @@ class NetworkGenerator {
     static constexpr int MED_LO = 11, MED_HI = 20;
     static constexpr int LOW_LO = 1, LOW_HI = 5;
 
-    rng::JavaRandom rng_;
+    MatlabRng rng_;
     std::string model_name_ = "nw";
     std::string sched_strat_ = "randomize";
     std::string routing_strat_ = "randomize";
@@ -853,8 +847,7 @@ class NetworkGenerator {
     bool multi_server_queues_ = false;
     bool random_cs_nodes_ = false;
     bool multi_chain_cs_ = false;
-    std::function<Matrix<double>(std::size_t, rng::JavaRandom&)> topology_fcn_ =
-        [](std::size_t n, rng::JavaRandom& r) { return rand_graph(n, r); };
+    std::function<Matrix<double>(std::size_t, MatlabRng&)> topology_fcn_;  // set by the constructor
 
     std::vector<std::size_t> stations_;  // node indices of the queues and delays
     std::vector<std::size_t> classes_;   // class indices, open first

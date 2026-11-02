@@ -50,7 +50,7 @@ function [ET, VT] = fj_mg1_respt_moments(lambda, ES, ES2, ES3)
 
 rho = lambda * ES;
 if rho >= 1
-    line_error(mfilename, 'The branch is unstable (rho = %g >= 1); the response time moments do not exist.', rho);
+    line_error('LINE:numerical:Instability', mfilename, 'The branch is unstable (rho = %g >= 1); the response time moments do not exist.', rho);
 end
 if ~isfinite(ES3)
     line_error(mfilename, ['The service law has no finite third moment, so the ForkTail response ' ...

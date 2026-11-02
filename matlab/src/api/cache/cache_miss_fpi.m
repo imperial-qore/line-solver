@@ -8,7 +8,7 @@
  % @brief Computes cache miss rates using FPI method
  %
  % @details
- % This function computes global, per-user, and per-item miss rates for
+ % Computes global, per-user, and per-item miss rates for
  % cache models using the fixed-point iteration (FPI) method.
  %
  % @par Syntax:

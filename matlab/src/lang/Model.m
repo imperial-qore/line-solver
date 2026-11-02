@@ -1,7 +1,7 @@
 classdef Model < Copyable
     % Abstract parent class for all models in the LINE framework
     %
-    % This class provides the basic structure and common functionality
+    % Provides the basic structure and common functionality
     % for all LINE model types. It maintains model metadata such as
     % name, version, and attributes.
     %

@@ -153,7 +153,12 @@ switch sn.nodetype(ind)
                 % state, and the trailing unique/flip keeps only the lexicographic
                 % maximum, i.e. the descending-sorted buffer. Enumerating every
                 % permutation first was factorial in the buffer content.
-                if sum(n)>sum(s)
+                if sum(n)>sum(s) && sn.sched(ist) == SchedStrategy.LCFSPRIO
+                    % priority-canonical layout (State.priorityCanonicalBuffers): least
+                    % urgent level leftmost, the most urgent at the head (rightmost)
+                    [~, ord] = sortrows([reshape(sn.classprio(inbuf),[],1), inbuf(:)], [-1, -2]);
+                    mi_buf = inbuf(ord);
+                elseif sum(n)>sum(s)
                     mi_buf = sort(inbuf,'descend'); % class of job in buffer position i
                 else % set an empty buffer
                     mi_buf = 0;

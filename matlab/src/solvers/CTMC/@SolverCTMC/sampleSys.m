@@ -2,15 +2,8 @@ function tranSysState = sampleSys(self, numEvents)
 % TRANSYSSTATE = SAMPLESYS(NUMSAMPLES)
 
 
-if isfield(self.options,'lang') && strcmp(self.options.lang,'cpp')
-    % A chain given directly to SolverCTMC is not a Network, so linemodel_save
-    % has nothing to write for it; only the network case routes.
-    if self.isChainSolver()
-        CPPLINE.cppUnsupported(self.name, 'sampleSys', ...
-            ['a chain given directly to SolverCTMC is not a Network, so there is no ' ...
-            'model.json for line-cli to read']);
-    end
-    tranSysState = CPPLINE.sysSamplePath(self.name, self.model, self.options, numEvents, false);
+[served, tranSysState] = LineBackend.serve(self, 'sampleSys', numEvents);
+if served
     return
 end
 

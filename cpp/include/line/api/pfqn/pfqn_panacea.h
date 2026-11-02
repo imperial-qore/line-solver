@@ -171,7 +171,7 @@ PanaceaResult<T> pfqn_panacea(const Matrix<T>& L, const std::vector<int>& N,
 
     T Isum = zero;
     for (const T& v : I) Isum += v;
-    if (Isum <= zero) throw NumericError("pfqn_panacea: non-positive asymptotic series");
+    if (Isum <= zero) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_panacea: non-positive asymptotic series");
     T lG = zero;
     for (std::size_t s = 0; s < p; ++s) {
         lG -= detail::num_factln<T>(num_traits<T>::from_int(N[s]));

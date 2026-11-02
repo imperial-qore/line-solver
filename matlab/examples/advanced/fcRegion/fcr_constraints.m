@@ -15,9 +15,10 @@ queue1 = Queue(model, 'Queue1', SchedStrategy.FCFS);
 queue2 = Queue(model, 'Queue2', SchedStrategy.FCFS);
 sink = Sink(model, 'Sink');
 
-% Job classes
-class1 = OpenClass(model, 'HighPriority', 0);
-class2 = OpenClass(model, 'LowPriority', 1);
+% Job classes. The names are labels only: both queues are FCFS, so the classes
+% keep the default priority and differ only in their region limits below.
+class1 = OpenClass(model, 'HighPriority');
+class2 = OpenClass(model, 'LowPriority');
 
 % Arrival and service rates
 source.setArrival(class1, Exp(0.3));  % High priority: lower arrival rate
@@ -40,11 +41,11 @@ model.link(P);
 %% Add Finite Capacity Region with multiple constraints
 fcr = model.addRegion({queue1, queue2});
 
-% Global constraint: max 6 jobs total in the region
+% Global constraint: max 2 jobs total in the region
 fcr.setGlobalMaxJobs(2);
 
-% Per-class constraints: high priority gets more space
-fcr.setClassMaxJobs(class1, 2);  % HighPriority: max 1 jobs
+% Per-class constraints
+fcr.setClassMaxJobs(class1, 2);  % HighPriority: max 2 jobs
 fcr.setClassMaxJobs(class2, 2);  % LowPriority: max 2 jobs
 % Note: per-class limits must sum to >= global limit for consistent behavior
 

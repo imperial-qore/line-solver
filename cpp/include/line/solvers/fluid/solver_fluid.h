@@ -65,6 +65,7 @@
 #include "line/api/sn/sn_nonmarkov_toph.h"
 #include "line/lang/qn/network_struct.h"
 #include "line/lang/qn/state.h"
+#include "line/solvers/fj_metrics.h"
 #include "line/solvers/fluid/fluid_odes.h"
 #include "line/solvers/fluid/fluid_conservation_guard.h"
 #include "line/solvers/fluid/fluid_nonhyperbolic.h"
@@ -72,6 +73,7 @@
 #include "line/solvers/fluid/fluid_diffusion.h"
 #include "line/solvers/fluid/fluid_aoi.h"
 #include "line/solvers/fluid/fluid_mfq.h"
+#include "line/solvers/fluid/fluid_mfq_admits.h"
 #include "line/solvers/fluid/fluid_mfq_prio.h"
 #include "line/solvers/fluid/fluid_tbi.h"
 #include "line/solvers/fluid/fluid_mvn_rectangle.h"
@@ -97,6 +99,11 @@ struct FluidOptions {
      * so this is the Bernstein order.
      */
     std::size_t nonmkv_order = 20;
+    /**
+     * `options.config.nonmkv`: 'bernstein' (default) runs `sn_nonmarkov_toph`,
+     * 'none' skips it; any other name is refused (`api::nonmkv_enabled`).
+     */
+    std::string nonmkv = "bernstein";
     double timespan_end = std::numeric_limits<double>::infinity();
     std::vector<double> init_sol;  ///< initial state; empty selects the default below
     /**
@@ -237,6 +244,13 @@ struct FluidOptions {
     std::size_t dae_maxstate = 0;
     std::size_t dae_maxcov = 0;
     /**
+     * `options.config.fluid_boundary`: how the Petri `dae` route reports a fluid place level held at a bound,
+     * `reflect` (the bound itself) or `diffusion` (the mean of a reflected Brownian motion with the unthrottled
+     * drift and the linear-noise variance rate of the net inflow). Read only by an FSPN; line-cli
+     * `--fluid-boundary`.
+     */
+    std::string fluid_boundary = "reflect";
+    /**
      * `options.config.highvar`: which non-exponential FCFS correction the
      * analyzer's outer refit loop applies, `interp` (the WSC 2020 diffusion
      * interpolation) or `default`/`none`/`hvmva` (no rescaling, so the loop
@@ -348,6 +362,11 @@ struct FluidSolution {
     std::size_t refit_sweeps = 0;
     std::string method = "closing";
     /**
+     * The reference's line_warning text, verbatim, empty when it did not warn.
+     * Set only by the fork-join fixed point today (fluid_fork_join_run).
+     */
+    std::string warning;
+    /**
      * `result.solverSpecific.aoiResults`: set only by the AoI branch of `mfq`,
      * where the age laws, and not QN/RN, are the answer.
      */
@@ -362,6 +381,8 @@ struct FluidSolution {
     bool has_moments = false;
     FluidMomentReport moments;
     FluidClosure closure;
+    /** `self.result.FJ`, set by the fork-join arm (fluid_fork_join_run); empty otherwise. */
+    solvers::FjMetrics<double> fj;
 };
 
 namespace detail {
@@ -1201,7 +1222,7 @@ double fluid_slow_rate(const qn::NetworkStruct<T>& sn, const FluidLayout& L, dou
 template <class T>
 FluidSolution fluid_dispatch(const qn::NetworkStruct<T>& sn, const FluidOptions& opt) {
     if (!std::is_same<T, double>::value)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_fluid: the fluid solver integrates its drift with LSODA, whose coefficients "
             "assume double precision; rerun with --arith double");
     // `fluid.<name>` is the same method under its qualified spelling.
@@ -1226,12 +1247,12 @@ FluidSolution fluid_dispatch(const qn::NetworkStruct<T>& sn, const FluidOptions&
     for (const qn::NodeDef& nd : sn.nodes)
         if (nd.nodetype == qn::NodeType::Cache) has_cache = true;
     if ((m == "matrix" || m == "pnorm") && has_dps)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"SchedStrategy_DPS"},
             "solver_fluid: the matrix method does not support DPS scheduling; use method "
             "'closing' (which is what 'default' selects on a DPS model)");
     if (m == "default") {
         if (has_cache)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Cache"},
                 "solver_fluid: a Cache model resolves to the 'rmf' fluid method, which is ported "
                 "in fluid_cacheqn.h and reached through solver_fluid_run_analyzer (fluid_runner.h); this "
                 "function is solver_fluid_analyzer alone and cannot call it without a cyclic "
@@ -1246,7 +1267,7 @@ FluidSolution fluid_dispatch(const qn::NetworkStruct<T>& sn, const FluidOptions&
         statedep_family = true;
         sd_kind = StateDepKind::SoftMin;
     } else if (!(matrix_family || m == "closing" || m == "tbi" || m == "diffusion" || m == "mfq")) {
-        throw UnsupportedError("solver_fluid: the '" + opt.method +
+        throw UnsupportedError(ErrorKind{"Method"}, "solver_fluid: the '" + opt.method +
                                "' fluid method is not solved here; available are 'closing', "
                                "'statedep', 'softmin', 'pnorm', 'matrix', 'tbi', 'diffusion' and "
                                "'mfq', while 'rmf', 'minnormal', 'refined', 'dae' and 'kp' are "
@@ -1308,6 +1329,16 @@ FluidSolution fluid_dispatch(const qn::NetworkStruct<T>& sn, const FluidOptions&
             return out;
         }
 
+        // `fluid_mfq_admits` is the ONE predicate deciding the shape, shared with
+        // `fluid_resolve_method`: off it the reference warns "MFQ not
+        // applicable" and re-enters the matrix method, and so does this port.
+        // This port has no line_warning channel (see mva_dispatch.h), so the
+        // substitution is visible in `method`, which reports "matrix".
+        if (!fluid_mfq_admits(sn).ok) {
+            FluidOptions mopt = opt;
+            mopt.method = "matrix";
+            return fluid_dispatch(sn, mopt);
+        }
         const MfqTopology top = mfq_is_single_queue(sn);
         // Distinct priorities among the open classes send the model to the
         // fluid PRIORITY queue instead of the single fluid-fluid queue.
@@ -1339,38 +1370,23 @@ FluidSolution fluid_dispatch(const qn::NetworkStruct<T>& sn, const FluidOptions&
                 out.TN(top.source, r) = pr.TN[r];
                 out.XN[r] = pr.TN[r];
             }
-            // The analyzer's post-processing, which is what getAvg reports: a
-            // class holding no fluid has neither utilization nor response time,
-            // and the utilization of the rest is capped by its own fluid level.
-            double ufull = 0.0, tsum = 0.0;
-            for (std::size_t r = 0; r < K; ++r)
-                if (pr.QN[r] > 0.0) {
-                    ufull += pr.UN[r];
-                    tsum += pr.TN[r] / num_traits<T>::to_double(sn.rates(top.queue, r));
-                }
-            const double servers = sn.stations[top.queue].nservers;
+            // RAW metrics, as solver_mfq_prio.m returns them: the analyzer's
+            // post-processing (UN capped by the fluid level and shared by load,
+            // RN = QN/TN, UN = QN at an INF station) is fluid_analyzer_correct,
+            // which solver_fluid applies to every dispatch. Applying it here too
+            // corrected twice: the second pass summed the CAPPED UN of the first
+            // and cut every other class's share (0.127 for 0.22 on a 3-class model).
+            const bool inf = sn.stations[top.queue].sched == lang::SchedStrategy::INF;
             for (std::size_t r = 0; r < K; ++r) {
-                if (!(pr.QN[r] > 0.0)) continue;
-                const double share =
-                    ufull * (pr.TN[r] / num_traits<T>::to_double(sn.rates(top.queue, r))) / tsum;
-                out.UN(top.queue, r) = std::min(1.0, std::min(pr.QN[r] / servers, share));
-                out.RN(top.queue, r) = pr.QN[r] / pr.TN[r];
-                out.CN[r] = out.RN(top.queue, r);
+                out.UN(top.queue, r) = pr.UN[r];
+                out.RN(top.queue, r) = pr.RN[r];
+                if (pr.QN[r] > 0.0) out.CN[r] = inf ? pr.RN[r] : pr.QN[r] / pr.TN[r];
             }
             return out;
         }
-        if (top.ok && top.open_classes.size() > 1)
-            throw UnsupportedError(
-                "fluid mfq: the single fluid-fluid queue analyzes ONE open class, and this model "
-                "has several at equal priority; the reference silently reports class 1 only");
-        // MFQ IS A SINGLE-QUEUE METHOD AND FALLS BACK, which is what the
-        // reference does: solver_fluid_analyzer.m warns "MFQ not applicable:
-        // ... Falling back to matrix method" and re-enters solver_fluid_matrix.
-        // Refusing instead made 'mfq' -- and therefore its alias 'aoi' --
-        // reject every multi-station model that MATLAB and native
-        // python both answer. This port has no line_warning channel (see
-        // mva_dispatch.h), so the substitution is visible in `method` instead,
-        // which reports "matrix" exactly as the reference's does.
+        // Admitted by the reference's node-level test but not by the stricter
+        // station-level topology this solver builds (a Delay beside the queue, a
+        // closed class): the matrix method answers, as it always did here.
         if (!top.ok) {
             FluidOptions mopt = opt;
             mopt.method = "matrix";
@@ -1399,7 +1415,9 @@ FluidSolution fluid_dispatch(const qn::NetworkStruct<T>& sn, const FluidOptions&
     // ---- the diffusion approximation: a stochastic trajectory -------------
     if (m == "diffusion") {
         DiffusionOptions dopt;
-        dopt.steps = opt.iter_max > 2 ? opt.iter_max : 10000;
+        // the horizon is timespan_end, never iter_max: see fluid_diffusion.h
+        if (std::isfinite(opt.timespan_end) && opt.timestep > 0.0)
+            dopt.steps = std::max<std::size_t>(2, static_cast<std::size_t>(std::ceil(opt.timespan_end / opt.timestep)));
         dopt.dt = opt.timestep;
         dopt.seed = opt.seed;
         const DiffusionResult dr = fluid_diffusion(sn, dopt);
@@ -1407,27 +1425,9 @@ FluidSolution fluid_dispatch(const qn::NetworkStruct<T>& sn, const FluidOptions&
         out.iters = 1;  // a single trajectory
         out.method = "diffusion";
         out.QN = dr.QN;
-        out.UN = Matrix<double>(M, K, 0.0);
-        out.RN = Matrix<double>(M, K, 0.0);
-        out.TN = Matrix<double>(M, K, 0.0);
-        for (std::size_t i = 0; i < M; ++i) {
-            const double c = sn.stations[i].nservers;
-            const bool inf_server = !std::isfinite(c);
-            for (std::size_t r = 0; r < K; ++r) {
-                const double rate = num_traits<T>::to_double(sn.rates(i, r));
-                if (rate > 0.0 && std::isfinite(rate)) {
-                    // An infinite server clears the whole queue; a single
-                    // server clears at most one job's worth at a time.
-                    out.TN(i, r) = inf_server ? out.QN(i, r) * rate
-                                              : std::min(out.QN(i, r), 1.0) * rate;
-                }
-                out.UN(i, r) = inf_server ? out.QN(i, r) : std::min(out.QN(i, r) / c, 1.0);
-                // TN is zero only to the integrator's accuracy: a class that never visits leaves
-                // a ~1e-20 residue in TN too, and a strict > 0 test then divides residue by residue.
-                if (out.TN(i, r) > lang::GlobalConstants::Zero)
-                    out.RN(i, r) = out.QN(i, r) / out.TN(i, r);
-            }
-        }
+        out.UN = dr.UN;
+        out.RN = dr.RN;
+        out.TN = dr.TN;
         detail::fluid_snap_all(out.QN, out.UN, out.RN, out.TN);
         out.XN.assign(K, 0.0);
         out.CN.assign(K, 0.0);
@@ -1885,7 +1885,7 @@ FluidSolution fluid_dispatch(const qn::NetworkStruct<T>& sn, const FluidOptions&
 // ---------------------------------------------------------------------------
 // The FCFS non-exponential refit loop of `solver_fluid_analyzer.m:100-197`.
 // ---------------------------------------------------------------------------
-/**
+/*
  * WHAT IT CORRECTS. The fluid drift of an FCFS station is the drift of a
  * PROCESSOR-SHARING station: a continuous mass has no queueing order to
  * respect, so every class in the buffer is served in proportion to its mass.
@@ -2149,7 +2149,7 @@ FluidSolution solver_fluid(const qn::NetworkStruct<T>& sn_in, const FluidOptions
     qn::NetworkStruct<T> converted;
     const qn::NetworkStruct<T>* snp = &sn_in;
     if constexpr (num_traits<T>::has_transcendental) {
-        if (api::sn_has_nonmarkov(sn_in, false)) {
+        if (api::nonmkv_enabled(opt.nonmkv) && api::sn_has_nonmarkov(sn_in, false)) {
             converted = sn_in;
             api::NonmarkovOptions no;
             no.order = opt.nonmkv_order;
@@ -2230,7 +2230,7 @@ std::vector<FluidTranPoint> solver_fluid_transient(const qn::NetworkStruct<T>& s
                                                    const std::vector<double>& out_grid =
                                                        std::vector<double>()) {
     if (!std::is_same<T, double>::value)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_fluid_transient: the fluid drift is integrated by LSODA, which is double "
             "precision by construction; rerun with --arith double");
     if (!(t_end > 0.0)) throw InputError("solver_fluid_transient: t_end must be positive");

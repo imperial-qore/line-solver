@@ -13,6 +13,7 @@ Returns time-average performance metrics:
 from typing import Dict, Sequence
 import numpy as np
 from scipy.optimize import brentq
+from line_solver.api.io.errors import LineNumericalError, LineNumericalValueError
 
 
 def qsys_phm1(alpha, T, mu: float) -> Dict:
@@ -44,7 +45,7 @@ def qsys_phm1(alpha, T, mu: float) -> Dict:
     try:
         mean_ia = float(alpha_row @ np.linalg.solve(-Tm, ones_k))
     except np.linalg.LinAlgError as e:
-        raise ValueError(f"PH sub-generator T is singular: {e}")
+        raise LineNumericalValueError(f"PH sub-generator T is singular: {e}", error_id='LINE:numerical:Singular')
     if mean_ia <= 0:
         raise ValueError(f"Non-positive mean inter-arrival time: {mean_ia}")
     lam = 1.0 / mean_ia

@@ -15,7 +15,8 @@ method = options.method;
 line_debug('MVA polling analyzer starting: method=%s, nclasses=%d', method, sn.nclasses);
 
 source_ist = sn.nodeToStation(sn.nodetype == NodeType.Source);
-queue_ist = sn.nodeToStation(sn.nodetype == NodeType.Queue);
+queue_ind = find(sn.nodetype == NodeType.Queue); % nodeparam is indexed by node, not station
+queue_ist = sn.nodeToStation(queue_ind);
 lambda = sn.rates(source_ist,:)*sn.visits{source_ist}(sn.stationToStateful(queue_ist));
 k = sn.nservers(queue_ist);
 mu = sn.rates(queue_ist,:);
@@ -27,8 +28,8 @@ for r=1:sn.nclasses
         polling_type(r) = NaN;
         switchover{r} = Immediate();
     else
-        polling_type(r) = PollingType.toId(sn.nodeparam{queue_ist}{r}.pollingType); % we assume this is identical across all buffers
-        switchover{r} = sn.nodeparam{queue_ist}{r}.switchoverTime;
+        polling_type(r) = PollingType.toId(sn.nodeparam{queue_ind}{r}.pollingType); % we assume this is identical across all buffers
+        switchover{r} = sn.nodeparam{queue_ind}{r}.switchoverTime;
     end
 end
 
@@ -36,7 +37,7 @@ if strcmpi(method,'exact')
     if all(ca == 1) && k==1 && ((polling_type == PollingType.EXHAUSTIVE) || (polling_type == PollingType.GATED))
         method = 'stationtime';
     else
-        line_error(mfilename,'MVA exact method unavailable for this model.');
+        line_error('LINE:unsupported:Method', mfilename,'MVA exact method unavailable for this model.');
     end
 end
 
@@ -52,19 +53,19 @@ switch method
             case PollingType.GATED
                 W = polling_qsys_gated(sn.proc{source_ist},sn.proc{queue_ist},switchover);
             case PollingType.KLIMITED
-                K = sn.nodeparam{sn.stationToNode(queue_ist)}{1}.pollingPar;
+                K = sn.nodeparam{queue_ind}{1}.pollingPar;
                 if K==1
                     W = polling_qsys_1limited(sn.proc{source_ist},sn.proc{queue_ist},switchover);
                 else
-                    line_error(mfilename,'MVA method unavailable for K-limited polling with K>1.');
+                    line_error('LINE:unsupported:SchedStrategy_POLLING', mfilename,'MVA method unavailable for K-limited polling with K>1.');
                 end
             case PollingType.DECREMENTING
                 W = polling_qsys_decrementing(sn.proc{source_ist},sn.proc{queue_ist},switchover);
             otherwise
-                line_error(mfilename,'Unsupported polling type.');
+                line_error('LINE:unsupported:SchedStrategy_POLLING', mfilename,'Unsupported polling type.');
         end
     otherwise
-        line_error(mfilename,'Unsupported polling solution method.');
+        line_error('LINE:unsupported:SchedStrategy_POLLING', mfilename,'Unsupported polling solution method.');
 end
 actualmethod = 'stationtime';
 

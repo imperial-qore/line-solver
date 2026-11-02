@@ -33,7 +33,7 @@ end
 
 fid = fopen(filename, 'r');
 if fid == -1
-    line_error(mfilename, sprintf('File %s cannot be found.', filename));
+    line_error('LINE:input:Format', mfilename, sprintf('File %s cannot be found.', filename));
 end
 fclose(fid);
 
@@ -44,7 +44,7 @@ doc = parser.parseFile(filename);
 
 nets = pnml_children(doc.getDocumentElement(), 'net');
 if isempty(nets)
-    line_error(mfilename, sprintf('%s holds no <net> element.', filename));
+    line_error('LINE:input:Format', mfilename, sprintf('%s holds no <net> element.', filename));
 end
 net = [];
 for i = 1:numel(nets)
@@ -54,11 +54,11 @@ for i = 1:numel(nets)
     end
 end
 if isempty(net)
-    line_error(mfilename, sprintf('%s holds no net with id "%s".', filename, netName));
+    line_error('LINE:input:Format', mfilename, sprintf('%s holds no net with id "%s".', filename, netName));
 end
 nettype = char(net.getAttribute('type'));
 if ~isempty(nettype) && isempty(strfind(nettype, 'ptnet')) %#ok<STREMP>
-    line_error(mfilename, sprintf(['Net "%s" declares type %s. Only the place/transition grammar ' ...
+    line_error('LINE:unsupported:Format', mfilename, sprintf(['Net "%s" declares type %s. Only the place/transition grammar ' ...
         '(http://www.pnml.org/version-2009/grammar/ptnet) is read: a coloured or a symmetric net carries ' ...
         'token colours that a single-class LINE net cannot hold.'], char(net.getAttribute('id')), nettype));
 end
@@ -71,7 +71,7 @@ transElems = pnml_descendants(net, 'transition');
 arcElems = pnml_descendants(net, 'arc');
 
 if isempty(placeElems)
-    line_error(mfilename, sprintf('Net "%s" holds no place.', char(net.getAttribute('id'))));
+    line_error('LINE:input:Format', mfilename, sprintf('Net "%s" holds no place.', char(net.getAttribute('id'))));
 end
 
 placeNames = cell(1, numel(placeElems));
@@ -81,7 +81,7 @@ for i = 1:numel(placeElems)
     placeMarking(i) = pnml_text_number(placeElems{i}, 'initialMarking', 0);
 end
 if sum(placeMarking) == 0
-    line_error(mfilename, ['The initial marking of this net is empty. A LINE closed class needs tokens to ' ...
+    line_error('LINE:input:Model', mfilename, ['The initial marking of this net is empty. A LINE closed class needs tokens to ' ...
         'hold, and a net with none has no reachable behaviour to analyse.']);
 end
 
@@ -144,7 +144,21 @@ end
 % The reference station is the first place holding tokens, so the class starts
 % where the marking says it does.
 refIdx = find(placeMarking > 0, 1, 'first');
-jobclass = ClosedClass(model, 'Class1', sum(placeMarking), placeObj{refIdx}, 0);
+% the token class's name rides in a net-level LINE toolspecific (written by pnml_save), else 'Class1'
+className = 'Class1';
+netBlocks = pnml_children(net, 'toolspecific');
+for b = 1:numel(netBlocks)
+    if strcmpi(char(netBlocks{b}.getAttribute('tool')), 'LINE')
+        ces = pnml_children(netBlocks{b}, 'class');
+        for c = 1:numel(ces)
+            nm = char(ces{c}.getAttribute('name'));
+            if ~isempty(nm)
+                className = nm;
+            end
+        end
+    end
+end
+jobclass = ClosedClass(model, className, sum(placeMarking), placeObj{refIdx}, 0);
 
 % Modes, in the order the transitions appear in the file, so that a
 % write/read/write cycle reproduces the file it started from.
@@ -173,7 +187,7 @@ for a = 1:numel(arcElems)
     tgt = char(arcElems{a}.getAttribute('target'));
     w = pnml_text_number(arcElems{a}, 'inscription', 1);
     if w <= 0
-        line_error(mfilename, sprintf('Arc %s -> %s carries a non-positive inscription %g.', src, tgt, w));
+        line_error('LINE:input:Format', mfilename, sprintf('Arc %s -> %s carries a non-positive inscription %g.', src, tgt, w));
     end
     ip = placeByName(src);
     it = transByName(tgt);
@@ -195,7 +209,7 @@ for a = 1:numel(arcElems)
         R{1,1}(tr, placeObj{ip}) = 1;
         continue
     end
-    line_error(mfilename, sprintf(['Arc %s -> %s connects two places or two transitions, which the ' ...
+    line_error('LINE:input:Format', mfilename, sprintf(['Arc %s -> %s connects two places or two transitions, which the ' ...
         'place/transition grammar does not allow.'], src, tgt));
 end
 
@@ -270,7 +284,7 @@ if isempty(id)
     end
 end
 if isempty(id)
-    line_error(mfilename, 'A place or transition carries neither an id nor a name.');
+    line_error('LINE:input:Format', mfilename, 'A place or transition carries neither an id nor a name.');
 end
 end
 
@@ -303,7 +317,7 @@ if ~isempty(tick)
 end
 num = str2double(txt);
 if isnan(num)
-    line_error(mfilename, sprintf('Label <%s> holds "%s", which is not a number.', labelName, txt));
+    line_error('LINE:input:Format', mfilename, sprintf('Label <%s> holds "%s", which is not a number.', labelName, txt));
 end
 v = num;
 end
@@ -368,7 +382,7 @@ if strcmpi(txt, '-Inf')
 end
 v = str2double(txt);
 if isnan(v)
-    line_error(mfilename, sprintf('Attribute %s holds "%s", which is not a number.', key, txt));
+    line_error('LINE:input:Format', mfilename, sprintf('Attribute %s holds "%s", which is not a number.', key, txt));
 end
 end
 
@@ -416,7 +430,7 @@ switch name
     case 'Lognormal'
         dist = Lognormal(p.mu, p.sigma);
     otherwise
-        line_error(mfilename, sprintf(['The timing block names distribution "%s", which PNML_LOAD does not ' ...
+        line_error('LINE:unsupported:Distribution', mfilename, sprintf(['The timing block names distribution "%s", which PNML_LOAD does not ' ...
             'construct. The families it reads are Exp, Det, Erlang, HyperExp, Uniform, Gamma, Pareto, Weibull, ' ...
             'Lognormal, Immediate and Disabled, which are the ones PNML_SAVE writes.'], name));
 end

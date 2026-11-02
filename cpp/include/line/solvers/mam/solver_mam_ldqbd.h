@@ -119,7 +119,7 @@ struct LdqbdSolution {
 template <class T>
 LdqbdSolution<T> solver_mam_ldqbd(const qn::NetworkStruct<T>& L, const MamOptions& opt) {
     if constexpr (!num_traits<T>::has_transcendental) {
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_mam_ldqbd: the level-dependent QBD recursion inverts a matrix per level and "
             "falls back to a pseudo-inverse (singular vectors) when a level is singular, neither "
             "of which is exact arithmetic; rerun with --arith double or --arith real");
@@ -129,7 +129,7 @@ LdqbdSolution<T> solver_mam_ldqbd(const qn::NetworkStruct<T>& L, const MamOption
     const std::size_t M = L.nstations, K = L.nclasses;
 
     if (K != 1)
-        throw UnsupportedError("solver_mam_ldqbd: the LDQBD method requires a single-class model");
+        throw UnsupportedError(ErrorKind{"MultiClass"}, "solver_mam_ldqbd: the LDQBD method requires a single-class model");
 
     std::size_t nDelay = 0, nQueue = 0, nSource = 0;
     std::size_t delayIdx = 0, queueIdx = 0, srcIdx = 0;
@@ -142,12 +142,12 @@ LdqbdSolution<T> solver_mam_ldqbd(const qn::NetworkStruct<T>& L, const MamOption
     const bool isOpen = std::isinf(L.classes[0].population);
     if (isOpen) {
         if (nSource != 1 || nQueue != 1 || M != 2)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Topology"},
                 "solver_mam_ldqbd: the open LDQBD method requires exactly one Source and one "
                 "Queue station");
     } else {
         if (nDelay != 1 || nQueue != 1 || M != 2)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Topology"},
                 "solver_mam_ldqbd: the closed LDQBD method requires exactly one Delay and one "
                 "Queue station");
     }
@@ -229,7 +229,7 @@ LdqbdSolution<T> solver_mam_ldqbd(const qn::NetworkStruct<T>& L, const MamOption
     if (isOpen) {
         const Map<T> arv = lang::dist_to_map(L.service[srcIdx - 1][0]);
         if (arv.D0.rows() > 1)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"NonExponential"},
                 "solver_mam_ldqbd: the open LDQBD method currently supports Poisson (exponential) "
                 "arrivals only; the Source uses a MAP/MMPP process");
         const T lambda = L.rates(srcIdx - 1, 0);
@@ -237,7 +237,7 @@ LdqbdSolution<T> solver_mam_ldqbd(const qn::NetworkStruct<T>& L, const MamOption
         const double rho =
             num_traits<T>::to_double(T(lambda_eff * mean_service)) / (sfMax > 0.0 ? sfMax : 1.0);
         if (rho >= 1.0)
-            throw NumericError(
+            throw NumericError(ErrorKind{"Instability"},
                 "solver_mam_ldqbd: the open LDQBD method requires a stable queue (rho = " +
                 std::to_string(rho) +
                 " >= 1). Increase service capacity or reduce the arrival rate");
@@ -266,7 +266,7 @@ LdqbdSolution<T> solver_mam_ldqbd(const qn::NetworkStruct<T>& L, const MamOption
             arrRate[n] = T(num_traits<T>::from_double(Nd - static_cast<double>(n)) * lambda_eff);
     }
     if (Nlev < 1)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Population"},
             "solver_mam_ldqbd: the model has no levels to solve (a zero population)");
 
     std::vector<T> sf(Nlev + 1, zero);  // sf[n] for n = 1..Nlev
@@ -326,7 +326,7 @@ LdqbdSolution<T> solver_mam_ldqbd(const qn::NetworkStruct<T>& L, const MamOption
         const LdqbdResult<T> res = ldqbd(Q0, Q1, Q2);
         p = res.pi.pi;
         if (p.size() != Nlev + 1)
-            throw NumericError("solver_mam_ldqbd: the LD-QBD solve returned the wrong level count");
+            throw NumericError(ErrorKind{"Degenerate"}, "solver_mam_ldqbd: the LD-QBD solve returned the wrong level count");
 
         for (std::size_t n = 0; n <= Nlev; ++n)
             mean_queue += num_traits<T>::from_int(static_cast<int>(n)) * p[n];

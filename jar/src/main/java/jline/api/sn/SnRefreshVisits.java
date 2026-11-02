@@ -111,8 +111,13 @@ public final class SnRefreshVisits {
 
             Matrix visited = new Matrix(Pchain.getNumRows(), 1);
             int countTrue = 0;
+            // keep only states a chain job can reach: an unreachable pass-through row whose successor is dropped
+            // turns absorbing and steals mass from the real chain (cache hit/miss classes at the delay)
+            int refst = (int) refstat.get(inchain_c.get(0));
+            boolean[] reach = chainReachable(Pchain, chainSeeds(sn, inchain_c, refst, (int) sn.stationToStateful.get(refst)),
+                    cacheRetrievalEdges(sn, inchain_c, true));
             for (int row = 0; row < Pchain.getNumRows(); row++) {
-                if (Pchain.sumRows(row) > 0) {
+                if (Pchain.sumRows(row) > 0 && reach[row]) {
                     countTrue++;
                     visited.set(row, 0, 1.0);
                 }
@@ -269,8 +274,12 @@ public final class SnRefreshVisits {
 
             Matrix nodes_visited = new Matrix(nodes_Pchain.getNumRows(), 1);
             int countTrue = 0;
+            int nodeRefst = (int) refstat.get(inchain_c.get(0));
+            boolean[] nodesReach = chainReachable(nodes_Pchain,
+                    chainSeeds(sn, inchain_c, nodeRefst, (int) sn.stationToNode.get(nodeRefst)),
+                    cacheRetrievalEdges(sn, inchain_c, false));
             for (int row = 0; row < nodes_Pchain.getNumRows(); row++) {
-                if (nodes_Pchain.sumRows(row) > 0) {
+                if (nodes_Pchain.sumRows(row) > 0 && nodesReach[row]) {
                     countTrue++;
                     nodes_visited.set(row, 0, 1.0);
                 }
@@ -341,11 +350,11 @@ public final class SnRefreshVisits {
             int ref = (int) refstat.get(inchain_c.get(0));
             double sum = 0.0;
             for (int k = 0; k < inchain_c.size(); k++) {
-                sum += node_visits_c.get((int) sn.statefulToNode.get(ref), inchain_c.get(k));
+                sum += node_visits_c.get((int) sn.stationToNode.get(ref), inchain_c.get(k));
             }
             if (sum < GlobalConstants.Zero && countTrue == 0) {
                 // see _kb/03-api-layer.md for rationale
-                int refNode = (int) sn.statefulToNode.get(ref);
+                int refNode = (int) sn.stationToNode.get(ref);
                 for (int k = 0; k < inchain_c.size(); k++) {
                     node_visits_c.set(refNode, inchain_c.get(k), 1.0);
                 }
@@ -385,6 +394,99 @@ public final class SnRefreshVisits {
         sn.nodevisits = nodeVisits;
         sn.refstat = refstat;
         return sn;
+    }
+
+    /**
+     * Chain-local positions refpos*nIC+k of the chain classes holding jobs at the reference station:
+     * a populated closed class, or an open class with a finite positive arrival rate at its source.
+     */
+    private static List<Integer> chainSeeds(NetworkStruct sn, List<Integer> inchain, int refst, int refpos) {
+        List<Integer> seeds = new ArrayList<Integer>();
+        for (int k = 0; k < inchain.size(); k++) {
+            int r = inchain.get(k);
+            double nj = sn.njobs.get(r);
+            boolean held;
+            if (Double.isInfinite(nj)) {
+                double rate = sn.rates.get(refst, r);
+                held = !Double.isNaN(rate) && !Double.isInfinite(rate) && rate > 0;
+            } else {
+                held = nj > 0;
+            }
+            if (held) seeds.add(refpos * inchain.size() + k);
+        }
+        return seeds;
+    }
+
+    /**
+     * Edges from a retrieval cache's read class to the retrieval classes it switches a miss into. rt carries the
+     * cache's hit/miss rewrite but not this one, which the cache analysis owns, so without it the walk never
+     * enters the retrieval system and the chain loses its retrieval classes.
+     *
+     * @param stateful positions are statefulIdx*nIC+k when true, nodeIdx*nIC+k otherwise
+     */
+    private static Map<Integer, List<Integer>> cacheRetrievalEdges(NetworkStruct sn, List<Integer> inchain,
+                                                                   boolean stateful) {
+        Map<Integer, List<Integer>> edges = new HashMap<Integer, List<Integer>>();
+        int nIC = inchain.size();
+        for (int ind = 0; ind < sn.nnodes; ind++) {
+            if (sn.nodetype.get(ind) != NodeType.Cache) continue;
+            // read from the node: the visits are refreshed before nodeparam is built
+            Matrix rc = null;
+            if (sn.nodes != null && sn.nodes.get(ind) instanceof jline.lang.nodes.Cache) {
+                rc = ((jline.lang.nodes.Cache) sn.nodes.get(ind)).getRetrievalClasses();
+            } else if (sn.nodeparam != null
+                    && sn.nodeparam.get(sn.nodes.get(ind)) instanceof jline.lang.nodeparam.CacheNodeParam) {
+                rc = ((jline.lang.nodeparam.CacheNodeParam) sn.nodeparam.get(sn.nodes.get(ind))).retrievalClasses;
+            }
+            int pos = stateful ? (int) sn.nodeToStateful.get(ind) : ind;
+            if (rc == null || pos < 0) continue;
+            for (int k = 0; k < nIC; k++) {
+                int r = inchain.get(k);
+                if (r >= rc.getNumCols()) continue;
+                for (int item = 0; item < rc.getNumRows(); item++) {
+                    int kk = inchain.indexOf((int) rc.get(item, r));
+                    if (rc.get(item, r) < 0 || kk < 0) continue;
+                    List<Integer> to = edges.get(pos * nIC + k);
+                    if (to == null) {
+                        to = new ArrayList<Integer>();
+                        edges.put(pos * nIC + k, to);
+                    }
+                    to.add(pos * nIC + kk);
+                }
+            }
+        }
+        return edges;
+    }
+
+    /**
+     * States reachable from the seeds along nonzero routing entries and the extra edges; all states when there
+     * is no seed.
+     */
+    private static boolean[] chainReachable(Matrix P, List<Integer> seeds, Map<Integer, List<Integer>> extra) {
+        int n = P.getNumRows();
+        boolean[] reach = new boolean[n];
+        if (seeds.isEmpty()) {
+            java.util.Arrays.fill(reach, true);
+            return reach;
+        }
+        java.util.ArrayDeque<Integer> queue = new java.util.ArrayDeque<Integer>();
+        for (int sd : seeds) {
+            if (!reach[sd]) {
+                reach[sd] = true;
+                queue.add(sd);
+            }
+        }
+        while (!queue.isEmpty()) {
+            int i = queue.poll();
+            List<Integer> more = extra.get(i);
+            for (int j = 0; j < n; j++) {
+                if (!reach[j] && (P.get(i, j) != 0 || (more != null && more.contains(j)))) {
+                    reach[j] = true;
+                    queue.add(j);
+                }
+            }
+        }
+        return reach;
     }
 
     /**

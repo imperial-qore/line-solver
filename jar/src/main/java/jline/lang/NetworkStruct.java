@@ -177,8 +177,8 @@ public class NetworkStruct implements Copyable, Cloneable {
     public Matrix nservers;
     public Matrix connmatrix;
     public Matrix scv;
-    public Matrix isstation;
-    public Matrix isstateful;
+    public Matrix isstation;   // (nnodes + nregions) x 1: region rows are 0, as in MATLAB
+    public Matrix isstateful;  // (nnodes + nregions) x 1: region rows are 0, as in MATLAB
     public Matrix isstatedep;
 
     /**
@@ -330,7 +330,7 @@ public class NetworkStruct implements Copyable, Cloneable {
      * Validates the structural consistency of stations, stateful nodes, and nodes
      * according to MATLAB implementation requirements.
      * 
-     * This method ensures:
+     * Ensures:
      * 1. All stations are stateful nodes (stations ⊆ stateful)
      * 2. All stateful nodes are nodes (stateful ⊆ nodes)
      * 3. Hash mapping consistency between node types
@@ -354,8 +354,8 @@ public class NetworkStruct implements Copyable, Cloneable {
         
         // Validate matrix dimensions if matrices exist
         if (isstation != null) {
-            if (isstation.getNumRows() != nnodes || isstation.getNumCols() != 1) {
-                throw new IllegalStateException("isstation matrix must be nnodes x 1");
+            if (isstation.getNumRows() != nnodes + nregions || isstation.getNumCols() != 1) {
+                throw new IllegalStateException("isstation matrix must be (nnodes + nregions) x 1");
             }
             
             // Check that station count matches isstation sum
@@ -366,8 +366,8 @@ public class NetworkStruct implements Copyable, Cloneable {
         }
         
         if (isstateful != null) {
-            if (isstateful.getNumRows() != nnodes || isstateful.getNumCols() != 1) {
-                throw new IllegalStateException("isstateful matrix must be nnodes x 1");
+            if (isstateful.getNumRows() != nnodes + nregions || isstateful.getNumCols() != 1) {
+                throw new IllegalStateException("isstateful matrix must be (nnodes + nregions) x 1");
             }
             
             // Check that stateful count matches isstateful sum
@@ -480,7 +480,7 @@ public class NetworkStruct implements Copyable, Cloneable {
     
     /**
      * Print comprehensive information about this NetworkStruct.
-     * This method displays all fields, matrices, lists, and maps in a formatted manner
+     * Displays all fields, matrices, lists, and maps in a formatted manner
      * useful for debugging and inspection.
      */
     public void print() {

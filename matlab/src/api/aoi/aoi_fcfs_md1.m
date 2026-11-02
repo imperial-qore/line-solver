@@ -50,7 +50,7 @@ rho = lambda * d;
 
 % Check stability
 if rho >= 1
-    line_error(mfilename, 'System unstable: rho = lambda*d = %.4f >= 1', rho);
+    line_error('LINE:numerical:Instability', mfilename, 'System unstable: rho = lambda*d = %.4f >= 1', rho);
 end
 
 % Service time moments (deterministic)

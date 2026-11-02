@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Gallery Example: gallery_lqn_random (randomly generated, reproducible)"""
 
-import random
 import numpy as np
 from line_solver import *
 
@@ -11,8 +10,7 @@ def gallery_lqn_random(seed=23000):
     Uses LayeredNetworkGenerator with a fixed default seed so repeated calls
     yield the same model. 1 client, 2 levels, 4 tasks, 2 processors.
     """
-    random.seed(seed)
-    np.random.seed(seed)
+    np.random.seed(seed)  # the generators draw MATLAB's rng(seed) stream from it
     gen = LayeredNetworkGenerator()
     return gen.generate(1, 2, 4, 2)
 

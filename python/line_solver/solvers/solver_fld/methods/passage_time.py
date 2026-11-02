@@ -29,6 +29,7 @@ import warnings
 from ..options import SolverFLDOptions
 from ..utils.closures import capacity_closure
 from ....api.sn import SchedStrategy
+from line_solver.api.io.errors import LineNumericalError
 
 
 def compute_passage_time_cdf(
@@ -497,13 +498,13 @@ def compute_passage_time_cdf(
             if not sol.success or not np.all(np.isfinite(y_iter)):
                 # Stiff failure: no valid distribution, the caller falls back on the mean
                 if len(fullt) == 0:
-                    raise RuntimeError('passage-time integration failed (stiff augmented system)')
+                    raise LineNumericalError('passage-time integration failed (stiff augmented system)', error_id='LINE:numerical:Integration')
                 break
         except RuntimeError:
             raise
-        except Exception:
+        except (ValueError, ArithmeticError, np.linalg.LinAlgError):
             if len(fullt) == 0:
-                raise RuntimeError('passage-time integration failed (stiff augmented system)')
+                raise LineNumericalError('passage-time integration failed (stiff augmented system)', error_id='LINE:numerical:Integration')
             break
 
         iter_count += 1
@@ -522,7 +523,7 @@ def compute_passage_time_cdf(
         y_current = y_iter[-1]
 
     if len(fullt) == 0:
-        raise RuntimeError('passage-time integration produced no trajectory')
+        raise LineNumericalError('passage-time integration produced no trajectory', error_id='LINE:numerical:Integration')
 
     # Compute CDF: F(t) = 1 - transient_fluid(t) / initial_fluid
     transient_over_time = np.sum(np.maximum(fully[:, transient_indices], 0), axis=1)
@@ -570,7 +571,7 @@ def compute_passage_time_cdf(
                 )
                 if not sol_ref.success or sol_ref.t.size != new_t.size:
                     break
-            except Exception:
+            except (ValueError, ArithmeticError, np.linalg.LinAlgError):
                 break
             fullt = sol_ref.t
             fully = np.maximum(sol_ref.y.T, 0.0)
@@ -604,7 +605,7 @@ def compute_passage_time_cdf(
                 )
                 if not sol_ext.success:
                     break
-            except Exception:
+            except (ValueError, ArithmeticError, np.linalg.LinAlgError):
                 break
             t_ext = sol_ext.t
             y_ext = sol_ext.y.T

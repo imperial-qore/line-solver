@@ -20,18 +20,13 @@ function RankTable = getSensitivityRanking(self, params, reward)
 % All rights reserved.
 
 
-% lang='cpp' cannot serve this getter; the reason is named, not blanket.
-if isfield(self.options,'lang') && strcmp(self.options.lang,'cpp')
-    CPPLINE.cppUnsupported(self.name, 'getSensitivityRanking', ...
-        ['it ranks the sensitivities getSensitivity produces, which lang=''cpp'' ' ...
-        'does not serve']);
-end
+LineBackend.serve(self, 'ctmcGetSensitivityRanking');
 
 if ~iscell(params)
-    line_error(mfilename, 'params must be a cell array of parameter structs');
+    line_error('LINE:input:Argument', mfilename, 'params must be a cell array of parameter structs');
 end
 if nargin < 3 || isempty(reward)
-    line_error(mfilename, 'a reward is required to rank parameters');
+    line_error('LINE:input:Argument', mfilename, 'a reward is required to rank parameters');
 end
 
 L = length(params);

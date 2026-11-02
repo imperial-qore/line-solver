@@ -6,6 +6,7 @@ function [rates, scv, hasRateChanged, hasSCVChanged] = refreshRates(self, statSe
 
 hasRateChanged = false;
 hasSCVChanged = false;
+self.ratesDirty = false; % the caller has taken the refresh in hand, possibly for a subset (LN refreshes the layers it changed)
 M = getNumberOfStations(self);
 K = getNumberOfClasses(self);
 if nargin<2

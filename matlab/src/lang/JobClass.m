@@ -193,7 +193,7 @@ classdef JobClass < NetworkElement
             if isa(distribution, 'BMAP') || isa(distribution, 'MAP') || isa(distribution, 'MMPP2') ...
                     || isa(distribution, 'MAPt') || isa(distribution, 'PHt') ...
                     || isa(distribution, 'MMAPt') || isa(distribution, 'MPHt') || isa(distribution, 'BMMAPt')
-                line_error(mfilename, ['Modulated processes (BMAP, MAP, MMPP2) and schedule-bearing ones ' ...
+                line_error('LINE:unsupported:Reneging', mfilename, ['Modulated processes (BMAP, MAP, MMPP2) and schedule-bearing ones ' ...
                     '(MAPt, PHt, MMAPt, MPHt, BMMAPt) are not supported for patience distributions.']);
             end
 
@@ -205,6 +205,10 @@ classdef JobClass < NetworkElement
             % Only RENEGING is currently supported
             if impatienceType == ImpatienceType.BALKING
                 line_error(mfilename, 'BALKING impatience type is not yet supported. Use ImpatienceType.RENEGING.');
+            end
+
+            if impatienceType == ImpatienceType.RENEGING && isa(self, 'ClosedClass')
+                closedRenegingRefusal(self.name, '');
             end
 
             if isempty(self.obj)

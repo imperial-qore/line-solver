@@ -11,6 +11,11 @@ function self = initFromSolver(self, initSolver)
 % and rounded to an integer placement that conserves each closed-class
 % population (see NetworkSolver.warmStartPlacement).
 %
+% The placement is applied as the model initial state via initFromMarginal,
+% as for every other state-driven solver, and LDES starts the run from it.
+% Note that this modifies the initial state of the model object shared with
+% any other solver instance.
+%
 % Since the simulation starts (approximately) in steady state, the transient
 % removal filter is disabled (tranfilter = 'fixed' with warmupfrac = 0), so
 % every simulated sample contributes to the estimators.
@@ -22,14 +27,8 @@ function self = initFromSolver(self, initSolver)
 % @endcode
 
 sn = self.getStruct();   % SolverLDES.getStruct: the named uncapped-PAS refusal first
-M = sn.nstations;
-K = sn.nclasses;
-
 placement = NetworkSolver.warmStartPlacement(initSolver, sn);
-
-% LDES consumes the placement through options.init_sol (station-major vector)
-% rather than the model initial state.
-self.options.init_sol = reshape(placement', 1, M * K);
+self.model.initFromMarginal(placement);
 self.options.config.tranfilter = 'fixed';
 self.options.config.warmupfrac = 0;
 end

@@ -16,6 +16,7 @@ from .routing_pointer import wrr_weighted_outlinks as _wrr_weighted_outlinks
 from .reply_block import reply_width as _reply_width
 from ...lang.base import NodeType, SchedStrategy, RoutingStrategy
 from ...constants import GlobalConstants, ProcessType
+from line_solver.api.io.errors import LineNumericalError, LineUnsupportedError
 
 
 def _map_phases_at(sn, ind, r):
@@ -91,7 +92,7 @@ def _assert_no_nonfcfs_map(sn):
             except (TypeError, KeyError, IndexError):
                 continue
             if pid in (ProcessType.MAP, ProcessType.MMPP2):
-                raise NotImplementedError("Non-FCFS MAP stations are not supported.")
+                raise LineUnsupportedError("Non-FCFS MAP stations are not supported.", error_id='LINE:unsupported:MAP')
 
 
 def _downstream_stations(sn, ind):
@@ -214,11 +215,11 @@ def _populate_isbasblocking(sn):
                 is_polling = False
             if is_polling:
                 name = sn.nodenames[ind] if getattr(sn, 'nodenames', None) is not None else str(ind)
-                raise RuntimeError(
+                raise LineUnsupportedError(
                     "True BAS blocking is not supported at a polling station (%s): the polling "
                     "controller and the BAS blocked marker share one local-state column. Use a "
                     "non-polling scheduling strategy at the blocking station, or remove the BAS "
-                    "drop rule." % name)
+                    "drop rule." % name, error_id='LINE:unsupported:SchedStrategy_POLLING')
             isb[ind] = 1
     sn.isbasblocking = isb
     sn.isbasdestination = isbasdest
@@ -245,18 +246,18 @@ def _assert_breakdown_exclusive(sn, ind, ist):
     from ...lang.base import SchedStrategy as _Sched
     name = sn.nodenames[ind] if getattr(sn, 'nodenames', None) is not None else str(ind)
     if _is_bas_station(sn, ist):
-        raise RuntimeError(
+        raise LineUnsupportedError(
             "Station '%s' combines server breakdowns with true-BAS blocking: the breakdown "
             "status and the BAS blocked marker share one local-state column. Remove the BAS "
-            "drop rule or the breakdown." % name)
+            "drop rule or the breakdown." % name, error_id='LINE:unsupported:Breakdown')
     try:
         is_polling = int(sn.sched[ist]) == int(_Sched.POLLING)
     except (IndexError, TypeError, ValueError):
         is_polling = False
     if is_polling:
-        raise RuntimeError(
+        raise LineUnsupportedError(
             "Server breakdowns are not supported at a polling station (%s): the polling "
-            "controller and the breakdown status share one local-state column." % name)
+            "controller and the breakdown status share one local-state column." % name, error_id='LINE:unsupported:Breakdown')
 
 
 def _is_bas_station(sn, ist):
@@ -1091,24 +1092,21 @@ def _from_marginal_bounds(sn, ind, ub, cap, options=None):
         nvars_sum = int(np.sum(sn.nvars[ind])) if sn.nvars is not None else 0
         pad_needed = (not sn.isstation[ind]) and nvars_sum > 0
         for s_idx in range(space.shape[0]):
-            try:
-                row = space[s_idx:s_idx + 1]
-                if pad_needed:
-                    row = np.hstack([row, np.zeros((1, nvars_sum))])
-                ni_nir = toMarginal(sn, ind, row)
-                ni = ni_nir[0]
-                nir = ni_nir[1]
-                ni_val = float(ni.ravel()[0]) if isinstance(ni, np.ndarray) else float(ni)
-                nir_vec = nir.ravel() if isinstance(nir, np.ndarray) else np.atleast_1d(nir)
+            row = space[s_idx:s_idx + 1]
+            if pad_needed:
+                row = np.hstack([row, np.zeros((1, nvars_sum))])
+            ni_nir = toMarginal(sn, ind, row)
+            ni = ni_nir[0]
+            nir = ni_nir[1]
+            ni_val = float(ni.ravel()[0]) if isinstance(ni, np.ndarray) else float(ni)
+            nir_vec = nir.ravel() if isinstance(nir, np.ndarray) else np.atleast_1d(nir)
 
-                if sn.isstation[ind]:
-                    if np.all(nir_vec[:R] <= sn.classcap[ist, :R]) and ni_val <= cap:
-                        keep.append(s_idx)
-                else:
-                    if ni_val <= cap:
-                        keep.append(s_idx)
-            except Exception:
-                keep.append(s_idx)  # Keep if toMarginal fails
+            if sn.isstation[ind]:
+                if np.all(nir_vec[:R] <= sn.classcap[ist, :R]) and ni_val <= cap:
+                    keep.append(s_idx)
+            else:
+                if ni_val <= cap:
+                    keep.append(s_idx)
 
         if keep:
             space = space[keep]
@@ -1416,8 +1414,8 @@ def _ssg_check_deadline(deadline):
     budget aborts the solve rather than truncating it.
     """
     if deadline is not None and time.monotonic() > deadline:
-        raise RuntimeError('State space generation exceeded the wall-clock '
-                           'time budget (options.timeout).')
+        raise LineNumericalError('State space generation exceeded the wall-clock '
+                           'time budget (options.timeout).', error_id='LINE:numerical:StateSpace')
 
 
 def _build_global_states(sn, Np, is_open_class, capacityc, options=None, max_states=float('inf')):
@@ -1838,11 +1836,8 @@ def _build_global_states_cartesian(sn, Np, is_open_class, max_states=float('inf'
         marg_to_hashes = {}
         for h in range(space_isf.shape[0]):
             row = space_isf[h]
-            try:
-                result = toMarginal(sn, node_ind, row.reshape(1, -1))
-                nir = result[1].ravel()[:R]
-            except Exception:
-                nir = np.zeros(R)
+            result = toMarginal(sn, node_ind, row.reshape(1, -1))
+            nir = result[1].ravel()[:R]
             key = tuple(int(round(float(v))) for v in nir)
             marg_to_hashes.setdefault(key, []).append(h)
         carrying_marginals[isf] = marg_to_hashes
@@ -1959,29 +1954,32 @@ def _build_state_space_aggr(sn, state_space_hashed):
     n_states = state_space_hashed.shape[0]
     aggr = np.zeros((n_states, M * R))
 
-    for s in range(n_states):
-        for ind in range(sn.nnodes):
-            if not sn.isstateful[ind] or not sn.isstation[ind]:
-                continue
-            isf = int(sn.nodeToStateful[ind])
-            ist = int(sn.nodeToStation[ind])
+    for ind in range(sn.nnodes):
+        if not sn.isstateful[ind] or not sn.isstation[ind]:
+            continue
+        isf = int(sn.nodeToStateful[ind])
+        ist = int(sn.nodeToStation[ind])
 
-            if isf not in sn.space or sn.space[isf] is None:
-                continue
+        if isf not in sn.space or sn.space[isf] is None:
+            continue
 
-            h_idx = int(state_space_hashed[s, isf])
-            space_isf = np.atleast_2d(sn.space[isf])
-            if h_idx >= space_isf.shape[0]:
-                continue
+        space_isf = np.atleast_2d(sn.space[isf])
+        n_local = space_isf.shape[0]
+        if n_local == 0:
+            continue
 
-            state_row = space_isf[h_idx:h_idx + 1]
-            try:
-                result = toMarginal(sn, ind, state_row)
-                nir = result[1]
-                nir_vec = nir.ravel()[:R]
-                aggr[s, ist * R:(ist + 1) * R] = nir_vec
-            except Exception:
-                pass
+        local_nir = np.zeros((n_local, R))
+        for h_idx in range(n_local):
+            result = toMarginal(sn, ind, space_isf[h_idx:h_idx + 1])
+            nir = result[1]
+            local_nir[h_idx, :] = nir.ravel()[:R]
+
+        h_indices = state_space_hashed[:, isf].astype(int)
+        valid = (h_indices >= 0) & (h_indices < n_local)
+        if np.all(valid):
+            aggr[:, ist * R:(ist + 1) * R] = local_nir[h_indices]
+        else:
+            aggr[valid, ist * R:(ist + 1) * R] = local_nir[h_indices[valid]]
 
     return aggr
 

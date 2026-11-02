@@ -23,6 +23,7 @@ import numpy as np
 
 from ...constants import ProcessType
 from ..mc import dtmc_solve
+from line_solver.api.io.errors import LineUnsupportedError, LineUnsupportedValueError
 
 __all__ = [
     'dph_from_dist', 'dph_to_dmap', 'dmap_to_dph', 'dmap_is_renewal',
@@ -140,7 +141,7 @@ def dmap_moment(D0: np.ndarray, D1: np.ndarray, orders: Sequence[int]) -> List[f
         elif i == 3:
             out.append(float(6 * al @ A @ A @ Ae) - float(6 * al @ A @ Ae) + m1)
         else:
-            raise ValueError("dmap_moment: raw moments of order > 3 not implemented")
+            raise LineUnsupportedValueError("dmap_moment: raw moments of order > 3 not implemented", error_id='LINE:unsupported:MomentOrder')
     return out
 
 
@@ -225,7 +226,7 @@ def dmap_compress(DMAP: Sequence[np.ndarray], max_order: int) -> List[np.ndarray
         cand = dph_to_dmap(np.asarray(alpha), np.asarray(A))
         if _is_feasible(cand):
             return cand
-    except Exception:
+    except Exception:  # noqa: BLE001, S110 - butools raises bare Exception on moments infeasible for a DPH(2)
         pass
 
     p = min(1.0, max(1e-14, 1.0 / moms[0]))

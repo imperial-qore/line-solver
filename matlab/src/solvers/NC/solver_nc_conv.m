@@ -31,7 +31,7 @@ K = sn.nchains;
 % solver, so this is where "class dependence is closed-only" has to be said;
 % twin of the guard in cpp/include/line/solvers/nc/solver_nc_conv.h.
 if any(isinf(Nchain))
-    line_error(mfilename,'The multichain convolution requires a closed queueing network; this model has an open class.');
+    line_error('LINE:unsupported:OpenClass', mfilename,'The multichain convolution requires a closed queueing network; this model has an open class.');
 end
 NK = round(Nchain(:)');
 Ldemand = Lchain;

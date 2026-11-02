@@ -115,7 +115,7 @@ T num_pow_real(const T& base, const T& e) {
         const double er = std::floor(ed + 0.5);
         if (er >= 0.0 && er < 1e6 && e == num_traits<T>::from_double(er))
             return num_pow_int(base, static_cast<unsigned>(er));
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "pfqn_egflinearizer: exact arithmetic cannot evaluate a non-integer real power; the "
             "scaling exponent is " + num_traits<T>::to_string(e) +
             ", which is not an integer, so this population needs the double or real backend");
@@ -168,7 +168,7 @@ void egflin_forward_mva(const Matrix<T>& L, std::size_t M, std::size_t R,
         if (N_1[r] <= 0) {
             X[r] = zero;
         } else {
-            if (den == zero) throw NumericError("pfqn_egflinearizer: zero total residence time");
+            if (den == zero) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_egflinearizer: zero total residence time");
             X[r] = num_traits<T>::from_int(N_1[r]) / den;
         }
         for (std::size_t i = 0; i < M; ++i) Q(i, r) = X[r] * W(i, r);
@@ -284,7 +284,7 @@ LinearizerResult<T> pfqn_egflinearizer(const Matrix<T>& L, const std::vector<int
         for (std::size_t r = 0; r < R; ++r) {
             if (N[r] == 0) continue;
             if (Zs[r] == zero)
-                throw NumericError(
+                throw NumericError(ErrorKind{"Degenerate"},
                     "pfqn_egflinearizer: a class has neither demand nor think time");
             res.X[r] = num_traits<T>::from_int(N[r]) / Zs[r];
             for (std::size_t i = 0; i < M; ++i) res.U(i, r) = res.X[r] * L(i, r);

@@ -179,7 +179,7 @@ TakahashiResult<T> ctmc_takahashi(const Matrix<T>& Q, const std::vector<std::vec
 
         T tot = zero;
         for (const T& x : pn) tot += x;
-        if (tot == zero) throw NumericError("ctmc_takahashi: the disaggregation step returned a null vector");
+        if (tot == zero) throw NumericError(ErrorKind{"Degenerate"}, "ctmc_takahashi: the disaggregation step returned a null vector");
         for (T& x : pn) x /= tot;
     }
 

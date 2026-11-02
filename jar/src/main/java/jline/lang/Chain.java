@@ -156,4 +156,9 @@ public class Chain extends NetworkElement implements Serializable {
     public List<JobClass> getClasses() {
         return this.classes;
     }
+
+    @Override
+    public String toString() {
+        return getName() + " " + this.classnames;
+    }
 }

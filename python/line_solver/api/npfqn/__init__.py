@@ -11,37 +11,40 @@ Key algorithms:
     npfqn_traffic_split_cs: Split traffic flows with class switching
 """
 
-from .nonexp import (
-    npfqn_nonexp_approx,
-    NpfqnNonexpApproxResult,
-)
+import importlib as _importlib
 
-from .traffic import (
-    npfqn_traffic_merge,
-    npfqn_traffic_merge_cs,
-    npfqn_traffic_split_cs,
-)
+_LAZY_SUBMODULES = {
+    'npfqn_nonexp_approx': '.nonexp',
+    'NpfqnNonexpApproxResult': '.nonexp',
+    'npfqn_traffic_merge': '.traffic',
+    'npfqn_traffic_merge_cs': '.traffic',
+    'npfqn_traffic_split_cs': '.traffic',
+    'npfqn_sqd': '.sqd',
+    'NpfqnSqdResult': '.sqd',
+    'npfqn_traffic_rqt': '.rqt',
+    'npfqn_bnd_bpt': '.bpt',
+    'NpfqnBndBptResult': '.bpt',
+    'npfqn_bnd_bgt': '.bgt',
+    'NpfqnBndBgtResult': '.bgt',
+    'npfqn_rqna_weight': '.rqna',
+    'npfqn_traffic_idc': '.rqna',
+    'npfqn_traffic_split_rr': '.split_rr',
+    'npfqn_gtmtst_fluid': '..qsys.tvfluid',
+    'npfqn_feedback_elim': '.feedback_elim',
+    'npfqn_dps_morrison': '.dps_morrison',
+    'NpfqnDpsMorrisonResult': '.dps_morrison',
+}
 
-from .sqd import (
-    npfqn_sqd,
-    NpfqnSqdResult,
-)
 
-from .rqt import npfqn_traffic_rqt
-from .bpt import npfqn_bnd_bpt, NpfqnBndBptResult
-from .bgt import npfqn_bnd_bgt, NpfqnBndBgtResult
-from .rqna import (
-    npfqn_rqna_weight,
-    npfqn_traffic_idc,
-)
+def __getattr__(name):
+    submod_name = _LAZY_SUBMODULES.get(name)
+    if submod_name is not None:
+        mod = _importlib.import_module(submod_name, __name__)
+        val = getattr(mod, name)
+        globals()[name] = val
+        return val
+    raise AttributeError(f"module '{__name__}' has no attribute '{name}'")
 
-from .split_rr import (
-    npfqn_traffic_split_rr,
-)
-
-from ..qsys.tvfluid import npfqn_gtmtst_fluid
-from .feedback_elim import npfqn_feedback_elim
-from .dps_morrison import npfqn_dps_morrison, NpfqnDpsMorrisonResult
 
 __all__ = [
     # Non-exponential approximation

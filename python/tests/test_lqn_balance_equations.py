@@ -28,7 +28,14 @@ TOL = 1e-6
 
 
 def _client_server():
-    """T1 (ref, 50 threads, think 2) -> T2 (50 threads) -> T3 (25 threads)."""
+    """T1 (ref, 50 threads, think 2) -> T2 (50 threads) -> T3 (25 threads).
+
+    The consistency checks solve with method 'srvn.ph', as their MATLAB, JAR and C++
+    twins do: they read SolverLN's own iterates (tput, util, servt, residt), which
+    srvn.ph fills for every element. This model is host-interlocked (T1 and T2 share
+    P1), so since 2026-10-09 the default 'srvn' alias takes srvn.cs on it, whose
+    iterate carries no entry or reference-task throughput.
+    """
     m = LayeredNetwork('cs')
     P1 = Processor(m, 'P1', 2, SchedStrategy.PS)
     P2 = Processor(m, 'P2', 3, SchedStrategy.PS)
@@ -184,7 +191,7 @@ def test_two_callers_split_the_server_thread_pool_per_class():
     assert r.termisentry == [False, False]        # both are call classes
     assert r.const == 6
 
-    solver = SolverLN(model, verbose=False)
+    solver = SolverLN(model, method='srvn.ph', verbose=False)
     QN, UN, RN, TN, AN, WN = solver.get_ensemble_avg()
     out = balance_equations(lqn, solver, UN)
     r = _by(out, 'little', 'S')
@@ -200,7 +207,7 @@ def test_two_callers_split_the_server_thread_pool_per_class():
 def test_every_relation_vanishes_on_a_converged_solve(build):
     model = build()
     lqn = model.getStruct()
-    solver = SolverLN(model, verbose=False)
+    solver = SolverLN(model, method='srvn.ph', verbose=False)
     QN, UN, RN, TN, AN, WN = solver.get_ensemble_avg()
     out = balance_equations(lqn, solver, UN)
     bad = ['%s %s: residual %.3e (lhs %.6g, rhs %.6g)'
@@ -223,7 +230,7 @@ def test_per_class_utilization_reproduces_the_solver_iterate():
     """
     model = _client_server()
     lqn = model.getStruct()
-    solver = SolverLN(model, verbose=False)
+    solver = SolverLN(model, method='srvn.ph', verbose=False)
     solver.get_ensemble_avg()
     out = balance_equations(lqn, solver)
     util = np.asarray(solver.util).ravel()

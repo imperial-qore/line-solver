@@ -4,6 +4,7 @@
  */
 package jline.solvers.mva.analyzers;
 
+import jline.io.ErrorId;
 import org.apache.commons.math3.util.FastMath;
 
 import jline.api.qsys.Qsys_mg1_fb;
@@ -29,9 +30,7 @@ import static jline.io.InputOutput.line_warning;
  * <p>Port of {@code matlab/src/solvers/MVA/solver_mva_qsys_sizebased_analyzer.m}.
  * The analytical response times come from A. Wierman and M. Harchol-Balter,
  * "Classifying scheduling policies with respect to unfairness in an M/GI/1",
- * SIGMETRICS 2003, evaluated by the {@code qsys_mg1_*} leaves that the JAR
- * already carried; only the analyzer wiring them to a model was missing, so
- * SolverMVA refused every model these disciplines exist for.
+ * SIGMETRICS 2003, evaluated by the {@code qsys_mg1_*} leaves.
  *
  * <p>Applies to a multiclass OPEN Source-Queue-Sink system with Poisson
  * arrivals. The generic AMVA path has no size-based term at all: it would solve
@@ -146,7 +145,7 @@ public final class Solver_mva_qsys_sizebased_analyzer {
             actualmethod = "mg1.setf";
         } else {
             actualmethod = null;
-            line_error("solver_mva_qsys_sizebased_analyzer",
+            line_error(ErrorId.unsupported("Scheduling"), "solver_mva_qsys_sizebased_analyzer",
                     "unsupported scheduling type for the size-based analyzer.");
         }
         Matrix W = Ret.qsys_prio.W;

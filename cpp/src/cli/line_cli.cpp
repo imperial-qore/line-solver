@@ -26,12 +26,14 @@
 #include <iostream>
 #include <iterator>
 #include <limits>
+#include <map>
 #include <sstream>
 #include <string>
 #include <vector>
 
 #include "line/util/line_console.h"
 #include "line/api/sn/sn_node_metrics.h"
+#include "line/solvers/config_schema.h"
 #include "line/solvers/solver_node_tables.h"
 #include "line/api/sn/sn_state.h"
 #include "line/api/sym/sym_engines.h"
@@ -46,6 +48,7 @@
 #include "line/gen/network_generator.h"
 #include "line/lang/lqn/lqn_reader.h"
 #include "line/lang/lqn/lqn_writer.h"
+#include "line/lang/lqn/srvn_reader.h"
 #include "line/num/number.h"
 #include "line/reg/api_dispatch.h"
 #include "line/reg/registry.h"
@@ -102,7 +105,7 @@ namespace {
 // different versions depending on which entry point is asked. It sat at 0.1.0
 // while everything else said 3.0.8, because `release/post-release.sh` bumped a
 // list this file was not on; it is on that list now, and on its straggler scan.
-const char* kVersion = "3.0.8";
+const char* kVersion = "3.0.9";
 
 /**
  * Whether `-a avg` prints its table as JSON, i.e. `-o json`.
@@ -134,8 +137,8 @@ bool g_json_output = false;
 std::vector<std::string>* g_json_sink = nullptr;
 
 /** A host asked, through the C ABI, for the run to stop. */
-struct InterruptRequested : line::Error {
-    explicit InterruptRequested(const std::string& what) : line::Error(what) {}
+struct InterruptRequested : line::ExternalError {
+    explicit InterruptRequested(const std::string& what) : line::ExternalError(line::ErrorKind{"Interrupted"}, what) {}
 };
 
 int (*g_interrupt_cb)(void*) = nullptr;
@@ -178,12 +181,9 @@ void emit_document(const std::string& text) {
  * time; a host that reads that `null` as "not computed", or as zero, inverts
  * the conclusion it draws from it.
  *
- * The spelling is the JAR's. `LineCLI.appendDoubleArray` states it and says
- * "line-cli emits the identical form", which until this function it did not:
- * an infinity rides as the STRING "Infinity" / "-Infinity". Every other reader
- * in the project already accepts that spelling -- MATLAB `linemodel_load`,
- * Python `linemodel_io`, the R `from_wire_num` -- so this only stops line-cli
- * from being the one writer that disagreed with all of them.
+ * The spelling is the JAR's (`LineCLI.appendDoubleArray`): an infinity rides as
+ * the STRING "Infinity" / "-Infinity", which MATLAB `linemodel_load`, Python
+ * `linemodel_io` and the R `from_wire_num` all accept.
  *
  * It walks the document immediately before the dump rather than at each push
  * site because there are dozens of the latter, spread across every analysis,
@@ -210,15 +210,6 @@ std::string dump_document(line::reg::Json j, int indent = -1) {
     return indent < 0 ? j.dump() : j.dump(indent);
 }
 
-/**
- * Solve a Network model.json with SolverMVA and print its AvgTable.
- *
- * The columns and their order -- Station, JobClass, then QLen, Util, RespT,
- * ResidT, ArvR, Tput -- are the ones `parity/compare_parity.py` parses, so the
- * printed table is directly diffable against the MATLAB and Python rows. A
- * (station, class) pair with no presence at all (every metric zero) is dropped,
- * as `getAvgTable` drops its unvisited rows.
- */
 /**
  * The solver knobs the CLI exposes, gathered so the dispatcher can check them
  * against the solver actually chosen.
@@ -276,6 +267,12 @@ struct Knobs {
     // --mdd-tol is: C is a STATE-SPACE bound, not a convergence threshold.
     int fj_accuracy = 0;       // 0 = not given
     std::string fj_tmode;      // empty = not given
+    // --sync-phases, `options.config.sync_phases` of the MAM 'sync.faster' /
+    // 'sync.slower' methods: the synchronous phase expansion, 0 = none.
+    int sync_phases = -1;      // -1 = not given
+    // --mapmsg-quantization, `options.config.mapmsg_quantization` of the MAM
+    // MAP/M/s+G reneging analyzer: the regime count of the patience CDF.
+    int mapmsg_quantization = -1;  // -1 = not given
     // --timescale, `options.config.timescale` of sn_is_discrete_time.m. "auto"
     // lets the distributions decide whether the model is slotted; "discrete"
     // and "continuous" force the reading, the first raising when the model
@@ -324,7 +321,8 @@ struct Knobs {
     // path discarded before the means are taken. The JAR CLI has carried it
     // since the SSA branch existed and this port did not, so a delegated solve
     // asking for a warmup discard silently kept the whole transient.
-    // < 0 = not given, so the engine keeps its own 0.
+    // < 0 = not given, left unset: `ssa_resolve_warmupfrac` then picks 0.2 for a
+    // model with an open class and 0 otherwise.
     double warmupfrac = -1.0;
     // --pstar, `options.config.pstar`: the exponent of the fluid p-norm
     // smoothing (Ruuskanen et al., PEVA 151 (2021), eq. (26)). It selects the
@@ -332,6 +330,13 @@ struct Knobs {
     // returns the unsmoothed mean-field fixed point under the caller's choice.
     // < 0 = not given.
     double pstar = -1.0;
+    // --fluid-boundary, `options.config.fluid_boundary`: how the fluid Petri `dae` route reports a fluid place
+    // (FSPN) level held at a bound, 'reflect' (the bound) or 'diffusion' (a reflected Brownian motion's mean).
+    // Empty = not given.
+    std::string fluid_boundary;
+    // --nonmkv, `options.config.nonmkv`: 'bernstein' fits a phase-type surrogate to a non-Markovian
+    // law before -s ctmc, mam, fluid and ag solve, 'none' skips the fit. Empty = not given.
+    std::string nonmkv;
     // --notation, which form of the exported ODE document is wanted; empty = not
     // given, and only `-a odes` has one.
     std::string notation;
@@ -354,6 +359,13 @@ struct Knobs {
     // -s ctmc -a firstpasstmom: the highest moment order, `nmax` of
     // `getFirstPassTMoments(A, B, nmax)`. 0 means the reference's default of 3.
     std::size_t passage_orders = 0;
+    // --passage-taboo: the TABOO set C of `getCdfFirstPassT(A, B, C)` and
+    // `getFirstPassTMoments(A, B, nmax, C)`, in the --passage-into syntax. A
+    // passage entering C before B is lost. Empty = no taboo set.
+    std::string passage_taboo;
+    // --passage-tset: the time grid of `getCdfFirstPassT(A, B, C, tset)`, comma
+    // separated, 'inf' allowed. Empty = not given, the default horizon grid.
+    std::string passage_tset;
     // --perm-engine, the permanent estimator of `@@SolverNC/getProbSysMarg.m`:
     // 'exact' is Ryser's expansion with column multiplicities, and 'spm',
     // 'bethe', 'heur', 'huberlaw', 'adapart' are the five approximations. It is
@@ -386,7 +398,24 @@ struct Knobs {
         return !interlock_method.empty() || interlock_maxpaths >= 0.0 ||
                !interlock_refpath_scope.empty();
     }
-    int repeat = 0;                // --repeat; 0 = not given, i.e. one run
+    // --lld STATION=EXPR (repeatable), --nlp-alpha, --nlp-warm, --nlp-maxiter,
+    // --nlp-fork, --warmstart, --mol-iter-max, --mol-iter-tol,
+    // --mol-relax-factor: config.lld / nlp_* / warmstart / mol_* of SolverLN.
+    // Empty / negative = not given.
+    std::map<std::string, std::string> lld;
+    double nlp_alpha = -1.0;
+    long nlp_warm = -1;
+    long nlp_maxiter = -1;
+    std::string nlp_fork;
+    std::string warmstart;
+    long mol_iter_max = -1;
+    double mol_iter_tol = -1.0;
+    double mol_relax_factor = -1.0;
+    bool nlp_knobs_given() const {
+        return !lld.empty() || nlp_alpha >= 0.0 || nlp_warm >= 0 || nlp_maxiter >= 0 || !nlp_fork.empty() ||
+               !warmstart.empty() || mol_iter_max >= 0 || mol_iter_tol >= 0.0 || mol_relax_factor >= 0.0;
+    }
+    int repeat = 0;               // --repeat; 0 = not given, i.e. one run
     std::string layer_solver;      // --layer-solver; empty = not given
     /**
      * `--stage-solver`, which solver runs each stage of an ENVIRONMENT.
@@ -395,9 +424,16 @@ struct Knobs {
      * an LQN is solved in STEADY STATE and a STAGE of a random environment is
      * solved TRANSIENTLY, so their admissible solver sets are different sets for
      * different reasons. Empty = not given, i.e. the coupling's own default
-     * (fluid for the mean-field one, ctmc for the state-vector one).
+     * (fluid for the mean-field one, ctmc for the state-vector one). `mva` and
+     * `nc` have no transient and serve the 'avg'/'dec' limits only.
      */
     std::string stage_solver;
+    /*
+     * --env-init: `options.config.env_init` of SolverENV method 'occupation',
+     * the initial probability of each stage as a comma-separated list. Empty =
+     * not given, i.e. the first stage.
+     */
+    std::string env_init;
     /*
      * --map-env / --map-env-method / --map-env-maxstages: the random-environment
      * FALLBACK for a model whose only unsupported feature is a non-renewal
@@ -796,14 +832,8 @@ struct AvgRow {
  * Render an average table, as text or as the JSON the hosts parse.
  *
  * THE ONE PLACE `-o json` IS HONOURED, reached by every solver arm through a
- * per-(station,class) accessor. The SSA and fluid arms used to hand-roll their
- * own printer -- their solution types are `SsaSolution`/`FluidSolution`, not
- * `mva::AvgResult<T>` -- and neither consulted `g_json_output`, so `-o json` was
- * ACCEPTED AND IGNORED for `-s ssa` and `-s fluid`: the caller got the readable
- * table with no brace in it, which is what the Python `lang='cpp'` bridge hit as
- * "no JSON object found in solver output". Accepting a flag and not applying it
- * is the silent-acceptance defect this CLI refuses everywhere else, so the
- * rendering is shared rather than reimplemented per solution type.
+ * per-(station,class) accessor. Do not give a solution type its own printer: a
+ * per-solver printer is how `-o json` came to be accepted and ignored.
  *
  * THE JSON FORM IS THE JAR's, key for key. `jline.cli.LineCLI -a avg -o json`
  * emits {"avg": {"type": "AvgTable", "Station": [...], "JobClass": [...],
@@ -1076,6 +1106,50 @@ line::reg::Json cache_extra_json(const line::solvers::CacheMetrics<T>& cache) {
 }
 
 /**
+ * The fork-join section block, `getAvgFJTable` keyed as the JAR CLI keys `-a fj` (Fork, Join, JobClass,
+ * FJQLen, FJRespT, FJTput), one entry per (pair, class) with a value > 0. JSON only: the readable avg
+ * table is what the parity harness diffs, so it is left as it was. Null when there is no row.
+ */
+inline line::reg::Json fj_extra_json(const std::vector<std::string>& forks, const std::vector<std::string>& joins,
+                                     const std::vector<std::string>& classes, const line::Matrix<double>& Q,
+                                     const line::Matrix<double>& R, const line::Matrix<double>& X) {
+    line::reg::Json t = line::reg::Json::object();
+    for (const char* key : {"Fork", "Join", "JobClass", "FJQLen", "FJRespT", "FJTput"})
+        t[key] = line::reg::Json::array();
+    t["type"] = "AvgFJTable";
+    bool any = false;
+    for (std::size_t p = 0; p < forks.size() && p < joins.size(); ++p)
+        for (std::size_t c = 0; c < classes.size(); ++c) {
+            const double q = (p < Q.rows() && c < Q.cols()) ? Q(p, c) : 0.0;
+            const double r = (p < R.rows() && c < R.cols()) ? R(p, c) : 0.0;
+            const double x = (p < X.rows() && c < X.cols()) ? X(p, c) : 0.0;
+            if (!(q > 0.0 || r > 0.0 || x > 0.0)) continue;
+            t["Fork"].push_back(forks[p]);
+            t["Join"].push_back(joins[p]);
+            t["JobClass"].push_back(classes[c]);
+            t["FJQLen"].push_back(q);
+            t["FJRespT"].push_back(r);
+            t["FJTput"].push_back(x);
+            any = true;
+        }
+    return any ? t : line::reg::Json();
+}
+
+/** The same block from a struct-indexed result (MVA, NC, Fluid, JMT). */
+template <class T, class U>
+line::reg::Json fj_extra_json(const line::qn::NetworkStruct<T>& sn, const line::solvers::FjMetrics<U>& fj) {
+    if (fj.empty()) return line::reg::Json();
+    const line::solvers::FjMetrics<double> d = line::solvers::fj_metrics_to_double(fj);
+    std::vector<std::string> forks, joins, classes;
+    for (std::size_t p = 0; p < d.npairs(); ++p) {
+        forks.push_back(sn.nodes[d.forks[p] - 1].name);
+        joins.push_back(sn.nodes[d.joins[p] - 1].name);
+    }
+    for (std::size_t c = 0; c < sn.nclasses; ++c) classes.push_back(sn.classes[c].name);
+    return fj_extra_json(forks, joins, classes, d.QLen, d.RespT, d.Tput);
+}
+
+/**
  * Print an AvgResult as the parity table.
  *
  * Shared by every solver that returns `mva::AvgResult` -- MVA, NC, MAM and BA
@@ -1128,6 +1202,11 @@ void print_avg_table(const line::qn::NetworkStruct<T>& sn, const line::mva::AvgR
     // See `cache_extra_json`: the split is a solver result and the host has no
     // other channel back to its own Cache node.
     if (!r.cache.empty()) extra["Cache"] = cache_extra_json<T>(r.cache);
+    // getAvgFJTable's rows, for the reason the Cache block rides here: no other channel back to the host.
+    {
+        const line::reg::Json fjb = fj_extra_json(sn, r.fj);
+        if (!fjb.is_null()) extra["FJ"] = fjb;
+    }
 
     // Provenance of the solve, beside "avg" and keyed as the JAR CLI keys it, so
     // one host-side reduction reads both backends. `converged` is OMITTED when
@@ -1153,6 +1232,15 @@ void print_avg_table(const line::qn::NetworkStruct<T>& sn, const line::mva::AvgR
     }, extra, envelope);
 }
 
+/**
+ * Solve a Network model.json with SolverMVA and print its AvgTable.
+ *
+ * The columns and their order -- Station, JobClass, then QLen, Util, RespT,
+ * ResidT, ArvR, Tput -- are the ones `parity/compare_parity.py` parses, so the
+ * printed table is directly diffable against the MATLAB and Python rows. A
+ * (station, class) pair with no presence at all (every metric zero) is dropped,
+ * as `getAvgTable` drops its unvisited rows.
+ */
 template <class T>
 int solve_model_mva(const std::string& file, const Knobs& k) {
     line::qn::Network<T> net = read_model<T>(file);
@@ -1481,7 +1569,7 @@ int solve_model_jmt(const std::string& file, const Knobs& k, const std::string& 
     if (k.jmt_replications > 0) o.replications = k.jmt_replications;
     // AN EXPLICIT `jsim` IS ONE RUN, not the ensemble, so a count given with it would be dropped.
     if (k.jmt_replications > 0 && o.method == "jsim")
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--jmt-replications sizes the transient ensemble of --method default; --method jsim "
             "is a single JSIM run, so the count would be ignored rather than honoured");
     o.verbose = k.verbose;
@@ -1702,7 +1790,7 @@ template <class T>
 int solve_nc_cftp_avg(const line::qn::NetworkStruct<T>& sn, const line::nc::NcSolverOptions& opt,
                       const line::nc::NcCftpOptions& cftpopt) {
     if constexpr (!line::num_traits<T>::has_transcendental) {
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Arithmetic"},
             "the cftp methods draw random states and form the station balance functions in the "
             "log domain, neither of which exists in exact rational arithmetic; rerun with --arith "
             "double or --arith real");
@@ -1710,7 +1798,7 @@ int solve_nc_cftp_avg(const line::qn::NetworkStruct<T>& sn, const line::nc::NcSo
         // The run's own gates, in the run's order: the structural predicate
         // first, then the declared feature set.
         const std::string why = line::nc::solver_nc_cftp_supports(sn);
-        if (!why.empty()) throw line::UnsupportedError(why);
+        if (!why.empty()) throw line::UnsupportedError(line::ErrorKind{"Model"}, why);
         line::qn::feature_gate("SolverNC", line::qn::nc_feature_set(opt.method), sn);
         const line::nc::NcCftpSolution<T> s = line::nc::solver_nc_cftp(sn, opt, cftpopt);
         const line::mva::AvgResult<T> r =
@@ -1799,13 +1887,13 @@ int solve_model_nc(const std::string& file, const Knobs& k) {
  * rather than refuse at run time. `MamOptions`' tol, iter_max, space_max and
  * preserveDet keep their SolverOptions('MAM') defaults.
  */
+line::mam::MamOptions mam_options(const Knobs& k);
+
 template <class T>
 int solve_model_mam(const std::string& file, const Knobs& k) {
     line::qn::Network<T> net = read_model<T>(file);
-    line::mam::MamOptions opt;
-    if (!k.method.empty() && k.method != "default") opt.method = k.method;
-    if (k.tol >= 0.0) opt.tol = k.tol;
-    if (k.iter_max >= 0) opt.iter_max = k.iter_max;
+    // the shared builder, so --timescale/--slotlength and the fork-join knobs reach -a avg
+    const line::mam::MamOptions opt = mam_options(k);
     const line::mva::AvgResult<T> r = line::mam::solver_mam_run_analyzer(net.get_struct(), opt);
     const line::qn::NetworkStruct<T>& sn = net.get_struct();
 
@@ -1814,6 +1902,21 @@ int solve_model_mam(const std::string& file, const Knobs& k) {
                 line::util::method_type("MAM", r.actualmethod).c_str());
     print_avg_table<T>(sn, r);
     return 0;
+}
+
+/**
+ * The AgOptions a command line asks for.
+ *
+ * ONE PLACE, because there are three call sites (-a avg, -a cdf and the
+ * run_avg_engine views) and a knob added to only some of them is a knob that
+ * works or not depending on which view was asked for.
+ */
+void apply_ag_knobs(const Knobs& k, line::ag::AgOptions& opt) {
+    if (!k.method.empty() && k.method != "default") opt.method = k.method;
+    if (k.tol >= 0.0) opt.tol = k.tol;
+    if (k.iter_max >= 0) opt.iter_max = k.iter_max;
+    if (k.max_states > 0) opt.max_states = static_cast<std::size_t>(k.max_states);
+    if (!k.nonmkv.empty()) opt.nonmkv = k.nonmkv;
 }
 
 /**
@@ -1829,20 +1932,6 @@ int solve_model_mam(const std::string& file, const Knobs& k) {
  * resolves to inap inside the analyzer, as it does in every codebase. `--tol`
  * and `--iter_max` are the fixed point's, matching -s mam.
  */
-/**
- * The AgOptions a command line asks for.
- *
- * ONE PLACE, because there are three call sites (-a avg, -a cdf and the
- * run_avg_engine views) and a knob added to only some of them is a knob that
- * works or not depending on which view was asked for.
- */
-void apply_ag_knobs(const Knobs& k, line::ag::AgOptions& opt) {
-    if (!k.method.empty() && k.method != "default") opt.method = k.method;
-    if (k.tol >= 0.0) opt.tol = k.tol;
-    if (k.iter_max >= 0) opt.iter_max = k.iter_max;
-    if (k.max_states > 0) opt.max_states = static_cast<std::size_t>(k.max_states);
-}
-
 template <class T>
 int solve_model_ag(const std::string& file, const Knobs& k) {
     line::qn::Network<T> net = read_model<T>(file);
@@ -1883,8 +1972,12 @@ line::mam::MamOptions mam_options(const Knobs& k) {
     if (k.tol >= 0.0) opt.tol = k.tol;
     if (k.iter_max >= 0) opt.iter_max = k.iter_max;
     if (k.cutoff >= 0.0) opt.cutoff = static_cast<std::size_t>(k.cutoff);
+    if (!k.nonmkv.empty()) opt.nonmkv = k.nonmkv;
     if (k.fj_accuracy > 0) opt.fj_accuracy = static_cast<std::size_t>(k.fj_accuracy);
     if (!k.fj_tmode.empty()) opt.fj_tmode = k.fj_tmode;
+    if (k.sync_phases >= 0) opt.sync_phases = static_cast<std::size_t>(k.sync_phases);
+    if (k.mapmsg_quantization >= 0)
+        opt.mapmsg_quantization = static_cast<std::size_t>(k.mapmsg_quantization);
     if (!k.timescale.empty()) opt.timescale = k.timescale;
     if (k.slotlength > 0.0) opt.slotlength = k.slotlength;
     if (k.t1 >= 0.0) {
@@ -2269,15 +2362,6 @@ int solve_model_mam_internals(const std::string& file, const Knobs& k) {
     return 0;
 }
 
-/**
- * Solve a Network model.json with SolverBA and print the same table.
- *
- * A BOUND, not an estimate: `--method` names which side of which hierarchy is
- * wanted (`aba.upper`, `gb.lower`, ...) and `default` resolves to `gb.upper`,
- * as in the reference. `options.level` keeps its default of 2. The table is
- * therefore not comparable with an exact solver's row except as a bracket,
- * which is why the parity row is separate.
- */
 /** A JSON flag value, given inline or as the path of a file holding it. */
 line::reg::Json read_json_arg(const std::string& spec, const char* flag) {
     std::string text = spec;
@@ -2368,6 +2452,15 @@ void apply_ba_knobs(const Knobs& k, line::ba::BaOptions& opt) {
     if (!k.qrf_alpha.empty()) decode_qrf_alpha(k.qrf_alpha, opt);
 }
 
+/**
+ * Solve a Network model.json with SolverBA and print the same table.
+ *
+ * A BOUND, not an estimate: `--method` names which side of which hierarchy is
+ * wanted (`aba.upper`, `gb.lower`, ...) and `default` resolves to `gb.upper`,
+ * as in the reference. `options.level` keeps its default of 2. The table is
+ * therefore not comparable with an exact solver's row except as a bracket,
+ * which is why the parity row is separate.
+ */
 template <class T>
 int solve_model_ba(const std::string& file, const Knobs& k) {
     line::qn::Network<T> net = read_model<T>(file);
@@ -2913,7 +3006,7 @@ int solve_ctmc_prob(const line::qn::NetworkStruct<T>& sn, const line::ctmc::Ctmc
     const line::ctmc::CtmcSolution<T> d = line::ctmc::solver_ctmc_analyzer(sn, opt);
     line::qn::NetState<T> init;
     if (!line::ctmc::analyzer_detail::default_init_state(sn, init))
-        throw line::UnsupportedError(
+        throw line::InputError(line::ErrorKind{"Model"},
             "-a prob reports the probability of the model's DEFAULT INITIAL STATE, and this "
             "model's initial marking admits no state; check the class populations against their "
             "reference stations");
@@ -2991,14 +3084,6 @@ int solve_ctmc_prob(const line::qn::NetworkStruct<T>& sn, const line::ctmc::Ctmc
 }
 
 /**
- * `-a gen`: `getInfGen`, as Q in sparse triplets plus the synchronization list
- * its event filtration is indexed by.
- *
- * Q IS PRINTED SPARSELY. A generator's rows hold one entry per enabled
- * transition and the space can run to thousands of states, so the dense form
- * would be quadratic in a quantity that is linear in the model.
- */
-/**
  * The derived START/PREEMPT filtration as one JSON block per (station, class),
  * each carrying its own 0-based Station and Class beside the usual From/To/Rate
  * triplets. An all-zero block is omitted: on a model with no preemption that is
@@ -3032,6 +3117,14 @@ line::reg::Json aux_filt_json(const std::vector<std::vector<line::Matrix<T> > >&
     return blocks;
 }
 
+/**
+ * `-a gen`: `getInfGen`, as Q in sparse triplets plus the synchronization list
+ * its event filtration is indexed by.
+ *
+ * Q IS PRINTED SPARSELY. A generator's rows hold one entry per enabled
+ * transition and the space can run to thousands of states, so the dense form
+ * would be quadratic in a quantity that is linear in the model.
+ */
 template <class T>
 int solve_ctmc_gen(const line::qn::NetworkStruct<T>& sn, const line::ctmc::CtmcOptions& opt) {
     line::ctmc::CtmcOptions o = opt;
@@ -3241,7 +3334,7 @@ int solve_ctmc_sens(const line::qn::NetworkStruct<T>& sn, const line::ctmc::Ctmc
         }
     }
     if (params.empty())
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Analysis"},
             "-a sens found no exponential service rate to differentiate: every enabled "
             "(station, class) pair carries a non-exponential distribution, and replacing one with "
             "an exponential of the perturbed rate would change the model rather than a parameter "
@@ -3399,7 +3492,7 @@ int solve_ctmc_tran_reward(const line::qn::NetworkStruct<T>& sn,
                            const line::ctmc::CtmcOptions& opt, const Knobs& k) {
     if constexpr (!line::num_traits<T>::has_transcendental) {
         (void)sn; (void)opt; (void)k;
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Arithmetic"},
             "-a tranreward integrates the forward equation, which needs transcendental "
             "arithmetic; rerun with --arith double or --arith real");
     } else {
@@ -3810,8 +3903,37 @@ inline line::Matrix<double> parse_passage_set(const std::string& spec, const cha
 }
 
 /**
- * `-s ctmc -a firstpasst`: `@@SolverCTMC/getCdfFirstPassT(A, B)`, the first
- * passage time between two state sets the caller names. `--passage-into` is
+ * A `--passage-tset` list as a grid: comma-separated numbers, each as strtod
+ * reads it, so 'inf' names the ultimate probability. A NaN or an empty list is
+ * refused: neither is a time.
+ */
+std::vector<double> parse_passage_tset(const std::string& spec) {
+    std::vector<double> t;
+    std::size_t pos = 0;
+    while (pos <= spec.size()) {
+        std::size_t comma = spec.find(',', pos);
+        if (comma == std::string::npos) comma = spec.size();
+        std::string cell = spec.substr(pos, comma - pos);
+        const std::size_t b = cell.find_first_not_of(" \t");
+        const std::size_t e = cell.find_last_not_of(" \t");
+        cell = (b == std::string::npos) ? std::string() : cell.substr(b, e - b + 1);
+        if (cell.empty())
+            throw line::InputError("--passage-tset: an empty entry in '" + spec +
+                                   "'; give the times as 't1,t2,...', 'inf' allowed");
+        char* endp = nullptr;
+        const double v = std::strtod(cell.c_str(), &endp);
+        if (endp == cell.c_str() || *endp != '\0' || std::isnan(v))
+            throw line::InputError("--passage-tset: '" + cell + "' is not a time");
+        t.push_back(v);
+        pos = comma + 1;
+    }
+    return t;
+}
+
+/**
+ * `-s ctmc -a firstpasst`: `@@SolverCTMC/getCdfFirstPassT(A, B, C, tset)`, the
+ * first passage time between two state sets the caller names, optionally under
+ * a taboo set C (`--passage-taboo`) and on a grid of its own (`--passage-tset`). `--passage-into` is
  * required; an empty `--passage-from` starts from the conditional stationary
  * law on the complement of the target, as the reference does.
  */
@@ -3824,10 +3946,13 @@ int solve_ctmc_firstpasst(const line::qn::NetworkStruct<T>& sn,
             "as 1-based rows of the state space ('3,5') or as state rows ('0,2;1,1')");
     const line::Matrix<double> A = parse_passage_set(k.passage_from, "--passage-from");
     const line::Matrix<double> B = parse_passage_set(k.passage_into, "--passage-into");
+    const line::Matrix<double> C = parse_passage_set(k.passage_taboo, "--passage-taboo");
+    const std::vector<double> tset =
+        k.passage_tset.empty() ? std::vector<double>() : parse_passage_tset(k.passage_tset);
     const std::string method = k.passage_method.empty() ? "expm" : k.passage_method;
 
     const line::ctmc::CtmcFirstPassage fp =
-        line::ctmc::ctmc_cdf_firstpasst<T>(sn, opt, A, B, method);
+        line::ctmc::ctmc_cdf_firstpasst<T>(sn, opt, A, B, C, tset, method);
 
     if (g_json_output) {
         line::reg::Json p = line::reg::Json::object();
@@ -3841,13 +3966,21 @@ int solve_ctmc_firstpasst(const line::qn::NetworkStruct<T>& sn,
         for (std::size_t i : fp.target) tgt.push_back(static_cast<double>(i));
         p["source"] = src;
         p["target"] = tgt;
+        line::reg::Json tab = line::reg::Json::array();
+        for (std::size_t i : fp.taboo) tab.push_back(static_cast<double>(i));
+        p["taboo"] = tab;
+        p["reachprob"] = fp.reachprob;
+        p["tabooprob"] = fp.tabooprob;
         emit_analysis<T>("firstpasst", p, method);
         return 0;
     }
     std::printf("SolverCTMC arith=%s method=%s getCdfFirstPassT\n",
                 line::num_traits<T>::name(), method.c_str());
-    std::printf("source states: %zu%s, target states: %zu\n", fp.source.size(),
-                fp.source.empty() ? " (conditional stationary law)" : "", fp.target.size());
+    std::printf("source states: %zu%s, target states: %zu, taboo states: %zu\n",
+                fp.source.size(), fp.source.empty() ? " (conditional stationary law)" : "",
+                fp.target.size(), fp.taboo.size());
+    std::printf("P(target first) = %.10g, P(taboo first) = %.10g\n", fp.reachprob,
+                fp.tabooprob);
     std::printf("%14s %14s %14s\n", "Time", "F(t)", "f(t)");
     for (std::size_t j = 0; j < fp.t.size(); j += 111)
         std::printf("%14.8g %14.10g %14.10g\n", fp.t[j], fp.F[j], fp.f[j]);
@@ -3873,10 +4006,11 @@ int solve_ctmc_firstpasst_moments(const line::qn::NetworkStruct<T>& sn,
             "it as 1-based rows of the state space ('3,5') or as state rows ('0,2;1,1')");
     const line::Matrix<double> A = parse_passage_set(k.passage_from, "--passage-from");
     const line::Matrix<double> B = parse_passage_set(k.passage_into, "--passage-into");
+    const line::Matrix<double> C = parse_passage_set(k.passage_taboo, "--passage-taboo");
     const std::size_t nmax = (k.passage_orders > 0) ? k.passage_orders : 3;
 
     const line::ctmc::CtmcFirstPassageMoments<T> fm =
-        line::ctmc::ctmc_firstpasst_moments<T>(sn, opt, A, B, nmax);
+        line::ctmc::ctmc_firstpasst_moments<T>(sn, opt, A, B, nmax, C);
 
     if (g_json_output) {
         line::reg::Json p = line::reg::Json::object();
@@ -3899,34 +4033,27 @@ int solve_ctmc_firstpasst_moments(const line::qn::NetworkStruct<T>& sn,
         for (std::size_t i : fm.target) tgt.push_back(static_cast<double>(i));
         p["source"] = src;
         p["target"] = tgt;
+        line::reg::Json tab = line::reg::Json::array(), pr = line::reg::Json::array();
+        for (std::size_t i : fm.taboo) tab.push_back(static_cast<double>(i));
+        for (std::size_t i = 0; i < fm.p.size(); ++i)
+            pr.push_back(line::num_traits<T>::to_double(fm.p[i]));
+        p["taboo"] = tab;
+        p["p"] = pr;
         emit_analysis<T>("firstpasstmom", p, "moments");
         return 0;
     }
     std::printf("SolverCTMC arith=%s getFirstPassTMoments\n", line::num_traits<T>::name());
-    std::printf("source states: %zu%s, target states: %zu\n", fm.source.size(),
-                fm.source.empty() ? " (conditional stationary law)" : "", fm.target.size());
+    std::printf("source states: %zu%s, target states: %zu, taboo states: %zu\n",
+                fm.source.size(), fm.source.empty() ? " (conditional stationary law)" : "",
+                fm.target.size(), fm.taboo.size());
+    if (!fm.taboo.empty())
+        std::printf("moments are CONDITIONAL on entering the target before the taboo set\n");
     std::printf("%8s %20s\n", "Order", "Moment");
     for (std::size_t i = 0; i < fm.m.size(); ++i)
         std::printf("%8zu %20.10g\n", i + 1, line::num_traits<T>::to_double(fm.m[i]));
     return 0;
 }
 
-/**
- * Solve a Network model.json with SolverCTMC and print what `-a` asked for.
- *
- * EXACT, and the only ported solver that is exact on a non-product-form model:
- * it enumerates the state space and solves pi Q = 0, so the numbers are the
- * chain's own and not an approximation of them. The price is the state space,
- * which is why an OPEN model needs `--cutoff`: without a bound on the open
- * population the chain is infinite. The banner reports the cutoff that was used,
- * because a truncated chain's answer is not the model's answer without it.
- *
- * Every arithmetic backend runs the stationary analyses: the generator assembly
- * and the stationary solve are field operations throughout, so `--arith exact`
- * returns the exact rational stationary law of a chain with rational rates. The
- * transient ones refuse by name under exact, since a forward integration, an
- * exponential clock and a matrix exponential are all transcendental.
- */
 /**
  * `--rate-sched`: the JSON schedule, inline or from a file, resolved against the
  * model so that a station or class may be named rather than numbered.
@@ -3996,6 +4123,22 @@ std::vector<line::ctmc::CtmcRateSched> parse_rate_sched(const std::string& arg,
     return out;
 }
 
+/**
+ * Solve a Network model.json with SolverCTMC and print what `-a` asked for.
+ *
+ * EXACT, and the only ported solver that is exact on a non-product-form model:
+ * it enumerates the state space and solves pi Q = 0, so the numbers are the
+ * chain's own and not an approximation of them. The price is the state space,
+ * which is why an OPEN model needs `--cutoff`: without a bound on the open
+ * population the chain is infinite. The banner reports the cutoff that was used,
+ * because a truncated chain's answer is not the model's answer without it.
+ *
+ * Every arithmetic backend runs the stationary analyses: the generator assembly
+ * and the stationary solve are field operations throughout, so `--arith exact`
+ * returns the exact rational stationary law of a chain with rational rates. The
+ * transient ones refuse by name under exact, since a forward integration, an
+ * exponential clock and a matrix exponential are all transcendental.
+ */
 template <class T>
 int solve_model_ctmc(const std::string& file, const Knobs& k, const std::string& analysis) {
     line::qn::Network<T> net = read_model<T>(file);
@@ -4004,6 +4147,7 @@ int solve_model_ctmc(const std::string& file, const Knobs& k, const std::string&
     if (k.cutoff >= 0.0) opt.cutoff = k.cutoff;
     opt.cutoff_mat = k.cutoff_mat;
     opt.force = k.force;
+    if (!k.nonmkv.empty()) opt.nonmkv = k.nonmkv;
     if (k.timestep > 0.0) opt.timestep = k.timestep;  // `--timestep`, the fixed output grid
     // `--transient-method` and its two tolerances, `options.config` of the
     // reference's transient analyzer. The analyzer validates the name.
@@ -4040,7 +4184,7 @@ int solve_model_ctmc(const std::string& file, const Knobs& k, const std::string&
     // static_asserts are behind if-constexpr so the refusal is a message rather
     // than a compile error in the exact instantiation.
     if constexpr (!line::num_traits<T>::has_transcendental) {
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Arithmetic"},
             "the -a " + analysis +
             " analysis integrates the forward equation, draws exponential clocks or takes a matrix "
             "exponential, none of which exists in exact rational arithmetic; rerun with --arith "
@@ -4252,6 +4396,7 @@ int solve_model_ssa(const std::string& file, const Knobs& k) {
     if (k.samples) opt.samples = k.samples;
     if (k.seed) opt.seed = k.seed;
     if (k.warmupfrac >= 0.0) opt.warmupfrac = k.warmupfrac;
+    if (k.cutoff >= 0.0) opt.cutoff = k.cutoff;
     // The cache write-back is COLLECTED HERE, not only on the `-a node` path:
     // the realized hit and miss shares are what the sample path measured, and
     // `-a avg` is the arm MATLAB's lang='cpp' bridge calls. Without it
@@ -4326,6 +4471,7 @@ inline line::fluid::FluidOptions fluid_options(const Knobs& k) {
     if (k.iter_tol >= 0.0) opt.iter_tol = k.iter_tol;
     if (k.iter_max >= 0) opt.iter_max = static_cast<std::size_t>(k.iter_max);
     if (k.t1 >= 0.0) opt.timespan_end = k.t1;
+    if (!k.nonmkv.empty()) opt.nonmkv = k.nonmkv;
     // `pstar_set` is what makes the smoothing active under a method that did
     // not ask for it by name, exactly as `options.config.pstar` does in the
     // reference: setting the exponent alone would leave `-a avg` integrating
@@ -4334,6 +4480,7 @@ inline line::fluid::FluidOptions fluid_options(const Knobs& k) {
         opt.pstar = k.pstar;
         opt.pstar_set = true;
     }
+    if (!k.fluid_boundary.empty()) opt.fluid_boundary = k.fluid_boundary;
     return opt;
 }
 
@@ -4399,6 +4546,8 @@ int solve_model_fluid(const std::string& file, const Knobs& k) {
     std::printf("SolverFluid arith=%s method=%s type=%s iters=%zu\n", line::num_traits<T>::name(),
                 r.method.c_str(),
                 line::util::method_type("FLD", r.method).c_str(), r.iters);
+    // On stderr, for the reason the AvgResult printer gives (print_avg_table).
+    if (!r.warning.empty()) std::fprintf(stderr, "Warning: %s\n", r.warning.c_str());
     // The residence-time conversion the SSA arm above applies, for the same
     // reason: neither analyzer produces a per-job residence time, and
     // `sn_get_residt_from_respt` derives one from RN and the visit ratios.
@@ -4413,6 +4562,10 @@ int solve_model_fluid(const std::string& file, const Knobs& k) {
     const line::Matrix<T> AN = line::mva::sn_get_arvr_from_tput<T>(snflow, to_matrix<T>(r.TN));
     line::reg::Json extra = line::reg::Json::object();
     if (!cache.empty()) extra["Cache"] = cache_extra_json<T>(cache);
+    if (!r.fj.empty()) {
+        const line::reg::Json fjb = fj_extra_json(sn, r.fj);
+        if (!fjb.is_null()) extra["FJ"] = fjb;
+    }
     emit_avg_table<T>(sn, r.method, [&](std::size_t i, std::size_t c) {
         AvgRow row;
         row.q = r.QN(i, c);
@@ -4453,7 +4606,7 @@ int solve_model_fluid_statevec(const std::string& file, const Knobs& k) {
     const line::fluid::FluidSolution r = line::fluid::solver_fluid_run_analyzer(net.get_struct(), opt);
     const line::qn::NetworkStruct<T>& sn = net.get_struct();
     if (r.xvec.empty())
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Analysis"},
             "-a statevec reports the converged ODE state and this solve produced none; the rmf "
             "and closing branches integrate a drift and fill it, so a branch that returns means "
             "directly has no state vector to report");
@@ -4514,22 +4667,36 @@ int solve_model_fluid_statevec(const std::string& file, const Knobs& k) {
     return 0;
 }
 
-/**
- * Solve an ENVIRONMENT model.json with SolverENV and print the same average
- * table every other arm prints.
- *
- * THE COLUMNS ARE THE REFERENCE'S, INCLUDING THE TWO IT LEAVES EMPTY.
- * `@@SolverENV/getEnsembleAvg` returns Q, U and T from the coupling, sets
- * `WNclass = QNclass ./ TNclass` and returns `RNclass` and `ANclass` as NaN --
- * ENV blends per-stage metrics over the environment process and computes no
- * response time or arrival rate at all. Printing Q/T under RespT here would
- * invent a number the reference declines to give, so RespT and ArvR are NaN and
- * ResidT carries the Little's-law ratio, exactly as MATLAB's table does.
- *
- * The station and class names come from stage 1. The mean-field coupling
- * already refuses an environment whose stages disagree on the station or class
- * count, so any stage names the same rows.
- */
+/** `--env-init`: a comma-separated probability per stage, checked by the coupling. */
+inline std::vector<double> parse_env_init(const std::string& spec) {
+    std::vector<double> p;
+    std::size_t pos = 0;
+    while (pos <= spec.size()) {
+        std::size_t comma = spec.find(',', pos);
+        if (comma == std::string::npos) comma = spec.size();
+        const std::string cell = spec.substr(pos, comma - pos);
+        char* endp = nullptr;
+        const double v = std::strtod(cell.c_str(), &endp);
+        if (cell.empty() || endp == cell.c_str() || *endp != '\0' || !std::isfinite(v))
+            throw line::InputError("--env-init: '" + cell + "' in '" + spec +
+                                   "' is not a probability; give one per stage, as 'p1,p2,...'");
+        p.push_back(v);
+        pos = comma + 1;
+    }
+    return p;
+}
+
+/** A per-stage vector on the ENV banner, as `[a b c]` with %g cells. */
+inline std::string env_vector_text(const std::vector<double>& v) {
+    std::string s = "[";
+    char buf[64];
+    for (std::size_t i = 0; i < v.size(); ++i) {
+        std::snprintf(buf, sizeof buf, "%s%.6g", i ? " " : "", v[i]);
+        s += buf;
+    }
+    return s + "]";
+}
+
 /**
  * Run the coupling `o.method` names, at the arithmetic the caller asked for.
  *
@@ -4558,6 +4725,22 @@ inline line::env::EnvAnalyzerSolution<double> env_run(line::env::Environment<dou
     return line::env::solver_env(e, o);
 }
 
+/**
+ * Solve an ENVIRONMENT model.json with SolverENV and print the same average
+ * table every other arm prints.
+ *
+ * THE COLUMNS ARE THE REFERENCE'S, INCLUDING THE TWO IT LEAVES EMPTY.
+ * `@@SolverENV/getEnsembleAvg` returns Q, U and T from the coupling, sets
+ * `WNclass = QNclass ./ TNclass` and returns `RNclass` and `ANclass` as NaN --
+ * ENV blends per-stage metrics over the environment process and computes no
+ * response time or arrival rate at all. Printing Q/T under RespT here would
+ * invent a number the reference declines to give, so RespT and ArvR are NaN and
+ * ResidT carries the Little's-law ratio, exactly as MATLAB's table does.
+ *
+ * The station and class names come from stage 1. The mean-field coupling
+ * already refuses an environment whose stages disagree on the station or class
+ * count, so any stage names the same rows.
+ */
 template <class T>
 int solve_model_env(const std::string& file, const Knobs& k) {
     line::env::Environment<T> e = read_env_model<T>(file);
@@ -4587,6 +4770,13 @@ int solve_model_env(const std::string& file, const Knobs& k) {
     // hosts refused lang='cpp' for.
     if (!k.stage_solver.empty()) opt.stage_solver = k.stage_solver;
     if (k.cutoff >= 0.0) opt.stage_cutoff = k.cutoff;
+    // Method 'occupation' reads SolverENV's OWN timespan, unbounded unless
+    // --tspan names a horizon, and its initial stage law.
+    if (k.t1 >= 0.0) {
+        opt.env_timespan_start = k.t0;
+        opt.env_timespan_end = k.t1;
+    }
+    if (!k.env_init.empty()) opt.env_init = parse_env_init(k.env_init);
 
     // UNQUALIFIED, so the double overload above wins for T = double: naming the
     // template explicitly would send every arithmetic to the state-vector
@@ -4608,6 +4798,13 @@ int solve_model_env(const std::string& file, const Knobs& k) {
     if (r.method == "avg" || r.method == "dec")
         std::printf("SolverENV arith=%s method=%s stages=%zu (closed-form limit)\n",
                     line::num_traits<T>::name(), r.method.c_str(), e.nstages());
+    else if (r.method == "occupation")
+        // `getStageOccupation` rides on the banner, one value per stage, as the
+        // occupation weights are what the table below is blended with.
+        std::printf("SolverENV arith=%s method=%s stages=%zu occupation=%s weight=%s\n",
+                    line::num_traits<T>::name(), r.method.c_str(), e.nstages(),
+                    env_vector_text(r.limit.occupation).c_str(),
+                    env_vector_text(r.limit.occupation_weight).c_str());
     else if (r.method == "statevec")
         std::printf("SolverENV arith=%s method=%s stages=%zu horizon=%.6g iters=%d%s\n",
                     line::num_traits<T>::name(), r.method.c_str(), e.nstages(), opt.timespan_end,
@@ -4625,6 +4822,11 @@ int solve_model_env(const std::string& file, const Knobs& k) {
     // envelope for a host and prints as its own rows for a reader.
     line::reg::Json extra = line::reg::Json::object();
     if (!r.cache.empty()) extra["Cache"] = cache_extra_json<T>(r.cache);
+    if (r.method == "occupation") {
+        // `getStageOccupation`, keyed as the reference stores it in `result`.
+        extra["Occupation"] = vector_json<double>(r.limit.occupation);
+        extra["OccupationWeight"] = vector_json<double>(r.limit.occupation_weight);
+    }
     emit_avg_table<T>(
         sn, r.method,
         [&](std::size_t i, std::size_t c) {
@@ -4661,7 +4863,7 @@ int solve_model_fluid_var(const std::string& file, const Knobs& k) {
     const line::qn::NetworkStruct<T>& sn = net.get_struct();
     const line::fluid::FluidSolution r = line::fluid::solver_fluid_run_analyzer(sn, opt);
     if (!r.has_moments)
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Analysis"},
             "-a var needs a fluid method that computes a second moment: 'minnormal', 'refined' or "
             "'dae' for the stationary covariance, 'kp' for the covariance along the trajectory. "
             "The '" +
@@ -4730,8 +4932,8 @@ int solve_model_fluid_odes(const std::string& file, const Knobs& k) {
         // LaTeX, so it carries backslashes and newlines that a host reading raw
         // stdout would have to re-parse out of the surrounding table.
         p["latex"] = tex;
-        emit_analysis<T>("odes", p,
-                         line::fluid::detail::fluid_resolve_method(sn, opt.method, opt));
+        // the exporter reads the method UNRESOLVED (default exports matrix), so report that, not the runner's pick
+        emit_analysis<T>("odes", p, (opt.method.empty() || opt.method == "default") ? "matrix" : opt.method);
         return 0;
     }
     std::printf("%s\n", tex.c_str());
@@ -4836,7 +5038,7 @@ int solve_model_fluid_tranvar(const std::string& file, const Knobs& k) {
     const line::qn::NetworkStruct<T>& sn = net.get_struct();
     const line::fluid::FluidKpTransient tr = line::fluid::solver_fluid_tran_avg_var(sn, opt);
     if (tr.t.empty())
-        throw line::UnsupportedError("-a tranvar produced no trajectory points");
+        throw line::UnsupportedError(line::ErrorKind{"Analysis"}, "-a tranvar produced no trajectory points");
 
     if (g_json_output) {
         line::reg::Json p = line::reg::Json::object();
@@ -4914,7 +5116,10 @@ int solve_model_fluid_tran(const std::string& file, const Knobs& k) {
     const line::qn::NetworkStruct<T>& sn = net.get_struct();
     const std::vector<line::fluid::FluidTranPoint> tr =
         line::fluid::solver_fluid_run_transient(sn, opt);
-    if (tr.empty()) throw line::UnsupportedError("-a tran produced no trajectory points");
+    if (tr.empty()) throw line::UnsupportedError(line::ErrorKind{"Analysis"}, "-a tran produced no trajectory points");
+    // the banner names the method that integrated: 'dae' keeps its own trajectory, every other one is 'closing'
+    const std::string tran_method =
+        line::fluid::detail::fluid_unqualify(opt.method) == "dae" ? std::string("dae") : std::string("closing");
 
     if (g_json_output) {
         line::reg::Json p = line::reg::Json::object();
@@ -4947,11 +5152,11 @@ int solve_model_fluid_tran(const std::string& file, const Knobs& k) {
                 arr.push_back(e);
             }
         p["curves"] = arr;
-        emit_analysis<T>("tran", p, "closing");
+        emit_analysis<T>("tran", p, tran_method);
         return 0;
     }
-    std::printf("SolverFluid arith=%s method=closing tspan=[0,%g] points=%zu\n",
-                line::num_traits<T>::name(), tr.back().t, tr.size());
+    std::printf("SolverFluid arith=%s method=%s tspan=[0,%g] points=%zu\n",
+                line::num_traits<T>::name(), tran_method.c_str(), tr.back().t, tr.size());
     std::printf("%-16s %-14s %12s %12s %12s %12s\n", "Station", "JobClass", "Time", "QLen", "Util",
                 "Tput");
     for (std::size_t i = 0; i < sn.nstations; ++i)
@@ -5087,20 +5292,20 @@ int solve_model_fluid_aoi(const std::string& file, const Knobs& k) {
     const line::qn::NetworkStruct<T>& sn = net.get_struct();
     const line::fluid::AoiTopology top = line::fluid::aoi_is_aoi(sn);
     if (!top.ok)
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Analysis"},
             "-a aoi reports the age of a status-update system and needs the topology the age laws "
             "are defined for: " +
             (top.error.empty() ? std::string("this model is not one") : top.error));
     line::fluid::FluidOptions opt = fluid_options(k);
     const std::string requested = line::fluid::detail::fluid_unqualify(opt.method);
     if (requested != "default" && requested != "mfq")
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Analysis"},
             "-a aoi is the AoI branch of the 'mfq' method; '" + requested +
             "' integrates the mean-field drift and carries no age process");
     opt.method = "mfq";
     const line::fluid::FluidSolution r = line::fluid::solver_fluid_run_analyzer(sn, opt);
     if (!r.has_aoi)
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Analysis"},
             "-a aoi: the 'mfq' method did not take its AoI branch on this model");
 
     // The grid `getCdfAoI` builds when the caller names no time points: five
@@ -5165,7 +5370,7 @@ int solve_model_fluid_aoi(const std::string& file, const Knobs& k) {
 template <class T>
 int solve_model_prob(const std::string& file, const Knobs& k) {
     if constexpr (!line::num_traits<T>::has_transcendental) {
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Arithmetic"},
             "the -a prob analysis fits a binomial/product-form law and needs transcendental "
             "arithmetic; rerun with --arith double or --arith real");
     } else {
@@ -5230,7 +5435,7 @@ int solve_model_prob(const std::string& file, const Knobs& k) {
 template <class T>
 int solve_model_marg(const std::string& file, const Knobs& k) {
     if constexpr (!line::num_traits<T>::has_transcendental) {
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Arithmetic"},
             "the -a marg analysis fits a binomial / Poisson / geometric law and needs "
             "transcendental arithmetic; rerun with --arith double or --arith real");
     } else {
@@ -5323,24 +5528,6 @@ int solve_model_marg(const std::string& file, const Knobs& k) {
 }
 
 /**
- * `-a normconst`: `@@SolverMVA/getProbNormConstAggr` and `@@SolverNC`'s.
- *
- * ONE ANALYSIS, TWO SOLVERS, AND THEY DO NOT COMPUTE IT THE SAME WAY. The NC
- * arm reads the constant its own solve already formed. The MVA arm RE-ENTERS the
- * analyzer at method='exact', as the reference does, because only the exact MVA
- * recursion carries a G: an AMVA solve has none, and reporting the requested
- * method's number would attribute the constant to an algorithm that never
- * produced one. That re-entry is why this is a separate `-a` and not a field on
- * the `-s mva` banner, where it would charge every average solve for a second
- * exact one.
- *
- * WHAT A MODEL WITH NO CONSTANT REPORTS IS THE ANALYZER'S OWN ANSWER, not a
- * substitution made here, and the two cases differ: the branches that form no G
- * at all -- MVAC, the LCFS chain -- set lG to NaN at the source and print nan,
- * while the open-queue closed forms report lG = 0 exactly as
- * solver_mva_qsys_analyzer.m:54,96,235 does. Neither is edited on the way out.
- */
-/**
  * Mean busy period of a named subnetwork, Daduna (J. ACM 35(3), 1988).
  *
  * The transform `solver_nc_busyp` has been in the port since it landed, and
@@ -5398,6 +5585,24 @@ int solve_model_nc_busyp(const std::string& file, const Knobs& k) {
     return 0;
 }
 
+/**
+ * `-a normconst`: `@@SolverMVA/getProbNormConstAggr` and `@@SolverNC`'s.
+ *
+ * ONE ANALYSIS, TWO SOLVERS, AND THEY DO NOT COMPUTE IT THE SAME WAY. The NC
+ * arm reads the constant its own solve already formed. The MVA arm RE-ENTERS the
+ * analyzer at method='exact', as the reference does, because only the exact MVA
+ * recursion carries a G: an AMVA solve has none, and reporting the requested
+ * method's number would attribute the constant to an algorithm that never
+ * produced one. That re-entry is why this is a separate `-a` and not a field on
+ * the `-s mva` banner, where it would charge every average solve for a second
+ * exact one.
+ *
+ * WHAT A MODEL WITH NO CONSTANT REPORTS IS THE ANALYZER'S OWN ANSWER, not a
+ * substitution made here, and the two cases differ: the branches that form no G
+ * at all -- MVAC, the LCFS chain -- set lG to NaN at the source and print nan,
+ * while the open-queue closed forms report lG = 0 exactly as
+ * solver_mva_qsys_analyzer.m:54,96,235 does. Neither is edited on the way out.
+ */
 template <class T>
 int solve_model_normconst(const std::string& file, const Knobs& k, const std::string& solver) {
     line::qn::Network<T> net = read_model<T>(file);
@@ -5461,7 +5666,7 @@ line::nc::MarginalState nc_declared_marginal(const line::qn::NetworkStruct<T>& s
 template <class T>
 int solve_model_nc_prob(const std::string& file, const Knobs& k) {
     if constexpr (!line::num_traits<T>::has_transcendental) {
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Arithmetic"},
             "the -s nc -a prob analysis exponentiates a difference of log normalizing constants "
             "and needs transcendental arithmetic; rerun with --arith double or --arith real");
     } else {
@@ -5513,17 +5718,12 @@ int solve_model_nc_prob(const std::string& file, const Knobs& k) {
                     static_cast<int>(std::llround(line::num_traits<T>::to_double(m.nir[c])));
         }
 
-        // THE SOLVE'S lG IS NOT THIS lG, and handing it over here was wrong.
-        // `solver_nc_solve` normalizes the SEIDMANN-REDUCED model -- a
-        // multiserver station enters as demand/c with the residual folded into
-        // the delay -- while the probability identity F_i G_{-i} / G needs the
-        // constant of the load-dependent lattice mu(n) = min(n, c) that F_i and
-        // G_{-i} are themselves computed on. Mixing the two scaled every
-        // probability of a model with a multiserver station by one common
-        // factor: on the 2-job Delay -> PS -> PS(c=2) chain the three stations
-        // came back 0.17225 / 0.68900 / 0.32536 against the exact 0.18 / 0.72 /
-        // 0.34, and the error is invisible on a single-server model because
-        // there the two constants coincide. `solver_nc_margaggr` computes its
+        // THE SOLVE'S lG IS NOT THIS lG. `solver_nc_solve` normalizes the
+        // SEIDMANN-REDUCED model -- a multiserver station enters as demand/c
+        // with the residual folded into the delay -- while the probability
+        // identity F_i G_{-i} / G needs the constant of the load-dependent
+        // lattice mu(n) = min(n, c) that F_i and G_{-i} are computed on. The two
+        // coincide only without multiservers. `solver_nc_margaggr` computes its
         // own, once, for every station -- which is the reference's
         // `logNormConstAggr` caching, not a per-station resolve.
         // THREE OF THE FOUR VIEWS NEED A LOAD-DEPENDENT NORMALIZING CONSTANT
@@ -5633,7 +5833,7 @@ int solve_model_nc_sysmarg(const std::string& file, const Knobs& k) {
     for (std::size_t r = 0; r < sn.nclasses; ++r) {
         const double pop = sn.classes[r].population;
         if (!std::isfinite(pop))
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"OpenClass"},
                 "getProbSysMarg requires a closed model: the joint law of the total queue lengths "
                 "is not defined when a class has an infinite population");
         Ntot += pop;
@@ -5778,7 +5978,7 @@ int solve_model_nc_marg(const std::string& file, const Knobs& k) {
 template <class T>
 int solve_model_nc_cdf(const std::string& file, const Knobs& k) {
     if constexpr (!line::num_traits<T>::has_transcendental) {
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Arithmetic"},
             "the -s nc -a cdf analysis evaluates the sojourn law on a logarithmic time grid and "
             "inverts a generating function; it needs transcendental arithmetic, so rerun with "
             "--arith double or --arith real");
@@ -6033,11 +6233,11 @@ inline line::ldes::LdesResult ldes_run(const std::string& file,
                                       const std::vector<std::string>& extra) {
     const line::ldes::LdesResult r = line::ldes::solver_ldes_text(ldes_document(file), o, extra);
     if (r.timed_out)
-        throw line::NumericError(
+        throw line::ExternalError(line::ErrorKind{"LDES"},
             "SolverLDES exceeded its wall-clock budget (--ldes-maxtime) and was terminated before "
             "it wrote a result; raise the budget or lower --samples");
     if (r.station_names.empty())
-        throw line::NumericError(
+        throw line::ExternalError(line::ErrorKind{"LDES"},
             "SolverLDES: the engine reported no station names, so its metrics cannot be labelled; "
             "the run produced no result document");
     return r;
@@ -6114,6 +6314,11 @@ int solve_model_ldes_avg(const std::string& file, const Knobs& k) {
         extra["fcr"] = f;
     }
     if (!r.DropRateJoin.empty()) extra["DropRateJoin"] = matrix_json<double>(r.DropRateJoin);
+    if (!r.fj_forks.empty()) {
+        const line::reg::Json fjb =
+            fj_extra_json(r.fj_forks, r.fj_joins, r.class_names, r.FJQLen, r.FJRespT, r.FJTput);
+        if (!fjb.is_null()) extra["FJ"] = fjb;
+    }
     if (!r.cache_metrics.empty()) {
         line::reg::Json cm = line::reg::Json::object();
         for (std::map<std::string, line::ldes::LdesCacheMetrics>::const_iterator it =
@@ -6231,7 +6436,7 @@ int solve_model_ldes_tran(const std::string& file, const Knobs& k) {
     extra.push_back("--trajectory");
     const line::ldes::LdesResult r = ldes_run(file, o, extra);
     if (r.t.empty() || r.QNt.empty())
-        throw line::NumericError(
+        throw line::ExternalError(line::ErrorKind{"LDES"},
             "SolverLDES -a tran produced no trajectory: the engine ran but recorded no bucket over "
             "[" + line::ldes::detail::shortest(k.t0) + "," +
             line::ldes::detail::shortest(k.t1) + "]");
@@ -6325,7 +6530,7 @@ int solve_model_ldes_cdf(const std::string& file, const Knobs& k, const char* ke
     extra.push_back("--respt-samples");
     const line::ldes::LdesResult r = ldes_run(file, o, extra);
     if (r.respTimeSamples.empty())
-        throw line::NumericError(
+        throw line::ExternalError(line::ErrorKind{"LDES"},
             "SolverLDES -a cdf needs the per-job response times the engine records under "
             "--respt-samples and the run returned none; raise --samples so completions are "
             "observed at all");
@@ -6409,7 +6614,7 @@ int solve_model_ldes_sample(const std::string& file, const Knobs& k) {
     extra.push_back("--trajectory");
     const line::ldes::LdesResult r = ldes_run(file, o, extra);
     if (r.t.empty() || r.QNt.empty())
-        throw line::NumericError(
+        throw line::ExternalError(line::ErrorKind{"LDES"},
             "SolverLDES -a sample produced no trajectory over [0," +
             line::ldes::detail::shortest(o.t1) + "]");
 
@@ -6488,7 +6693,7 @@ int solve_model_ldes_reward(const std::string& file, const Knobs& k) {
     extra.push_back("--export-histogram");
     const line::ldes::LdesResult r = ldes_run(file, o, extra);
     if (r.histogram_space.empty() || r.histogram_time.empty())
-        throw line::NumericError(
+        throw line::ExternalError(line::ErrorKind{"LDES"},
             "SolverLDES -a reward needs the joint-state residence-time histogram the engine "
             "exports under --export-histogram and the run returned none");
 
@@ -6496,7 +6701,7 @@ int solve_model_ldes_reward(const std::string& file, const Knobs& k) {
     for (std::size_t s = 0; s < r.histogram_time.rows(); ++s)
         for (std::size_t c = 0; c < r.histogram_time.cols(); ++c) total += r.histogram_time(s, c);
     if (!(total > 0.0))
-        throw line::NumericError(
+        throw line::NumericError(line::ErrorKind{"Degenerate"},
             "SolverLDES -a reward: the state histogram carries no residence time, so no state "
             "distribution can be formed from it");
 
@@ -6586,11 +6791,11 @@ int solve_model_ldes_prob(const std::string& file, const Knobs& k) {
     const line::Matrix<double>& space = res.histogram_space;
     const line::Matrix<double>& tm = res.histogram_time;
     if (space.empty() || tm.empty())
-        throw line::NumericError(
+        throw line::ExternalError(line::ErrorKind{"LDES"},
             "SolverLDES -a prob needs the joint-state residence-time histogram the engine exports "
             "under --export-histogram and the run returned none");
     if (space.cols() < M * R)
-        throw line::NumericError("SolverLDES: the state histogram holds " +
+        throw line::ExternalError(line::ErrorKind{"LDES"}, "SolverLDES: the state histogram holds " +
                                  std::to_string(space.cols()) + " columns, fewer than the " +
                                  std::to_string(M * R) + " of " + std::to_string(M) +
                                  " stations by " + std::to_string(R) + " classes");
@@ -6601,7 +6806,7 @@ int solve_model_ldes_prob(const std::string& file, const Knobs& k) {
         for (std::size_t c = 0; c < tm.cols(); ++c) dwell[s] += tm(s, c);
     for (double d : dwell) total += d;
     if (!(total > 0.0))
-        throw line::NumericError(
+        throw line::NumericError(line::ErrorKind{"Degenerate"},
             "SolverLDES -a prob: the state histogram carries no residence time, so no state "
             "probability can be formed from it");
 
@@ -6689,7 +6894,7 @@ int solve_model_ldes(const std::string& file, const Knobs& k, const std::string&
     if (analysis == "sample") return solve_model_ldes_sample(file, k);
     if (analysis == "reward") return solve_model_ldes_reward(file, k);
     if (analysis == "prob") return solve_model_ldes_prob(file, k);
-    throw line::UnsupportedError(
+    throw line::UnsupportedError(line::ErrorKind{"Analysis"},
         "SolverLDES ports -a avg (getAvg) and its four views -a node, -a sys, -a chain and "
         "-a nodechain, -a tran (getTranAvg), -a cdf / cdf-passt / "
         "tran-cdf-respt / tran-cdf-passt (the empirical passage law, one measurement under the "
@@ -6729,6 +6934,8 @@ struct AutoPlan {
     std::vector<std::string> order;  ///< CLI solver method names, chosen first
     std::string method;              ///< the method the chosen engine runs, "" for its default
     std::string note;                ///< what the ranking preferred and this port cannot build
+    /** Per entry of `order`, the `--stage-solver` of an Environment candidate; "" elsewhere. */
+    std::vector<std::string> stage;
 };
 
 /** The CLI method name of a method family, or a refusal naming what the family needs. */
@@ -6742,7 +6949,7 @@ std::string auto_cli_token_of_family(const std::string& fam) {
         // whenever the machine has one and refuses -- naming what is missing --
         // when it does not, rather than diverting to a different simulator.
         if (!line::ldes::ldes_is_available())
-            throw line::UnsupportedError(
+            throw line::ExternalError(line::ErrorKind{"LDES"},
                 "--method ldes names the discrete-event engine, and no engine was found beside "
                 "this binary (common/ldes or common/ldes.jar, or $LINE_LDES_DIR); -s ssa is the "
                 "simulator this port builds in process");
@@ -6761,7 +6968,7 @@ std::string auto_cli_token_of_family(const std::string& fam) {
     // `qnsolver` through `solve_model_lqns_network`.
     if (fam == "lqns") return "lqns";
     if (fam == "ln")
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--method ln names the layered solver, which takes a LayeredNetwork: pass the model "
             "as -i lqnx -s ln rather than as a Network");
     throw line::InputError("SolverAUTO: no engine stands behind method family '" + fam + "'");
@@ -6819,7 +7026,15 @@ bool model_is_environment(const std::string& file) {
 template <class T>
 AutoPlan choose_auto_plan(const std::string& file, const std::string& analysis,
                           const std::string& method_token) {
-    const line::autosolver::AutoToken tok = line::autosolver::auto_resolve_token(method_token);
+    line::autosolver::AutoToken tok;
+    try {
+        tok = line::autosolver::auto_resolve_token(method_token);
+    } catch (const line::InputError&) {
+        // A bare algorithm name ('comom') resolves to the family declaring it on THIS model
+        // (familyDeclaringMethod), which needs a Network; any other model class keeps the refusal.
+        if (model_is_environment(file)) throw;
+        tok = line::autosolver::auto_resolve_token(method_token, read_model<T>(file).get_struct());
+    }
     AutoPlan plan;
     if (!tok.is_intent) {
         plan.order.push_back(auto_cli_token_of_family(tok.family));
@@ -6831,7 +7046,12 @@ AutoPlan choose_auto_plan(const std::string& file, const std::string& analysis,
     if (model_is_environment(file)) {
         const line::autosolver::AutoEnvChoice ec =
             line::autosolver::auto_choose_env_solver(getter, tok.mode);
-        plan.order.push_back("env");
+        // One `-s env` attempt per candidate ensemble, each naming its stage
+        // solver, as `delegate.m` walks SolverENV(model, @SolverX) in turn.
+        for (std::size_t i = 0; i < ec.retry.size(); ++i) {
+            plan.order.push_back("env");
+            plan.stage.push_back(line::autosolver::auto_env_stage_solver(ec.retry[i]));
+        }
         for (std::size_t i = 0; i < ec.skipped.size(); ++i)
             plan.note += std::string(i ? ", " : " (the ranking preferred ") +
                          line::autosolver::auto_env_name(ec.skipped[i]);
@@ -6942,17 +7162,6 @@ void ln_dump_layers(const line::ln::SolverLN<T>& solver) {
     }
 }
 
-/**
- * Solve a .lqnx layered queueing network with SolverLN and print its AvgTable.
- *
- * The output is one row per LQN element, with its queue length, utilization,
- * response time, residence time and throughput, in the same element order as
- * MATLAB's getAvgTable, so a row-by-row numeric comparison against the
- * reference is a plain diff.
- *
- * `--repeat` re-runs the whole solve K times and reports the best wall-clock
- * time, which is what the arithmetic-backend benchmark reads.
- */
 /** The LnOptions a set of CLI knobs describes; arithmetic-independent. */
 inline line::ln::LnOptions ln_options_from(const Knobs& k) {
     using namespace line;
@@ -6968,12 +7177,31 @@ inline line::ln::LnOptions ln_options_from(const Knobs& k) {
     if (!k.interlock_refpath_scope.empty()) opt.interlock_refpath_scope = k.interlock_refpath_scope;
     if (!k.layer_solver.empty()) opt.layer_solver = k.layer_solver;
     if (!k.method.empty()) opt.method = k.method;
-    if (k.samples) opt.layer_ssa.samples = k.samples;
-    if (k.seed) opt.layer_ssa.seed = k.seed;
+    // --samples and --seed reach whichever simulator runs the layers; for `ldes`
+    // and `jmt` the seed is the BASE of SolverLN.pre's per-layer schedule.
+    if (k.samples) {
+        opt.layer_ssa.samples = k.samples;
+        opt.layer_ldes.samples = static_cast<std::size_t>(k.samples);
+        opt.layer_jmt.samples = static_cast<double>(k.samples);
+    }
+    if (k.seed) {
+        opt.layer_ssa.seed = k.seed;
+        opt.layer_ldes.seed = static_cast<long>(k.seed);
+        opt.layer_jmt.seed = static_cast<long>(k.seed);
+    }
     if (k.t1 >= 0.0) opt.timespan_end = k.t1;
     if (k.tran_points) opt.tran_points = k.tran_points;
     if (!k.ln_transient.empty()) opt.ln_transient = k.ln_transient;
     if (!k.ln_transient_channels.empty()) opt.ln_transient_channels = k.ln_transient_channels;
+    for (const auto& kv : k.lld) opt.lld[kv.first] = kv.second;
+    if (k.nlp_alpha >= 0.0) opt.nlp_alpha = k.nlp_alpha;
+    if (k.nlp_warm >= 0) opt.nlp_warm = int(k.nlp_warm);
+    if (k.nlp_maxiter >= 0) opt.nlp_maxiter = int(k.nlp_maxiter);
+    if (!k.nlp_fork.empty()) opt.nlp_fork = k.nlp_fork;
+    if (!k.warmstart.empty()) opt.warmstart = k.warmstart;
+    if (k.mol_iter_max >= 0) opt.mol_iter_max = std::size_t(k.mol_iter_max);
+    if (k.mol_iter_tol >= 0.0) opt.mol_iter_tol = k.mol_iter_tol;
+    if (k.mol_relax_factor >= 0.0) opt.mol_relax_factor = k.mol_relax_factor;
     return opt;
 }
 
@@ -6982,6 +7210,10 @@ inline const char* ln_layer_engine_name(const std::string& layer_solver) {
     if (layer_solver == "fluid") return "Fluid";
     if (layer_solver == "nc") return "NC";
     if (layer_solver == "ssa") return "SSA";
+    if (layer_solver == "mam") return "MAM";
+    if (layer_solver == "ctmc") return "CTMC";
+    if (layer_solver == "ldes") return "LDES";
+    if (layer_solver == "jmt") return "JMT";
     return "MVA";
 }
 
@@ -7171,6 +7403,17 @@ int run_ln_cdf(const std::string& file, const std::string& output, const Knobs& 
     return 0;
 }
 
+/**
+ * Solve a .lqnx layered queueing network with SolverLN and print its AvgTable.
+ *
+ * The output is one row per LQN element, with its queue length, utilization,
+ * response time, residence time and throughput, in the same element order as
+ * MATLAB's getAvgTable, so a row-by-row numeric comparison against the
+ * reference is a plain diff.
+ *
+ * `--repeat` re-runs the whole solve K times and reports the best wall-clock
+ * time, which is what the arithmetic-backend benchmark reads.
+ */
 template <class T>
 int run_ln(const std::string& file, const std::string& output, const Knobs& k) {
     using namespace line;
@@ -7194,6 +7437,7 @@ int run_ln(const std::string& file, const std::string& output, const Knobs& k) {
         const auto t1 = std::chrono::steady_clock::now();
         best = std::min(best, std::chrono::duration<double>(t1 - t0).count());
     }
+    if (!sol.warning.empty()) std::fprintf(stderr, "Warning: %s\n", sol.warning.c_str());
 
     // element names and kinds are arithmetic-independent, so read them once
     const lqn::LqnStruct<double> names = io::read_layered_model<double>(file);
@@ -7269,40 +7513,6 @@ int run_ln(const std::string& file, const std::string& output, const Knobs& k) {
 }
 
 /**
- * `-s ldes`: the layered model simulated directly, by the IN-PROCESS engine.
- *
- * IT IS NOT THE SUBPROCESS `-s ldes` OF THE FLAT PATH. That arm hands a
- * `model.json` to `common/ldes`, and the engine behind that wire refuses a
- * layered document outright ("LDES currently supports Network models only"), so
- * there is nothing to forward. This arm calls `ldes_ln_engine_solve` in process
- * -- the C++ twin of `Solver_ssj_ln.java` -- which simulates entries,
- * activities, task threads and synchronous calls directly instead of
- * decomposing the model into layers. So it is not a noisier route to `-s ln`:
- * SolverLN's decomposition is an APPROXIMATION and this is a sample path of the
- * model itself, which is what makes it the reference the layered solvers are
- * checked against.
- *
- * THE NaN MASK OF THE LAYERED TABLE IS PART OF THE ANSWER, and it belongs to
- * the table rather than to whichever solver filled it: a processor has no queue
- * length, a task no response time, an entry no residence, and `-s ln` and
- * `-s lqns` both print NaN there. This engine MEASURES more than that -- a
- * processor's completion rate is sitting in `LnResult::TLN` -- and printing it
- * under a column the other two arms leave empty would make one column mean
- * different things depending on who filled it. That is the divergence the JAR
- * removed from `getLNAvgTable` on 2026-08-21, and masking here rather than in
- * the engine keeps it removed on this side too. Nothing is discarded: the
- * unmasked measurements stay on `LnResult` for a programmatic caller, and only
- * the shared table is masked, so that it can be diffed row by row.
- *
- * THE NUMBERS ARE NOT `ln_sanitize`d, for the reason `run_lqns` states below:
- * that helper snaps to a tenth and floors at FineTol, which is right for a
- * fixed point this port computed and wrong for a measurement it made. A
- * simulated utilization of 1e-9 is a rare event that was observed, not a
- * negligible residue of an iteration, and the JAR's own layered LDES table
- * reports the raw estimate too -- so snapping here would put the two out of
- * step on exactly the models a parity row is read on.
- */
-/**
  * `-i lqnx -s ldes -a cdf`: the SIMULATED response time distribution per entry.
  *
  * The measured counterpart of `run_ln_cdf`, which fits an APH to three moments of
@@ -7377,6 +7587,39 @@ int run_ln_ldes_cdf(const std::string& file, const std::string& output, const Kn
     return 0;
 }
 
+/**
+ * `-s ldes`: the layered model simulated directly, by the IN-PROCESS engine.
+ *
+ * IT IS NOT THE SUBPROCESS `-s ldes` OF THE FLAT PATH. That arm hands a
+ * `model.json` to `common/ldes`, and the engine behind that wire refuses a
+ * layered document outright ("LDES currently supports Network models only"), so
+ * there is nothing to forward. This arm calls `ldes_ln_engine_solve` in process
+ * -- the C++ twin of `Solver_ssj_ln.java` -- which simulates entries,
+ * activities, task threads and synchronous calls directly instead of
+ * decomposing the model into layers. So it is not a noisier route to `-s ln`:
+ * SolverLN's decomposition is an APPROXIMATION and this is a sample path of the
+ * model itself, which is what makes it the reference the layered solvers are
+ * checked against.
+ *
+ * THE NaN MASK OF THE LAYERED TABLE IS PART OF THE ANSWER, and it belongs to
+ * the table rather than to whichever solver filled it: a processor has no queue
+ * length, a task no response time, an entry no residence, and `-s ln` and
+ * `-s lqns` both print NaN there. This engine MEASURES more than that -- a
+ * processor's completion rate is sitting in `LnResult::TLN` -- and printing it
+ * under a column the other two arms leave empty would make one column mean
+ * different things depending on who filled it; the JAR's `getLNAvgTable` masks
+ * the same way. Nothing is discarded: the
+ * unmasked measurements stay on `LnResult` for a programmatic caller, and only
+ * the shared table is masked, so that it can be diffed row by row.
+ *
+ * THE NUMBERS ARE NOT `ln_sanitize`d, for the reason `run_lqns` states below:
+ * that helper snaps to a tenth and floors at FineTol, which is right for a
+ * fixed point this port computed and wrong for a measurement it made. A
+ * simulated utilization of 1e-9 is a rare event that was observed, not a
+ * negligible residue of an iteration, and the JAR's own layered LDES table
+ * reports the raw estimate too -- so snapping here would put the two out of
+ * step on exactly the models a parity row is read on.
+ */
 int run_ln_ldes(const std::string& file, const std::string& output, const Knobs& k) {
     using namespace line;
     const lqn::LqnStruct<double> model = io::read_layered_model<double>(file);
@@ -7486,7 +7729,8 @@ int run_ln_ldes(const std::string& file, const std::string& output, const Knobs&
 template <class T>
 int run_lqns(const std::string& file, const std::string& output, const Knobs& k) {
     using namespace line;
-    const lqn::LqnModel<T> model = lqn::read_lqnx_model<T>(file);
+    const lqn::LqnModel<T> model =
+        lqn::is_srvn_path(file) ? lqn::read_srvn_model<T>(file) : lqn::read_lqnx_model<T>(file);
 
     lqns::LqnsOptions opt;
     if (!k.method.empty()) opt.method = k.method;
@@ -7558,8 +7802,16 @@ int run_lqns(const std::string& file, const std::string& output, const Knobs& k)
     return 0;
 }
 
+/** The solver method name as the console names it, e.g. "mva" -> "MVA". */
+std::string upper_tag(const std::string& s) {
+    std::string out = s;
+    for (std::size_t i = 0; i < out.size(); ++i)
+        out[i] = static_cast<char>(std::toupper(static_cast<unsigned char>(out[i])));
+    return out;
+}
+
 /**
- * `-i lqnx|xml`: the layered path, sibling to solve_model_dispatch.
+ * `-i lqnx|xml|srvn`: the layered path, sibling to solve_model_dispatch.
  *
  * `-s auto` CONSULTS THE LAYERED ARM of the chooser, which is keyed on the
  * metric and on one trait of the model: a cache task promotes the NC layer
@@ -7569,23 +7821,14 @@ int run_lqns(const std::string& file, const std::string& output, const Knobs& k)
  * `chooseAvgSolverHeur.m` makes it, since LINE ships no LQNS binary. The banner
  * always names what answered.
  *
- * THE TOKENS NAME THE LAYER ENGINE, as the Java CLI's do: `ln.mva` runs the
- * layers under SolverMVA and `ln.comom` under SolverNC. The bare `ln` keeps the
- * MVA layers this port has always given it -- the Java CLI reads it as NC, but
- * changing it here would re-baseline every existing layered result under a token
- * whose meaning nothing in this tree states -- so `ln.comom` is the way to ask
+ * THE METHOD NAMES NAME THE LAYER ENGINE, as the Java CLI's do: `ln.mva` runs
+ * the layers under SolverMVA and `ln.comom` under SolverNC. The bare `ln` keeps
+ * MVA layers although the Java CLI reads it as NC, since changing it would
+ * re-baseline every existing layered result -- so `ln.comom` is the way to ask
  * for NC layers. `lqns` is not one of them: it does not solve LAYERS at all, it
  * hands the whole model to another program, so it takes the wrapper's own knobs
  * and none of SolverLN's.
  */
-/** The solver method name as the console names it, e.g. "mva" -> "MVA". */
-std::string upper_tag(const std::string& s) {
-    std::string out = s;
-    for (std::size_t i = 0; i < out.size(); ++i)
-        out[i] = static_cast<char>(std::toupper(static_cast<unsigned char>(out[i])));
-    return out;
-}
-
 int solve_lqn_dispatch(const std::string& arith, const std::string& solver,
                        const std::string& analysis, const std::string& output,
                        const std::string& file, const Knobs& k) {
@@ -7594,13 +7837,13 @@ int solve_lqn_dispatch(const std::string& arith, const std::string& solver,
             "a layered model is read from a file: pass -f <model.lqnx> or -f <model.json> (neither "
             "layered reader has a stdin form)");
     if (analysis != "avg" && analysis != "tran" && analysis != "sens" && analysis != "cdf")
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Analysis"},
             "the layered path ports -a avg (getAvgTable), -a tran (getTranAvg), -a sens "
             "(getSensitivityTable) and -a cdf (getCdfRespT); got '" + analysis + "'");
     const std::string s = solver.empty() ? "auto" : solver;
     if (s != "auto" && s != "ln" && s != "ln.mva" && s != "ln.comom" && s != "lqns" &&
         s != "ldes")
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Solver"},
             "the layered path takes -s ln, ln.mva, ln.comom, ldes, lqns or auto (got '" + s +
             "'); a Network solver cannot be applied to a LayeredNetwork directly");
 
@@ -7632,6 +7875,7 @@ int solve_lqn_dispatch(const std::string& arith, const std::string& solver,
         if (token == "lqns") engine = "lqns";
         else if (token == "ln.comom") kk.layer_solver = "nc";
         else if (token == "ln.fld") kk.layer_solver = "fluid";
+        else if (token == "ln.mam") kk.layer_solver = "mam";
         else kk.layer_solver = "mva";
         std::string note;
         for (std::size_t i = 0; i < lc.skipped.size(); ++i)
@@ -7648,7 +7892,7 @@ int solve_lqn_dispatch(const std::string& arith, const std::string& solver,
     // about them would answer for the wrong solver.
     if (engine == "lqns") {
         if (analysis != "avg")
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Analysis"},
                 "SolverLQNS reports the mean table its binary computes; it has no transient, no "
                 "sensitivity and no response-time distribution here, so it takes -a avg (got '" +
                 analysis + "')");
@@ -7657,29 +7901,29 @@ int solve_lqn_dispatch(const std::string& arith, const std::string& solver,
                 "--layer-solver names the engine SolverLN runs on each layer; -s lqns solves no "
                 "layers, it hands the whole model to the lqns binary");
         if (output == "layers")
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Option"},
                 "-o layers dumps the stations and routing SolverLN BUILT from the model; lqns "
                 "builds its own submodels inside another process and this port never sees them");
         if (kk.iter_tol >= 0.0 || kk.iter_max > 0)
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Option"},
                 "--iter_tol and --iter_max are SolverLN's layer-iteration knobs; lqns runs its own "
                 "iteration and takes neither (its --iteration-limit is unreliable as of 6.2.27, "
                 "which is why the reference stopped passing it)");
         if (kk.seed)
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Option"},
                 "--seed sets the stream of a simulator this port drives; lqsim seeds itself and "
                 "the wrapper passes no seed, exactly as the reference does not");
         if (kk.repeat > 1)
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Option"},
                 "--repeat times a solve by re-running it; re-running lqsim would report a "
                 "different answer under the same banner");
         if (kk.no_interlocking || kk.interlock_knobs_given() || !kk.ln_transient.empty() || !kk.ln_transient_channels.empty() ||
-            !kk.sens_method.empty() || !kk.sens_scheme.empty() || kk.sens_step > 0.0)
-            throw line::UnsupportedError(
-                "--no-interlocking, --interlock-*, --ln-transient*, and --sens-* are SolverLN options; -s lqns "
-                "has none of them");
+            !kk.sens_method.empty() || !kk.sens_scheme.empty() || kk.sens_step > 0.0 || kk.nlp_knobs_given())
+            throw line::UnsupportedError(line::ErrorKind{"Option"},
+                "--no-interlocking, --interlock-*, --ln-transient*, --sens-*, --lld, --nlp-*, --warmstart and "
+                "--mol-* are SolverLN options; -s lqns has none of them");
         if (arith != "double")
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Arithmetic"},
                 "SolverLQNS reads a result file another program wrote in decimal double "
                 "precision; there is no higher precision to carry, so rerun with --arith double "
                 "(got '" + arith + "')");
@@ -7690,17 +7934,17 @@ int solve_lqn_dispatch(const std::string& arith, const std::string& solver,
         // installed, so the same command line would be refused on one machine
         // and quietly ignored on another.
         if (kk.has_cutoff())
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Option"},
                 "--cutoff bounds the open population of a CTMC state space and applies to -s "
                 "ctmc; the layered path enumerates no states");
         if (kk.node)
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Option"},
                 "--node selects the stateful node a CTMC query is labelled by; the layered path "
                 "reports every LQN element");
         return run_lqns<double>(file, output, kk);
     }
     if (k.keep || k.verbose || k.remote || !k.remote_url.empty() || k.timeout_seconds)
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--keep, --verbose, --remote, --remote-url and --timeout describe the child process "
             "of an external solver and apply to -s lqns only");
     // ---- the native LN simulator, BEFORE the SolverLN knob ladder ----------
@@ -7711,16 +7955,16 @@ int solve_lqn_dispatch(const std::string& arith, const std::string& solver,
     // unless a layer is simulated -- are precisely this arm's two settings.
     if (engine == "ldes") {
         if (analysis != "avg" && analysis != "cdf")
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Analysis"},
                 "the native LN engine measures a sample path: it takes -a avg for the mean table "
                 "and -a cdf for the per-entry response time distribution, and has no transient "
                 "and no sensitivity here (got '" + analysis + "')");
         if (arith != "double")
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Arithmetic"},
                 "the native LN engine accumulates its estimators in double, so there is no higher "
                 "precision to carry; rerun with --arith double (got '" + arith + "')");
         if (output == "layers")
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Option"},
                 "-o layers dumps the stations and routing SolverLN BUILT from the model; -s ldes "
                 "simulates the layered semantics directly and builds no submodels");
         if (!kk.layer_solver.empty())
@@ -7728,15 +7972,16 @@ int solve_lqn_dispatch(const std::string& arith, const std::string& solver,
                 "--layer-solver names the engine SolverLN runs on each layer; -s ldes solves no "
                 "layers, it simulates entries, activities and calls directly");
         if (kk.iter_tol >= 0.0 || kk.iter_max > 0 || kk.no_interlocking || kk.interlock_knobs_given())
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Option"},
                 "--iter_tol, --iter_max, --no-interlocking and --interlock-* are SolverLN's layer-iteration "
                 "knobs; a simulated sample path converges by run length, which is --samples");
         if (!kk.ln_transient.empty() || !kk.ln_transient_channels.empty() ||
-            !kk.sens_method.empty() || !kk.sens_scheme.empty() || kk.sens_step > 0.0)
-            throw line::UnsupportedError(
-                "--ln-transient* and --sens-* are SolverLN options; -s ldes has none of them");
+            !kk.sens_method.empty() || !kk.sens_scheme.empty() || kk.sens_step > 0.0 || kk.nlp_knobs_given())
+            throw line::UnsupportedError(line::ErrorKind{"Option"},
+                "--ln-transient*, --sens-*, --lld, --nlp-*, --warmstart and --mol-* are SolverLN options; "
+                "-s ldes has none of them");
         if (!kk.method.empty() && kk.method != "default")
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Option"},
                 "--method on the layered path names the LN UPDATE (default, moment3, mw.*); "
                 "-s ldes performs no update, it simulates the model (got '" + kk.method + "')");
         // The --ldes-* family is the SUBPROCESS engine's settings. The native LN
@@ -7749,7 +7994,7 @@ int solve_lqn_dispatch(const std::string& arith, const std::string& solver,
             kk.ldes_slotted || kk.ldes_slotlength > 0.0 || kk.ldes_replications > 0 ||
             kk.ldes_numthreads > 0 || kk.ldes_maxtime > 0.0 || !kk.ldes_initsol.empty() ||
             !kk.ldes_rest_url.empty())
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Option"},
                 "the --ldes-* flags configure the SUBPROCESS engine that answers -s ldes on a "
                 "Network (warmup filter, CI estimator, slot lattice, replications, warm-start "
                 "placement); the native LN engine behind -i lqnx -s ldes reads --samples and "
@@ -7758,19 +8003,19 @@ int solve_lqn_dispatch(const std::string& arith, const std::string& solver,
         // HERE TOO: this branch returns before that ladder runs, so a knob left
         // out of it would be silently dropped rather than refused.
         if (kk.has_cutoff())
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Option"},
                 "--cutoff bounds the open population of a CTMC state space and applies to -s "
                 "ctmc; the layered path enumerates no states");
         if (kk.node)
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Option"},
                 "--node selects the stateful node a CTMC query is labelled by; the layered path "
                 "reports every LQN element");
         if (kk.t1 >= 0.0)
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Option"},
                 "--tspan sets the horizon of a transient analysis; the native LN engine runs to "
                 "a completion budget, which is --samples");
         if (kk.tol >= 0.0)
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Option"},
                 "--tol is not an LDES option; the run length is set with --samples");
         if (analysis == "cdf") return run_ln_ldes_cdf(file, output, kk);
         return run_ln_ldes(file, output, kk);
@@ -7792,60 +8037,79 @@ int solve_lqn_dispatch(const std::string& arith, const std::string& solver,
     // reference's solver FACTORY: `LN(model, @(m) MVA(m))` against
     // `LN(model, @(m) Fluid(m))`. They converge to DIFFERENT fixed points.
     if (!kk.layer_solver.empty() && kk.layer_solver != "mva" && kk.layer_solver != "nc" &&
-        kk.layer_solver != "fluid" && kk.layer_solver != "ssa")
-        throw line::InputError("--layer-solver takes mva, nc, fluid or ssa (got '" +
+        kk.layer_solver != "fluid" && kk.layer_solver != "ssa" && kk.layer_solver != "mam" &&
+        kk.layer_solver != "ctmc" && kk.layer_solver != "ldes" && kk.layer_solver != "jmt")
+        throw line::InputError("--layer-solver takes mva, nc, fluid, ssa, mam, ctmc, ldes or jmt (got '" +
                                kk.layer_solver + "')");
     // ---- knobs the layered path does not have are refused, not dropped ----
-    if ((k.samples || k.seed) && kk.layer_solver != "ssa")
-        throw line::UnsupportedError(
+    if ((k.samples || k.seed) && kk.layer_solver != "ssa" && kk.layer_solver != "ldes" &&
+        kk.layer_solver != "jmt")
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--samples and --seed set the run length and the stream of a SIMULATED layer; the "
-            "layered path draws no random numbers unless --layer-solver ssa is in force");
+            "layered path draws no random numbers unless --layer-solver ssa, ldes or jmt is in force");
     if (k.has_cutoff())
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--cutoff bounds the open population of a CTMC state space and applies to -s ctmc; the "
             "layered path enumerates no states");
     if (k.t1 >= 0.0 && analysis != "tran")
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--tspan sets the horizon of a transient analysis and applies to the layered path "
             "only with -a tran");
     if (analysis == "tran" && !(k.t1 >= 0.0))
         throw line::InputError(
             "-a tran integrates each layer's drift and needs a horizon: pass --tspan <t0>:<t1>");
     if (k.node)
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--node selects the stateful node a CTMC query is labelled by; the layered path "
             "reports every LQN element");
     if (k.tol >= 0.0)
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--tol is not a SolverLN option (LnOptions carries iter_tol and iter_max); "
             "use --iter_tol");
-    // --method now names the LN UPDATE, which is a different question from the
-    // layer engine: `moment3` reports a distribution the default never forms,
-    // and the two bound requests report a bound instead of a fixed point.
-    if (!k.method.empty() && k.method != "default" && k.method != "moment3" &&
-        k.method != "mw.upper" && k.method != "mw.lower")
-        throw line::UnsupportedError(
-            "--method on the layered path takes default, moment3, mw.upper or mw.lower "
-            "(got '" + k.method + "'); the per-layer engine is chosen with --layer-solver");
+    // --method names the LN METHOD, which is a different question from the layer
+    // engine: the srvn* / flat* names choose the LAYERING and the ENCODING
+    // (SolverLN.listValidMethods, with the aliases ln_requested_method folds),
+    // `moment3` reports a distribution the default never forms, the two bound
+    // requests report a bound instead of a fixed point, and `nlp` builds no
+    // layers at all, rooting the model as one program.
+    {
+        static const char* const ln_methods[] = {
+            "default", "moment3", "mw.upper", "mw.lower", "srvn", "srvn.ph", "srvn.cs",
+            "flat", "flat.cs", "flat.ph", "srvncs", "ph", "cs", "flatcs", "flatph",
+            "squashed", "squashed.ph", "nlp", "qdamva", "qd-amva"};
+        bool known = k.method.empty();
+        for (const char* m : ln_methods)
+            if (k.method == m) known = true;
+        if (!known)
+            throw line::UnsupportedError(line::ErrorKind{"Option"},
+                "--method on the layered path takes default, srvn, srvn.ph, srvn.cs, flat, "
+                "flat.cs, flat.ph, moment3, mw.upper, mw.lower or nlp (alias qdamva, qd-amva) (got '" +
+                k.method + "'); the per-layer engine is chosen with --layer-solver");
+    }
+    if ((k.method == "nlp" || k.method == "qdamva" || k.method == "qd-amva") &&
+        (analysis != "avg" || output == "layers"))
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
+            "--method nlp states the model as one program and builds no layers, so it has no transient, "
+            "no per-layer sensitivity, no response-time law and no layer to dump; use -a avg");
     if ((k.method == "mw.upper" || k.method == "mw.lower") && analysis != "avg")
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--method mw.* reports a throughput and utilization BOUND and solves no layer, so "
             "it has no transient, no sensitivity and no response-time law; use -a avg");
     if (!k.sens_method.empty() && analysis != "sens")
-        throw line::UnsupportedError("--sens-method applies to -a sens");
+        throw line::UnsupportedError(line::ErrorKind{"Option"}, "--sens-method applies to -a sens");
     if (!k.ln_transient.empty() && analysis != "tran")
-        throw line::UnsupportedError("--ln-transient applies to -a tran");
+        throw line::UnsupportedError(line::ErrorKind{"Option"}, "--ln-transient applies to -a tran");
 
     if (analysis == "tran") {
         if (arith != "double")
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Arithmetic"},
                 "the layered transient integrates each layer's drift with LSODA, which is double "
                 "precision by construction; rerun with --arith double (got '" + arith + "')");
         return run_ln_tran<double>(file, output, kk);
     }
     if (analysis == "cdf") {
         if (arith != "double")
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Arithmetic"},
                 "-a cdf fits an APH to a fluid passage time, integrated by LSODA in double "
                 "precision; rerun with --arith double (got '" + arith + "')");
         return run_ln_cdf<double>(file, output, kk);
@@ -7873,33 +8137,7 @@ int solve_lqn_dispatch(const std::string& arith, const std::string& solver,
     throw line::InputError("--arith '" + arith + "' is not a model-solve backend");
 }
 
-/**
- * `-a node`: `@@NetworkSolver/getAvgNodeTable`, the means per NODE.
- *
- * A DIFFERENT INDEX SPACE FROM `-a avg`, not a relabelling of it. The AvgTable
- * is indexed by STATION, so a ClassSwitch, a Router, a Fork, a Join and a Sink
- * are absent from it entirely -- they hold no jobs, so they have no row -- yet
- * jobs flow through them and the flow is what a caller sizing a link or an
- * interconnect needs. This table has one row per node and reports the arrival
- * rate and the throughput at every one of them, which is the only place those
- * two numbers exist for a non-station node.
- *
- * QLen, Util, RespT and ResidT ARE the station numbers, scattered to the node
- * indices and left at zero elsewhere; that is the reference's own construction
- * and not a gap, because a node that is not a station holds no jobs and serves
- * nothing. ArvR and Tput are the two the reference recomputes, through
- * `sn_get_node_arvr_from_tput` and `sn_get_node_tput_from_tput`.
- *
- * THE F REGION PSEUDO-NODE ROWS OF THE REFERENCE ARE NOT EMITTED. MATLAB
- * appends one row per finite-capacity region, filled from `result.Avg` rows
- * M+1..M+F; the C++ `AvgResult` carries no per-region queue length or
- * utilization, so those rows have no data source here and are omitted rather
- * than fabricated as zeros, which would read as an empty region.
- */
-/* `avg_result_from_sim` MOVED to line/solvers/solver_node_tables.h, where the
- * example corpus can reach it too: four `cache_replc_*` twins print the NODE
- * table their references print, and it is the same view of the same numbers.
- * Named unqualified below, as it was when it was defined here. */
+// Shared with the example corpus, which prints the same node tables.
 using line::solvers::avg_result_from_sim;
 
 /**
@@ -8015,6 +8253,7 @@ line::mva::AvgResult<T> run_avg_engine(const line::qn::NetworkStruct<T>& sn, con
                 const line::ldes::LdesResult a =
                     ldes_run(file ? *file : std::string(), o, std::vector<std::string>());
                 r = avg_result_from_ldes(sn, a);
+                r.fj = line::ldes::ldes_fj_metrics(sn, a);  // the engine's "forkJoin" block, for -a fj
                 banner = "SolverLDES";
                 if (suffix) {
                     char buf[160];
@@ -8024,7 +8263,7 @@ line::mva::AvgResult<T> run_avg_engine(const line::qn::NetworkStruct<T>& sn, con
                 }
             }
         } else {
-            throw line::UnsupportedError("-s " + s + " runs under --arith double only");
+            throw line::UnsupportedError(line::ErrorKind{"Arithmetic"}, "-s " + s + " runs under --arith double only");
         }
     } else if (s == "ssa" || s == "fluid") {
         // COMPILE-TIME, not just run-time: both runners static_assert on
@@ -8039,6 +8278,7 @@ line::mva::AvgResult<T> run_avg_engine(const line::qn::NetworkStruct<T>& sn, con
                 if (!k.method.empty() && k.method != "default") opt.method = k.method;
                 if (k.samples) opt.samples = k.samples;
                 if (k.seed) opt.seed = k.seed;
+                if (k.cutoff >= 0.0) opt.cutoff = k.cutoff;
                 // The cache write-back rides beside the metric table, for the
                 // reason `node_metrics` states: the realized hit and miss shares
                 // are what the simulation MEASURED, and without them the node
@@ -8110,6 +8350,7 @@ line::mva::AvgResult<T> run_avg_engine(const line::qn::NetworkStruct<T>& sn, con
                                            a.XN, a.method);
                 if (has_ref) r.refreshed_struct.reset(new line::qn::NetworkStruct<T>(refreshed));
                 r.cache = cache;
+                r.fj = a.fj;  // the fork-join fixed point's section metrics, for -a fj
                 r.iter = static_cast<int>(a.iters);
                 banner = "SolverFluid";
                 if (suffix) {
@@ -8119,7 +8360,7 @@ line::mva::AvgResult<T> run_avg_engine(const line::qn::NetworkStruct<T>& sn, con
                 }
             }
         } else {
-            throw line::UnsupportedError("-s " + s + " runs under --arith double only");
+            throw line::UnsupportedError(line::ErrorKind{"Arithmetic"}, "-s " + s + " runs under --arith double only");
         }
     } else if (s == "nc") {
         line::nc::NcSolverOptions opt;
@@ -8148,10 +8389,9 @@ line::mva::AvgResult<T> run_avg_engine(const line::qn::NetworkStruct<T>& sn, con
         }
         banner = "SolverNC";
     } else if (s == "mam") {
-        line::mam::MamOptions opt;
-        if (!k.method.empty() && k.method != "default") opt.method = k.method;
-        if (k.tol >= 0.0) opt.tol = k.tol;
-        if (k.iter_max >= 0) opt.iter_max = k.iter_max;
+        // The same builder as every other `-s mam` entry point, so --timescale,
+        // --slotlength and the fork-join knobs reach -a avg too.
+        const line::mam::MamOptions opt = mam_options(k);
         r = line::mam::solver_mam_run_analyzer(sn, opt);
         banner = "SolverMAM";
     } else if (s == "ag") {
@@ -8170,6 +8410,7 @@ line::mva::AvgResult<T> run_avg_engine(const line::qn::NetworkStruct<T>& sn, con
         if (k.cutoff >= 0.0) opt.cutoff = k.cutoff;
         opt.cutoff_mat = k.cutoff_mat;
         opt.force = k.force;
+        if (!k.nonmkv.empty()) opt.nonmkv = k.nonmkv;
         const line::ctmc::CtmcAnySolution<T> a = line::ctmc::solver_ctmc_analyzer_any(sn, opt);
         r = line::ctmc::solver_ctmc_avg_table(sn, a.sol, opt.method);
         banner = "SolverCTMC";
@@ -8210,6 +8451,29 @@ line::mva::AvgResult<T> run_avg_engine(const line::qn::NetworkStruct<T>& sn, con
 using line::solvers::NodeMetrics;
 using line::solvers::node_metrics;
 
+/**
+ * `-a node`: `@@NetworkSolver/getAvgNodeTable`, the means per NODE.
+ *
+ * A DIFFERENT INDEX SPACE FROM `-a avg`, not a relabelling of it. The AvgTable
+ * is indexed by STATION, so a ClassSwitch, a Router, a Fork, a Join and a Sink
+ * are absent from it entirely -- they hold no jobs, so they have no row -- yet
+ * jobs flow through them and the flow is what a caller sizing a link or an
+ * interconnect needs. This table has one row per node and reports the arrival
+ * rate and the throughput at every one of them, which is the only place those
+ * two numbers exist for a non-station node.
+ *
+ * QLen, Util, RespT and ResidT ARE the station numbers, scattered to the node
+ * indices and left at zero elsewhere; that is the reference's own construction
+ * and not a gap, because a node that is not a station holds no jobs and serves
+ * nothing. ArvR and Tput are the two the reference recomputes, through
+ * `sn_get_node_arvr_from_tput` and `sn_get_node_tput_from_tput`.
+ *
+ * THE F REGION PSEUDO-NODE ROWS OF THE REFERENCE ARE NOT EMITTED. MATLAB
+ * appends one row per finite-capacity region, filled from `result.Avg` rows
+ * M+1..M+F; the C++ `AvgResult` carries no per-region queue length or
+ * utilization, so those rows have no data source here and are omitted rather
+ * than fabricated as zeros, which would read as an empty region.
+ */
 template <class T>
 int solve_model_node(const std::string& file, const Knobs& k, const std::string& s) {
     line::qn::Network<T> net = read_model<T>(file);
@@ -8326,11 +8590,12 @@ int solve_model_node(const std::string& file, const Knobs& k, const std::string&
  * list l. Only the total row carries the delayed-hit and miss columns, because
  * a miss is a property of the cache and not of any one list.
  *
- * THE ArvR COLUMN IS THE RETRIEVAL FLOW, `arvr * (missprob + delayedprob)`, on
- * the total row and the raw read rate on a list row. That is the reference's
- * choice and it is Little-consistent with ResidT: the residence time reported
- * beside it is the expected retrieval latency, which only the requests that
- * actually retrieve wait for.
+ * THE ArvR COLUMN IS THE READ-CLASS ARRIVAL RATE `arvr` (= HitRate +
+ * DHitRate + MissRate) on the total row as on a list row. That is the
+ * reference's choice and it is Little-consistent with ResidT: the residence
+ * time reported beside it is the expected latency averaged over ALL read
+ * requests (paper eq. latency tot, a hit waiting zero), so ArvR * ResidT is the
+ * mean number of requests in the retrieval system, sum_i (phi_i + d_i).
  *
  * A READ CLASS IS ONE WITH A HIT CLASS DEFINED. A class that never reads the
  * cache has no row at all rather than a row of zeros, which is the same rule
@@ -8343,13 +8608,13 @@ int solve_model_cache(const std::string& file, const Knobs& k, const std::string
     std::string banner, suffix;
     const line::mva::AvgResult<T> r = run_avg_engine<T>(sn, k, s, banner, &suffix, &file);
     if (r.cache.empty())
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Analysis"},
             "-a cache reports the per-Cache hit and miss table and this model has no Cache node, "
             "or the solver that ran analyzes none; SolverNC's cache branches are what fill it");
 
-    // The read-class arrival rate is that class's SOURCE throughput: every read
-    // request enters the cache, so this holds across solvers, including the
-    // simulators where a delayed hit is not folded into the hit throughput.
+    // The read-class arrival rate of an OPEN class is its SOURCE throughput: every read request enters the cache, so
+    // this holds across solvers, including the simulators where a delayed hit is not folded into the hit throughput.
+    // A CLOSED read class has no source row: its requests are the cache's departures in the hit and miss classes.
     const NodeMetrics<T> nm = node_metrics<T>(sn, r);
     std::size_t srcnode = 0;
     for (std::size_t i = 0; i < sn.nodes.size(); ++i)
@@ -8357,7 +8622,7 @@ int solve_model_cache(const std::string& file, const Knobs& k, const std::string
 
     struct Row {
         std::string node, cls;
-        double list, listcap, items, hitp, dhitp, missp, hitr, dhitr, missr, arvr, residt, cost;
+        double item, list, listcap, items, hitp, dhitp, missp, hitr, dhitr, missr, arvr, residt, cost;
     };
     std::vector<Row> rows;
     const double dnan = std::numeric_limits<double>::quiet_NaN();
@@ -8386,13 +8651,21 @@ int solve_model_cache(const std::string& file, const Knobs& k, const std::string
             if (std::isnan(ph)) ph = 0.0;
             if (std::isnan(pm)) pm = 0.0;
             if (std::isnan(pd)) pd = 0.0;
-            const double arvr =
-                srcnode ? line::num_traits<T>::to_double(nm.TN(srcnode - 1, cl)) : 0.0;
+            double arvr = 0.0;
+            if (!std::isfinite(sn.classes[cl].population)) {
+                if (srcnode) arvr = line::num_traits<T>::to_double(nm.TN(srcnode - 1, cl));
+            } else {
+                arvr = line::num_traits<T>::to_double(nm.TN(m.node - 1, hitclass[cl] - 1));
+                if (cl < it->second.missclass.size() && it->second.missclass[cl] > 0)
+                    arvr += line::num_traits<T>::to_double(nm.TN(m.node - 1, it->second.missclass[cl] - 1));
+            }
             const double lat = cache_at(m.latency, cl);
 
             Row t;
             t.node = sn.nodes[m.node - 1].name;
             t.cls = sn.classes[cl].name;
+            // item a per-item read class requests (setItemReadClasses), 0 for an ordinary read class
+            t.item = cl < it->second.classitem.size() ? static_cast<double>(it->second.classitem[cl]) : 0.0;
             t.list = 0;
             t.listcap = totcap;
             t.items = static_cast<double>(m.nitems);
@@ -8402,7 +8675,7 @@ int solve_model_cache(const std::string& file, const Knobs& k, const std::string
             t.hitr = arvr * ph;
             t.dhitr = arvr * pd;
             t.missr = arvr * pm;
-            t.arvr = arvr * (pm + pd);
+            t.arvr = arvr;
             t.residt = lat;
             t.cost = totcost;
             rows.push_back(t);
@@ -8422,6 +8695,7 @@ int solve_model_cache(const std::string& file, const Knobs& k, const std::string
                 Row u;
                 u.node = t.node;
                 u.cls = t.cls;
+                u.item = t.item;
                 u.list = static_cast<double>(l + 1);
                 u.listcap = m.itemcap[l];
                 u.items = t.items;
@@ -8445,13 +8719,14 @@ int solve_model_cache(const std::string& file, const Knobs& k, const std::string
         line::reg::Json p = line::reg::Json::object();
         p["type"] = "AvgCacheTable";
         p["indexBase"] = 0;
-        for (const char* key : {"Node", "JobClass", "List", "ListCap", "Items", "HitProb",
+        for (const char* key : {"Node", "JobClass", "Item", "List", "ListCap", "Items", "HitProb",
                                 "DelayedHitProb", "MissProb", "HitRate", "DelayedHitRate",
                                 "MissRate", "ArvR", "ResidT", "ListCost"})
             p[key] = line::reg::Json::array();
         for (std::size_t i = 0; i < rows.size(); ++i) {
             p["Node"].push_back(rows[i].node);
             p["JobClass"].push_back(rows[i].cls);
+            p["Item"].push_back(rows[i].item);
             p["List"].push_back(rows[i].list);
             p["ListCap"].push_back(rows[i].listcap);
             p["Items"].push_back(rows[i].items);
@@ -8470,14 +8745,14 @@ int solve_model_cache(const std::string& file, const Knobs& k, const std::string
     }
     std::printf("%s arith=%s method=%s caches=%zu\n", banner.c_str(), line::num_traits<T>::name(),
                 r.actualmethod.c_str(), r.cache.caches.size());
-    std::printf("%-14s %-12s %5s %8s %6s %10s %10s %10s %10s %10s %10s %10s %10s %10s\n", "Node",
-                "JobClass", "List", "ListCap", "Items", "HitProb", "DHitProb", "MissProb",
+    std::printf("%-14s %-12s %5s %5s %8s %6s %10s %10s %10s %10s %10s %10s %10s %10s %10s\n", "Node",
+                "JobClass", "Item", "List", "ListCap", "Items", "HitProb", "DHitProb", "MissProb",
                 "HitRate", "DHitRate", "MissRate", "ArvR", "ResidT", "ListCost");
     for (std::size_t i = 0; i < rows.size(); ++i)
         std::printf(
-            "%-14s %-12s %5g %8g %6g %10.6g %10.6g %10.6g %10.6g %10.6g %10.6g %10.6g %10.6g "
+            "%-14s %-12s %5g %5g %8g %6g %10.6g %10.6g %10.6g %10.6g %10.6g %10.6g %10.6g %10.6g "
             "%10.6g\n",
-            rows[i].node.c_str(), rows[i].cls.c_str(), rows[i].list, rows[i].listcap,
+            rows[i].node.c_str(), rows[i].cls.c_str(), rows[i].item, rows[i].list, rows[i].listcap,
             rows[i].items, rows[i].hitp, rows[i].dhitp, rows[i].missp, rows[i].hitr,
             rows[i].dhitr, rows[i].missr, rows[i].arvr, rows[i].residt, rows[i].cost);
     return 0;
@@ -8503,7 +8778,7 @@ int solve_model_item(const std::string& file, const Knobs& k, const std::string&
     std::string banner, suffix;
     const line::mva::AvgResult<T> r = run_avg_engine<T>(sn, k, s, banner, &suffix, &file);
     if (r.cache.empty())
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Analysis"},
             "-a item reports the per-item cache occupancy and this model has no Cache node, or "
             "the solver that ran analyzes none");
 
@@ -8547,7 +8822,7 @@ int solve_model_item(const std::string& file, const Knobs& k, const std::string&
             }
     }
     if (rows.empty())
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Analysis"},
             "-a item needs a per-item occupancy law and this solve produced none; the NC/MVA "
             "cache recursions (isolated and integrated alike) and the delayed-hit retrieval "
             "algorithms compute the embedded one, SolverCTMC the time-weighted one, and the "
@@ -8729,10 +9004,47 @@ int solve_model_nodechain(const std::string& file, const Knobs& k, const std::st
     return 0;
 }
 
-/** The four @@NetworkSolver tables that are VIEWS of one solved AvgResult. */
+/**
+ * `-a fj`: `getAvgFJTable`, the fork-join section metrics of the same solve, one row per (Fork/Join
+ * pair, class) with a value > 0, columns as the JAR CLI's `-a fj`. Empty for a solver that computes none.
+ */
+template <class T>
+int solve_model_fj(const std::string& file, const Knobs& k, const std::string& s) {
+    line::qn::Network<T> net = read_model<T>(file);
+    const line::qn::NetworkStruct<T>& sn = net.get_struct();
+    std::string banner, suffix;
+    const line::mva::AvgResult<T> r = run_avg_engine<T>(sn, k, s, banner, &suffix, &file);
+    std::printf("%s arith=%s method=%s%s\n", banner.c_str(), line::num_traits<T>::name(),
+                r.actualmethod.c_str(), suffix.c_str());
+    line::reg::Json t = fj_extra_json(sn, r.fj);
+    if (t.is_null()) {
+        t = line::reg::Json::object();
+        for (const char* key : {"Fork", "Join", "JobClass", "FJQLen", "FJRespT", "FJTput"})
+            t[key] = line::reg::Json::array();
+        t["type"] = "AvgFJTable";
+    }
+    if (g_json_output) {
+        emit_analysis<T>("fj", t, r.actualmethod);
+        return 0;
+    }
+    std::printf("%-16s %-16s %-14s %14s %14s %14s\n", "Fork", "Join", "JobClass", "FJQLen", "FJRespT",
+                "FJTput");
+    for (std::size_t i = 0; i < t["Fork"].size(); ++i)
+        std::printf("%-16s %-16s %-14s %14.6g %14.6g %14.6g\n", t["Fork"][i].get<std::string>().c_str(),
+                    t["Join"][i].get<std::string>().c_str(), t["JobClass"][i].get<std::string>().c_str(),
+                    t["FJQLen"][i].get<double>(), t["FJRespT"][i].get<double>(), t["FJTput"][i].get<double>());
+    return 0;
+}
+
+/** The @@NetworkSolver tables that are VIEWS of one solved AvgResult (`fj` reads its fork-join block). */
 inline bool is_avg_view(const std::string& analysis) {
     return analysis == "node" || analysis == "sys" || analysis == "chain" ||
-           analysis == "nodechain";
+           analysis == "nodechain" || analysis == "fj";
+}
+
+/** The solvers whose analyzer runs `sn_nonmarkov_toph`, so `--nonmkv` reaches them. */
+inline bool nonmkv_reader(const std::string& s) {
+    return s == "ctmc" || s == "mam" || s == "fluid" || s == "fld" || s == "ag";
 }
 
 /**
@@ -8750,6 +9062,7 @@ int solve_avg_view(const std::string& file, const Knobs& k, const std::string& s
     if (analysis == "node") return solve_model_node<T>(file, k, s);
     if (analysis == "sys") return solve_model_sys<T>(file, k, s);
     if (analysis == "chain") return solve_model_chain<T>(file, k, s);
+    if (analysis == "fj") return solve_model_fj<T>(file, k, s);
     return solve_model_nodechain<T>(file, k, s);
 }
 
@@ -8759,7 +9072,7 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
     if (s != "mva" && s != "auto" && s != "fluid" && s != "fld" && s != "nc" && s != "mam" &&
         s != "ag" && s != "ba" && s != "ssa" && s != "ctmc" && s != "uq" && s != "env" &&
         s != "lqns" && s != "ldes" && s != "jmt")
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Solver"},
             "the model-solving path ports -s mva, nc, ctmc, mam, ag, ba, ssa, fluid, ldes, jmt, "
             "uq, env and lqns (got '" + s + "'); other solvers remain API-only");
     // Every solver on this path but JMT and LQNS runs in-process, so the flags
@@ -8770,13 +9083,13 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
     // difference has to be read from unobtainable.
     if ((k.verbose && s != "ldes") || k.remote || !k.remote_url.empty() ||
         (k.keep && s != "lqns" && s != "jmt"))
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--keep, --verbose, --remote and --remote-url describe the child process of an "
             "external solver; on this path -s jmt and -s lqns run one and take --keep, -s ldes "
             "runs one and takes --verbose (which echoes the resolved engine command line), and "
             "no path takes --remote or --remote-url");
     if (k.timeout_seconds && s != "lqns")
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--timeout is the deadline of an external solver's child process; on this path only "
             "-s lqns runs one");
     // --fork-join names an arm of the fork-join FIXED POINT, which only the
@@ -8785,7 +9098,7 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
     // name rather than ignored, which would report the default arm's numbers
     // under the caller's choice.
     if (!k.fork_join.empty() && s != "mva" && s != "nc")
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--fork-join selects the fork-join transform of the shared mean-value fixed point "
             "and is read by -s mva and -s nc; -s " + s +
             " either simulates or enumerates the fork and applies no transform");
@@ -8794,16 +9107,25 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
     // the caller's choice, which is the one outcome stating the flag exists to
     // rule out.
     if (k.warmupfrac >= 0.0 && s != "ssa")
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--warmupfrac discards a leading fraction of a SIMULATED path before the means are "
             "taken and is read by -s ssa; -s " + s +
             " has no path to discard (the LDES engine takes --ldes-warmupfrac)");
     if (k.pstar > 0.0 && s != "fluid" && s != "fld")
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--pstar is the exponent of the fluid p-norm smoothing of the drift and is read by "
             "-s fluid; -s " + s + " integrates no drift");
+    if (!k.fluid_boundary.empty() && s != "fluid" && s != "fld")
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
+            "--fluid-boundary picks how the fluid Petri 'dae' route reports a fluid place level held at a "
+            "bound and is read by -s fluid; -s " + s + " has no such report");
+    // auto passes: its branch below keeps --nonmkv only for a candidate that reads it.
+    if (!k.nonmkv.empty() && s != "auto" && !nonmkv_reader(s))
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
+            "--nonmkv selects the phase-type fit of a non-Markovian law and is read by -s ctmc, "
+            "mam, fluid and ag; -s " + s + " runs no such fit");
     if ((!k.busy_orders.empty() || !k.busy_subnet.empty()) && analysis != "busyperiod")
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--busyperiod and --busyperiod-subnet name the orders and the subnetwork of "
             "-a busyperiod; got -a " + analysis);
     // Solver console: this dispatcher is the single point every model-solving
@@ -8820,7 +9142,7 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
     // have a sample count" -- answers about the wrong solver here.
     if (s == "uq") {
         if (analysis != "avg" && analysis != "posterior" && analysis != "interval")
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Analysis"},
                 "SolverUQ ports -a avg (the prior-weighted expectation), -a posterior (the "
                 "per-design-point table) and -a interval (the support-only range); got '" +
                 analysis + "'");
@@ -8831,13 +9153,15 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
                 "@SolverMVA)). Naming one here by default would attribute the numbers to an "
                 "engine the caller never chose");
         if (k.t1 >= 0.0 || k.node || !k.notation.empty())
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Option"},
                 "--tspan, --node and --notation name a transient horizon, a stateful node and an "
                 "ODE document; SolverUQ reports steady-state means over a design of models and "
                 "has none of the three");
-        if (k.no_interlocking || k.interlock_knobs_given() || k.repeat > 0 || !k.layer_solver.empty())
-            throw line::UnsupportedError(
-                "--no-interlocking, --interlock-*, --repeat and --layer-solver are options of the layered solver "
+        if (k.no_interlocking || k.interlock_knobs_given() || k.repeat > 0 || !k.layer_solver.empty() ||
+            k.nlp_knobs_given())
+            throw line::UnsupportedError(line::ErrorKind{"Option"},
+                "--no-interlocking, --interlock-*, --repeat, --layer-solver, --lld, --nlp-*, --warmstart and "
+                "--mol-* are options of the layered solver "
                 "and apply to -i lqnx; a Network model has no layers to interlock");
         if (arith == "double") return solve_model_uq<double>(file, k, analysis);
         if (arith == "exact") return solve_model_uq<line::Rational>(file, k, analysis);
@@ -8857,11 +9181,11 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
     // so ENV states its own refusals and routes around it.
     if (s == "env") {
         if (analysis != "avg")
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Analysis"},
                 "SolverENV reports -a avg, the environment-blended means; getEnsembleAvg is its "
                 "only metric entry in the reference too (got '" + analysis + "')");
         if (k.samples || k.seed)
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Option"},
                 "--samples and --seed describe a simulation; SolverENV iterates a fixed point over "
                 "transient stage solves and draws nothing");
         // `--cutoff` IS ADMITTED WITH `--stage-solver ctmc`, and only then: every
@@ -8869,21 +9193,24 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
         // truncated somewhere. It stays refused for a fluid ensemble, which
         // enumerates nothing.
         if (k.has_cutoff() && k.stage_solver != "ctmc")
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Option"},
                 "--cutoff bounds the open population of an enumerated state space and applies to "
-                "-s env only beside --stage-solver ctmc; the fluid stages of this ensemble "
-                "enumerate no states");
+                "-s env only beside --stage-solver ctmc; the " +
+                (k.stage_solver.empty() ? std::string("fluid") : k.stage_solver) +
+                " stages of this ensemble enumerate no states");
         if (k.node || !k.notation.empty())
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Option"},
                 "--node and --notation name a stateful node and an ODE document of ONE network; "
                 "an Environment holds a network per stage and "
                 "SolverENV reports the blend over them");
-        if (k.no_interlocking || k.interlock_knobs_given() || k.repeat > 0 || !k.layer_solver.empty())
-            throw line::UnsupportedError(
-                "--no-interlocking, --interlock-*, --repeat and --layer-solver are options of the layered solver "
+        if (k.no_interlocking || k.interlock_knobs_given() || k.repeat > 0 || !k.layer_solver.empty() ||
+            k.nlp_knobs_given())
+            throw line::UnsupportedError(line::ErrorKind{"Option"},
+                "--no-interlocking, --interlock-*, --repeat, --layer-solver, --lld, --nlp-*, --warmstart and "
+                "--mol-* are options of the layered solver "
                 "and apply to -i lqnx; an Environment has stages, not layers");
         if (k.t0 != 0.0)
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Option"},
                 "--tspan on the ENV path states the transient HORIZON each stage solve integrates "
                 "to, and every stage starts from its entry state at 0; a nonzero t0 would name a "
                 "start the coupling has no state for");
@@ -8900,7 +9227,7 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
                 ? "meanfield"
                 : k.method;
         if (k.tran_points && coupling == "statevec")
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Option"},
                 "--tran-points is the mean-field coupling's quadrature grid; the state-vector "
                 "coupling carries the whole joint law across a switch and sums over no such grid, "
                 "so the value would be accepted and never used");
@@ -8911,19 +9238,29 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
         // either. Reaching it from a file would find no hook and refuse deeper
         // in, with a message about an environment the caller never wrote.
         if (coupling == "statedep")
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Option"},
                 "--method statedep makes each environment transition depend on the state its "
                 "stage is left in, through a rate function per arc that no model.json can carry "
                 "(the reference cannot serialize resetEnvRatesFun either); it is reachable from "
                 "the C++ API, through Environment::set_env_rate_reset");
+        if (k.tran_points && coupling == "occupation")
+            throw line::UnsupportedError(line::ErrorKind{"Option"},
+                "--tran-points is the mean-field coupling's quadrature grid; --method occupation "
+                "solves each stage in steady state and integrates the stage law in closed form, "
+                "so the value would be accepted and never used");
+        if (!k.env_init.empty() && coupling != "occupation")
+            throw line::UnsupportedError(line::ErrorKind{"Option"},
+                "--env-init is options.config.env_init, the initial stage law of --method "
+                "occupation; the '" + coupling + "' coupling reads the stationary stage law and "
+                "would accept the value and never use it");
         if ((k.tran_points || k.t1 >= 0.0) && (coupling == "avg" || coupling == "dec"))
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Option"},
                 "--tran-points and --tspan state the grid and the horizon of a TRANSIENT stage "
                 "solve; the closed-form limits --method avg and --method dec solve in steady "
                 "state and carry nothing across a switch, so both would be accepted and never "
                 "used");
         if (arith != "double" && coupling != "statevec")
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Arithmetic"},
                 "SolverENV solves a stage with the fluid analyzer on every method but the "
                 "state-vector one -- the mean-field coupling transiently, the avg and dec limits "
                 "in steady state -- and that analyzer is LSODA's and therefore double; --arith " +
@@ -8940,11 +9277,11 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
         throw line::InputError("--arith '" + arith + "' is not a model-solve backend");
     }
     if (!k.uq_solver.empty())
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--uq-solver names the engine SolverUQ runs at each design point and applies to -s uq; "
             "'" + s + "' solves one model, not a design of them");
     if (k.tran_points)
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--tran-points is the resolution of the transient grid SolverENV sums its stage exit "
             "metrics over and applies to -s env; '" + s + "' has no such quadrature");
     // ---- SolverLDES, BEFORE the per-solver knob ladder --------------------
@@ -8958,17 +9295,17 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
                            k.ldes_maxtime > 0.0 || !k.ldes_initsol.empty() ||
                            !k.ldes_rest_url.empty();
     if (ldes_knob && s != "ldes" && s != "auto")
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
             "the --ldes-* flags are the discrete-event engine's own settings (warmup filter, "
             "confidence-interval estimator, slot lattice, replications, warm-start placement) and "
             "apply to -s ldes; '" + s + "' has none of them");
     if (k.jmt_replications > 0 && s != "jmt")
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--jmt-replications is SolverJMT's transient ensemble size (-s jmt -a tran / -a "
             "tranprob); '" + s + "' has none (-s ldes takes --ldes-replications)");
     if (s == "jmt") {
         if (arith != "double")
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Arithmetic"},
                 "SolverJMT is a client of the Java Modelling Tools engine, which simulates in "
                 "double and reports in double; --arith " + arith +
                 " would label a double answer with an arithmetic that never touched it");
@@ -8982,7 +9319,7 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
         if (analysis != "avg" && analysis != "cdf" && analysis != "trancdf" &&
             analysis != "trancdfpasst" && analysis != "prob" && analysis != "tran" &&
             analysis != "tranprob" && analysis != "sample" && !is_avg_view(analysis))
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Analysis"},
                 "-s jmt reports -a avg (the JSIM or JMVA mean table), its four views -a node, "
                 "-a sys, -a chain and -a nodechain, -a cdf (the empirical response-time law read "
                 "back from the JMT logs, preloaded at the rounded steady-state queue lengths), "
@@ -8996,12 +9333,12 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
                 "or the service phase");
         {
             const std::string removed = line::jmt::jmt_removed_method_refusal(k.method);
-            if (!removed.empty()) throw line::UnsupportedError(removed);
+            if (!removed.empty()) throw line::UnsupportedError(line::ErrorKind{"Method"}, removed);
         }
         const std::vector<std::string> valid = line::jmt::jmt_list_valid_methods();
         if (!k.method.empty() &&
             std::find(valid.begin(), valid.end(), k.method) == valid.end())
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Method"},
                 "SolverJMT methods are default, jsim and the jmva family (jmva, jmva.amva, "
                 "jmva.mva, jmva.recal, jmva.comom, jmva.chow, jmva.bs, jmva.aql, jmva.lin, "
                 "jmva.dmlin); got '" + k.method + "'");
@@ -9009,21 +9346,21 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
         // `-a tranprob`; that count is now `options.config.replications`, spelt --jmt-replications.
         const bool jmt_replicated = analysis == "tran" || analysis == "tranprob";
         if (k.iter_max >= 0)
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Option"},
                 "--iter_max is not a SolverJMT option: the number of independent replications -a "
                 "tran and -a tranprob average over is --jmt-replications (options.config."
                 "replications, default 10)");
         if (k.tol >= 0.0 || k.iter_tol >= 0.0 || !k.multiserver.empty())
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Option"},
                 "--tol, --iter_tol and --multiserver configure a fixed-point iteration; JSIM "
                 "simulates a sample path and JMVA takes its tolerance from the exported document. "
                 "The simulation's stopping rule is --samples");
         if (k.jmt_replications > 0 && !jmt_replicated)
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Option"},
                 "--jmt-replications sizes the transient ensemble of -a tran and -a tranprob; "
                 "steady-state JSIM (-a " + analysis + ") is one run and reads no replication count");
         if (k.has_cutoff())
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Option"},
                 "--cutoff truncates an enumerated state space; JMT enumerates none");
         // `--node` NAMES ONE STATION, on the three arms that answer about one.
         // On `-a prob` it says which station `--state` overrides, the second
@@ -9034,24 +9371,24 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
         const bool jmt_node_arm =
             analysis == "prob" || analysis == "tranprob" || analysis == "sample";
         if ((k.node && !jmt_node_arm) || k.jobclass || !k.marg_states.empty())
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Option"},
                 "--node, --class and --marg-states select the marginal law of one (node, class); "
                 "the JMT arms report tables over every station and class, and --node applies to "
                 "-a prob (which station --state overrides), -a tranprob (whose state law) and "
                 "-a sample (whose trajectory)");
         if (!k.state.empty() && analysis != "prob")
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Option"},
                 "--state names the state a probability is asked about and applies to -a prob");
         if (!k.state.empty() && !k.node)
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Option"},
                 "--state is the per-class job count of ONE station and needs --node to say "
                 "which; a bare count vector cannot be matched against a whole network");
         if (!k.notation.empty() || !k.symbolic.empty() || k.equilibria)
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Option"},
                 "--notation, --symbolic and --equilibria describe an exported ODE document; JMT "
                 "integrates no ODE");
         if (!k.cdf_algorithm.empty())
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Option"},
                 "--cdf-algorithm selects between the two sojourn-time INVERSIONS of -s nc; the "
                 "JMT response-time law is the ecdf of the passages its loggers recorded and is "
                 "not computed from a transform");
@@ -9060,7 +9397,7 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
     }
     if (s == "ldes") {
         if (arith != "double")
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Arithmetic"},
                 "SolverLDES is a client of the SSJ engine, which simulates in double and reports "
                 "in double; --arith " + arith +
                 " would label a double answer with an arithmetic that never touched it");
@@ -9072,44 +9409,46 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
         // codebase, which advertises exactly {default, para, parallel}, 'para'
         // being the short spelling of 'parallel' as in SolverSSA.
         if (!k.method.empty() && k.method != "default" && k.method != "para" && k.method != "parallel")
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Method"},
                 "SolverLDES has the methods 'default' and 'parallel' (alias 'para'; listValidMethods returns "
                 "exactly those in every codebase); got '" + k.method + "'");
 
         if (k.tol >= 0.0 || k.iter_tol >= 0.0 || k.iter_max >= 0 || !k.multiserver.empty())
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Option"},
                 "--tol, --iter_tol, --iter_max and --multiserver are the knobs of a fixed-point "
                 "iteration; LDES simulates a sample path and iterates nothing. Its stopping rule "
                 "is --samples, or --ldes-cnvgon with --ldes-cnvgtol");
         if (k.has_cutoff())
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Option"},
                 "--cutoff truncates an enumerated state space; a simulator visits the states the "
                 "sample path reaches and enumerates none");
         if (k.jobclass || !k.marg_states.empty() || (k.node && analysis != "prob"))
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Option"},
                 "--class and --marg-states select a marginal law of one (node, class), and --node "
                 "applies to -a prob beside --state; the other LDES arms report tables over every "
                 "station and class");
         if (!k.state.empty() && (analysis != "prob" || !k.node))
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Option"},
                 "--state is getProbAggr(node, state)'s per-class job count of ONE station: it "
                 "applies to -s ldes -a prob and needs --node to say which");
         if (!k.notation.empty() || !k.symbolic.empty() || k.equilibria)
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Option"},
                 "--notation, --symbolic and --equilibria describe an exported ODE document; LDES "
                 "integrates no ODE");
         if (!k.cdf_algorithm.empty())
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Option"},
                 "--cdf-algorithm selects between the two sojourn-time INVERSIONS of -s nc; the "
                 "LDES response-time law is the ecdf of the samples the engine recorded and is not "
                 "computed from a transform");
-        if (k.no_interlocking || k.interlock_knobs_given() || k.repeat > 0 || !k.layer_solver.empty())
-            throw line::UnsupportedError(
-                "--no-interlocking, --interlock-*, --repeat and --layer-solver are options of the layered solver "
+        if (k.no_interlocking || k.interlock_knobs_given() || k.repeat > 0 || !k.layer_solver.empty() ||
+            k.nlp_knobs_given())
+            throw line::UnsupportedError(line::ErrorKind{"Option"},
+                "--no-interlocking, --interlock-*, --repeat, --layer-solver, --lld, --nlp-*, --warmstart and "
+                "--mol-* are options of the layered solver "
                 "and apply to -i lqnx; the LDES layered path runs in the JAR's own ensemble "
                 "backend and has no JSON interface to reach from here");
         if (!k.sens_method.empty() || !k.sens_scheme.empty() || k.sens_step >= 0.0)
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Option"},
                 "--sens-method, --sens-scheme and --sens-step configure the layered sensitivity "
                 "table; LDES reports no sensitivity");
         if (analysis == "tran" && !(k.t1 >= 0.0))
@@ -9118,7 +9457,7 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
                 "horizon is not a quantity, and the engine only records buckets once a timespan "
                 "makes the run transient");
         if (k.t1 >= 0.0 && analysis != "tran")
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Option"},
                 "--tspan names the horizon of -a tran; -a sample runs over [0, --samples], which "
                 "is the horizon runTransientJson uses, and the other arms are steady state");
         // `-a tran-cdf-*` NAMES THE TRANSIENT LAW AND IS THE STEADY-STATE ONE
@@ -9151,7 +9490,7 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
         // not thereby have an AoI answer. Refusing by name here beats letting
         // the chosen engine refuse an analysis it was never asked about.
         if (analysis == "aoi")
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Analysis"},
                 "-a aoi is the AoI branch of the fluid 'mfq' method and no other engine reports "
                 "it, so SolverAUTO does not choose for it: ask for it by name with -s fluid");
         const AutoPlan plan = choose_auto_plan_dispatch(arith, file, analysis, k.method);
@@ -9167,13 +9506,20 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
             // story: the reference rethrows it rather than wrapping it.
             Knobs kk = k;
             kk.method = plan.method;
+            if (!nonmkv_reader(plan.order[0])) kk.nonmkv.clear();  // as the reference's chosen solver ignores it
+            if (!plan.stage.empty() && !plan.stage[0].empty() && kk.stage_solver.empty())
+                kk.stage_solver = plan.stage[0];
             std::printf("SolverAUTO selected %s%s\n", plan.order[0].c_str(), plan.note.c_str());
             return solve_model_dispatch(arith, plan.order[0], analysis, file, kk);
         }
-        std::string first_error;
+        std::string first_error, first_category, first_kind;
         for (std::size_t i = 0; i < plan.order.size(); ++i) {
             Knobs kk = k;
             kk.method = (i == 0) ? plan.method : std::string();
+            if (!nonmkv_reader(plan.order[i])) kk.nonmkv.clear();
+            // An Environment candidate names its ensemble, unless the caller already did.
+            if (i < plan.stage.size() && !plan.stage[i].empty() && kk.stage_solver.empty())
+                kk.stage_solver = plan.stage[i];
             if (i == 0)
                 std::printf("SolverAUTO selected %s%s\n", plan.order[i].c_str(),
                             plan.note.c_str());
@@ -9181,15 +9527,49 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
                 std::printf("SolverAUTO retrying with %s\n", plan.order[i].c_str());
             try {
                 return solve_model_dispatch(arith, plan.order[i], analysis, file, kk);
-            } catch (const line::UnsupportedError& e) {
+            } catch (const InterruptRequested&) {
+                throw;  // the host asked the run to stop, so no candidate may be tried after it
+            } catch (const line::Error& e) {
+                // The category decides, not the message (_kb/17-error-vocabulary.md, "SolverAUTO"):
+                // input and internal failures propagate, since no other candidate can mend a
+                // malformed model or a bug; unsupported, numerical and external ones move on. An
+                // unclassified LINE:Error moves on too, but loudly: it may be a crash, not a refusal.
+                const std::string cat = e.category();
+                if (cat == "input" || cat == "internal") throw;
+                if (cat.empty())
+                    std::fprintf(stderr,
+                                 "line-cli: warning: SolverAUTO candidate %s failed with an "
+                                 "unclassified error [%s] %s; trying the next candidate\n",
+                                 plan.order[i].c_str(), e.id().c_str(), e.what());
+                if (first_error.empty()) {
+                    first_error = plan.order[i] + ": " + e.what();
+                    first_category = cat;
+                    first_kind = e.kind();
+                }
+                std::printf("SolverAUTO: %s cannot serve this run ([%s] %s)\n",
+                            plan.order[i].c_str(), e.id().c_str(), e.what());
+            } catch (const std::exception& e) {
+                // A foreign exception is unclassified by definition: move on, with the warning.
+                std::fprintf(stderr,
+                             "line-cli: warning: SolverAUTO candidate %s failed with a non-LINE "
+                             "exception (%s); trying the next candidate\n",
+                             plan.order[i].c_str(), e.what());
                 if (first_error.empty()) first_error = plan.order[i] + ": " + e.what();
                 std::printf("SolverAUTO: %s cannot serve this run (%s)\n", plan.order[i].c_str(),
                             e.what());
             }
         }
-        throw line::UnsupportedError(
+        // Every candidate failed: report under the FIRST failure's id, the chosen engine's.
+        const std::string all_failed =
             "SolverAUTO: every candidate refused this run. The chosen engine reported -- " +
-            first_error);
+            first_error;
+        if (first_category == "numerical")
+            throw line::NumericError(line::ErrorKind{first_kind}, all_failed);
+        if (first_category == "external")
+            throw line::ExternalError(line::ErrorKind{first_kind}, all_failed);
+        if (first_category == "unsupported")
+            throw line::UnsupportedError(line::ErrorKind{first_kind}, all_failed);
+        throw line::Error(all_failed);
     }
     // ---- knobs the CHOSEN solver does not have are refused, not dropped ----
     // Accepting an option and discarding it is the one place the port would
@@ -9222,12 +9602,12 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
     const bool draws_samples =
         is_sim || (s == "ctmc" && analysis == "sample") || is_cftp || nc_draws;
     if (k.samples && !draws_samples)
-        throw line::UnsupportedError("--samples applies to the simulation solver (-s ssa), to "
+        throw line::UnsupportedError(line::ErrorKind{"Option"}, "--samples applies to the simulation solver (-s ssa), to "
                                      "-s ctmc -a sample and to the stochastic -s nc methods "
                                      "(mci, imci, ls, is, sampling, mcmc, cftp, cftp.approx); '" +
                                      s + "' has no sample count");
     if (k.seed && !draws_samples)
-        throw line::UnsupportedError("--seed applies to the simulation solver (-s ssa), to "
+        throw line::UnsupportedError(line::ErrorKind{"Option"}, "--seed applies to the simulation solver (-s ssa), to "
                                      "-s ctmc -a sample and to the stochastic -s nc methods "
                                      "(mci, imci, ls, is, sampling, mcmc, cftp, cftp.approx); '" +
                                      s + "' draws no random numbers");
@@ -9235,7 +9615,7 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
     // method runs. Accepting them elsewhere would let a caller believe a
     // tolerance was applied to a solve that has no iteration in it.
     if ((k.mdd_tol > 0.0 || k.mdd_maxiter > 0) && !(s == "ctmc" && k.method == "mdd"))
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--mdd-tol and --mdd-maxiter set the coupled level iteration of -s ctmc --method mdd; "
             "'" + s + " / " + (k.method.empty() ? std::string("default") : k.method) +
             "' iterates no levels");
@@ -9249,7 +9629,7 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
         !(s == "ctmc" &&
           (analysis == "tran" || analysis == "tranprob" || analysis == "tranreward")) &&
         !(s == "fluid" || s == "fld") && !(s == "mam" && analysis == "tran"))
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--tspan sets the horizon of a transient analysis and applies to -s ctmc -a tran, "
             "-a tranprob and -a tranreward, to -s mam -a tran and to -s fluid; '" + s + " / " +
             analysis + "' integrates no forward equation");
@@ -9265,7 +9645,7 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
         !(s == "nc" && analysis == "prob" && !k.state.empty()) &&
         !(s == "ssa" && analysis == "sample") && !(s == "mam" && analysis == "prob") &&
         !((s == "mva" || s == "nc") && analysis == "marg"))
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--node selects the stateful node a state query is labelled by and applies to -s ctmc "
             "-a tranprob and -a sample, to -s ctmc|nc -a prob beside --state, to -s ssa -a sample, "
             "to -s mam -a prob and to -s mva|nc -a marg; '" + s + " / " + analysis +
@@ -9274,7 +9654,7 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
     // and nothing else in the surface takes either: every other analysis reports
     // all classes, and no other law is evaluated at a caller-chosen job count.
     if ((k.jobclass || !k.marg_states.empty()) && !(s == "mva" && analysis == "marg"))
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--class and --marg-states are the job class and the state list of getProbMarg and "
             "apply to -s mva -a marg; '" + s + " / " + analysis +
             "' reports every class over its own range");
@@ -9282,14 +9662,14 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
     // export writes one; every other analysis reports numbers, which have no
     // notation to choose.
     if (!k.notation.empty() && !((s == "fluid" || s == "fld") && analysis == "odes"))
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--notation selects the form of the exported ODE document and applies to -s fluid -a "
             "odes; '" + s + " / " + analysis + "' exports no equations");
     // --symbolic and --equilibria select the computer-algebra backend and ask it
     // to solve f(x) = 0; only the Jacobian consults one.
     if ((!k.symbolic.empty() || k.equilibria) &&
         !((s == "fluid" || s == "fld") && analysis == "jacobian"))
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--symbolic selects the computer-algebra backend and --equilibria asks it for the "
             "solutions of f(x) = 0; both apply to -s fluid -a jacobian, and '" + s + " / " +
             analysis + "' consults no backend");
@@ -9303,43 +9683,43 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
     // probability is about"; which encoding it is in follows the solver.
     if (!k.state.empty() &&
         !(analysis == "prob" && (s == "ctmc" || s == "auto" || s == "jmt" || s == "nc")))
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--state names the state `getProb(node, state)` asks about and applies to -a prob "
             "under -s ctmc, -s nc and -s jmt, the arms whose answer is indexed by a state; '" + s +
             " / " + analysis + "' reports a mean or a law over all of them");
     if (k.events && analysis != "sample")
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--events is the length of ONE sampled trajectory and applies to -a sample; use "
             "--samples for a solver's run length ('" + s + " / " + analysis + "')");
     if (!k.percentiles.empty() && !(s == "mam" && (analysis == "cdf" || analysis == "cdfpasst" ||
                                                    analysis == "perct")))
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--percentiles names the levels getPerctRespT is read at and applies to -s mam -a "
             "perct-respt (and to the percentiles printed beside -a cdf); '" + s + " / " +
             analysis + "' inverts no response-time law");
     if (!k.reward_name.empty() && analysis != "rewardvalue")
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--reward-name selects which declared reward -a reward-value returns the value "
             "function of; -a reward returns every reward's steady-state expectation and needs no "
             "name ('" + s + " / " + analysis + "')");
     if (k.timestep > 0.0 &&
         !(s == "ctmc" &&
           (analysis == "tran" || analysis == "tranprob" || analysis == "tranreward")))
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--timestep is the fixed output grid of a transient CTMC solve, `options.timestep` of "
             "ctmc_transient.m, and applies to -s ctmc -a tran, -a tranprob and -a tranreward; the "
             "fluid "
             "and simulated transients report the points their own integrator or engine produced "
             "('" + s + " / " + analysis + "')");
     if ((!k.rate_sched.empty() || k.ctmc_tv_ngrid > 0) && !(s == "ctmc" && analysis == "tran"))
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--rate-sched (and --ctmc-tv-ngrid) makes the CTMC generator time-inhomogeneous, "
             "`options.config.rate_sched` of solver_ctmc_transient_analyzer.m, and applies to "
             "-s ctmc -a tran only ('" + s + " / " + analysis + "')");
     if ((!k.transient_method.empty() || k.fau_epsilon > 0.0 || k.fau_delta >= 0.0) &&
         !(s == "ctmc" &&
           (analysis == "tran" || analysis == "tranprob" || analysis == "tranreward")))
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--transient-method (and --fau-epsilon / --fau-delta) selects how the CTMC forward "
             "equation is advanced, `options.config.transient_method` of "
             "solver_ctmc_transient_analyzer.m, and applies to -s ctmc -a tran, -a tranprob and "
@@ -9349,7 +9729,7 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
     // response-time distribution does; the CTMC one is read off tagged chains
     // and has no such choice.
     if (!k.cdf_algorithm.empty() && !(s == "nc" && analysis == "cdf"))
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--cdf-algorithm selects the sojourn-time inversion of the NC response-time "
             "distribution and applies to -s nc -a cdf; '" + s + " / " + analysis +
             "' inverts no generating function");
@@ -9359,20 +9739,26 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
     // curve alone; the moments involve no inversion at all.
     const bool passage_arm =
         (s == "ctmc" && (analysis == "firstpasst" || analysis == "firstpasstmom"));
-    if ((!k.passage_from.empty() || !k.passage_into.empty() || k.passage_orders > 0) &&
+    if ((!k.passage_from.empty() || !k.passage_into.empty() || k.passage_orders > 0 ||
+         !k.passage_taboo.empty()) &&
         !passage_arm)
-        throw line::UnsupportedError(
-            "--passage-from, --passage-into and --passage-orders name the state sets and the "
-            "moment order of -s ctmc -a firstpasst / firstpasstmom; '" + s + " / " + analysis +
-            "' times no state-set passage");
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
+            "--passage-from, --passage-into, --passage-taboo and --passage-orders name the state "
+            "sets and the moment order of -s ctmc -a firstpasst / firstpasstmom; '" + s + " / " +
+            analysis + "' times no state-set passage");
+    // --passage-tset is the grid of the CURVE; the moments arm has no time axis.
+    if (!k.passage_tset.empty() && !(s == "ctmc" && analysis == "firstpasst"))
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
+            "--passage-tset is the time grid of -s ctmc -a firstpasst; '" + s + " / " +
+            analysis + "' evaluates no passage-time curve");
     if (!k.passage_method.empty() && !(s == "ctmc" && analysis == "firstpasst"))
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--passage-method selects the transform inversion of -s ctmc -a firstpasst; '" + s +
             " / " + analysis + "' inverts none (the moments arm solves for them directly)");
     // --perm-engine selects the permanent estimator, which only the NC joint law
     // of the per-station totals uses; nothing else in the tree evaluates one.
     if (k.method_perm != "exact" && !(s == "nc" && analysis == "sysmarg"))
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--perm-engine selects the permanent estimator of the NC joint total-queue-length "
             "law and applies to -s nc -a sysmarg; '" + s + " / " + analysis +
             "' evaluates no permanent");
@@ -9383,41 +9769,41 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
     // of `-s nc -a sens` as much as of the layered one.
     const bool nc_sens = s == "nc" && analysis == "sens";
     if (!nc_sens && (!k.sens_method.empty() || !k.sens_scheme.empty() || k.sens_step > 0.0))
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--sens-method, --sens-scheme and --sens-step select the branch of a sensitivity "
             "table and apply to -i lqnx -a sens or to -s nc -a sens; '" + s + " / " + analysis +
             "' differentiates nothing");
     if (k.no_interlocking || k.interlock_knobs_given() || k.repeat > 0 || !k.layer_solver.empty() ||
-        !k.ln_transient.empty() || !k.ln_transient_channels.empty())
-        throw line::UnsupportedError(
-            "--no-interlocking, --interlock-*, --repeat, --layer-solver and --ln-transient* are options "
-            "of the layered solver and apply to -i lqnx; a Network model has no layers to "
-            "interlock");
+        !k.ln_transient.empty() || !k.ln_transient_channels.empty() || k.nlp_knobs_given())
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
+            "--no-interlocking, --interlock-*, --repeat, --layer-solver, --ln-transient*, --lld, --nlp-*, "
+            "--warmstart and --mol-* are options of the layered solver and apply to -i lqnx; a Network "
+            "model has no layers to interlock");
     if (s == "ba" && (k.tol >= 0.0 || k.iter_tol >= 0.0 || k.iter_max >= 0))
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--tol, --iter_tol and --iter_max do not apply to -s ba: a bound is a closed form, "
             "with nothing to converge");
     // Silent acceptance is the defect these guard against: a caller who passed
     // a QRF table to another solver would believe a parameterisation was
     // applied that nothing read.
     if (s != "ba" && (!k.qrf_params.empty() || !k.qrf_alpha.empty()))
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--qrf-params and --qrf-alpha parameterise the QRF reduction bounds and apply to "
             "-s ba; '" + s + "' solves no reduction program");
     if (s != "ba" && k.level > 0)
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--level is the hierarchy level of the SolverBA bound families and applies to -s ba; "
             "'" + s + "' has no bound hierarchy");
     if (is_sim && (k.tol >= 0.0 || k.iter_tol >= 0.0 || k.iter_max >= 0))
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--tol, --iter_tol and --iter_max do not apply to -s ssa: a sample path is not an "
             "iteration; use --samples to set its length");
     if (s == "mam" && k.iter_tol >= 0.0)
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--iter_tol is not a SolverMAM option (MamOptions carries tol and iter_max); "
             "use --tol");
     if (s == "ag" && k.iter_tol >= 0.0)
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--iter_tol is not a SolverAG option (AgOptions carries tol and iter_max, the "
             "tolerance and the sweep budget of the reversed-rate fixed point); use --tol");
     // --max-states BOUNDS AN OPEN AGENT'S QUEUE-LENGTH DIMENSION, and only the
@@ -9427,7 +9813,7 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
     // silent-acceptance defect these guards exist for -- a caller who passed it
     // to -s ctmc would believe a truncation applied that nothing truncated.
     if (k.max_states >= 0 && s != "ag")
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--max-states truncates the queue-length dimension of a SolverAG agent and applies "
             "to -s ag; '" + s + "' truncates no agent (use --cutoff for a CTMC state space)");
     // The cutoff BOUNDS A STATE SPACE, and only SolverCTMC and the MAM
@@ -9436,7 +9822,7 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
     // elsewhere would be the silent-acceptance defect: a caller who passed it to
     // -s mva would believe the answer was truncated when nothing truncated it.
     if (k.has_cutoff() && s != "ctmc" && !(s == "mam" && analysis == "prob") && s != "env")
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--cutoff bounds the open population of a CTMC state space, and the level truncation "
             "of -s mam -a prob; '" + s + " / " + analysis + "' enumerates no states");
     // THE MATRIX SPELLING IS NARROWER THAN THE SCALAR ONE. Only the CTMC state
@@ -9445,38 +9831,43 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
     // number each. Refused rather than reduced to a maximum, because that
     // silently answers a LARGER chain than the caller asked for.
     if (!k.cutoff_mat.empty() && s != "ctmc")
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--cutoff as a per-(station,class) matrix bounds an enumerated state space per "
             "station and applies to -s ctmc; '" + s + "' takes one number");
     // `--stage-solver` names the solver each STAGE of an environment is run
     // with, and nothing else has stages: a layer of an LQN takes
     // `--layer-solver`, which is a different set for a different reason (a
     // layer is solved in steady state, a stage transiently).
+    if (!k.env_init.empty() && s != "env")
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
+            "--env-init is the initial stage law of a random environment (SolverENV method "
+            "'occupation') and applies to -s env; '" + s + "' has no stages");
     if (!k.stage_solver.empty() && s != "env")
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--stage-solver names the solver each stage of a random environment is run with and "
             "applies to -s env; '" + s + "' has no stages");
+    // `mva` and `nc` are admitted here and refused by the COUPLING when it needs
+    // a transient they lack (SolverENV.methodRefusal): they serve 'avg'/'dec'.
     if (!k.stage_solver.empty() && k.stage_solver != "fluid" && k.stage_solver != "ctmc" &&
-        k.stage_solver != "mam")
-        throw line::UnsupportedError(
+        k.stage_solver != "mam" && k.stage_solver != "mva" && k.stage_solver != "nc")
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--stage-solver '" + k.stage_solver +
-            "' is not available: the environment coupling needs a TRANSIENT stage solve, and only "
-            "the fluid analyzer, the enumerated CTMC and the flattened LD-QBD provide one in this "
-            "port");
+            "' is not available: the stage solvers of this port are fluid, ctmc, mam (statevec "
+            "only), mva and nc (the 'avg'/'dec' limits only)");
     // The three `--map-env` knobs. Refused beside `-s ba`, whose bounds the
     // environment image does not bracket, and beside `-s env`, which IS the
     // environment solver and has a model with stages already.
-    if (!k.map_env.empty() && k.map_env != "default" && k.map_env != "off")
-        throw line::UnsupportedError("--map-env '" + k.map_env +
-                                     "' is not a value: use 'default' or 'off'");
+    if (!k.map_env.empty() && k.map_env != "auto" && k.map_env != "default" && k.map_env != "off")
+        throw line::InputError(line::ErrorKind{"Option"}, "--map-env '" + k.map_env +
+                                     "' is not a value: use 'auto' (or 'default') or 'off'");
     if (!k.map_env_method.empty() && k.map_env_method != "auto" && k.map_env_method != "dec" &&
         k.map_env_method != "avg" && k.map_env_method != "meanfield")
-        throw line::UnsupportedError(
+        throw line::InputError(line::ErrorKind{"Option"},
             "--map-env-method '" + k.map_env_method +
             "' is not an environment recombination: use 'auto', 'meanfield', 'dec' or 'avg'");
     if ((!k.map_env.empty() || !k.map_env_method.empty() || k.map_env_maxstages) &&
         (s == "ba" || s == "env"))
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--map-env* asks a solver to fall back on a random-environment image of a non-renewal "
             "process; '-s " + s +
             "' takes no such fallback (a bound must not be computed on an approximation, and the "
@@ -9486,7 +9877,7 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
     // reduction does not produce; accepting it there would run the CTMC
     // ensemble under the MAM name.
     if (k.stage_solver == "mam" && k.method != "statevec")
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--stage-solver mam applies to -s env --method statevec: the LD-QBD backend flattens "
             "its blocks into a generator the state-vector coupling propagates a distribution "
             "across, and the mean-field coupling carries marginal MEANS instead");
@@ -9495,15 +9886,27 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
     // anywhere else would let a caller believe an accuracy setting had been
     // honoured by a solver that never read it.
     if ((k.fj_accuracy > 0 || !k.fj_tmode.empty()) && s != "mam")
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--fj-accuracy and --fj-tmode configure the FJ_codes fork-join approximation of "
             "solver_mam_fj.m and apply to -s mam; '" + s + "' does not run it");
+    // --sync-phases configures the synchronous approximation alone, i.e. -s mam
+    // with method sync.faster or sync.slower.
+    if (k.sync_phases >= 0 && (s != "mam" || (k.method != "sync.faster" && k.method != "sync.slower")))
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
+            "--sync-phases sets the synchronous phase expansion of -s mam --method sync.faster or "
+            "sync.slower; it is not read by '" + s + (k.method.empty() ? "" : "." + k.method) + "'");
+    // --mapmsg-quantization configures the MAP/M/s+G reneging analyzer of -s mam
+    // alone ('default' or 'retrial' reach it on a reneging queue).
+    if (k.mapmsg_quantization >= 0 && s != "mam")
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
+            "--mapmsg-quantization sets the patience regime count of the -s mam reneging "
+            "analyzer; '" + s + "' does not run it");
     // --timescale gates the slotted branch of the MAM dispatch alone. SolverNC
     // has its own discrete product form and takes --slotted for it, so a
     // caller that names a time scale for any other solver is told rather than
     // silently answered on the continuous one.
     if (!k.timescale.empty() && s != "mam")
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--timescale selects the time scale of the MAM discrete-time path and applies to "
             "-s mam; '" + s + "' does not read it (SolverNC takes --slotted)");
     // ---- `-a node`, ahead of the per-solver whitelists ---------------------
@@ -9525,7 +9928,7 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
     // validate knobs the ladder here knows nothing about, and LDES is handed the
     // model DOCUMENT rather than a parsed struct.
     if (analysis == "node" || analysis == "sys" || analysis == "chain" ||
-        analysis == "nodechain" || analysis == "cache" || analysis == "item") {
+        analysis == "nodechain" || analysis == "cache" || analysis == "item" || analysis == "fj") {
         const bool is_sim_engine = (s == "ssa" || s == "fluid");
         // The two cache tables are read off the SAME solved result, so they
         // belong to the same group; SolverNC is the only engine here whose
@@ -9554,7 +9957,7 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
         if ((s != "mva" && s != "auto" && s != "nc" && s != "mam" && s != "ba" && s != "ctmc" &&
              !ag_view && !is_sim_engine) ||
             (cache_table && is_sim_engine && !sim_cache_ok))
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Analysis"},
                 // `-a node`'s own wording is kept verbatim: it is the message a
                 // caller has been reading since the arm existed, and the group
                 // it now shares does not change what it says.
@@ -9572,7 +9975,7 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
         // or an extended-precision backend. Refused BY NAME here rather than
         // narrowed silently in the ladder below.
         if (is_sim_engine && arith != "double")
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Arithmetic"},
                 "-a " + analysis + " under -s " + s +
                 " is read off a " + (s == "ssa" ? "sample path" : "fluid trajectory") +
                 ", which is transcendental; rerun with --arith double (got '" + arith + "')");
@@ -9591,6 +9994,7 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
         if (analysis == "sys") LINE_CLI_TABLE_LADDER(solve_model_sys);
         if (analysis == "chain") LINE_CLI_TABLE_LADDER(solve_model_chain);
         if (analysis == "nodechain") LINE_CLI_TABLE_LADDER(solve_model_nodechain);
+        if (analysis == "fj") LINE_CLI_TABLE_LADDER(solve_model_fj);
         if (analysis == "cache") LINE_CLI_TABLE_LADDER(solve_model_cache);
         if (analysis == "item") LINE_CLI_TABLE_LADDER(solve_model_item);
 #undef LINE_CLI_TABLE_LADDER
@@ -9608,7 +10012,7 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
             analysis != "sample" && analysis != "reward" && analysis != "rewardvalue" &&
             analysis != "cdf" && analysis != "sens" && analysis != "firstpasst" &&
             analysis != "firstpasstmom")
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Analysis"},
                 "the CTMC solver ports -a avg, node, sys, chain, nodechain, prob, gen, states, "
                 "tran, tranprob, tranreward, sample, reward, reward-value, cdf, first-passt, "
                 "first-passt-moments and sens (got '" + analysis + "')");
@@ -9618,12 +10022,12 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
         // than served from the enumerated chain, which would report an answer
         // under a method that did not produce it.
         if (k.method == "mdd" && analysis != "avg")
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Analysis"},
                 "the '" + k.method +
                 "' method never builds the explicit generator, so it serves -a avg only (got '" +
                 analysis + "'); use --method default for the state-space analyses");
         if (k.tol >= 0.0 || k.iter_tol >= 0.0 || k.iter_max >= 0)
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Option"},
                 "--tol, --iter_tol and --iter_max do not apply to -s ctmc: the stationary vector "
                 "is obtained by a direct solve of pi Q = 0, with nothing to converge. The mdd "
                 "method's level iteration has --mdd-tol and --mdd-maxiter of its own");
@@ -9653,15 +10057,15 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
         if (analysis != "avg" && analysis != "prob" && analysis != "cdf" &&
             analysis != "cdfpasst" && analysis != "perct" && analysis != "tran" &&
             analysis != "internals")
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Analysis"},
                 "the MAM solver ports -a avg, node, prob, cdf, cdf-passt, perct-respt, tran and "
                 "internals (got '" + analysis + "')");
         if (arith != "double")
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Arithmetic"},
                 "the MAM solver fits phase-type representations, whose fitter requires "
                 "transcendental arithmetic; rerun with --arith double (got '" + arith + "')");
         if (analysis == "tran" && k.t1 < 0.0)
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Option"},
                 "-s mam -a tran integrates the transient queue length over a horizon and there is "
                 "no default for it; pass --tspan t0 t1");
         if (analysis == "prob") return solve_model_mam_prob<double>(file, k);
@@ -9686,10 +10090,10 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
         // samples state trajectories and not per-job sojourn times.
         if (analysis == "cdf") line::ssa::ssa_cdf_respt_refuse();
         if (analysis != "avg" && analysis != "prob" && analysis != "sample")
-            throw line::UnsupportedError("the SSA solver ports -a avg, -a prob and -a sample (got '" +
+            throw line::UnsupportedError(line::ErrorKind{"Analysis"}, "the SSA solver ports -a avg, -a prob and -a sample (got '" +
                                          analysis + "')");
         if (arith != "double")
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Arithmetic"},
                 "an SSA sample path is generated from exponential clocks, which are "
                 "transcendental; rerun with --arith double (got '" + arith + "')");
         if (analysis == "prob") return solve_model_ssa_prob<double>(file, k);
@@ -9700,7 +10104,7 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
         if (analysis != "avg" && analysis != "prob" && analysis != "marg" &&
             analysis != "sysmarg" && analysis != "cdf" && analysis != "sens" &&
             analysis != "normconst" && analysis != "busyperiod")
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Analysis"},
                 "the NC solver ports -a avg, -a node, -a prob, -a marg, -a sysmarg, -a cdf, "
                 "-a sens, -a normconst and -a busyperiod (got '" + analysis + "')");
         // The perfect sampler answers MEANS from iid stationary draws and yields
@@ -9708,7 +10112,7 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
         // to be computed from. Refused by name rather than served by a different
         // NC route under the caller's method.
         if ((k.method == "cftp" || k.method == "cftp.approx") && analysis != "avg")
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Analysis"},
                 "the '" + k.method +
                 "' method draws stationary states and yields no normalizing constant, so it "
                 "serves -a avg only (got '" + analysis + "'); use another --method for the "
@@ -9808,7 +10212,7 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
         // reports mean measures; it forms no state probability and no
         // transient, so there is nothing else to expose.
         if (analysis != "avg" && analysis != "cdf")
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Analysis"},
                 "the AG solver ports -a avg (with its views -a node, -a sys, -a chain and "
                 "-a nodechain) and -a cdf, the inherited exponential fallback: RCAT converges a "
                 "fixed point over the synchronization rates and reports mean measures, forming no "
@@ -9835,7 +10239,7 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
     }
     if (s == "ba") {
         if (analysis != "avg" && analysis != "bounds" && analysis != "cdf")
-            throw line::UnsupportedError("the BA solver ports -a avg, -a node, -a bounds and "
+            throw line::UnsupportedError(line::ErrorKind{"Analysis"}, "the BA solver ports -a avg, -a node, -a bounds and "
                                          "-a cdf, the inherited exponential fallback (got '" +
                                          analysis + "')");
         if (analysis == "cdf") {
@@ -9871,7 +10275,7 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
     }
     if (s == "lqns") {
         if (analysis != "avg" && analysis != "cdf")
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Analysis"},
                 "SolverLQNS on a Network reports -a avg and -a cdf, the inherited exponential "
                 "fallback: "
                 "qnsolver returns one chain-level table of means and computes no state "
@@ -9880,7 +10284,7 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
         // digit past double is one this port invented; the ladder is refused
         // rather than run at a width the answer does not have.
         if (arith != "double")
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Arithmetic"},
                 "SolverLQNS reads its results back as the decimal text an external binary printed, "
                 "which is double at best; --arith " + arith +
                 " would report a precision the tool never produced");
@@ -9892,13 +10296,13 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
             analysis != "tranvar" && analysis != "jacobian" && analysis != "tran" &&
             analysis != "prob" && analysis != "cdf" && analysis != "aoi" &&
             analysis != "statevec")
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Analysis"},
                 "the fluid solver ports -a avg, -a tran, -a tranvar, -a prob, -a cdf, -a aoi, "
                 "-a odes, -a statevec, -a var and -a jacobian (got '" + analysis + "')");
         // The drift is integrated by LSODA, whose coefficients assume double;
         // a higher-precision request is refused rather than quietly narrowed.
         if (arith != "double")
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Arithmetic"},
                 "the fluid solver integrates its drift with LSODA, which is double precision by "
                 "construction; rerun with --arith double (got '" + arith + "')");
         if (analysis == "odes") return solve_model_fluid_odes<double>(file, k);
@@ -9957,7 +10361,7 @@ int solve_model_dispatch(const std::string& arith, const std::string& solver,
         throw line::InputError("--arith '" + arith + "' is not a model-solve backend");
     }
     if (analysis != "avg")
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Analysis"},
             "the model-solving path ports -a avg, -a node, -a prob, -a marg, -a normconst and "
             "-a cdf (got '" +
             analysis + "')");
@@ -9993,7 +10397,7 @@ void print_brief_help() {
         "       cat model.json | line-cli\n"
         "\n"
         "Common options:\n"
-        "  -f, --file <path>      model file: .json (network), .lqnx (layered),\n"
+        "  -f, --file <path>      model file: .json (network), .lqnx or .in (layered),\n"
         "                         .jsimg (JMT), .pnml (Petri net); stdin if omitted\n"
         "  -s, --solver <name>    auto (default), mva, nc, ctmc, mam, fluid, ssa,\n"
         "                         ldes, jmt, ag, ba, uq; ln for layered models, env\n"
@@ -10042,8 +10446,10 @@ void print_help() {
         "Options (flag-compatible with jline.cli.LineCLI):\n"
         "  -f, --file <path>       model file; stdin when omitted (json only)\n"
         "  -i, --input <fmt>       input format: json | jsim | jsimg | jsimw |\n"
-        "                          lqnx | xml | pnml. Without it a .lqnx or .xml\n"
-        "                          path is read as a layered model, a\n"
+        "                          lqnx | xml | srvn | pnml. Without it a .lqnx or\n"
+        "                          .xml path is read as a layered model, a .in\n"
+        "                          path (or a .lqn one not opening with '<') as\n"
+        "                          a layered model in the LQNS SRVN text, a\n"
         "                          .jsim/.jsimg/.jsimw path as a JMT simulation\n"
         "                          document, a .pnml path as a place/transition\n"
         "                          net (ISO/IEC 15909-2), and anything else as a\n"
@@ -10077,7 +10483,7 @@ void print_help() {
         "                          engine that answers -s ldes on a Network)\n"
         "                          environment: env (an Environment model.json)\n"
         "  -a, --analysis <type>   analysis: avg, node, sys, chain, nodechain,\n"
-        "                          stage, cache, item, prob, marg, cdf, cdf-passt,\n"
+        "                          stage, cache, item, fj, prob, marg, cdf, cdf-passt,\n"
         "                          perct-respt, tran, tran-cdf-respt,\n"
         "                          tran-cdf-passt, tranprob, tranreward,\n"
         "                          reward-value, normconst, gen, states, sample,\n"
@@ -10107,9 +10513,15 @@ void print_help() {
         "  -d, --seed <n>          random seed (SSA, nc --method cftp); default\n"
         "                          23000. -d is the JAR CLI's spelling\n"
         "      --warmupfrac <f>    SSA: leading fraction of the path discarded\n"
-        "                          before the means are taken, in [0,1)\n"
+        "                          before the means are taken, in [0,1); unset,\n"
+        "                          0.2 on a model with an open class, else 0\n"
         "      --pstar <p>         fluid: exponent of the p-norm smoothing of the\n"
         "                          drift; without it the hard min() is integrated\n"
+        "      --fluid-boundary <m> fluid (Petri dae): reflect (default) reports a\n"
+        "                          fluid place level held at a bound as the bound;\n"
+        "                          diffusion as a reflected Brownian motion's mean\n"
+        "      --nonmkv <method>   ctmc, mam, fluid, ag: bernstein (default) fits a\n"
+        "                          phase-type to a non-Markovian law; none skips it\n"
         "      --busyperiod <n,..> -a busyperiod: the orders wanted; default 1\n"
         "      --busyperiod-subnet <i,..>\n"
         "                          -a busyperiod: the 1-based stations forming the\n"
@@ -10167,7 +10579,14 @@ void print_help() {
         "                          branches (mam, homogeneous fork-join);\n"
         "                          default 100, larger is more accurate\n"
         "      --fj-tmode <mode>   how that approximation solves for its T\n"
-        "                          matrix: NARE (default) or Sylves\n"
+        "                          matrix: NARE (default) or Sylvester\n"
+        "      --sync-phases <n>   synchronous phase expansion of mam\n"
+        "                          --method sync.faster|sync.slower; 0 (default)\n"
+        "                          solves without expansion, n >= 1 needs a\n"
+        "                          deterministic service and tightens both bounds\n"
+        "      --mapmsg-quantization <n>\n"
+        "                          patience regimes of the mam MAP/M/s+G reneging\n"
+        "                          analyzer; default 81, at least 2\n"
         "      --timescale <mode>  auto (default), discrete or continuous: how\n"
         "                          -s mam reads the time scale. auto lets the\n"
         "                          distributions decide; discrete raises rather\n"
@@ -10220,6 +10639,10 @@ void print_help() {
         "                          refuse a demand matrix with a zero entry;\n"
         "                          spm is the saddle point, whose cost does not\n"
         "                          grow with the population\n"
+        "      --env-init <p,...>  initial probability of each environment stage,\n"
+        "                          options.config.env_init of -s env --method\n"
+        "                          occupation; default the first stage. --tspan\n"
+        "                          <t1> sets its horizon, unbounded without it\n"
         "      --tran-points <n>   points on the uniform transient grid the ENV\n"
         "                          mean-field coupling sums its stage exit\n"
         "                          metrics over (env only); default 1001\n"
@@ -10256,7 +10679,7 @@ void print_help() {
         "                          the value function of. REQUIRED there and never\n"
         "                          defaulted: two rewards have different value\n"
         "                          functions, and picking one would mislabel it\n"
-        "      --map-env <mode>    default (on) | off, whether a model whose ONLY\n"
+        "      --map-env <mode>    auto (the default) | off, whether a model whose ONLY\n"
         "                          unsupported features are MAP/MMPP2/MMAP/MPH is\n"
         "                          solved through a random-environment image of the\n"
         "                          modulating chain instead of being refused. Not a\n"
@@ -10288,17 +10711,26 @@ void print_help() {
         "\n"
         "Layered models (-i lqnx|xml) additionally take:\n"
         "      --layer-solver <s>  solver run in each layer: mva (default)|nc|\n"
-        "                          fluid|ssa, the C++ spelling of the reference's\n"
+        "                          fluid|ssa|mam|ctmc|ldes|jmt, the C++ spelling of the\n"
+        "                          reference's\n"
         "                          factory argument: LN(model, @(m) MVA(m))\n"
         "                          against LN(model, @(m) Fluid(m)). They converge\n"
         "                          to DIFFERENT fixed points, not to the same one\n"
         "                          by different routes, because each layer's\n"
         "                          results feed the next outer iteration's demands.\n"
         "                          fluid is double only and refuses a layer with a\n"
-        "                          fork; ssa is NOISY, so the outer loop switches\n"
-        "                          to the Robbins-Monro / Polyak-Ruppert controller\n"
-        "      --method <name>     the LN update: default | moment3 | mw.upper |\n"
-        "                          mw.lower. moment3 fits an APH to each layer's\n"
+        "                          fork; ssa, ldes and jmt are NOISY, so the outer\n"
+        "                          loop switches to the Robbins-Monro / Polyak-Ruppert\n"
+        "                          controller, and --samples/--seed set their run\n"
+        "                          length and BASE seed (layer e of iteration it runs\n"
+        "                          at seed+(it-1)*nlayers+e). ldes is the native\n"
+        "                          engine in process; jmt runs JSIM per layer\n"
+        "      --method <name>     the LN method: default | srvn | srvn.ph |\n"
+        "                          srvn.cs | flat | flat.cs | flat.ph | moment3 |\n"
+        "                          mw.upper | mw.lower. srvn*/flat* choose the\n"
+        "                          layering (one submodel per server, or one for\n"
+        "                          all) and the encoding (.cs routing, .ph composed\n"
+        "                          phase-type law); default is srvn. moment3 fits an APH to each layer's\n"
         "                          response-time CDF and convolves along the entry,\n"
         "                          which is what makes -a cdf possible; mw.*\n"
         "                          reports Majumdar-Woodside box BOUNDS on\n"
@@ -10329,6 +10761,22 @@ void print_help() {
         "                          reference routes into it; default 32\n"
         "      --interlock-refpath-scope <s>  merging (default) | all, whether\n"
         "                          refpath also rewrites a lone-caller layer\n"
+        "      --method nlp        (alias qdamva, qd-amva) build NO layers: root\n"
+        "                          the QD-AMVA laws of the whole model as one\n"
+        "                          nonlinear program (-a avg only)\n"
+        "      --lld <STATION=EXPR>  a smooth rate multiplier in n for a\n"
+        "                          processor or task, read by nlp; repeatable\n"
+        "      --nlp-alpha <a>     softmin sharpness for min(n, m); default 20\n"
+        "      --nlp-warm <k>      warm sweeps the Newton ladder starts from; 0\n"
+        "      --nlp-maxiter <k>   budget of the fallback descent; default 3000\n"
+        "      --nlp-fork <f>      refuse (default) | exp, how nlp prices an\n"
+        "                          AND-fork: E[max] of exponential branches\n"
+        "      --warmstart <w>     nlp | mol, seed a LAYERED method's fixed\n"
+        "                          point from the program or the Method of\n"
+        "                          Layers; not with srvn.ph/flat.ph or nlp\n"
+        "      --mol-iter-max <k>, --mol-iter-tol <t>, --mol-relax-factor <w>\n"
+        "                          lqn_mol's settings for --warmstart mol;\n"
+        "                          defaults 200, 1e-6, 0.5\n"
         "      --repeat <k>        re-solve k times, report the best wall clock\n"
         "      -o layers           dump every layer's stations, classes, rates\n"
         "                          and routing instead of the AvgTable\n"
@@ -10565,7 +11013,10 @@ void print_help() {
         "--passage-into, as 1-based space rows '3,5' or state rows '0,2;1,1'),\n"
         "first-passt-moments (-a firstpasstmom, the same two sets plus\n"
         "--passage-orders: exact moments by one linear solve per order, so a\n"
-        "variance or a skewness costs no truncated curve)\n"
+        "variance or a skewness costs no truncated curve; both take --passage-taboo,\n"
+        "a TABOO set C in the same syntax: entering it first loses the passage, the\n"
+        "curve becomes defective and the moments conditional on B before C, and\n"
+        "firstpasst also takes --passage-tset 't1,t2,...,inf' for its grid)\n"
         "and getSensitivityRanking. Its --method also takes mdd, which holds the\n"
         "reachable set in a decision diagram and solves K coupled level-CTMCs\n"
         "instead of the |S|-state generator; it serves -a avg only, having no\n"
@@ -10696,6 +11147,8 @@ bool install_check() {
         warn("WARNING: qnsolver is not installed, this is required by the qns methods of the "
              "LQNS wrapper (-s lqns on a Network). "
              "It ships with LQNS: https://github.com/layeredqueuing/dist");
+    else
+        std::printf("  qnsolver found\n");  // every other check reports its finding, so this one does too
 
     std::printf("Checking symbolic backend (line-sage-rest)...\n");
     if (!line::io::docker_daemon_available())
@@ -10704,10 +11157,15 @@ bool install_check() {
                          "reaches and is required by the symbolic methods of "
                          "SolverCTMC/SolverFluid. Install Docker, then run: "
                          "docker run -d -p 8080:8080 ") + line::sym::SYM_DOCKER_IMAGE);
-    else if (line::sym::sym_find_image().empty())
-        warn(std::string("WARNING: the line-sage-rest image is not present locally, this may be "
-                         "required by some LINE methods. Pull it with: "
-                         "docker run -d -p 8080:8080 ") + line::sym::SYM_DOCKER_IMAGE);
+    else {
+        const std::string image = line::sym::sym_find_image();
+        if (image.empty())
+            warn(std::string("WARNING: the line-sage-rest image is not present locally, this may be "
+                             "required by some LINE methods. Pull it with: "
+                             "docker run -d -p 8080:8080 ") + line::sym::SYM_DOCKER_IMAGE);
+        else
+            std::printf("  %s (present locally)\n", image.c_str());  // as the JAR's check reports it
+    }
 
     if (has_warnings)
         std::printf("Completed. LINE has warnings.\n");
@@ -10901,6 +11359,7 @@ std::string normalize_analysis(const std::string& a) {
     if (a == "reward-steady" || a == "rewardsteady") return "reward";
     if (a == "reward-value" || a == "rewardvalue") return "rewardvalue";
     if (a == "node-chain" || a == "node-chain-table") return "nodechain";
+    if (a == "fj-table" || a == "avg-fj" || a == "fjavgt") return "fj";
     // The JAR's four probability getters and its four samplers, each answered
     // whole by one arm here. Collapsing them is not a loss: the arm emits every
     // one of the four, so a caller asking for the aggregate receives it beside
@@ -11021,14 +11480,14 @@ bool has_pnml_extension(const std::string& file) {
     return ext == "pnml";
 }
 
-/** Whether `file` ends in one of the layered model's two extensions. */
+/** Whether `file` ends in one of the layered model's XML extensions (`.lqn` also holds SRVN text, see is_srvn_path). */
 bool has_lqn_extension(const std::string& file) {
     const std::string::size_type dot = file.find_last_of('.');
     if (dot == std::string::npos) return false;
     std::string ext = file.substr(dot + 1);
     for (std::size_t i = 0; i < ext.size(); ++i)
         ext[i] = static_cast<char>(std::tolower(static_cast<unsigned char>(ext[i])));
-    return ext == "lqnx" || ext == "xml";
+    return ext == "lqnx" || ext == "xml" || ext == "lqn";
 }
 
 Options parse_args(int argc, char** argv) {
@@ -11037,7 +11496,13 @@ Options parse_args(int argc, char** argv) {
         std::string a = argv[i];
         auto next = [&](const char* what) -> std::string {
             if (i + 1 >= argc) throw line::InputError(std::string("missing value after ") + what);
-            return argv[++i];
+            const char* v = argv[++i];
+            // a flag carrying a config key with listed values takes only those (doc/line-config.schema.json)
+            const line::solvers::ConfigKey* k = line::solvers::config_key_for_flag(what);
+            if (k && !line::solvers::config_value_ok(*k, v))
+                throw line::InputError(line::ErrorKind{"ConfigInvalid"}, std::string(what) + " (options.config." + k->name + ") expects one of " +
+                                       k->values + "; got '" + v + "'");
+            return v;
         };
         if (a == "-h" || a == "--help") o.help = true;
         else if (a == "--help-all" || a == "--help-full") o.help_all = true;
@@ -11122,6 +11587,18 @@ Options parse_args(int argc, char** argv) {
                     "--pstar is the exponent of the fluid p-norm smoothing and must be positive "
                     "(got '" + v + "')");
             o.knobs.pstar = ps;
+        } else if (a == "--fluid-boundary") {
+            const std::string v = next("--fluid-boundary");
+            if (v != "reflect" && v != "diffusion")
+                throw line::InputError(line::ErrorKind{"ConfigInvalid"},
+                    "--fluid-boundary (options.config.fluid_boundary) is 'reflect' (a fluid level held at a "
+                    "bound is the bound) or 'diffusion' (the mean of a reflected Brownian motion); got '" + v +
+                    "'");
+            o.knobs.fluid_boundary = v;
+        } else if (a == "--nonmkv") {
+            const std::string v = next("--nonmkv");
+            line::api::nonmkv_enabled(v);  // refuses a name other than bernstein or none
+            o.knobs.nonmkv = v;
         } else if (a == "--busyperiod" || a == "--busyperiod-subnet") {
             // Same all-or-nothing parse as --marg-states: an entry dropped from
             // the list is a DIFFERENT report, not a shorter one.
@@ -11193,12 +11670,30 @@ Options parse_args(int argc, char** argv) {
             o.knobs.fj_accuracy = static_cast<int>(n);
         } else if (a == "--fj-tmode") {
             const std::string v = next("--fj-tmode");
-            if (v != "NARE" && v != "Sylves")
+            if (v != "NARE" && v != "Sylvester")
                 throw line::InputError(
                     "--fj-tmode selects how computeT.m solves for the T matrix and is 'NARE' (the "
-                    "Riccati route, the default) or 'Sylves' (the fixed-point iteration); got '" +
+                    "Riccati route, the default) or 'Sylvester' (the fixed-point iteration); got '" +
                     v + "'");
             o.knobs.fj_tmode = v;
+        } else if (a == "--sync-phases") {
+            const std::string v = next("--sync-phases");
+            char* end = nullptr;
+            const long n = std::strtol(v.c_str(), &end, 10);
+            if (v.empty() || end == nullptr || *end != '\0' || n < 0)
+                throw line::InputError(
+                    "--sync-phases is the number of phases of the synchronous phase expansion and "
+                    "must be a non-negative integer (got '" + v + "')");
+            o.knobs.sync_phases = static_cast<int>(n);
+        } else if (a == "--mapmsg-quantization") {
+            const std::string v = next("--mapmsg-quantization");
+            char* end = nullptr;
+            const long n = std::strtol(v.c_str(), &end, 10);
+            if (v.empty() || end == nullptr || *end != '\0' || n < 2)
+                throw line::InputError(
+                    "--mapmsg-quantization is the number of patience regimes of the MAP/M/s+G "
+                    "reneging analyzer and must be an integer of at least 2 (got '" + v + "')");
+            o.knobs.mapmsg_quantization = static_cast<int>(n);
         } else if (a == "--timescale") {
             const std::string v = next("--timescale");
             if (v != "auto" && v != "discrete" && v != "continuous")
@@ -11391,6 +11886,12 @@ Options parse_args(int argc, char** argv) {
         } else if (a == "--passage-from") o.knobs.passage_from = next("--passage-from");
         else if (a == "--passage-into") o.knobs.passage_into = next("--passage-into");
         else if (a == "--passage-method") o.knobs.passage_method = next("--passage-method");
+        else if (a == "--passage-taboo") o.knobs.passage_taboo = next("--passage-taboo");
+        else if (a == "--passage-tset") {
+            o.knobs.passage_tset = next("--passage-tset");
+            if (o.knobs.passage_tset.empty())
+                throw line::InputError("--passage-tset needs at least one time ('t1,t2,...')");
+        }
         else if (a == "--passage-orders")
             o.knobs.passage_orders = static_cast<std::size_t>(std::stoul(next("--passage-orders")));
         else if (a == "--no-interlocking") o.knobs.no_interlocking = true;
@@ -11399,8 +11900,53 @@ Options parse_args(int argc, char** argv) {
             o.knobs.interlock_maxpaths = std::stod(next("--interlock-maxpaths"));
         else if (a == "--interlock-refpath-scope")
             o.knobs.interlock_refpath_scope = next("--interlock-refpath-scope");
-        else if (a == "--layer-solver") o.knobs.layer_solver = next("--layer-solver");
+        else if (a == "--lld") {
+            // STATION=EXPR, repeatable; the expression is checked when the program is built
+            const std::string v = next("--lld");
+            const std::size_t eq = v.find('=');
+            if (eq == std::string::npos || eq == 0 || eq + 1 == v.size())
+                throw line::InputError("--lld takes STATION=EXPR, a processor or task name and an "
+                                       "expression in n (got '" + v + "')");
+            const std::string st = v.substr(0, eq);
+            if (o.knobs.lld.count(st))
+                throw line::InputError("--lld names station '" + st + "' twice");
+            o.knobs.lld[st] = v.substr(eq + 1);
+        } else if (a == "--nlp-alpha") {
+            const std::string v = next("--nlp-alpha");
+            const double x = std::atof(v.c_str());
+            if (!(x > 0.0) || !std::isfinite(x))
+                throw line::InputError("--nlp-alpha is the softmin sharpness and must be a positive finite "
+                                       "number (got '" + v + "')");
+            o.knobs.nlp_alpha = x;
+        } else if (a == "--nlp-warm") {
+            const long w = std::stol(next("--nlp-warm"));
+            if (w < 0) throw line::InputError("--nlp-warm counts warm-start sweeps and must be >= 0");
+            o.knobs.nlp_warm = w;
+        } else if (a == "--nlp-maxiter") {
+            const long m = std::stol(next("--nlp-maxiter"));
+            if (m < 0) throw line::InputError("--nlp-maxiter is an iteration budget and must be >= 0");
+            o.knobs.nlp_maxiter = m;
+        } else if (a == "--nlp-fork") o.knobs.nlp_fork = next("--nlp-fork");
+        else if (a == "--warmstart") o.knobs.warmstart = next("--warmstart");
+        else if (a == "--mol-iter-max") {
+            const long m = std::stol(next("--mol-iter-max"));
+            if (m < 0) throw line::InputError("--mol-iter-max is an iteration budget and must be >= 0");
+            o.knobs.mol_iter_max = m;
+        } else if (a == "--mol-iter-tol") {
+            const std::string v = next("--mol-iter-tol");
+            const double x = std::atof(v.c_str());
+            if (!(x > 0.0) || !std::isfinite(x))
+                throw line::InputError("--mol-iter-tol must be a positive finite number (got '" + v + "')");
+            o.knobs.mol_iter_tol = x;
+        } else if (a == "--mol-relax-factor") {
+            const std::string v = next("--mol-relax-factor");
+            const double x = std::atof(v.c_str());
+            if (!(x > 0.0) || !(x <= 1.0))
+                throw line::InputError("--mol-relax-factor must lie in (0, 1] (got '" + v + "')");
+            o.knobs.mol_relax_factor = x;
+        } else if (a == "--layer-solver") o.knobs.layer_solver = next("--layer-solver");
         else if (a == "--stage-solver") o.knobs.stage_solver = next("--stage-solver");
+        else if (a == "--env-init") o.knobs.env_init = next("--env-init");
         else if (a == "--map-env") o.knobs.map_env = next("--map-env");
         else if (a == "--map-env-method") o.knobs.map_env_method = next("--map-env-method");
         else if (a == "--map-env-maxstages")
@@ -11583,15 +12129,6 @@ Options parse_args(int argc, char** argv) {
 }  // namespace
 
 /**
- * Everything one invocation does once the arguments are in hand.
- *
- * SPLIT OUT OF `main` FOR SERVER MODE, which runs it once per request with a
- * different `-f` and a captured stdout. Keeping one body means a request served
- * over the socket takes exactly the path the same command line takes at the
- * shell -- the failure this avoids is a server that answers slightly differently
- * from the CLI it is supposed to BE.
- */
-/**
  * `--find-solver`: which solvers and methods can analyze the model named by -f.
  *
  * It reports rather than solves, so it stops before the solver ladder in
@@ -11612,9 +12149,10 @@ int find_solver_report(const Options& o) {
         throw line::InputError("--find-solver reports on a model; name one with -f");
     const bool layered = o.file.empty()
                              ? line::io::is_layered_json_text(stdin_model_text())
-                             : (has_lqn_extension(o.file) || line::io::is_layered_json(o.file));
+                             : (has_lqn_extension(o.file) || line::lqn::is_srvn_path(o.file) ||
+                                line::io::is_layered_json(o.file));
     if (!o.input_given && layered)
-        throw line::UnsupportedError(
+        throw line::UnsupportedError(line::ErrorKind{"Option"},
             "--find-solver reports on a flat Network model; a layered one is solved by -s ln "
             "and -s lqns, which this port reaches through the -i lqnx path");
     if (o.output != "readable" && o.output != "json")
@@ -11641,9 +12179,9 @@ int find_solver_report(const Options& o) {
         c["runnable"] = rows[i].runnable;
         c["methodClass"] = rows[i].method_class;
         c["reason"] = rows[i].reason;
-        line::reg::Json ms = line::reg::Json::array();
-        for (std::size_t k = 0; k < rows[i].metrics.size(); ++k) ms.push_back(rows[i].metrics[k]);
-        c["metrics"] = ms;
+        // metrics is already the comma-joined string the table prints; iterating
+        // it pushed one character code per element.
+        c["metrics"] = rows[i].metrics;
         cands.push_back(c);
     }
     line::reg::Json body = line::reg::Json::object();
@@ -11654,6 +12192,15 @@ int find_solver_report(const Options& o) {
     return 0;
 }
 
+/**
+ * Everything one invocation does once the arguments are in hand.
+ *
+ * SPLIT OUT OF `main` FOR SERVER MODE, which runs it once per request with a
+ * different `-f` and a captured stdout. Keeping one body means a request served
+ * over the socket takes exactly the path the same command line takes at the
+ * shell -- the failure this avoids is a server that answers slightly differently
+ * from the CLI it is supposed to BE.
+ */
 int run_invocation(Options o) {
         // Validated on every path, not only --api: an unrecognised --arith is a
         // caller error whatever else the invocation asks for.
@@ -11674,6 +12221,8 @@ int run_invocation(Options o) {
         // the file is enough to solve it. An explicit -i always wins, so a
         // caller who says -i json about an oddly-named file still gets json.
         if (!o.input_given && has_lqn_extension(o.file)) o.input = "lqnx";
+        // The LQNS SRVN text: `.in` always, `.lqn` unless the file opens with '<' (then it is lqnx).
+        if (!o.input_given && !o.file.empty() && line::lqn::is_srvn_path(o.file)) o.input = "srvn";
         // The same courtesy for a JMT document: naming the file is enough.
         if (!o.input_given && has_jsim_extension(o.file)) o.input = "jsimg";
         // And for a PNML document.
@@ -11690,7 +12239,7 @@ int run_invocation(Options o) {
         // solver, for a model the CLI could read perfectly well from a file.
         // Staging the text to a temporary file would have worked and would cost
         // a file per solve, which a host calling this in a sweep notices.
-        const bool sniffable = o.input != "lqnx" && o.input != "xml" && o.input != "pnml" &&
+        const bool sniffable = o.input != "lqnx" && o.input != "xml" && o.input != "srvn" && o.input != "pnml" &&
                                o.input.compare(0, 4, "jsim") != 0;
         if (sniffable && !o.file.empty() && !has_pnml_extension(o.file) &&
             !has_jsim_extension(o.file) && line::io::is_layered_json(o.file))
@@ -11698,7 +12247,29 @@ int run_invocation(Options o) {
         else if (sniffable && o.file.empty() && g_stdin_loaded &&
                  line::io::is_layered_json_text(stdin_model_text()))
             o.input = "lqnx";
-        if (o.input == "lqnx" || o.input == "xml") {
+        if (o.input == "lqnx" || o.input == "xml" || o.input == "srvn") {
+            // `-i srvn` is read by TRANSLATION to .lqnx (lqn::srvn2lqnx), and every layered reader
+            // recognises a `.in` / non-XML `.lqn` path itself. Only an SRVN file under another
+            // extension is staged, as its translation, to a temporary document the arms can read.
+            std::string lqn_file = o.file;
+            std::string staged;
+            if (o.input == "srvn" && !o.file.empty() && !line::lqn::is_srvn_path(o.file)) {
+                const std::string doc = line::lqn::srvn_file_to_lqnx(o.file);
+                const char* tmpdir = std::getenv("TMPDIR");
+                std::string path = std::string(tmpdir && *tmpdir ? tmpdir : "/tmp") + "/line-cli-srvn-XXXXXX";
+                std::vector<char> buf(path.begin(), path.end());
+                buf.push_back('\0');
+                const int fd = ::mkstemp(&buf[0]);
+                if (fd < 0) throw line::InputError(line::ErrorKind{"File"}, "cannot stage the SRVN translation of " + o.file);
+                ::close(fd);
+                staged.assign(&buf[0]);
+                std::ofstream(staged.c_str(), std::ios::binary) << doc;
+                lqn_file = staged;
+            }
+            struct Unstage {
+                const std::string& p;
+                ~Unstage() { if (!p.empty()) std::remove(p.c_str()); }
+            } unstage{staged};
             if (o.output != "readable" && o.output != "json" && o.output != "layers")
                 throw line::InputError("unknown -o '" + o.output +
                                        "'; accepted forms on the layered path are: readable, "
@@ -11711,12 +12282,12 @@ int run_invocation(Options o) {
             // merged object would need a second one for the multi case alone.
             const std::vector<std::string> as = analysis_list(o.analysis);
             for (std::size_t i = 0; i + 1 < as.size(); ++i) {
-                const int rc = solve_lqn_dispatch(o.arith, o.solver, as[i], o.output, o.file,
+                const int rc = solve_lqn_dispatch(o.arith, o.solver, as[i], o.output, lqn_file,
                                                   o.knobs);
                 if (rc != 0) return rc;
                 poll_interrupt();
             }
-            return solve_lqn_dispatch(o.arith, o.solver, as.back(), o.output, o.file, o.knobs);
+            return solve_lqn_dispatch(o.arith, o.solver, as.back(), o.output, lqn_file, o.knobs);
         }
         // `-i jsim | jsimg | jsimw`: a JMT simulation document, read by
         // `read_jsim`. The three extensions name ONE format -- JMT writes the
@@ -11728,32 +12299,24 @@ int run_invocation(Options o) {
         else if (o.input == "pnml")
             g_pnml_input = true;
         else if (o.input != "json")
-            throw line::UnsupportedError(
+            throw line::UnsupportedError(line::ErrorKind{"Import"},
                 "the model-solving path reads -i json for a Network model, -i jsim|jsimg|jsimw "
                 "for a JMT simulation document, -i pnml for a place/transition net and "
-                "-i lqnx|xml for a layered one (got '" + o.input + "')");
-        // `-o json` IS WIRED FOR EVERY ANALYSIS, not only `-a avg`. It was
-        // avg-only, and the restriction was real rather than nominal: each other
-        // arm printed its own readable shape and nothing else, so accepting
-        // `json` for one would have handed a caller a table it asked to receive
-        // as JSON -- the silent-acceptance failure the Knobs struct exists to
-        // prevent, one layer up. The refusal is therefore removed only now that
-        // every arm emits a payload (`emit_analysis`), and each answers under a
-        // key named after its own `-a` so a caller can tell which question was
-        // answered. On `-a avg` the solver BANNER still precedes the object on
-        // stdout, as the JAR's does; it contains no brace, so the wrapper's
-        // first-`{` scan is unaffected. The other arms print no banner: what it
-        // carried -- the arithmetic, the resolved method, the state count and the
-        // cutoff -- is inside the payload, where a host reads it as data instead
-        // of scraping it from a line above.
+                "-i lqnx|xml|srvn for a layered one (got '" + o.input + "')");
+        // `-o json` IS WIRED FOR EVERY ANALYSIS: every arm emits a payload
+        // (`emit_analysis`) under a key named after its own `-a`, so a caller can
+        // tell which question was answered. An arm added without a payload must
+        // refuse `-o json`, not ignore it. On `-a avg` the solver BANNER still
+        // precedes the object on stdout, as the JAR's does; it contains no brace,
+        // so the wrapper's first-`{` scan is unaffected. The other arms print no
+        // banner: what it carried -- the arithmetic, the resolved method, the
+        // state count and the cutoff -- is inside the payload, where a host reads
+        // it as data instead of scraping it from a line above.
         // `-o jsimg`: EXPORT the model as a JMT simulation document instead of
-        // solving it. It is the missing half of a pair -- `-i jsimg` has read
-        // one back all along -- and the C++ twin of MATLAB's `JMTIO`, the JAR's
-        // `QN2JSIMG` and Python's `qn2jsimg`. Until now `jmt_write_jsim` was
-        // reachable only from inside the solver's own scratch directory, which
-        // `--keep` leaves behind, so exporting a model meant solving it first.
-        //
-        // The three spellings name ONE format, as they do on `-i` and in JMT.
+        // solving it. It is the missing half of a pair -- `-i jsimg` has read one
+        // back all along -- and the C++ twin of MATLAB's `JMTIO`, the JAR's
+        // `QN2JSIMG` and Python's `qn2jsimg`. The three spellings name ONE
+        // format, as they do on `-i` and in JMT.
         if (o.output == "jsim" || o.output == "jsimg" || o.output == "jsimw") {
             line::qn::Network<double> net = read_model<double>(o.file);
             const line::qn::NetworkStruct<double>& sn = net.get_struct();
@@ -11889,7 +12452,7 @@ std::string run_invocation_captured(Options o, int& rc) {
         rc = run_invocation(o);
     } catch (const line::Error& e) {
         rc = 2;
-        err = std::string("line-cli: ") + e.what() + "\n";
+        err = std::string("line-cli: [") + e.id() + "] " + e.what() + "\n";
     } catch (const std::exception& e) {
         rc = 3;
         err = std::string("line-cli: unexpected failure: ") + e.what() + "\n";
@@ -11984,7 +12547,7 @@ int run_server(const Options& base) {
                     ro.maxreq = 0;
                     result = run_invocation_captured(ro, rc);
                 } catch (const line::Error& e) {
-                    result = std::string("line-cli: ") + e.what() + "\n";
+                    result = std::string("line-cli: [") + e.id() + "] " + e.what() + "\n";
                 }
             }
             std::remove(path.c_str());
@@ -12201,10 +12764,12 @@ Response run(const Request& req) {
             res.exit_code = 2;
             res.error = e.what();
             res.error_id = "line:interrupt";
+            res.line_error_id = e.id();
         } catch (const line::Error& e) {
             res.exit_code = 2;
             res.error = e.what();
             res.error_id = line::io::error_id(e);
+            res.line_error_id = e.id();
         } catch (const std::exception& e) {
             res.exit_code = 3;
             res.error = std::string("unexpected failure: ") + e.what();
@@ -12226,7 +12791,7 @@ int main_body(int argc, char** argv) {
     try {
         return dispatch(parse_args(argc, argv), true, argc == 1);
     } catch (const line::Error& e) {
-        std::fprintf(stderr, "line-cli: %s\n", e.what());
+        std::fprintf(stderr, "line-cli: [%s] %s\n", e.id().c_str(), e.what());
         return 2;
     } catch (const std::exception& e) {
         std::fprintf(stderr, "line-cli: unexpected failure: %s\n", e.what());

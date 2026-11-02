@@ -44,6 +44,7 @@ Reference:
 # All rights reserved.
 
 import numpy as np
+from ...api.io.errors import LineUnsupportedValueError
 
 BA_SPNLP = {'spnlp2.upper', 'spnlp2.lower', 'spnlp1.upper', 'spnlp1.lower'}
 
@@ -61,8 +62,8 @@ def spnlp_bound(sn, method, options=None):
     from ...api.sn.network_struct import NodeType, SchedStrategy
 
     if method not in _SPNLP_SPEC:
-        raise ValueError("Unknown SPN bound method '%s'. Valid: spnlp2.upper, spnlp2.lower, "
-                         "spnlp1.upper, spnlp1.lower." % method)
+        raise LineUnsupportedValueError("Unknown SPN bound method '%s'. Valid: spnlp2.upper, spnlp2.lower, "
+                         "spnlp1.upper, spnlp1.lower." % method, error_id='LINE:unsupported:Method')
     markovian, side = _SPNLP_SPEC[method]
 
     M = int(sn.nstations)
@@ -81,18 +82,18 @@ def spnlp_bound(sn, method, options=None):
     # relaxation has no variable for.
     nodetype = np.ravel(np.asarray(sn.nodetype, dtype=int))
     if not np.any(nodetype == int(NodeType.TRANSITION)):
-        raise ValueError("Method '%s' bounds a stochastic Petri net; this model has no "
+        raise LineUnsupportedValueError("Method '%s' bounds a stochastic Petri net; this model has no "
                          "Transition node. Use the queueing-network bound families, or "
-                         "SolverMVA/SolverNC." % method)
+                         "SolverMVA/SolverNC." % method, error_id='LINE:unsupported:Structure')
     nodetostation = np.ravel(np.asarray(sn.nodeToStation, dtype=int))
     for nd in np.nonzero(nodetype == int(NodeType.PLACE))[0]:
         ist = int(nodetostation[nd])
         if ist >= 0 and sn.sched and sn.sched[ist] != SchedStrategy.INF:
-            raise ValueError(
+            raise LineUnsupportedValueError(
                 "Method '%s' does not support queueing places: place %s serves under a "
                 "non-INF discipline, and the relaxation carries one variable per "
                 "(place, class) marking with no notion of an embedded queue."
-                % (method, sn.nodenames[nd]))
+                % (method, sn.nodenames[nd]), error_id='LINE:unsupported:Structure')
 
     lpopt = {'markovian': markovian}
     config = getattr(options, 'config', None) if options is not None else None

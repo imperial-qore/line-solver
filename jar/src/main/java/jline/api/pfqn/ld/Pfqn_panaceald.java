@@ -11,6 +11,8 @@ import jline.util.Maths;
 import jline.util.matrix.Matrix;
 import org.apache.commons.math3.util.FastMath;
 
+import jline.io.ErrorId;
+import jline.io.LineUnsupportedException;
 /**
  * Mitra-McKenna (JACM 33(3):568-592, 1986) load-dependent PANACEA: the
  * expansion coefficients A_n are linear combinations of partition functions of
@@ -29,7 +31,7 @@ public final class Pfqn_panaceald {
      */
     public static Ret.pfqnNc pfqn_panaceald(Matrix L, Matrix N, Matrix Z, Matrix mu, int terms) {
         if (terms < 1 || terms > 3) {
-            throw new RuntimeException("The terms parameter must be 1, 2, or 3 (higher-order coefficients are not implemented).");
+            throw new LineUnsupportedException(ErrorId.unsupported("ExpansionOrder"), "The terms parameter must be 1, 2, or 3 (higher-order coefficients are not implemented).");
         }
         int M = L.getNumRows();
         int R = L.getNumCols();

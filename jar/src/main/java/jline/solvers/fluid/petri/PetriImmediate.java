@@ -64,6 +64,22 @@ public final class PetriImmediate {
     public List<Row> rows = new ArrayList<Row>();
 
     /**
+     * A deep copy. {@link #immediate} mutates the state it is handed, so a caller that must keep the
+     * steady-state set (the transient walks its own) works on a copy.
+     *
+     * @return an independent copy of this state
+     */
+    public PetriImmediate copy() {
+        PetriImmediate c = new PetriImmediate();
+        c.n = n;
+        c.active = active.clone();
+        c.bind = bind.clone();
+        c.pins = pins.clone();
+        c.rows = new ArrayList<Row>(rows);
+        return c;
+    }
+
+    /**
      * True when an inhibitor arc of this mode has reached its threshold.
      *
      * <p>A HARD TEST ON THE MEAN, AND A KNOWN WRONG ANSWER WHEN THE MEAN SITS ON THE THRESHOLD -- a

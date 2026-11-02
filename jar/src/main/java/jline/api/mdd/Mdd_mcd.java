@@ -3,6 +3,8 @@ package jline.api.mdd;
 import java.util.ArrayList;
 import java.util.List;
 
+import jline.io.ErrorId;
+import jline.io.LineNumericalException;
 /**
  * Miner-Ciardo-Donatelli approximate stationary analysis.
  *
@@ -198,7 +200,7 @@ public class Mdd_mcd {
             }
         }
         if (!converged) {
-            throw new RuntimeException(String.format(
+            throw new LineNumericalException(ErrorId.numerical("NonConvergence"), String.format(
                     "mdd_mcd: the coupled level iteration did not converge in %d sweeps "
                     + "(last change %.3e against tol %.3e); the level marginals returned would "
                     + "not be a fixed point. Raise maxiter or relax tol.",
@@ -253,7 +255,7 @@ public class Mdd_mcd {
                 got += winv[s] * QLen[s];
             }
             if (Math.abs(got - vinv) > 1e-6 * Math.max(1.0, Math.abs(vinv))) {
-                throw new RuntimeException(String.format(
+                throw new LineNumericalException(ErrorId.numerical("Degenerate"), String.format(
                         "mdd_mcd: the level marginals converged to an invariant value of %.6g "
                         + "against the model value %g, so the fixed point reached is degenerate "
                         + "(the level chains are mutually inconsistent). Supply initpik with a "

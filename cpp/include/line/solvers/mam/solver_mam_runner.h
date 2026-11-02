@@ -68,6 +68,7 @@
 #include "line/solvers/mam/solver_mam_transient_qbd.h"
 #include "line/solvers/mva/solver_mva_runner.h"
 #include "line/util/error.h"
+#include "line/solvers/method_registry.h"
 
 namespace line {
 namespace mam {
@@ -90,10 +91,8 @@ using lang::GlobalConstants;
  * BMAP/PH/N/N analyzer that `default` also resolves to on a retrial topology.
  */
 inline std::vector<std::string> list_valid_methods() {
-    // SolverMAM.m verbatim, in its order, MINUS the RCAT names
-    // ('inap', 'inaprc', 'inapinf', 'exact') which moved to SolverAG;
-    // mam_dispatch refuses those by name and says where they went.
-    return {"default", "dec.source", "dec.mmap", "dec.poisson", "mna", "ldqbd", "dec.source.mmap", "bgchain", "retrial"};
+    // the names and their order are this solver's row of the method registry (doc/line-methods.json)
+    return ::line::method_registry::methods("MAM");
 }
 
 /**
@@ -122,8 +121,8 @@ inline void check_method(const std::string& method) {
     const std::vector<std::string> valid = list_valid_methods();
     if (std::find(valid.begin(), valid.end(), method) != valid.end()) return;
     std::string why;
-    if (rcat_moved_to_ag(method, why)) throw UnsupportedError(why);
-    throw UnsupportedError("SolverMAM: the '" + method + "' method is unsupported by this solver");
+    if (rcat_moved_to_ag(method, why)) throw UnsupportedError(ErrorKind{"Method"}, why);
+    throw UnsupportedError(ErrorKind{"Method"}, "SolverMAM: the '" + method + "' method is unsupported by this solver");
 }
 
 namespace runner_detail {
@@ -149,7 +148,7 @@ void check_processes(const qn::NetworkStruct<T>& L, bool is_discrete) {
             if (L.disabled[i][r]) continue;
             const ProcessType p = L.service[i][r].type;
             if (basic_detail::is_markovian_type(p) || p == ProcessType::DET) continue;
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Distribution"},
                 std::string("SolverMAM: station '") + L.stations[i].name + "' class '" +
                 L.classes[r].name + "' uses a " + lang::process_to_text(p) +
                 " service process, which sn_nonmarkov_toph has no Markovian surrogate for: its "
@@ -179,9 +178,47 @@ bool has_signal_class(const qn::NetworkStruct<T>& L) {
     return false;
 }
 
+/**
+ * `mam_ldqbd_applicable.m`: why the 'ldqbd' method cannot answer this model,
+ * or "" when it can. THE RULE IS A SHAPE: one class, and either one Source plus
+ * one FCFS Queue fed by a Poisson stream (open) or one Delay plus one FCFS Queue
+ * with a positive population (closed). Checking only the class count let the
+ * AUTO report offer mam.ldqbd on a closed FCFS tandem (BUG-105).
+ */
+template <class T>
+std::string mam_ldqbd_refusal(const qn::NetworkStruct<T>& L) {
+    using lang::SchedStrategy;
+    if (L.nclasses != 1) return "SolverMAM: the ldqbd method requires a single-class model";
+    std::size_t nDelay = 0, nQueue = 0, nSource = 0, src = 0;
+    for (std::size_t i = 0; i < L.nstations; ++i) {
+        const SchedStrategy sc = L.stations[i].sched;
+        if (sc == SchedStrategy::INF) ++nDelay;
+        else if (sc == SchedStrategy::FCFS) ++nQueue;
+        else if (sc == SchedStrategy::EXT) {
+            if (nSource == 0) src = i + 1;
+            ++nSource;
+        }
+    }
+    const double pop = L.classes[0].population;
+    if (!std::isfinite(pop)) {
+        if (nSource != 1 || nQueue != 1 || L.nstations != 2)
+            return "SolverMAM: open LDQBD method requires exactly one Source and one Queue station";
+        if (L.procid(src, 1) != lang::ProcessType::EXP || L.phases_of(src, 1) > 1)
+            return "SolverMAM: open LDQBD method currently supports Poisson (exponential) arrivals "
+                   "only; the Source uses a MAP/MMPP process";
+        return std::string();
+    }
+    if (!(pop > 0))
+        return "SolverMAM: closed LDQBD method requires a positive population";
+    if (nDelay != 1 || nQueue != 1 || L.nstations != 2)
+        return "SolverMAM: closed LDQBD method requires exactly one Delay and one Queue station";
+    return std::string();
+}
+
 /** `SolverMAM.supportsModelMethod`, the per-method structural gates. */
 template <class T>
-void check_model_method(const qn::NetworkStruct<T>& L, const std::string& method) {
+void check_model_method(const qn::NetworkStruct<T>& L, const std::string& method,
+                        bool transient = false, std::size_t sync_phases = 0) {
     using lang::ProcessType;
     // The RCAT methods moved to SolverAG. `check_method` normally reports this
     // first; the same helper is used here so a direct caller of
@@ -189,7 +226,7 @@ void check_model_method(const qn::NetworkStruct<T>& L, const std::string& method
     // reference also answers false for) gets the identical message.
     {
         std::string why;
-        if (rcat_moved_to_ag(method, why)) throw UnsupportedError(why);
+        if (rcat_moved_to_ag(method, why)) throw UnsupportedError(ErrorKind{"Method"}, why);
     }
     // G-network signals belong to the RCAT analyzer alone: no MAM algorithm
     // reads issignal, so every one of them would solve the model with the
@@ -208,7 +245,7 @@ void check_model_method(const qn::NetworkStruct<T>& L, const std::string& method
             else closed = true;
         }
         if (open && closed)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"MixedNetwork"},
                 "SolverMAM: the mna method does not support mixed open/closed models");
         // mam_feature_set declares RoutingStrategy_RROBIN for 'mna' because
         // solver_mna_open resolves the deterministic split through
@@ -219,7 +256,7 @@ void check_model_method(const qn::NetworkStruct<T>& L, const std::string& method
             for (const qn::NodeDef& nd : L.nodes)
                 for (qn::RoutingStrategy rs : nd.routing)
                     if (rs == qn::RoutingStrategy::RROBIN)
-                        throw UnsupportedError(
+                        throw UnsupportedError(ErrorKind{"RoutingStrategy_RROBIN"},
                             "SolverMAM: the mna method supports round-robin routing in open "
                             "models only");
         }
@@ -234,7 +271,7 @@ void check_model_method(const qn::NetworkStruct<T>& L, const std::string& method
         // every level at the nominal rate.
         if (has_load_dependence(L) &&
             !(L.setupparam.empty() && dispatch_detail::is_closed_delay_queue(L)))
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"LoadDependence"},
                 "SolverMAM: this model uses load-dependent service rates outside the "
                 "single-class closed Delay+Queue shape that solver_mam_analyzer.m routes to the "
                 "level-dependent QBD (solver_mam_ldqbd); the 'default' method would otherwise "
@@ -242,9 +279,19 @@ void check_model_method(const qn::NetworkStruct<T>& L, const std::string& method
                 "read the load-dependent scaling and would solve every level at the nominal "
                 "rate. Call method 'ldqbd' directly, which refuses by name if the shape still "
                 "does not fit, or restructure the model to the required shape");
+        // mam_feature_set declares Reneging for 'default' because the MAP/M/s+G
+        // shape routes to solver_mam_reneging (mam_dispatch.h branch 2d); any
+        // other reneging model would fall through to dec.source, which reads no
+        // patience. Same predicate as the dispatch.
+        const std::string renWhy = mam_reneging_default_refusal(L);
+        if (!renWhy.empty()) throw UnsupportedError(ErrorKind{"Reneging"}, renWhy);
     } else if (method == "ldqbd") {
-        if (L.nclasses != 1)
-            throw UnsupportedError("SolverMAM: the ldqbd method requires a single-class model");
+        // As in SolverMAM.m, a transient run the transient QBD can take is exempt:
+        // that engine is not bound to the steady-state LD-QBD shape.
+        if (!(transient && mam_transient_qbd_applicable(L))) {
+            const std::string ldWhy = mam_ldqbd_refusal(L);
+            if (!ldWhy.empty()) throw UnsupportedError(ErrorKind{"LoadDependence"}, ldWhy);
+        }
     } else if (method == "retrial") {
         // A "MUST BE PRESENT" RULE, which is why it cannot live in a feature
         // set: a FeatureSet says "I accept this construct", so it can refuse a
@@ -255,7 +302,13 @@ void check_model_method(const qn::NetworkStruct<T>& L, const std::string& method
         // predicate mam_dispatch's 'retrial' arm and auto_family_refusal ask,
         // and it reports WHICH requirement the model missed.
         const std::string retrialWhy = mam_retrial_refusal(L);
-        if (!retrialWhy.empty()) throw UnsupportedError(retrialWhy);
+        if (!retrialWhy.empty()) throw UnsupportedError(ErrorKind{"Retrial"}, retrialWhy);
+    } else if (method == "sync.faster" || method == "sync.slower") {
+        // One M/G/c/K station of a deterministic or phase-type law: the
+        // predicate the dispatch arm and solver_mam_sync also ask.
+        const std::string syncWhy = mam_sync_refusal(L, sync_phases);
+        if (!syncWhy.empty())
+            throw UnsupportedError(ErrorKind{"Structure"}, "SolverMAM: " + syncWhy);
     } else if (method == "bgchain") {
         // The closed classes ARE the background chain, so a purely open model has
         // nothing to build it from. A purely CLOSED one is accepted: it is the
@@ -266,7 +319,7 @@ void check_model_method(const qn::NetworkStruct<T>& L, const std::string& method
             if (!std::isinf(L.classes[k].population)) hasClosed = true;
         }
         if (!hasClosed)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"OpenClass"},
                 "SolverMAM: the bgchain method requires at least one closed class: the background "
                 "chain IS the closed population vector, which a purely open model does not have. "
                 "Use the dec.source method");
@@ -279,12 +332,12 @@ void check_model_method(const qn::NetworkStruct<T>& L, const std::string& method
                 prioSched = true;
         }
         if (prioSched && L.has_distinct_priorities())
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Priority"},
                 "SolverMAM: the bgchain method does not support class priorities: it aggregates "
                 "the open classes into one phase-type mixture per station, which cannot express a "
                 "priority order. Use the dec.source method");
         if (L.has_fork())
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Fork"},
                 "SolverMAM: the bgchain method does not support fork-join: the background chain "
                 "conserves the closed population per station, which a fork violates. Use the "
                 "dec.source method");
@@ -320,7 +373,7 @@ std::string mam_model_method_refusal(const qn::NetworkStruct<T>& L, const std::s
 template <class T>
 MamSolution<T> solver_mam_solve(const qn::NetworkStruct<T>& L, const MamOptions& opt) {
     check_method(opt.method);
-    runner_detail::check_model_method(L, opt.method);
+    runner_detail::check_model_method(L, opt.method, false, opt.sync_phases);
     // Whether the slotted path will claim the model, which decides both the
     // process gate below and branch -1 of the dispatch. Asking here keeps the
     // two answers from diverging.
@@ -349,7 +402,7 @@ MamSolution<T> solver_mam_solve(const qn::NetworkStruct<T>& L, const MamOptions&
     qn::NetworkStruct<T> converted;
     const qn::NetworkStruct<T>* Lp = &L;
     if constexpr (num_traits<T>::has_transcendental) {
-        if (!is_discrete && api::sn_has_nonmarkov(L, preserve_det)) {
+        if (!is_discrete && api::nonmkv_enabled(opt.nonmkv) && api::sn_has_nonmarkov(L, preserve_det)) {
             converted = L;
             api::NonmarkovOptions no;
             no.order = opt.nonmkv_order;
@@ -475,7 +528,7 @@ std::vector<RespTCdf<T>> solver_mam_get_cdf_respt(const qn::NetworkStruct<T>& L,
     qn::NetworkStruct<T> converted;
     const qn::NetworkStruct<T>* Lp = &L;
     if constexpr (num_traits<T>::has_transcendental) {
-        if (api::sn_has_nonmarkov(L, preserve_det)) {
+        if (api::nonmkv_enabled(opt.nonmkv) && api::sn_has_nonmarkov(L, preserve_det)) {
             converted = L;
             api::NonmarkovOptions no;
             no.order = opt.nonmkv_order;
@@ -529,7 +582,7 @@ bool mam_has_fj_percentiles(const qn::NetworkStruct<T>& L, const MamOptions& opt
  *
  * TWO PATHS, split by `mam_has_fj_percentiles`: a homogeneous fork-join model
  * reads the table FJ_codes stored, and everything else inverts the
- * response-time CDF.
+ * response-time CDF. Any other fork-join model is refused by name.
  */
 template <class T>
 std::vector<std::vector<T>> solver_mam_get_perct_respt(const qn::NetworkStruct<T>& L,
@@ -537,6 +590,21 @@ std::vector<std::vector<T>> solver_mam_get_perct_respt(const qn::NetworkStruct<T
                                                        const std::vector<double>& percentiles) {
     if (mam_has_fj_percentiles(L, opt))
         return solver_mam_fj_percentiles(L, opt, percentiles);
+    // A fork-join off the homogeneous FJ_codes topology was solved by dec.source.mmap, which yields means only, and
+    // the passage-time CDF has no fork-join arm: name the reason, as getPerctRespT.m does, instead of inverting it.
+    if (L.has_fork()) {
+        std::string why = "the model is solved in an exact field, where the FJ_codes phase-type fit is unavailable.";
+        if constexpr (num_traits<T>::has_transcendental) {
+            if (opt.method != "default" && opt.method != "dec.source")
+                why = "method '" + opt.method + "' stores no fork-join percentile table.";
+            else
+                why = mam_fj_is_homogeneous(L).why;
+        }
+        throw UnsupportedError(ErrorKind{"Fork"},
+            "SolverMAM computes fork-join response-time percentiles only on the Source->Fork->K identical "
+            "queues->Join->Sink topology (Qiu-Perez-Harrison FJ_codes): " + why +
+            " Use fj::fj_tail_forktail for the topology-driven approximation.");
+    }
     const std::vector<RespTCdf<T>> rd = solver_mam_get_cdf_respt(L, opt);
     std::vector<std::vector<T>> out;
     out.reserve(rd.size());
@@ -560,7 +628,7 @@ template <class T>
 TranResult<T> solver_mam_get_tran_avg(const qn::NetworkStruct<T>& L, const MamOptions& opt_in) {
     MamOptions opt = opt_in;
     opt.method = "ldqbd";
-    runner_detail::check_model_method(L, opt.method);
+    runner_detail::check_model_method(L, opt.method, true);
     // As in the passage-time entry: the transient engines are continuous-time,
     // so a lattice law is refused rather than read through its continuous fit.
     runner_detail::check_processes(L, false);

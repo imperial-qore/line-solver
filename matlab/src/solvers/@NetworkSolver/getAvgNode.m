@@ -67,26 +67,51 @@ end
 ANn = sn_get_node_arvr_from_tput(sn, TN(1:M,:), T, AN);
 TNn = sn_get_node_tput_from_tput(sn, TN(1:M,:), T, ANn);
 
-% Fix arrival rates for ClassSwitch and Sink nodes for cache hit/miss classes
-% The arrival rate at these nodes for hit/miss classes equals the Cache throughput
-for cacheInd = 1:I
-    if sn.nodetype(cacheInd) == NodeType.Cache
+% A cache leaves its hit/miss routing as NaN until it is solved, so the node visits split the read flow
+% evenly; re-derive the arrivals at the non-station nodes a cache feeds (ClassSwitch, Sink, a further
+% Cache) from its solved hit/miss throughput along rtnodes, then the node throughputs from those
+% arrivals. A cache feeding a cache needs one pass per level, so iterate to the fixed point.
+for pass = 1:I
+    changed = false;
+    for cacheInd = 1:I
+        if sn.nodetype(cacheInd) ~= NodeType.Cache
+            continue
+        end
         hitclass = sn.nodeparam{cacheInd}.hitclass;
         missclass = sn.nodeparam{cacheInd}.missclass;
-        % Update arrival rates at ClassSwitch and Sink nodes for hit/miss classes
+        outclasses = unique([hitclass(hitclass > 0), missclass(missclass > 0)]);
         for ind = 1:I
-            if sn.nodetype(ind) == NodeType.ClassSwitch || sn.nodetype(ind) == NodeType.Sink
-                for classIdx = 1:R
-                    % Check if this class is a hit class from the cache
-                    if any(classIdx == hitclass(hitclass > 0))
-                        ANn(ind, classIdx) = TNn(cacheInd, classIdx);
-                    end
-                    % Check if this class is a miss class from the cache
-                    if any(classIdx == missclass(missclass > 0))
-                        ANn(ind, classIdx) = TNn(cacheInd, classIdx);
+            if ind == cacheInd || sn.nodeToStation(ind) > 0
+                continue
+            end
+            for s = 1:R
+                p = full(sn.rtnodes((cacheInd-1)*R + outclasses, (ind-1)*R + s));
+                fed = p > 0;
+                if any(fed)
+                    arv = TNn(cacheInd, outclasses(fed)) * p(fed);
+                    if abs(ANn(ind, s) - arv) > GlobalConstants.FineTol * max(1, arv)
+                        ANn(ind, s) = arv;
+                        changed = true;
                     end
                 end
             end
+        end
+    end
+    if ~changed
+        break
+    end
+    TNn = sn_get_node_tput_from_tput(sn, TN(1:M,:), T, ANn);
+end
+% The station arrivals were derived from routing that still split each read evenly; with the node
+% throughputs settled, re-derive them by flow balance into each station.
+if any(sn.nodetype == NodeType.Cache)
+    flow = full(sn.rtnodes);
+    flow(isnan(flow)) = 0;
+    inflow = reshape(TNn(1:I,:)', 1, I*R) * flow;
+    for ist = 1:M
+        ind = sn.stationToNode(ist);
+        if sn.nodetype(ind) ~= NodeType.Source
+            ANn(ind,:) = inflow((ind-1)*R + (1:R));
         end
     end
 end

@@ -22,6 +22,7 @@ from typing import Tuple, Optional
 from dataclasses import dataclass
 
 from ...constants import GlobalConstants
+from line_solver.api.io.errors import LineNumericalError, LineNumericalValueError
 
 
 @dataclass
@@ -31,6 +32,9 @@ class QBDResult:
     G: Optional[np.ndarray] = None  # Rate matrix G
     U: Optional[np.ndarray] = None  # U matrix
     eta: Optional[float] = None  # Caudal characteristic
+    B: Optional[np.ndarray] = None  # Backward block (qbd_rg)
+    L: Optional[np.ndarray] = None  # Local block (qbd_rg)
+    F: Optional[np.ndarray] = None  # Forward block (qbd_rg)
 
 
 def qbd_R(B: np.ndarray, L: np.ndarray, F: np.ndarray,
@@ -129,7 +133,10 @@ def qbd_R_logred(B: np.ndarray, L: np.ndarray, F: np.ndarray,
         iLB = Minv @ iLB @ iLB
         S = S + T @ iLB
         T = T @ iLF
-        if linalg.norm(np.ones(r) - S @ np.ones(r), 1) <= tol:
+        # T e is the mass still unaccounted for, without the rounding floor of e - S e;
+        # iterating on once it vanishes squares iLB until overflow and poisons S with NaN
+        if (linalg.norm(np.ones(r) - S @ np.ones(r), 1) <= tol
+                or linalg.norm(T @ np.ones(r), 1) <= tol):
             break
 
     # S is the G matrix; U is the taboo generator of a level, R = -F U^-1
@@ -137,92 +144,60 @@ def qbd_R_logred(B: np.ndarray, L: np.ndarray, F: np.ndarray,
     return -F @ linalg.inv(U)
 
 
-def qbd_rg(B: np.ndarray, L: np.ndarray, F: np.ndarray,
-           method: str = 'logred', iter_max: int = 1000,
-           tol: float = 1e-14) -> QBDResult:
+def qbd_rg(MAPa, MAPs, util: Optional[float] = None) -> QBDResult:
     """
-    Compute both R and G matrices for a QBD process.
+    Compute QBD matrices R and G (and the blocks B, L, F, U) for a MAP/MAP/1
+    queue. Port of qbd_rg.m.
 
-    G is the minimal non-negative solution to:
-        A_1 * G^2 + A_0 * G + A_{-1} = 0
-
-    R is the minimal non-negative solution to:
-        R^2 * A_{-1} + R * A_0 + A_1 = 0
+    The QBD blocks are F = kron(D1a, I), L = krons(D0a, D0s), B = kron(I, D1s)
+    and R, G, U come from the cyclic reduction QBD_CR(B, L, F).
 
     Args:
-        B: Backward transition block A_{-1}
-        L: Local transition block A_0
-        F: Forward transition block A_1
-        method: 'logred' or 'successive' (default: 'logred')
-        iter_max: Maximum iterations
-        tol: Convergence tolerance
+        MAPa: Arrival MAP as (D0, D1)
+        MAPs: Service MAP as (D0, D1)
+        util: Optional target utilization; the service MAP is rescaled with
+            map_scale(MAPs, util/map_lambda(MAPa)) as in MATLAB
 
     Returns:
-        QBDResult with R, G, U, and eta (caudal characteristic)
+        QBDResult with R, G, U (QBD_CR's U matrix, as in MATLAB), eta, and
+        the blocks B, L, F
 
     References:
         Original MATLAB: matlab/src/api/mam/qbd_rg.m
     """
-    B = np.asarray(B, dtype=np.float64)
-    L = np.asarray(L, dtype=np.float64)
-    F = np.asarray(F, dtype=np.float64)
+    from ..mam import map_scale, map_lambda
+    from line_solver.lib.thirdparty.smc import qbd_cr
 
-    n = L.shape[0]
+    D0_arr, D1_arr = MAPa
+    D0_srv, D1_srv = MAPs
+    D0_arr = np.asarray(D0_arr, dtype=np.float64)
+    D1_arr = np.asarray(D1_arr, dtype=np.float64)
+    D0_srv = np.asarray(D0_srv, dtype=np.float64)
+    D1_srv = np.asarray(D1_srv, dtype=np.float64)
 
-    # Compute R
-    if method == 'logred':
-        R = qbd_R_logred(B, L, F, iter_max, tol)
-    else:
-        R = qbd_R(B, L, F, iter_max, tol)
+    na = D0_arr.shape[0]
+    ns = D0_srv.shape[0]
 
-    # Compute G using the relation: G = A_{-1} * (R*A_{-1} + A_0)^{-1}
-    # Or alternatively iterate: G_{n+1} = -(A_0 + A_1*G_n^2)^{-1} * A_{-1}
-    try:
-        L_inv = linalg.inv(-L)
-    except LinAlgError:
-        L_inv = linalg.pinv(-L)
+    if util is not None:
+        D0_srv, D1_srv = map_scale(D0_srv, D1_srv, util / map_lambda(D0_arr, D1_arr))
+    util = map_lambda(D0_arr, D1_arr) / map_lambda(D0_srv, D1_srv)
 
-    A = L_inv @ F
-    C = L_inv @ B
+    F = np.kron(D1_arr, np.eye(ns))
+    L = np.kron(D0_arr, np.eye(ns)) + np.kron(np.eye(na), D0_srv)
+    B = np.kron(np.eye(na), D1_srv)
 
-    # Use logarithmic reduction for G
-    G = C.copy()
-    T = A.copy()
-
-    for _ in range(iter_max):
-        I = np.eye(n)
-        M = I - A @ C - C @ A
-        try:
-            M_inv = linalg.inv(M)
-        except LinAlgError:
-            M_inv = linalg.pinv(M)
-
-        A_new = M_inv @ A @ A
-        C_new = M_inv @ C @ C
-        G_new = G + T @ M_inv @ C
-
-        if linalg.norm(G_new - G, 1) <= tol:
-            G = G_new
-            break
-
-        A = A_new
-        C = C_new
-        T = T @ M_inv @ (A + C)
-        G = G_new
-
-    G = G @ (-L)
-
-    # Compute U = A_0 + A_1 * G
-    U = L + F @ G
+    cr_result = qbd_cr(B, L, F)
+    G = cr_result['G']
+    R = cr_result['R']
+    U = cr_result['U']
 
     # Caudal characteristic (spectral radius of R)
     try:
-        eigvals = linalg.eigvals(R)
-        eta = np.max(np.abs(eigvals))
-    except:
+        eta = float(np.max(np.abs(linalg.eigvals(R))))
+    except (ValueError, np.linalg.LinAlgError):  # non-finite R or no eigen-decomposition
         eta = None
 
-    return QBDResult(R=R, G=G, U=U, eta=eta)
+    return QBDResult(R=R, G=G, U=U, eta=eta, B=B, L=L, F=F)
 
 
 def qbd_blocks_mapmap1(D0_arr: np.ndarray, D1_arr: np.ndarray,
@@ -856,176 +831,62 @@ def qbd_setupdelayoff(
     References:
         Original MATLAB: matlab/src/api/mam/qbd_setupdelayoff.m
     """
-    # Try to import AcyclicPHFromMeansAndSCVs, but it may not exist
-    try:
-        from line_solver.lib.thirdparty.butools.ph.baseph import AcyclicPHFromMeansAndSCVs
-        HAS_ACYCLIC_PH = True
-    except ImportError:
-        HAS_ACYCLIC_PH = False
-        AcyclicPHFromMeansAndSCVs = None
+    from line_solver.lib.thirdparty.smc import qbd_cr, qbd_pi
 
-    # Fit PH distributions for setup and turn-off phases
-    alpha_D0 = None
-    if HAS_ACYCLIC_PH:
-        try:
-            alpha_ph = AcyclicPHFromMeansAndSCVs([1.0 / alpharate], [alphascv])
-            alpha_D0 = alpha_ph[1]  # Subgenerator matrix
-            alpha_D1 = -alpha_D0 @ np.ones((alpha_D0.shape[0], 1))
-        except:
-            alpha_D0 = None
-
-    if alpha_D0 is None:
-        # Fallback to Erlang approximation
-        na = max(1, int(round(1.0 / alphascv)))
-        rate_a = na * alpharate
-        alpha_D0 = np.diag([-rate_a] * na)
-        for i in range(na - 1):
-            alpha_D0[i, i + 1] = rate_a
-        alpha_D1 = np.zeros((na, 1))
-        alpha_D1[-1, 0] = rate_a
-
-    beta_D0 = None
-    if HAS_ACYCLIC_PH:
-        try:
-            beta_ph = AcyclicPHFromMeansAndSCVs([1.0 / betarate], [betascv])
-            beta_D0 = beta_ph[1]
-            beta_D1 = -beta_D0 @ np.ones((beta_D0.shape[0], 1))
-        except:
-            beta_D0 = None
-
-    if beta_D0 is None:
-        # Fallback to Erlang approximation
-        nb = max(1, int(round(1.0 / betascv)))
-        rate_b = nb * betarate
-        beta_D0 = np.diag([-rate_b] * nb)
-        for i in range(nb - 1):
-            beta_D0[i, i + 1] = rate_b
-        beta_D1 = np.zeros((nb, 1))
-        beta_D1[-1, 0] = rate_b
-
+    # Both phases in canonical Coxian form entered at phase 1 (MATLAB
+    # coxian_phase: Exp(rate) for SCV 1, Coxian.fitMeanAndSCV otherwise).
+    alpha_D0 = _coxian_phase_subgen(alpharate, alphascv)
     na = alpha_D0.shape[0]
+    # Completion rate of each phase: a Coxian may complete from any phase.
+    ta = -np.sum(alpha_D0, axis=1)
+
+    beta_D0 = _coxian_phase_subgen(betarate, betascv)
     nb = beta_D0.shape[0]
+    tb = -np.sum(beta_D0, axis=1)
     n = na + nb
 
-    # Build QBD blocks
-    # States: [setup phases (1..na), active + turn-off phases (na+1..n)]
-    F = np.zeros((n, n))  # Forward transitions (arrivals)
-    B = np.zeros((n, n))  # Backward transitions (service)
-
-    # Arrivals in setup phase
+    F = np.zeros((n, n))  # forward transitions
+    B = np.zeros((n, n))  # backward transitions
     for i in range(na):
         F[i, i] = lambda_val
-
-    # Arrivals in turn-off phase (go to active state)
     for i in range(nb):
         F[na + i, na] = lambda_val
     F[na, na] = lambda_val
-
-    # Service completions (only from active state)
     B[na, na] = mu
 
-    # Local transitions
-    L = np.zeros((n, n))
-
-    # Setup phase transitions
+    L = np.zeros((n, n))  # local transitions
     for i in range(na):
-        L[i, i] = alpha_D0[i, i] - lambda_val
-        if i < na - 1:
-            L[i, i + 1:na] = alpha_D0[i, i + 1:na]
-        else:
-            # Transition from last setup phase to active
-            L[na - 1, na] = -alpha_D0[na - 1, na - 1]
-
-    # Active state
+        # Whole generator row, so a phase that both advances and completes
+        # contributes both.
+        L[i, 0:na] = alpha_D0[i, 0:na]
+        L[i, i] = L[i, i] - lambda_val
+        L[i, na] = ta[i]  # setup completes from phase i -> busy server
     L[na, na] = -mu - lambda_val
-
-    # Turn-off phase (only reachable from level 0)
     for i in range(1, nb):
         L[na + i, na + i] = -lambda_val
 
-    # Boundary block L0 for level 0
-    L0 = np.zeros((n, n))
-
-    # Setup phase at level 0
+    L0 = np.zeros((na + nb, na + nb))  # local transitions at the boundary level
     for i in range(na):
         L0[i, i] = -lambda_val
-
-    # Turn-off phase at level 0
     for i in range(nb):
-        L0[na + i, na + i] = beta_D0[i, i] - lambda_val if i < nb else -lambda_val
-        if i == nb - 1:
-            L0[na + i, 0] = -beta_D0[i, i]  # Return to setup phase
-        elif i < nb - 1:
-            L0[na + i, na + i + 1] = -beta_D0[i, i]
+        # Whole generator row: the delay-off may expire from any phase.
+        L0[na + i, na:na + nb] = beta_D0[i, 0:nb]
+        L0[na + i, na + i] = L0[na + i, na + i] - lambda_val
+        L0[na + i, 0] = tb[i]  # delay-off expires from phase i -> server off
 
-    # Compute R matrix using QBD_CR equivalent
-    R = qbd_R(B, L, F)
+    R = qbd_cr(B, L, F)['R']
+    pn = qbd_pi(B, L0, R, max_num_comp=500)
 
-    # Compute steady-state distribution using QBD_pi algorithm
-    # Follow MATLAB QBD_pi: convert to discrete time first
-    I = np.eye(n)
-
-    # Uniformization: find maximum exit rate from boundary block
-    lamb = max(-np.diag(L0))
-    if lamb <= 0:
-        lamb = 1.0
-
-    # Convert to discrete time stochastic matrices
-    B1_dt = L0 / lamb + I  # Boundary local block
-    B0_dt = B / lamb       # Backward transitions
-
-    # Compute stochastic matrix for level 0
-    stat_matrix = B1_dt + R @ B0_dt
-
-    # see _kb/03-api-layer.md for rationale
-    e = np.ones((n, 1))
-    aug_matrix = np.hstack([stat_matrix - I, e])
-    y = np.zeros(n + 1)
-    y[-1] = 1.0
-
-    # Solve K @ aug_matrix = y using least squares (K = y @ pinv(aug_matrix))
-    try:
-        pi0 = linalg.lstsq(aug_matrix.T, y, cond=None)[0]
-    except:
-        pi0 = np.linalg.lstsq(aug_matrix.T, y, rcond=None)[0]
-    pi0 = np.abs(pi0)  # Ensure non-negative
-
-    # Normalize using QBD normalization: pi @ (I-R)^{-1} @ 1 = 1
-    try:
-        temp = linalg.inv(I - R)
-    except:
-        temp = linalg.pinv(I - R)
-
-    norm_const = pi0 @ temp @ np.ones(n)
-    if norm_const > 0:
-        pi0 = pi0 / norm_const
-
-    # Build full probability vector pn following MATLAB QBD_pi
-    # Generate level probabilities until total mass approaches 1
-    max_num_comp = 500
-    pi_levels = [pi0]
-    sum_pi = np.sum(pi0)
-    numit = 1
-
-    while sum_pi < 1 - 1e-10 and numit < max_num_comp:
-        pi_next = pi_levels[-1] @ R
-        pi_levels.append(pi_next)
-        numit += 1
-        sum_pi += np.sum(pi_next)
-
-    # Concatenate all levels into a single vector (like MATLAB's reshape(pi', 1, []))
-    pn = np.concatenate(pi_levels)
-
-    # see _kb/03-api-layer.md for rationale
-    QN = 0.0
+    # see _kb/03-api-layer.md (QBD boundary conventions) for rationale
+    QN = 0.0  # queue-lengths
     j = n
     ni = 0
     while j + n <= len(pn):
         ni += 1
-        QN += ni * np.sum(pn[j:j + n])
-        j += n
+        QN = QN + ni * np.sum(pn[j:j + n])
+        j = j + n
 
-    return QN
+    return float(QN)
 
 
 def _coxian_phase_subgen(rate: float, scv: float) -> np.ndarray:
@@ -1222,6 +1083,183 @@ def qbd_setupdelayoff_closed(
     return QN, X
 
 
+def qbd_setupdelayoff_mmk(
+    k: int,
+    N: float,
+    arv: float,
+    mu: float,
+    alpharate: float,
+    alphascv: float,
+    betarate: float,
+    betascv: float
+) -> Tuple[float, float]:
+    """
+    Mean number present and throughput of a k-SERVER queue whose servers each
+    pay a setup when woken from off and count down a delay-off when idle.
+
+    The M/M/k/setup/delayedoff model of Gandhi, Harchol-Balter and Adan
+    (Performance Evaluation 67(11), 2010), solved exactly as a finite CTMC over
+    its REACHABLE states, under the admission rules of the LDES engine
+    (Solver_ssj_ln.admitWithSetup), which are what a SetupTask means:
+
+    - an arrival takes an ACTIVE idle server if one exists, else one still
+      counting down its delay-off (the countdown is cancelled and it pays
+      nothing), else it queues and wakes ONE off server, if any is off;
+    - a server that completes takes the head of the queue, or starts its
+      delay-off when the queue is empty, and powers off when that expires;
+    - a setup is never cancelled: a server finishing it takes the head of the
+      queue, or stays ACTIVE and idle with no countdown when the queue is empty.
+
+    A state is (queued, busy, active-idle, setup phase counts, delay-off phase
+    counts), the remaining servers being off. Both phases are taken in canonical
+    Coxian form (see _coxian_phase_subgen); servers in a phase are
+    exchangeable, so an arrival that catches a delay-off server catches one in
+    phase j with probability proportional to the count there, which is exact
+    whenever the delay-off is exponential.
+
+    With N finite the population is closed and ARV is the complementary delay
+    Z, so lambda(n) = (N-n)/Z. With N infinite ARV is the Poisson rate and the
+    level is truncated where the probability of the top level falls below
+    GlobalConstants.Zero, doubling the truncation until it does; the queue
+    must then be stable, arv < k*mu.
+
+    Args:
+        k: number of servers
+        N: closed population, or inf for an open queue
+        arv: complementary delay Z when N is finite, arrival rate when it is not
+        mu: service rate of one server
+        alpharate, alphascv: rate and SCV of the setup
+        betarate, betascv: rate and SCV of the delay-off
+
+    Returns:
+        ``(QN, X)``, the mean number at the station (queued, waiting for a
+        setup or in service) and its throughput.
+
+    References:
+        Original MATLAB: matlab/src/api/mam/qbd_setupdelayoff_mmk.m
+    """
+    k = int(round(k))
+    if k <= 0 or mu <= 0:
+        raise ValueError('qbd_setupdelayoff_mmk: needs k >= 1 servers and a positive service rate')
+    if np.isfinite(N):
+        N = int(round(N))
+        if N <= 0:
+            return 0.0, 0.0
+        Z = max(float(arv), GlobalConstants.FineTol)
+        return _setupdelayoff_mmk_solve(k, N, lambda n: (N - n) / Z, mu,
+                                        alpharate, alphascv, betarate, betascv)[:2]
+    lam = float(arv)
+    if lam <= 0:
+        return 0.0, 0.0
+    if lam >= k * mu:
+        raise LineNumericalValueError('qbd_setupdelayoff_mmk: the open queue is unstable, '
+                         'arrival rate %g against capacity %g' % (lam, k * mu), error_id='LINE:numerical:Instability')
+    nmax = 2 * k + 32
+    while True:
+        QN, X, ptop = _setupdelayoff_mmk_solve(k, nmax, lambda n: lam, mu,
+                                               alpharate, alphascv, betarate, betascv)
+        if ptop < GlobalConstants.Zero:
+            return QN, X
+        nmax *= 2
+
+
+def _setupdelayoff_mmk_solve(k, nmax, lamfun, mu, alpharate, alphascv, betarate, betascv):
+    """Stationary (QN, X, P(n = nmax)) of the chain of qbd_setupdelayoff_mmk with
+    arrivals at rate lamfun(n) while n < nmax jobs are present."""
+    from scipy import sparse
+    from scipy.sparse.linalg import spsolve
+    Ta = _coxian_phase_subgen(alpharate, alphascv)
+    na = Ta.shape[0]
+    ta = -Ta.sum(axis=1)
+    Tb = _coxian_phase_subgen(betarate, betascv)
+    nb = Tb.shape[0]
+    tb = -Tb.sum(axis=1)
+
+    # state = (q, b, a, s_1..s_na, d_1..d_nb); off = k - b - a - sum(s) - sum(d)
+    def add(v, i, dv):
+        v = list(v)
+        v[i] += dv
+        return tuple(v)
+
+    def succ(st):
+        q, b, a = st[0], st[1], st[2]
+        s = st[3:3 + na]
+        d = st[3 + na:]
+        off = k - b - a - sum(s) - sum(d)
+        out = []
+        n = q + b
+        lam = lamfun(n) if n < nmax else 0.0
+        if lam > 0:
+            if a > 0:
+                out.append((add(add(st, 2, -1), 1, 1), lam))
+            elif sum(d) > 0:
+                dt = sum(d)
+                for j in range(nb):
+                    if d[j] > 0:
+                        out.append((add(add(st, 3 + na + j, -1), 1, 1), lam * d[j] / dt))
+            elif off > 0:
+                out.append((add(add(st, 0, 1), 3, 1), lam))
+            else:
+                out.append((add(st, 0, 1), lam))
+        if b > 0:
+            if q > 0:
+                out.append((add(st, 0, -1), b * mu))
+            else:
+                out.append((add(add(st, 1, -1), 3 + na, 1), b * mu))
+        for i in range(na):
+            if s[i] > 0:
+                for i2 in range(na):
+                    if i2 != i and Ta[i, i2] > 0:
+                        out.append((add(add(st, 3 + i, -1), 3 + i2, 1), s[i] * Ta[i, i2]))
+                if ta[i] > 0:
+                    nxt = add(st, 3 + i, -1)
+                    if q > 0:
+                        nxt = add(add(nxt, 0, -1), 1, 1)
+                    else:
+                        nxt = add(nxt, 2, 1)
+                    out.append((nxt, s[i] * ta[i]))
+        for j in range(nb):
+            if d[j] > 0:
+                for j2 in range(nb):
+                    if j2 != j and Tb[j, j2] > 0:
+                        out.append((add(add(st, 3 + na + j, -1), 3 + na + j2, 1), d[j] * Tb[j, j2]))
+                if tb[j] > 0:
+                    out.append((add(st, 3 + na + j, -1), d[j] * tb[j]))
+        return out
+
+    init = tuple([0] * (3 + na + nb))
+    index = {init: 0}
+    states = [init]
+    rows, cols, vals = [], [], []
+    head = 0
+    while head < len(states):
+        st = states[head]
+        for nxt, r in succ(st):
+            if nxt not in index:
+                index[nxt] = len(states)
+                states.append(nxt)
+            rows.append(head)
+            cols.append(index[nxt])
+            vals.append(r)
+        head += 1
+    m = len(states)
+    Q = sparse.csr_matrix((vals, (rows, cols)), shape=(m, m))
+    Q = Q - sparse.diags(np.asarray(Q.sum(axis=1)).ravel())
+    A = Q.T.tolil()
+    A[0, :] = np.ones(m)
+    rhs = np.zeros(m)
+    rhs[0] = 1.0
+    pi = spsolve(A.tocsc(), rhs)
+    pi = np.maximum(pi, 0.0)
+    pi = pi / pi.sum()
+    nvec = np.array([st[0] + st[1] for st in states], dtype=float)
+    bvec = np.array([st[1] for st in states], dtype=float)
+    QN = float(pi @ nvec)
+    X = float(mu * (pi @ bvec))
+    ptop = float(pi[nvec == nmax].sum())
+    return QN, X, ptop
+
+
 __all__ = [
     'QBDResult',
     'qbd_R',
@@ -1233,4 +1271,5 @@ __all__ = [
     'qbd_raprap1',
     'qbd_setupdelayoff',
     'qbd_setupdelayoff_closed',
+    'qbd_setupdelayoff_mmk',
 ]

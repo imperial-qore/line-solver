@@ -214,7 +214,7 @@ public class AfterGlobalEvent implements Serializable {
     /**
      * Result container for global event processing in Stochastic Petri Net models.
      * 
-     * This class encapsulates the complete outcome of processing a global synchronization
+     * Encapsulates the complete outcome of processing a global synchronization
      * event, containing the updated state space and the associated rates and probabilities
      * for all possible resulting states after event execution.
      * 

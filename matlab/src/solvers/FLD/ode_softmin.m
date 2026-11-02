@@ -55,7 +55,7 @@ for i = 1:M
             end
         case SchedStrategy.EXT  %EXT
             % For open models, use options.method='matrix' or options.method='pnorm' instead
-            line_error(mfilename,'Softmin ODE method does not support open models. Use options.method=''matrix'' or ''pnorm'' instead.');
+            line_error('LINE:unsupported:OpenClass', mfilename,'Softmin ODE method does not support open models. Use options.method=''matrix'' or ''pnorm'' instead.');
         case SchedStrategy.PS
             idxIni = q_indices(i,1);
             idxEnd = q_indices(i,K) + Kic(i,K) - 1;

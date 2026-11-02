@@ -7,7 +7,7 @@ function [Rt, t, names] = getTranReward(self, rewardName)
 % [RT, T, NAMES] = GETTRANREWARD(SELF, REWARDNAME) returns the transient
 % expected reward for a specific named reward
 %
-% This method computes the transient expected reward E[r(X(t))] for each
+% Computes the transient expected reward E[r(X(t))] for each
 % time point t, where X(t) is the system state at time t and r is the
 % reward function. The computation uses the transient probability
 % distribution pi_t(s) from CTMC uniformization:
@@ -39,10 +39,8 @@ if nargin < 2
     rewardName = [];
 end
 
-% lang='cpp' takes the transient expectations from line-cli (-a tranreward),
-% which integrates E[r(X(t))] over the same horizon on the same generator.
-if isfield(self.options,'lang') && strcmp(self.options.lang,'cpp')
-    [Rt, t, names] = CPPLINE.tranReward(self.name, self.model, self.options, rewardName);
+[served, Rt, t, names] = LineBackend.serve(self, 'ctmcGetTranReward', rewardName);
+if served
     return
 end
 
@@ -50,14 +48,14 @@ options = self.getOptions;
 
 % Validate timespan
 if ~isfield(options, 'timespan') || ~isfinite(options.timespan(2))
-    line_error(mfilename, 'getTranReward requires a finite timespan. Use SolverCTMC(model, ''timespan'', [0, T]).');
+    line_error('LINE:input:Option', mfilename, 'getTranReward requires a finite timespan. Use SolverCTMC(model, ''timespan'', [0, T]).');
 end
 
 sn = self.model.getStruct(true);
 
 % Validate that rewards are defined
 if isempty(sn.reward)
-    line_error(mfilename, 'No rewards defined. Use model.setReward(name, @(state) ...) before calling getTranReward.');
+    line_error('LINE:input:Argument', mfilename, 'No rewards defined. Use model.setReward(name, @(state) ...) before calling getTranReward.');
 end
 
 nRewards = length(sn.reward);
@@ -79,7 +77,7 @@ pi0 = zeros(1, nstates);
 
 state0 = matchrow(StateSpace, state);
 if state0 == -1
-    line_error(mfilename, 'Initial state not contained in the state space.');
+    line_error('LINE:input:Model', mfilename, 'Initial state not contained in the state space.');
 end
 pi0(state0) = 1;
 
@@ -144,7 +142,7 @@ if ~isempty(rewardName)
     rewardName = char(rewardName);
     idx = find(strcmp(names, rewardName));
     if isempty(idx)
-        line_error(mfilename, 'Reward "%s" not found. Available rewards: %s', ...
+        line_error('LINE:input:Argument', mfilename, 'Reward "%s" not found. Available rewards: %s', ...
             rewardName, strjoin(names, ', '));
     end
     Rt = Rt{idx};

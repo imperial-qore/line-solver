@@ -145,6 +145,21 @@ class _MargAggrContext:
     lG: float
 
 
+def _apply_lldscaling(sn: NetworkStruct, mu: np.ndarray) -> np.ndarray:
+    """Scale the server-count rates mu(i, n) by sn.lldscaling(i, n), as State.afterEventStation applies a
+    load-dependent station; without it the marginals were those of the load-INDEPENDENT network
+    (P(Q empty) 3.2e-5 against 4.4e-3 under alpha(n) = min(n, 3)). Mirrors solver_nc_marg.m."""
+    lld = getattr(sn, 'lldscaling', None)
+    if lld is None or np.size(lld) == 0:
+        return mu
+    lld = np.atleast_2d(np.asarray(lld, dtype=float))
+    for ist in range(min(mu.shape[0], lld.shape[0])):
+        row = lld[ist, :]
+        for j in range(mu.shape[1]):
+            mu[ist, j] *= row[min(j, row.size - 1)]
+    return mu
+
+
 def _margaggr_context(sn: NetworkStruct, lG: Optional[float] = None) -> _MargAggrContext:
     """Assemble the chain demands, the load-dependent rates and lG."""
     M = sn.nstations
@@ -193,6 +208,7 @@ def _margaggr_context(sn: NetworkStruct, lG: Optional[float] = None) -> _MargAgg
         else:
             for j in range(Nt):
                 mu[ist, j] = min(j + 1, nservers[ist])
+    mu = _apply_lldscaling(sn, mu)
 
     # Compute normalizing constant if not provided
     if lG is None or np.isnan(lG):
@@ -403,6 +419,7 @@ def solver_nc_marg(
     for ist in range(M):
         for j in range(max(1, Nt)):
             mu[ist, j] = (j + 1) if np.isinf(nservers[ist]) else min(j + 1, nservers[ist])
+    mu = _apply_lldscaling(sn, mu)
 
     if lG is None or np.isnan(lG):
         Zchain = np.zeros(C)
@@ -598,6 +615,7 @@ def solver_nc_jointaggr(
         else:
             for j in range(Nt):
                 mu[ist, j] = min(j + 1, nservers[ist])
+    mu = _apply_lldscaling(sn, mu)
 
     # THE CONSTANT DEPENDS ON THE METHOD, and taking the load-dependent one
     # unconditionally made this disagree with the reference on every model with a

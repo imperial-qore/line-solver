@@ -195,6 +195,6 @@ if isfield(sn, 'regionlincon') && size(sn.regionlincon, 1) >= f && ~isempty(sn.r
 end
 
 if isempty(C_vec)
-    line_error(mfilename, 'Finite capacity region declares no bounded constraint.');
+    line_error('LINE:input:Model', mfilename, 'Finite capacity region declares no bounded constraint.');
 end
 end

@@ -70,6 +70,7 @@ struct CacheIsolateResult {
     Matrix<T> gamma;                            ///< (n x h) access factors
     std::vector<Matrix<T>> lambda_cache;        ///< (u) matrices of size n x (h+1)
     std::vector<std::vector<Matrix<T>>> Rcost;  ///< (u x n) of (h+1)x(h+1)
+    std::vector<int> parent;                    ///< list tree of cache_gamma_lp, as its `parent`
 };
 
 /**
@@ -124,7 +125,9 @@ CacheIsolateResult<T> da_cache_isolate(const CacheParam<T>& ch, const std::vecto
         r.Rcost.assign(u, std::vector<Matrix<T>>(n, Rmat));
     }
 
-    r.gamma = cache::cache_gamma_lp(r.lambda_cache, r.Rcost).gamma;
+    const cache::CacheGammaResult<T> gr = cache::cache_gamma_lp(r.lambda_cache, r.Rcost);
+    r.gamma = gr.gamma;
+    r.parent = gr.parent;
     return r;
 }
 

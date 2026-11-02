@@ -25,7 +25,7 @@
  * Laplaces it, so they differ by the constant (1 - log(2 pi)/2) - r(N+M), r the
  * Stirling remainder of a Gamma direction; the common estimator is defined as
  * the KT value, and the LE side here carries M (1 - log(2 pi)/2) - r(N+M) in
- * place of pfqn_ble's (M-1)(1 - log(2 pi)/2). See _kb/03-api-layer.md.
+ * place of pfqn_ble's M(1 - log(2 pi)/2) - r(M). See _kb/03-api-layer.md.
  *
  * ROUTE. The KT side is an R-dimensional convex solve and an R x R
  * determinant, the LE side an M-dimensional fixed point and an (M-1) x (M-1)
@@ -116,14 +116,15 @@ LektResult<T> pfqn_lekt(const Matrix<T>& L, const std::vector<T>& N, const std::
     }
     const bool no_delay = num_traits<T>::to_double(Zsum) < lang::GlobalConstants::Zero;
     if (!no_delay) return res;
-    // the Z = 0 branch of pfqn_ble counts M-1 directions; the common estimator
+    // the Z = 0 branch of pfqn_ble carries M kappa - r(M); the common estimator
     // carries M kappa - r(N+M)
     const T half = num_traits<T>::from_double(0.5);
     const T twopi = num_traits<T>::from_double(6.283185307179586476925286766559);
     const T eta = T(Ntot + num_traits<T>::from_int(static_cast<long>(M)));
-    const T kappa = T(num_traits<T>::from_int(1) - log(twopi) / num_traits<T>::from_int(2));
-    const T r = T(detail::num_lgamma<T>(eta) - (eta - half) * log(eta) + eta - half * log(twopi));
-    res.lG += kappa - r;
+    const T Mt = num_traits<T>::from_int(static_cast<long>(M));
+    const T rN = T(detail::num_lgamma<T>(eta) - (eta - half) * log(eta) + eta - half * log(twopi));
+    const T rM = T(detail::num_lgamma<T>(Mt) - (Mt - half) * log(Mt) + Mt - half * log(twopi));
+    res.lG += rM - rN;
     res.G = exp(res.lG);
     return res;
 }

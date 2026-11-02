@@ -79,8 +79,7 @@ classdef PH < Markovian
                     T = APH{1};
                     alpha = map_pie(APH);
                 else
-                    T=ph{1,1};
-                    alpha=map_pie(ph{1,1});
+                    [alpha,T] = map2ph(ph{1,1}); % ph{1,1} is the PH-renewal MAP {D0,D1}, not the subgenerator
                 end
             end
             
@@ -128,7 +127,12 @@ function ex = fit(MEAN, SCV, SKEW)
             % Fit the distribution from first three standard moments (mean,
             % SCV, skewness)
             if MEAN <= GlobalConstants.FineTol
-                ex = PH(1.0, [1]);
+                % see _kb/04-networkstruct.md (APH.m/PH.m sub-tolerance mean handling)
+                if MEAN > 0
+                    ex = Exp(1/MEAN);
+                else
+                    ex = Exp(1/GlobalConstants.Zero);
+                end
             else
                 ex = PH(1.0, [1]);
                 ex.update(MEAN, SCV, SKEW);
@@ -140,7 +144,12 @@ function ex = fit(MEAN, SCV, SKEW)
 
             % Fit the distribution from first three moments
             if m1 <= GlobalConstants.FineTol
-                ex = Exp(Inf);
+                % see _kb/04-networkstruct.md (APH.m/PH.m sub-tolerance mean handling)
+                if m1 > 0
+                    ex = Exp(1/m1);
+                else
+                    ex = Exp(1/GlobalConstants.Zero);
+                end
             else
                 % updateFromRawMoments does not exist on PH; convert to the
                 % (mean, SCV, skewness) triple that update does accept
@@ -158,7 +167,12 @@ function ex = fit(MEAN, SCV, SKEW)
             % Fit the distribution from first three central moments (mean,
             % variance, skewness)
             if MEAN <= GlobalConstants.FineTol
-                ex = Exp(Inf);
+                % see _kb/04-networkstruct.md (APH.m/PH.m sub-tolerance mean handling)
+                if MEAN > 0
+                    ex = Exp(1/MEAN);
+                else
+                    ex = Exp(1/GlobalConstants.Zero);
+                end
             else
                 ex = PH(1.0, [1]);
                 ex.update(MEAN, VAR/MEAN^2, SKEW);
@@ -172,7 +186,12 @@ function ex = fit(MEAN, SCV, SKEW)
             % Fit the distribution from first three central moments (mean,
             % variance, skewness)
             if MEAN <= GlobalConstants.FineTol
-                ex = Exp(Inf);
+                % see _kb/04-networkstruct.md (APH.m/PH.m sub-tolerance mean handling)
+                if MEAN > 0
+                    ex = Exp(1/MEAN);
+                else
+                    ex = Exp(1/GlobalConstants.Zero);
+                end
             elseif SCV==1.0
                 ex = Exp(1/MEAN);
             else

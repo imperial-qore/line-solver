@@ -557,8 +557,9 @@ def _has_phase2(lqn, tidx: int) -> bool:
     ph = np.asarray(ph).ravel()
     for eidx in lqn.entriesof.get(tidx, []):
         for aidx in lqn.actsof.get(int(eidx), []):
-            # actphase is 0-based over activities here, 1-based in MATLAB
-            a = int(aidx) - int(lqn.ashift) - 1
+            # actphase is indexed by the activity-local index aidx - ashift
+            # (0-based here as in layered.py, 1-based in MATLAB)
+            a = int(aidx) - int(lqn.ashift)
             if 0 <= a < len(ph) and ph[a] > 1:
                 return True
     return False

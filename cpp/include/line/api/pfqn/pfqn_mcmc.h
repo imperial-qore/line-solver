@@ -188,7 +188,7 @@ McmcResult<T> pfqn_mcmc(const Matrix<T>& L, const std::vector<int>& N, const std
         // already resolved the population to an int, so a fractional one cannot reach
         // here, but a NEGATIVE entry is the open-class marker and has no state space.
         if (N[r] < 0)
-            throw InputError("pfqn_mcmc requires a closed model, but the population vector "
+            throw InputError(ErrorKind{"Argument"}, "pfqn_mcmc requires a closed model, but the population vector "
                              "marks an open class");
         Ntot += N[r];
     }

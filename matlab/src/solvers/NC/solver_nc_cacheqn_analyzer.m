@@ -19,7 +19,7 @@ caches = find(sn.nodetype == NodeType.Cache);
 for ci = 1:length(caches)
     ch = sn.nodeparam{caches(ci)};
     if ch.nitems < sum(ch.itemcap) + 2
-        line_error(mfilename,'NC requires the number of items to exceed the cache capacity at least by 2.');
+        line_error('LINE:unsupported:Cache', mfilename,'NC requires the number of items to exceed the cache capacity at least by 2.');
     end
 end
 
@@ -49,10 +49,21 @@ for ci = 1:length(caches)
     itemprob = da_cacheqn_itemprob(cacheinfo, ci);
     if ~isempty(itemprob)
         self.model.nodes{caches(ci)}.setResultItemProb(itemprob);
+        % mean storage cost held by each list, K_j = sum_i sigma_i pi_ij, as the isolated cache reports it
+        sigma = cacheinfo.itemsize{ci};
+        hi = numel(cacheinfo.m{ci});
+        if ~isempty(sigma) && size(itemprob,1)==numel(sigma) && size(itemprob,2)==hi+1
+            listcost = cache_cost(cacheinfo.gamma{ci}, cacheinfo.m{ci}, sigma, cacheinfo.costcap{ci}, itemprob);
+            self.model.nodes{caches(ci)}.setResultListCost(listcost);
+        end
     end
 end
 
-    function missrate = miss_exact(gamma, m, lambda_cache, ~)
+    function missrate = miss_exact(gamma, m, lambda_cache, ch)
+        if isfield(ch,'itemsize') && ~isempty(ch.itemsize)
+            missrate = miss_sized(gamma, m, lambda_cache, ch);
+            return
+        end
         u = size(lambda_cache, 1);
         pij = cache_prob_erec(gamma, m);
         missrate = zeros(1, u);
@@ -61,10 +72,20 @@ end
         end
     end
 
-    function missrate = miss_spm(gamma, m, lambda_cache, ~)
+    function missrate = miss_spm(gamma, m, lambda_cache, ch)
+        if isfield(ch,'itemsize') && ~isempty(ch.itemsize)
+            missrate = miss_sized(gamma, m, lambda_cache, ch);
+            return
+        end
         line_debug('Default method: using SPM approximation for cache\n');
         line_debug('Using SPM approximation, calling cache_miss_spm');
         [~, missrate] = cache_miss_spm(gamma, m, lambda_cache);
+    end
+
+    function missrate = miss_sized(gamma, m, lambda_cache, ch)
+        % item sizes and cost caps: the same method selection as the isolated cache, which the size-free branches
+        % would silently ignore (F78)
+        [missrate, ~, method] = solver_nc_cache_missrate(gamma, ch.parent, m, ch.nitems, lambda_cache, ch, options);
     end
 
     function res = netsolve(snit)

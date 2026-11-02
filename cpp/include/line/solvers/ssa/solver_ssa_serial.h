@@ -95,14 +95,13 @@ namespace ssa {
  * The serial engine's knobs: `SsaOptions` plus the three the serial path reads
  * and the NRM has no use for.
  *
- * `cutoff` bounds an open class exactly as SolverCTMC's does, and for the same
+ * `cutoff` (declared on the base, see `SsaOptions::cutoff`) bounds an open class exactly as SolverCTMC's does, and for the same
  * reason: it fixes how wide a station's buffer encoding is, so it decides where
  * the truncation sits. A refused arrival at the truncation boundary is a LOSS
  * (`arrival_is_lost` on an open class), which is what the CTMC truncation does
  * too, so the two solvers truncate the same model the same way.
  */
 struct SsaSerialOptions : SsaOptions {
-    double cutoff = -1.0;             ///< < 0 = the reference's automatic value
     std::size_t state_max = 3000000;  ///< refuse a reachable space larger than this
 };
 
@@ -237,18 +236,23 @@ using lang::SchedStrategy;
 /**
  * `solver_ssa.m`'s own guards, plus what this port cannot represent.
  *
- * The reference's remaining guards -- non-exponential reneging patience,
- * non-QUEUE_LENGTH balking, heterogeneous servers (`nodeparam.nservertypes`) --
- * have NO field in the C++ `NetworkStruct`, so a model declaring one cannot be
- * built and the guard would be dead code. Reneging is the sharpest case: it
- * enters the chain only through `refresh_sync`'s `impatience_classes` argument,
- * which no analyzer has a source for, so no RENEGE synchronization exists here
- * at all. The same holds for the class-switch mask violation the reference
+ * Reneging and QUEUE_LENGTH balking are simulated: `refresh_sync` emits a RENEGE
+ * action from the station's own patience and the arrival handler applies the
+ * balking band. What the state machinery cannot serve (non-exponential patience,
+ * wait-based balking) is refused through `state_impatience_unsupported`, the
+ * CTMC's own list. Heterogeneous servers (`nodeparam.nservertypes`) have no
+ * field in the C++ `NetworkStruct`, so that guard would be dead code. The same
+ * holds for the class-switch mask violation the reference
  * raises inside its scan: `sn.csmask` is not carried, and the state-dependent
  * routing that can violate it is refused when the struct is built.
  */
 template <class T>
 bool serial_check(const qn::NetworkStruct<T>& sn, bool raise = true, bool skip_fork = false) {
+    const std::string impatience = qn::state_impatience_unsupported(sn, "SolverSSA(method='serial')");
+    if (!impatience.empty()) {
+        if (!raise) return false;
+        throw UnsupportedError(ErrorKind{"Impatience"}, impatience);
+    }
     // A WAITQ region parks refused jobs in a FIFO the engine carries beside the
     // network state, and the combinations that FIFO has no meaning against are
     // the CTMC's own: one list, so the two solvers refuse the same models with
@@ -275,7 +279,7 @@ bool serial_check(const qn::NetworkStruct<T>& sn, bool raise = true, bool skip_f
     // reachable only by a caller who drove the engine directly.
     if (!skip_fork && sn.has_fork() && !sn.isfjaugmented) {
         if (!raise) return false;
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Fork"},
             "SolverSSA(method='serial'): the model contains a Fork node and has not been "
             "tag-augmented. A fork fires through `sn.fjsync` / `State.afterFJEvent`, which only "
             "`fj_tag` builds; call `solver_ssa_serial_analyzer`, which augments and folds the "
@@ -292,7 +296,7 @@ bool serial_check(const qn::NetworkStruct<T>& sn, bool raise = true, bool skip_f
             any = true;
             if (rit->second.retrial_proc[r].type != lang::ProcessType::EXP) {
                 if (!raise) return false;
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Retrial"},
                     "SolverSSA(method='serial'): station '" + sn.stations[i].name +
                     "' retries with non-exponential patience. SOLVER_SSA supports only "
                     "exponential (memoryless) retrial delay in every codebase, because the orbit "
@@ -300,11 +304,19 @@ bool serial_check(const qn::NetworkStruct<T>& sn, bool raise = true, bool skip_f
             }
             if (r < rit->second.max_attempts.size() && rit->second.max_attempts[r] > 0) {
                 if (!raise) return false;
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Retrial"},
                     "SolverSSA(method='serial'): station '" + sn.stations[i].name +
                     "' declares a finite retrial max-attempts count. SOLVER_SSA supports only "
                     "unlimited retrials in every codebase, because the attempt counter is not "
                     "part of the state");
+            }
+            if (r < sn.stations[i].orbit_impatience.size() &&
+                !sn.stations[i].orbit_impatience[r].disabled) {
+                if (!raise) return false;
+                throw UnsupportedError(ErrorKind{"Retrial"},
+                    "SolverSSA(method='serial'): station '" + sn.stations[i].name +
+                    "' declares abandonment from the retrial orbit. SOLVER_SSA does not model "
+                    "it in any codebase; use SolverMAM or SolverLDES");
             }
         }
         if (!any) continue;
@@ -312,7 +324,7 @@ bool serial_check(const qn::NetworkStruct<T>& sn, bool raise = true, bool skip_f
             if (!sn.disabled[i][r] && sn.service[i][r].D0.rows() > 0) ++served;
         if (served > 1) {
             if (!raise) return false;
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Retrial"},
                 "SolverSSA(method='serial'): station '" + sn.stations[i].name +
                 "' is a multi-class retrial station. SOLVER_SSA supports retrial only for "
                 "single-class stations in every codebase");
@@ -321,15 +333,6 @@ bool serial_check(const qn::NetworkStruct<T>& sn, bool raise = true, bool skip_f
     return true;
 }
 
-/**
- * Can `solver_ssa_serial_analyzer` run this model at all?
- *
- * The dispatcher's fallback test, and it is the SAME body as the refusal above
- * so the two cannot drift. The fork guard is skipped because the analyzer
- * augments before the engine sees the struct, so a raw fork-join model IS one
- * the serial path runs -- answering otherwise would send it back to the NRM,
- * which excludes fork-join in every codebase.
- */
 /**
  * Time-averaged servers held for a pending REPLY signal, per (station, calling class).
  *
@@ -366,6 +369,15 @@ Matrix<double> reply_held(const qn::NetworkStruct<T>& sn, const SsaSerialRun<T>&
     return held;
 }
 
+/**
+ * Can `solver_ssa_serial_analyzer` run this model at all?
+ *
+ * The dispatcher's fallback test, and it is the SAME body as the refusal above
+ * so the two cannot drift. The fork guard is skipped because the analyzer
+ * augments before the engine sees the struct, so a raw fork-join model IS one
+ * the serial path runs -- answering otherwise would send it back to the NRM,
+ * which excludes fork-join in every codebase.
+ */
 template <class T>
 bool serial_can_run(const qn::NetworkStruct<T>& sn) {
     return serial_check(sn, false, true);
@@ -405,7 +417,7 @@ std::size_t max_row_width(const qn::NetworkStruct<T>& sn, std::size_t ind,
     if (ist == 0 || sn.stations[ist - 1].nodetype == NodeType::Source) {
         std::vector<T> row;
         if (!qn::from_marginal_node_first(sn, ind, std::vector<std::size_t>(R, 0), ph, row))
-            throw UnsupportedError("SolverSSA(method='serial'): node '" + sn.nodes[ind - 1].name +
+            throw UnsupportedError(ErrorKind{"Model"}, "SolverSSA(method='serial'): node '" + sn.nodes[ind - 1].name +
                                    "' admits no state at all, so no sample path can start");
         return row.size();
     }
@@ -448,7 +460,7 @@ std::size_t max_row_width(const qn::NetworkStruct<T>& sn, std::size_t ind,
         const std::vector<std::vector<T>> rows = qn::from_marginal_node(sn, ind, n, ph);
         if (!rows.empty()) return rows[0].size();
     }
-    throw UnsupportedError("SolverSSA(method='serial'): station '" + sn.stations[ist - 1].name +
+    throw UnsupportedError(ErrorKind{"Model"}, "SolverSSA(method='serial'): station '" + sn.stations[ist - 1].name +
                            "' admits no state at all, so no sample path can start");
 }
 
@@ -467,7 +479,7 @@ qn::NetState<T> wide_init_state(const qn::NetworkStruct<T>& sn,
                                 const std::vector<std::size_t>& cutoff) {
     qn::NetState<T> init;
     if (!ctmc::analyzer_detail::default_init_state(sn, init))
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Model"},
             "SolverSSA(method='serial'): the model's initial state admits no state; check the "
             "class populations against their reference stations");
     for (std::size_t f = 0; f < sn.stateful_nodes.size(); ++f) {
@@ -516,7 +528,7 @@ SsaReachability<T> solver_ssa_reachability(const qn::NetworkStruct<T>& sn,
     // region's name. The metrics do not need it: the engine carries the FIFO
     // itself and `SsaSerialRun::buf` reports it.
     if (ctmc::ctmc_has_waitq_region(sn))
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Region"},
             "solver_ssa_reachability: the model declares a WAITQ finite capacity region, whose "
             "states carry a per-region token FIFO outside every node; this decomposition is "
             "per-node and cannot represent it. Use `solver_ssa_serial_analyzer`, whose run carries "
@@ -594,7 +606,7 @@ public:
         const std::vector<std::size_t> cutoff = ctmc::analyzer_detail::resolve_cutoff(sn, copt);
         sync_ = qn::refresh_sync(sn);
         gsync_ = qn::refresh_global_sync(sn);
-        sdr_ = sn.has_sdr_routing();
+        sdr_ = sn.has_rtfun_routing();
         // WHICH REGION MACHINERY, decided exactly as SolverCTMC decides it: a
         // model whose every region class applies DROP is CENSORED, because a
         // refused job is destroyed and the chain simply never occupies the
@@ -999,7 +1011,7 @@ SsaSerialRun<T> SsaSerialEngine<T>::run() {
     for (std::size_t n = 0; n < opt_.samples; ++n) {
         enabled(cur, moves, arv, dep, dly, start, preempt);
         if (moves.empty())
-            throw NumericError(
+            throw NumericError(ErrorKind{"Deadlock"},
                 "solver_ssa_serial: the sample path entered a deadlock before collecting all "
                 "samples, no synchronization is enabled");
 
@@ -1123,7 +1135,7 @@ SsaSerialSolution<T> solver_ssa_serial_on_struct(const qn::NetworkStruct<T>& sn_
     if constexpr (!std::is_same<T, double>::value) {
         (void)sn_arg;
         (void)opt;
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_ssa_serial: an SSA sample path is generated from exponential clocks, which "
             "are logarithms of uniform draws; there is no exact value to compute and a wider "
             "float carries no information the Monte Carlo error does not swamp. Rerun with "
@@ -1218,7 +1230,16 @@ SsaSerialSolution<T> solver_ssa_serial_on_struct(const qn::NetworkStruct<T>& sn_
                 sched == SchedStrategy::EXT)
                 continue;
             if (sched == SchedStrategy::INF) {
-                for (std::size_t k = 1; k <= K; ++k) a.UN(ist - 1, k - 1) = a.QN(ist - 1, k - 1);
+                for (std::size_t k = 1; k <= K; ++k) {
+                    a.UN(ist - 1, k - 1) = a.QN(ist - 1, k - 1);
+                    // a global dependence re-times the think time too, so its declared peak normalizes the
+                    // delay row as well (T*E[S]/peak, as SolverCTMC and LDES)
+                    if (sn.gdscaling && sn.gdscalingpeak.size() >= ist * K) {
+                        const double pk = num_traits<T>::to_double(sn.gdscalingpeak[(ist - 1) * K + (k - 1)]);
+                        const double mean = serial_detail::service_mean(sn, ist, k);
+                        if (pk > 0.0 && mean >= 0.0) a.UN(ist - 1, k - 1) = a.TN(ist - 1, k - 1) * mean / pk;
+                    }
+                }
                 continue;
             }
             if (scaled) {
@@ -1280,9 +1301,16 @@ SsaSerialSolution<T> solver_ssa_serial_on_struct(const qn::NetworkStruct<T>& sn_
             for (std::size_t k = 1; k <= K; ++k) {
                 const double mean = serial_detail::service_mean(sn, ist, k);
                 if (mean < 0) continue;
-                const bool can_drop = !std::isfinite(sn.njobs()[k - 1]) &&
-                                      (std::isfinite(sn.cap[ist - 1]) ||
-                                       std::isfinite(sn.classcap[ist - 1][k - 1]));
+                // A job that reneges or balks leaves without service, as a dropped one does. RENEGING counts for a
+                // closed class too, as in the CTMC analyzer (solver_ctmc.h, MATLAB solver_ctmc_analyzer.m).
+                const qn::Station<T>& stk = sn.stations[ist - 1];
+                const bool reneging = num_traits<T>::to_double(qn::station_renege_mu(sn, ist, k)) > 0;
+                const bool balking = k <= stk.balking.size() &&
+                                     stk.balking[k - 1].strategy != lang::BalkingStrategy::NONE;
+                const bool can_drop = (!std::isfinite(sn.njobs()[k - 1]) &&
+                                       (std::isfinite(sn.cap[ist - 1]) ||
+                                        std::isfinite(sn.classcap[ist - 1][k - 1]) || balking)) ||
+                                      reneging;
                 double arv = 0.0;
                 if (!can_drop)
                     for (std::size_t s = 0; s < r.space.size(); ++s)
@@ -1425,12 +1453,12 @@ SsaSerialSolution<T> solver_ssa_serial(const qn::NetworkStruct<T>& sn,
     const std::string& m = opt.method;
     if (m == "default" || m == "ssa" || m == "serial") return solver_ssa_serial_analyzer(sn, opt);
     if (m == "para" || m == "pana" || m == "parallel")
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Method"},
             "SolverSSA: the '" + m +
             "' method runs the serial engine on several workers and averages the replicas "
             "(solver_ssa_analyzer_parallel.m). The engine is ported; the replication is not, and "
             "one replica has a different variance from the average of many. Use 'serial'");
-    throw UnsupportedError("SolverSSA(serial): '" + m +
+    throw UnsupportedError(ErrorKind{"Method"}, "SolverSSA(serial): '" + m +
                            "' is not a method this entry accepts; it implements 'serial' and the "
                            "'default' and 'ssa' aliases that reach it");
 }

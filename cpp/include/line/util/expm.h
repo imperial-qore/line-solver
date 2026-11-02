@@ -158,7 +158,7 @@ Matrix<T> expm(const Matrix<T>& A) {
 
     const double nrm = detail::expm_norm1(A);
     if (!(nrm == nrm) || nrm == std::numeric_limits<double>::infinity())
-        throw NumericError("expm: matrix contains a non-finite entry");
+        throw NumericError(ErrorKind{"Overflow"}, "expm: matrix contains a non-finite entry");
 
     const int d10 = detail::expm_digits10<T>();
     const unsigned degrees[5] = {3u, 5u, 7u, 9u, 13u};
@@ -176,7 +176,7 @@ Matrix<T> expm(const Matrix<T>& A) {
         const double theta13 = detail::expm_theta(13, d10);
         s = static_cast<int>(std::ceil(std::log2(nrm / theta13)));
         if (s < 0) s = 0;
-        if (s > 4096) throw NumericError("expm: matrix norm is too large to scale");
+        if (s > 4096) throw NumericError(ErrorKind{"Overflow"}, "expm: matrix norm is too large to scale");
     }
 
     Matrix<T> X = A;

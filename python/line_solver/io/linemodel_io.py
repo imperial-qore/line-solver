@@ -13,6 +13,7 @@ import json
 import math
 import numpy as np
 from typing import Any, Dict, Optional, Union
+from line_solver.api.io.errors import LineInputError, LineUnsupportedError
 
 
 # infinite-multiplicity sentinel is literal Integer.MAX_VALUE, not GlobalConstants.MaxInt; _kb/12-interfaces-and-docs.md linemodel_io.py section.
@@ -178,7 +179,7 @@ def _dist_to_json(dist) -> Optional[Dict[str, Any]]:
         rj = {"type": "Replayer", "params": {"fileName": dist._file_path}}
         try:
             rj["params"]["mean"] = dist.getMean()
-        except Exception:
+        except (OSError, ValueError):  # trace file unreadable: the mean is optional on the wire
             pass
         try:
             aph = dist.fit_aph()
@@ -187,7 +188,7 @@ def _dist_to_json(dist) -> Optional[Dict[str, Any]]:
                     "alpha": _to_list(aph._alpha),
                     "T": _matrix_to_list(aph._T)
                 }
-        except Exception:
+        except (OSError, ValueError):  # unreadable trace or failed APH fit: the ph block is optional
             pass
         return rj
     if isinstance(dist, MMPP2):
@@ -297,7 +298,7 @@ def _dist_to_json(dist) -> Optional[Dict[str, Any]]:
     real_name = getattr(dist, '_name', None) or type(dist).__name__
     try:
         mean = float(dist.getMean())
-    except Exception as err:
+    except Exception as err:  # noqa: BLE001 - reported via line_warning, distribution omitted
         line_warning('linemodel_io',
                      'Distribution "%s" has no JSON representation and its mean '
                      'could not be computed (%s); it is omitted from the saved '
@@ -305,11 +306,11 @@ def _dist_to_json(dist) -> Optional[Dict[str, Any]]:
         return None
     try:
         scv = float(dist.getSCV())
-    except Exception:
+    except (AttributeError, NotImplementedError, TypeError, ValueError):
         var = None
         try:
             var = float(dist.getVar())
-        except Exception:
+        except (AttributeError, NotImplementedError, TypeError, ValueError):
             var = None
         if var is None or mean == 0:
             line_warning('linemodel_io',
@@ -502,10 +503,10 @@ def _json_to_dist(d: Dict[str, Any]):
         # MATLAB/C++ only; the native Prior has no such constructor, and reading
         # its keys as a discrete set would build an EMPTY alternative set
         if d.get("kind", "discrete") == "continuous":
-            raise NotImplementedError(
+            raise LineUnsupportedError(
                 "a continuous Prior (paramDist plus a factory template) is carried by the MATLAB "
                 "and C++ codebases only; the native Prior is discrete. Re-save the model with the "
-                "Prior expanded by Prior.discretize, or solve it with lang='matlab'/'cpp'")
+                "Prior expanded by Prior.discretize, or solve it with lang='matlab'/'cpp'", error_id='LINE:unsupported:Prior')
         dist_list = d.get("distributions", [])
         prob_list = d.get("probabilities", [])
         alternatives = [_json_to_dist(dd) for dd in dist_list]
@@ -797,6 +798,14 @@ def _network_to_json(model) -> Dict[str, Any]:
                         svc[jc.name] = dj
             if svc:
                 nj["service"] = svc
+
+        # A fluid place (FSPN) holds one level instead of tokens.
+        if isinstance(node, Place) and node.is_fluid():
+            nj["fluid"] = True
+            if np.isfinite(node.get_fluid_capacity()):
+                nj["fluidCapacity"] = float(node.get_fluid_capacity())
+            if node.get_fluid_level() > 0:
+                nj["fluidLevel"] = float(node.get_fluid_level())
 
         # queueing place (QPN): serialize embedded-queue scheduling, server count, per-class service and departure discipline so LDES rebuilds a real QPN.
         if isinstance(node, Place) and node.is_queueing():
@@ -1164,6 +1173,15 @@ def _network_to_json(model) -> Dict[str, Any]:
                         "delay": _dist_to_json(delay_dist),
                         "maxAttempts": int(max_attempts)
                     }
+                    # set_orbit's policy and orbit bound, written only when not the
+                    # classical unbounded per-customer orbit of a plain set_retrial
+                    if hasattr(node, 'get_orbit'):
+                        from ..lang.base import RetrialPolicy
+                        _, policy, max_orbit = node.get_orbit(jc)
+                        if int(policy) != int(RetrialPolicy.LINEAR):
+                            rjc["policy"] = RetrialPolicy.to_text(policy)
+                        if int(max_orbit) >= 0:
+                            rjc["maxOrbit"] = int(max_orbit)
                     ret_json[jc.name] = rjc
             if ret_json:
                 nj["retrial"] = ret_json
@@ -1395,6 +1413,46 @@ def _network_to_json(model) -> Dict[str, Any]:
                                 })
                     if fo_list:
                         mj["firingOutcomes"] = fo_list
+                # Fluid arcs (FSPN), each naming its fluid place.
+                frs = node.get_fluid_rates(mi_idx)
+                if frs.size:
+                    mj["fluidRates"] = [{"node": all_nodes[int(row[0])].name, "rate": float(row[1])}
+                                        for row in frs]
+                fgs = node.get_fluid_guards(mi_idx)
+                if fgs.size:
+                    mj["fluidGuards"] = [{"node": all_nodes[int(row[0])].name,
+                                          "op": ">=" if row[1] > 0 else "<=",
+                                          "threshold": float(row[2])} for row in fgs]
+                fis = node.get_fluid_impulses(mi_idx)
+                if fis.size:
+                    mj["fluidImpulses"] = [{"node": all_nodes[int(row[0])].name, "delta": float(row[1])}
+                                           for row in fis]
+                fds = node.get_fluid_rate_dependence(mi_idx)
+                if fds:
+                    fd_list = []
+                    for (n0, h) in fds:
+                        tab = _fluiddep_table(h, _fluid_table_range(model, all_nodes[int(n0)]))
+                        fd_list.append({"node": all_nodes[int(n0)].name,
+                                        "levels": tab["levels"], "values": tab["values"]})
+                    mj["fluidRateDependence"] = fd_list
+                # Marking-dependent flow multipliers, materialized over the box lattice of the (read place, class)
+                # slots like the firing one.
+                ffs = node.get_fluid_flow_dependence(mi_idx)
+                if ffs:
+                    ff_list = []
+                    for d in ffs:
+                        read = list(d['read'])
+                        if not read:
+                            ec_mat = node._enabling_conditions[mi_idx]
+                            read = [int(i) for i in np.flatnonzero(np.any(np.asarray(ec_mat) > 0, axis=1))]
+                        slots, slot_idx, caps = _marking_slots(all_nodes, classes, read)
+                        ff_list.append({"node": all_nodes[int(d['node'])].name,
+                                        "read": [all_nodes[r].name for r in read],
+                                        "slots": slots,
+                                        "cutoffs": [int(c) for c in caps],
+                                        "scaling": _marking_scaling_table(d['fun'], slot_idx, caps,
+                                                                          len(all_nodes), len(classes))})
+                    mj["fluidFlowDependence"] = ff_list
                 modes_json.append(mj)
             if modes_json:
                 nj["modes"] = modes_json
@@ -1569,7 +1627,7 @@ def _network_to_json(model) -> Dict[str, Any]:
     routing_strategies_json = {}
     try:
         sn_routing = np.asarray(model.getStruct().routing)
-    except Exception:
+    except RuntimeError:  # struct-time refusal (LineError): no compiled strategies to write
         sn_routing = None
     if sn_routing is not None and sn_routing.size:
         wire = dict((int(s.value), s.name) for s in _ROUTING_WIRE_NAMES)
@@ -1880,218 +1938,244 @@ def _build_routing_json(model, nodes, classes) -> Dict[str, Any]:
     # routing strategies (PROB, RROBIN, WRROBIN, etc.)
     try:
         sn = model.getStruct()
-        if sn is not None and hasattr(sn, 'rtnodes') and sn.rtnodes is not None:
-            rt = sn.rtnodes
-            K = len(classes)
-            N = len(nodes)
-            # Identify auto-added ClassSwitch nodes to collapse routing through them
-            auto_cs_indices = set()
-            from ..lang.nodes import ClassSwitch as ClassSwitchNode
-            from ..lang.nodes import Sink as SinkNode
-            from ..lang.nodes import Cache as CacheNode
-            sink_indices = set()
-            cache_indices = set()
-            for i, nd in enumerate(nodes):
-                if isinstance(nd, ClassSwitchNode) and getattr(nd, '_auto_added', False):
-                    auto_cs_indices.add(i)
-                if isinstance(nd, SinkNode):
-                    sink_indices.add(i)
-                if isinstance(nd, CacheNode):
-                    cache_indices.add(i)
+    except RuntimeError:  # struct-time refusal (LineError) must not block saving: use the declared routes
+        sn = None
+    if sn is not None and hasattr(sn, 'rtnodes') and sn.rtnodes is not None:
+        rt = sn.rtnodes
+        K = len(classes)
+        N = len(nodes)
+        # Identify auto-added ClassSwitch nodes to collapse routing through them
+        auto_cs_indices = set()
+        from ..lang.nodes import ClassSwitch as ClassSwitchNode
+        from ..lang.nodes import Sink as SinkNode
+        from ..lang.nodes import Cache as CacheNode
+        sink_indices = set()
+        cache_indices = set()
+        for i, nd in enumerate(nodes):
+            if isinstance(nd, ClassSwitchNode) and getattr(nd, '_auto_added', False):
+                auto_cs_indices.add(i)
+            if isinstance(nd, SinkNode):
+                sink_indices.add(i)
+            if isinstance(nd, CacheNode):
+                cache_indices.add(i)
 
-            # collect (cache,read,hit/miss) tuples to exclude from routing: Cache reconstructs this internally from its own properties.
-            cache_internal_cs = set()
-            for ci in cache_indices:
-                cnode = nodes[ci]
-                for attr in ('_hit_class', '_miss_class'):
-                    mapping = getattr(cnode, attr, None)
-                    if mapping:
-                        for read_cls, hm_cls in mapping.items():
-                            r_idx = classes.index(read_cls) if read_cls in classes else -1
-                            s_idx = classes.index(hm_cls) if hm_cls in classes else -1
-                            if r_idx >= 0 and s_idx >= 0:
-                                cache_internal_cs.add((ci, r_idx, s_idx))
+        # collect (cache,read,hit/miss) tuples to exclude from routing: Cache reconstructs this internally from its own properties.
+        cache_internal_cs = set()
+        for ci in cache_indices:
+            cnode = nodes[ci]
+            for attr in ('_hit_class', '_miss_class'):
+                mapping = getattr(cnode, attr, None)
+                if mapping:
+                    for read_cls, hm_cls in mapping.items():
+                        r_idx = classes.index(read_cls) if read_cls in classes else -1
+                        s_idx = classes.index(hm_cls) if hm_cls in classes else -1
+                        if r_idx >= 0 and s_idx >= 0:
+                            cache_internal_cs.add((ci, r_idx, s_idx))
 
-            # non-visiting (node,class) pairs require BOTH zero nodevisits AND DISABLED procid; nodevisits alone unreliable on fork-join class-switching models.
-            import numpy as np
-            from ..constants import ProcessType
-            non_visiting = set()  # (node_idx, class_idx)
-            if hasattr(sn, 'nodevisits') and sn.nodevisits is not None:
-                # Collect all (node, class) with zero visits
-                zero_visits = set()
-                for i_n in range(N):
-                    for r_c in range(K):
-                        has_visit = False
-                        for c in range(sn.nchains):
-                            nv = sn.nodevisits[c]
-                            if i_n < nv.shape[0] and r_c < nv.shape[1]:
-                                if abs(nv[i_n, r_c]) > 1e-14:
-                                    has_visit = True
-                                    break
-                        if not has_visit:
-                            zero_visits.add((i_n, r_c))
-                # non-visiting classification mirrors the write-side rule above (nodevisits alone is unreliable on fork-join class-switching models).
-                _routed_pairs = set()  # (node_name, class_idx)
-                rm = getattr(model, '_routing_matrix', None)
-                if rm is not None and hasattr(rm, '_routes'):
-                    _rt_routes = getattr(rm, '_original_routes', None) or rm._routes
-                    for (cs, _cd), rd in _rt_routes.items():
-                        cs_idx = classes.index(cs) if cs in classes else -1
-                        cd_idx = classes.index(_cd) if _cd in classes else -1
-                        for (ns, _nd), prob in rd.items():
-                            if prob > 0:
-                                _routed_pairs.add((ns.name, cs_idx))
-                for (i_n, r_c) in zero_visits:
-                    ist = sn.nodeToStation[i_n] if hasattr(sn, 'nodeToStation') else -1
-                    if ist >= 0 and ist < sn.nstations:
-                        try:
-                            pid = sn.procid[ist, r_c]
-                            if pid == ProcessType.DISABLED:
-                                non_visiting.add((i_n, r_c))
-                        except (IndexError, TypeError):
-                            pass
-                    elif ist < 0:
-                        # Non-station node: only mark non-visiting if
-                        # it has no explicit route in the original routing
-                        nname = nodes[i_n].name if i_n < len(nodes) else ''
-                        if (nname, r_c) not in _routed_pairs:
-                            non_visiting.add((i_n, r_c))
-
-            if auto_cs_indices:
-                # collapse routing through auto-CS nodes: for i->CS->j, effective prob = sum over CS of rt[i,CS]*rt[CS,j].
-                dim = N * K
-                rt_arr = np.zeros((dim, dim))
-                for a in range(dim):
-                    for b in range(dim):
-                        rt_arr[a, b] = rt[a, b]
-                # Cache-internal class-switch edges zeroed BEFORE the auto-CS collapse; see _kb/12-interfaces-and-docs.md linemodel_io.py section.
-                for (ci, r_idx, s_idx) in cache_internal_cs:
-                    for j in range(N):
-                        rt_arr[ci * K + r_idx, j * K + s_idx] = 0.0
-                # Iteratively eliminate auto-CS nodes
-                for cs_idx in auto_cs_indices:
-                    for r_in in range(K):
-                        cs_col = cs_idx * K + r_in
-                        for i in range(N):
-                            if i in auto_cs_indices:
-                                continue
-                            for r_src in range(K):
-                                src = i * K + r_src
-                                p_to_cs = rt_arr[src, cs_col]
-                                if p_to_cs < 1e-14:
-                                    continue
-                                # Route through CS to all successors
-                                for j in range(N):
-                                    for s_dst in range(K):
-                                        dst = j * K + s_dst
-                                        p_from_cs = rt_arr[cs_col, dst]
-                                        if p_from_cs < 1e-14:
-                                            continue
-                                        rt_arr[src, dst] += p_to_cs * p_from_cs
-                                rt_arr[src, cs_col] = 0.0
-                # routing extraction skips auto-CS nodes, Sink->Source loopback (DTMC artifact), and Cache-internal cross-class entries.
-                for r in range(K):
-                    for s in range(K):
-                        from_to = {}
-                        for i in range(N):
-                            if i in auto_cs_indices:
-                                continue
-                            # Cache-internal class-switching entries (read->hit/miss) are skipped; reconstructed from Cache properties on load.
-                            if (i, r, s) in cache_internal_cs:
-                                continue
-                            # Skip entries where source class r has zero
-                            # visits at node i (DTMC artifacts)
-                            if (i, r) in non_visiting:
-                                continue
-                            # A Sink routes nowhere: rtnodes closes open chains Sink->Source (a DTMC artifact); MATLAB writes sn.rtorig
-                            if i in sink_indices:
-                                continue
-                            for j in range(N):
-                                if j in auto_cs_indices:
-                                    continue
-                                val = rt_arr[i * K + r, j * K + s]
-                                if val > 1e-14:
-                                    ni = nodes[i].name
-                                    nj = nodes[j].name
-                                    if ni not in from_to:
-                                        from_to[ni] = {}
-                                    from_to[ni][nj] = float(val)
-                        if from_to:
-                            key = f"{classes[r].name},{classes[s].name}"
-                            matrix[key] = from_to
-            else:
-                # explicit ClassSwitch nodes: undo Pcs-applied cross-class routing before writing so JSON stores same-class routing (Pcs already captures switching).
-                import numpy as np
-                explicit_cs_indices = set()
-                explicit_cs_pcs = {}  # cs_idx -> Pcs matrix (K x K)
-                for i, nd in enumerate(nodes):
-                    if isinstance(nd, ClassSwitchNode) and not getattr(nd, '_auto_added', False):
-                        explicit_cs_indices.add(i)
-                        explicit_cs_pcs[i] = nd.get_class_switching_matrix()
-
-                # base routing for explicit CS nodes recovered as P_route(CS,j,s) = rtnodes[CS*K+r,j*K+s] / Pcs[r,s].
-                cs_base_route = {}  # (cs_idx, s, j) -> P_route
-                for cs_idx in explicit_cs_indices:
-                    pcs = explicit_cs_pcs[cs_idx]
-                    for s in range(K):
-                        # Find any source class r with Pcs[r,s] > 0
-                        ref_r = None
-                        for r in range(K):
-                            if pcs is not None and pcs[r, s] > 1e-14:
-                                ref_r = r
+        # non-visiting (node,class) pairs require BOTH zero nodevisits AND DISABLED procid; nodevisits alone unreliable on fork-join class-switching models.
+        import numpy as np
+        from ..constants import ProcessType
+        non_visiting = set()  # (node_idx, class_idx)
+        if hasattr(sn, 'nodevisits') and sn.nodevisits is not None:
+            # Collect all (node, class) with zero visits
+            zero_visits = set()
+            for i_n in range(N):
+                for r_c in range(K):
+                    has_visit = False
+                    for c in range(sn.nchains):
+                        nv = sn.nodevisits[c]
+                        if i_n < nv.shape[0] and r_c < nv.shape[1]:
+                            if abs(nv[i_n, r_c]) > 1e-14:
+                                has_visit = True
                                 break
-                        if ref_r is None:
+                    if not has_visit:
+                        zero_visits.add((i_n, r_c))
+            # non-visiting classification mirrors the write-side rule above (nodevisits alone is unreliable on fork-join class-switching models).
+            _routed_pairs = set()  # (node_name, class_idx)
+            rm = getattr(model, '_routing_matrix', None)
+            if rm is not None and hasattr(rm, '_routes'):
+                _rt_routes = getattr(rm, '_original_routes', None) or rm._routes
+                for (cs, _cd), rd in _rt_routes.items():
+                    cs_idx = classes.index(cs) if cs in classes else -1
+                    cd_idx = classes.index(_cd) if _cd in classes else -1
+                    for (ns, _nd), prob in rd.items():
+                        if prob > 0:
+                            _routed_pairs.add((ns.name, cs_idx))
+            for (i_n, r_c) in zero_visits:
+                ist = sn.nodeToStation[i_n] if hasattr(sn, 'nodeToStation') else -1
+                if ist >= 0 and ist < sn.nstations:
+                    try:
+                        pid = sn.procid[ist, r_c]
+                        if pid == ProcessType.DISABLED:
+                            non_visiting.add((i_n, r_c))
+                    except (IndexError, TypeError):
+                        pass
+                elif ist < 0:
+                    # Non-station node: only mark non-visiting if
+                    # it has no explicit route in the original routing
+                    nname = nodes[i_n].name if i_n < len(nodes) else ''
+                    if (nname, r_c) not in _routed_pairs:
+                        non_visiting.add((i_n, r_c))
+
+        # explicit ClassSwitch rows are written as DECLARED (before the CS matrix): rtnodes has the matrix applied, which the
+        # loader would apply a second time (C1 at CS becoming C2 at D once a cross-class route leaves the CS; P259b).
+        declared_cs = {}  # cs_idx -> {(r, s): {dest_name: p}}
+        rm = getattr(model, '_routing_matrix', None)
+        if rm is not None and hasattr(rm, '_routes'):
+            _decl = getattr(rm, '_original_routes', None) or rm._routes
+            _expl = {nd.name: i for i, nd in enumerate(nodes)
+                     if isinstance(nd, ClassSwitchNode) and not getattr(nd, '_auto_added', False)}
+            for (cs, cd), rd in _decl.items():
+                if cs not in classes or cd not in classes:
+                    continue
+                for (ns, nd_), prob in rd.items():
+                    if prob > 0 and ns.name in _expl:
+                        declared_cs.setdefault(_expl[ns.name], {}).setdefault(
+                            (classes.index(cs), classes.index(cd)), {})[nd_.name] = float(prob)
+
+        def _declared_cs_row(i, r, s, from_to):
+            for nj, val in declared_cs[i].get((r, s), {}).items():
+                from_to.setdefault(nodes[i].name, {})[nj] = val
+
+        if auto_cs_indices:
+            # collapse routing through auto-CS nodes: for i->CS->j, effective prob = sum over CS of rt[i,CS]*rt[CS,j].
+            dim = N * K
+            rt_arr = np.zeros((dim, dim))
+            for a in range(dim):
+                for b in range(dim):
+                    rt_arr[a, b] = rt[a, b]
+            # Cache-internal class-switch edges zeroed BEFORE the auto-CS collapse; see _kb/12-interfaces-and-docs.md linemodel_io.py section.
+            for (ci, r_idx, s_idx) in cache_internal_cs:
+                for j in range(N):
+                    rt_arr[ci * K + r_idx, j * K + s_idx] = 0.0
+            # Iteratively eliminate auto-CS nodes
+            for cs_idx in auto_cs_indices:
+                for r_in in range(K):
+                    cs_col = cs_idx * K + r_in
+                    for i in range(N):
+                        if i in auto_cs_indices:
+                            continue
+                        for r_src in range(K):
+                            src = i * K + r_src
+                            p_to_cs = rt_arr[src, cs_col]
+                            if p_to_cs < 1e-14:
+                                continue
+                            # Route through CS to all successors
+                            for j in range(N):
+                                for s_dst in range(K):
+                                    dst = j * K + s_dst
+                                    p_from_cs = rt_arr[cs_col, dst]
+                                    if p_from_cs < 1e-14:
+                                        continue
+                                    rt_arr[src, dst] += p_to_cs * p_from_cs
+                            rt_arr[src, cs_col] = 0.0
+            # routing extraction skips auto-CS nodes, Sink->Source loopback (DTMC artifact), and Cache-internal cross-class entries.
+            for r in range(K):
+                for s in range(K):
+                    from_to = {}
+                    for i in range(N):
+                        if i in auto_cs_indices:
+                            continue
+                        if i in declared_cs:
+                            _declared_cs_row(i, r, s, from_to)
+                            continue
+                        # Cache-internal class-switching entries (read->hit/miss) are skipped; reconstructed from Cache properties on load.
+                        if (i, r, s) in cache_internal_cs:
+                            continue
+                        # Skip entries where source class r has zero
+                        # visits at node i (DTMC artifacts)
+                        if (i, r) in non_visiting:
+                            continue
+                        # A Sink routes nowhere: rtnodes closes open chains Sink->Source (a DTMC artifact); MATLAB writes sn.rtorig
+                        if i in sink_indices:
                             continue
                         for j in range(N):
-                            val = rt[cs_idx * K + ref_r, j * K + s]
+                            if j in auto_cs_indices:
+                                continue
+                            val = rt_arr[i * K + r, j * K + s]
                             if val > 1e-14:
-                                p_route = float(val / pcs[ref_r, s])
-                                cs_base_route[(cs_idx, s, j)] = p_route
+                                ni = nodes[i].name
+                                nj = nodes[j].name
+                                if ni not in from_to:
+                                    from_to[ni] = {}
+                                from_to[ni][nj] = float(val)
+                    if from_to:
+                        key = f"{classes[r].name},{classes[s].name}"
+                        matrix[key] = from_to
+        else:
+            # explicit ClassSwitch nodes: undo Pcs-applied cross-class routing before writing so JSON stores same-class routing (Pcs already captures switching).
+            import numpy as np
+            explicit_cs_indices = set()
+            explicit_cs_pcs = {}  # cs_idx -> Pcs matrix (K x K)
+            for i, nd in enumerate(nodes):
+                if isinstance(nd, ClassSwitchNode) and not getattr(nd, '_auto_added', False):
+                    explicit_cs_indices.add(i)
+                    explicit_cs_pcs[i] = nd.get_class_switching_matrix()
 
-                for r in range(K):
-                    for s in range(K):
-                        from_to = {}
-                        for i in range(N):
-                            if i in explicit_cs_indices:
-                                # Use base routing (same-class only)
-                                if r == s:
-                                    for j in range(N):
-                                        val = cs_base_route.get((i, s, j), 0.0)
-                                        if val > 1e-14:
-                                            ni = nodes[i].name
-                                            nj = nodes[j].name
-                                            if ni not in from_to:
-                                                from_to[ni] = {}
-                                            from_to[ni][nj] = val
-                                # Skip cross-class entries for explicit CS
-                                continue
-                            # Skip cross-class entries from Cache nodes (Cache
-                            # handles class-switching internally via hitClass/missClass)
-                            if r != s and i in cache_indices:
-                                continue
-                            # with explicit CS nodes, non-CS nodes store only same-class entries (cross-class ones are CS-propagated, would trigger spurious auto-CS insertion).
-                            if r != s and explicit_cs_indices:
-                                continue
-                            # Skip entries where source class r has zero
-                            # visits at node i (DTMC artifacts)
-                            if (i, r) in non_visiting:
-                                continue
-                            # A Sink routes nowhere: rtnodes closes open chains Sink->Source (a DTMC artifact); MATLAB writes sn.rtorig
-                            if i in sink_indices:
-                                continue
-                            for j in range(N):
-                                val = rt[i * K + r, j * K + s]
-                                if val > 1e-14:
-                                    ni = nodes[i].name
-                                    nj = nodes[j].name
-                                    if ni not in from_to:
-                                        from_to[ni] = {}
-                                    from_to[ni][nj] = float(val)
-                        if from_to:
-                            key = f"{classes[r].name},{classes[s].name}"
-                            matrix[key] = from_to
-    except Exception:
-        pass
+            # base routing for explicit CS nodes recovered as P_route(CS,j,s) = rtnodes[CS*K+r,j*K+s] / Pcs[r,s].
+            cs_base_route = {}  # (cs_idx, s, j) -> P_route
+            for cs_idx in explicit_cs_indices:
+                pcs = explicit_cs_pcs[cs_idx]
+                for s in range(K):
+                    # Find any source class r with Pcs[r,s] > 0
+                    ref_r = None
+                    for r in range(K):
+                        if pcs is not None and pcs[r, s] > 1e-14:
+                            ref_r = r
+                            break
+                    if ref_r is None:
+                        continue
+                    for j in range(N):
+                        val = rt[cs_idx * K + ref_r, j * K + s]
+                        if val > 1e-14:
+                            p_route = float(val / pcs[ref_r, s])
+                            cs_base_route[(cs_idx, s, j)] = p_route
+
+            for r in range(K):
+                for s in range(K):
+                    from_to = {}
+                    for i in range(N):
+                        if i in declared_cs:
+                            _declared_cs_row(i, r, s, from_to)
+                            continue
+                        if i in explicit_cs_indices:
+                            # Use base routing (same-class only)
+                            if r == s:
+                                for j in range(N):
+                                    val = cs_base_route.get((i, s, j), 0.0)
+                                    if val > 1e-14:
+                                        ni = nodes[i].name
+                                        nj = nodes[j].name
+                                        if ni not in from_to:
+                                            from_to[ni] = {}
+                                        from_to[ni][nj] = val
+                            # Skip cross-class entries for explicit CS
+                            continue
+                        # Skip cross-class entries from Cache nodes (Cache
+                        # handles class-switching internally via hitClass/missClass)
+                        if r != s and i in cache_indices:
+                            continue
+                        # with explicit CS nodes, non-CS nodes store only same-class entries (cross-class ones are CS-propagated, would trigger spurious auto-CS insertion).
+                        if r != s and explicit_cs_indices:
+                            continue
+                        # Skip entries where source class r has zero
+                        # visits at node i (DTMC artifacts)
+                        if (i, r) in non_visiting:
+                            continue
+                        # A Sink routes nowhere: rtnodes closes open chains Sink->Source (a DTMC artifact); MATLAB writes sn.rtorig
+                        if i in sink_indices:
+                            continue
+                        for j in range(N):
+                            val = rt[i * K + r, j * K + s]
+                            if val > 1e-14:
+                                ni = nodes[i].name
+                                nj = nodes[j].name
+                                if ni not in from_to:
+                                    from_to[ni] = {}
+                                from_to[ni][nj] = float(val)
+                    if from_to:
+                        key = f"{classes[r].name},{classes[s].name}"
+                        matrix[key] = from_to
 
     # Fallback to _routing_matrix._routes if rtnodes approach didn't work
     if not matrix:
@@ -2479,7 +2563,12 @@ def _json_to_network(data: Dict[str, Any]):
                 delay_dist = _json_to_dist(rjc["delay"])
                 max_attempts = rjc.get("maxAttempts", -1)
                 if delay_dist is not None:
-                    node.set_retrial(jc, delay_dist, max_attempts)
+                    if ("policy" in rjc or "maxOrbit" in rjc) and hasattr(node, 'set_orbit'):
+                        # a set_orbit declaration: it carries no attempt cap
+                        node.set_orbit(jc, delay_dist, rjc.get("policy", "linear"),
+                                       int(rjc.get("maxOrbit", -1)))
+                    else:
+                        node.set_retrial(jc, delay_dist, max_attempts)
 
         # Patience
         pat_data = nd.get("patience")
@@ -2736,6 +2825,24 @@ def _json_to_network(data: Dict[str, Any]):
                 fo_cls = class_map.get(fo["class"])
                 if fo_node is not None and fo_cls is not None:
                     tnode.set_firing_outcome(mode, fo_cls, fo_node, fo["count"])
+            # Fluid arcs (FSPN), after timing and distribution so the
+            # rate-dependence setter sees the final mode.
+            for fr in md.get("fluidRates", []) or []:
+                tnode.set_fluid_rate(mode, node_map[fr["node"]], fr["rate"])
+            for fg in md.get("fluidGuards", []) or []:
+                tnode.set_fluid_guard(mode, node_map[fg["node"]], fg["op"], fg["threshold"])
+            for fi in md.get("fluidImpulses", []) or []:
+                tnode.set_fluid_impulse(mode, node_map[fi["node"]], fi["delta"])
+            for fdj in md.get("fluidRateDependence", []) or []:
+                h = _fluiddep_table_to_handle(fdj["levels"], fdj["values"])
+                tnode.set_fluid_rate_dependence(mode, node_map[fdj["node"]], h)
+            for ffj in md.get("fluidFlowDependence", []) or []:
+                rd = ffj.get("read", [])
+                if isinstance(rd, str):
+                    rd = [rd]
+                phi = _firingdep_table_to_handle(ffj, node_map, class_map)
+                tnode.set_fluid_flow_dependence(mode, node_map[ffj["node"]], phi,
+                                                [node_map[nm] for nm in rd] or None)
             # Marking-dependent firing-rate multiplier (after enabling/timing/
             # distribution are set so the setter guard sees the final mode state).
             frm = md.get("firingRateDependence")
@@ -3119,9 +3226,12 @@ def _create_node(model, nd: Dict[str, Any]):
         # a queueing Place's embedded scheduling strategy must be restored, or it reloads at the INF default and silently becomes a delay.
         sched_str = nd.get("scheduling")
         if sched_str is None:
-            return Place(model, name)
+            node = Place(model, name)
+            _json_to_fluid_place(node, nd)
+            return node
         sched = _str_to_sched_strategy(sched_str)
         node = Place(model, name, sched)
+        _json_to_fluid_place(node, nd)
         servers = nd.get("servers")
         if servers is not None:
             node.set_number_of_servers(_servers_from_json(servers))
@@ -3280,6 +3390,47 @@ def _apply_lincon(elem, rows):
         elem.addConstraint(list(ops), row.get("coeffs"), row.get("cap"))
 
 
+def _refuse_layered_server_extras(elem, who):
+    """Refuse a host/task declaration the LayeredNetwork document has no field for (as the C++ writer does).
+
+    Writing it anyway drops it without a word, so the document reloads, and a lang='java' solve runs, as a
+    different model.
+    """
+    for attr, what in (('lld_scaling', 'a load-dependent service scaling'),
+                       ('lcd_scaling', 'a class-dependent service scaling'),
+                       ('ljd_scaling', 'a joint-dependent service scaling')):
+        if getattr(elem, attr, None) is not None:
+            raise LineUnsupportedError("linemodel_save: %s declares %s, which the LayeredNetwork document cannot carry; "
+                                       "solve the model natively instead" % (who, what),
+                                       error_id='LINE:unsupported:Export')
+
+
+def _pools_to_json(elem):
+    """Heterogeneous server pools of a host or task as the ``serverTypes`` wire list.
+
+    One object per pool in declaration order, operands BY NAME (tasks of a host, entries of a task) as
+    ``admissionConstraints`` carries them; ``rate`` only when not 1.
+    """
+    out = []
+    for pool in getattr(elem, 'server_pools', None) or []:
+        pj = {"name": pool['name'], "count": int(pool['count']) if float(pool['count']).is_integer() else pool['count']}
+        if float(pool.get('rate', 1.0)) != 1.0:
+            pj["rate"] = float(pool['rate'])
+        pj["operands"] = list(pool['compatible'])
+        out.append(pj)
+    return out
+
+
+def _apply_pools(elem, pools):
+    """Replay ``serverTypes`` from the wire onto a Processor or Task; operands resolve in getStruct."""
+    from ..lang.constant.server_type import ServerType
+    for pj in pools or []:
+        ops = pj["operands"]
+        if isinstance(ops, str):
+            ops = [ops]
+        elem.addServerType(ServerType(pj["name"], int(pj["count"]), list(ops), pj.get("rate", 1.0)))
+
+
 def _layered_to_json(model) -> Dict[str, Any]:
     """Convert a LayeredNetwork to JSON-compatible dict."""
     from ..layered import (
@@ -3296,6 +3447,7 @@ def _layered_to_json(model) -> Dict[str, Any]:
     # LQN hosts schema always carries multiplicity/scheduling/quantum/speedFactor explicitly (never omitted), since JAR/native INF-vs-PS defaults differ.
     procs = []
     for p in model.processors:
+        _refuse_layered_server_extras(p, "host '%s'" % p.name)
         pj = {"name": p.name}
         pj["multiplicity"] = _mult_to_json(p.multiplicity)
         sched = p.sched_strategy
@@ -3310,6 +3462,9 @@ def _layered_to_json(model) -> Dict[str, Any]:
         rows_json = _lincon_to_json(p, [t.name for t in getattr(p, 'tasks', [])])
         if rows_json:
             pj["admissionConstraints"] = rows_json
+        pools_json = _pools_to_json(p)
+        if pools_json:
+            pj["serverTypes"] = pools_json
         procs.append(pj)
     result["hosts"] = procs
 
@@ -3317,6 +3472,7 @@ def _layered_to_json(model) -> Dict[str, Any]:
     # carries multiplicity/scheduling.
     tasks = []
     for t in model.tasks:
+        _refuse_layered_server_extras(t, "task '%s'" % t.name)
         tj = {"name": t.name}
         # Host (parent processor)
         if t.processor is not None:
@@ -3335,7 +3491,7 @@ def _layered_to_json(model) -> Dict[str, Any]:
                 tj["thinkTimeMean"] = tt_mean
                 try:
                     tj["thinkTimeSCV"] = float(t.think_time.getSCV())
-                except Exception:
+                except (AttributeError, NotImplementedError):
                     tj["thinkTimeSCV"] = 1.0
         # Fan in/out
         if t._fan_in:
@@ -3371,6 +3527,9 @@ def _layered_to_json(model) -> Dict[str, Any]:
         rows_json = _lincon_to_json(t, [e.name for e in getattr(t, 'entries', [])])
         if rows_json:
             tj["admissionConstraints"] = rows_json
+        pools_json = _pools_to_json(t)
+        if pools_json:
+            tj["serverTypes"] = pools_json
         tasks.append(tj)
     result["tasks"] = tasks
 
@@ -3427,6 +3586,14 @@ def _layered_to_json(model) -> Dict[str, Any]:
         # Replies to entry
         if a.reply_entry is not None:
             aj["repliesTo"] = a.reply_entry.name
+        # Activity think time (an off-processor delay before the calls), as the
+        # JAR writes it; without it every engine read the activity as thinking 0.
+        if a.think_time is not None and not isinstance(a.think_time, (int, float)) \
+                and a.getThinkTimeMean() > 1e-8:
+            aj["thinkTime"] = _layered_dist_to_json(a.think_time)
+        # post-reply phase; omitted at the default 1
+        if int(getattr(a, 'phase', 1) or 1) != 1:
+            aj["phase"] = int(a.phase)
         # calls key the destination entry as 'dest' (canonical) with mean call count; the native reader also accepts the legacy 'entry' key.
         synch_calls = []
         asynch_calls = []
@@ -3440,6 +3607,11 @@ def _layered_to_json(model) -> Dict[str, Any]:
             aj["synchCalls"] = synch_calls
         if asynch_calls:
             aj["asynchCalls"] = asynch_calls
+        # Routed call groups: which of the synchCalls above one dispatcher issues (the .lqnx <call-group>)
+        if getattr(a, 'call_groups', None):
+            aj["callGroups"] = [{"strategy": _callgroup_wire_name(strategy, a.name),
+                                 "dests": [e.name if hasattr(e, 'name') else str(e) for e in group_entries]}
+                                for strategy, group_entries in a.call_groups]
         activities.append(aj)
     result["activities"] = activities
 
@@ -3496,6 +3668,30 @@ def _layered_to_json(model) -> Dict[str, Any]:
     return result
 
 
+def _callgroup_wire_name(strategy, act_name):
+    """RoutingStrategy of a call group -> its wire name; a group carries RROBIN or JSQ only."""
+    from ..constants import RoutingStrategy
+    if strategy == RoutingStrategy.RROBIN:
+        return 'RROBIN'
+    if strategy == RoutingStrategy.JSQ:
+        return 'JSQ'
+    raise LineUnsupportedError("linemodel_save: activity '%s' declares a call group with routing strategy %s; call "
+                               "groups carry RROBIN or JSQ" % (act_name, getattr(strategy, 'name', strategy)),
+                               error_id='LINE:unsupported:Export')
+
+
+def _callgroup_from_wire(name, act_name):
+    """Wire name -> RoutingStrategy of a call group, the inverse of _callgroup_wire_name."""
+    from ..constants import RoutingStrategy
+    key = (name or '').strip().upper()
+    if key == 'RROBIN':
+        return RoutingStrategy.RROBIN
+    if key == 'JSQ':
+        return RoutingStrategy.JSQ
+    raise LineInputError('Activity "%s" declares a call group with an unrecognized strategy "%s"; call groups '
+                         'carry RROBIN or JSQ' % (act_name, name), error_id='LINE:input:Format')
+
+
 def _json_to_layered(data: Dict[str, Any]):
     """Reconstruct a LayeredNetwork from JSON data."""
     from ..layered import (
@@ -3527,6 +3723,7 @@ def _json_to_layered(data: Dict[str, Any]):
         if repl is not None and repl > 1:
             proc.setReplication(repl)
         _apply_lincon(proc, pd.get("admissionConstraints"))
+        _apply_pools(proc, pd.get("serverTypes"))
         proc_map[name] = proc
 
     # Create tasks
@@ -3591,6 +3788,7 @@ def _json_to_layered(data: Dict[str, Any]):
         if repl is not None and repl > 1:
             task.setReplication(repl)
         _apply_lincon(task, td.get("admissionConstraints"))
+        _apply_pools(task, td.get("serverTypes"))
         task_map[name] = task
 
     # Create entries
@@ -3644,6 +3842,11 @@ def _json_to_layered(data: Dict[str, Any]):
         rt = ad.get("repliesTo")
         if rt and rt in entry_map:
             act.replies_to(entry_map[rt])
+        at = ad.get("thinkTime")
+        if at:
+            act.set_think_time(_json_to_native_or_layered_dist(at))
+        if "phase" in ad:
+            act.setPhase(int(ad["phase"]))
         # Calls (Python schema: "entry", JAR schema: "dest")
         for sc in ad.get("synchCalls", []):
             ename = sc.get("entry", sc.get("dest"))
@@ -3655,6 +3858,16 @@ def _json_to_layered(data: Dict[str, Any]):
             mean = ac.get("mean", 1.0)
             if ename and ename in entry_map:
                 act.asynch_call(entry_map[ename], mean)
+        # Routed call groups: the member calls are the synchCalls read above, so only the grouping is recorded
+        for cg in ad.get("callGroups") or []:
+            strategy = _callgroup_from_wire(cg.get("strategy"), name)
+            group_entries = []
+            for dname in cg.get("dests", []):
+                if dname not in entry_map:
+                    raise LineInputError('Activity "%s" dispatches a call group to unknown entry "%s"'
+                                         % (name, dname), error_id='LINE:input:Format')
+                group_entries.append(entry_map[dname])
+            act.record_call_group(strategy, group_entries)
         act_map[name] = act
 
     # Create precedences (Python schema: "type"/"activities", JAR schema: "preActs"/"postActs"/"preType"/"postType")
@@ -3763,7 +3976,7 @@ def _json_to_layered_dist(d: Dict[str, Any]):
             mean = native.getMean()
             scv = native.getSCV()
             return LDist(mean=mean, scv=scv)
-        except Exception:
+        except (AttributeError, NotImplementedError):
             return LDist(mean=1.0, scv=1.0)
     return LDist(mean=1.0, scv=1.0)
 
@@ -4050,6 +4263,101 @@ def _cd_scaling_table(beta, maxc, K, cmax=math.inf) -> Dict[str, list]:
     return tbl
 
 
+def _json_to_fluid_place(node, nd):
+    """A fluid place (FSPN) holds one level instead of tokens; restore it from the Place keys."""
+    if nd.get("fluid"):
+        node.set_fluid(True)
+        if nd.get("fluidCapacity") is not None:
+            node.set_fluid_capacity(float(nd["fluidCapacity"]))
+        if nd.get("fluidLevel") is not None:
+            node.set_fluid_level(float(nd["fluidLevel"]))
+
+
+def _fluiddep_table(h, L, npts=201):
+    """Tabulate a level-dependent firing multiplier h(level) for model.json, which
+    cannot carry a callable: npts equally spaced levels on [0, L] and the
+    multiplier at each. The reader interpolates linearly and holds the last value
+    beyond L (_fluiddep_table_to_handle), so the round trip is exact for a
+    piecewise-linear h with knots on the grid and an approximation otherwise.
+    Mirrors linemodel.fluiddep_table in MATLAB."""
+    levels = np.linspace(0.0, float(L), int(npts))
+    values = [float(h(float(f))) for f in levels]
+    return {"levels": [float(f) for f in levels], "values": values}
+
+
+def _fluiddep_table_to_handle(levels, values):
+    """The level-dependent multiplier written by _fluiddep_table: the
+    piecewise-linear interpolant of (levels, values), held constant beyond the
+    last level. Mirrors linemodel.fluiddep_table_to_handle in MATLAB."""
+    lv = np.asarray(levels, dtype=float).ravel()
+    vv = np.asarray(values, dtype=float).ravel()
+    if lv.size == 1:
+        v = float(vv[0])
+        return lambda f: v
+    return lambda f: float(np.interp(min(max(float(f), lv[0]), lv[-1]), lv, vv))
+
+
+def _fluid_table_range(model, place):
+    """The level range a fluid rate dependence is tabulated over: the capacity of
+    a bounded place, otherwise ten times the largest level the model names on it
+    (initial level or guard threshold), at least 10."""
+    from ..lang.nodes import Transition
+    L = place.get_fluid_capacity()
+    if np.isfinite(L):
+        return float(L)
+    L = max(1.0, place.get_fluid_level())
+    pidx = place.get_index0()
+    for nd in model.get_nodes():
+        if isinstance(nd, Transition):
+            for m in range(nd.get_number_of_modes()):
+                G = nd.get_fluid_guards(m)
+                if G.size:
+                    G = G[G[:, 0] == pidx, :]
+                    if G.size:
+                        L = max(L, float(np.max(np.abs(G[:, 2]))))
+    return max(10.0, 10.0 * L)
+
+
+def _marking_slots(all_nodes, classes, read):
+    """The (place, class) slots a marking-dependent flow multiplier is tabulated over: every class of every place it
+    reads. A slot is cut off at the place capacity, at the population of a closed class, and at 10 tokens for an open
+    class in an unbounded place. Mirrors TransitionCodec.markingSlots."""
+    from ..lang.classes import ClosedClass
+    slots, slot_idx, caps = [], [], []
+    for ni in read:
+        for ci, jc in enumerate(classes):
+            slots.append({"node": all_nodes[ni].name, "class": jc.name})
+            slot_idx.append((int(ni), ci))
+            cc = float(jc.getNumberOfJobs()) if isinstance(jc, ClosedClass) else 10.0
+            pcap = float(getattr(all_nodes[ni], '_capacity', np.inf))
+            caps.append(int(round(min(pcap, cc))))
+    return slots, slot_idx, caps
+
+
+def _marking_scaling_table(g, slot_idx, caps, nnodes, nclasses):
+    """Materialize g(M) over the box lattice 0 <= count(s) <= caps(s) of the slots, all other entries of the
+    (nnodes x nclasses) marking held at 0; keyed by the comma-joined 0-based counts, slot 0 varying fastest.
+    Mirrors linemodel.firingdep_scaling_table."""
+    scaling = {}
+    total = 1
+    for cap in caps:
+        total *= (cap + 1)
+    for li in range(total):
+        rem = li
+        counts = []
+        for cap in caps:
+            counts.append(rem % (cap + 1))
+            rem //= (cap + 1)
+        mm = np.zeros((nnodes, nclasses))
+        for s_, (ni, ci) in enumerate(slot_idx):
+            mm[ni, ci] = counts[s_]
+        v = float(np.atleast_1d(g(mm))[0])
+        if not np.isfinite(v):
+            v = 0.0
+        scaling[",".join(str(c) for c in counts)] = v
+    return scaling
+
+
 def _firingdep_table_to_handle(frm, node_map, class_map):
     """
     Rebuild a marking-dependent firing-rate dependence callable g(M) from the
@@ -4308,6 +4616,8 @@ def _environment_to_json(model) -> Dict[str, Any]:
                     "to": j,
                     "distribution": _dist_to_json(model.env[i][j]),
                 }
+                if model.is_kernel_stage(i):
+                    trans_obj["probability"] = float(model.kernelProb[i, j])  # kernel arc (add_kernel_transition)
                 trans_json.append(trans_obj)
     result["transitions"] = trans_json
 
@@ -4444,7 +4754,11 @@ def _json_to_environment(data: Dict[str, Any]):
                 from_idx = trans_data["from"]
                 to_idx = trans_data["to"]
                 dist = _json_to_dist(trans_data["distribution"])
-                env.add_transition(from_idx, to_idx, dist)
+                if trans_data.get("probability") is not None:
+                    # a kernel arc: drawn with this probability on entry
+                    env.add_kernel_transition(from_idx, to_idx, trans_data["probability"], dist)
+                else:
+                    env.add_transition(from_idx, to_idx, dist)
 
         # Re-attach the node-failure descriptors and their reset policies to the
         # stages just built, so that the environment serializes back identically.
@@ -4542,7 +4856,7 @@ def model_from_dict(doc: dict):
     elif mtype == "Environment":
         return _json_to_environment(model_data)
     else:
-        raise ValueError(f"Unsupported model type: {mtype}")
+        raise LineInputError(f"Unsupported model type: {mtype}", error_id='LINE:input:Format')
 
 
 def save_model(model, filename: str) -> None:

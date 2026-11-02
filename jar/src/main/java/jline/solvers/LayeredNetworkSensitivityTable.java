@@ -180,7 +180,6 @@ public class LayeredNetworkSensitivityTable extends AvgTable {
     /**
      * Sets the layer names, one per row.
      *
-     * @param layerNames the layer names
      */
     public void setLayerNames(List<String> layerNames) {
         this.layerNames = layerNames;
@@ -196,7 +195,6 @@ public class LayeredNetworkSensitivityTable extends AvgTable {
     /**
      * Sets the station names, one per row.
      *
-     * @param stationNames the station names
      */
     public void setStationNames(List<String> stationNames) {
         this.stationNames = stationNames;
@@ -212,7 +210,6 @@ public class LayeredNetworkSensitivityTable extends AvgTable {
     /**
      * Sets the job class names, one per row.
      *
-     * @param classNames the class names
      */
     public void setClassNames(List<String> classNames) {
         this.classNames = classNames;
@@ -281,8 +278,6 @@ public class LayeredNetworkSensitivityTable extends AvgTable {
      * Returns the index of the row for a (layer, station, class) triple, or -1 if
      * absent.
      *
-     * @param layerName   the layer name
-     * @param stationName the station name
      * @param className   the job class name
      * @return the row index, or -1
      */

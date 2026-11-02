@@ -36,7 +36,7 @@ import java.util.Scanner;
 /**
  * Layered network examples mirroring the example notebooks in layeredModel.
  * <p>
- * This class contains Java implementations that mirror the example notebooks
+ * Contains Java implementations that mirror the example notebooks
  * found in jar/src/main/java/jline/examples/java/basic/layeredModel/. Each method
  * demonstrates a specific layered network concept using models from the basic package.
  * <p>
@@ -83,12 +83,6 @@ public class LayeredExamples {
     }
 
 
-    /**
-     * Basic layered network (lqn_basic.ipynb).
-     * <p>
-     * Demonstrates fundamental layered network concepts with
-     * processors, tasks, and activity precedence.
-     */
     /**
      * Round-robin call dispatch over a set of target tasks (lqn_rrobin.m).
      *
@@ -522,6 +516,12 @@ public class LayeredExamples {
         pauseForUser();
     }
 
+    /**
+     * Basic layered network (lqn_basic.ipynb).
+     * <p>
+     * Demonstrates fundamental layered network concepts with
+     * processors, tasks, and activity precedence.
+     */
     public static void lqn_basic() throws Exception {
         LayeredNetwork model = LayeredModel.lqn_basic();
 
@@ -660,10 +660,18 @@ public class LayeredExamples {
     public static void lqn_workflows() throws Exception {
         LayeredNetwork model = LayeredModel.lqn_workflows();
 
-        try {
-            new LQNS(model).getLNAvgTable().print();
-        } catch (Exception e) {
-            System.out.println("LQNS failed: " + e.getMessage());
+        // T3 is not a reference task yet has a think time, which lqns cannot express: LQNS refuses the model
+        if (LQNS.isAvailable()) {
+            try {
+                AvgTable lqnsTable = new LQNS(model).getLNAvgTable();
+                System.out.println("\nLQNS Results:");
+                lqnsTable.print();
+            } catch (jline.io.LineUnsupportedException e) {
+                if (!"Structure".equals(e.getErrorId().getKind())) {
+                    throw e;
+                }
+                System.out.println("\nLQNS Results: not available. " + e.getMessage());
+            }
         }
         new LN(model).getAvgTable().print();
 

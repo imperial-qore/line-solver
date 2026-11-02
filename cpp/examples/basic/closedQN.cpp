@@ -9,9 +9,8 @@
  *
  * Every entry is its reference script's model and its `__main__` block, in the
  * same order and with the same solvers and methods. What the port cannot answer
- * it refuses BY NAME: JMT, LDES and LQNS have no C++ engine, and neither
- * `getAvgChainTable` nor `State.fromMarginalAndRunning` have a C++
- * counterpart. Two of these scripts
+ * it refuses BY NAME: JMT, LDES and LQNS have no C++ engine, and
+ * `getAvgChainTable` has no C++ counterpart. Two of these scripts
  * (`cqn_mmpp2_service`, `cqn_twoclass_erl`) run ONLY wrapper solvers, so they
  * build their model and refuse both calls rather than answering with a native
  * solver the reference never asked for -- an analytical number carrying a
@@ -34,6 +33,7 @@
 #include "example_node_table.h"
 #include "examples_common.h"
 #include "line/lang/dist_fitters.h"
+#include "line/lang/qn/network_generators.h"
 #include "line/lang/qn/state.h"
 #include "line/solvers/auto/solver_auto.h"
 #include "line/solvers/ctmc/solver_ctmc_analyzer.h"
@@ -192,6 +192,44 @@ void cqn_bas_blocking() {
     // The method is presentation: the golden keys this table plain `MVA`.
     section("MVA (method=sqd)", "MVA");
     run_mva(sn, "sqd");
+}
+
+// ---------------------------------------------------------------------------
+// cqn_mvablo
+// ---------------------------------------------------------------------------
+
+/**
+ * The cyclic BAS network of Sec. V of Akyildiz (IEEE TSE 14(4), 1988), solved
+ * by MVABLO and by the CTMC side by side. MVABLO counts a blocked job at the
+ * station holding it, the CTMC at the full destination, so the QLen columns
+ * follow different conventions; Tput is comparable directly.
+ */
+void cqn_mvablo() {
+    Net m("cqn_mvablo");
+    Queue q1(m, "Queue1", SchedStrategy::FCFS);
+    Queue q2(m, "Queue2", SchedStrategy::FCFS);
+    Queue q3(m, "Queue3", SchedStrategy::FCFS);
+    ClosedClass c1(m, "Class1", 27.0, q1, 0);
+
+    q1.set_service(c1, Exp(1.0));
+    q2.set_service(c1, Exp(2.0));
+    q3.set_service(c1, Exp(3.0));
+    q1.set_capacity(12.0);
+    q2.set_capacity(10.0);
+    q3.set_capacity(14.0);
+    q1.set_drop_rule(c1, lang::DropStrategy::BAS);
+    q2.set_drop_rule(c1, lang::DropStrategy::BAS);
+    q3.set_drop_rule(c1, lang::DropStrategy::BAS);
+
+    Routing P;
+    cyclic(P, c1, {q1, q2, q3});
+    m.link(P);
+    const Sn& sn = m.get_struct();
+
+    section("MVA (method=mvablo)", "MVA");
+    run_mva(sn, "mvablo");
+    section("CTMC");
+    run_ctmc(sn);
 }
 
 // ---------------------------------------------------------------------------
@@ -473,9 +511,10 @@ void cqn_multiserver() {
     std::vector<std::size_t> n = {2, 1, 1, 1}, phases(4, 1);
     for (std::size_t r = 0; r < 4; ++r) phases[r] = sn.phases_of(ist, r + 1);
 
-    note("N/A: State.fromMarginalAndRunning has no C++ counterpart; State.fromMarginal and "
-         "State.fromMarginalAndStarted are ported");
     print_states("State (Marginal)", qn::from_marginal(sn, ist, n, phases));
+    // The reference's fromMarginalAndRunning(model, node{2}, [2,1,1,1], [2,1,0,0]).
+    print_states("State (MarginalAndRunning)",
+                 qn::from_marginal_and_running(sn, ist, n, {2, 1, 0, 0}, phases));
     // The started counts the reference names for this station: two class-1 jobs
     // present with one in service, the other three classes fully in service.
     const std::vector<std::size_t> started = {1, 1, 1, 1};
@@ -525,37 +564,14 @@ void cqn_multiserver_nc() {
 // ---------------------------------------------------------------------------
 
 /**
- * `Network.cyclicPsInf(N, D, Z)`, written out.
- *
- * The factory is not ported, so its model is built here: one Delay per row of Z
- * and one PS queue per row of D, named `Delay<i>` and `Queue<i>` as the factory
- * names them, cyclically routed, with the first station the reference station of
- * every class and the service rate 1/D(i,r).
+ * `Network.cyclicPsInf(N, D, Z)`: one Delay per row of Z, then one PS queue per
+ * row of D, cyclically routed (network_generators.h).
  */
 void cqn_oneline() {
-    const double Dm[2][2] = {{10.0, 5.0}, {5.0, 9.0}};
-    const double N[2] = {1.0, 2.0};
-    const double Z[2][2] = {{91.0, 92.0}, {93.0, 94.0}};
-
-    Net m("Model");
-    std::vector<std::size_t> st;
-    st.push_back(m.add_delay("Delay1"));
-    st.push_back(m.add_delay("Delay2"));
-    st.push_back(m.add_queue("Queue1", SchedStrategy::PS));
-    st.push_back(m.add_queue("Queue2", SchedStrategy::PS));
-
-    std::vector<std::size_t> cls;
-    for (std::size_t r = 0; r < 2; ++r)
-        cls.push_back(m.add_closed_class("Class" + std::to_string(r + 1), N[r], st[0]));
-    for (std::size_t r = 0; r < 2; ++r)
-        for (std::size_t i = 0; i < 2; ++i) {
-            m.set_service(st[i], cls[r], Exp(1.0 / Z[i][r]));
-            m.set_service(st[i + 2], cls[r], Exp(1.0 / Dm[i][r]));
-        }
-
-    Routing P;
-    for (std::size_t r = 0; r < 2; ++r) cyclic(P, cls[r], st);
-    m.link(P);
+    Matrix<double> Dm(2, 2, 0.0), Z(2, 2, 0.0);
+    Dm(0, 0) = 10.0; Dm(0, 1) = 5.0; Dm(1, 0) = 5.0; Dm(1, 1) = 9.0;
+    Z(0, 0) = 91.0; Z(0, 1) = 92.0; Z(1, 0) = 93.0; Z(1, 1) = 94.0;
+    Net m = qn::cyclic_ps_inf<double>({1.0, 2.0}, Dm, Z);
     const Sn& sn = m.get_struct();
 
     section("MVA");
@@ -953,6 +969,7 @@ LINE_EXAMPLE("basic/closedQN", cqn_bcmp_theorem);
 LINE_EXAMPLE("basic/closedQN", cqn_lcfs_multiclass);
 LINE_EXAMPLE("basic/closedQN", cqn_mmpp2_service);
 LINE_EXAMPLE("basic/closedQN", cqn_multichain_cs);
+LINE_EXAMPLE("basic/closedQN", cqn_mvablo);
 LINE_EXAMPLE("basic/closedQN", cqn_multiserver);
 LINE_EXAMPLE("basic/closedQN", cqn_multiserver_nc);
 LINE_EXAMPLE("basic/closedQN", cqn_oneline);

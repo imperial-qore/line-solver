@@ -66,6 +66,12 @@ public class MinNormalAnalyzer extends ClosingAndStateDepMethodsAnalyzer {
     public double[] sigma2Drift;
     /** Number of outer (mean, covariance) iterations performed. */
     public int outerIters;
+    /**
+     * The 1/N correction V added to the mean-field fixed point by 'refined', in
+     * state coordinates; null for 'minnormal', which computes none. Zero when the
+     * drift is linear on the reachable set.
+     */
+    public double[] refinement;
 
     /**
      * Relative offset at which the two sides of a saturation kink are probed.
@@ -107,16 +113,14 @@ public class MinNormalAnalyzer extends ClosingAndStateDepMethodsAnalyzer {
             outerMax = FastMath.min(20, FastMath.max(2, options.iter_max));
         }
         // THE CLOSURE IS JUDGED FAR TIGHTER THAN CoarseTol, so it must not stop
-        // there. Converged only to 1e-3, this alternation is not a fixed point to
-        // two machines: on mqn_singleserver_ps the MATLAB twin answered 42.3962 on
-        // two hosts and 42.8207 on a third, 1e-2 relative apart, because the
-        // transient iterate below fell on opposite sides. 1e-6 is the loosest that
+        // there. Converged only to 1e-3, this alternation is not the same fixed point
+        // on two machines, answers landing 1e-2 relative apart as the transient
+        // iterate below falls on opposite sides. 1e-6 is the loosest that
         // reproduces; MIN, not assignment, so a caller may still ask tighter.
         //
         // It governs the INNER mean solve too, through meanopt. That is not
-        // incidental: the transient non-hyperbolic iterate this method used to
-        // abort on was an artefact of a loosely converged inner solve, so
-        // tightening the outer loop alone would leave the abort in place.
+        // incidental: a transient non-hyperbolic iterate is an artefact of a loosely
+        // converged inner solve, so tightening the outer loop alone would not remove it.
         double momTol = 1e-6;
         if (options.iter_tol > 0) {
             momTol = FastMath.min(momTol, options.iter_tol);
@@ -143,14 +147,11 @@ public class MinNormalAnalyzer extends ClosingAndStateDepMethodsAnalyzer {
         int outer = 0;
 
         // A DELAY STATION HAS NO min() TO CLOSE, so its variance must never reach the
-        // drift -- only the report. This mask used to be applied to sigma2drift after
-        // the loop and nowhere inside it, so every mean solve of the fixed point ran
-        // with the delay variance switched on. The rate factor there is mu*n, which
-        // the Gaussian correction turns into something that does not vanish with n:
-        // the coordinate is driven NEGATIVE, the drift is conservative so another
+        // drift -- only the report. The mask applies to every mean solve INSIDE the
+        // loop, not only to sigma2drift after it: the rate factor there is mu*n, which
+        // the Gaussian correction turns into something that does not vanish with n,
+        // so the coordinate is driven NEGATIVE, the drift is conservative so another
         // coordinate grows to match, and the trajectory leaves the simplex for good.
-        // On CQN_Cox_CS_9 (Delay + PS + PS(c=5), N=6) the first window past
-        // sigma2 = 0 moved 8.7e3 of mass and the drift norm reached 5.4e9.
         boolean[] noDriftVar = new boolean[M];
         for (int i = 0; i < M; i++) {
             noDriftVar[i] = terms.sched[i] == SchedStrategy.INF || terms.sched[i] == SchedStrategy.EXT;
@@ -309,6 +310,8 @@ public class MinNormalAnalyzer extends ClosingAndStateDepMethodsAnalyzer {
         // and, at saturation, kinked exactly at the fixed point.
         // Port of solver_fluid_moments.m's own 'refined' branch.
         boolean isRefined = "refined".equals(options.method) || "fld.refined".equals(options.method);
+        Matrix rRef = null;
+        Matrix gRef = null;
         if (isRefined) {
             SolverOptions mfopt = options.copy();
             mfopt.method = "closing";
@@ -343,12 +346,21 @@ public class MinNormalAnalyzer extends ClosingAndStateDepMethodsAnalyzer {
             if (!allLinear) {
                 refinement = FluidRefineMeanfield.refine(xmf, sigma2drift, sigmaMf, terms, covdrift).V;
             }
+            this.refinement = refinement.clone();
+            // the rates and factors are refined to the same order as the mean, since
+            // reading them at x* + V breaks flow balance; see FluidRefineMeanfield.observable
+            rRef = FluidRefineMeanfield.observable(terms::rates,
+                    terms.rates(xmf, new double[M], new Matrix[M]), xmf, refinement,
+                    sigma2drift, sigmaMf, covdrift);
+            gRef = FluidRefineMeanfield.observable(terms::factors,
+                    terms.factors(xmf, new double[M], new Matrix[M]), xmf, refinement,
+                    sigma2drift, sigmaMf, covdrift);
             x = new double[terms.nstate];
             for (int j = 0; j < terms.nstate; j++) {
                 x[j] = FastMath.max(0, xmf[j] + refinement[j]);
             }
             // the corrected point is a correction OF the mean-field fixed point,
-            // so its rates are read with the mean-field (zero) variance
+            // so anything else read at it uses the mean-field (zero) variance
             sigma2drift = new double[M];
             covdrift = new Matrix[M];
             sigma = sigmaMf;
@@ -363,8 +375,8 @@ public class MinNormalAnalyzer extends ClosingAndStateDepMethodsAnalyzer {
             sigma2cur = sigma2ref;
         }
 
-        Matrix r = terms.rates(x, sigma2drift, covdrift);
-        Matrix gfac = terms.factors(x, sigma2drift, covdrift);
+        Matrix r = isRefined ? rRef : terms.rates(x, sigma2drift, covdrift);
+        Matrix gfac = isRefined ? gRef : terms.factors(x, sigma2drift, covdrift);
 
         // a load-dependent station clears alpha(n) times the nominal work, so its
         // utilization normalises by the peak scaling (T*S/peak, as in the CTMC)

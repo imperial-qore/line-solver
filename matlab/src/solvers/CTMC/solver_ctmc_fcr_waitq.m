@@ -52,10 +52,10 @@ local = sn.nnodes + 1;
 
 %% feature gates: combinations that would need semantics not defined here
 if isfield(sn,'gsync') && ~isempty(sn.gsync)
-    line_error(mfilename,'WAITQ finite capacity regions are not supported together with stochastic Petri net transitions in SolverCTMC.');
+    line_error('LINE:unsupported:Region', mfilename,'WAITQ finite capacity regions are not supported together with stochastic Petri net transitions in SolverCTMC.');
 end
 if isfield(sn,'fjsync') && ~isempty(sn.fjsync)
-    line_error(mfilename,'WAITQ finite capacity regions are not supported together with fork-join in SolverCTMC.');
+    line_error('LINE:unsupported:Region', mfilename,'WAITQ finite capacity regions are not supported together with fork-join in SolverCTMC.');
 end
 % State-dependent routing (RROBIN/WRROBIN/JSQ/SQ/SDR): the routing closure reads the pre-event state and the ACTIVE node's
 % post-event pointer, never the passive node's, so it is evaluated on the would-be move whether the region admits, parks or
@@ -147,7 +147,7 @@ for ind = 1:sn.nnodes
             h0(isf) = State.getHash(sn, ind, sn.state{isf}(1,:));
         end
         if h0(isf) <= 0
-            line_error(mfilename, sprintf('Initial state of node %s not found in its local state space.', sn.nodenames{ind}));
+            line_error('LINE:input:Model', mfilename, sprintf('Initial state of node %s not found in its local state space.', sn.nodenames{ind}));
         end
     end
 end
@@ -155,7 +155,7 @@ row0 = zeros(1, width);
 row0(1:nstateful) = h0;
 for f = 1:F
     if any(regionAggr(h0, f) > ccap(f,:)) || violates(f, regionAggr(h0, f))
-        line_error(mfilename,'The initial state violates the finite capacity region constraints.');
+        line_error('LINE:input:Model', mfilename,'The initial state violates the finite capacity region constraints.');
     end
 end
 
@@ -237,7 +237,7 @@ while ~isempty(frontier)
                 class_p = sync{a}.passive{1}.class;
                 event_p = sync{a}.passive{1}.event;
                 isf_p = sn.nodeToStateful(node_p);
-                sdrA = anySdr && sn.isstatedep(node_a,3);
+                sdrA = anySdr && sn.isstatedep(node_a,3) && isa(sync{a}.passive{1}.prob,'function_handle'); % per sync, not per node
                 if sdrA
                     newCellA = stateCell;
                     if immfeedSync(a)
@@ -370,7 +370,7 @@ while ~isempty(frontier)
                             continue
                         end
                         if node_p < local && ~csmask(class_a, class_p) && rate_a(ia) * prob_sync_p > 0 && (sn.nodetype(node_p) ~= NodeType.Source)
-                            line_error(mfilename, sprintf('Error: routing at node %d (%s) violates the class switching mask (class %s -> class %s).', node_a, sn.nodenames{node_a}, sn.classnames{class_a}, sn.classnames{class_p}));
+                            line_error('LINE:input:Model', mfilename, sprintf('Error: routing at node %d (%s) violates the class switching mask (class %s -> class %s).', node_a, sn.nodenames{node_a}, sn.classnames{class_a}, sn.classnames{class_p}));
                         end
                         newh = h;
                         newh(isf_a) = new_state_a(ia);

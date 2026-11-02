@@ -23,6 +23,8 @@ import jline.lang.nodes.Node;
 import jline.util.matrix.Matrix;
 import jline.util.matrix.MatrixCell;
 
+import jline.io.ErrorId;
+import jline.io.LineInputException;
 /**
  * Decision-diagram reachable set and Kronecker rate descriptor of a stochastic
  * Petri net, so that {@link jline.api.mdd.Mdd_mcd} can analyse it.
@@ -237,7 +239,7 @@ public class Spn_mdd {
                         + "is then not a product of per-level terms and admits no Kronecker form");
             }
             if (md.get(e).srv != 1 && nz == 0) {
-                throw new RuntimeException("spn_mdd: mode " + (md.get(e).mode + 1) + " of node "
+                throw new LineInputException(ErrorId.input("Model"), "spn_mdd: mode " + (md.get(e).mode + 1) + " of node "
                         + (md.get(e).trans + 1) + " has " + md.get(e).srv + " servers but consumes "
                         + "from no place, so its enabling degree is unbounded and its firing rate "
                         + "undefined");
@@ -283,7 +285,8 @@ public class Spn_mdd {
                 bound[l] = winv[l] > 0 ? Math.floor(vinv / winv[l]) : vinv;
             }
         } else {
-            throw new RuntimeException("spn_mdd: the net has no place invariant with positive "
+            throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("Unbounded"),
+                    "spn_mdd: the net has no place invariant with positive "
                     + "weights, so the marking is not bounded a priori; pass options.bound");
         }
 
@@ -670,10 +673,6 @@ public class Spn_mdd {
         return init;
     }
 
-    /**
-     * A place invariant w'*m = const, as a positive left null vector of the
-     * incidence matrix over the place levels.
-     */
     /**
      * A strictly positive place invariant w, i.e. w &gt;= 0 with netm w = 0.
      *

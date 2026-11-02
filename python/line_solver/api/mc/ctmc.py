@@ -22,7 +22,6 @@ import scipy.sparse as sp
 from scipy.sparse import csc_matrix, csr_matrix, issparse, diags
 from scipy.sparse.linalg import spsolve, gmres, splu, lsqr
 from scipy.sparse.csgraph import connected_components
-from scipy.integrate import solve_ivp
 
 from ...constants import GlobalConstants
 from typing import Dict, Any, Optional, List, Tuple, Union
@@ -32,6 +31,7 @@ import os
 import tempfile
 import time
 import platform
+from line_solver.api.io.errors import LineNumericalError
 
 
 # see _kb/03-api-layer.md for rationale
@@ -80,14 +80,18 @@ def _raise_no_recurrent_state():
 
 def issym(Q):
     """Check if matrix contains sympy symbolic expressions."""
-    try:
-        import sympy
-        if isinstance(Q, sympy.MatrixBase):
-            return True
-        if isinstance(Q, np.ndarray) and Q.dtype == object:
-            return any(isinstance(x, sympy.Basic) for x in Q.flat)
-    except ImportError:
-        pass
+    if isinstance(Q, np.ndarray) and Q.dtype != object:
+        return False
+    if issparse(Q) and Q.dtype != object:
+        return False
+    import sys
+    sympy = sys.modules.get('sympy')
+    if sympy is None:
+        return False
+    if isinstance(Q, sympy.MatrixBase):
+        return True
+    if isinstance(Q, np.ndarray) and Q.dtype == object:
+        return any(isinstance(x, sympy.Basic) for x in Q.flat)
     return False
 
 
@@ -264,7 +268,7 @@ def ctmc_solve(Q: np.ndarray, method: Optional[str] = None) -> np.ndarray:
         b[m - 1] = 1
         try:
             x = A.T.solve(b)
-        except Exception:
+        except ValueError:  # sympy NonInvertibleMatrixError subclasses ValueError
             # Singular system: re-check reducibility of the trimmed generator
             components = _find_weakly_connected_components(_sym_to_numeric(Qnnz))
             if len(components) > 1:
@@ -611,10 +615,11 @@ def ctmc_transient_sens(Q: np.ndarray, dQ: np.ndarray,
         return np.concatenate([p @ Q, s @ Q + p @ dQ])
 
     # RK23 is the scipy counterpart of MATLAB's ode23, at its default tolerances
+    from scipy.integrate import solve_ivp
     sol = solve_ivp(augmented_ode, [float(t0), float(t1)], v0, method='RK23',
                     rtol=1e-3, atol=1e-6)
     if not sol.success:
-        raise RuntimeError("ctmc_transient_sens: integration failed: %s" % sol.message)
+        raise LineNumericalError("ctmc_transient_sens: integration failed: %s" % sol.message, error_id='LINE:numerical:Integration')
 
     t = np.asarray(sol.t, dtype=np.float64)
     v = np.asarray(sol.y, dtype=np.float64).T
@@ -1006,6 +1011,7 @@ def ctmc_transient(
                 results[i] = initial_dist @ expQt
     else:
         # Use ODE solver: dπ/dt = π * Q
+        from scipy.integrate import solve_ivp
         def ode_func(t, pi):
             return pi @ Q
 
@@ -1219,6 +1225,11 @@ def ctmc_stochcomp(
             - 'Q21': Transitions from eliminated to kept
             - 'Q22': Submatrix for eliminated states
             - 'T': Transient contribution matrix
+            - 'X': Exit-probability matrix (-Q22)^{-1} Q21 of the eliminated
+              states: X[i, j] is the probability that the chain, started in
+              the i-th eliminated state, first re-enters the kept set at I[j].
+              Its rows sum to one only when every eliminated state is certain
+              to leave the eliminated set.
     """
     Q = np.asarray(Q, dtype=np.float64)
     n = Q.shape[0]
@@ -1238,7 +1249,8 @@ def ctmc_stochcomp(
             'Q12': np.zeros((len(I), 0)),
             'Q21': np.zeros((0, len(I))),
             'Q22': np.zeros((0, 0)),
-            'T': np.zeros((len(I), len(I)))
+            'T': np.zeros((len(I), len(I))),
+            'X': np.zeros((0, len(I)))
         }
 
     Q11 = Q[np.ix_(I, I)]
@@ -1275,6 +1287,7 @@ def ctmc_stochcomp(
             # see _kb/03-api-layer.md for rationale
             T = linalg.lstsq(Q22_neg, Q21)[0]
 
+    X = T
     T = Q12 @ T
     S = Q11 + T
 
@@ -1284,7 +1297,8 @@ def ctmc_stochcomp(
         'Q12': Q12,
         'Q21': Q21,
         'Q22': Q22,
-        'T': T
+        'T': T,
+        'X': X
     }
 
 
@@ -1553,20 +1567,18 @@ def ctmc_ssg(sn: Any, options: Optional[Dict] = None) -> CtmcSsgResult:
     nstateful = sn.nstateful if hasattr(sn, 'nstateful') else sn.nstations
     nclasses = sn.nclasses if hasattr(sn, 'nclasses') else 1
 
-    # Initialize aggregated state space
     if state_space_hashed.size > 0:
         state_space_aggr = np.zeros((state_space_hashed.shape[0], sn.nstations * nclasses))
     else:
         state_space_aggr = np.zeros((0, sn.nstations * nclasses))
 
-    # Process synchronizations to compute aggregated states
+    # Process states to compute aggregated representation
     sync = sn.sync if hasattr(sn, 'sync') else []
     A = len(sync) if sync else 0
 
     for s in range(state_space_hashed.shape[0] if state_space_hashed.size > 0 else 0):
         state = state_space_hashed[s, :] if state_space_hashed.ndim > 1 else state_space_hashed
 
-        # Update state cell array
         state_cell = {}
         for ind in range(sn.nnodes if hasattr(sn, 'nnodes') else sn.nstations):
             isstateful = sn.isstateful(ind) if hasattr(sn, 'isstateful') else True
@@ -1582,18 +1594,13 @@ def ctmc_ssg(sn: Any, options: Optional[Dict] = None) -> CtmcSsgResult:
                 if isstation:
                     ist = sn.nodeToStation[ind] if hasattr(sn, 'nodeToStation') else ind
                     if isf in state_cell:
-                        # Compute marginal job counts
-                        try:
-                            ni, nir, sir, kir = toMarginal(sn, ind, state_cell[isf])
-                            # Store in aggregated state space
-                            start_col = ist * nclasses
-                            end_col = (ist + 1) * nclasses
-                            if nir.ndim == 1:
-                                state_space_aggr[s, start_col:end_col] = nir
-                            else:
-                                state_space_aggr[s, start_col:end_col] = nir[0, :]
-                        except Exception:
-                            pass
+                        ni, nir, sir, kir = toMarginal(sn, ind, state_cell[isf])
+                        start_col = ist * nclasses
+                        end_col = (ist + 1) * nclasses
+                        if nir.ndim == 1:
+                            state_space_aggr[s, start_col:end_col] = nir
+                        else:
+                            state_space_aggr[s, start_col:end_col] = nir[0, :]
 
     return CtmcSsgResult(
         state_space=state_space,
@@ -1628,7 +1635,8 @@ def ctmc_ssg_reachability(sn: Any, options: Optional[Dict] = None) -> CtmcSsgRes
     References:
         MATLAB: matlab/src/api/mc/ctmc_ssg_reachability.m
     """
-    from ..state import spaceGenerator, toMarginal
+    from ..state import toMarginal
+    from ..state.reachable_ssg import reachable_ssg
 
     if options is None:
         options = {}
@@ -1639,8 +1647,13 @@ def ctmc_ssg_reachability(sn: Any, options: Optional[Dict] = None) -> CtmcSsgRes
         config['hide_immediate'] = True
         options['config'] = config
 
-    # see _kb/03-api-layer.md for rationale
-    state_space, state_space_hashed, sn, adj, st = spaceGenerator(sn, options.get('cutoff'), options)
+    # MATLAB: State.reachableSpaceGenerator -- only the states reachable from
+    # the initial state, not the full population-lattice enumeration. The
+    # after_event handlers read phasessz/mu/phi/pie, which MATLAB's getStruct
+    # carries but the native struct does not populate until refreshed.
+    from ..solvers.ctmc.handler import _refresh_phase_fields
+    _refresh_phase_fields(sn, immediate_as_rate=True)
+    state_space, state_space_aggr_r, state_space_hashed, sn = reachable_ssg(sn, options)
 
     # Get node state space
     node_state_space = {}
@@ -1652,47 +1665,15 @@ def ctmc_ssg_reachability(sn: Any, options: Optional[Dict] = None) -> CtmcSsgRes
                 if space is not None:
                     node_state_space[i] = space
 
-    # Compute aggregated state space
-    nstateful = sn.nstateful if hasattr(sn, 'nstateful') else sn.nstations
+    # Aggregated state space (per station-class job counts): the same
+    # State.toMarginal aggregation MATLAB performs, as built by the reachable
+    # generator (ctmc_ssg._build_state_space_aggr).
     nclasses = sn.nclasses if hasattr(sn, 'nclasses') else 1
-
-    if state_space_hashed.size > 0:
-        state_space_aggr = np.zeros((state_space_hashed.shape[0], sn.nstations * nclasses))
+    if state_space_aggr_r is not None and np.size(state_space_aggr_r) > 0:
+        state_space_aggr = np.asarray(state_space_aggr_r, dtype=float)
     else:
-        state_space_aggr = np.zeros((0, sn.nstations * nclasses))
-
-    # Process states to compute aggregated representation
-    sync = sn.sync if hasattr(sn, 'sync') else []
-    A = len(sync) if sync else 0
-
-    for s in range(state_space_hashed.shape[0] if state_space_hashed.size > 0 else 0):
-        state = state_space_hashed[s, :] if state_space_hashed.ndim > 1 else state_space_hashed
-
-        state_cell = {}
-        for ind in range(sn.nnodes if hasattr(sn, 'nnodes') else sn.nstations):
-            isstateful = sn.isstateful(ind) if hasattr(sn, 'isstateful') else True
-            if isstateful:
-                isf = sn.nodeToStateful[ind] if hasattr(sn, 'nodeToStateful') else ind
-                if isf < len(node_state_space) and node_state_space.get(isf) is not None:
-                    space_isf = node_state_space[isf]
-                    state_idx = int(state[isf]) if isf < len(state) else 0
-                    if state_idx < len(space_isf):
-                        state_cell[isf] = space_isf[state_idx]
-
-                isstation = sn.isstation(ind) if hasattr(sn, 'isstation') else True
-                if isstation:
-                    ist = sn.nodeToStation[ind] if hasattr(sn, 'nodeToStation') else ind
-                    if isf in state_cell:
-                        try:
-                            ni, nir, sir, kir = toMarginal(sn, ind, state_cell[isf])
-                            start_col = ist * nclasses
-                            end_col = (ist + 1) * nclasses
-                            if nir.ndim == 1:
-                                state_space_aggr[s, start_col:end_col] = nir
-                            else:
-                                state_space_aggr[s, start_col:end_col] = nir[0, :]
-                        except Exception:
-                            pass
+        state_space_aggr = np.zeros((state_space_hashed.shape[0] if state_space_hashed.size > 0 else 0,
+                                     sn.nstations * nclasses))
 
     return CtmcSsgResult(
         state_space=state_space,
@@ -1744,7 +1725,7 @@ def ctmc_memory_gate(log_nstates: float, force: bool = False,
     if log_pred > log_budget:
         msg = (f"CTMC predicted peak memory ~{pred_gb:.2f} GB exceeds the safe "
                f"budget ~{budget_gb:.2f} GB ({100*safety_fraction:.0f}% of {avail/(1024**3):.2f} GB available). "
-               f"Reduce the state space (e.g. lower cutoff), use another solver (MVA/NC/FLD), or "
+               f"Reduce the state space (e.g. lower cutoff), use the 'mdd' method, use another solver (MVA/NC/FLD), or "
                f"set force=True to override.")
         if not force:
             return (False, msg)
@@ -1772,7 +1753,7 @@ def _ctmc_get_calibration(verbose: bool = False) -> Dict[str, float]:
                 data = json.load(f)
             if data.get('sig') == sig:
                 return data
-        except Exception:
+        except (OSError, ValueError, AttributeError):  # unreadable or malformed cache: recalibrate
             pass
 
     try:
@@ -1791,12 +1772,12 @@ def _ctmc_get_calibration(verbose: bool = False) -> Dict[str, float]:
         try:
             with open(cachefile, 'w') as f:
                 json.dump(calib, f)
-        except Exception:
+        except OSError:  # cache is best effort; the calibration is still returned
             pass
         if verbose:
             print(f"CTMC calibration: bytes ~ {am:.3g}*N^{bm:.3f}")
         return calib
-    except Exception as e:
+    except (ValueError, RuntimeError, MemoryError) as e:  # degenerate fit or splu failure
         if verbose:
             print(f"CTMC calibration failed ({str(e)}); using fallback model")
         return {
@@ -1811,10 +1792,7 @@ def _ctmc_get_calibration(verbose: bool = False) -> Dict[str, float]:
 
 def _ctmc_machine_signature() -> str:
     """Generate a machine signature for caching calibration data."""
-    try:
-        ncores = os.cpu_count() or 1
-    except Exception:
-        ncores = 1
+    ncores = os.cpu_count() or 1
     arch = platform.machine()
     return f"{arch}|{ncores}|{platform.platform()}"
 

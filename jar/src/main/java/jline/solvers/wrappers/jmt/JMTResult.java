@@ -40,18 +40,14 @@ public class JMTResult extends SolverResult {
     /**
      * Result class for transient probability analysis of aggregated states.
      */
-    public static class TransientProbabilityResult {
-        public Matrix Pi_t;      // Time-probability matrix [time, probability]
-        public Matrix SSnode_a;  // Aggregated state space for the node
-        
+    public static class TransientProbabilityResult extends jline.solvers.TransientProbabilityResult {
+
         public TransientProbabilityResult() {
-            this.Pi_t = new Matrix(0, 0);
-            this.SSnode_a = new Matrix(0, 0);
+            super();
         }
-        
+
         public TransientProbabilityResult(Matrix Pi_t, Matrix SSnode_a) {
-            this.Pi_t = Pi_t;
-            this.SSnode_a = SSnode_a;
+            super(Pi_t, SSnode_a);
         }
     }
 }

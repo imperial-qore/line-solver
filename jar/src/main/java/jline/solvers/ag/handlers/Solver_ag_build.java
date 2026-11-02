@@ -271,6 +271,50 @@ public final class Solver_ag_build {
                             }
                         }
                     }
+
+                    // A departure that class-switches into a signal. The signal
+                    // has no process of its own: it acts on arrival at jst and is
+                    // annihilated there, so it is an action whose passive side is
+                    // the positive process it removes from. Skipping it, as the
+                    // loop above does for any destination without a process,
+                    // deletes that share of the service completions (SUS-9).
+                    for (int jst : queueStations) {
+                        for (int s = 0; s < K; s++) {
+                            if (sn.issignal == null || sn.issignal.get(s, 0) <= 0) continue;
+                            double prob = rt.get(ist * K + r, jst * K + s);
+                            if (!(prob > 0)) continue;
+                            SignalType st = sn.signaltype != null ? sn.signaltype.get(s) : null;
+                            boolean sCat = (sn.iscatastrophe != null && sn.iscatastrophe.get(s, 0) > 0)
+                                    || st == SignalType.CATASTROPHE;
+                            boolean sRem = sCat || st == SignalType.NEGATIVE;
+                            String stName = sn.nodenames.get((int) sn.stationToNode.get(jst));
+                            if (!sRem) {
+                                throw new RuntimeException(String.format("Class %s switches into signal class %s at station %s, "
+                                        + "but only a NEGATIVE or CATASTROPHE signal has a G-network effect RCAT can represent.",
+                                        sn.classnames.get(r), sn.classnames.get(s), stName));
+                            }
+                            List<Integer> targets = new ArrayList<Integer>();
+                            for (int t = 0; t < K; t++) {
+                                if ((int) processMap.get(jst, t) >= 0) targets.add(t);
+                            }
+                            if (targets.size() > 1) {
+                                throw new RuntimeException(String.format("Signal class %s, produced by departures of class %s, "
+                                        + "reaches station %s, which serves %d positive classes. A departure synchronizes with ONE "
+                                        + "component in RCAT, so the removal cannot be split across classes.",
+                                        sn.classnames.get(s), sn.classnames.get(r), stName, targets.size()));
+                            }
+                            if (targets.isEmpty()) {
+                                // nothing to remove: the job leaves the network
+                                comp[(int) processMap.get(ist, r)].probVoid += prob;
+                                continue;
+                            }
+                            DiscreteDistribution sDist = null;
+                            if (!sCat && sn.signalremdist != null && s < sn.signalremdist.size()) {
+                                sDist = sn.signalremdist.get(s);
+                            }
+                            actionMap.add(new ActionInfo(ist, r, jst, targets.get(0), prob, true, sCat, sDist));
+                        }
+                    }
                 }
             }
         }
@@ -465,6 +509,9 @@ public final class Solver_ag_build {
                     }
                 }
             }
+            // A departure turned into a signal at a station with no positive
+            // process removes nothing and leaves, exactly as a departure to a Sink.
+            probSink += c.probVoid;
             double probSelf = rt.get(c.ist * K + c.r, c.ist * K + c.r);
             if (probSink > 0) {
                 for (int n = 1; n < nlev; n++) addBlock(L, n, n - 1, mph, c.Dsvc, probSink);

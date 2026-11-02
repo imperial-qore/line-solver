@@ -55,7 +55,6 @@ public class ProbabilityResult {
     /**
      * Constructor for scalar probability result.
      *
-     * @param probability the probability value
      * @param logProbability the logarithm of the probability value
      */
     public ProbabilityResult(double probability, double logProbability) {

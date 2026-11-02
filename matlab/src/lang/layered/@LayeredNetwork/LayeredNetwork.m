@@ -123,7 +123,8 @@ classdef LayeredNetwork < Model & Ensemble
         node = getNodeByName(self,name)
         [names,hostnames,tasknames,entrynames,actnames] = getNodeNames(self)        
 
-        writeXML(self,filename,useAbstractNames);
+        writeXML(self,filename,useAbstractNames,standardSchema);
+        writeSRVN(self,filename,useAbstractNames);
     end
 
     methods
@@ -450,13 +451,21 @@ classdef LayeredNetwork < Model & Ensemble
         end
         
         function myLN = load(filename, verbose)
+            % MYLN = LOAD(FILENAME, VERBOSE) read an LQN file in either interchange:
+            % LQN XML, or SRVN text when the file does not open with '<' (srvn_is_file)
             if nargin < 2
                 verbose = false;
             end
-            myLN = LayeredNetwork.parseXML(filename, verbose);
+            if exist(char(filename), 'file') == 2 && srvn_is_file(filename)
+                myLN = LayeredNetwork.parseSRVN(filename, verbose);
+            else
+                myLN = LayeredNetwork.parseXML(filename, verbose);
+            end
         end
         
         myLN = parseXML(filename, verbose)
+
+        myLN = parseSRVN(filename, verbose)
 
         function myLN = fromNetwork(model)
             myLN = QN2LQN(model);

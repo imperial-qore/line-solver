@@ -32,7 +32,7 @@ namespace snc {
  */
 inline Env snc_env_tokenbucket(double b, double r) {
     if (b < 0 || r < 0)
-        throw UnsupportedError("snc_env_tokenbucket: b and r must be nonnegative");
+        throw InputError(ErrorKind{"Argument"}, "snc_env_tokenbucket: b and r must be nonnegative");
     return Env{b, r};
 }
 
@@ -42,7 +42,7 @@ inline Env snc_env_tokenbucket(double b, double r) {
  * @param theta accepted and ignored, for signature compatibility
  */
 inline Env snc_env_tokenbucket(double b, double r, double theta) {
-    if (theta <= 0) throw UnsupportedError("snc_env_tokenbucket: theta must be positive");
+    if (theta <= 0) throw InputError(ErrorKind{"Argument"}, "snc_env_tokenbucket: theta must be positive");
     return snc_env_tokenbucket(b, r);
 }
 

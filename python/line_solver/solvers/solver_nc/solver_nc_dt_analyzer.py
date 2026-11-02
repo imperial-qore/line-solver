@@ -28,6 +28,7 @@ import numpy as np
 from ...api.dpfqn import dpfqn_nc, dpfqn_ncld
 from ...api.dqsys import dqsys_bernoulli1
 from ...constants import ProcessType, SchedStrategy
+from line_solver.api.io.errors import LineUnsupportedError
 
 __all__ = ['nc_is_dt_model', 'solver_nc_dt_analyzer', 'is_slotted']
 
@@ -367,8 +368,8 @@ def solver_nc_dt_analyzer(sn, options):
             method = 'dt.cycleld'
         Q, U, R, T, C, X, lG = _dt_cycle(sn, dt, method)
     else:
-        raise RuntimeError('options.config slotted was requested but the model is not a '
-                           'discrete-time product-form model: %s' % dt['reason'])
+        raise LineUnsupportedError('options.config slotted was requested but the model is not a '
+                           'discrete-time product-form model: %s' % dt['reason'], error_id='LINE:unsupported:Structure')
 
     d = _slot_length(options)
     if d != 1.0:

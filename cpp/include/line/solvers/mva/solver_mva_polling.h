@@ -53,7 +53,7 @@ MvaSolution<T> solver_mva_polling_analyzer(const qn::NetworkStruct<T>& L, const 
     if constexpr (!num_traits<T>::has_transcendental) {
         (void)L;
         (void)opt;
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_mva_polling_analyzer: the two-moment polling inputs come from distribution "
             "SCVs, which need a transcendental T");
     } else {
@@ -141,7 +141,7 @@ MvaSolution<T> solver_mva_polling_analyzer(const qn::NetworkStruct<T>& L, const 
             !std::isfinite(qst.nservers) ? false : std::llround(qst.nservers) == 1;
         if (!(all_poisson && single_server &&
               (pt == lang::PollingType::EXHAUSTIVE || pt == lang::PollingType::GATED)))
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"SchedStrategy_POLLING"},
                 "solver_mva_polling_analyzer: the exact method covers only EXHAUSTIVE / GATED "
                 "polling with Poisson arrivals at a single server");
         method = "stationtime";
@@ -157,7 +157,7 @@ MvaSolution<T> solver_mva_polling_analyzer(const qn::NetworkStruct<T>& L, const 
             break;
         case lang::PollingType::KLIMITED:
             if (qst.polling_par != 1)
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"SchedStrategy_POLLING"},
                     "solver_mva_polling_analyzer: K-limited polling is only available at K = 1");
             W = polling::polling_qsys_1limited(pm);
             break;
@@ -165,7 +165,7 @@ MvaSolution<T> solver_mva_polling_analyzer(const qn::NetworkStruct<T>& L, const 
             W = polling::polling_qsys_decrementing(pm);
             break;
         default:
-            throw UnsupportedError("solver_mva_polling_analyzer: unsupported polling type");
+            throw UnsupportedError(ErrorKind{"SchedStrategy_POLLING"}, "solver_mva_polling_analyzer: unsupported polling type");
     }
 
     // R = W + 1/mu, then scale by the queue's visit ratio, as the reference does

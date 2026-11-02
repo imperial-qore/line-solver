@@ -26,7 +26,12 @@ end
 % Check for retrial topology
 [isRetrial, retInfo] = qsys_is_retrial(sn);
 if ~isRetrial
-    line_error(mfilename, 'No valid impatience configuration detected (retrial or reneging).');
+    if mam_declares_reneging(sn)
+        % the reneging analyzer's own reason, e.g. a patience that is not Markovian
+        line_error('LINE:unsupported:Structure', mfilename, ...
+            ['No valid impatience configuration detected (retrial or reneging): ' renegingInfo.errorMsg]);
+    end
+    line_error('LINE:unsupported:Structure', mfilename, 'No valid impatience configuration detected (retrial or reneging).');
 end
 
 % Initialize output arrays
@@ -60,7 +65,7 @@ arrivalProc = sn.proc{sourceIdx}{classIdx};
 D = extractBMAPMatrices(arrivalProc);
 
 if isempty(D)
-    line_error(mfilename, 'Could not extract BMAP matrices from arrival process.');
+    line_error('LINE:unsupported:Distribution', mfilename, 'Could not extract BMAP matrices from arrival process.');
 end
 
 % Extract PH service distribution from queue
@@ -69,7 +74,7 @@ serviceProc = sn.proc{queueIdx}{classIdx};
 [beta, S] = extractPHParams(serviceProc);
 
 if isempty(beta) || isempty(S)
-    line_error(mfilename, 'Could not extract PH parameters from service process.');
+    line_error('LINE:unsupported:Distribution', mfilename, 'Could not extract PH parameters from service process.');
 end
 
 % Extract retrial rate alpha from the canonical sn.retrialProc {D0,D1} field
@@ -140,7 +145,7 @@ if isfield(options, 'tol') && ~isempty(options.tol)
 end
 
 verbose = false;
-if isfield(options, 'verbose') && options.verbose
+if isfield(options, 'verbose') && options.verbose >= VerboseLevel.DEBUG % the truncation trace is diagnostics
     verbose = true;
 end
 
@@ -183,7 +188,7 @@ className = sn.classnames{r};
 proc = sn.proc{ist}{r};
 
 if isempty(proc) || ~iscell(proc) || numel(proc) < 2
-    line_error(mfilename, sprintf(['The %s process of class ''%s'' at station ''%s'' is not a Markovian ' ...
+    line_error('LINE:unsupported:Distribution', mfilename, sprintf(['The %s process of class ''%s'' at station ''%s'' is not a Markovian ' ...
         '(D0,D1) representation. The matrix-analytic retrial solver requires phase-type or ' ...
         'Markovian-arrival distributions; use SolverCTMC, SolverSSA or SolverLDES instead.'], ...
         role, className, stationName));
@@ -193,11 +198,11 @@ n0 = size(proc{1}, 1);
 for e = 1:numel(proc)
     De = proc{e};
     if ~isnumeric(De) || ~ismatrix(De) || size(De,1) ~= size(De,2) || size(De,1) ~= n0
-        line_error(mfilename, sprintf(['The %s process of class ''%s'' at station ''%s'' has ' ...
+        line_error('LINE:input:Model', mfilename, sprintf(['The %s process of class ''%s'' at station ''%s'' has ' ...
             'inconsistent (D0,D1) block dimensions.'], role, className, stationName));
     end
     if any(~isfinite(De(:)))
-        line_error(mfilename, sprintf(['The %s process of class ''%s'' at station ''%s'' contains ' ...
+        line_error('LINE:input:Model', mfilename, sprintf(['The %s process of class ''%s'' at station ''%s'' contains ' ...
             'NaN or Inf entries: the class is disabled at this station or the distribution has no ' ...
             'Markovian representation.'], role, className, stationName));
     end
@@ -448,11 +453,14 @@ B(end+1) = 10000000;
 % Compute steady-state results following MAPMsGCompiler.m
 zeromass = boundaries{1};
 
-% Compute integrals for each regime
+% Each regime stands at one virtual wait v_d (regimeRepresentatives); B(end) = 1e7 is only the
+% solver's open end, so the tail regime stands at T rather than at the midpoint 5e6.
+vrep = regimeRepresentatives(BoundaryLevels);
+meanMin = patienceMeanMin(patienceProc, vrep);
+
 integral = zeros(QUANTIZATION, length(zeromass));
-waitintegral = zeros(QUANTIZATION, length(zeromass));
+queuedintegral = zeros(QUANTIZATION, length(zeromass));
 abandonintegral = zeros(QUANTIZATION, length(zeromass));
-successfulintegral = zeros(QUANTIZATION, length(zeromass));
 
 for d = 1:QUANTIZATION
     if d == 1
@@ -475,47 +483,28 @@ for d = 1:QUANTIZATION
                  Ap \ (eye(size(Ap)) - expm(-Ap * deltaB)) * Lp];
 
     integral(d,:) = coef * integrand;
-    waitintegral(d,:) = ((B(d) + prevB)/2) * (1 - ga(d+1)) * coef * integrand;
+    % an arrival that finds virtual wait v_d, served or abandoning, waits min(v_d, P)
+    queuedintegral(d,:) = meanMin(d) * coef * integrand;
     abandonintegral(d,:) = ga(d+1) * coef * integrand;
-    successfulintegral(d,:) = (1 - ga(d+1)) * coef * integrand;
 end
 
-% Map integrals to arrival rates
+% Weight by the arrival rate of each MAP phase: the masses become arrival-epoch probabilities
 normalization = SERVERSIZE * MAPSIZE;
-IntegralMapped = zeros(size(integral));
-AbandonIntegralMapped = zeros(size(integral));
-WaitIntegralMapped = zeros(size(integral));
-ZeroMassMapped = zeros(1, length(zeromass));
+phaseRate = reshape(lmap(mod(0:length(zeromass)-1, MAPSIZE) + 1), 1, []);
+totalMass = sum(zeromass(:)' .* phaseRate) + sum(sum(integral(:,1:normalization) .* phaseRate(1:normalization)));
+AbandonProb = sum(sum(abandonintegral(:,1:normalization) .* phaseRate(1:normalization))) / totalMass;
+ExpectedQueued = sum(sum(queuedintegral(:,1:normalization) .* phaseRate(1:normalization))) / totalMass;
 
-for r = 1:length(zeromass)
-    lmapIdx = mod(r-1, MAPSIZE) + 1;
-    IntegralMapped(:,r) = integral(:,r) * lmap(lmapIdx);
-    AbandonIntegralMapped(:,r) = abandonintegral(:,r) * lmap(lmapIdx);
-    WaitIntegralMapped(:,r) = waitintegral(:,r) * lmap(lmapIdx);
-    ZeroMassMapped(r) = zeromass(r) * lmap(lmapIdx);
-end
+% Arrival rate pi*D1*e; sum(lmap) adds the per-phase rates
+lambda = map_lambda({C, D});
 
-% Compute performance metrics
-totalMass = sum(ZeroMassMapped) + sum(sum(IntegralMapped(:,1:normalization)));
-AbandonProb = sum(sum(AbandonIntegralMapped(:,1:normalization))) / totalMass;
-ExpectedWait = sum(sum(WaitIntegralMapped(:,1:normalization))) / (totalMass * (1 - AbandonProb));
-
-% Compute arrival rate (lambda)
-lambda = sum(lmap);
-
-% Map to LINE output format
-% Throughput = arrival rate * (1 - abandonment probability)
+% Abandoning customers occupy the waiting room too, so QLen = busy servers + lambda * E[min(V, P)]
+% (Little on the waiting room) and RespT = QLen / Tput, as SolverCTMC reports a reneging station.
 throughput = lambda * (1 - AbandonProb);
 TN(queueIdx, classIdx) = throughput;
-
-% Utilization
 UN(queueIdx, classIdx) = throughput / (mu * SERVERSIZE);
-
-% Response time = expected wait + expected service time
-RN(queueIdx, classIdx) = ExpectedWait + 1/mu;
-
-% Queue length via Little's law
-QN(queueIdx, classIdx) = throughput * RN(queueIdx, classIdx);
+QN(queueIdx, classIdx) = throughput / mu + lambda * ExpectedQueued;
+RN(queueIdx, classIdx) = QN(queueIdx, classIdx) / throughput;
 
 % System-level metrics
 XN(classIdx) = throughput;
@@ -529,42 +518,43 @@ end
 function [BoundaryLevels, ga, QUANTIZATION] = convertPatienceToRegimes(patienceProc, options)
 % CONVERTPATIENCETOREGIMES Convert patience distribution to MAPMsG regimes
 %
-% Converts a patience distribution (in MAP/PH format) to piecewise-constant
-% abandonment function for MAPMsG.
+% GA(k+1) is the patience CDF on regime k, i.e. the probability that an arrival
+% finding virtual wait in [B(k), B(k+1)] abandons, read at the regime midpoint;
+% the last regime [T, inf) is read at T. GA(1) is the boundary level y = 0,
+% where nobody abandons. The regimes span [0, T], T the 1 - 1e-4 quantile of
+% the patience, so the grid follows the patience scale.
 
-% Default quantization
-QUANTIZATION = 11;
+QUANTIZATION = 81;
 if isfield(options, 'config') && isfield(options.config, 'mapmsg_quantization')
     QUANTIZATION = options.config.mapmsg_quantization;
 end
 
-% Extract patience rate from the distribution
-% For exponential patience Exp(gamma): patienceProc = {-gamma, gamma}
-if iscell(patienceProc) && length(patienceProc) >= 2
-    % Extract rate from subgenerator
-    gamma = -patienceProc{1}(1,1);
-else
-    % Default patience rate
-    gamma = 0.1;
+BoundaryLevels = linspace(0, patienceHorizon(patienceProc), QUANTIZATION);
+cdf = map_cdf(patienceProc, regimeRepresentatives(BoundaryLevels));
+ga = [0, cdf(:)'];
+
 end
 
-% Generate boundary levels and abandonment probabilities
-% For exponential patience with rate gamma:
-% F(t) = 1 - exp(-gamma*t) is the CDF (abandonment probability by time t)
-maxTime = 10;  % Maximum time horizon for regimes
-BoundaryLevels = linspace(0, maxTime, QUANTIZATION);
-
-% Compute abandonment probability at each boundary
-% ga(k) = F(BoundaryLevels(k)) for piecewise constant approximation
-ga = zeros(1, QUANTIZATION + 1);
-ga(1) = 0;  % No abandonment at time 0
-for k = 1:QUANTIZATION
-    % Abandonment probability at midpoint of regime
-    midpoint = (BoundaryLevels(k) + BoundaryLevels(min(k+1, QUANTIZATION))) / 2;
-    if k == 1
-        midpoint = BoundaryLevels(k) / 2;
-    end
-    ga(k+1) = 1 - exp(-gamma * midpoint);
+function T = patienceHorizon(patienceProc)
+% Smallest T = mean * 1.25^k with P(patience > T) <= 1e-4.
+T = map_mean(patienceProc);
+while map_cdf(patienceProc, T) < 1 - 1e-4
+    T = T * 1.25;
+end
 end
 
+function v = regimeRepresentatives(BoundaryLevels)
+% Virtual wait standing for each regime: the midpoints of [B(k), B(k+1)], then T for the tail [T, inf).
+v = [(BoundaryLevels(1:end-1) + BoundaryLevels(2:end)) / 2, BoundaryLevels(end)];
+end
+
+function m = patienceMeanMin(patienceProc, v)
+% E[min(v, P)] = alpha (-S)^-1 (I - expm(S v)) e for a phase-type patience P = (alpha, S = D0).
+S = patienceProc{1};
+alpha = map_pie(patienceProc);
+e = ones(size(S, 1), 1);
+m = zeros(size(v));
+for k = 1:numel(v)
+    m(k) = alpha * ((-S) \ ((eye(size(S)) - expm(S * v(k))) * e));
+end
 end

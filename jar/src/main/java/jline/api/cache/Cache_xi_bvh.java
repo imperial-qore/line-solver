@@ -11,7 +11,7 @@ public final class Cache_xi_bvh {
 
     /**
      * Computes the cache xi terms using the iterative method used in Gast-van Houdt, SIGMETRICS 2015.
-     * This method calculates the xi values, which are important for understanding the distribution of items
+     * Calculates the xi values, which are important for understanding the distribution of items
      * in the cache. The script assumes (like the paper) that the access factors are monotone with the list index, so
      * it may not work with arbitrary (non-monotone) access costs.
      *

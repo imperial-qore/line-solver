@@ -8,7 +8,7 @@ function isValid = isValid(sn, n, s, options)
 % @param options Optional validation configuration parameters
 % @return isValid Boolean indicating if the state satisfies all constraints
 %
-% This function validates whether a proposed network state is feasible
+% Validates whether a proposed network state is feasible
 % given the network's capacity limitations, scheduling constraints, and
 % other structural requirements. It is essential for state space generation
 % and state-based analysis methods.

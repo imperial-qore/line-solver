@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Gallery Example: Multi-class CQN"""
 
-import random
+import numpy as np
 from line_solver import *
 
 def gallery_cqn_multiclass(m=1, r=2, wantdelay=True, seed=23000):
-    random.seed(seed)
+    rng = np.random.RandomState(seed)  # legacy MT19937 reproduces MATLAB rng(seed)
     model = Network('Multi-class CQN')
 
     # Block 1: nodes
@@ -23,9 +23,9 @@ def gallery_cqn_multiclass(m=1, r=2, wantdelay=True, seed=23000):
 
     for s in range(r):
         for i in range(m):
-            node[i].setService(jobclass[s], Exp.fit_mean(round(50 * random.random())))
+            node[i].setService(jobclass[s], Exp.fit_mean(round(50 * rng.random_sample())))
         if wantdelay:
-            node[-1].setService(jobclass[s], Exp.fit_mean(round(100 * random.random())))
+            node[-1].setService(jobclass[s], Exp.fit_mean(round(100 * rng.random_sample())))
 
     # Block 3: topology
     P = model.init_routing_matrix()

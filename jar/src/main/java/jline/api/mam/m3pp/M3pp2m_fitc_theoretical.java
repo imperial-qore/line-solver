@@ -10,9 +10,14 @@ import jline.util.Pair;
 import jline.api.mam.Map_count_mean;
 import jline.api.mam.Map_count_moment;
 import jline.api.mam.Map_count_var;
+import jline.api.mam.Mmap_count_mcov;
+import jline.api.mam.Mmap_count_mean;
+import jline.api.mam.Mmap_count_var;
 import jline.util.matrix.Matrix;
 import jline.util.matrix.MatrixCell;
 
+import jline.io.ErrorId;
+import jline.io.LineUnsupportedException;
 public final class M3pp2m_fitc_theoretical {
     private M3pp2m_fitc_theoretical() {}
 
@@ -23,7 +28,7 @@ public final class M3pp2m_fitc_theoretical {
         int m = mmap.size() - 2;
 
         if ("approx_cov".equals(method) && m > 2) {
-            throw new IllegalArgumentException("Approximate covariance fitting only supported for two classes.");
+            throw new LineUnsupportedException(ErrorId.unsupported("MultiClass"), "Approximate covariance fitting only supported for two classes.");
         }
 
         double t1 = t;
@@ -50,12 +55,11 @@ public final class M3pp2m_fitc_theoretical {
         double m2t2 = Map_count_var.map_count_var(aggregateMap, t2) + m1t2 * m1t2;
         double m3t2 = mt2 - 3.0 * m2t2 * m1t2 + 2.0 * m1t2 * m1t2 * m1t2;
 
+        // {D0, D1_i} is not a MAP (D0+D1_i is no generator), so per-class moments come from the MMAP itself
+        Matrix aiM = Mmap_count_mean.mmap_count_mean(mmap, 1.0);
         double[] ai = new double[m];
         for (int i = 0; i < m; i++) {
-            MatrixCell singleClassMap = new MatrixCell(2);
-            singleClassMap.set(0, mmap.get(0));
-            singleClassMap.set(1, mmap.get(2 + i));
-            ai[i] = Map_count_mean.map_count_mean(singleClassMap, 1.0);
+            ai[i] = aiM.get(i);
         }
 
         String lower = method.toLowerCase();
@@ -96,86 +100,47 @@ public final class M3pp2m_fitc_theoretical {
     private static double[] computeVarianceDifferenceTheoretical(MatrixCell mmap, int m, double t) {
         double[] dvt = new double[m];
         for (int i = 0; i < m; i++) {
-            MatrixCell mmap2 = new MatrixCell(4);
-            mmap2.set(0, mmap.get(0));
-            mmap2.set(1, mmap.get(1));
-            mmap2.set(2, mmap.get(2 + i));
-
-            Matrix otherClasses = Matrix.zeros(mmap.get(0).getNumRows(), mmap.get(0).getNumCols());
-            for (int j = 0; j < m; j++) {
-                if (j != i) {
-                    otherClasses.addEq(mmap.get(2 + j));
-                }
-            }
-            mmap2.set(3, otherClasses);
-
-            MatrixCell singleClass = new MatrixCell(2);
-            singleClass.set(0, mmap2.get(0));
-            singleClass.set(1, mmap2.get(2));
-            double var1 = Map_count_var.map_count_var(singleClass, t);
-
-            MatrixCell otherClass = new MatrixCell(2);
-            otherClass.set(0, mmap2.get(0));
-            otherClass.set(1, mmap2.get(3));
-            double var2 = Map_count_var.map_count_var(otherClass, t);
-
-            dvt[i] = var1 - var2;
+            Matrix vt = Mmap_count_var.mmap_count_var(classVersusRest(mmap, i), t);
+            dvt[i] = vt.get(0) - vt.get(1);
         }
         return dvt;
     }
 
-    /**
-     * Computes covariance for 2-class fitting.
-     */
     private static Pair<double[], Double> computeCovarianceTheoretical(MatrixCell mmap, int m, double t) {
-        double[] vi = new double[m];
-
         MatrixCell aggregateMap = new MatrixCell(2);
         aggregateMap.set(0, mmap.get(0));
         aggregateMap.set(1, mmap.get(1));
         double totalVar = Map_count_var.map_count_var(aggregateMap, t);
 
-        for (int i = 0; i < m; i++) {
-            MatrixCell singleClass = new MatrixCell(2);
-            singleClass.set(0, mmap.get(0));
-            singleClass.set(1, mmap.get(2 + i));
-            vi[i] = Map_count_var.map_count_var(singleClass, t);
-        }
-
+        Matrix viM = Mmap_count_var.mmap_count_var(mmap, t);
+        double[] vi = new double[m];
         double sumVi = 0.0;
-        for (double v : vi) sumVi += v;
+        for (int i = 0; i < m; i++) {
+            vi[i] = viM.get(i);
+            sumVi += vi[i];
+        }
         double s = 0.5 * (totalVar - sumVi);
         return new Pair<double[], Double>(vi, s);
     }
 
-    /**
-     * Computes per-class variance + covariance for aggregate fitting.
-     */
     private static double[] computeVarianceCovarianceTheoretical(MatrixCell mmap, int m, double t) {
         double[] gt = new double[m];
         for (int i = 0; i < m; i++) {
-            MatrixCell mmap2 = new MatrixCell(4);
-            mmap2.set(0, mmap.get(0));
-            mmap2.set(1, mmap.get(1));
-            mmap2.set(2, mmap.get(2 + i));
-
-            Matrix otherClasses = Matrix.zeros(mmap.get(0).getNumRows(), mmap.get(0).getNumCols());
-            for (int j = 0; j < m; j++) {
-                if (j != i) {
-                    otherClasses.addEq(mmap.get(2 + j));
-                }
-            }
-            mmap2.set(3, otherClasses);
-
-            MatrixCell singleClass = new MatrixCell(2);
-            singleClass.set(0, mmap2.get(0));
-            singleClass.set(1, mmap2.get(2));
-            double varI = Map_count_var.map_count_var(singleClass, t);
-
-            double covApprox = 0.0;
-
-            gt[i] = varI + covApprox;
+            MatrixCell mmap2 = classVersusRest(mmap, i);
+            Matrix v2 = Mmap_count_var.mmap_count_var(mmap2, t);
+            Matrix s2 = Mmap_count_mcov.mmap_count_mcov(mmap2, t);
+            gt[i] = v2.get(0) + s2.get(0, 1);
         }
         return gt;
+    }
+
+    /** Two-class MMAP {D0, D1, D1_i, D1 - D1_i}: class i against the merge of all others. */
+    private static MatrixCell classVersusRest(MatrixCell mmap, int i) {
+        MatrixCell mmap2 = new MatrixCell(4);
+        mmap2.set(0, mmap.get(0));
+        mmap2.set(1, mmap.get(1));
+        mmap2.set(2, mmap.get(2 + i));
+        mmap2.set(3, mmap.get(1).sub(mmap.get(2 + i)));
+        return mmap2;
     }
 }

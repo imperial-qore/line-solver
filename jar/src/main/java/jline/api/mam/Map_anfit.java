@@ -230,8 +230,8 @@ public final class Map_anfit {
                 MAP0 = Map_super.map_super(MAP0, Map_normalize.map_normalize(IPP));
             }
             bestMAP = MAP0;
-        } catch (Exception e) {
-            // Fallback below
+        } catch (org.apache.commons.math3.exception.MathIllegalStateException e) {
+            // simplex hit its evaluation/iteration cap: use the moment-matched superposition below
         }
 
         if (bestMAP != null) return Map_normalize.map_normalize(bestMAP);

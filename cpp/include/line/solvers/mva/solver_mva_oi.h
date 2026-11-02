@@ -185,7 +185,7 @@ MvaSolution<T> solver_mva_oi_analyzer(const qn::NetworkStruct<T>& L, const MvaOp
 
     const std::vector<std::size_t> oi_list = find_oi_stations(L);
     if (oi_list.empty())
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"SchedStrategy_OI"},
             "solver_mva_oi_analyzer: the OI solver requires at least one order-independent "
             "station (PAS or OI scheduling, a service-rate function, and an all-zero swap graph)");
 
@@ -195,14 +195,14 @@ MvaSolution<T> solver_mva_oi_analyzer(const qn::NetworkStruct<T>& L, const MvaOp
     // mid-chain carries population 0, so the OI station reads as empty).
     for (std::size_t c = 0; c < L.nchains; ++c)
         if (L.inchain[c].size() > 1)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"ClassSwitch"},
                 "solver_mva_oi: requires one class per chain (no class switching)");
 
     std::vector<int> N(R, 0);
     for (std::size_t r = 0; r < R; ++r) {
         const double nr = L.classes[r].population;
         if (!std::isfinite(nr))
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"OpenClass"},
                 "solver_mva_oi_analyzer: the CMVA recursion is over a closed lattice; this model "
                 "has an open class");
         N[r] = static_cast<int>(std::llround(nr));

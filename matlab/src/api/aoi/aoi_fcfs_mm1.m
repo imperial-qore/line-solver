@@ -43,7 +43,7 @@ rho = lambda / mu;
 
 % Check stability
 if rho >= 1
-    line_error(mfilename, 'System unstable: rho = lambda/mu = %.4f >= 1', rho);
+    line_error('LINE:numerical:Instability', mfilename, 'System unstable: rho = lambda/mu = %.4f >= 1', rho);
 end
 
 % Mean AoI (Proposition 1 / Corollary from Section III-A)

@@ -16,7 +16,7 @@ if nservers(isfinite(nservers))>1
         % caller already installed mu(n)=min(n,c); nservers stays at c for U
         % normalization. see _kb/06-solver-catalog.md (NC section)
     else
-        line_error(mfilename,'The load-dependent solver does not support multi-server stations yet. Specify multi-server stations via limited load-dependence.');
+        line_error('LINE:unsupported:MultiServer', mfilename,'The load-dependent solver does not support multi-server stations yet. Specify multi-server stations via limited load-dependence.');
     end
 end
 
@@ -86,7 +86,7 @@ while max(abs(1-eta./eta_1)) > options.iter_tol & iter < options.iter_max
         Nchain(c) = sum(NK(inchain));
         refstatchain(c) = sn.refstat(inchain(1));
         if any((sn.refstat(inchain(1))-refstatchain(c))~=0)
-            line_error(mfilename,sprintf('Classes in chain %d have different reference station.',c));
+            line_error('LINE:input:Model', mfilename,sprintf('Classes in chain %d have different reference station.',c));
         end
     end
     STchain(~isfinite(STchain))=0;

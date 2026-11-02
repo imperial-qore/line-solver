@@ -39,6 +39,8 @@ Python port for the LINE solver project.
 import math
 import numpy as np
 
+from line_solver.api.io.errors import LineNumericalError
+
 # Constants
 ETA = 2.2204460492503131e-16
 SQRTETA = 1.4901161193847656e-08
@@ -67,9 +69,12 @@ _cm2 = [
 ]
 
 
-class LSODAError(Exception):
-    """Exception raised for LSODA solver errors."""
-    pass
+class LSODAError(LineNumericalError):
+    """Exception raised for LSODA solver errors.
+
+    ``LINE:numerical:Integration``; still an ``Exception``, as before.
+    """
+    default_kind = 'Integration'
 
 
 # ---- BLAS-like helper functions (1-based indexing on numpy arrays) ----

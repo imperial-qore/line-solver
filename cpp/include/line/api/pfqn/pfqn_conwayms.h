@@ -145,17 +145,21 @@ void conway_conditional_rates(const Matrix<T>& L, std::size_t M, std::size_t R,
                     for (std::size_t c = 0; c < R; ++c)
                         if (n[c] > 0) Ai *= num_pow_int(F(i, c), static_cast<unsigned>(n[c]));
                     // sum_c n_c mu(i,c) with mu = 1/L, skipping the absent chains
-                    // so that a zero demand never contributes 0 * Inf.
+                    // so that a zero demand never contributes 0 * Inf. A chain that
+                    // occupies a server where it has zero demand has mu = Inf in
+                    // MATLAB (mu = 1./L), so Ai*(mu*n)^(-1) = 0 and, since F(i,c) = 0
+                    // there, Ai = 0 as well: the composition contributes nothing.
                     T rate = zero;
+                    bool unbounded = false;
                     for (std::size_t c = 0; c < R; ++c) {
                         if (n[c] == 0) continue;
-                        if (L(i, c) == zero)
-                            throw NumericError(
-                                "pfqn_conwayms: a chain occupies a server at a station where it "
-                                "has zero demand, so its service rate is unbounded");
+                        if (L(i, c) == zero) {
+                            unbounded = true;
+                            break;
+                        }
                         rate += num_traits<T>::from_int(n[c]) / L(i, c);
                     }
-                    if (rate != zero) {
+                    if (!unbounded && rate != zero) {
                         Csum += Ai;
                         XRacc += Ai / rate;
                         for (std::size_t c = 0; c < R; ++c)
@@ -204,7 +208,7 @@ void conway_forward_mva(const Matrix<T>& L, std::size_t M, std::size_t R,
         if (N_1[r] <= 0) {
             X[r] = zero;
         } else {
-            if (den == zero) throw NumericError("pfqn_conwayms: zero total residence time");
+            if (den == zero) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_conwayms: zero total residence time");
             X[r] = num_traits<T>::from_int(N_1[r]) / den;
         }
         for (std::size_t i = 0; i < M; ++i) Q(i, r) = X[r] * W(i, r);

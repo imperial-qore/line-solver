@@ -136,7 +136,7 @@ TaggedCtmc<T> tagged_ctmc(const NetworkStruct<T>& sn, std::size_t chain, const C
     // the list the analyzer filtered on; `filt[a]` belongs to `sync[a]`.
     out.sync = qn::refresh_sync(out.tag.V);
     if (out.sol.chain.filt.size() != out.sync.size())
-        throw NumericError(
+        throw NumericError(ErrorKind{"Degenerate"},
             "SolverCTMC: the event filtration does not match the synchronization list; the "
             "generator was built without keep_filtration");
     return out;
@@ -159,7 +159,7 @@ std::vector<std::size_t> completing_tagged(const qn::TaggedChain<T>& tag) {
     for (std::size_t a = 0; a < tag.tagged.size(); ++a)
         if (tag.V.classes[tag.tagged[a] - 1].completes) out.push_back(tag.tagged[a]);
     if (out.empty())
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Analysis"},
             "SolverCTMC: no class of the tagged chain has JobClass::completes set, so the response "
             "time has no completion event to end at. `completes` now defaults to true here as it "
             "does in the other three codebases, so reaching this means a caller cleared it; set "
@@ -222,7 +222,7 @@ T grid_step(const Matrix<T>& Q, std::size_t intervals) {
             if (a > GlobalConstants::FineTol && a < lo) lo = a;
         }
     if (!std::isfinite(lo))
-        throw NumericError("SolverCTMC: the generator of the tagged model carries no rate above "
+        throw NumericError(ErrorKind{"Degenerate"}, "SolverCTMC: the generator of the tagged model carries no rate above "
                            "the tolerance, so no time horizon can be chosen");
     const double horizon = 100.0 / lo;
     return num_traits<T>::from_double(horizon / static_cast<double>(intervals));
@@ -280,7 +280,7 @@ std::vector<std::vector<CdfCurve<T>>> solver_ctmc_cdf_respt(const NetworkStruct<
     const std::vector<double> N = sn.njobs();
     for (std::size_t k = 0; k < K; ++k)
         if (!std::isfinite(N[k]))
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"OpenClass"},
                 "SolverCTMC: getCdfRespT is presently supported only for closed models; class '" +
                 sn.classes[k].name + "' is open");
 
@@ -366,7 +366,7 @@ std::vector<CdfCurve<T>> solver_ctmc_cdf_sys_respt(const NetworkStruct<T>& sn,
 
         const Matrix<T> D1 = cdf_detail::filtration_sum(tc.sol, tc.sync, true, EventType::ARV, sel);
         if (!cdf_detail::any_rate(D1))
-            throw NumericError(
+            throw NumericError(ErrorKind{"Degenerate"},
                 "SolverCTMC: the tagged job never arrives at its reference station, so the system "
                 "response time of chain " + std::to_string(c) + " has no cycle to measure");
 

@@ -88,6 +88,7 @@ from types import SimpleNamespace
 
 import numpy as np
 from scipy.special import gammaln
+from line_solver.api.io.errors import LineNumericalError, LineNumericalValueError
 
 
 def cache_spm_size(gamma, m, sigma, k, costmode='atmost'):
@@ -305,9 +306,9 @@ def _hessian(P, sg, ix):
 def _newton_step(H, g):
     d = -np.linalg.solve(H, g)
     if not np.all(np.isfinite(d)):
-        raise ValueError("cache_spm_size: the saddle-point Newton step is not finite. With item "
+        raise LineNumericalValueError("cache_spm_size: the saddle-point Newton step is not finite. With item "
                          "sizes this is the rank-h degeneracy of the size-tilted Hessian: the "
-                         "sizes must genuinely vary for the cost coordinate to carry information.")
+                         "sizes must genuinely vary for the cost coordinate to carry information.", error_id='LINE:numerical:Singular')
     return d
 
 
@@ -322,10 +323,10 @@ def _logdet(H):
     try:
         L = np.linalg.cholesky(0.5 * (H + H.T))
     except np.linalg.LinAlgError:
-        raise ValueError("cache_spm_size: the saddle-point Hessian is not positive definite; "
+        raise LineNumericalValueError("cache_spm_size: the saddle-point Hessian is not positive definite; "
                          "the ray map is singular here. With item sizes this happens when the "
                          "sizes do not vary over the items the cache can hold, in which case the "
-                         "cost cap carries no information.")
+                         "cost cap carries no information.", error_id='LINE:numerical:Singular')
     return 2.0 * float(np.sum(np.log(np.diag(L))))
 
 

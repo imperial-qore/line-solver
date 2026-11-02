@@ -17,11 +17,7 @@ function RD = getCdfPT(self, R)
 % All rights reserved.
 
 
-% lang='cpp' cannot serve this getter; the reason is named, not blanket.
-if isfield(self.options,'lang') && strcmp(self.options.lang,'cpp')
-    CPPLINE.cppUnsupported(self.name, 'getCdfPT', ...
-        ['the C++ fluid port carries no passage-time law']);
-end
+LineBackend.serve(self, 'fldGetCdfPT');
 
 if nargin < 2
     RD = self.getCdfPassT();

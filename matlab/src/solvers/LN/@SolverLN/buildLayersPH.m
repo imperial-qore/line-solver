@@ -629,7 +629,7 @@ for t = 1:lqn.ntasks
     servers(end+1) = tidx; %#ok<AGROW>
 end
 if isempty(servers)
-    line_error(mfilename, 'method=''flat.ph'' found no server: the model has no processor with tasks.');
+    line_error('LINE:unsupported:Structure', mfilename, 'method=''flat.ph'' found no server: the model has no processor with tasks.');
 end
 end
 
@@ -849,6 +849,6 @@ if flat
 end
 [ok, reason] = ln_method_refusal(lqn, mname);
 if ~ok
-    line_error(mfilename, reason);
+    line_error('LINE:unsupported:Structure', mfilename, reason);
 end
 end

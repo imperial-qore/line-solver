@@ -10,7 +10,7 @@ import java.util.Scanner;
 /**
  * Examples demonstrating layered queueing networks with contention queues (CQ).
  * 
- * This class provides Java implementations corresponding to the example notebooks
+ * Provides Java implementations corresponding to the example notebooks
  * in jline.examples.java.advanced.layeredCQ package.
  */
 public class LayeredCQExamples {

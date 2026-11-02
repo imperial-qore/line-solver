@@ -50,7 +50,7 @@ switch phase
         [varargout{1}, varargout{2}, varargout{3}, ...
          varargout{4}, varargout{5}, varargout{6}] = lift_(self, varargin{:});
     otherwise
-        line_error(mfilename, sprintf('Unknown load-concealment phase: %s', phase));
+        line_error('LINE:internal:Invariant', mfilename, sprintf('Unknown load-concealment phase: %s', phase));
 end
 end
 
@@ -69,7 +69,7 @@ M = snChain.nstations;
 % must agree. Naming the mismatch beats indexing past the end of Lc later.
 R = size(Lc, 2);
 if snChain.nclasses ~= R
-    line_error(mfilename, sprintf(['the chain-aggregated model has %d classes but %d chains: ' ...
+    line_error('LINE:unsupported:Structure', mfilename, sprintf(['the chain-aggregated model has %d classes but %d chains: ' ...
         'load concealment needs one class per chain.'], snChain.nclasses, R));
 end
 isDelay = reshape(snChain.sched == SchedStrategy.INF, 1, []);
@@ -128,12 +128,7 @@ function X = lc_seed(L, N, Z)
 % sweep, with the same fallbacks and the same capacity clamp PFQN_BKLC applies,
 % so the elevated path starts the iteration from the same point as the kernel.
 R = size(L, 2);
-X = zeros(1, R);
-try
-    [~, ~, X] = pfqn_bk(L, N, Z);
-catch
-    X = zeros(1, R);
-end
+[~, ~, X] = pfqn_bk(L, N, Z); % raises nothing by design, so no catch: an error is a fault
 X = reshape(X, 1, []);
 ok = isfinite(X) & X >= 0;
 X(~ok) = 0;

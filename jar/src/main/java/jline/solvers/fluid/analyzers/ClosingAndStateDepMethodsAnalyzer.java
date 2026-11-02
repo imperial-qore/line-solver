@@ -4,6 +4,9 @@
  */
 package jline.solvers.fluid.analyzers;
 
+import jline.io.LineNumericalException;
+import jline.io.LineUnsupportedException;
+import jline.io.ErrorId;
 import java.util.HashMap;
 import java.util.LinkedList;
 import java.util.List;
@@ -280,7 +283,7 @@ public class ClosingAndStateDepMethodsAnalyzer implements FluidAnalyzer {
                         // cause. Report that and let it propagate: returning here would
                         // hand back an un-integrated state as if it were a fluid solution.
                         retryFailure.addSuppressed(firstFailure);
-                        throw new RuntimeException("Fluid integration failed from BOTH the supplied"
+                        throw new LineNumericalException(ErrorId.numerical("NonConvergence"), "Fluid integration failed from BOTH the supplied"
                                 + " initial point and the default initialization over t in ["
                                 + tRange[0] + ", " + tRange[1] + "]; the initial point is NOT"
                                 + " implicated. Underlying integrator error: "
@@ -461,11 +464,10 @@ public class ClosingAndStateDepMethodsAnalyzer implements FluidAnalyzer {
                 //
                 // THE 1e-6 GATE IS NOT AN OVERSIGHT, even though it sits below the
                 // integrator's own tol. Relaxing it to "the moved mass reached the
-                // integrator floor, so trust the drift residual alone" was TRIED and
-                // REVERTED: it stops the M/M/1 rho = 0.9 minnormal solve at 7.018088
-                // against the 7.021524680 all four codebases agree on
-                // (MinNormalTest.testOpenMm1), and it ends the statedep trajectory of
-                // test_exampleCdfRespT2StatedepMethod at t = 60 instead of its 2000.
+                // integrator floor, so trust the drift residual alone" stops the M/M/1
+                // rho = 0.9 minnormal solve short of the 7.021524680 all four codebases
+                // agree on (MinNormalTest.testOpenMm1), and ends the statedep trajectory
+                // of test_exampleCdfRespT2StatedepMethod at t = 60 instead of its 2000.
                 // The accuracy of this loop comes from running the windows, so the stop
                 // has to stay conservative. It is also not what makes a solve hang: see
                 // _kb/06-solver-catalog.md, where the minnormal closure diverges
@@ -521,14 +523,6 @@ public class ClosingAndStateDepMethodsAnalyzer implements FluidAnalyzer {
         }
     }
 
-    /**
-     * The caller's requested output instants that fall strictly inside a window.
-     *
-     * @param pts requested instants, increasing, or null
-     * @param t0  window start
-     * @param t1  window end
-     * @return the instants in (t0, t1), or null when there are none
-     */
     /**
      * The mid-window fixed-point stop for the Commons Math arm.
      *
@@ -625,6 +619,14 @@ public class ClosingAndStateDepMethodsAnalyzer implements FluidAnalyzer {
         return total > 0.0 && residual / 2.0 / total / minNonZeroRate < GlobalConstants.Zero;
     }
 
+    /**
+     * The caller's requested output instants that fall strictly inside a window.
+     *
+     * @param pts requested instants, increasing, or null
+     * @param t0  window start
+     * @param t1  window end
+     * @return the instants in (t0, t1), or null when there are none
+     */
     private static double[] windowOutputTimes(double[] pts, double t0, double t1) {
         if (pts == null || pts.length == 0) {
             return null;
@@ -1114,7 +1116,8 @@ public class ClosingAndStateDepMethodsAnalyzer implements FluidAnalyzer {
                                 Xservice[i][k].set(f, 0,
                                         lambdaIKF / xi * FastMath.min(xi, sn.nservers.get(i, 0)) * xvec_it.get(0, idx + f));
                             } else {
-                                throw new RuntimeException("Unsupported scheduling policy: " + sn.sched.get(sn.stations.get(i)));
+                                throw new LineUnsupportedException(ErrorId.unsupported("SchedStrategy_" + sn.sched.get(sn.stations.get(i)).name()),
+                                        "Unsupported scheduling policy: " + sn.sched.get(sn.stations.get(i)));
                             }
                         }
                     }

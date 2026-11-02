@@ -111,12 +111,12 @@ void sn_fj_validate(const NetworkStruct<T>& sn) {
         for (std::size_t p = 0; p < sn.fj.size(); ++p)
             if (sn.fj[p].first == f) ++nj;
         if (nj == 0)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Fork"},
                 "sn_fj_validate: the Fork node '" + sn.nodes[f - 1].name +
                 "' has no matched Join; the exact fork-join implementation needs the pair, since "
                 "the tag pool is sized by the join that consumes it");
         if (nj > 1)
-            throw UnsupportedError("sn_fj_validate: the Fork node '" + sn.nodes[f - 1].name +
+            throw UnsupportedError(ErrorKind{"Fork"}, "sn_fj_validate: the Fork node '" + sn.nodes[f - 1].name +
                                    "' has several matched Joins, which the exact fork-join "
                                    "implementation does not support");
         // TASKS PER LINK. The tag-augmented construction carries an integer
@@ -130,7 +130,7 @@ void sn_fj_validate(const NetworkStruct<T>& sn) {
         const double w = fk.tasks_per_link;
         if (fp == 0) {
             if (w != std::floor(w))
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Fork"},
                     "sn_fj_validate: the Fork node '" + fk.name +
                     "' has a non-integer tasksPerLink; a sibling is a job and cannot be emitted "
                     "in fractions");
@@ -141,7 +141,7 @@ void sn_fj_validate(const NetworkStruct<T>& sn) {
                     const double p = num_traits<T>::to_double(fp->fan_out_prob(k, r));
                     if (p == 0.0) continue;  // link not taken
                     if (!fp->fan_out_dist[k][r].disabled)
-                        throw UnsupportedError(
+                        throw UnsupportedError(ErrorKind{"Fork"},
                             "sn_fj_validate: the Fork node '" + fk.name +
                             "' draws its tasks per link from a distribution, which the exact "
                             "fork-join implementation cannot carry: the tag occupancy would "
@@ -149,7 +149,7 @@ void sn_fj_validate(const NetworkStruct<T>& sn) {
                             "degree at the fork epoch");
                     const double lv = num_traits<T>::to_double(fp->fan_out_link(k, r));
                     if (lv != std::floor(lv))
-                        throw UnsupportedError(
+                        throw UnsupportedError(ErrorKind{"Fork"},
                             "sn_fj_validate: the Fork node '" + fk.name +
                             "' has a non-integer tasksPerLink; a sibling is a job and cannot be "
                             "emitted in fractions");
@@ -171,7 +171,7 @@ void sn_fj_validate(const NetworkStruct<T>& sn) {
             // different model is the one outcome worth avoiding. MATLAB and
             // Python refuse it here for the same reason.
             if (uncertain)
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Fork"},
                     "sn_fj_validate: the Fork node '" + fk.name +
                     "' has a branch activation probability below one, so the SET of siblings is "
                     "random and the tag construction fixes it when the state space is built. Use "
@@ -190,7 +190,7 @@ void sn_fj_validate(const NetworkStruct<T>& sn) {
                 for (std::size_t s = 0; s < sn.nclasses; ++s)
                     if (sn.chains[c - 1][s] && !std::isfinite(sn.njobs()[s])) open = true;
             if (open)
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Fork"},
                     "sn_fj_validate: class '" + sn.classes[r - 1].name +
                     "' is routed through the Fork node '" + sn.nodes[f - 1].name +
                     "' and belongs to an OPEN chain. The tag pool is sized by the chain "
@@ -204,7 +204,7 @@ void sn_fj_validate(const NetworkStruct<T>& sn) {
         for (std::size_t p = 0; p < sn.fj.size(); ++p)
             if (sn.fj[p].second == j) { matched = true; fsrc = sn.fj[p].first; }
         if (!matched)
-            throw UnsupportedError("sn_fj_validate: the Join node '" + sn.nodes[j - 1].name +
+            throw UnsupportedError(ErrorKind{"Fork"}, "sn_fj_validate: the Join node '" + sn.nodes[j - 1].name +
                                    "' has no matched Fork");
         // JOIN STRATEGY. PARTIAL is served: `FjJoinParam::required[r][b]` is a
         // per-branch count, so a quorum is that count LOWERED and not a
@@ -217,7 +217,7 @@ void sn_fj_validate(const NetworkStruct<T>& sn) {
         if (jd != sn.joindecl.end()) {
             if (jd->second.strategy != lang::JoinStrategy::STD &&
                 jd->second.strategy != lang::JoinStrategy::PARTIAL)
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Fork"},
                     "sn_fj_validate: only JoinStrategy STD and PARTIAL are supported by the exact "
                     "fork-join implementation; the Join node '" + sn.nodes[j - 1].name +
                     "' declares neither");
@@ -242,7 +242,7 @@ void sn_fj_validate(const NetworkStruct<T>& sn) {
                                 emitted += num_traits<T>::to_double(fp2->fan_out_link(k, r));
                 }
                 if (jd->second.quorum > emitted)
-                    throw UnsupportedError(
+                    throw UnsupportedError(ErrorKind{"Model"},
                         "sn_fj_validate: the Join node '" + sn.nodes[j - 1].name +
                         "' asks for more siblings than the Fork node '" + sn.nodes[fsrc - 1].name +
                         "' is certain to emit, so it could never fire");
@@ -358,7 +358,7 @@ FjTagged<T> fj_tag(const NetworkStruct<T>& sn) {
                     fi.branchheads.push_back(nd);
             const std::size_t B = fi.branchheads.size();
             if (B < 2)
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Fork"},
                     "fj_tag: the Fork node '" + sn.nodes[f - 1].name +
                     "' has a single output link for class '" + sn.classes[r - 1].name +
                     "'. A degenerate fork is not a fork -- remove it, or give it a second branch");
@@ -397,13 +397,13 @@ FjTagged<T> fj_tag(const NetworkStruct<T>& sn) {
                     const std::size_t cn = frontier.front();
                     frontier.erase(frontier.begin());
                     if (sn.nodes[cn - 1].nodetype == NodeType::Fork)
-                        throw UnsupportedError(
+                        throw UnsupportedError(ErrorKind{"Fork"},
                             "fj_tag: nested fork-join (the Fork node '" + sn.nodes[cn - 1].name +
                             "' sits on a branch of '" + sn.nodes[f - 1].name +
                             "') is not supported: a sibling would need a tag from each enclosing "
                             "fork and this transform mints one tag dimension");
                     if (sn.nodes[cn - 1].nodetype == NodeType::Join && cn != j)
-                        throw UnsupportedError(
+                        throw UnsupportedError(ErrorKind{"Fork"},
                             "fj_tag: overlapping fork-join pairs (the Join node '" +
                             sn.nodes[cn - 1].name + "' sits on a branch of '" +
                             sn.nodes[f - 1].name + "', which closes at '" + sn.nodes[j - 1].name +
@@ -415,7 +415,7 @@ FjTagged<T> fj_tag(const NetworkStruct<T>& sn) {
                                   0))
                                 continue;
                             if (s != r)
-                                throw UnsupportedError(
+                                throw UnsupportedError(ErrorKind{"Fork"},
                                     "fj_tag: class switching between the Fork node '" +
                                     sn.nodes[f - 1].name + "' and its Join is not supported: the "
                                     "sibling classes are minted per ORIGINAL class, so a sibling "
@@ -451,7 +451,7 @@ FjTagged<T> fj_tag(const NetworkStruct<T>& sn) {
                 }
                 for (std::size_t a = 0; a < visitset.size(); ++a)
                     if (std::find(canreach.begin(), canreach.end(), visitset[a]) == canreach.end())
-                        throw UnsupportedError(
+                        throw UnsupportedError(ErrorKind{"Fork"},
                             "fj_tag: the Join node '" + sn.nodes[j - 1].name +
                             "' is unreachable from the branch node '" +
                             sn.nodes[visitset[a] - 1].name +

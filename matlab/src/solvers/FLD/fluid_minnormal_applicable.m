@@ -9,7 +9,7 @@ function [ok, reason] = fluid_minnormal_applicable(sn, options)
 % The one condition that cannot be static is a NON-HYPERBOLIC fluid fixed
 % point (balanced bottlenecks, a saturated multiclass station, an overloaded
 % open station): it exists only once the mean is solved. FLUID_LYAPUNOV
-% detects it and raises 'LINE:FluidNonHyperbolic', and
+% detects it and raises 'LINE:numerical:FluidNonHyperbolic', and
 % @SolverFLD/runAnalyzer switches a RESOLVED 'minnormal' to the first-order
 % method on that identifier alone. An explicit options.method='minnormal'
 % still fails loudly, so the closure never absorbs a real defect silently.
@@ -50,8 +50,8 @@ for ist = 1:sn.nstations
     end
 end
 % A cache model is answered through the decomposition analyzer, with the
-% closure in its network step, so cache nodes no longer decline the method.
-% What still declines is a replacement strategy with no drift-based fluid
+% closure in its network step, so cache nodes do not decline the method.
+% What declines is a replacement strategy with no drift-based fluid
 % model, mirroring the runtime guard in SOLVER_FLD_CACHEQN_ANALYZER: LRU,
 % HLRU, CLIMB and QLRU are answered by a characteristic-time fixed point,
 % which is not a fluid method and has no covariance.

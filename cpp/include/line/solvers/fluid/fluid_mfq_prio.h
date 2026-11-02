@@ -97,7 +97,7 @@ template <class T>
 MfqPrioResult fluid_mfq_prio(const qn::NetworkStruct<T>& sn, const MfqTopology& top, double tol) {
     const std::size_t K = sn.nclasses;
     if (!top.ok)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Topology"},
             "fluid mfq: the priority fluid queue needs a model of open classes flowing "
             "Source -> Queue -> Sink and nothing else");
     MfqPrioResult out;

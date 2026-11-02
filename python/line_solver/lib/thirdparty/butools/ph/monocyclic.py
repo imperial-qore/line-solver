@@ -164,7 +164,7 @@ def CheckMEPositiveDensity (alpha, A, maxSize=100, prec=None):
         # latter, which made the test vacuous. This matches the JAR port in
         # jline/lib/butools/ph/CheckMEPositiveDensity.java.
         r = CheckPHRepresentation (beta, B, prec)
-    except Exception:
+    except Exception:  # noqa: BLE001 - "no representation" is a bare butools Exception and means False here
         r = False
     return r
     

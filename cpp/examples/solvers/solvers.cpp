@@ -12,12 +12,9 @@
  * letters and check glyphs become their ASCII spellings, which is the only
  * change.
  *
- * A PLACE CARRIES AN INERT SERVICE HERE. `Place` in MATLAB and Python needs no
- * service process, but a `qn::NetworkStruct` station with no service marks the
- * class disabled at it; `state_events.h:152` then exempts a Place from that
- * rule, so the declared distribution is never read. It is declared for the same
- * reason `tests/test_spn_rec.cpp` declares one -- to keep the class visiting the
- * place -- and it does not change a firing rate.
+ * A PLACE CARRIES NO SERVICE HERE, as in MATLAB and Python. A service law on a
+ * Place makes it a QUEUEING place (`NetworkStruct::is_queueing_place`), which
+ * SolverCTMC refuses by name, so declaring one aborts these examples.
  */
 
 #include <algorithm>
@@ -234,9 +231,6 @@ Net closed_qn_spn() {
 
     // Closed class with 3 jobs starting at p1
     ClosedClass jobs(m, "jobs", 3.0, p1);
-    p1.set_service(jobs, Exp(1.0));
-    p2.set_service(jobs, Exp(1.0));
-    p3.set_service(jobs, Exp(1.0));
 
     // Transitions represent service completions; the arc vectors are sized
     // against the FULL node count, so the places and the transitions together.
@@ -588,8 +582,6 @@ void ctmc_spn_mm1() {
 
     // Define arrival process (lambda = 0.8, mean = 1.25)
     source.set_arrival(jobclass, D::exp_mean(1.0 / 0.8));
-    p_queue.set_service(jobclass, Exp(1.0));
-    p_service.set_service(jobclass, Exp(1.0));
 
     // "begin_service": 1 customer in queue, service empty; queue -> service.
     // "complete_service": 1 customer in service; remove it, and route to the sink.

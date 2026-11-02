@@ -17,9 +17,8 @@
  *
  * The default backends are header-only Boost.Multiprecision types
  * (Boost Software License 1.0), so the default build carries no LGPL
- * obligation and a redistributable Python wheel remains possible. Defining
- * LINE_MP_USE_GMP switches the exact and real backends to GMP mpq and MPFR,
- * which are faster but LGPL; the algorithms are unchanged, only the typedef.
+ * obligation and a redistributable Python wheel remains possible. There is no
+ * GMP/MPFR alternative: the LGPL LINE_MP_USE_GMP switch was removed 2026-11-01.
  *
  * Every algorithm is a template on the number type T and consults
  * num_traits<T> for what T can do. Algorithms that need log/exp/pow assert
@@ -33,11 +32,6 @@
 
 #include <boost/multiprecision/cpp_bin_float.hpp>
 #include <boost/multiprecision/cpp_int.hpp>
-
-#ifdef LINE_MP_USE_GMP
-#include <boost/multiprecision/gmp.hpp>
-#include <boost/multiprecision/mpfr.hpp>
-#endif
 
 #include <boost/math/special_functions/zeta.hpp>
 
@@ -92,19 +86,11 @@ namespace line {
  *
  * BigInt and Real are left alone: `Real` is already et_off for these backends,
  * and no BigInt expression is returned through a deduced type. */
-#ifdef LINE_MP_USE_GMP
-using Rational =
-    boost::multiprecision::number<boost::multiprecision::gmp_rational, boost::multiprecision::et_off>;
-using BigInt = boost::multiprecision::mpz_int;
-template <unsigned Digits10>
-using Real = boost::multiprecision::number<boost::multiprecision::mpfr_float_backend<Digits10>>;
-#else
 using Rational = boost::multiprecision::number<boost::multiprecision::cpp_rational_backend,
                                                boost::multiprecision::et_off>;
 using BigInt = boost::multiprecision::cpp_int;
 template <unsigned Digits10>
 using Real = boost::multiprecision::number<boost::multiprecision::cpp_bin_float<Digits10>>;
-#endif
 
 /** Precision tiers offered by the CLI's --arith real:`<digits>` flag. */
 using Real50 = Real<50>;

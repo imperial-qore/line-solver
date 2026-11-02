@@ -22,7 +22,7 @@ function [pi,SSq,arvRates,depRates,tranSysState,tranSync,sn,dlyRates,startRates,
 % the report and this run cannot differ.
 [stateOk, stateWhy] = solver_ctmc_state_supports(sn, 'SolverSSA');
 if ~stateOk
-    line_error(mfilename, stateWhy);
+    line_error('LINE:unsupported:Structure', mfilename, stateWhy);
 end
 
 if ~isfield(options,'seed')
@@ -132,7 +132,7 @@ for ind = 1:sn.nnodes
             end
         end
         if numel(served) > 1
-            line_error(mfilename,'SolverSSA supports heterogeneous servers only for single-class stations. Use SolverJMT or SolverLDES for multi-class heterogeneous servers.');
+            line_error('LINE:unsupported:HeteroServers', mfilename,'SolverSSA supports heterogeneous servers only for single-class stations. Use SolverJMT or SolverLDES for multi-class heterogeneous servers.');
         end
         if numel(served) == 1
             r = served;
@@ -401,7 +401,7 @@ try
                                 end
                             end
                             if ~isempty(enabled_next_states{act}{isf_p})
-                                if sn.isstatedep(node_a{act},3)
+                                if sn.isstatedep(node_a{act},3) && isa(sync{act}.passive{1}.prob,'function_handle') % per sync, not per node
                                     prob_sync_p{act} = sync{act}.passive{1}.prob(cur_state, enabled_next_states{act}); %state-dependent
                                 else
                                     prob_sync_p{act} = sync{act}.passive{1}.prob;
@@ -463,7 +463,7 @@ try
                                     % simulate also self-loops as we need to log them
                                     %if any(~cellfun(@isequal,new_state{act},cur_state))
                                     if node_p{act} < local && ~sn.csmask(class_a{act}, class_p{act}) && sn.nodetype(node_p{act})~=NodeType.Source && (rate_a{act}(ia) * prob_sync_p{act} >0)
-                                        line_error(mfilename,sprintf('Error: state-dependent routing at node %d (%s) violates the class switching mask (node %d -> node %d, class %d -> class %d).', node_a{act}, sn.nodenames{node_a{act}}, node_a{act}, node_p{act}, class_a{act}, class_p{act}));
+                                        line_error('LINE:input:Model', mfilename,sprintf('Error: state-dependent routing at node %d (%s) violates the class switching mask (node %d -> node %d, class %d -> class %d).', node_a{act}, sn.nodenames{node_a{act}}, node_a{act}, node_p{act}, class_a{act}, class_p{act}));
                                     end
                                     if isMergeA && ~blockFCR
                                         % Weighted like enabled_rates, NOT like
@@ -590,7 +590,7 @@ try
 
         % Update record of last active/passive pair
         if isempty(enabled_sync)
-            line_error(mfilename,'SSA simulation entered a deadlock before collecting all samples, no synchronization is enabled.');
+            line_error('LINE:numerical:Deadlock', mfilename,'SSA simulation entered a deadlock before collecting all samples, no synchronization is enabled.');
         end
         if selected_transition < gctr_start
             % regular event pair
@@ -707,7 +707,10 @@ try
     % SECOND one and showed as a blank row before the completion banner.
     LineStatus.close();
 catch ME
-    getReport(ME)
+    % Close the progress row and surface the fault: printing the report and
+    % returning the truncated trajectory passed a crashed run off as a short one.
+    LineStatus.close();
+    rethrow(ME);
 end
 
 % Trim pre-allocated arrays to actual number of samples collected
@@ -720,7 +723,8 @@ SSq = SSq(:, 1:samples_collected);
 
 % see _kb/06-solver-catalog.md for rationale (SSA warmup discard)
 warmupfrac = 0.0;
-if isfield(options, 'config') && isfield(options.config, 'warmupfrac')
+if isfield(options, 'config') && isfield(options.config, 'warmupfrac') && ~isempty(options.config.warmupfrac)
+    % unset only when called outside solver_ssa_analyzer (ssa_warmupfrac resolves it there)
     warmupfrac = max(0.0, min(0.99, options.config.warmupfrac));
 end
 if warmupfrac > 0 && samples_collected > 1

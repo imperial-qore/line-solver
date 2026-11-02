@@ -60,7 +60,12 @@ end
 
 %% Optimization options
 options = optimset();
-options.Display = 'iter';
+% fmincon's iteration log only at DEBUG verbosity, like line_debug
+if GlobalConstants.Verbose == VerboseLevel.DEBUG
+    options.Display = 'iter';
+else
+    options.Display = 'off';
+end
 options.Algorithm = 'interior-point';
 options.LargeScale = 'on';
 options.MaxIter = 1e10;

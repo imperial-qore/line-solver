@@ -141,7 +141,7 @@ LdqbdMphcBlocks<T> ldqbd_mapc_carry(const Matrix<T>& D0, const Matrix<T>& D1, st
         nk[k] = nCfg[k] * p;
     }
     if (nk[cmax] > LDQBD_MPHC_MAX_CONFIGS)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"StateSpace"},
             "ldqbd_mphc: the exact MAP/c chain with a carried service phase needs " +
             std::to_string(nk[cmax]) + " configurations per level for " + std::to_string(cmax) +
             " servers and " + std::to_string(p) + " service phases, above the " +
@@ -304,7 +304,7 @@ LdqbdMphcBlocks<T> ldqbd_mphc(const Matrix<T>& D0, const Matrix<T>& D1,
     }
 
     if (nCfg[cmax] > LDQBD_MPHC_MAX_CONFIGS)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"StateSpace"},
             "ldqbd_mphc: the exact M/PH/c chain needs " + std::to_string(nCfg[cmax]) +
             " configurations per level for " + std::to_string(cmax) + " servers and " +
             std::to_string(p) +

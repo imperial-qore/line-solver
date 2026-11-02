@@ -1703,11 +1703,6 @@ public class LSODA implements FirstOrderIntegrator{
     }
 
     /**
-     * record the values of each step
-     * @param t the value of t
-     * @param values the value of y
-     */
-    /**
      * Instants to record besides the integrator's own steps, increasing.
      *
      * <p>Resets the emission pointer, so it must be called before each
@@ -1772,6 +1767,10 @@ public class LSODA implements FirstOrderIntegrator{
         }
     }
 
+    /**
+     * record the values of each step
+     * @param values the value of y
+     */
     private void recording(double t, double[] values) {
         tvec.add(t);
         yvec.add(Utility.transformYVec(values));

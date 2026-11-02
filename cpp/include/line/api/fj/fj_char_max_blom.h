@@ -61,10 +61,10 @@ FJCharMaxBlomResult<T> fj_char_max_blom(unsigned K,
     const T Kt = num_traits<T>::from_int(static_cast<long>(K));
     const T den = Kt - alpha - beta + one;
     if (!(den > zero))
-        throw NumericError("fj_char_max_blom: the Blom offsets leave a non-positive denominator");
+        throw NumericError(ErrorKind{"Degenerate"}, "fj_char_max_blom: the Blom offsets leave a non-positive denominator");
     const T q = (Kt - alpha) / den;
     if (!(q > zero) || !(q < one))
-        throw NumericError("fj_char_max_blom: the plotting position fell outside (0,1)");
+        throw NumericError(ErrorKind{"Degenerate"}, "fj_char_max_blom: the plotting position fell outside (0,1)");
 
     FJCharMaxBlomResult<T> out;
     if (Finv) {

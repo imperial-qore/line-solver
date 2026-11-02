@@ -73,7 +73,7 @@ if n < 1
     line_error(mfilename, 'At least one task is required.');
 end
 if n > 20
-    line_error(mfilename, 'The completed-set sweep enumerates 2^n states; n=%d is too large.', n);
+    line_error('LINE:numerical:StateSpace', mfilename, 'The completed-set sweep enumerates 2^n states; n=%d is too large.', n);
 end
 
 % Rates as an n by n table indexed by (task, concurrency level)

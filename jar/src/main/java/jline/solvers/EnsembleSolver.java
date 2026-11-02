@@ -66,6 +66,14 @@ public abstract class EnsembleSolver extends Solver {
     // Convergence test at iteration it
     protected abstract boolean converged(int it);
 
+    /**
+     * Whether iterate() closes with its one-line timing summary. An ensemble
+     * that solves its members once rather than to a fixed point overrides this.
+     */
+    protected boolean reportsIterationSummary() {
+        return true;
+    }
+
     // Operations after iterations are completed
     protected abstract void finish();
 
@@ -76,7 +84,7 @@ public abstract class EnsembleSolver extends Solver {
     // family (avgT/aT/getAvgT) can live on the base, matching NetworkSolver.
     public abstract AvgTable getAvgTable();
 
-    private int getIteration() {
+    public int getIteration() {
         return results.size();
     }
 
@@ -280,7 +288,7 @@ public abstract class EnsembleSolver extends Solver {
         finish();
 
         // Print summary if verbose
-        if (options.verbose != VerboseLevel.SILENT && !solveRuntimes.isEmpty()) {
+        if (options.verbose != VerboseLevel.SILENT && !solveRuntimes.isEmpty() && reportsIterationSummary()) {
             double avgSolve = solveRuntimes.stream().mapToDouble(Double::doubleValue).average().orElse(0.0);
             double avgSynch = synchRuntimes.stream().mapToDouble(Double::doubleValue).average().orElse(0.0);
             // The leading newline terminates the open DEBUG row: without it whatever

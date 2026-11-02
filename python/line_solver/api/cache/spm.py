@@ -11,6 +11,7 @@ References:
 """
 
 import numpy as np
+from typing import Optional
 from scipy import special
 from typing import Tuple
 
@@ -20,7 +21,7 @@ def cache_xi_iter(gamma: np.ndarray, m: np.ndarray,
     """
     Compute cache xi terms using iterative method from Gast-van Houdt.
 
-    This method calculates the xi values which are important for understanding
+    Calculates the xi values which are important for understanding
     the distribution of items in the cache. The algorithm assumes that the
     access factors are monotone with the list index.
 
@@ -199,19 +200,26 @@ def cache_spm(gamma: np.ndarray, m: np.ndarray
     return Z, lZ, xi
 
 
-def cache_prob_spm(gamma: np.ndarray, m: np.ndarray) -> np.ndarray:
+def cache_prob_spm(gamma: np.ndarray, m: np.ndarray,
+                   lE: Optional[float] = None) -> np.ndarray:
     """
-    Compute cache miss probabilities using singular perturbation method.
+    Compute cache hit/miss probabilities using the saddle-point method (SPM).
 
-    Uses the SPM (ray integration) method to compute miss probabilities
-    for cache systems.
+    Port of cache_prob_spm.m: the hit probability of item i in list j is the
+    ratio of normalising constants
+        prob(i,1+j) = m(j) * gamma(i,j) * exp(lE_i - lE)
+    where lE_i is the log normalising constant of the system without item i
+    and with list j reduced by one slot, and the miss column is
+    prob(i,0) = |1 - sum_j prob(i,1+j)|.
 
     Args:
         gamma: Cache access factors matrix (n x h).
         m: Cache capacity vector (h,).
+        lE: Optional pre-computed log normalising constant of (gamma, m).
 
     Returns:
-        Vector of miss probabilities for each item.
+        Matrix (n x h+1): column 0 miss probabilities, columns 1..h hit
+        probabilities per list.
     """
     gamma = np.asarray(gamma, dtype=np.float64)
     m = np.asarray(m, dtype=np.float64).ravel()
@@ -219,16 +227,20 @@ def cache_prob_spm(gamma: np.ndarray, m: np.ndarray) -> np.ndarray:
     n = gamma.shape[0]
     h = gamma.shape[1]
 
-    # Get xi values
-    _, _, xi = cache_spm(gamma, m)
+    if lE is None:
+        _, lE, _ = cache_spm(gamma, m)
 
-    # Compute S_k
-    S = gamma @ xi
+    prob = np.zeros((n, h + 1))
+    for i in range(n):
+        others = [k for k in range(n) if k != i]
+        for j in range(h):
+            m_oner = m.copy()
+            m_oner[j] = m_oner[j] - 1
+            _, lEi, _ = cache_spm(gamma[others, :], m_oner)
+            prob[i, 1 + j] = m[j] * gamma[i, j] * np.exp(lEi - lE)
+        prob[i, 0] = abs(1 - np.sum(prob[i, 1:]))
 
-    # Miss probability for item k: 1 / (1 + S_k)
-    miss_prob = 1.0 / (1 + S)
-
-    return miss_prob
+    return prob
 
 
 def cache_prob_fpi(gamma: np.ndarray, m: np.ndarray,
@@ -272,9 +284,9 @@ def cache_prob_fpi(gamma: np.ndarray, m: np.ndarray,
         # Miss probability: 1 / (1 + S_i)
         prob[i, 0] = 1.0 / (1.0 + S_i)
 
-        # Hit probabilities at each level: gamma(i,j)*xi(j) / (1 + S_i)
-        for j in range(h):
-            prob[i, j + 1] = gamma[i, j] * xi[j] / (1.0 + S_i)
+        # MATLAB: prob(i,2:(1+h)) = gamma(i,:)*xi(:) ./ (1+gamma(i,:)*xi(:)),
+        # the aggregate S_i/(1+S_i) broadcast into every hit column
+        prob[i, 1:h + 1] = S_i / (1.0 + S_i)
 
     return prob
 

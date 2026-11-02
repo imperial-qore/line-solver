@@ -135,7 +135,7 @@ public class GettingStartedTest {
     @Test
     public void testTut07ResptCdf() {
         withSuppressedOutput(() -> {
-            Network model = GettingStarted.tut07_respt_cdf();
+            Network model = GettingStarted.tut08_respt_cdf();
             assertNotNull(model, "tut07 should return a valid Network");
             assertEquals("Model", model.getName(), "Model name should be 'Model'");
             assertEquals(2, model.getNumberOfNodes(), "Model should have 2 nodes (Delay, Queue)");
@@ -146,7 +146,7 @@ public class GettingStartedTest {
     @Test
     public void testTut08OptLoadBalancing() {
         withSuppressedOutput(() -> {
-            Network model = GettingStarted.tut08_opt_load_balancing();
+            Network model = GettingStarted.tut09_opt_load_balancing();
             assertNotNull(model, "tut08 should return a valid Network");
             assertEquals("LoadBalCQN", model.getName(), "Model name should be 'LoadBalCQN'");
             assertEquals(3, model.getNumberOfNodes(), "Model should have 3 nodes (Delay, Queue1, Queue2)");
@@ -159,7 +159,7 @@ public class GettingStartedTest {
         withSuppressedOutput(() -> {
             // tut09 is a void method that runs departure process analysis
             // Just verify it executes without throwing exceptions
-            assertDoesNotThrow(() -> GettingStarted.tut09_dep_process_analysis(),
+            assertDoesNotThrow(() -> GettingStarted.tut10_dep_process_analysis(),
                 "tut09 departure process analysis should execute without errors");
         });
     }
@@ -167,7 +167,7 @@ public class GettingStartedTest {
     @Test
     public void testTut10LqnBasics() {
         withSuppressedOutput(() -> {
-            LayeredNetwork model = GettingStarted.tut10_lqn_basics();
+            LayeredNetwork model = GettingStarted.tut11_lqn_basics();
             assertNotNull(model, "tut10 should return a valid LayeredNetwork");
             assertEquals("ClientDBSystem", model.getName(), "Model name should be 'ClientDBSystem'");
             // Verify LQN structure (hosts are processors in LQN terminology)
@@ -182,7 +182,7 @@ public class GettingStartedTest {
     public void testTut11RandomEnv() throws Exception {
         withSuppressedOutput(() -> {
             try {
-                Environment env = GettingStarted.tut11_random_env();
+                Environment env = GettingStarted.tut12_random_env();
                 assertNotNull(env, "tut11 should return a valid Environment");
                 assertEquals("ServerModes", env.getName(), "Environment name should be 'ServerModes'");
                 assertEquals(2, env.getNumberOfStages(), "Environment should have 2 stages (Fast, Slow)");
@@ -208,6 +208,58 @@ public class GettingStartedTest {
             Network model = (Network) components[0];
             assertNotNull(model, "Model should not be null");
             assertEquals("M/E/1", model.getName(), "Model name should be 'M/E/1'");
+        });
+    }
+
+    @Test
+    public void testTut07DelayedHitCache() {
+        withSuppressedOutput(() -> {
+            Network model = GettingStarted.tut07_delayed_hit_cache();
+            assertNotNull(model, "tut07_delayed_hit_cache should return a valid Network");
+            assertEquals("Retrieval", model.getName(), "Model name should be 'Retrieval'");
+            assertEquals(4, model.getNumberOfNodes(), "Model should have 4 nodes (Source, Cache, Queue, Sink)");
+        });
+    }
+
+    @Test
+    public void testTut15BoundAnalysis() {
+        withSuppressedOutput(() -> {
+            Network model = GettingStarted.tut15_bound_analysis();
+            assertNotNull(model, "tut15_bound_analysis should return a valid Network");
+            assertEquals("BoundsDemo", model.getName(), "Model name should be 'BoundsDemo'");
+            assertEquals(3, model.getNumberOfNodes(), "Model should have 3 nodes (Think, Q1, Q2)");
+        });
+    }
+
+    @Test
+    public void testTut15LossNetwork() {
+        withSuppressedOutput(() -> {
+            Network model = GettingStarted.tut15_loss_network();
+            assertNotNull(model, "tut15_loss_network should return a valid Network");
+            assertEquals("LossNetwork", model.getName(), "Model name should be 'LossNetwork'");
+            assertEquals(1, model.getRegions().size(), "Model should have one finite capacity region");
+            assertEquals(2, model.getNumberOfClasses(), "Model should have 2 job classes");
+        });
+    }
+
+    @Test
+    public void testTut16QueueingPetriNet() {
+        withSuppressedOutput(() -> {
+            Network model = GettingStarted.tut16_queueing_petri_net();
+            assertNotNull(model, "tut16_queueing_petri_net should return a valid Network");
+            assertEquals("QueueingPetriNet", model.getName(), "Model name should be 'QueueingPetriNet'");
+            assertEquals(4, model.getNumberOfNodes(), "Model should have 4 nodes (2 places, 2 transitions)");
+        });
+    }
+
+    @Test
+    public void testTut17ColoredGspn() {
+        withSuppressedOutput(() -> {
+            Network model = GettingStarted.tut17_colored_gspn();
+            assertNotNull(model, "tut17_colored_gspn should return a valid Network");
+            assertEquals("ColoredGSPN", model.getName(), "Model name should be 'ColoredGSPN'");
+            assertEquals(4, model.getNumberOfNodes(), "Model should have 4 nodes (2 places, 2 transitions)");
+            assertEquals(2, model.getNumberOfClasses(), "Model should have 2 job classes (Gold, Silver)");
         });
     }
 }

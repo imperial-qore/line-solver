@@ -8,6 +8,8 @@ package jline.api.qsys;
 import jline.io.Ret;
 import jline.util.matrix.Matrix;
 
+import jline.io.ErrorId;
+import jline.io.LineNumericalException;
 /**
  * Analyzes an M/G/1 queue with SRPT (Shortest Remaining Processing Time)
  * scheduling using the Schrage-Miller class-conditional response-time formula.
@@ -76,7 +78,7 @@ public final class Qsys_mg1_srpt {
             rhoUtil += lambdaArr[i] / muArr[i];
         }
         if (!(rhoUtil < 1.0)) {
-            throw new IllegalStateException("System is unstable: utilization rho = " + rhoUtil + " >= 1");
+            throw new LineNumericalException(ErrorId.numerical("Instability"), "System is unstable: utilization rho = " + rhoUtil + " >= 1");
         }
 
         double[] pmix = new double[K];

@@ -262,7 +262,10 @@ for ind=1:I % source
             end
 
             for r=1:K
-                if length(nodes{ind}.server.actualHitProb)>=r && length(nodes{ind}.server.hitClass)>=r
+                % a class with no hit class does not read the cache: its
+                % actualHitProb is NaN and its hit/miss class index is 0
+                if length(nodes{ind}.server.actualHitProb)>=r && length(nodes{ind}.server.hitClass)>=r ...
+                        && nodes{ind}.server.hitClass(r) > 0 && nodes{ind}.server.missClass(r) > 0
                     ph = nodes{ind}.server.actualHitProb(r);
                     pm = nodes{ind}.server.actualMissProb(r);
                     % Delayed hits (retrieval system) eventually depart as the
@@ -371,11 +374,7 @@ else % this is faster since csmask is smaller than rtnodes
 end
 
 chains = unique(chains,'rows');
-try
-    chains = sortrows(chains,'descend');
-catch % old MATLABs
-    chains = sortrows(chains);
-end
+chains = sortrows(chains,'descend');
 
 % overlapping chains can occur if a class that enters in a Cache
 % reappars downhill in the network in rtnodes in that case we merge

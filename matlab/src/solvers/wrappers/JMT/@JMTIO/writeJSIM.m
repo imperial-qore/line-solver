@@ -124,7 +124,7 @@ for i=1:numOfNodes
                         case PollingType.KLIMITED
                             xml_section.setAttribute('className', 'LimitedPollingServer'); %overwrite with JMT class name
                         case PollingType.DECREMENTING
-                            line_error(mfilename,['JMT does not support the decrementing ' ...
+                            line_error('LINE:unsupported:SchedStrategy_POLLING', mfilename,['JMT does not support the decrementing ' ...
                                 '(semiexhaustive) polling discipline; use the LDES solver.']);
                     end
                     [simXMLDoc, xml_section] = saveNumberOfServers(self, simXMLDoc, xml_section, ind);

@@ -105,7 +105,7 @@ classdef UQ < EnsembleSolver
                 className = char(solverFactory);
                 self.solverFactory = str2func(['@(m) ', className, '(m)']);
             else
-                line_error(mfilename, 'solverFactory must be a function handle or solver class name');
+                line_error('LINE:input:Argument', mfilename, 'solverFactory must be a function handle or solver class name');
             end
 
             if ~isempty(varargin)
@@ -143,21 +143,18 @@ classdef UQ < EnsembleSolver
                 % Check service distributions (Queue, Delay)
                 if isa(node, 'Queue') || isa(node, 'Delay')
                     for c = 1:length(classes)
-                        try
-                            dist = node.getService(classes{c});
-                            if ~isempty(dist) && isa(dist, 'Prior')
-                                priors{end+1} = struct(...
-                                    'type', 'service', ...
-                                    'node', node, ...
-                                    'nodeName', node.name, ...
-                                    'nodeIdx', i, ...
-                                    'class', classes{c}, ...
-                                    'className', classes{c}.name, ...
-                                    'classIdx', c, ...
-                                    'prior', dist);
-                            end
-                        catch
-                            % Service not set for this class
+                        % getService answers [] for a class without a service slot
+                        dist = node.getService(classes{c});
+                        if ~isempty(dist) && isa(dist, 'Prior')
+                            priors{end+1} = struct(...
+                                'type', 'service', ...
+                                'node', node, ...
+                                'nodeName', node.name, ...
+                                'nodeIdx', i, ...
+                                'class', classes{c}, ...
+                                'className', classes{c}.name, ...
+                                'classIdx', c, ...
+                                'prior', dist);
                         end
                     end
                 end
@@ -166,26 +163,23 @@ classdef UQ < EnsembleSolver
                 if isa(node, 'Source')
                     for c = 1:length(classes)
                         if isa(classes{c}, 'OpenClass')
-                            try
-                                if ~isempty(node.arrivalProcess) && ...
-                                   length(node.arrivalProcess) >= 1 && ...
-                                   size(node.arrivalProcess, 2) >= c && ...
-                                   ~isempty(node.arrivalProcess{1, c})
-                                    dist = node.arrivalProcess{1, c};
-                                    if isa(dist, 'Prior')
-                                        priors{end+1} = struct(...
-                                            'type', 'arrival', ...
-                                            'node', node, ...
-                                            'nodeName', node.name, ...
-                                            'nodeIdx', i, ...
-                                            'class', classes{c}, ...
-                                            'className', classes{c}.name, ...
-                                            'classIdx', c, ...
-                                            'prior', dist);
-                                    end
+                            % the guard below is the whole "arrival not set" test
+                            if ~isempty(node.arrivalProcess) && ...
+                               length(node.arrivalProcess) >= 1 && ...
+                               size(node.arrivalProcess, 2) >= c && ...
+                               ~isempty(node.arrivalProcess{1, c})
+                                dist = node.arrivalProcess{1, c};
+                                if isa(dist, 'Prior')
+                                    priors{end+1} = struct(...
+                                        'type', 'arrival', ...
+                                        'node', node, ...
+                                        'nodeName', node.name, ...
+                                        'nodeIdx', i, ...
+                                        'class', classes{c}, ...
+                                        'className', classes{c}.name, ...
+                                        'classIdx', c, ...
+                                        'prior', dist);
                                 end
-                            catch
-                                % Arrival not set
                             end
                         end
                     end
@@ -248,7 +242,7 @@ classdef UQ < EnsembleSolver
             % sentence the report showed
             [okd, whyd] = self.tensorDesignRefusal(counts);
             if ~okd
-                line_error(mfilename, whyd);
+                line_error('LINE:unsupported:Structure', mfilename, whyd);
             end
 
             self.design = repmat(struct('weight', 1, 'dists', {{}}), 1, total);
@@ -287,7 +281,7 @@ classdef UQ < EnsembleSolver
                 n = round(self.options.samples);
             end
             if n < 1
-                line_error(mfilename, 'options.samples must be at least 1');
+                line_error('LINE:input:Argument', mfilename, 'options.samples must be at least 1');
             end
         end
 
@@ -414,6 +408,12 @@ classdef UQ < EnsembleSolver
 
                 self.ensemble{i} = modelCopy;
                 self.solvers{i} = self.solverFactory(modelCopy);
+            end
+            % an alternative's solver prints a completion banner per solve, one per design point: keep them for DEBUG
+            if ~(isfield(self.options,'verbose') && self.options.verbose >= VerboseLevel.DEBUG)
+                for i = 1:n
+                    self.solvers{i}.options.verbose = VerboseLevel.SILENT;
+                end
             end
         end
 
@@ -750,7 +750,7 @@ classdef UQ < EnsembleSolver
             elseif isa(station, 'Station')
                 ist = station.stationIndex;
             else
-                line_error(mfilename, 'station must be a Station object or numeric index');
+                line_error('LINE:input:Argument', mfilename, 'station must be a Station object or numeric index');
             end
 
             % Get class index
@@ -759,7 +759,7 @@ classdef UQ < EnsembleSolver
             elseif isa(class, 'JobClass')
                 k = class.index;
             else
-                line_error(mfilename, 'class must be a JobClass object or numeric index');
+                line_error('LINE:input:Argument', mfilename, 'class must be a JobClass object or numeric index');
             end
 
             % Extract metric values for each alternative
@@ -1028,7 +1028,9 @@ classdef UQ < EnsembleSolver
 
         function [allMethods] = listValidMethods(self)
             % LISTVALIDMETHODS Return valid methods
-            allMethods = {'default', 'dd', 'quad', 'mc'};
+            % The names and their order are this solver's row of the method
+            % registry (doc/line-methods.json, lineMethodRegistry).
+            allMethods = lineMethodRegistry('UQ');
         end
 
         %% Uncertainty summaries
@@ -1068,7 +1070,7 @@ classdef UQ < EnsembleSolver
                 level = 0.95;
             end
             if level <= 0 || level >= 1
-                line_error(mfilename, 'level must lie strictly between 0 and 1');
+                line_error('LINE:input:Argument', mfilename, 'level must lie strictly between 0 and 1');
             end
 
             [vals, w] = self.getSamples(metric, station, class);
@@ -1115,7 +1117,7 @@ classdef UQ < EnsembleSolver
             elseif isa(station, 'Station')
                 ist = station.stationIndex;
             else
-                line_error(mfilename, 'station must be a Station object or numeric index');
+                line_error('LINE:input:Argument', mfilename, 'station must be a Station object or numeric index');
             end
         end
 
@@ -1127,7 +1129,7 @@ classdef UQ < EnsembleSolver
             elseif isa(class, 'JobClass')
                 k = class.index;
             else
-                line_error(mfilename, 'class must be a JobClass object or numeric index');
+                line_error('LINE:input:Argument', mfilename, 'class must be a JobClass object or numeric index');
             end
         end
     end
@@ -1179,7 +1181,7 @@ classdef UQ < EnsembleSolver
                 case 'mc'
                     method = 'mc';
                 otherwise
-                    line_error(mfilename, sprintf('Unknown UQ method: %s', char(name)));
+                    line_error('LINE:unsupported:Method', mfilename, sprintf('Unknown UQ method: %s', char(name)));
             end
         end
 
@@ -1227,11 +1229,7 @@ classdef UQ < EnsembleSolver
                 node = nodes{i};
                 if isa(node,'Queue') || isa(node,'Delay')
                     for c = 1:length(classes)
-                        try
-                            dist = node.getService(classes{c});
-                        catch
-                            dist = [];
-                        end
+                        dist = node.getService(classes{c});
                         if ~isempty(dist) && isa(dist,'Prior')
                             tf = true;
                             return

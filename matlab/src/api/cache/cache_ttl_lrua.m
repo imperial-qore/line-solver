@@ -8,7 +8,7 @@
  % @brief Computes steady-state probabilities for TTL-LRU cache with arrivals
  %
  % @details
- % This function computes the steady-state probability distribution for a
+ % Computes the steady-state probability distribution for a
  % TTL-LRU cache system with multiple users, items, and cache levels.
  %
  % @par Syntax:
@@ -41,6 +41,30 @@ rng(seed,'twister');
 u=size(lambda,1); % number of users
 n=size(lambda,2); % number of items
 h=size(lambda,3)-1; % number of lists
+
+% superpose the users' Poisson read streams: an access to item i in list j comes from user v w.p.
+% lambda(v,i,j)/sum_v lambda(v,i,j), so its routing row is the rate-weighted mix of the users' rows
+if u > 1
+    lam1 = sum(lambda, 1);
+    R1 = cell(1, n);
+    for i = 1:n
+        R1{i} = R{1,i};
+        for j = 1:h+1
+            if lam1(1,i,j) > 0
+                row = zeros(1, h+1);
+                for v = 1:u
+                    if lambda(v,i,j) > 0
+                        row = row + lambda(v,i,j) * R{min(v,size(R,1)),i}(j,:); % a 1 x n R is shared
+                    end
+                end
+                R1{i}(j,:) = row / lam1(1,i,j);
+            end
+        end
+    end
+    lambda = lam1;
+    R = R1;
+    u = 1;
+end
 
 fun = @ttl_tree_time;
 

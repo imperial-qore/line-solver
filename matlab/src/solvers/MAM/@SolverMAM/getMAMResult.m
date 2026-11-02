@@ -46,28 +46,28 @@ for ist = 1:sn.nstations
         if isempty(queueIdx)
             queueIdx = ist;
         else
-            line_error(mfilename, 'getMAMResult exposes the matrix-analytic internals of a single-queue model only.');
+            line_error('LINE:unsupported:Topology', mfilename, 'getMAMResult exposes the matrix-analytic internals of a single-queue model only.');
         end
     end
 end
 if isempty(sourceIdx) || isempty(queueIdx)
-    line_error(mfilename, 'getMAMResult requires an open model with one Source and one Queue.');
+    line_error('LINE:unsupported:Topology', mfilename, 'getMAMResult requires an open model with one Source and one Queue.');
 end
 if sn.nclasses > 1
-    line_error(mfilename, 'getMAMResult exposes the matrix-analytic internals of a single-class model only.');
+    line_error('LINE:unsupported:MultiClass', mfilename, 'getMAMResult exposes the matrix-analytic internals of a single-class model only.');
 end
 if sn.nservers(queueIdx) ~= 1
-    line_error(mfilename, 'getMAMResult requires a single-server queue.');
+    line_error('LINE:unsupported:MultiServer', mfilename, 'getMAMResult requires a single-server queue.');
 end
 
 arrivalProc = sn.proc{sourceIdx}{1};
 if isempty(arrivalProc) || ~iscell(arrivalProc) || numel(arrivalProc) < 2
-    line_error(mfilename, 'The arrival process has no Markovian (D0,D1,...) representation.');
+    line_error('LINE:unsupported:Distribution', mfilename, 'The arrival process has no Markovian (D0,D1,...) representation.');
 end
 
 serviceProc = sn.proc{queueIdx}{1};
 if isempty(serviceProc) || ~iscell(serviceProc) || size(serviceProc{1},1) ~= 1
-    line_error(mfilename, ['getMAMResult exposes the M/G/1-type internals for exponential service only; ' ...
+    line_error('LINE:unsupported:Distribution', mfilename, ['getMAMResult exposes the M/G/1-type internals for exponential service only; ' ...
         'the queue has a multi-phase service process.']);
 end
 mu = -serviceProc{1}(1,1);

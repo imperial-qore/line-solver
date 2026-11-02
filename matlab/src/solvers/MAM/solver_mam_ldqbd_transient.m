@@ -16,12 +16,12 @@ M = sn.nstations;
 K = sn.nclasses;
 
 if K ~= 1
-    line_error(mfilename, 'Transient QBD method requires a single-class model.');
+    line_error('LINE:unsupported:MultiClass', mfilename, 'Transient QBD method requires a single-class model.');
 end
 
 N = sn.njobs';
 if ~isinf(N)
-    line_error(mfilename, 'Transient QBD method requires an open model.');
+    line_error('LINE:unsupported:ClosedClass', mfilename, 'Transient QBD method requires an open model.');
 end
 
 %% Identify stations
@@ -29,7 +29,7 @@ sourceIdx = find(sn.sched == SchedStrategy.EXT);
 queueIdx = find(sn.sched == SchedStrategy.FCFS);
 
 if numel(sourceIdx) ~= 1 || numel(queueIdx) ~= 1
-    line_error(mfilename, 'Transient QBD method requires exactly one Source and one FCFS Queue.');
+    line_error('LINE:unsupported:Topology', mfilename, 'Transient QBD method requires exactly one Source and one FCFS Queue.');
 end
 
 %% Extract parameters
@@ -52,7 +52,7 @@ else
 end
 
 if isPH && nServers > 1
-    line_error(mfilename, 'Transient QBD with PH service supports single-server only.');
+    line_error('LINE:unsupported:MultiServer', mfilename, 'Transient QBD with PH service supports single-server only.');
 end
 
 %% Time parameters

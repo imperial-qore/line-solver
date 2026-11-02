@@ -9,11 +9,8 @@ function fcn = fluid_conservation_guard(phases, njobs, chains, tol)
 % grows to match, and the trajectory runs away. `odeset` carries `NonNegative`
 % over every coordinate, so the excursion is CLAMPED rather than reported --
 % which INJECTS mass, collapses the step size, and leaves the window never
-% returning. That is not a slow solve, it is a solve that does not terminate:
-% one MATLAB suite run sat in `test_CQN_Cox_CS_9` for 3h16m, and the 2026-08-27
-% run was killed after `test11_interlock_lqnx` had held the suite for 100
-% minutes, taking every block after it down with it. See
-% _kb/06-solver-catalog.md.
+% returning. That is not a slow solve, it is a solve that does not terminate
+% (test_CQN_Cox_CS_9 held a suite run for hours). See _kb/06-solver-catalog.md.
 %
 % THE TEST IS AN EXACT INVARIANT, not a heuristic bound on time or magnitude.
 % The drift conserves the population of every CLOSED CHAIN exactly, so any
@@ -52,7 +49,7 @@ function fcn = fluid_conservation_guard(phases, njobs, chains, tol)
 % Returns:
 %   fcn - handle for odeset('OutputFcn', ...). Returns status 1 to halt, which
 %         the caller reads as a short final time and turns into
-%         'LINE:FluidNonHyperbolic' so the existing fallback ladder answers.
+%         'LINE:numerical:FluidNonHyperbolic' so the existing fallback ladder answers.
 %
 % See also SOLVER_FLUID_ITERATION, SOLVER_FLUID_MOMENTS, FLUID_LYAPUNOV.
 

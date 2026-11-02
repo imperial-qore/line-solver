@@ -5,16 +5,21 @@
  */
 package jline.solvers.ssa.analyzers;
 
+import java.util.ArrayList;
 import java.util.Collection;
-import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.Future;
 
 import org.apache.commons.math3.util.FastMath;
 
 import jline.api.mam.*;
 import jline.lang.NetworkStruct;
+import jline.VerboseLevel;
+import jline.lang.nodeparam.CacheNodeParam;
+import jline.lang.nodes.Cache;
 import jline.lang.constant.SchedStrategy;
 import jline.lang.nodes.StatefulNode;
 import jline.lang.state.EventCache;
@@ -60,8 +65,17 @@ public final class Solver_ssa_analyzer_parallel {
         final Map<Integer, Matrix> CNs = new ConcurrentHashMap<Integer, Matrix>();
         final Map<Integer, Matrix> XNs = new ConcurrentHashMap<Integer, Matrix>();
 
-        options.samples = (int) FastMath.ceil(options.samples / (double) solverSSA.numThreads);
-        solverSSA.eventCache = new EventCache(true, options.config.eventcache);
+        final Map<Integer, Matrix> HITs = new ConcurrentHashMap<Integer, Matrix>();
+        final Map<Integer, Matrix> MISSs = new ConcurrentHashMap<Integer, Matrix>();
+        final Map<Integer, Matrix> DLYs = new ConcurrentHashMap<Integer, Matrix>();
+
+        // A FIXED number R of replications, each with ceil(samples/R) events, seed baseSeed+r and its own event cache,
+        // so the averages depend on (seed, samples, R) and not on the worker count (solver_ssa_analyzer_parallel.m).
+        // Splitting by numThreads and leaving every pool thread on its unseeded thread-local stream made all the
+        // replicas one identical run of samples/numThreads events.
+        final int R = Math.max(1, options.config.nreplicas);
+        final int perRepSamples = (int) FastMath.ceil(options.samples / (double) R);
+        final int baseSeed = options.seed;
 
         // Snapshot the USER capacities before Solver_ssa's preamble rewrites
         // sn.cap/classcap in place (it folds the state-space cutoff into them,
@@ -70,27 +84,26 @@ public final class Solver_ssa_analyzer_parallel {
         final Matrix userCap = sn.cap.copy();
         final Matrix userClasscap = sn.classcap.copy();
 
-        for (int t = 0; t < solverSSA.numThreads; t++) {
+        List<Future<?>> futures = new ArrayList<Future<?>>();
+        for (int t = 0; t < R; t++) {
             final int threadIndex = t;
-            solverSSA.threadPool.submit(new Runnable() {
+            final SolverOptions repOptions = options.copy();
+            repOptions.samples = perRepSamples;
+            repOptions.seed = baseSeed + t;
+            repOptions.verbose = VerboseLevel.SILENT;
+            futures.add(solverSSA.threadPool.submit(new Runnable() {
                 @Override
                 public void run() {
-                    java.util.Random threadRandom = RandomManager.getParallelRandomAsRandom("SSA_PARALLEL", threadIndex);
-                    Matrix probSysState = new Matrix(0, 0);
-                    Matrix SSq = new Matrix(0, 0);
-                    Map<Integer, Matrix> arvRates = new HashMap<Integer, Matrix>();
-                    Map<Integer, Matrix> depRates = new HashMap<Integer, Matrix>();
-                    Map<Integer, Matrix> tranSysStateRep = null;
-
-                    if ("ssa.parallel".equals(options.method) || "parallel".equals(options.method)
-                            || "para".equals(options.method) || "pana".equals(options.method)) {
-                        SSAValues result = Solver_ssa.solver_ssa(sn, solverSSA.eventCache, init_state, options, solverSSA);
-                        probSysState = result.pi;
-                        SSq = result.SSq;
-                        arvRates = result.arvRates;
-                        depRates = result.depRates;
-                        tranSysStateRep = result.tranSysState;
-                    }
+                    // Solver_ssa draws from this thread's stream (Maths.rand), so seed it for this replica
+                    RandomManager.getThreadRandom().setSeed(repOptions.seed);
+                    EventCache repEventCache = new EventCache(true, repOptions.config.eventcache);
+                    SSAValues result = Solver_ssa.solver_ssa(sn, repEventCache, init_state, repOptions, solverSSA);
+                    Matrix probSysState = result.pi;
+                    Matrix SSq = result.SSq;
+                    Map<Integer, Matrix> arvRates = result.arvRates;
+                    Map<Integer, Matrix> depRates = result.depRates;
+                    Map<Integer, Matrix> dlyRates = result.dlyRates;
+                    Map<Integer, Matrix> tranSysStateRep = result.tranSysState;
 
                     Matrix XN = new Matrix(1, K);
                     XN.fill(Double.NaN);
@@ -145,11 +158,15 @@ public final class Solver_ssa_analyzer_parallel {
                                     // see _kb/06-solver-catalog.md for rationale
                                     boolean stationCapFinite = !Double.isInfinite(userCap.get(i)) && userCap.get(i) < Integer.MAX_VALUE;
                                     boolean classCapFinite = !Double.isInfinite(userClasscap.get(i, k)) && userClasscap.get(i, k) < Integer.MAX_VALUE;
-                                    if (Double.isInfinite(sn.njobs.get(k)) && (stationCapFinite || classCapFinite)) {
+                                    // a reneging job leaves unserved: Util from departures, as the serial analyzer and CTMC
+                                    boolean renegingK = jline.solvers.ctmc.handlers.CtmcSignalLossy.renegingClasses(sn, i)[k];
+                                    if ((Double.isInfinite(sn.njobs.get(k)) && (stationCapFinite || classCapFinite)) || renegingK) {
                                         UN.set(i, k, TN.get(i, k) * map_mean);
                                     } else {
                                         Matrix arrival = arvRates.get(k);
-                                        Matrix arv_ik = Matrix.extractColumn(arrival, i, null);
+                                        // arvRates columns are STATEFUL indices, as depRates (a station index read
+                                        // another node's arrivals, e.g. a Cache's, and gave Util 0 behind it)
+                                        Matrix arv_ik = Matrix.extractColumn(arrival, isf, null);
                                         UN.set(i, k, probSysState.mult(arv_ik).toDouble() * map_mean);
                                     }
                                 }
@@ -178,28 +195,94 @@ public final class Solver_ssa_analyzer_parallel {
                     XN.apply(Double.NaN, 0.0, "equal");
                     TN.apply(Double.NaN, 0.0, "equal");
 
+                    // this replica's cache hit/miss ratios, as the serial analyzer (delayed hits carved out of the hits)
+                    Matrix hit = new Matrix(sn.nstateful, K);
+                    Matrix miss = new Matrix(sn.nstateful, K);
+                    Matrix dlyHit = new Matrix(sn.nstateful, K);
+                    for (int isf = 0; isf < sn.nstateful; isf++) {
+                        if (!(sn.stateful.get(isf) instanceof Cache)) {
+                            continue;
+                        }
+                        CacheNodeParam cacheNp = (CacheNodeParam) sn.nodeparam.get(sn.stateful.get(isf));
+                        for (int k = 0; k < K && k < cacheNp.hitclass.getNumCols(); k++) {
+                            int h = (int) cacheNp.hitclass.get(k);
+                            int m = (int) cacheNp.missclass.get(k);
+                            if (h == -1 || m == -1) {
+                                continue;
+                            }
+                            double th = probSysState.mult(depRates.get(h).getColumn(isf)).get(0);
+                            double tm = probSysState.mult(depRates.get(m).getColumn(isf)).get(0);
+                            double dly = (dlyRates != null && dlyRates.get(k) != null)
+                                    ? probSysState.mult(dlyRates.get(k).getColumn(isf)).get(0) : 0.0;
+                            hit.set(isf, k, Math.max(th - dly, 0.0) / (th + tm));
+                            miss.set(isf, k, tm / (th + tm));
+                            dlyHit.set(isf, k, dly / (th + tm));
+                        }
+                    }
+
                     QNs.put(threadIndex, QN);
                     CNs.put(threadIndex, CN);
                     RNs.put(threadIndex, RN);
                     UNs.put(threadIndex, UN);
                     XNs.put(threadIndex, XN);
                     TNs.put(threadIndex, TN);
+                    HITs.put(threadIndex, hit);
+                    MISSs.put(threadIndex, miss);
+                    DLYs.put(threadIndex, dlyHit);
                 }
-            });
+            }));
         }
         solverSSA.threadPool.shutdown();
         try {
-            solverSSA.threadPool.awaitTermination(600, TimeUnit.SECONDS);
+            // a replica that throws fails the analyzer instead of being silently left out of the average
+            for (Future<?> f : futures) {
+                f.get();
+            }
         } catch (InterruptedException e) {
             throw new RuntimeException(e);
+        } catch (ExecutionException e) {
+            throw new RuntimeException(e.getCause());
         }
 
-        Matrix XN = averageMatrices(XNs.values(), solverSSA.numThreads);
-        Matrix UN = averageMatrices(UNs.values(), solverSSA.numThreads);
-        Matrix QN = averageMatrices(QNs.values(), solverSSA.numThreads);
-        Matrix RN = averageMatrices(RNs.values(), solverSSA.numThreads);
-        Matrix TN = averageMatrices(TNs.values(), solverSSA.numThreads);
-        Matrix CN = averageMatrices(CNs.values(), solverSSA.numThreads);
+        Matrix XN = averageMatrices(XNs.values(), R);
+        Matrix UN = averageMatrices(UNs.values(), R);
+        Matrix QN = averageMatrices(QNs.values(), R);
+        Matrix RN = averageMatrices(RNs.values(), R);
+        Matrix TN = averageMatrices(TNs.values(), R);
+        Matrix CN = averageMatrices(CNs.values(), R);
+
+        // cache actual hit/miss probabilities, averaged across the replicas like every other estimate
+        Matrix hitAvg = averageMatrices(HITs.values(), R);
+        Matrix missAvg = averageMatrices(MISSs.values(), R);
+        // the delayed-hit share too, which this analyzer never wrote (the serial one and MATLAB's parallel one do)
+        Matrix dlyAvg = averageMatrices(DLYs.values(), R);
+        for (int isf = 0; isf < sn.nstateful; isf++) {
+            if (!(sn.stateful.get(isf) instanceof Cache)) {
+                continue;
+            }
+            CacheNodeParam cacheNp = (CacheNodeParam) sn.nodeparam.get(sn.stateful.get(isf));
+            cacheNp.actualhitprob = new Matrix(1, K);
+            cacheNp.actualhitprob.fill(Double.NaN);
+            cacheNp.actualmissprob = new Matrix(1, K);
+            cacheNp.actualmissprob.fill(Double.NaN);
+            for (int k = 0; k < K && k < cacheNp.hitclass.getNumCols(); k++) {
+                if ((int) cacheNp.hitclass.get(k) != -1 && (int) cacheNp.missclass.get(k) != -1) {
+                    cacheNp.actualhitprob.set(k, hitAvg.get(isf, k));
+                    cacheNp.actualmissprob.set(k, missAvg.get(isf, k));
+                    if (dlyAvg.get(isf, k) > 0) {
+                        if (cacheNp.actualdelayedhitprob == null) {
+                            cacheNp.actualdelayedhitprob = new Matrix(1, K);
+                            cacheNp.actualdelayedhitprob.fill(0.0);
+                        }
+                        cacheNp.actualdelayedhitprob.set(k, dlyAvg.get(isf, k));
+                    }
+                }
+            }
+            if (cacheNp.actualresidt == null) {
+                cacheNp.actualresidt = new Matrix(1, K);
+                cacheNp.actualresidt.fill(Double.NaN);
+            }
+        }
 
         SSAResult res = new SSAResult(QN, UN, RN, TN, CN, XN, null, null, sn);
         res.method = "parallel";

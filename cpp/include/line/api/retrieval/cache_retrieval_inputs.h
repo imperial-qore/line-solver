@@ -78,7 +78,7 @@ RetrievalInputs<T> cache_retrieval_inputs(const qn::NetworkStruct<T>& sn,
     if (ch.retrieval_capacity <= 0)
         throw InputError("cache_retrieval_inputs: the Cache has no retrieval system");
     if (ch.retrieval_queues.size() != 1)
-        throw UnsupportedError("cache_retrieval_inputs: a single read class is supported");
+        throw UnsupportedError(ErrorKind{"CacheRetrieval"}, "cache_retrieval_inputs: a single read class is supported");
 
     RetrievalInputs<T> out;
     out.m = ch.itemcap;
@@ -135,7 +135,7 @@ RetrievalInputs<T> cache_retrieval_inputs(const qn::NetworkStruct<T>& sn,
             case qn::SchedStrategy::FCFS: stype[s] = RetrievalStationType::FCFS; break;
             case qn::SchedStrategy::LCFSPR: stype[s] = RetrievalStationType::LCFSPR; break;
             default:
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"CacheRetrieval"},
                     "cache_retrieval_inputs: a retrieval station uses an unsupported scheduling "
                     "policy (only IS/PS/SIRO/FCFS/LCFSPR)");
         }
@@ -152,7 +152,7 @@ RetrievalInputs<T> cache_retrieval_inputs(const qn::NetworkStruct<T>& sn,
         fsz[s] = lang::dist_to_map(d0).D0.rows();
         if ((stype[s] == RetrievalStationType::SIRO || stype[s] == RetrievalStationType::FCFS) &&
             fsz[s] > 1)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"CacheRetrieval"},
                 "cache_retrieval_inputs: SIRO/FCFS retrieval stations need exponential service");
         out.station[s].alpha = Matrix<T>(n, fsz[s], zero);
         out.station[s].sub.assign(n, Matrix<T>(fsz[s], fsz[s], zero));

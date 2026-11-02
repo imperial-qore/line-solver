@@ -14,6 +14,8 @@ import org.apache.commons.math3.linear.LUDecomposition;
 import org.apache.commons.math3.linear.MatrixUtils;
 import org.apache.commons.math3.linear.RealMatrix;
 
+import jline.io.ErrorId;
+import jline.io.LineNumericalException;
 public final class Qsys_phmc {
     private Qsys_phmc() {}
 
@@ -41,14 +43,14 @@ public final class Qsys_phmc {
         Array2DRowRealMatrix D1m = new Array2DRowRealMatrix(D1, false);
 
         LUDecomposition negTmLU = new LUDecomposition(negTm);
-        if (!negTmLU.getSolver().isNonSingular()) throw new IllegalArgumentException("PH sub-generator T is singular");
+        if (!negTmLU.getSolver().isNonSingular()) throw new jline.io.LineNumericalException(jline.io.ErrorId.numerical("Singular"), "PH sub-generator T is singular");
         double[] negTmInvOnes = negTmLU.getSolver().solve(new ArrayRealVector(ones)).toArray();
         double meanIa = 0.0;
         for (int i = 0; i < k; i++) meanIa += alpha[i] * negTmInvOnes[i];
         if (meanIa <= 0.0) throw new IllegalArgumentException("Non-positive mean inter-arrival: " + meanIa);
         double lambda = 1.0 / meanIa;
         double rho = lambda / (c * mu);
-        if (rho >= 1.0 - 1e-12) throw new IllegalArgumentException("Load rho=" + rho + " must be strictly less than 1");
+        if (rho >= 1.0 - 1e-12) throw new jline.io.LineNumericalException(jline.io.ErrorId.numerical("Instability"), "Load rho=" + rho + " must be strictly less than 1");
 
         RealMatrix Ik = MatrixUtils.createRealIdentityMatrix(k);
         Array2DRowRealMatrix A0 = D1m;
@@ -110,7 +112,7 @@ public final class Qsys_phmc {
         // Replace last row with normalization: sum_{n<c} pi_n*1 + pi_c*(I-R)^{-1}*1 = 1
         RealMatrix IR = Ik.subtract(R);
         LUDecomposition luIR = new LUDecomposition(IR);
-        if (!luIR.getSolver().isNonSingular()) throw new IllegalArgumentException("I-R is singular (rho=" + rho + ")");
+        if (!luIR.getSolver().isNonSingular()) throw new LineNumericalException(ErrorId.numerical("Singular"), "I-R is singular (rho=" + rho + ")");
         double[] sumGeom = luIR.getSolver().solve(new ArrayRealVector(ones)).toArray();
         double[] normRow = new double[nVar];
         for (int n = 0; n < c; n++) {

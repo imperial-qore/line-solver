@@ -1,4 +1,4 @@
-% This model examplifies how to specify models with multiple sinks (virtual
+% This model exemplifies how to specify models with multiple sinks (virtual
 % sink)
 model = Network('model');
 

@@ -26,6 +26,8 @@ ph = self.ph;
 %% Entry laws, and the overlap between the branches of their AND forks
 overlap = ones(lqn.nidx,1);
 setupshare = zeros(lqn.nidx,1);
+isPostAnd = full(lqn.actposttype) == ActivityPrecedenceType.POST_AND;
+hostserial = false(lqn.nidx,1);
 for e = 1:lqn.nentries
     eidx = lqn.eshift + e;
     if isempty(ph.wf{eidx})
@@ -35,9 +37,11 @@ for e = 1:lqn.nentries
     ex = ph.execs{eidx};
     entrysum = 0;
     procsum = 0;
+    pres = 0;
     for aidx = lqn.actsof{eidx}
         m = self.residt(aidx) + lqn_act_thinktime(lqn, aidx);
         procsum = procsum + ex(aidx) * m;
+        pres = pres + ex(aidx) * self.residt(aidx);
         wf.setActivityDemandMean(lqn.names{aidx}, max(m, GlobalConstants.FineTol));
         for cidx = lqn.callsof{aidx}
             if lqn.calltype(cidx) ~= CallType.SYNC
@@ -61,13 +65,27 @@ for e = 1:lqn.nentries
         T = T * (m1 / procsum);
         m1 = procsum;
     end
+    % On a SINGLE-SERVER host that bound is not enough: the branches queue for the
+    % one server, so their host demand is not overlapped at all and only the rest
+    % of the entry is. The law is stretched in time by the overlap the host lost,
+    % and every layer then charges the host serially (see the aggregates below).
+    if any(isPostAnd(lqn.actsof{eidx})) && phSingleServerHost(lqn, eidx)
+        hostserial(eidx) = true;
+        if entrysum > GlobalConstants.FineTol
+            add = (1 - min(1, m1 / entrysum)) * pres;
+            if add > GlobalConstants.FineTol
+                T = T * (m1 / (m1 + add));
+                m1 = m1 + add;
+            end
+        end
+    end
     % A SetupTask powers a thread down when it goes idle, so a request may find
     % it off and pay a cold start before the entry runs at all. The setup is not
     % part of the activity graph and never enters the series-parallel reduction:
     % it is prefixed to the composed law afterwards, as the mixture
     %   p * (setup THEN entry) + (1-p) * entry
     % which is again phase-type. See phSetupProb for p.
-    p = phSetupProb(self, lqn, eidx);
+    p = phSetupProb(self, lqn, eidx, m1);
     if p > GlobalConstants.FineTol
         [alpha_s, T_s] = phSetupLaw(lqn, lqn.parent(eidx));
         if ~isempty(T_s)
@@ -85,7 +103,12 @@ for e = 1:lqn.nentries
     ph.entryT{eidx} = T;
     ph.entrymean(eidx) = m1;
     ph.entryscv(eidx) = scv;
-    if entrysum > GlobalConstants.FineTol
+    if hostserial(eidx)
+        % only the non-host part of the entry overlaps: pres + r*(entrysum-pres) = m1
+        if entrysum - pres > GlobalConstants.FineTol
+            overlap(eidx) = min(1, max(0, (m1 - pres) / (entrysum - pres)));
+        end
+    elseif entrysum > GlobalConstants.FineTol
         overlap(eidx) = min(1, m1 / entrysum);
     end
 end
@@ -109,6 +132,13 @@ ph.calltime = zeros(lqn.nidx, lqn.nidx); % [caller task, called task] time per i
 ph.procresid = zeros(lqn.nidx, 1);
 ph.actthinkt = zeros(lqn.nidx, 1);
 ph.calltotal = zeros(lqn.nidx, 1);
+% The overlap SAVED on the processor and on each callee: a station charges its
+% demand in full, serial, so the layer holding it must take the saving back out
+% of the delay, or that layer's cycle is the serial sum and not the composed law.
+% Only an entry with an AND fork can save anything, so only those carry it: a
+% ratio of 1-eps elsewhere would subtract eps*calltime and cancel, see phDelayMean.
+ph.procsave = zeros(lqn.nidx, 1);
+ph.callsave = zeros(lqn.nidx, lqn.nidx); % [caller task, called task]
 
 for t = 1:lqn.ntasks
     tidx = lqn.tshift + t;
@@ -122,8 +152,20 @@ for t = 1:lqn.ntasks
         end
         ex = ph.execs{eidx};
         r = overlap(eidx);
+        sv = 0;
+        if any(isPostAnd(lqn.actsof{eidx}))
+            sv = 1 - r;
+        end
+        % a single-server host is charged serially, so it neither overlaps nor saves
+        rp = r;
+        svp = sv;
+        if hostserial(eidx)
+            rp = 1;
+            svp = 0;
+        end
         for aidx = lqn.actsof{eidx}
-            ph.procresid(tidx) = ph.procresid(tidx) + w * r * ex(aidx) * self.residt(aidx);
+            ph.procresid(tidx) = ph.procresid(tidx) + w * rp * ex(aidx) * self.residt(aidx);
+            ph.procsave(tidx) = ph.procsave(tidx) + w * svp * ex(aidx) * self.residt(aidx);
             ph.actthinkt(tidx) = ph.actthinkt(tidx) + w * r * ex(aidx) * lqn_act_thinktime(lqn, aidx);
             for cidx = lqn.callsof{aidx}
                 if lqn.calltype(cidx) ~= CallType.SYNC
@@ -136,6 +178,7 @@ for t = 1:lqn.ntasks
                 ph.ncalls(tidx, tgte) = ph.ncalls(tidx, tgte) + w * ex(aidx) * lqn.callproc_mean(cidx);
                 ph.calltime(tidx, tgtt) = ph.calltime(tidx, tgtt) + w * r * ex(aidx) * self.callservt(cidx);
                 ph.calltotal(tidx) = ph.calltotal(tidx) + w * r * ex(aidx) * self.callservt(cidx);
+                ph.callsave(tidx, tgtt) = ph.callsave(tidx, tgtt) + w * sv * ex(aidx) * self.callservt(cidx);
             end
         end
     end
@@ -145,6 +188,19 @@ self.ph = ph;
 end
 
 % ------------------------------------------------------------------------
+function tf = phSingleServerHost(lqn, eidx)
+% True when the processor of entry EIDX's task serves one job at a time, so the
+% branches of an AND fork cannot run on it concurrently. Declared multiplicity,
+% not maxmult: maxmult caps a host by its tasks' threads, and a fork adds threads.
+hidx = lqn.parent(lqn.parent(eidx));
+tf = false;
+if lqn.sched(hidx) == SchedStrategy.INF
+    return
+end
+m = lqn.mult(hidx);
+tf = isfinite(m) && m <= 1;
+end
+
 function law = callBurstLaw(self, lqn, ph, cidx)
 % Law of the total time one execution of the issuing activity spends in call
 % CIDX: the geometric compound, of mean LQN.CALLPROC_MEAN, of the response law
@@ -171,18 +227,13 @@ else
 end
 end
 
-function p = phSetupProb(self, lqn, eidx)
+function p = phSetupProb(self, lqn, eidx, m1)
 % Probability that a request for entry EIDX finds its task's thread powered off.
 %
-% A thread is released at a reply and starts a delay-off countdown D of mean d;
-% it powers off if D expires before the next request arrives, and a request that
-% arrives first cancels the countdown and pays nothing. With the idle interval I
-% seen by one thread,
-%
-%   p = P(D < I),  and for exponential D,  p = E[I] / (E[I] + d).
-%
-% The estimate of E[I] lives in lqn_setup_charge, which method 'default' calls
-% too, so the two methods charge the same cold start.
+% The mean cold start lives in lqn_setup_charge, the extra response time of the
+% task's thread pool as an M/M/k with setup and delayed-off servers, which method
+% 'default' calls too, so the two methods charge the same cold start. Here it is
+% evaluated at M1, the mean of the composed entry law before any setup.
 p = 0;
 tidx = lqn.parent(eidx);
 if ~isfield(lqn,'hassetup') || isempty(lqn.hassetup) || tidx > numel(lqn.hassetup) ...
@@ -195,9 +246,9 @@ if ~(d > GlobalConstants.FineTol) || ~(s > GlobalConstants.FineTol)
     return
 end
 % ONE closure for both methods: lqn_setup_charge returns p*s, so p is that over s.
-% It also answers p = 1 during construction, before the first solve has sized
-% tput or util: nothing has arrived, so the thread is down when the first does.
-p = min(1, max(0, lqn_setup_charge(self, lqn, tidx) / s));
+% It also answers p = 1 during construction, before the first layer solve:
+% nothing has arrived, so the thread is down when the first does.
+p = min(1, max(0, lqn_setup_charge(self, lqn, tidx, m1) / s));
 end
 
 function [alpha, T] = phSetupLaw(lqn, tidx)

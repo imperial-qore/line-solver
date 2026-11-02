@@ -4,6 +4,7 @@ Pass-and-swap (P&S) importance-sampling tools.
 Native Python port of the MATLAB pass-and-swap routines:
     pfqn_pas_nc     - exact microstate normalizing constant G_C of one
                      communicating class, given the per-station placement order.
+    pfqn_oi_is      - the same estimator with an empty swap graph (plain OI tandem).
     pfqn_pas_is     - auto-normalized importance-sampling estimate of the
                      normalizing constant G_C and mean queue lengths of a
                      closed two-station P&S / order-independent tandem with a
@@ -24,6 +25,7 @@ References:
 
 import numpy as np
 from typing import Callable, List, Optional, Sequence, Tuple, Union
+from line_solver.api.io.errors import LineInputError
 
 
 def _opt(options, name, default):
@@ -143,69 +145,11 @@ def pfqn_pas_is(N: Sequence[int],
     rng = np.random.default_rng(seed if seed is not None else None)
 
     ell = int(N.sum())
-    _, placeable = pas_placement(H)
-
     if ell == 0:
         return 1.0, 0.0, np.zeros((2, R))
 
-    # xi = [1, n_{1,0}, ..., n_{1,R-1}], or just [1] when the caller wants the
-    # constant alone -- the prefix-count coefficients are the bulk of the
-    # per-sample bookkeeping and G does not depend on them.
-    n_coef = R + 1 if want_qlen else 1
-    accum = np.zeros(n_coef)
-
-    for s in range(nsamples):
-        # ---- draw an ordering c from D (auto-normalized IS, generator IS_3) --
-        x = N.copy()
-        c = np.zeros(ell, dtype=int)
-        logp = 0.0
-        for ppos in range(ell):
-            avail = placeable(x)
-            na = avail.size
-            if na == 0:
-                raise RuntimeError('swap graph induces no feasible ordering '
-                                   '(cyclic placement order).')
-            pick = int(avail[rng.integers(na)])
-            c[ppos] = pick
-            logp -= np.log(na)
-            x[pick] -= 1
-        p_c = np.exp(logp)
-
-        # ---- station-1 prefix balance and class counts up to each cut --------
-        Phi1 = np.ones(ell + 1)
-        cnt1 = np.zeros((ell + 1, R)) if want_qlen else None
-        occ = np.zeros(R)
-        phi = 1.0
-        for k in range(1, ell + 1):
-            cls = c[k - 1]
-            occ[cls] += 1
-            phi = phi / mu[0](occ)
-            Phi1[k] = phi
-            if want_qlen:
-                cnt1[k, :] = occ
-
-        # ---- station-2 reversed-suffix balance B2[k] at cut k ---------------
-        # B2[k] = Phi_2(reverse(c[k:])); B2[ell] = 1 (empty suffix).
-        B2 = np.ones(ell + 1)
-        occ2 = np.zeros(R)
-        phi = 1.0
-        for pos in range(ell, 0, -1):   # pos = ell..1 -> reversed suffix c[ell..pos]
-            cls = c[pos - 1]
-            occ2[cls] += 1
-            phi = phi / mu[1](occ2)
-            B2[pos - 1] = phi
-
-        # ---- split-convolution sample value for every coefficient -----------
-        sv = np.zeros(n_coef)
-        for k in range(ell + 1):
-            w = Phi1[k] * B2[k]
-            sv[0] += w                  # xi = 1
-            if want_qlen and k > 0:
-                sv[1:] += w * cnt1[k, :]  # xi = n_{1,r}
-        accum += sv / p_c
-
-        if verbose and nsamples >= 10 and (s + 1) % max(1, nsamples // 10) == 0:
-            print('pfqn_pas_is: %d/%d samples' % (s + 1, nsamples))
+    P, _ = pas_placement(H)
+    accum = _ordering_is(N, mu, P, nsamples, rng, want_qlen, verbose, 'pfqn_pas_is')
 
     est = accum / nsamples
     G = float(est[0])
@@ -216,6 +160,178 @@ def pfqn_pas_is(N: Sequence[int],
             Q[0, :] = est[1:] / G
         Q[1, :] = N - Q[0, :]
     return G, lG, Q
+
+
+def pfqn_oi_is(N: Sequence[int],
+               mu: Union[Callable, List[Callable]],
+               options=None) -> Tuple[float, float, np.ndarray]:
+    """Importance-sampling (IS) estimate of the normalizing constant of a closed
+    two-station order-independent (OI) tandem.
+
+    This is pfqn_pas_is with an EMPTY swap graph: it does not restrict the
+    sampled orderings to a pass-and-swap communicating class but samples over
+    ALL microstates (every ordering of the present jobs is feasible), thereby
+    recovering the plain OI normalizing constant of pfqn_ncoi by Monte Carlo.
+
+    Two OI stations (0 = upstream, 1 = downstream) hold all N jobs (no delay).
+    Writing Phi_m for the balanced-fairness balance function of station m,
+    G = sum_{c in D} sum_{k=0}^{ell} Phi_1(c[:k]) Phi_2(reverse(c[k:])), with
+    Phi_m(q) = prod_p 1/mu_m(n(q[:p])) and n(.) the per-class COUNT vector of
+    the prefix. Orderings are drawn by placing a uniformly random present class
+    at each step (auto-normalized IS); E[xi] = G[xi]/G[1] reuses the same
+    samples, and xi = class-r count in the prefix gives the station-1 mean
+    queue length of class r.
+
+    Parameters
+    ----------
+    N : (R,) closed population vector (the macrostate), finite.
+    mu : list of exactly two callables; mu[m](n) is the total OI rank rate of
+        station m for the per-class occupancy (count) vector n (R,).
+    options : dict or options object; fields ``samples`` (default 1e4),
+        ``seed`` (optional), ``verbose`` (default False), ``qlen`` (default
+        True; False estimates ONLY G and returns Q as zeros).
+
+    Returns
+    -------
+    (G, lG, Q) : IS estimate of the OI normalizing constant, its log, and the
+        (2, R) mean per-class queue lengths (Q[1] = N - Q[0]).
+
+    References
+    ----------
+    Original MATLAB: matlab/src/api/pfqn/pfqn_oi_is.m
+    """
+    if callable(mu):
+        mu = [mu]
+    mu = list(mu)
+    if len(mu) != 2:
+        raise ValueError('pfqn_oi_is models a two-station OI tandem: '
+                         'mu must have exactly two rate functions.')
+
+    Nf = np.asarray(N, dtype=float).ravel()
+    if np.any(~np.isfinite(Nf)):
+        raise ValueError('pfqn_oi_is requires finite (closed) populations.')
+    N = np.round(Nf).astype(int)
+    R = N.size
+
+    nsamples = int(round(_opt(options, 'samples', 10000)))
+    seed = _opt(options, 'seed', None)
+    verbose = bool(_opt(options, 'verbose', False))
+    want_qlen = bool(_opt(options, 'qlen', True))
+    rng = np.random.default_rng(seed if seed is not None else None)
+
+    ell = int(N.sum())
+    if ell == 0:
+        return 1.0, 0.0, np.zeros((2, R))
+
+    # OI: every present class is placeable (no precedence closure)
+    accum = _ordering_is(N, mu, None, nsamples, rng, want_qlen, verbose, 'pfqn_oi_is')
+
+    est = accum / nsamples
+    G = float(est[0])
+    lG = float(np.log(G)) if G > 0 else -np.inf
+    Q = np.zeros((2, R))
+    if want_qlen:
+        if G > 0:
+            Q[0, :] = est[1:] / G
+        Q[1, :] = N - Q[0, :]
+    return G, lG, Q
+
+
+# Upper bound on the floats held by one batch's (B, ell+1, R) prefix-count array.
+_IS_BATCH_FLOATS = 4_000_000
+
+
+def _ordering_is(N, mu, P, nsamples, rng, want_qlen, verbose, name):
+    """Sample-an-ordering IS core shared by pfqn_pas_is and pfqn_oi_is.
+
+    Draws ``nsamples`` orderings in batches and returns the accumulated sample
+    values of xi = [1, n_{1,0}, ..., n_{1,R-1}] (or [1] alone when
+    ``want_qlen`` is False), each divided by its proposal probability.
+
+    At each placement step a class is drawn uniformly among the placeable ones:
+    present, and (when P is the precedence closure) with no still-present
+    predecessor. The ordering is drawn identically whether or not ``want_qlen``
+    is set, so G is the same to the last bit either way.
+
+    Writing n_k for the class counts of the prefix c[:k], the two balance
+    functions are Phi_1(c[:k]) = prod_{j=1..k} 1/mu_0(n_j) and
+    Phi_2(reverse(c[k:])) = prod_{j=k..ell-1} 1/mu_1(N - n_j), since the j-th
+    prefix of the reversed suffix holds N - n_j jobs. Each rate function is
+    therefore evaluated once per DISTINCT count vector met in the batch, not
+    2*(ell+1) times per sample: the per-sample Python loop made method
+    'sampling' take minutes on a 6-job tandem.
+    """
+    N = np.asarray(N, dtype=int).ravel()
+    R = N.size
+    ell = int(N.sum())
+    n_coef = R + 1 if want_qlen else 1
+    accum = np.zeros(n_coef)
+    batch = max(1, min(nsamples, _IS_BATCH_FLOATS // ((ell + 1) * R)))
+
+    # Mixed-radix code of a count vector, exact while prod(N_r + 1) fits int64;
+    # otherwise distinct vectors are found row-wise.
+    radix = N + 1
+    use_code = float(np.sum(np.log2(radix.astype(float)))) < 62
+    strides = np.concatenate(([1], np.cumprod(radix[:-1]))).astype(np.int64)
+    memos = [{}, {}]
+
+    def inv_rates(m, counts):
+        # counts: (S, ell, R) -> (S, ell) of 1/mu_m, mu_m evaluated per distinct row
+        flat = counts.reshape(-1, R)
+        if use_code:
+            keys = flat.astype(np.int64) @ strides
+            uniq, first, inv = np.unique(keys, return_index=True, return_inverse=True)
+            memo = memos[m]
+            vals = np.empty(uniq.size)
+            for u in range(uniq.size):
+                key = int(uniq[u])
+                v = memo.get(key)
+                if v is None:
+                    v = 1.0 / mu[m](flat[first[u]].astype(float))
+                    memo[key] = v
+                vals[u] = v
+        else:
+            uniq, inv = np.unique(flat, axis=0, return_inverse=True)
+            vals = np.array([1.0 / mu[m](row.astype(float)) for row in uniq])
+        return vals[np.asarray(inv).ravel()].reshape(counts.shape[:2])
+
+    done = 0
+    while done < nsamples:
+        S = min(batch, nsamples - done)
+        rows = np.arange(S)
+        X = np.tile(N, (S, 1))
+        C = np.empty((S, ell), dtype=int)
+        logp = np.zeros(S)
+        for ppos in range(ell):
+            mask = X > 0
+            if P is not None:
+                mask &= (X @ P == 0)
+            na = mask.sum(axis=1)
+            if np.any(na == 0):
+                raise LineInputError('swap graph induces no feasible ordering '
+                                     '(cyclic placement order).', error_id='LINE:input:Model')
+            u = rng.integers(na)
+            pick = np.argmax(np.cumsum(mask, axis=1) > u[:, None], axis=1)
+            C[:, ppos] = pick
+            logp -= np.log(na)
+            X[rows, pick] -= 1
+
+        # cnt[:, k, :] = class counts of the prefix c[:k], k = 0..ell
+        cnt = np.zeros((S, ell + 1, R), dtype=int)
+        cnt[:, 1:, :] = np.cumsum(np.eye(R, dtype=int)[C], axis=1)
+        Phi1 = np.ones((S, ell + 1))
+        Phi1[:, 1:] = np.cumprod(inv_rates(0, cnt[:, 1:, :]), axis=1)
+        B2 = np.ones((S, ell + 1))
+        B2[:, :ell] = np.cumprod(inv_rates(1, N - cnt[:, :ell, :])[:, ::-1], axis=1)[:, ::-1]
+
+        w = Phi1 * B2 * np.exp(-logp)[:, None]
+        accum[0] += w.sum()
+        if want_qlen:
+            accum[1:] += np.einsum('sk,skr->r', w[:, 1:], cnt[:, 1:, :])
+        done += S
+        if verbose:
+            print('%s: %d/%d samples' % (name, done, nsamples))
+    return accum
 
 
 def _pas_swap_local(c: List[int], p: int, G) -> Tuple[List[int], int]:

@@ -156,7 +156,7 @@ for i = 1:M
             %             + (x_j/x_k)*ds_k/dx_m*a                   (l in class m)
             %             + (x_j/x_k)*s_k*da/dxi                    (l in station)
             if nservers(i) > 1
-                line_error(mfilename,'Multi-server GPS stations are not supported yet.');
+                line_error('LINE:unsupported:MultiServer', mfilename,'Multi-server GPS stations are not supported yet.');
             end
             stblk = q_indices(i,1):(q_indices(i,K) + Kic(i,K) - 1);
             xk = zeros(K,1); vk = zeros(K,1); blk_k = cell(K,1);

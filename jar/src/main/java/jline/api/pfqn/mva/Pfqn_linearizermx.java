@@ -155,12 +155,10 @@ public final class Pfqn_linearizermx {
 
         if (nservers.elementMax() == 1.0) {
             Ret.pfqnAMVA res;
-            if ("lin".equals(method)) {
-                res = Pfqn_linearizer.pfqn_linearizer(Dc, Nclosed, Zclosed, type, tol, maxiter, QN0c);
-            } else if ("gflin".equals(method)) {
+            if ("gflin".equals(method)) {
                 double linAlpha = 2.0;
                 res = Pfqn_gflinearizer.pfqn_gflinearizer(Dc, Nclosed, Zclosed, type, tol, maxiter, linAlpha, QN0c);
-            } else {
+            } else if ("egflin".equals(method)) {
                 // Extended General Form Linearizer
                 Matrix alphaM = new Matrix(1, Nclosed.getNumCols());
                 // see _kb/03-api-layer.md for rationale
@@ -168,6 +166,9 @@ public final class Pfqn_linearizermx {
                     alphaM.set(i, 0.6 + 1.4 * FastMath.exp(-8 * FastMath.exp(-0.8 * Nclosed.get(i))));
                 }
                 res = Pfqn_egflinearizer.pfqn_egflinearizer(Dc, Nclosed, Zclosed, type, tol, maxiter, alphaM, QN0c);
+            } else {
+                // 'lin', 'default' and any unrecognised method: standard linearizer (pfqn_linearizermx.m)
+                res = Pfqn_linearizer.pfqn_linearizer(Dc, Nclosed, Zclosed, type, tol, maxiter, QN0c);
             }
             QNc = res.Q;
             UNc = res.U;

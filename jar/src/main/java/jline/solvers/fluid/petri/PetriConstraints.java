@@ -32,6 +32,15 @@ public final class PetriConstraints {
     public List<String> label = new ArrayList<String>();
     /** {@code cover[r][s]} is true where row r caps coordinate s. */
     public boolean[][] cover;
+    /**
+     * True for the EMPTY-level row -f &lt;= 0 of a fluid place, whose multiplier gates the withdrawals
+     * (flows out of it and negative impulses) rather than the deposits. A token drain slows with the
+     * marking through min(), so a token place empties asymptotically; a fluid drain runs at its full
+     * rate down to zero, so the lower bound needs a row of its own.
+     */
+    public boolean[] lower;
+    /** True for a bound of a fluid place. */
+    public boolean[] fluid;
 
     private PetriConstraints() {}
 
@@ -113,18 +122,52 @@ public final class PetriConstraints {
                 idx.add(i);
             }
         }
+        List<double[]> kRows = new ArrayList<double[]>();
+        List<Double> kB = new ArrayList<Double>();
+        List<String> kLab = new ArrayList<String>();
+        List<Boolean> kLower = new ArrayList<Boolean>();
+        for (int i : idx) {
+            kRows.add(rows.get(i));
+            kB.add(bs.get(i));
+            kLab.add(labels.get(i));
+            kLower.add(Boolean.FALSE);
+        }
+        int ntok = kRows.size();
+        // Fluid places: the capacity row f <= B throttles the inflow legs, the empty-level row -f <= 0 the outflow.
+        for (int q = 0; q < t.nf; q++) {
+            int slot = t.fluidSlot[q];
+            if (Double.isFinite(t.fluidCap[q])) {
+                double[] row = new double[t.nstate];
+                row[slot] = 1.0;
+                kRows.add(row);
+                kB.add(t.fluidCap[q]);
+                kLab.add("fluid capacity " + fmt(t.fluidCap[q]) + " of place " + t.fluidName[q]);
+                kLower.add(Boolean.FALSE);
+            }
+            double[] row = new double[t.nstate];
+            row[slot] = -1.0;
+            kRows.add(row);
+            kB.add(0.0);
+            kLab.add("empty level of fluid place " + t.fluidName[q]);
+            kLower.add(Boolean.TRUE);
+        }
+        int nrow = kRows.size();
         PetriConstraints con = new PetriConstraints();
-        con.A = new Matrix(idx.size(), t.nstate);
-        con.b = new double[idx.size()];
-        con.cover = new boolean[idx.size()][t.nstate];
-        for (int r = 0; r < idx.size(); r++) {
-            double[] row = rows.get(idx.get(r));
+        con.A = new Matrix(nrow, t.nstate);
+        con.b = new double[nrow];
+        con.cover = new boolean[nrow][t.nstate];
+        con.lower = new boolean[nrow];
+        con.fluid = new boolean[nrow];
+        for (int r = 0; r < nrow; r++) {
+            double[] row = kRows.get(r);
             for (int s = 0; s < t.nstate; s++) {
                 con.A.set(r, s, row[s]);
-                con.cover[r][s] = row[s] > 0.0;
+                con.cover[r][s] = row[s] != 0.0;
             }
-            con.b[r] = bs.get(idx.get(r));
-            con.label.add(labels.get(idx.get(r)));
+            con.b[r] = kB.get(r);
+            con.label.add(kLab.get(r));
+            con.lower[r] = kLower.get(r);
+            con.fluid[r] = r >= ntok;
         }
         return con;
     }

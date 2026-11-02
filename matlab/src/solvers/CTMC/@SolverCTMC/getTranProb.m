@@ -2,8 +2,8 @@ function [Pi_t, SSnode] = getTranProb(self, node)
 % [PI_T, SSNODE] = GETTRANPROBSTATE(NODE)
 
 
-if isfield(self.options,'lang') && strcmp(self.options.lang,'cpp')
-    [Pi_t, SSnode] = CPPLINE.tranProb(self.name, self.model, self.options, node.index, false);
+[served, Pi_t, SSnode] = LineBackend.serve(self, 'ctmcGetTranProb', node);
+if served
     return
 end
 
@@ -35,6 +35,6 @@ if isfield(options,'timespan')  && isfinite(options.timespan(2))
     end
     Pi_t = [t, pi_t];
 else
-    line_error(mfilename,'getTranProb in SolverCTMC requires to specify a finite timespan T, e.g., SolverCTMC(model,''timespan'',[0,T]).');
+    line_error('LINE:input:Option', mfilename,'getTranProb in SolverCTMC requires to specify a finite timespan T, e.g., SolverCTMC(model,''timespan'',[0,T]).');
 end
 end

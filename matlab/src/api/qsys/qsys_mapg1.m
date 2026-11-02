@@ -98,13 +98,21 @@ m1 = moments(1);
 
 if length(moments) >= 3
     % Use APH from 3 moments for best accuracy
+    % BuTools refuses infeasible moments with an id-less error(); an error with
+    % an identifier is a runtime fault and is rethrown, not fallen back from
     try
         [sigma, S] = APHFrom3Moments(moments(1:3));
-    catch
+    catch ME
+        if ~isempty(ME.identifier)
+            rethrow(ME);
+        end
         % Fallback to 2-phase PH
         try
             [sigma, S] = PH2From3Moments(moments(1:3));
-        catch
+        catch ME2
+            if ~isempty(ME2.identifier)
+                rethrow(ME2);
+            end
             % Ultimate fallback to exponential
             [sigma, S] = createExponentialPH(m1);
         end

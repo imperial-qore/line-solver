@@ -5,6 +5,8 @@
 
 package jline.lang;
 
+import jline.io.ErrorId;
+import jline.io.LineUnsupportedException;
 import static jline.GlobalConstants.Inf;
 
 import jline.GlobalConstants;
@@ -64,6 +66,7 @@ import static jline.api.sn.SnHasLCFS.snHasLCFS;
 import static jline.api.sn.SnHasLCFSPR.snHasLCFSPR;
 import static jline.api.sn.SnHasLEPT.snHasLEPT;
 import static jline.api.sn.SnHasLJF.snHasLJF;
+import static jline.api.sn.SnHasLPS.snHasLPS;
 import static jline.api.sn.SnHasMultiChain.snHasMultiChain;
 import static jline.api.sn.SnHasMultiClassFCFS.snHasMultiClassFCFS;
 import static jline.api.sn.SnHasMultiClassHeterFCFS.snHasMultiClassHeterFCFS;
@@ -73,6 +76,7 @@ import static jline.api.sn.SnHasPS.snHasPS;
 import static jline.api.sn.SnHasPSPRIO.snHasPSPRIO;
 import static jline.api.sn.SnHasProductForm.snHasProductForm;
 import static jline.api.sn.SnHasSEPT.snHasSEPT;
+import static jline.api.sn.SnHasSETF.snHasSETF;
 import static jline.api.sn.SnHasSIRO.snHasSIRO;
 import static jline.api.sn.SnHasSJF.snHasSJF;
 import static jline.api.sn.SnHasSingleChain.snHasSingleChain;
@@ -131,6 +135,10 @@ public class Network extends Model implements Copyable {
     private FeatureSet usedFeatures;
     public List<Node> nodes;
     private boolean hasStruct;
+    // true when sn.rtorig was rebuilt from rtnodes (no link()), so explicit ClassSwitch rows carry the switch folded in
+    private boolean rtorigFromRtnodes;
+    // set by setService/setArrival once a struct exists; getStruct then refreshes the rates in place (MATLAB ratesDirty)
+    private boolean ratesDirty = false;
     public boolean isFJAugmented = false; // true on FJ tag-augmented copies (see ModelAdapter.fjtag)
     public List<Integer> fjAuxClasses = new ArrayList<Integer>(); // 0-based indices of the MMT auxiliary OPEN classes (see ModelAdapter.mmt), source of sn.fjauxclass
     private NetworkStruct sn;
@@ -569,6 +577,19 @@ public class Network extends Model implements Copyable {
         return model;
     }
 
+    /**
+     * Creates a tandem network of single-server FCFS queues.
+     *
+     * @param lambda arrival rate matrix [1 x R]
+     * @param D service time matrix [M x R]
+     * @return configured tandem FCFS network
+     */
+    public static Network tandemFcfs(Matrix lambda, Matrix D) {
+        Matrix S = new Matrix(D.getNumRows(), 1, D.getNumRows());
+        S.fill(1.0);
+        return tandemFcfs(lambda, D, S);
+    }
+
     public static Network tandemFcfs(Matrix lambda, Matrix D, Matrix S) {
         int M = D.getNumRows();
         SchedStrategy[] strategy = new SchedStrategy[M];
@@ -637,6 +658,19 @@ public class Network extends Model implements Copyable {
         return Network.tandem(lambda, Dnew, strategy, Snew);
     }
 
+    /**
+     * Creates a tandem network of single-server PS queues.
+     *
+     * @param lambda arrival rate matrix [1 x R]
+     * @param D service time matrix [M x R]
+     * @return configured tandem PS network
+     */
+    public static Network tandemPs(Matrix lambda, Matrix D) {
+        Matrix S = new Matrix(D.getNumRows(), 1, D.getNumRows());
+        S.fill(1.0);
+        return tandemPs(lambda, D, S);
+    }
+
     public static Network tandemPs(Matrix lambda, Matrix D, Matrix S) {
         int M = D.getNumRows();
         SchedStrategy[] strategy = new SchedStrategy[M];
@@ -697,6 +731,31 @@ public class Network extends Model implements Copyable {
     }
 
     /**
+     * Creates an open cluster with RAND dispatching and one server per queue.
+     *
+     * @param lambda arrival rate matrix [1 x R]
+     * @param D service time matrix [M x R]
+     * @param strategy per-server scheduling strategies (length M)
+     * @return configured open cluster model
+     */
+    public static Network cluster(Matrix lambda, Matrix D, SchedStrategy[] strategy) {
+        return cluster(lambda, D, strategy, null, RoutingStrategy.RAND);
+    }
+
+    /**
+     * Creates an open cluster with RAND dispatching.
+     *
+     * @param lambda arrival rate matrix [1 x R]
+     * @param D service time matrix [M x R]
+     * @param strategy per-server scheduling strategies (length M)
+     * @param S server count matrix [M x 1]
+     * @return configured open cluster model
+     */
+    public static Network cluster(Matrix lambda, Matrix D, SchedStrategy[] strategy, Matrix S) {
+        return cluster(lambda, D, strategy, S, RoutingStrategy.RAND);
+    }
+
+    /**
      * Creates an open cluster network: Source -> Dispatcher (Router) -> Servers -> Sink.
      *
      * <p>The dispatcher is a {@link Router} that distributes incoming jobs to the M parallel
@@ -749,11 +808,34 @@ public class Network extends Model implements Copyable {
     }
 
     /**
-     * Creates an open FCFS cluster with one server per queue.
+     * Creates an open FCFS cluster with RAND dispatching and one server per queue.
      *
-     * @param lambda      arrival rate matrix [1 x R]
-     * @param D           service time matrix [M x R]
-     * @param S           server count matrix [M x 1]
+     * @param lambda arrival rate matrix [1 x R]
+     * @param D      service time matrix [M x R]
+     * @return configured open cluster with FCFS servers
+     */
+    public static Network clusterFcfs(Matrix lambda, Matrix D) {
+        return clusterFcfs(lambda, D, null, RoutingStrategy.RAND);
+    }
+
+    /**
+     * Creates an open FCFS cluster with RAND dispatching.
+     *
+     * @param lambda arrival rate matrix [1 x R]
+     * @param D service time matrix [M x R]
+     * @param S server count matrix [M x 1]
+     * @return configured open cluster with FCFS servers
+     */
+    public static Network clusterFcfs(Matrix lambda, Matrix D, Matrix S) {
+        return clusterFcfs(lambda, D, S, RoutingStrategy.RAND);
+    }
+
+    /**
+     * Creates an open FCFS cluster.
+     *
+     * @param lambda arrival rate matrix [1 x R]
+     * @param D service time matrix [M x R]
+     * @param S server count matrix [M x 1]
      * @param dispatching dispatching policy applied at the router
      * @return configured open cluster with FCFS servers
      */
@@ -781,6 +863,17 @@ public class Network extends Model implements Copyable {
     }
 
     /**
+     * Creates an open PS cluster with RAND dispatching and one server per queue.
+     *
+     * @param lambda arrival rate matrix [1 x R]
+     * @param D service time matrix [M x R]
+     * @return configured open cluster with single-server PS queues
+     */
+    public static Network clusterPs(Matrix lambda, Matrix D) {
+        return clusterPs(lambda, D, RoutingStrategy.RAND);
+    }
+
+    /**
      * Creates an open PS cluster with one server per queue.
      *
      * @param lambda      arrival rate matrix [1 x R]
@@ -793,6 +886,33 @@ public class Network extends Model implements Copyable {
         Matrix S = new Matrix(M, 1, M);
         S.fill(1.0);
         return Network.clusterPs(lambda, D, S, dispatching);
+    }
+
+    /**
+     * Creates a closed cluster with RAND dispatching and one server per queue.
+     *
+     * @param N per-class population matrix [1 x R]
+     * @param Z per-class think time matrix [1 x R]
+     * @param D service time matrix [M x R]
+     * @param strategy per-server scheduling strategies (length M)
+     * @return configured closed cluster model
+     */
+    public static Network clusterClosed(Matrix N, Matrix Z, Matrix D, SchedStrategy[] strategy) {
+        return clusterClosed(N, Z, D, strategy, null, RoutingStrategy.RAND);
+    }
+
+    /**
+     * Creates a closed cluster with RAND dispatching.
+     *
+     * @param N per-class population matrix [1 x R]
+     * @param Z per-class think time matrix [1 x R]
+     * @param D service time matrix [M x R]
+     * @param strategy per-server scheduling strategies (length M)
+     * @param S server count matrix [M x 1]
+     * @return configured closed cluster model
+     */
+    public static Network clusterClosed(Matrix N, Matrix Z, Matrix D, SchedStrategy[] strategy, Matrix S) {
+        return clusterClosed(N, Z, D, strategy, S, RoutingStrategy.RAND);
     }
 
     /**
@@ -1383,7 +1503,7 @@ public class Network extends Model implements Copyable {
     public List<Chain> getChains() {
         NetworkStruct sn = this.getStruct();
         chains.clear();
-        for (int c = 0; c < sn.chains.getNumElements(); c++) {
+        for (int c = 0; c < sn.nchains; c++) {
             List<JobClass> chainClasses = new ArrayList<>();
             Matrix inchain_c = sn.inchain.get(c);
             for (int idx = 0; idx < inchain_c.length(); idx++) {
@@ -1392,7 +1512,7 @@ public class Network extends Model implements Copyable {
                     chainClasses.add(this.jobClasses.get(r));
                 }
             }
-            chains.add(new Chain("Chain" + c, chainClasses, this.stations));
+            chains.add(new Chain("Chain" + (c + 1), chainClasses, this.stations));
         }
         return chains;
     }
@@ -1428,7 +1548,7 @@ public class Network extends Model implements Copyable {
     public int getClassChainIndex(JobClass jobClass) {
         NetworkStruct sn = this.getStruct();
         int target = jobClass.getIndex() - 1;
-        for (int c = 0; c < sn.chains.getNumElements(); c++) {
+        for (int c = 0; c < sn.nchains; c++) {
             Matrix inchain_c = sn.inchain.get(c);
             for (int idx = 0; idx < inchain_c.length(); idx++) {
                 if ((int) inchain_c.get(idx) == target) return c;
@@ -1585,6 +1705,17 @@ public class Network extends Model implements Copyable {
 
     public void setHasStruct(boolean hasStruct) {
         this.hasStruct = hasStruct;
+    }
+
+    /**
+     * Marks the rates of the cached struct as stale after a service or arrival process was
+     * replaced, so the next {@link #getStruct} refreshes them in place instead of returning the
+     * old ones. A no-op while no struct exists, since the full build reads the node objects anyway.
+     */
+    public void markRatesDirty() {
+        if (this.hasStruct) {
+            this.ratesDirty = true;
+        }
     }
 
     public boolean getAllowReplace() {
@@ -3273,16 +3404,34 @@ public class Network extends Model implements Copyable {
         return this.getStruct(true);
     }
 
+    /**
+     * Returns the CTMC state space of this network, as MATLAB's model.stateSpace().
+     * The result is not cached: use SolverCTMC(model).getStateSpace() to reuse it.
+     *
+     * @return the joint and per-node state spaces
+     */
+    public jline.solvers.ctmc.SolverCTMC.StateSpace getStateSpace() {
+        return new jline.solvers.ctmc.SolverCTMC(this).getStateSpace();
+    }
+
+    /** Alias of {@link #getStateSpace()}. */
+    public jline.solvers.ctmc.SolverCTMC.StateSpace stateSpace() {
+        return this.getStateSpace();
+    }
+
     public void setStruct(NetworkStruct sn) {
         this.sn = sn;
     }
 
     public NetworkStruct getStruct(boolean wantInitialState) {
-        if (!this.hasStruct) {
+        boolean rebuilt = !this.hasStruct;
+        if (rebuilt) {
             refreshStruct(true);
             if (GlobalConstants.getVerbose() == VerboseLevel.DEBUG) {
                 this.sn.print();
             }
+        } else if (this.ratesDirty) {
+            refreshProcesses();
         }
 
         if (wantInitialState) {
@@ -3290,6 +3439,15 @@ public class Network extends Model implements Copyable {
             // If getState returns null due to recursion protection, skip state initialization for now
             if (state == null && this.initializingState) {
                 // State initialization is in progress, skip for now
+            }
+        }
+
+        // THE STRUCT'S CONTRACT, checked once per build in debug mode: see SnContract.
+        if (rebuilt && jline.api.sn.SnContractValidate.requested()) {
+            List<String> violations = jline.api.sn.SnContractValidate.validate(this.sn);
+            if (!violations.isEmpty()) {
+                line_warning("getStruct", "The NetworkStruct of model %s violates sn_contract:\n  %s\n",
+                        this.getName(), String.join("\n  ", violations));
             }
         }
 
@@ -3758,6 +3916,10 @@ public class Network extends Model implements Copyable {
                             setUsedLangFeature("Inhibiting");
                         }
                     }
+                    // Fluid arcs without a fluid place still need a solver that reads them, so they raise FluidPlace too.
+                    if (((Transition) n).hasFluidArcs()) {
+                        setUsedLangFeature("FluidPlace");
+                    }
                 } else if (n instanceof Place) {
                     setUsedLangFeature("Storage");
                     setUsedLangFeature("Linkage");
@@ -3765,6 +3927,11 @@ public class Network extends Model implements Copyable {
                     if (((Place) n).isQueueing()) {
                         // see _kb/04-networkstruct.md (Node/process construction notes: getUsedLangFeatures) for rationale
                         setUsedLangFeature("QueueingPlace");
+                    }
+                    // A fluid place (FSPN) holds a real level that only solvers declaring FluidPlace read; every
+                    // other solver would answer the token net alone and drop the fluid without a word.
+                    if (((Place) n).isFluid()) {
+                        setUsedLangFeature("FluidPlace");
                     }
                 }
             }
@@ -4068,6 +4235,10 @@ public class Network extends Model implements Copyable {
         return snHasLJF(getStruct());
     }
 
+    public boolean hasLPS() {
+        return snHasLPS(getStruct());
+    }
+
     public boolean hasMultiChain() {
         return snHasMultiChain(getStruct());
     }
@@ -4124,6 +4295,10 @@ public class Network extends Model implements Copyable {
 
     public boolean hasSEPT() {
         return snHasSEPT(getStruct());
+    }
+
+    public boolean hasSETF() {
+        return snHasSETF(getStruct());
     }
 
     public boolean hasSIRO() {
@@ -4372,7 +4547,16 @@ public class Network extends Model implements Copyable {
                 }
             }
 
-            if (!hasOutgoing) {
+            // Absorbing only if jobs can ENTER from elsewhere: a station nothing else routes to and that routes only to
+            // itself (e.g. a single-queue re-entrant line cycling through classes) is a closed recurrent class (MATLAB isRoutingErgodic)
+            boolean hasIncoming = false;
+            for (int j = 0; j < I; j++) {
+                if (j != idx && adjMatrix.get(j, idx) > 0) {
+                    hasIncoming = true;
+                    break;
+                }
+            }
+            if (!hasOutgoing && hasIncoming) {
                 // No outgoing transitions except possibly self-loop
                 // Check if there's routing defined for this node
                 boolean hasRouting = false;
@@ -4814,11 +4998,8 @@ public class Network extends Model implements Copyable {
             }
         }
 
-        try {
-            this.initFromMarginal(n);
-        } catch (Exception e) {
-            this.initDefault();
-        }
+        // no fallback to initDefault, as MATLAB initFromAvgQLen: an invalid marginal is an error
+        this.initFromMarginal(n);
     }
 
     public void initFromAvgTable(NetworkAvgTable nt) {
@@ -5215,8 +5396,15 @@ public class Network extends Model implements Copyable {
 
         // see _kb/04-networkstruct.md (Routing-matrix validation) for rationale
         if (!isReset && connections != null && !connections.isEmpty() && connections.elementSum() > 0) {
-            line_warning(mfilename(new Object() {
-            }), "The Network.link method cannot be used after calling the addLink() method. Use Node.setProbRouting instead to configure routing probabilities.");
+            if (this.csMatrix == null) {
+                // link() records csMatrix through setRouting, so edges without it came from addLink()
+                line_warning(mfilename(new Object() {
+                }), "The Network.link method cannot be used after calling the addLink() method. Use Node.setProbRouting instead to configure routing probabilities.");
+            } else {
+                // a second link(P) after a struct reset replaces the first topology, as relink(P) does (MATLAB link.m)
+                resetNetwork();
+                this.hasStruct = false;
+            }
         }
         
         sanitize();
@@ -5466,10 +5654,25 @@ public class Network extends Model implements Copyable {
      * @return array containing [loggersBefore, loggersAfter] as List arrays
      */
     public List<Logger>[] linkAndLog(RoutingMatrix P, boolean[] isNodeLogged, String logPath) {
+        return linkAndLog(P, isNodeLogged, logPath, false);
+    }
+
+    /**
+     * Links the network with logging capability, as {@link #linkAndLog(RoutingMatrix, boolean[], String)}.
+     *
+     * @param P            the routing matrix
+     * @param isNodeLogged boolean array indicating which nodes should be logged
+     * @param logPath      path where log files will be stored (optional, uses existing logPath if null)
+     * @param keepState    true when the caller logs a copy of an initialized model on purpose, so that
+     *                     the logged run starts from its state (the SolverJMT samplers and CDF getters);
+     *                     it silences the warning about an initialized state
+     * @return array containing [loggersBefore, loggersAfter] as List arrays
+     */
+    public List<Logger>[] linkAndLog(RoutingMatrix P, boolean[] isNodeLogged, String logPath, boolean keepState) {
         // Reset struct to regenerate with loggers
         this.resetStruct();
 
-        if (this.hasState) {
+        if (this.hasState && !keepState) {
             // In MATLAB version this throws an error, but here we'll just warn
             line_warning(mfilename(new Object() {
             }), "The network state should be reset before calling linkAndLog.");
@@ -5705,6 +5908,11 @@ public class Network extends Model implements Copyable {
     // ========================================================================
 
     public void refreshCapacity() {
+        // A capacity setter (e.g. Station.setChainCapacity) resets the struct; a full rebuild then refreshes capacity too.
+        if (this.sn == null) {
+            getStruct(false);
+            return;
+        }
         int M = this.stations.size();
         int K = this.jobClasses.size();
         int C = this.sn.nchains;
@@ -6092,6 +6300,7 @@ public class Network extends Model implements Copyable {
                 rtorigMap.put(fromClass, innerMap);
             }
             this.sn.rtorig = rtorigMap;
+            this.rtorigFromRtnodes = true;
         }
     }
 
@@ -6385,6 +6594,24 @@ public class Network extends Model implements Copyable {
                         }
                         cacheParam.retrievalSystemQueueIndices.put(jobClass, newRetrievalSystemQueueIndices);
                     }
+                    // Solved hit/miss/delayed-hit/latency read back off the node, as MATLAB
+                    // refreshLocalVars does; empty until a solver has written them.
+                    CacheClassSwitcher cacheServer = cache.getCacheServer();
+                    if (cacheServer.actualHitProb != null && !cacheServer.actualHitProb.isEmpty()) {
+                        cacheParam.actualhitprob = cacheServer.actualHitProb.copy();
+                        if (cacheServer.actualMissProb != null && !cacheServer.actualMissProb.isEmpty()) {
+                            cacheParam.actualmissprob = cacheServer.actualMissProb.copy();
+                        }
+                    }
+                    if (cacheServer.actualDelayedHitProb != null && !cacheServer.actualDelayedHitProb.isEmpty()) {
+                        cacheParam.actualdelayedhitprob = cacheServer.actualDelayedHitProb.copy();
+                    }
+                    if (cacheServer.actualHitProbList != null && !cacheServer.actualHitProbList.isEmpty()) {
+                        cacheParam.actualhitproblist = cacheServer.actualHitProbList.copy();
+                    }
+                    if (cacheServer.actualResidT != null && !cacheServer.actualResidT.isEmpty()) {
+                        cacheParam.actualresidt = cacheServer.actualResidT.copy();
+                    }
                     param = cacheParam;
                     break;
                 case Fork:
@@ -6479,6 +6706,25 @@ public class Network extends Model implements Copyable {
                         // see _kb/04-networkstruct.md (refreshStruct.m field-population notes) for rationale
                         pollingParamNodes.add(Integer.valueOf(ind));
                         pollingParamValues.add(queueParam);
+                    }
+                    // a pairwise switchover at a non-polling queue is kept in the model but no solver simulates it, as MATLAB/Python warn
+                    if (queue.getSchedStrategy() != SchedStrategy.POLLING) {
+                        boolean pairwise = false;
+                        for (int r = 0; r < R && !pairwise; r++) {
+                            for (int s = 0; s < R; s++) {
+                                Distribution so = queue.getSwitchoverTime(this.getClassByIndex(r), this.getClassByIndex(s));
+                                if (so != null && !(so instanceof Immediate) && !(so instanceof Disabled)) {
+                                    pairwise = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if (pairwise) {
+                            line_warning(mfilename(new Object() {
+                            }), String.format("Station %s declares class-to-class switchover times, which no LINE solver simulates at a "
+                                    + "non-polling queue: every solver answers as if they were zero. Only POLLING switchovers are solved.",
+                                    queue.getName()));
+                        }
                     }
 
                     for (int r = 0; r < R; r++) {
@@ -6576,6 +6822,9 @@ public class Network extends Model implements Copyable {
                     }
 
                     param = transitionParam;
+                    break;
+                case Place:
+                    param = new PlaceNodeParam();
                     break;
                 default:
                     break;
@@ -6717,7 +6966,7 @@ public class Network extends Model implements Copyable {
             if (declaresBlockedMarker(ind, R, isbasdestination)) {
                 // see _kb/04-networkstruct.md (BAS blocking marker section) for rationale
                 if (((Station) node).getSchedStrategy() == SchedStrategy.POLLING) {
-                    throw new RuntimeException("True BAS blocking is not supported at a polling station ("
+                    throw new LineUnsupportedException(ErrorId.unsupported("SchedStrategy_POLLING"), "True BAS blocking is not supported at a polling station ("
                             + node.getName() + "): the polling controller and the BAS blocked marker share one "
                             + "local-state column. Use a non-polling scheduling strategy at the blocking station, "
                             + "or remove the BAS drop rule.");
@@ -6734,7 +6983,7 @@ public class Network extends Model implements Copyable {
                             + "local-state column. Remove the BAS drop rule or the breakdown.");
                 }
                 if (((Station) node).getSchedStrategy() == SchedStrategy.POLLING) {
-                    throw new RuntimeException("Server breakdowns are not supported at a polling station ("
+                    throw new LineUnsupportedException(ErrorId.unsupported("Breakdown"), "Server breakdowns are not supported at a polling station ("
                             + node.getName() + "): the polling controller and the breakdown status share one "
                             + "local-state column.");
                 }
@@ -6831,7 +7080,16 @@ public class Network extends Model implements Copyable {
     public void refreshPetriNetNodes() {
         for (int ind = 0; ind < this.getNumberOfNodes(); ind++) {
             Node node = this.getNodeByIndex(ind);
-            if (node instanceof Transition) {
+            if (node instanceof Place) {
+                // Fluid places (FSPN): one real level in [0, fluidcap], no tokens.
+                Place place = (Place) node;
+                NodeParam np = this.sn.nodeparam.get(place);
+                PlaceNodeParam placeParam = (np instanceof PlaceNodeParam) ? (PlaceNodeParam) np : new PlaceNodeParam(np);
+                placeParam.fluid = place.isFluid();
+                placeParam.fluidcap = place.getFluidCapacity();
+                placeParam.fluidinit = place.getFluidLevel();
+                this.sn.nodeparam.put(place, placeParam);
+            } else if (node instanceof Transition) {
                 Transition transition = (Transition) node;
                 TransitionNodeParam transitionParam = (TransitionNodeParam) this.sn.nodeparam.get(transition);
                 if (transitionParam == null) {
@@ -6846,6 +7104,11 @@ public class Network extends Model implements Copyable {
                 transitionParam.firing = new ArrayList<>();
                 transitionParam.timing = new ArrayList<>();
                 transitionParam.firingdep = new ArrayList<>();
+                transitionParam.fluidrate = new ArrayList<>();
+                transitionParam.fluidguard = new ArrayList<>();
+                transitionParam.fluidimpulse = new ArrayList<>();
+                transitionParam.fluiddep = new ArrayList<>();
+                transitionParam.fluidflowdep = new ArrayList<>();
                 int nnodes = this.getNumberOfNodes();
                 int nclasses = this.getNumberOfClasses();
                 for (Mode m : transition.getModes()) {
@@ -6890,6 +7153,33 @@ public class Network extends Model implements Copyable {
                     transitionParam.timing.add(transition.timingStrategies.get(m));
                     // Marking-dependent firing-rate multiplier (null == unit).
                     transitionParam.firingdep.add(transition.getFiringRateDependence(m));
+                    // Fluid arcs (FSPN): flows [place, rate], guards [place, sgn, thr], impulses [place, delta].
+                    transitionParam.fluidrate.add(transition.getFluidRates(m).copy());
+                    transitionParam.fluidguard.add(transition.getFluidGuards(m).copy());
+                    transitionParam.fluidimpulse.add(transition.getFluidImpulses(m).copy());
+                    transitionParam.fluiddep.add(new ArrayList<FluidRateDependence>(transition.getFluidRateDependence(m)));
+                    // Marking-dependent flow multipliers, READ resolved to the mode's input places when none was named.
+                    List<FluidFlowDependence> ffd = new ArrayList<FluidFlowDependence>();
+                    for (FluidFlowDependence d : transition.getFluidFlowDependence(m)) {
+                        if (d.read.length == 0) {
+                            List<Integer> inputs = new ArrayList<Integer>();
+                            for (int pi = 0; pi < en.getNumRows(); pi++) {
+                                for (int pj = 0; pj < en.getNumCols(); pj++) {
+                                    if (en.get(pi, pj) > 0) {
+                                        inputs.add(pi);
+                                        break;
+                                    }
+                                }
+                            }
+                            int[] rd = new int[inputs.size()];
+                            for (int q = 0; q < rd.length; q++) {
+                                rd[q] = inputs.get(q);
+                            }
+                            d = new FluidFlowDependence(d.node, d.fun, rd);
+                        }
+                        ffd.add(d);
+                    }
+                    transitionParam.fluidflowdep.add(ffd);
                 }
                 transitionParam.nmodeservers = transition.getNumberOfModeServers();
                 transitionParam.firingprio = transition.firingPriorities;
@@ -7359,6 +7649,10 @@ public class Network extends Model implements Copyable {
                 ImpatienceType impClass = station.getImpatienceType(jobclass);
                 if (impClass != null) {
                     impatienceClass.get(station).put(jobclass, impClass);
+                    // a model built without setPatience (JSON, direct field writes) is refused here (MATLAB refreshStruct)
+                    if (impClass == ImpatienceType.RENEGING && Double.isFinite(jobclass.getNumberOfJobs())) {
+                        throw JobClass.closedRenegingRefusal(jobclass.getName(), " at queue \"" + station.getName() + "\"");
+                    }
                 }
             }
         }
@@ -7637,7 +7931,7 @@ public class Network extends Model implements Copyable {
     /**
      * Populates heterogeneous server configuration in NetworkStruct.
      * <p>
-     * This method extracts heterogeneous server type information from Queue nodes
+     * Extracts heterogeneous server type information from Queue nodes
      * and populates the corresponding fields in NetworkStruct:
      * <ul>
      * <li>nservertypes - number of server types per station</li>
@@ -7889,6 +8183,7 @@ public class Network extends Model implements Copyable {
     public boolean[] refreshRates(List<Integer> statSet, List<Integer> classSet) {
         boolean hasRateChanged = false;
         boolean hasSCVChanged = false;
+        this.ratesDirty = false; // the caller has taken the refresh in hand, possibly for a subset (LN refreshes the layers it changed)
         int M = this.stations.size();
         int K = this.jobClasses.size();
         Matrix rates = null;
@@ -8407,7 +8702,9 @@ public class Network extends Model implements Copyable {
                 .mapToInt(d -> (int) Math.round(d))
                 .sum();
         sn.nservers = numservers;
-        sn.isstation = new Matrix(nodes.size(), 1, nodes.size());
+        // (N+R)x1 as in MATLAB: a finite capacity region appends a row to nodetype and nodenames, and
+        // isstation/isstateful follow it with a 0, since a region is neither a station nor stateful
+        sn.isstation = new Matrix(nodetypes.size(), 1, nodes.size());
         for (int i = 0; i < sn.nnodes; i++) {
             Node node = this.nodes.get(i);
             sn.isstation.set(i, 0, 0.0); //state dependent service
@@ -8436,7 +8733,7 @@ public class Network extends Model implements Copyable {
         sn.gdscalingpeak = gdscalingpeak;
         sn.gdscalingcutoff = gdscalingcutoff;
         sn.nodetype = nodetypes;
-        sn.isstateful = new Matrix(nodes.size(), 1, nodes.size());
+        sn.isstateful = new Matrix(nodetypes.size(), 1, nodes.size());
         for (int i = 0; i < sn.nnodes; i++) {
             Node node = this.nodes.get(i);
             sn.isstateful.set(i, 0, 0.0); //state dependent service
@@ -8579,10 +8876,10 @@ public class Network extends Model implements Copyable {
             if (!hasPriorityScheduling) {
                 line_warning(mfilename(new Object() {}),
                     "Priority classes are specified but no priority-aware scheduling policy (PSPRIO, DPSPRIO, GPSPRIO, HOL, FCFSPRIO, FCFSPRPRIO, FCFSPIPRIO, LCFSPRIO, LCFSPRPRIO, LCFSPIPRIO, SRPTPRIO) is used in the model. Priorities will be ignored.");
-            } else if (GlobalConstants.Verbose != VerboseLevel.SILENT) {
-                // Display priority info
+            } else if (GlobalConstants.Verbose == VerboseLevel.DEBUG) {
+                // Display priority info; refreshStruct runs on every solve, so only at DEBUG
                 double minPrio = Double.MAX_VALUE;
-                double maxPrio = Double.MIN_VALUE;
+                double maxPrio = -Double.MAX_VALUE;
                 for (int i = 0; i < sn.classprio.getNumCols(); i++) {
                     double p = sn.classprio.get(0, i);
                     if (p < minPrio) minPrio = p;
@@ -8638,6 +8935,7 @@ public class Network extends Model implements Copyable {
         refreshGlobalSync();
         refreshRegions();
         this.hasStruct = true;
+        this.ratesDirty = false;
         // Reward definitions live on the model; copy them into the (re)built struct so
         // they survive resetStruct()/refreshStruct() and are visible to reward analyzers.
         this.sn.reward = this.rewardFunctions;
@@ -8746,63 +9044,6 @@ public class Network extends Model implements Copyable {
         checkServiceReachable();
     }
 
-    /**
-     * Refuses a class that is ROUTED TO a station which cannot serve it.
-     *
-     * <p>sanitize() disables the OUTGOING routing of a class a station cannot
-     * serve, which is what keeps it out of that station's visit ratios -- but
-     * nothing stopped the class being routed IN, and a class that arrives where
-     * it cannot be served is a flow sink: it enters and never leaves. The
-     * station-level guard next to it cannot see this, because it asks whether the
-     * station serves ANY class, not whether it serves the classes that reach
-     * it.</p>
-     *
-     * <p>One such model gave three different wrong answers, none flagged, on a
-     * closed cycle D &lt;-&gt; Q whose class C2 has no service at Q: MVA reported
-     * Q/C2 with ArvR 1 against Tput 0, CTMC dropped class C2 entirely, and SSA
-     * returned D/C2 QLen 2e-06 with the Q rows absent.</p>
-     *
-     * <p>AN ABSENT SERVICE AND AN EXPLICIT Disabled ARE TREATED ALIKE. sanitize
-     * fills an absent slot with Disabled, so the two reach every solver as the
-     * identical struct and produce identical wrong numbers; the spelling cannot
-     * decide. What decides is whether anything ROUTES THE CLASS IN, which is what
-     * this tests, so the class-switching idiom -- each queue serving one class and
-     * marking the rest Disabled -- has no incoming flow there and is untouched.</p>
-     *
-     * <p>READS sn.rtnodes, WALKED FORWARD FROM THE FEED POINTS -- not sn.nodevisits,
-     * which this guard read until 2026-09-02 and which 94d5570f3 had made blind to
-     * the very case it exists for. That commit extended the `served` mask of
-     * sn_refresh_visits from the station chain to the NODE chain, and it had to: on
-     * a materialised LQN replica the unserved states close into a spurious cycle.
-     * But the mask zeroes exactly the (station, class) cell a flow sink shows up in.
-     * On Source -&gt; Q -&gt; Sink with class B unservable at Q, B's chain went from
-     * Q = 1 to Q = 0 and the guard fell silent, while the Sink still read 1 -- flow
-     * arriving downstream of a node it never visited. A MASKED VISIT VECTOR CANNOT
-     * ANSWER THIS QUESTION, because the mask IS the answer being looked for. Do not
-     * route this guard back through nodevisits or visits; both carry that mask.</p>
-     *
-     * <p>rtnodes on its own over-approximates -- it says where a class WOULD go if
-     * one existed -- and the WALK is what removes the slack. It starts only at
-     * (Source, class) pairs whose arrival is not Disabled, and at the reference
-     * station of each closed class with a positive population, so the
-     * Disabled-arrival row a class-switching Source carries is never entered. Three
-     * rules keep it honest: a Sink is ABSORBING (rtnodes wraps it back to the Source
-     * to close the kernel, and following that wrap re-enters every Source row,
-     * including the Disabled ones the seeding just excluded); a Source is expanded
-     * ONLY AS A SEED, for the same reason; and an unservable (station, class) is
-     * REACHED BUT NOT EXPANDED, since nothing leaves it -- that is the whole
-     * complaint -- so nothing downstream of it is evidence of anything.</p>
-     *
-     * <p>This SUBSUMES the fed-chain precondition the guard used to carry
-     * separately: a chain no job can enter has no seed, so its rows are never walked
-     * at all. That is strictly finer than the per-chain test it replaces, which
-     * admitted every class of a chain any one of whose classes was fed.</p>
-     *
-     * <p>A SYNCHRONOUS REPLY IS NOT SERVED BY THE STATION IT RETURNS TO: it releases
-     * the server that station held across the call, which is the whole content of
-     * setSyncReply. Its Disabled service there is the marker of the feature, not a
-     * flow sink, so the (station, reply class) pairs sn.replyblock marks are exempt.</p>
-     */
     /**
      * Whether a job of class r can LEAVE node ind again.
      *
@@ -8956,6 +9197,63 @@ public class Network extends Model implements Copyable {
         return false;
     }
 
+    /**
+     * Refuses a class that is ROUTED TO a station which cannot serve it.
+     *
+     * <p>sanitize() disables the OUTGOING routing of a class a station cannot
+     * serve, which is what keeps it out of that station's visit ratios -- but
+     * nothing stopped the class being routed IN, and a class that arrives where
+     * it cannot be served is a flow sink: it enters and never leaves. The
+     * station-level guard next to it cannot see this, because it asks whether the
+     * station serves ANY class, not whether it serves the classes that reach
+     * it.</p>
+     *
+     * <p>One such model gave three different wrong answers, none flagged, on a
+     * closed cycle D &lt;-&gt; Q whose class C2 has no service at Q: MVA reported
+     * Q/C2 with ArvR 1 against Tput 0, CTMC dropped class C2 entirely, and SSA
+     * returned D/C2 QLen 2e-06 with the Q rows absent.</p>
+     *
+     * <p>AN ABSENT SERVICE AND AN EXPLICIT Disabled ARE TREATED ALIKE. sanitize
+     * fills an absent slot with Disabled, so the two reach every solver as the
+     * identical struct and produce identical wrong numbers; the spelling cannot
+     * decide. What decides is whether anything ROUTES THE CLASS IN, which is what
+     * this tests, so the class-switching idiom -- each queue serving one class and
+     * marking the rest Disabled -- has no incoming flow there and is untouched.</p>
+     *
+     * <p>READS sn.rtnodes, WALKED FORWARD FROM THE FEED POINTS -- not sn.nodevisits,
+     * which this guard read until 2026-09-02 and which 94d5570f3 had made blind to
+     * the very case it exists for. That commit extended the `served` mask of
+     * sn_refresh_visits from the station chain to the NODE chain, and it had to: on
+     * a materialised LQN replica the unserved states close into a spurious cycle.
+     * But the mask zeroes exactly the (station, class) cell a flow sink shows up in.
+     * On Source -&gt; Q -&gt; Sink with class B unservable at Q, B's chain went from
+     * Q = 1 to Q = 0 and the guard fell silent, while the Sink still read 1 -- flow
+     * arriving downstream of a node it never visited. A MASKED VISIT VECTOR CANNOT
+     * ANSWER THIS QUESTION, because the mask IS the answer being looked for. Do not
+     * route this guard back through nodevisits or visits; both carry that mask.</p>
+     *
+     * <p>rtnodes on its own over-approximates -- it says where a class WOULD go if
+     * one existed -- and the WALK is what removes the slack. It starts only at
+     * (Source, class) pairs whose arrival is not Disabled, and at the reference
+     * station of each closed class with a positive population, so the
+     * Disabled-arrival row a class-switching Source carries is never entered. Three
+     * rules keep it honest: a Sink is ABSORBING (rtnodes wraps it back to the Source
+     * to close the kernel, and following that wrap re-enters every Source row,
+     * including the Disabled ones the seeding just excluded); a Source is expanded
+     * ONLY AS A SEED, for the same reason; and an unservable (station, class) is
+     * REACHED BUT NOT EXPANDED, since nothing leaves it -- that is the whole
+     * complaint -- so nothing downstream of it is evidence of anything.</p>
+     *
+     * <p>This SUBSUMES the fed-chain precondition the guard used to carry
+     * separately: a chain no job can enter has no seed, so its rows are never walked
+     * at all. That is strictly finer than the per-chain test it replaces, which
+     * admitted every class of a chain any one of whose classes was fed.</p>
+     *
+     * <p>A SYNCHRONOUS REPLY IS NOT SERVED BY THE STATION IT RETURNS TO: it releases
+     * the server that station held across the call, which is the whole content of
+     * setSyncReply. Its Disabled service there is the marker of the feature, not a
+     * flow sink, so the (station, reply class) pairs sn.replyblock marks are exempt.</p>
+     */
     private void checkServiceReachable() {
         if (!this.enableChecks || this.sn == null) {
             return;
@@ -9328,11 +9626,22 @@ public class Network extends Model implements Copyable {
     }
 
     /**
+     * Whether {@link #getLinkedRoutingMatrix()} was rebuilt from sn.rtnodes because link() was never called.
+     * A declared table holds each explicit ClassSwitch row as written; a rebuilt one has the switch matrix applied.
+     *
+     * @return true for a table rebuilt from rtnodes, false for the routing passed to link()
+     */
+    public boolean isLinkedRoutingDerived() {
+        return rtorigFromRtnodes;
+    }
+
+    /**
      * Updates sn.rtorig without replacing the entire NetworkStruct.
      * Used by RoutingMatrix.setRouting() to preserve computed fields (rates, isstatedep, etc.)
      * when re-linking during solver iteration.
      */
     public void updateRtorig(Map<JobClass, Map<JobClass, Matrix>> rtorig) {
+        this.rtorigFromRtnodes = false;
         if (this.sn != null) {
             this.sn.rtorig = rtorig;
         } else {
@@ -9399,8 +9708,8 @@ public class Network extends Model implements Copyable {
         }
     }
 
-    public void resetNetwork() {
-        this.resetNetwork(true);
+    public List<Node> resetNetwork() {
+        return this.resetNetwork(true);
     }
 
     /**
@@ -9507,7 +9816,12 @@ public class Network extends Model implements Copyable {
                     boolean hasEnabledService = false;
                     for (int k = 0; k < K; k++) {
                         JobClass jobclass = this.jobClasses.get(k);
-                        if (!delay.getServer().containsJobClass(jobclass)) {
+                        if (!delay.getServer().containsJobClass(jobclass)
+                                && (jobclass instanceof Signal || jobclass instanceof OpenSignal || jobclass instanceof ClosedSignal)) {
+                            // A signal spends no time at the queue it reaches: it acts on arrival and leaves, so an
+                            // unset slot is Immediate. Disabled made link() demand a service that no solver reads.
+                            delay.setService(jobclass, new Immediate());
+                        } else if (!delay.getServer().containsJobClass(jobclass)) {
                             delay.setService(jobclass, new Disabled(), 0);
                             delay.setClassCap(jobclass, 0);
                         } else {
@@ -9551,7 +9865,12 @@ public class Network extends Model implements Copyable {
                     boolean hasEnabledService = false;
                     for (int k = 0; k < K; k++) {
                         JobClass jobclass = this.jobClasses.get(k);
-                        if (!queue.getServer().containsJobClass(jobclass)) {
+                        if (!queue.getServer().containsJobClass(jobclass)
+                                && (jobclass instanceof Signal || jobclass instanceof OpenSignal || jobclass instanceof ClosedSignal)) {
+                            // A signal spends no time at the queue it reaches: it acts on arrival and leaves, so an
+                            // unset slot is Immediate. Disabled made link() demand a service that no solver reads.
+                            queue.setService(jobclass, new Immediate());
+                        } else if (!queue.getServer().containsJobClass(jobclass)) {
                             queue.setService(jobclass, new Disabled(), 0);
                             queue.setClassCap(jobclass, 0);
                         } else {
@@ -9591,7 +9910,7 @@ public class Network extends Model implements Copyable {
                                 svcTime.add(queue.getServiceProcess(this.jobClasses.get(k)).getMean());
 
                             if (svcTime.stream().distinct().collect(Collectors.toList()).size() != K)
-                                throw new RuntimeException("SEPT does not support identical service time means.");
+                                throw new LineUnsupportedException(ErrorId.unsupported("SchedStrategy_SEPT"), "SEPT does not support identical service time means.");
 
                             svcTimeSorted = new ArrayList<Double>(svcTime);
                             Collections.sort(svcTimeSorted);
@@ -9604,7 +9923,7 @@ public class Network extends Model implements Copyable {
                                 svcTime.add(queue.getServiceProcess(this.jobClasses.get(k)).getMean());
 
                             if (svcTime.stream().distinct().collect(Collectors.toList()).size() != K)
-                                throw new RuntimeException("SEPT does not support identical service time means.");
+                                throw new LineUnsupportedException(ErrorId.unsupported("SchedStrategy_SEPT"), "SEPT does not support identical service time means.");
 
                             svcTimeSorted = new ArrayList<Double>(svcTime);
                             Collections.sort(svcTimeSorted, Collections.reverseOrder());

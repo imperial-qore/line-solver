@@ -212,7 +212,7 @@ T pfqn_manjunath_series(const Matrix<T>& L, const Matrix<T>& Z, const std::vecto
             last[j] = i;
         }
         if (!seen)
-            throw NumericError("pfqn_manjunath: a constraint row with no nonzero entry reached "
+            throw NumericError(ErrorKind{"Degenerate"}, "pfqn_manjunath: a constraint row with no nonzero entry reached "
                                "the series; the rule was not reduced");
     }
 
@@ -232,7 +232,7 @@ T pfqn_manjunath_series(const Matrix<T>& L, const Matrix<T>& Z, const std::vecto
             for (std::size_t d = 0; d < R + j; ++d) pre *= dims[d];
             for (std::size_t d = R + j + 1; d < D; ++d) post *= dims[d];
             if (newdim != 0 && pre * post > options.max_live_states / newdim)
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"StateSpace"},
                     "pfqn_manjunath: the exact transform would hold more than " +
                     std::to_string(options.max_live_states) +
                     " series coefficients at once. The floor is the product of (N_r+1) over the "
@@ -357,7 +357,7 @@ T pfqn_manjunath_series(const Matrix<T>& L, const Matrix<T>& Z, const std::vecto
     std::size_t expect = 1;
     for (std::size_t r = 0; r < R; ++r) expect *= static_cast<std::size_t>(N[r]) + 1;
     if (ser.size() != expect)
-        throw NumericError("pfqn_manjunath: a constraint row was never discharged; the "
+        throw NumericError(ErrorKind{"Degenerate"}, "pfqn_manjunath: a constraint row was never discharged; the "
                            "elimination order is inconsistent");
     // The closed network's own equalities: degree exactly N_r in every class.
     std::size_t flat = 0, st = 1;
@@ -628,7 +628,7 @@ void manjunath_stats(PfqnManjunathResult<T>& out, const Matrix<T>& L, const std:
                          "station, got " + std::to_string(Mz) +
                          ". Pass Z as a 1xR row of think times");
     if (M != 1)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Topology"},
             "pfqn_manjunath: the per-class decomposition needs exactly one queueing station, got " +
             std::to_string(M) +
             ". With two or more the delay->q1->q2->delay cycle makes the chain irreversible, "

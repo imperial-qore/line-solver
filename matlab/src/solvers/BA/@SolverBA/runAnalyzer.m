@@ -35,7 +35,7 @@ sn = self.getStruct;
 if sn.nclosedjobs <= 0 && ~startsWith(options.method,'bpt') && ...
         ~startsWith(options.method,'bgt') && ~startsWith(options.method,'snc') && ...
         ~startsWith(options.method,'spnlp')
-    line_error(mfilename, 'SolverBA supports closed queueing networks only.');
+    line_error('LINE:unsupported:OpenClass', mfilename, 'SolverBA supports closed queueing networks only.');
 end
 
 % 'default' -> geometric upper bound; 'qr' -> QRF quadratic reduction; 'lr' ->
@@ -72,10 +72,11 @@ end
 if self.enableChecks
     [ok, reason] = self.supportsModelMethod(method, true);
     if ~ok
+        errId = self.unsupportedRefusalId(method, reason);
         if strcmp(method, options.method)
-            line_error(mfilename, sprintf('This model contains features not supported by the solver. %s', reason));
+            line_error(errId, mfilename, sprintf('This model contains features not supported by the solver. %s', reason));
         else
-            line_error(mfilename, sprintf('This model contains features not supported by the solver''s ''%s'' method. %s', method, reason));
+            line_error(errId, mfilename, sprintf('This model contains features not supported by the solver''s ''%s'' method. %s', method, reason));
         end
     end
 end
@@ -97,32 +98,15 @@ end
 switch options.lang
     case 'java'
         line_debug(options, 'BA: using lang=java, delegating to JLINE');
-        jmodel = LINE2JLINE(self.model);
-        M = jmodel.getNumberOfStations;
-        R = jmodel.getNumberOfClasses;
         jopts = options; jopts.method = method;
-        jsolver = JLINE.SolverBA(jmodel, jopts);
-        % getAvgTable(true) is the UNFILTERED grid, and the reshape below needs it:
-        % the no-argument getter DROPS every (station,class) cell whose six metrics
-        % are all zero, so on a model with a disabled pair it returns fewer than M*R
-        % entries and reshape(...,R,M) errors out. MATLAB applies its own filter when
-        % the table is PRINTED, so the bridge must carry the whole grid, zeros included.
-        [QN,UN,RN,WN,AN,TN] = JLINE.arrayListToResults(jsolver.getAvgTable(true));
-        runtime = jsolver.result.runtime;
-        QN = reshape(QN',R,M)';
-        UN = reshape(UN',R,M)';
-        RN = reshape(RN',R,M)';
-        TN = reshape(TN',R,M)';
-        WN = reshape(WN',R,M)';
-        AN = reshape(AN',R,M)';
         % C and X are per-chain scalars the bound families fill in MATLAB;
         % the JAR table does not carry them, so they stay empty rather than
         % being invented here.
-        CN = [];
-        XN = [];
+        res = JavaBackend().getAvg(self, jopts, 'RefreshStruct', true);
+        res.iter = 1;
         analyzer = [];
-        self.model.refreshStruct(true);
-        self.setAvgResults(QN,UN,RN,TN,AN,WN,CN,XN,runtime,method,1);
+        LineBackend.store(self, res);
+        runtime = res.runtime;
         return
     case 'matlab'
         line_debug(options, 'BA: using lang=matlab');
@@ -167,7 +151,7 @@ elseif any(strcmp(method, SolverBA.listAllMethods()))
     bopts = options; bopts.method = method;
     [QN,UN,RN,TN,CN,XN,lG,runtime,iter] = solver_ba_analyzer(sn, bopts);
 else
-    line_error(mfilename, ['Unknown bound method ''%s''. Valid methods: %s'], ...
+    line_error('LINE:unsupported:Method', mfilename, ['Unknown bound method ''%s''. Valid methods: %s'], ...
         method, strjoin(self.listValidMethods(), ', '));
 end
 

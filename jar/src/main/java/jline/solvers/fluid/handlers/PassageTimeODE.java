@@ -6,6 +6,7 @@
 
 package jline.solvers.fluid.handlers;
 
+import jline.io.ErrorId;
 import jline.GlobalConstants;
 import jline.lang.JobClass;
 import jline.lang.NetworkStruct;
@@ -377,11 +378,6 @@ public class PassageTimeODE implements FirstOrderDifferentialEquations {
     }
 
     /**
-     * Scales the closing event rates in place by the time-varying multiplier
-     * m(t), if one is configured. A no-op otherwise, which keeps the legacy
-     * autonomous closure numerically unchanged.
-     */
-    /**
      * Whether the drift is AUTONOMOUS, i.e. depends on the state alone.
      *
      * <p>A rate schedule (NHPP, MAPt, PHt) makes the right-hand side a function of
@@ -447,16 +443,6 @@ public class PassageTimeODE implements FirstOrderDifferentialEquations {
     }
 
     /**
-     * Closing-method event-rate vector at time {@code t}, that is
-     * {@link #calculateRatesClosing(double[])} scaled by the time-varying rate
-     * multiplier m(t) when one is configured. Identical to the autonomous form
-     * otherwise.
-     *
-     * @param t current time
-     * @param x full fluid state (length equal to getDimension())
-     * @return column vector of event rates (numEvents x 1)
-     */
-    /**
      * Projector onto the coordinates that survive the immediate elimination, null when nothing was
      * eliminated. Applied to the initial point by the analyzer: once the instantaneous coordinates
      * are complemented away no event moves them any more, so whatever mass the initial condition
@@ -499,6 +485,16 @@ public class PassageTimeODE implements FirstOrderDifferentialEquations {
         return originalDepartureCount;
     }
 
+    /**
+     * Closing-method event-rate vector at time {@code t}, that is
+     * {@link #calculateRatesClosing(double[])} scaled by the time-varying rate
+     * multiplier m(t) when one is configured. Identical to the autonomous form
+     * otherwise.
+     *
+     * @param t current time
+     * @param x full fluid state (length equal to getDimension())
+     * @return column vector of event rates (numEvents x 1)
+     */
     public Matrix calculateRatesClosing(double t, double[] x) {
         return buildRatesClosing(x, cachedRateMult == null ? null : cachedRateMult.evalAt(t));
     }
@@ -645,7 +641,7 @@ public class PassageTimeODE implements FirstOrderDifferentialEquations {
 
                 case EXT:
                     // MATLAB ode_statedep.m: state-dep/softmin ODE does not support open models
-                    line_error(mfilename(new Object(){}),
+                    line_error(ErrorId.unsupported("OpenClass"), mfilename(new Object(){}),
                             "State dependent ODE method does not support open models. Try with default method.");
                     break;
 
@@ -986,7 +982,7 @@ public class PassageTimeODE implements FirstOrderDifferentialEquations {
 
                 case EXT:
                     // MATLAB ode_statedep.m: state-dep/softmin ODE does not support open models
-                    line_error(mfilename(new Object(){}),
+                    line_error(ErrorId.unsupported("OpenClass"), mfilename(new Object(){}),
                             "Softmin ODE method does not support open models. Try with default method.");
                     break;
 
@@ -1240,7 +1236,7 @@ public class PassageTimeODE implements FirstOrderDifferentialEquations {
                     
                 default:
                     // For other scheduling strategies, fall back to the state-dependent method
-                    line_error(mfilename(new Object(){}),
+                    line_error(ErrorId.unsupported("SchedStrategy_" + sn.sched.get(sn.stations.get(i)).name()), mfilename(new Object(){}),
                             "Softmin ODE method does not support scheduling strategy: " + sn.sched.get(sn.stations.get(i)) + 
                             ". Try with statedep method.");
                     break;

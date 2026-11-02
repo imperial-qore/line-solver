@@ -15,7 +15,7 @@ import java.util.Scanner;
 /**
  * Priority queueing examples mirroring the example notebooks in prioModel.
  * <p>
- * This class contains Java implementations that mirror the example notebooks
+ * Contains Java implementations that mirror the example notebooks
  * found in jar/src/main/java/jline/examples/java/basic/prioModel/. Each method
  * demonstrates a specific priority queueing concept using models from the basic package.
  * <p>

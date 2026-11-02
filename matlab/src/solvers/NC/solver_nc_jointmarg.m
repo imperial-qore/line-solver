@@ -23,7 +23,7 @@ end
 M = sn.nstations;
 nvec = nvec(:)';
 if numel(nvec) ~= M
-    line_error(mfilename,'The occupancy vector has %d entries but the model has %d stations.', numel(nvec), M);
+    line_error('LINE:input:Argument', mfilename,'The occupancy vector has %d entries but the model has %d stations.', numel(nvec), M);
 end
 
 [Lchain,~,~,~,Nchain] = sn_get_demands_chain(sn);
@@ -61,16 +61,16 @@ function solver_nc_jointmarg_supports(sn, Nchain)
 % infinite server. A multiserver or load-dependent station has neither, so it
 % is refused by name rather than approximated.
 if any(~isfinite(Nchain)) || any(isinf(sn.njobs))
-    line_error(mfilename,'getProbSysMarg requires a closed model: the joint law of the total queue lengths is not defined when a class has an infinite population.');
+    line_error('LINE:unsupported:OpenClass', mfilename,'getProbSysMarg requires a closed model: the joint law of the total queue lengths is not defined when a class has an infinite population.');
 end
 if ~isempty(sn.lldscaling)
-    line_error(mfilename,'getProbSysMarg does not support load-dependent stations (sn.lldscaling is set): the permanent identity supplies exactly one n_i! per queueing station.');
+    line_error('LINE:unsupported:LoadDependence', mfilename,'getProbSysMarg does not support load-dependent stations (sn.lldscaling is set): the permanent identity supplies exactly one n_i! per queueing station.');
 end
 if ~isempty(sn.cdscaling)
-    line_error(mfilename,'getProbSysMarg does not support class-dependent scaling (sn.cdscaling is set).');
+    line_error('LINE:unsupported:ClassDependence', mfilename,'getProbSysMarg does not support class-dependent scaling (sn.cdscaling is set).');
 end
 ms = find(isfinite(sn.nservers) & sn.nservers > 1);
 if ~isempty(ms)
-    line_error(mfilename,'getProbSysMarg does not support the multiserver station %d (%d servers): the permanent identity supplies exactly one n_i! per queueing station.', ms(1), sn.nservers(ms(1)));
+    line_error('LINE:unsupported:MultiServer', mfilename,'getProbSysMarg does not support the multiserver station %d (%d servers): the permanent identity supplies exactly one n_i! per queueing station.', ms(1), sn.nservers(ms(1)));
 end
 end

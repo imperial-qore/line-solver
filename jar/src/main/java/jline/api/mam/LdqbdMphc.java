@@ -156,7 +156,7 @@ public final class LdqbdMphc {
         }
 
         if (nCfg[cmax] > MAX_CONFIGS) {
-            throw new RuntimeException(String.format(
+            throw new jline.io.LineNumericalException(jline.io.ErrorId.numerical("StateSpace"), String.format(
                     "the exact M/PH/c chain needs nchoosek(%d+%d-1,%d-1) = %d configurations per "
                     + "level for %d servers and %d service phases, above the %d the level-by-level "
                     + "inverses can carry. Use fewer phases (a lower-order fit), fewer servers, or "
@@ -331,7 +331,7 @@ public final class LdqbdMphc {
             nk[k] = Ck.length * p;
         }
         if (nk[cmax] > MAX_CONFIGS) {
-            throw new RuntimeException(String.format(
+            throw new jline.io.LineNumericalException(jline.io.ErrorId.numerical("StateSpace"), String.format(
                     "the exact MAP/c chain with a carried service phase needs %d configurations per "
                     + "level for %d servers and %d service phases, above the %d the level-by-level "
                     + "inverses can carry. Use fewer servers or SolverLDES on this model.",

@@ -166,6 +166,7 @@
 #include "line/api/qsys/qsys_mm1.h"
 #include "line/api/qsys/qsys_mm1_dps.h"
 #include "line/api/qsys/qsys_mm1k_loss.h"
+#include "line/api/qsys/qsys_mgck_sync.h"
 #include "line/api/qsys/qsys_mmck.h"
 #include "line/api/qsys/qsys_mmcc_retrial_fp.h"
 #include "line/api/qsys/qsys_mmk.h"
@@ -222,7 +223,7 @@ ArithSpec parse_arith(const std::string& text) {
         else if (want <= 200)
             s.digits = 200;
         else
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Arithmetic"},
                 "--arith real:" + std::to_string(want) +
                 " exceeds the precision tiers this build instantiates (50, 100, 200 digits); "
                 "a wider tier has to be compiled in, it cannot be selected at run time.");
@@ -277,7 +278,7 @@ struct NeedsTranscendental {
             return Op::template run<T>(a);
         } else {
             (void)a;
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Arithmetic"},
                 "this function evaluates transcendental terms (exp, log, sqrt or a "
                 "matrix exponential), which the exact rational field does not contain; "
                 "rerun with --arith double or --arith real:<digits>.");
@@ -558,7 +559,7 @@ struct OpSimVonneumann {
     template <class T>
     static Json run(Args& a) {
         if constexpr (!num_traits<T>::has_transcendental) {
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Arithmetic"},
                 sim_exact_refusal("sim_vonneumann", "the p-value is a normal tail"));
         } else {
             const std::vector<T> x = vector_from_json<T>(a.get("x"), "sim_vonneumann: x");
@@ -580,7 +581,7 @@ struct OpSimShapirowilk {
     template <class T>
     static Json run(Args& a) {
         if constexpr (!num_traits<T>::has_transcendental) {
-            throw UnsupportedError(sim_exact_refusal(
+            throw UnsupportedError(ErrorKind{"Arithmetic"}, sim_exact_refusal(
                 "sim_shapirowilk", "the weights and the p-value are normal-order statistics"));
         } else {
             const std::vector<T> x = vector_from_json<T>(a.get("x"), "sim_shapirowilk: x");
@@ -602,7 +603,7 @@ struct OpSimStsQuantileAreas {
     template <class T>
     static Json run(Args& a) {
         if constexpr (!num_traits<T>::has_transcendental) {
-            throw UnsupportedError(sim_exact_refusal(
+            throw UnsupportedError(ErrorKind{"Arithmetic"}, sim_exact_refusal(
                 "sim_sts_quantile_areas", "the areas carry the irrational weight sqrt(12)"));
         } else {
             const std::vector<T> Y =
@@ -637,7 +638,7 @@ struct OpSimFquest {
     template <class T>
     static Json run(Args& a) {
         if constexpr (!num_traits<T>::has_transcendental) {
-            throw UnsupportedError(sim_exact_refusal(
+            throw UnsupportedError(ErrorKind{"Arithmetic"}, sim_exact_refusal(
                 "sim_fquest", "the interval is a t quantile times a square root"));
         } else {
             const std::vector<T> Y = vector_from_json<T>(a.get("Y"), "sim_fquest: Y");
@@ -654,7 +655,7 @@ struct OpSimFirquest {
     template <class T>
     static Json run(Args& a) {
         if constexpr (!num_traits<T>::has_transcendental) {
-            throw UnsupportedError(sim_exact_refusal(
+            throw UnsupportedError(ErrorKind{"Arithmetic"}, sim_exact_refusal(
                 "sim_firquest", "the interval is a t quantile times a square root"));
         } else {
             // MATLAB passes an (n x R) matrix, one column per replication; the
@@ -1098,6 +1099,71 @@ struct OpQsysMginf {
     }
 };
 
+/**
+ * qsys_mgck_sync. Unlike qsys_mapg1k its service law is read from a JSON
+ * object, the MATLAB svc struct: {"type":"det","d":..}, {"type":"gamma",
+ * "alpha":..,"theta":..} or {"type":"ph","alpha":[..],"T":[[..]]}. The
+ * 'density' type takes a function handle and has no JSON form. 'tol' and
+ * 'nmax' tune one truncation together, so naming either requires both.
+ */
+struct OpQsysMgckSync {
+    template <class T>
+    static Json run(Args& a) {
+        const T lambda = a.number<T>("lambda");
+        const std::size_t c = a.count("c");
+        const std::size_t K = a.count("K");
+        Args sv(a.get("svc"), "qsys_mgck_sync: svc");
+        const std::string type = sv.text("type", "");
+        qsys::ServiceLaw<T> svc;
+        if (type == "det") {
+            svc = qsys::ServiceLaw<T>::deterministic(sv.number<T>("d"));
+        } else if (type == "gamma") {
+            const T al = sv.number<T>("alpha");
+            svc = qsys::ServiceLaw<T>::gamma(al, sv.number<T>("theta"));
+        } else if (type == "ph") {
+            const std::vector<T> al = sv.vector<T>("alpha");
+            svc = qsys::ServiceLaw<T>::phase_type(al, sv.matrix<T>("T"));
+        } else if (type == "density") {
+            throw UnsupportedError(ErrorKind{"Api"},
+                "qsys_mgck_sync: a 'density' service law is a function handle and has no "
+                "named-JSON form; use 'det', 'gamma' or 'ph', or call it from the library");
+        } else {
+            throw UnsupportedError(ErrorKind{"Distribution"},
+                "qsys_mgck_sync: svc.type must be 'det', 'gamma' or 'ph', got '" + type + "'");
+        }
+        sv.done();
+        const std::string variant = a.text("variant", "");
+        if (variant.empty()) throw InputError("qsys_mgck_sync: missing required argument 'variant'");
+        const std::size_t nphases = a.count("nphases", 0);
+        const bool any = a.has("tol") || a.has("nmax");
+        if (any && !(a.has("tol") && a.has("nmax")))
+            throw InputError("qsys_mgck_sync: 'tol' and 'nmax' tune one truncation together; "
+                             "give both or neither");
+        const T tol = a.scalar<T>("tol", num_traits<T>::from_int(0));
+        const std::size_t nmax = a.count("nmax", 0);
+        a.done();
+        const qsys::MgckSyncResult<T> r =
+            any ? qsys::qsys_mgck_sync(lambda, c, K, svc, variant, nphases, tol, nmax)
+                : qsys::qsys_mgck_sync(lambda, c, K, svc, variant, nphases);
+        Json out;
+        out["queueLengthDist"] = encode_vector(r.queueLengthDist);
+        out["p0"] = encode_scalar(r.p0);
+        out["pK"] = encode_scalar(r.pK);
+        out["meanQueueLength"] = encode_scalar(r.meanQueueLength);
+        out["meanQueueLengthQ"] = encode_scalar(r.meanQueueLengthQ);
+        out["throughput"] = encode_scalar(r.throughput);
+        out["lossProbability"] = encode_scalar(r.lossProbability);
+        out["meanSojournTime"] = encode_scalar(r.meanSojournTime);
+        out["meanWaitingTime"] = encode_scalar(r.meanWaitingTime);
+        out["utilization"] = encode_scalar(r.utilization);
+        out["variant"] = r.variant;
+        out["nphases"] = r.nphases;
+        out["stateSpaceSize"] = r.stateSpaceSize;
+        out["analyzer"] = r.analyzer;
+        return out;
+    }
+};
+
 struct OpQsysMmck {
     template <class T>
     static Json run(Args& a) {
@@ -1356,6 +1422,15 @@ Json qsys_map_results(const R& r) {
     return out;
 }
 
+/** qsys_map_results plus the reference's queueLengthMoments / sojournTimeMoments. */
+template <class R>
+Json qsys_map_results_moments(const R& r) {
+    Json out = qsys_map_results(r);
+    out["queueLengthMoments"] = encode_vector(r.queueLengthMoments);
+    out["sojournTimeMoments"] = encode_vector(r.sojournTimeMoments);
+    return out;
+}
+
 /** A MAP as the (D0, D1) pair the reference passes around, under any two keys. */
 template <class T>
 mam::Map<T> read_map(Args& a, const char* d0, const char* d1) {
@@ -1397,11 +1472,12 @@ struct OpQsysMapmap1 {
     static Json run(Args& a) {
         const mam::Map<T> arrival = read_map<T>(a, "C0", "C1");
         const mam::Map<T> service = read_map<T>(a, "D0", "D1");
-        const bool sized = a.has("dist_size");
-        const std::size_t dist_size = a.count("dist_size", 0);
+        const std::size_t dist_size = a.count("dist_size", 100);
+        const std::size_t numQLMoms = a.count("numQLMoms", 3);
+        const std::size_t numSTMoms = a.count("numSTMoms", 3);
         a.done();
-        return qsys_map_results(sized ? qsys::qsys_mapmap1(arrival, service, dist_size)
-                                      : qsys::qsys_mapmap1(arrival, service));
+        return qsys_map_results_moments(
+            qsys::qsys_mapmap1(arrival, service, dist_size, numQLMoms, numSTMoms));
     }
 };
 
@@ -1532,12 +1608,14 @@ struct OpQsysMapg1 {
     static Json run(Args& a) {
         const mam::Map<T> arrival = read_map<T>(a, "D0", "D1");
         const std::vector<T> moments = a.vector<T>("serviceMoments");
-        const bool sized = a.has("dist_size");
-        const std::size_t dist_size = a.count("dist_size", 0);
+        const std::size_t dist_size = a.count("dist_size", 100);
+        const std::size_t numQLMoms = a.count("numQLMoms", 3);
+        const std::size_t numSTMoms = a.count("numSTMoms", 3);
         a.done();
-        const qsys::MapG1Result<T> r = sized ? qsys::qsys_mapg1(arrival, moments, dist_size)
-                                             : qsys::qsys_mapg1(arrival, moments);
-        Json out = qsys_map_results(r);
+        const qsys::MapG1Result<T> r =
+            qsys::qsys_mapg1(arrival, moments, dist_size, numQLMoms, numSTMoms);
+        Json out = qsys_map_results_moments(r);
+        out["analyzer"] = r.analyzer;
         // WHICH LAW WAS FITTED IS PART OF THE ANSWER: the moments select an
         // exponential, an Erlang, a hyperexponential or an acyclic PH, and a
         // caller comparing against MATLAB has to know which branch produced the
@@ -1620,6 +1698,16 @@ struct OpQsysBmapphnnRetrial {
         const std::vector<int> Ri = a.ints("R");
         qsys::BmapPhNnRetrialOptions opt;
         opt.maxLevel = a.count("maxLevel", 0);
+        if (a.has("retrialPolicy")) {
+            const std::string pol = a.text("retrialPolicy", "LINEAR");
+            if (pol == "CONSTANT") opt.retrialPolicy = qsys::RetrialPolicy::CONSTANT;
+            else if (pol == "LINEAR") opt.retrialPolicy = qsys::RetrialPolicy::LINEAR;
+            else throw InputError("qsys_bmapphnn_retrial: retrialPolicy must be LINEAR or CONSTANT");
+        }
+        if (a.has("tolerance")) opt.tolerance = a.number<double>("tolerance");
+        if (a.has("tailTolerance")) opt.tailTolerance = a.number<double>("tailTolerance");
+        if (a.has("maxDim")) opt.maxDim = a.number<double>("maxDim");
+        if (a.has("maxBlockSize")) opt.maxBlockSize = a.number<double>("maxBlockSize");
         a.done();
         std::vector<long> R(Ri.size());
         for (std::size_t i = 0; i < Ri.size(); ++i) R[i] = static_cast<long>(Ri[i]);
@@ -1636,7 +1724,9 @@ struct OpQsysBmapphnnRetrial {
         out["P_empty_system"] = encode_scalar(r.P_empty_system);
         out["pi"] = encode_matrix(r.pi);
         out["truncLevel"] = encode_count(r.truncLevel);
+        out["truncError"] = encode_scalar(r.truncError);
         out["topLevelMass"] = encode_scalar(r.topLevelMass);
+        out["converged"] = r.converged;
         // WHETHER THE LEVEL WAS CLIPPED is part of the answer: a clipped
         // truncation makes every reported mass a lower bound on the true one.
         out["clipped"] = r.clipped;
@@ -2835,6 +2925,7 @@ const std::map<std::string, Invoker>& dispatch_table() {
         {"qsys_mm1_dps", make<NeedsTranscendental<OpQsysMm1Dps>>()},
         {"qsys_mm1k_loss", make<OpQsysMm1kLoss>()},
         {"qsys_mmcc_retrial_fp", make<NeedsTranscendental<OpQsysMmccRetrialFp>>()},
+        {"qsys_mgck_sync", make<NeedsTranscendental<OpQsysMgckSync>>()},
         {"qsys_mmck", make<OpQsysMmck>()},
         {"qsys_mmk", make<OpQsysMmk>()},
         {"qsys_mxm1", make<OpQsysMxm1>()},
@@ -2869,7 +2960,7 @@ bool api_is_exposed(const std::string& name) {
 Json api_invoke(const std::string& name, const std::string& arith, const Json& args) {
     const ApiEntry* entry = find_api(name);
     if (entry == nullptr)
-        throw UnsupportedError("API function '" + name +
+        throw UnsupportedError(ErrorKind{"Api"}, "API function '" + name +
                                "' is not ported to C++ yet (--list-api shows what is).");
 
     const ArithSpec spec = parse_arith(arith);
@@ -2878,7 +2969,7 @@ Json api_invoke(const std::string& name, const std::string& arith, const Json& a
     if (!api_supports(*entry, spec.mode)) {
         std::vector<std::string> modes;
         for (Arith m : entry->arith) modes.push_back(arith_name(m));
-        throw UnsupportedError("API function '" + name + "' does not support --arith " +
+        throw UnsupportedError(ErrorKind{"Arithmetic"}, "API function '" + name + "' does not support --arith " +
                                spec.str() + "; it supports: " + join(modes, ", ") + ".");
     }
 
@@ -2889,13 +2980,13 @@ Json api_invoke(const std::string& name, const std::string& arith, const Json& a
         // to wait for an exposure that will never come is worse than telling it
         // nothing: it names a route that exists instead of the one that does.
         if (entry->domain == "sn" || entry->domain == "lqn")
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Api"},
                 "API function '" + name +
                 "' takes a NetworkStruct or a LayeredNetworkStruct, not matrices, so it has no "
                 "named-JSON-argument form and --api cannot carry it in any future version. Reach "
                 "the model-level answer with -s <solver> -a <analysis>, or call it from the "
                 "library.");
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Api"},
             "API function '" + name +
             "' is ported to C++ but not yet exposed over --api; it is reachable from the library "
             "and its tests only. Exposed over --api so far: " +

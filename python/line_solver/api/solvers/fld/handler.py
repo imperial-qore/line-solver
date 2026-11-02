@@ -48,6 +48,11 @@ class SolverFLDOptions:
     # interpolation of the step grid is a first-order error the dense output
     # does not have. Unset, nothing changes for any other caller.
     tranpoints: Optional[np.ndarray] = None
+    # options.config.hide_immediate and the config bag, read by
+    # fluid_hide_immediate. SolverFLD forwards both; left at False here so a
+    # bare handler call keeps integrating the unreduced system.
+    hide_immediate: bool = False
+    config: Dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass
@@ -472,7 +477,12 @@ def _fluid_theta(
             p_val = pstar[i] if i < len(pstar) else pstar[-1]
 
             if p_val > 0 and c_val > 0:
-                ghat_val = 1.0 / np.power(1 + np.power(x_val / c_val, p_val), 1.0 / p_val)
+                # Above capacity use (c/x) / (1 + (c/x)^p)^(1/p): the same value, but (x/c)^p overflows for large p.
+                r = x_val / c_val
+                if r > 1:
+                    ghat_val = (1.0 / r) / np.power(1 + np.power(1.0 / r, p_val), 1.0 / p_val)
+                else:
+                    ghat_val = 1.0 / np.power(1 + np.power(r, p_val), 1.0 / p_val)
                 if np.isnan(ghat_val):
                     ghat[i] = 0.0
                 else:
@@ -506,7 +516,8 @@ def _fluid_theta(
         min_vals = np.minimum(min_vals, sum_x_Qa)
         with np.errstate(divide='ignore', invalid='ignore'):
             ratio = np.where(sum_x_Qa > 1e-8, min_vals / sum_x_Qa, 1.0)
-        ratio = np.nan_to_num(ratio, nan=1.0, posinf=1.0, neginf=0.0)
+        if not np.isfinite(ratio).all():
+            ratio = np.nan_to_num(ratio, nan=1.0, posinf=1.0, neginf=0.0)
         theta = x * ratio
     else:
         # Standard fluid constraint
@@ -524,7 +535,8 @@ def _fluid_theta(
             min_vals = np.where(isInfState, sum_x_Qa, min_vals)
         with np.errstate(divide='ignore', invalid='ignore'):
             ratio = np.where(sum_x_Qa > 1e-8, min_vals / sum_x_Qa, 1.0)
-        ratio = np.nan_to_num(ratio, nan=1.0, posinf=1.0, neginf=0.0)
+        if not np.isfinite(ratio).all():
+            ratio = np.nan_to_num(ratio, nan=1.0, posinf=1.0, neginf=0.0)
 
         theta = x * ratio
 
@@ -809,13 +821,7 @@ def solver_fld(
         phases = np.ones((M, K))
         sn.phases = phases
     else:
-        try:
-            W, A, B, psi = _build_transition_matrix_W(sn, proc, pie, P)
-        except Exception as e:
-            # Fall back to simple exponential model (single phase per station-class)
-            W, A, B, psi = _build_simple_W(sn, P)
-            phases = np.ones((M, K))
-            sn.phases = phases
+        W, A, B, psi = _build_transition_matrix_W(sn, proc, pie, P)
 
     total_phases = int(np.sum(phases))
 
@@ -1135,7 +1141,8 @@ def solver_fld(
                 Qa = Qa[:, timed]
                 SQ = SQ[np.ix_(timed, timed)]
                 Sa = Sa[timed]
-                pstar = pstar[timed]
+                if pstar is not None:  # None selects the hard min: nothing to restrict
+                    pstar = pstar[timed]
                 isSourceState = isSourceState[timed]
                 isInfState = isInfState[timed]
                 W = Q_red.T
@@ -1180,6 +1187,9 @@ def solver_fld(
             # the only way the in-tree line_solver.lib.lsoda is reached
             if getattr(options, 'odesolver', None) is not None:
                 method = options.odesolver
+            # scipy's BDF minus its per-step wrappers, bit-identical (ode/lean_bdf.py)
+            from ....solvers.solver_fld.ode.lean_bdf import resolve as _resolve_ode
+            method = _resolve_ode(method)
 
             t_eval = None
             if options.tranpoints is not None and len(options.tranpoints) > 0:
@@ -1292,7 +1302,7 @@ def solver_fld(
             # tests failed with no message naming the cause. The NaN fallback below
             # stays for what it is for -- a drift the integrator cannot follow.
             raise
-        except Exception as e:
+        except Exception:  # noqa: BLE001 - an integration failure is a NaN table by design; programming errors re-raised above
             # Return empty result on failure
             result = SolverFLDReturn(
                 Q=np.full((M, K), np.nan),
@@ -1365,7 +1375,7 @@ def solver_fld(
                             'Fluid: the first-order fixed point is not isolated '
                             '(two or more saturated stations), so the drift was '
                             're-integrated with a closed saturation term.\n')
-        except Exception:
+        except (ValueError, RuntimeError, ArithmeticError):  # LinAlgError is a ValueError
             # A failed repair must leave the unrepaired answer standing rather
             # than turning a wrong number into no number.
             pass
@@ -1621,7 +1631,7 @@ def _build_closed_network_W(sn: NetworkStruct) -> np.ndarray:
     For a closed network with M stations and K classes, the fluid equations are:
     dx_i/dt = -mu_i * min(1, S_i / sum_x_i) * x_i + sum_j(mu_j * P_{ji} * x_j * min(1, S_j / sum_x_j))
 
-    This function returns W for: dx/dt = W * theta(x)
+    Returns W for: dx/dt = W * theta(x)
     where theta(x) = x * min(1, S / sum_x)
     """
     M = sn.nstations

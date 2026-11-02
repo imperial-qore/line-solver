@@ -105,7 +105,7 @@ std::vector<T> pfqn_lldfun(const std::vector<T>& n, const Matrix<T>& lldscaling,
                     // The soft minimum collapses only when both arguments do.
                     const T m = n[i] < c ? n[i] : c;
                     if (m == num_traits<T>::from_int(0))
-                        throw NumericError("pfqn_lldfun: zero queue length and zero server count");
+                        throw NumericError(ErrorKind{"Degenerate"}, "pfqn_lldfun: zero queue length and zero server count");
                     r[i] = r[i] / m;
                 } else {
                     r[i] = r[i] / sm;
@@ -118,18 +118,16 @@ std::vector<T> pfqn_lldfun(const std::vector<T>& n, const Matrix<T>& lldscaling,
                 if (lldscaling(i, k) < lo) lo = lldscaling(i, k);
                 if (lldscaling(i, k) > hi) hi = lldscaling(i, k);
             }
-            // A CONSTANT ROW IS A NO-OP ONLY WHEN IT IS ONE. The test here used to be
-            // `hi > lo`, which skipped alpha(n) = c for EVERY c: a station declaring a
-            // uniform rate multiplier was then solved at its UNSCALED rate, while the
-            // exact recursions (solver_mvald, pfqn_mvaldmx) and SolverCTMC applied it, so
-            // AMVA contradicted them on the same model -- silently, and by the whole
-            // factor c. Only a row of ones divides by 1.
+            // A CONSTANT ROW IS A NO-OP ONLY WHEN IT IS ONE. Do not weaken this to
+            // `hi > lo`: that skips alpha(n) = c for every c, so a uniform multiplier
+            // runs unscaled and AMVA silently contradicts solver_mvald, pfqn_mvaldmx and
+            // SolverCTMC by the whole factor c.
             if (hi != one || lo != one) {
                 if (smax == 1) {
                     // One column IS the constant alpha(n): nothing to interpolate, and the
                     // two-knot arithmetic below has no second knot to read.
                     if (lldscaling(i, 0) == num_traits<T>::from_int(0))
-                        throw NumericError("pfqn_lldfun: the rate multiplier is zero");
+                        throw NumericError(ErrorKind{"Degenerate"}, "pfqn_lldfun: the rate multiplier is zero");
                     r[i] = r[i] / lldscaling(i, 0);
                     continue;
                 }
@@ -145,7 +143,7 @@ std::vector<T> pfqn_lldfun(const std::vector<T>& n, const Matrix<T>& lldscaling,
                 const T val =
                     lldscaling(i, k0) + t * (lldscaling(i, k0 + 1) - lldscaling(i, k0));
                 if (val == num_traits<T>::from_int(0))
-                    throw NumericError("pfqn_lldfun: the interpolated rate multiplier is zero");
+                    throw NumericError(ErrorKind{"Degenerate"}, "pfqn_lldfun: the interpolated rate multiplier is zero");
                 r[i] = r[i] / val;
             }
         }

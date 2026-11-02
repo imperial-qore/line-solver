@@ -8,6 +8,8 @@ package jline.api.pfqn;
 import jline.io.Ret;
 import jline.util.matrix.Matrix;
 
+import jline.io.ErrorId;
+import jline.io.LineUnsupportedException;
 public final class Pfqn_harel_bounds {
     private Pfqn_harel_bounds() {}
 
@@ -21,7 +23,7 @@ public final class Pfqn_harel_bounds {
 
     public static Ret.pfqnHarelBounds pfqn_harel_bounds(Matrix rho, int N, double Z, Integer maxUB) {
         if (Z != 0.0) {
-            throw new IllegalArgumentException(
+            throw new LineUnsupportedException(ErrorId.unsupported("ThinkTime"),
                     "Harel bounds are only valid for networks with zero think time. The provided think time Z=" + Z + " is nonzero.");
         }
         if (N < 1) throw new IllegalArgumentException("Population N must be at least 1, got N=" + N);
@@ -50,7 +52,7 @@ public final class Pfqn_harel_bounds {
 
     public static double pfqn_harel_lb(Matrix rho, int N, double Z) {
         if (Z != 0.0) {
-            throw new IllegalArgumentException("Harel LB is only valid for networks with zero think time. The provided think time Z=" + Z + " is nonzero.");
+            throw new LineUnsupportedException(ErrorId.unsupported("ThinkTime"), "Harel LB is only valid for networks with zero think time. The provided think time Z=" + Z + " is nonzero.");
         }
         if (N < 1) throw new IllegalArgumentException("Population N must be at least 1, got N=" + N);
         double[] A = computeAValues(rho, N);
@@ -63,7 +65,7 @@ public final class Pfqn_harel_bounds {
 
     public static double pfqn_harel_ub(Matrix rho, int N, int n, double Z) {
         if (Z != 0.0) {
-            throw new IllegalArgumentException("Harel UB is only valid for networks with zero think time. The provided think time Z=" + Z + " is nonzero.");
+            throw new LineUnsupportedException(ErrorId.unsupported("ThinkTime"), "Harel UB is only valid for networks with zero think time. The provided think time Z=" + Z + " is nonzero.");
         }
         if (N < 1) throw new IllegalArgumentException("Population N must be at least 1, got N=" + N);
         if (n < 2) throw new IllegalArgumentException("n must be at least 2 for upper bound UB(n), got n=" + n);
@@ -132,7 +134,7 @@ public final class Pfqn_harel_bounds {
                         + 420 * A1 * A1 * A2 * A3 + 720 * A7) / 5040.0;
             }
             default:
-                throw new IllegalArgumentException("G(n) polynomial not available for n=" + n + " (max supported: 7)");
+                throw new LineUnsupportedException(ErrorId.unsupported("PopulationSize"), "G(n) polynomial not available for n=" + n + " (max supported: 7)");
         }
     }
 

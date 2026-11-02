@@ -4,6 +4,7 @@
  */
 package jline.solvers.mva.handlers;
 
+import jline.io.ErrorId;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -443,7 +444,7 @@ public final class Solver_amva {
                 totiter = dmret.totiter;
             } else if ("aql".equals(method)) {
                 if (SnHasMultiServer.snHasMultiServer(sn)) {
-                    InputOutput.line_error(InputOutput.mfilename(new Object() {}),
+                    InputOutput.line_error(ErrorId.unsupported("MultiServer"), InputOutput.mfilename(new Object() {}),
                             "AQL cannot handle multi-server stations. Try with the \"default\" or \"lin\" methods.");
                 }
                 Ret.pfqnAMVA aqlret = Pfqn_aql.pfqn_aql(L, N, Z, options.tol, options.iter_max, Q0);
@@ -461,7 +462,7 @@ public final class Solver_amva {
                 totiter = aqlret.totiter;
             } else if ("qsa".equals(method)) {
                 if (SnHasMultiServer.snHasMultiServer(sn)) {
-                    InputOutput.line_error(InputOutput.mfilename(new Object() {}),
+                    InputOutput.line_error(ErrorId.unsupported("MultiServer"), InputOutput.mfilename(new Object() {}),
                             "QSA cannot handle multi-server stations. Try with the \"default\" or \"lin\" methods.");
                 }
                 SchedStrategy[] schdq = new SchedStrategy[queueIdx.size()];
@@ -539,10 +540,10 @@ public final class Solver_amva {
                 // STchain, V, sn.nservers and schedStrategies are all indexed by
                 // STATION, delays included, so the result is too -- exactly as
                 // solver_amva.m maps D_full = [Z0; L0] back with its nDelays
-                // offset. Walking abres.Q from row 0 for the QUEUES alone put the
-                // first delay's queue length on the first queueing station, and
-                // left the delay itself to the X*Z0 rule below; on the repairmen
-                // model that made sum(Q) 3.1857 against N = 3. A delay's
+                // offset. Do not walk abres.Q from row 0 for the QUEUES alone: that
+                // puts the first delay's queue length on the first queueing station,
+                // leaves the delay itself to the X*Z0 rule below, and breaks
+                // sum(Q) = N. A delay's
                 // utilization is its queue length, which is what the reference
                 // writes there.
                 for (Integer ii : queueIdx) {
@@ -569,13 +570,13 @@ public final class Solver_amva {
                     }
                 }
                 Matrix schmidtRates = schmidtChainRates(sn, STchain);
+                // pfqn_schmidt takes DEMANDS (D = V ./ rates), as solver_amva.m passes D_full
                 Ret.pfqnAMVASchmidt schmidtres = (schmidtRates == null)
-                        ? Pfqn_schmidt_amva.pfqn_schmidt(sn.rates, sn.njobs, sn.nservers, V, schedStrategies)
-                        : Pfqn_schmidt_amva.pfqn_schmidt(schmidtRates, N, sn.nservers, V, schedStrategies);
+                        ? Pfqn_schmidt_amva.pfqn_schmidt(schmidtDemands(sn.rates, V), sn.njobs, sn.nservers, V, schedStrategies)
+                        : Pfqn_schmidt_amva.pfqn_schmidt(schmidtDemands(schmidtRates, V), N, sn.nservers, V, schedStrategies);
                 X = schmidtres.X;
                 // ONE ROW PER STATION, AND THE DELAYS COME FROM THE KERNEL; see
-                // the 'ab' arm above, which had the same off-by-nDelays mapping
-                // and the same consequence for sum(Q).
+                // the 'ab' arm above, which carries the same off-by-nDelays risk.
                 for (Integer ii : queueIdx) {
                     int ist = (int) sn.nodeToStation.get(ii);
                     for (int j = 0; j < C; j++) {
@@ -615,9 +616,10 @@ public final class Solver_amva {
                     }
                 }
                 Matrix schmidtExtRates = schmidtChainRates(sn, STchain);
+                // pfqn_schmidt_ext takes DEMANDS (D = V ./ rates), as solver_amva.m passes D_full
                 Ret.pfqnAMVASchmidt schmidtExtRes = (schmidtExtRates == null)
-                        ? Pfqn_schmidt_amva.pfqn_schmidt_ext(sn.rates, sn.njobs, sn.nservers, V, schedStrategies)
-                        : Pfqn_schmidt_amva.pfqn_schmidt_ext(schmidtExtRates, N, sn.nservers, V, schedStrategies);
+                        ? Pfqn_schmidt_amva.pfqn_schmidt_ext(schmidtDemands(sn.rates, V), sn.njobs, sn.nservers, schedStrategies)
+                        : Pfqn_schmidt_amva.pfqn_schmidt_ext(schmidtDemands(schmidtExtRates, V), N, sn.nservers, schedStrategies);
                 X = schmidtExtRes.X;
                 // ONE ROW PER STATION, AND THE DELAYS COME FROM THE KERNEL; see
                 // the 'ab' arm above.
@@ -724,7 +726,7 @@ public final class Solver_amva {
             // The delay is charged the ORIGINAL think time Z0: Seidmann folds
             // L(m-1)/m of each multiserver station into Z, but that population is
             // in service at the station and is given back to it below, so charging
-            // Z here as well counted it twice and sum(Q) exceeded N.
+            // Z here as well would count it twice and sum(Q) would exceed N.
             // 'ab' is exempt: its kernel was handed the delay rows and answered
             // them, and the arm above has already written them. Recomputing them
             // as X*Z0 would replace a consistent pair (X, Q) with one that does
@@ -836,10 +838,9 @@ public final class Solver_amva {
      * is conserved and the vector these kernels need is the CHAIN one -- which is
      * why the whole product-form branch above is built out of
      * SnGetProductFormChainParams and deaggregated at the end. The Schmidt arms
-     * were the two that reached past it for sn.rates and sn.njobs, so on a
-     * class-switching model they solved a different network and their per-class
-     * answer was then read column by column as if it were per-chain and
-     * deaggregated a second time.
+     * must not reach past it for sn.rates and sn.njobs: on a class-switching model
+     * they would solve a different network, and their per-class answer would be
+     * read column by column as if it were per-chain and deaggregated a second time.
      *
      * <p>The kernel's entry point takes SERVICE RATES and inverts them internally,
      * so the chain service times have to go in as reciprocals. That round trip is
@@ -863,5 +864,18 @@ public final class Solver_amva {
             }
         }
         return out;
+    }
+
+    /** Service demands D = V ./ rates (0 where the rate is zero, NaN or infinite), as solver_amva.m passes D_full. */
+    private static Matrix schmidtDemands(Matrix rates, Matrix V) {
+        Matrix D = new Matrix(rates.getNumRows(), rates.getNumCols());
+        for (int i = 0; i < rates.getNumRows(); i++) {
+            for (int c = 0; c < rates.getNumCols(); c++) {
+                double rate = rates.get(i, c);
+                double vis = (V != null && i < V.getNumRows() && c < V.getNumCols()) ? V.get(i, c) : 1.0;
+                D.set(i, c, (rate > 0 && Double.isFinite(rate)) ? vis / rate : 0.0);
+            }
+        }
+        return D;
     }
 }

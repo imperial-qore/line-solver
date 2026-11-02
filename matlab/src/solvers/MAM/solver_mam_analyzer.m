@@ -25,7 +25,7 @@ end
 % reports, so this raise is reached only with enableChecks off).
 bufferWhy = mam_buffer_refusal(sn);
 if ~isempty(bufferWhy)
-    line_error(mfilename, bufferWhy);
+    line_error('LINE:unsupported:Structure', mfilename, bufferWhy);
 end
 [isMapMap1, QN, UN, RN, TN, CN, XN] = solver_mam_mapmap1_exact(sn);
 if isMapMap1
@@ -124,7 +124,8 @@ switch options.method
             [isRetrial, ~] = qsys_is_retrial(sn);
 
             % Check if network has reneging (queue abandonment) for MAPMsG
-            isReneging = mam_has_reneging_patience(sn);
+            % declared, not readable: a non-Markovian patience is refused by name downstream
+            isReneging = mam_declares_reneging(sn);
 
             if isRetrial
                 % Use BMAP/PH/N/N retrial solver
@@ -205,7 +206,7 @@ switch options.method
         % decides whether to OFFER 'mna' and this run cannot drift apart.
         [mnaOk, mnaWhy] = mam_mna_applicable(sn);
         if ~mnaOk
-            line_error(mfilename, mnaWhy);
+            line_error('LINE:unsupported:Structure', mfilename, mnaWhy);
         end
         if sn_is_open_model(sn)
             line_debug('Using MNA method for open model, calling solver_mna_open');
@@ -228,10 +229,19 @@ switch options.method
         % solver_mam_ldqbd ask as well.
         [ldOk, ldWhy] = mam_ldqbd_applicable(sn);
         if ~ldOk
-            line_error(mfilename, ldWhy);
+            line_error('LINE:unsupported:Structure', mfilename, ldWhy);
         end
         line_debug('Using LDQBD method, calling solver_mam_ldqbd');
         [QN,UN,RN,TN,CN,XN,totiter] = solver_mam_ldqbd(sn, options);
+    case {'sync.faster', 'sync.slower'}
+        % Synchronous approximation of an M/G/c/K station with dual bounds; the
+        % shape is MAM_SYNC_APPLICABLE's, which the gate and solver_mam_sync ask.
+        [syncOk, syncWhy] = mam_sync_applicable(sn, options);
+        if ~syncOk
+            line_error('LINE:unsupported:Structure', mfilename, syncWhy);
+        end
+        line_debug('Using %s method, calling solver_mam_sync', options.method);
+        [QN,UN,RN,TN,CN,XN,totiter] = solver_mam_sync(sn, options);
     case 'dec.source.mmap'
         % MMAP-based FJ decomposition with mmap_max synchronization
         line_debug('Using dec.source.mmap method, calling solver_mam_basic_mmap');
@@ -245,12 +255,12 @@ switch options.method
         % decides whether to OFFER 'retrial' and this run cannot drift apart.
         [retrialOk, retrialWhy] = mam_retrial_applicable(sn);
         if ~retrialOk
-            line_error(mfilename, retrialWhy);
+            line_error('LINE:unsupported:Structure', mfilename, retrialWhy);
         end
         line_debug('Using retrial method, calling solver_mam_retrial');
         [QN,UN,RN,TN,CN,XN,totiter] = solver_mam_retrial(sn, options);
     otherwise
-        line_error(mfilename,'Unknown method: %s', options.method);
+        line_error('LINE:unsupported:Method', mfilename,'Unknown method: %s', options.method);
 end
 
 for i=1:sn.nstations

@@ -18,7 +18,8 @@ function [bool, reason] = solver_ctmc_state_supports(sn, solverName)
 % What it refuses, and why the registry cannot: Reneging, Balking and Retrial
 % are DECLARED by both solvers, and the rules are about the LAW behind them,
 % i.e. reneging with a non-exponential patience, balking outside
-% QUEUE_LENGTH, a non-exponential retrial delay, a finite maxAttempts, a
+% QUEUE_LENGTH, a non-exponential retrial delay, a finite maxAttempts, an
+% abandonment from the orbit (no afterEvent has one), a
 % retrial station serving more than one class.
 %
 % The multi-server DPS/GPS station afterEventStation also refuses is NOT a
@@ -38,12 +39,12 @@ if nargin < 2 || isempty(solverName)
     solverName = 'SolverCTMC';
 end
 % see _kb/06-solver-catalog.md (CTMC section, support gates) for rationale
-if isfield(sn,'impatienceClass') && ~isempty(sn.impatienceClass)
-    badRenege = (sn.impatienceClass==ImpatienceType.RENEGING) & (sn.impatienceType~=ProcessType.EXP);
-    if any(badRenege(:))
-        reason = sprintf('%s supports only exponential (memoryless) patience for reneging. Use SolverLDES or SolverJMT for phase-type patience.', solverName);
-        return
-    end
+% RENEGE fires at (waiting jobs) * impatienceMu with no per-job patience phase,
+% so the law must be EXPONENTIAL, not merely Markovian (sn_patience_exp_refusal)
+reason = sn_patience_exp_refusal(sn);
+if ~isempty(reason)
+    reason = [reason ' Use SolverLDES or SolverJMT for any other patience.'];
+    return
 end
 if isfield(sn,'balkingStrategy') && ~isempty(sn.balkingStrategy)
     badBalk = (sn.balkingStrategy~=0) & (sn.balkingStrategy~=BalkingStrategy.QUEUE_LENGTH);
@@ -56,11 +57,18 @@ if isfield(sn,'retrialProc') && ~isempty(sn.retrialProc)
     hasRetrial = ~cellfun(@isempty, sn.retrialProc);
     if any(hasRetrial(:))
         if any(hasRetrial(:) & (sn.retrialType(:)~=ProcessType.EXP))
-            reason = sprintf('%s supports only exponential (memoryless) retrial delay. Use SolverLDES or SolverMAM for phase-type retrials.', solverName);
+            reason = sprintf('%s supports only exponential (memoryless) retrial delay. Use SolverLDES for a non-exponential retrial delay (SolverMAM requires an exponential one too).', solverName);
             return
         end
         if any(hasRetrial(:) & (sn.retrialMaxAttempts(:)>=0))
             reason = sprintf('%s supports only unlimited retrials (maxAttempts=-1). Use SolverLDES for finite max-attempts.', solverName);
+            return
+        end
+        % The state machinery has no orbit-abandonment event, so an orbit
+        % impatience would be dropped and the plain retrial queue answered.
+        if isfield(sn,'orbitImpatience') && ~isempty(sn.orbitImpatience) ...
+                && any(hasRetrial(:) & ~cellfun(@isempty, sn.orbitImpatience(:)))
+            reason = sprintf('%s does not model abandonment from the retrial orbit (setOrbitImpatience). Use SolverMAM or SolverLDES.', solverName);
             return
         end
         % A retrial orbit is enumerated per single populated class; reject a

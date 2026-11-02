@@ -18,6 +18,7 @@ from ...api.sn.transforms import sn_get_residt_from_respt
 from ...api.sn.getters import sn_get_arvr_from_tput
 from ...api.sn.network_struct import NodeType
 from ..fjtag_transform import FJTagTransformMixin
+from ..config_validate import validate_options
 from ...api.io.logging import line_warning
 from ...api.io.logging import line_debug
 from ...constants import GlobalConstants
@@ -25,22 +26,8 @@ from ..base import NetworkSolver, avg_table_drop_empty_rows, method_label, metho
 from ...indexed_table import IndexedTable
 
 
-class OptionsDict(dict):
-    """A dict that supports attribute-style access."""
-    def __getattr__(self, name):
-        try:
-            return self[name]
-        except KeyError:
-            raise AttributeError(f"'OptionsDict' object has no attribute '{name}'")
-
-    def __setattr__(self, name, value):
-        self[name] = value
-
-    def __delattr__(self, name):
-        try:
-            del self[name]
-        except KeyError:
-            raise AttributeError(f"'OptionsDict' object has no attribute '{name}'")
+from .._solver_base import OptionsDict  # noqa: E402  (one definition, shared)
+from line_solver.api.io.errors import LineUnsupportedError, LineUnsupportedValueError
 
 
 @dataclass
@@ -61,23 +48,43 @@ class SamplePath:
     event: Optional[List] = field(default_factory=list)  # List of SampleEvent
     isaggregate: bool = False
 
+    # Key access too, so code written against the former JMT dict (sp['t']) and the MATLAB struct (sp.t) both read it.
+    def __getitem__(self, key):
+        if key not in self.keys():
+            raise KeyError(key)
+        return getattr(self, key)
+
+    def __contains__(self, key):
+        return key in self.keys()
+
+    def get(self, key, default=None):
+        return getattr(self, key) if key in self.keys() else default
+
+    def keys(self):
+        return ('handle', 't', 'state', 'event', 'isaggregate')
+
 
 @dataclass
 class SolverSSAOptions:
     """Options for the native SSA solver."""
     method: str = 'default'
     tol: float = 1e-4
+    timespan: tuple = (0.0, float('inf'))
     samples: int = 10000  # Deprecated alias of events: fired transitions to simulate
     events: Optional[int] = None  # DES event budget; overrides samples when set
-    warmupfrac: float = 0.0  # Warmup discard fraction for steady-state tallies (0 = disabled)
+    warmupfrac: Optional[float] = None  # Warmup discard fraction; None = 0.2 on a steady-state run of an open model, else 0 (ssa_warmupfrac)
     seed: int = 0
     cutoff: float = np.inf  # Match MATLAB default: infinity means no truncation
     confidence_level: float = 0.95
+    confint: Any = False  # options.confint; refused when enabled, the native engines form no intervals
     verbose: bool = field(default_factory=default_verbose)
     keep: bool = False  # Keep intermediate data (for compatibility)
     record_events: bool = False  # Record per-event log for sample paths
     record_syspath: bool = False  # Record the raw system trajectory (sampleSys)
     timeout: float = float('inf')  # Wall-clock time budget in seconds (inf = no budget)
+    # Per-method knobs, the twin of MATLAB options.config; 'nreplicas' sizes the parallel method's
+    # replications. Validated against doc/line-config.schema.json at construction.
+    config: Dict[str, Any] = field(default_factory=dict)
     lang: str = field(default_factory=lambda: os.environ.get('LINE_SOLVER_LANG', 'python'))  # env LINE_SOLVER_LANG overrides; 'python' (native), 'java' (jline.jar via JSON) or 'cpp' (line-cli via JSON)
     # Arithmetic backend, lang='cpp' ONLY: 'double' (default), 'exact' or
     # 'real:<digits>'. Meaningless for the other langs, which are IEEE double
@@ -155,6 +162,14 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
         # Remove 'method' from kwargs if present to avoid duplicate argument
         kwargs.pop('method', None)
         self.options = SolverSSAOptions(method=self.method, **kwargs)
+        if self.options.config is None:
+            self.options.config = {}
+        validate_options(self.options, 'SSA')
+        from ..base import parse_confint
+        if parse_confint(self.options.confint)[0]:
+            raise LineUnsupportedValueError(
+                "SolverSSA does not compute confidence intervals (options.confint); "
+                "SolverLDES and SolverJMT report them", error_id='LINE:unsupported:Option')
 
         # options.events (DES event budget) overrides options.samples when set;
         # samples remains accepted as a deprecated alias for the event budget.
@@ -166,6 +181,31 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
 
         if init_solver is not None:
             self.initFromSolver(init_solver)
+
+    def getTranReward(self, rewardName=None, times=None, **kwargs):
+        """Pointwise reward estimates; each time includes full uncertainty metadata."""
+        from ...api.solvers.ssa.mlmc import estimate, network_problem
+        if self.options.method != 'mlmc':
+            raise ValueError('getTranReward requires SSA method mlmc')
+        if self.options.lang != 'python':
+            raise LineUnsupportedError("lang='%s' cannot serve SolverSSA.getTranReward: MLMC reward callbacks require the native API" % self.options.lang, error_id='LINE:unsupported:Lang')
+        if len(self.options.timespan) != 2 or self.options.timespan[0] != 0:
+            raise ValueError('MLMC requires timespan (0,T)')
+        times = [self.options.timespan[1]] if times is None else np.atleast_1d(times)
+        if len(times) == 0:
+            raise ValueError('MLMC observation times must be nonempty')
+        problem, names = network_problem(self.model, rewardName)
+        if not names:
+            raise ValueError('Define rewards with model.setReward first')
+        controls = dict(kwargs, seed=self.options.seed)
+        results = []
+        for time in times:
+            result = estimate(problem, float(time), **controls)
+            result.update(names=names, method=self.options.method)
+            results.append(result)
+        return results
+
+    get_tran_reward = getTranReward
 
     def getName(self) -> str:
         """Get the name of this solver."""
@@ -206,6 +246,8 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
 
     def runAnalyzer(self) -> 'SolverSSA':
         """Run the SSA analysis."""
+        if self.options.method == 'mlmc':
+            raise ValueError('SSA MLMC estimates finite-horizon rewards; use getTranReward')
         # see _kb/06-solver-catalog.md (Wrappers: "Python lang='java' opt-in JAR delegation")
         if getattr(self.options, 'lang', 'python') == 'java':
             from ..jar_dispatch import populate_java_result
@@ -223,6 +265,13 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
                              "unavailable (%s); falling back to lang='python'." % e)
 
         line_debug("SSA: using lang=python", options=self.options)
+
+        # Reject features outside the SSA feature set rather than simulate a
+        # different model (an FSP station ran as an infinite server); mirrors
+        # MATLAB runAnalyzerChecks, which every solver passes through.
+        model = getattr(self, 'model', None)
+        if model is not None and hasattr(model, 'get_used_lang_features'):
+            self.runAnalyzerChecks(self.options)
 
         # see _kb/06-solver-catalog.md (SSA: "Serial engine: finite capacity
         # regions (FCR), fork-join, immediate feedback")
@@ -242,10 +291,10 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
             for _row in np.atleast_2d(self._sn.procid):
                 for _pid in _row:
                     if _pid in _trace_types:
-                        raise RuntimeError(
+                        raise LineUnsupportedError(
                             "This model uses a Replayer/Trace (trace-driven) distribution, "
                             "which SolverSSA cannot simulate (its rate-driven algorithm has no "
-                            "trace representation). Use SolverLDES for trace-driven models.")
+                            "trace representation). Use SolverLDES for trace-driven models.", error_id='LINE:unsupported:Replayer')
 
         # see _kb/06-solver-catalog.md (Wrappers: "Python LDES wrapper:
         # Breakdown rejection") -- same rationale applies to native SSA
@@ -253,11 +302,11 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
         if _hasbd is not None and np.any(np.asarray(_hasbd).ravel() == 1):
             _bd_nodes = [str(self._sn.nodenames[_i])
                          for _i in np.nonzero(np.asarray(_hasbd).ravel() == 1)[0]]
-            raise RuntimeError(
+            raise LineUnsupportedError(
                 "Station(s) %s declare server breakdowns, which SolverSSA does not "
                 "simulate: the joint (queue, server status) chain is expanded only by "
                 "SolverCTMC. Use SolverCTMC for models with set_breakdown."
-                % ', '.join(_bd_nodes))
+                % ', '.join(_bd_nodes), error_id='LINE:unsupported:Breakdown')
 
         # Reneging/retrial are first-class sync events (refresh_sync /
         # after_event_station); the serial engine simulates them directly.
@@ -285,9 +334,9 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
                     continue
                 _served = [r for r in range(int(sn.nclasses)) if float(sn.rates[_ist, r]) > 0]
                 if len(_served) > 1:
-                    raise RuntimeError(
+                    raise LineUnsupportedError(
                         "SolverSSA supports heterogeneous servers only for single-class "
-                        "stations. Use SolverJMT or SolverLDES for multi-class heterogeneous servers.")
+                        "stations. Use SolverJMT or SolverLDES for multi-class heterogeneous servers.", error_id='LINE:unsupported:HeteroServers')
                 if len(_served) != 1:
                     continue
                 _r = _served[0]
@@ -353,6 +402,11 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
             cfg['phfit'] = 'ph'
             opts_dict['config'] = cfg
             self._sn = sn_nonmarkov_toph(copy.deepcopy(self._sn), opts_dict)
+            # nonmkv='none' leaves the raw law, which the engines cannot walk: they simulated SOMETHING (QLen 0.98
+            # for an M/G/1 whose exact value is 0.77). Refuse it by name, as SolverCTMC does.
+            if str(cfg.get('nonmkv', 'bernstein')).lower() == 'none':
+                from ...api.sn.transforms import sn_nonmarkov_refuse_unconverted
+                sn_nonmarkov_refuse_unconverted(self._sn, 'SolverSSA')
 
         # Create handler options
         handler_options = HandlerOptions(
@@ -365,12 +419,25 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
             verbose=self.options.verbose,
             record_events=self.options.record_events,
             record_syspath=getattr(self.options, 'record_syspath', False),
-            warmupfrac=getattr(self.options, 'warmupfrac', 0.0),
-            timeout=getattr(self.options, 'timeout', float('inf'))
+            warmupfrac=getattr(self.options, 'warmupfrac', None),
+            # None is "unset" in the options vocabulary (SolverLNOptions' default, adopted by every LN layer solver)
+            timespan=tuple(getattr(self.options, 'timespan', None) or (0.0, float('inf'))),
+            timeout=getattr(self.options, 'timeout', float('inf')),
+            nreplicas=(self.options.config or {}).get('nreplicas'),
+            state_space_gen=str((self.options.config or {}).get('state_space_gen', 'default')),
         )
 
         # Run the solver - pass model for cache node details
+        import time as _time
+        _t0 = _time.time()
         self._result = solver_ssa(self._sn, handler_options, self.model)
+        # The NRM engine returns no runtime, so the banner printed 0.000000s for
+        # a run of seconds; the wall time around the engine call stands in.
+        if not getattr(self._result, 'runtime', 0.0):
+            try:
+                self._result.runtime = _time.time() - _t0
+            except AttributeError:  # a frozen result type: leave it as returned
+                pass
 
         # Fold FJ auxiliary sibling-class columns back; recompute RN=QN/AN;
         # restore the original struct for tables.
@@ -448,16 +515,13 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
             m_levels = cache_node._item_level_cap if hasattr(cache_node, '_item_level_cap') else np.array([1])
 
             # Compute hit/miss probabilities using FPI
-            try:
-                xi, pi0, pij, it = cache_xi_fp(gamma, m_levels)
-                access_probs = np.sum(gamma, axis=1)
-                total = np.sum(access_probs)
-                if total > 0:
-                    access_probs = access_probs / total
-                hit_rate = np.sum(access_probs * (1 - pi0))
-                miss_rate = 1 - hit_rate
-            except Exception:
-                continue
+            xi, pi0, pij, it = cache_xi_fp(gamma, m_levels)
+            access_probs = np.sum(gamma, axis=1)
+            total = np.sum(access_probs)
+            if total > 0:
+                access_probs = access_probs / total
+            hit_rate = np.sum(access_probs * (1 - pi0))
+            miss_rate = 1 - hit_rate
 
             # Store in cache node
             hp = np.zeros(K)
@@ -661,8 +725,11 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
         hasForkJoin = False
         hasSPN = False
         if hasattr(sn, 'nodetype') and sn.nodetype is not None:
-            hasForkJoin = np.any(sn.nodetype == NodeType.FORK) and np.any(sn.nodetype == NodeType.JOIN)
-            hasSPN = np.any(sn.nodetype == NodeType.PLACE) or np.any(sn.nodetype == NodeType.TRANSITION)
+            # sn.nodetype may be a list, on which == against an enum member is one False rather than elementwise
+            _ntv = np.asarray(sn.nodetype, dtype=object)
+            hasForkJoin = np.any(_ntv == NodeType.FORK) and np.any(_ntv == NodeType.JOIN)
+            # an SPN row is its own measure (a Place, or a FLUID place that no chain visits), never zeroed by visits
+            hasSPN = np.any(_ntv == NodeType.PLACE) or np.any(_ntv == NodeType.TRANSITION)
 
         if sn is not None and hasattr(sn, 'nchains') and sn.nchains > 0 and not hasSPN:
             if hasattr(sn, 'chains') and sn.chains is not None and hasattr(sn, 'visits') and sn.visits:
@@ -725,6 +792,10 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
                                             AN[i, k] = 0
         else:
             AN = sn_get_arvr_from_tput(sn, TN, None)
+        # JSQ/SQ dispatchers: the routing matrix holds only the static split
+        if sn is not None:
+            from ...api.sn.getters import sn_arvr_state_dependent_balance
+            AN, WN = sn_arvr_state_dependent_balance(sn, AN, TN, WN)
 
         # Identify source and cache stations
         source_stations = set()
@@ -746,54 +817,45 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
                             elif nt_val == 6:  # CACHE
                                 cache_stations.add(i)
 
-        rows = []
-        for i in range(nstations):
-            # Skip cache stations (like MATLAB)
-            if i in cache_stations:
-                continue
+        for i in source_stations:
+            if i < nstations:
+                QN[i, :] = 0.0
+                UN[i, :] = 0.0
+                RN[i, :] = 0.0
+                if i < WN.shape[0]:
+                    WN[i, :] = 0.0
+                if i < AN.shape[0]:
+                    AN[i, :] = 0.0
+                if hasattr(self._sn, 'rates') and self._sn.rates is not None:
+                    rates = np.asarray(self._sn.rates)
+                    stationToNode = np.asarray(self._sn.stationToNode).flatten()
+                    node_idx = int(stationToNode[i])
+                    if node_idx < rates.shape[0]:
+                        r_max = min(nclasses, rates.shape[1])
+                        TN[i, :r_max] = rates[node_idx, :r_max]
 
-            for r in range(nclasses):
-                station_name = self.station_names[i] if i < len(self.station_names) else f'Station{i}'
-                class_name = self.class_names[r] if r < len(self.class_names) else f'Class{r}'
+        valid_stations = [i for i in range(nstations) if i not in cache_stations]
+        station_labels = [self.station_names[i] if i < len(self.station_names) else f'Station{i}' for i in valid_stations]
+        class_labels = [self.class_names[r] if r < len(self.class_names) else f'Class{r}' for r in range(nclasses)]
 
-                qlen = QN[i, r]
-                util = UN[i, r]
-                respt = RN[i, r]
-                residt = WN[i, r] if i < WN.shape[0] and r < WN.shape[1] else respt
-                tput = TN[i, r]
-                arvr = AN[i, r] if i < AN.shape[0] and r < AN.shape[1] else tput
-
-                is_source = i in source_stations
-
-                # Source stations are not queues: QLen=Util=RespT=ResidT=ArvR=0, Tput=arrival rate
-                if is_source:
-                    qlen = 0.0  # Source has no queue
-                    util = 0.0  # Source has no utilization
-                    respt = 0.0  # Source has no response time
-                    residt = 0.0  # Source has no residence time
-                    arvr = 0.0  # Source has no arrivals to itself
-                    if hasattr(self._sn, 'rates') and self._sn.rates is not None:
-                        rates = np.asarray(self._sn.rates)
-                        stationToNode = np.asarray(self._sn.stationToNode).flatten()
-                        node_idx = int(stationToNode[i])
-                        if node_idx < rates.shape[0] and r < rates.shape[1]:
-                            tput = rates[node_idx, r]
-
-                rows.append({
-                    'Station': station_name,
-                    'JobClass': class_name,
-                    'QLen': qlen,
-                    'Util': util,
-                    'RespT': respt,
-                    'ResidT': residt,
-                    'ArvR': arvr,
-                    'Tput': tput,
-                })
-
-        df = avg_table_drop_empty_rows(pd.DataFrame(rows))
+        from ..base import build_avg_table
+        if valid_stations and WN.shape[:2] >= (nstations, nclasses) and AN.shape[:2] >= (nstations, nclasses):
+            df = build_avg_table(
+                station_labels,
+                class_labels,
+                QN[valid_stations, :nclasses],
+                UN[valid_stations, :nclasses],
+                RN[valid_stations, :nclasses],
+                WN[valid_stations, :nclasses],
+                AN[valid_stations, :nclasses],
+                TN[valid_stations, :nclasses],
+            )
+        else:
+            df = pd.DataFrame(columns=['Station', 'JobClass', 'QLen', 'Util',
+                                       'RespT', 'ResidT', 'ArvR', 'Tput'])
 
         # Wrap in IndexedTable for consistent formatting
-        result = IndexedTable(df)
+        result = IndexedTable(df, copy=False)
 
         if not self._table_silent and len(df) > 0:
             print(result)
@@ -984,6 +1046,8 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
         Returns:
             SamplePath with .event list of SampleEvent objects
         """
+        if self.options.method == 'mlmc':
+            raise ValueError('SSA MLMC estimates rewards; use getTranReward')
         if getattr(self.options, 'lang', 'python') == 'java':
             from ..jar_dispatch import sample_via_jar
             return sample_via_jar(self, node, numEvents)
@@ -1110,6 +1174,8 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
         simulated trajectory. Nothing about them came from the run, they were not
         even response times of the right model, and a caller could not tell.
         """
+        if self.options.method == 'mlmc':
+            raise ValueError('SSA MLMC estimates rewards; use getTranReward')
         if numEvents is not None:
             self.options.samples = numEvents
         # The path is recorded only on request: it is one row per step per
@@ -1171,10 +1237,10 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
                 "refuses -s ssa -a cdf by name, and so does the reference: "
                 "@SolverSSA/getCdfRespT.m raises. Use SolverJMT for a measured CDF, "
                 "SolverFLD or SolverMAM for an analytical one")
-        raise RuntimeError(
+        raise LineUnsupportedError(
             "SolverSSA does not record per-job response times, so it cannot return an "
             "empirical response time CDF. Use SolverJMT for a measured CDF, or "
-            "getPerctRespT(..., 'forktail') for the analytical fork-join tail.")
+            "getPerctRespT(..., 'forktail') for the analytical fork-join tail.", error_id='LINE:unsupported:Analysis')
 
     def getPerctRespT(
         self,
@@ -1197,11 +1263,11 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
             if percentiles is None:
                 percentiles = [10, 25, 50, 75, 90, 95, 99]
             return forktail_percentiles(self, percentiles, jobclass)
-        raise RuntimeError(
+        raise LineUnsupportedError(
             "Unable to compute percentiles. getCdfRespT not available for this solver: "
             "SolverSSA records no per-job response times. Use SolverJMT for measured "
             "percentiles, or getPerctRespT(..., method='forktail') for the analytical "
-            "fork-join tail.")
+            "fork-join tail.", error_id='LINE:unsupported:Analysis')
 
     # =========================================================================
     # Probability Methods
@@ -1405,6 +1471,8 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
         isf = int(np.asarray(sn.stationToStateful, dtype=int).ravel()[ist])
         return self._prob_stateful(isf, False)
 
+    prob = getProb
+
     def getProbAggr(self, station) -> float:
         """Get aggregated state probability at station.
 
@@ -1477,11 +1545,11 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
 
     def getTranCdfRespT(self, t_max: float = 10.0, n_points: int = 100) -> List[Dict]:
         """Not supported, as in the reference, whose base class raises."""
-        raise NotImplementedError("getTranCdfRespT is not supported by SolverSSA")
+        raise LineUnsupportedError("getTranCdfRespT is not supported by SolverSSA", error_id='LINE:unsupported:Analysis')
 
     def getTranCdfPassT(self, *args, **kwargs) -> Dict:
         """Not supported, as in the reference, whose base class raises."""
-        raise NotImplementedError("getTranCdfPassT is not supported by SolverSSA")
+        raise LineUnsupportedError("getTranCdfPassT is not supported by SolverSSA", error_id='LINE:unsupported:Analysis')
 
     # Aliases for new methods
     GetProb = getProb
@@ -1581,19 +1649,16 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
         # Get alpha weights from sn_get_demands_chain
         if self._sn is not None:
             from ...api.sn.demands import sn_get_demands_chain
-            try:
-                demands = sn_get_demands_chain(self._sn)
-                alpha = demands.alpha
+            demands = sn_get_demands_chain(self._sn)
+            alpha = demands.alpha
 
-                for c, chain_classes in enumerate(chains):
-                    if chain_classes:
-                        # Weighted sum: sum(R[:, inchain] * alpha[:, inchain], axis=1)
-                        RN_chain[:, c] = np.sum(R[:, chain_classes] * alpha[:, chain_classes], axis=1)
-                # Clean up tiny values (numerical noise) to exactly 0
-                RN_chain[np.abs(RN_chain) < 1e-10] = 0.0
-                return RN_chain
-            except Exception:
-                pass
+            for c, chain_classes in enumerate(chains):
+                if chain_classes:
+                    # Weighted sum: sum(R[:, inchain] * alpha[:, inchain], axis=1)
+                    RN_chain[:, c] = np.sum(R[:, chain_classes] * alpha[:, chain_classes], axis=1)
+            # Clean up tiny values (numerical noise) to exactly 0
+            RN_chain[np.abs(RN_chain) < 1e-10] = 0.0
+            return RN_chain
 
         # Fallback: use simple mean if alpha computation fails
         for c, chain_classes in enumerate(chains):
@@ -1654,26 +1719,18 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
         QN, UN, RN, WN, AN, TN = self.getAvgChain()
 
         nstations, nchains = QN.shape
-        rows = []
 
-        station_names = self.station_names if hasattr(self, 'station_names') else [f'Station{i}' for i in range(nstations)]
+        raw_station_names = self.station_names if hasattr(self, 'station_names') else [f'Station{i}' for i in range(nstations)]
+        station_names = [raw_station_names[i] if i < len(raw_station_names) else f'Station{i}' for i in range(nstations)]
+        chain_names = [f'Chain{c + 1}' for c in range(nchains)]
 
-        for i in range(nstations):
-            for c in range(nchains):
-                rows.append({
-                    'Station': station_names[i] if i < len(station_names) else f'Station{i}',
-                    'Chain': f'Chain{c + 1}',  # 1-based to match MATLAB
-                    'QLen': QN[i, c],
-                    'Util': UN[i, c],
-                    'RespT': RN[i, c],
-                    'ResidT': WN[i, c],
-                    'ArvR': AN[i, c],
-                    'Tput': TN[i, c],
-                })
-
-        # five SIGNIFICANT digits like MATLAB's table, not pandas' five decimals
+        from ..base import build_avg_table
         from line_solver.indexed_table import IndexedTable
-        return IndexedTable(pd.DataFrame(rows))
+        df = build_avg_table(
+            station_names, chain_names, QN, UN, RN, WN, AN, TN,
+            col0_name='Station', col1_name='Chain', drop_empty=False,
+        )
+        return IndexedTable(df, copy=False)
 
     # =========================================================================
     # NODE-LEVEL METHODS
@@ -1854,6 +1911,9 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
         # Compute node arrival rates and throughputs
         ANn = sn_get_node_arvr_from_tput(sn, TN, TH, AN)
         TNn = sn_get_node_tput_from_tput(sn, TN, TH, ANn)
+        # MATLAB getAvgNode.m: ClassSwitch/Sink take each cache hit/miss class at the Cache's rate
+        from ...api.sn.getters import _cache_downstream_arvr
+        ANn, TNn = _cache_downstream_arvr(sn, ANn, TNn, TN, TH)
 
         # Initialize other node-level metrics
         QNn = np.zeros((I, R))
@@ -1886,37 +1946,10 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
         QNn, UNn, RNn, WNn, ANn, TNn = self.getAvgNode()
 
         sn = self._sn
-        nodenames = list(sn.nodenames) if hasattr(sn, 'nodenames') and sn.nodenames else []
-
         from ..cache_table import retrieval_hidden_classes
+        from ..base import build_node_avg_table
         hidden = retrieval_hidden_classes(sn)
-
-        rows = []
-        for node_idx in range(sn.nnodes):
-            node_name = nodenames[node_idx] if node_idx < len(nodenames) else f'Node{node_idx}'
-
-            for r in range(sn.nclasses):
-                if r in hidden:
-                    continue  # auxiliary retrieval class - omit from node table
-                class_name = self.class_names[r] if r < len(self.class_names) else f'Class{r}'
-
-                # Filter out all-zero rows
-                if abs(QNn[node_idx, r]) < 1e-10 and abs(UNn[node_idx, r]) < 1e-10 and \
-                   abs(RNn[node_idx, r]) < 1e-10 and abs(ANn[node_idx, r]) < 1e-10 and abs(TNn[node_idx, r]) < 1e-10:
-                    continue
-
-                rows.append({
-                    'Node': node_name,
-                    'JobClass': class_name,
-                    'QLen': QNn[node_idx, r],
-                    'Util': UNn[node_idx, r],
-                    'RespT': RNn[node_idx, r],
-                    'ResidT': WNn[node_idx, r],
-                    'ArvR': ANn[node_idx, r],
-                    'Tput': TNn[node_idx, r],
-                })
-
-        df = pd.DataFrame(rows)
+        df = build_node_avg_table(sn, self.class_names, QNn, UNn, RNn, WNn, ANn, TNn, hidden=hidden)
 
         if not self._table_silent:
             print(df.to_string(index=False))
@@ -1950,38 +1983,6 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
 
     get_avg_item_table = getAvgItemTable
     avg_item_table = getAvgItemTable
-
-    def getAvgNodeChain(self) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-        """Get average metrics by node and chain."""
-        return self.getAvgChain()
-
-    def getAvgNodeChainTable(self) -> pd.DataFrame:
-        """Get average metrics by node and chain as DataFrame."""
-        return self.getAvgChainTable()
-
-    def getAvgNodeQLenChain(self) -> np.ndarray:
-        """Get average queue lengths by node aggregated by chain."""
-        return self.getAvgQLenChain()
-
-    def getAvgNodeUtilChain(self) -> np.ndarray:
-        """Get average utilizations by node aggregated by chain."""
-        return self.getAvgUtilChain()
-
-    def getAvgNodeRespTChain(self) -> np.ndarray:
-        """Get average response times by node aggregated by chain."""
-        return self.getAvgRespTChain()
-
-    def getAvgNodeResidTChain(self) -> np.ndarray:
-        """Get average residence times by node aggregated by chain."""
-        return self.getAvgResidTChain()
-
-    def getAvgNodeTputChain(self) -> np.ndarray:
-        """Get average throughputs by node aggregated by chain."""
-        return self.getAvgTputChain()
-
-    def getAvgNodeArvRChain(self) -> np.ndarray:
-        """Get average arrival rates by node aggregated by chain."""
-        return self.getAvgArvRChain()
 
     def getTranAvg(self) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
         """Get transient average metrics from simulation.
@@ -2033,13 +2034,24 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
             - 'nrm': Next Reaction Method
             - 'parallel', 'para', 'pana': Parallel simulation with multiple replicas
         """
-        return ['default', 'serial', 'ssa', 'nrm', 'parallel', 'para', 'pana']
+        # the names and their order are this solver's row of the method registry
+        # (doc/line-methods.json, line_solver.solvers.method_registry)
+        from line_solver.solvers import method_registry
+        return method_registry.methods('SSA')
 
     def isStochasticMethod(self, method):
         """All SSA methods are stochastic simulation."""
         return True
 
     is_stochastic_method = isStochasticMethod
+
+    def getMethodFeatureSet(self, method):
+        if method.lower().removeprefix('ssa.') == 'mlmc':
+            from ...api.solvers.ssa.mlmc import ALLOWED
+            return set(ALLOWED)
+        return super().getMethodFeatureSet(method)
+
+    get_method_feature_set = getMethodFeatureSet
 
     def supportsModelMethod(self, method):
         """The fork-join model class, which EVERY SSA method has to clear.
@@ -2058,12 +2070,23 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
         same predicate for the same reason. Mirrors MATLAB
         @SolverSSA/supportsModelMethod.
         """
+        if method.lower().removeprefix('ssa.') == 'mlmc':
+            from ...api.solvers.ssa.mlmc import network_problem
+            try:
+                network_problem(self.model)
+                return True, ''
+            except ValueError as exc:
+                return False, str(exc)
         ok, reason = super().supportsModelMethod(method)
         model = getattr(self, 'model', None)
         if ok and model is not None and hasattr(model, 'getStruct'):
             from ...api.fjnative import sn_fj_supports
             ok, reason = sn_fj_supports(model.getStruct())
-        # 'nrm' TAKES NO GATE IN THIS PORT, and that is a statement about this
+        if ok and model is not None and hasattr(model, 'getStruct'):
+            # the impatience laws the state machinery serves, shared with SolverCTMC
+            from ...api.solvers.ctmc.state_supports import solver_ctmc_state_supports
+            ok, reason = solver_ctmc_state_supports(model.getStruct(), 'SolverSSA')
+        # 'nrm' TAKES ALMOST NO GATE IN THIS PORT, and that is a statement about this
         # engine rather than an omission. MATLAB refuses an explicit 'nrm' only
         # on a scheduling policy the reaction network has no form for
         # (solver_ssa_analyzer_nrm.m:24), the JAR on that plus phase-type service
@@ -2073,7 +2096,21 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
         # method == 'nrm'), so an explicit request always returns an answer and
         # withdrawing the row here would refuse a run that succeeds.
         # ``nrm_supports`` states the same six conditions for a caller that wants
-        # to know which engine will actually run.
+        # to know which engine will actually run. The ONE exception is a
+        # marking-dependent firing rate, which the handler refuses under an
+        # explicit 'nrm' (only the serial engine applies it), so that row is
+        # withdrawn here; every other ssa.* method runs it on the serial engine.
+        if ok and model is not None and hasattr(model, 'getStruct') \
+                and method.lower().removeprefix('ssa.') == 'nrm':
+            from ...api.solvers.ssa.nrm import firingdep_reason
+            fd_why = firingdep_reason(model.getStruct())
+            if fd_why:
+                ok, reason = False, fd_why
+        # A fluid Petri net has one engine, the NRM Petri runner, so 'serial' is withdrawn and every other method is
+        # bound by that runner's reach.
+        if ok and model is not None and hasattr(model, 'getStruct'):
+            from ...api.solvers.ssa.nrm import ssa_fluid_refusal
+            ok, reason = ssa_fluid_refusal(model.getStruct(), method.lower().removeprefix('ssa.'))
         return ok, reason
 
     supports_model_method = supportsModelMethod
@@ -2102,6 +2139,11 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
             'SchedStrategy_LEPT', 'SchedStrategy_FCFS',
             'SchedStrategy_HOL', 'SchedStrategy_LCFS',
             'SchedStrategy_LCFSPR', 'SchedStrategy_LCFSPRPRIO', 'SchedStrategy_FCFSPRPRIO',
+            # The rest of the preempt family and LCFS with priorities: the serial engine
+            # drives the same after_event_station arms SolverCTMC declares; the NRM has
+            # no reaction form for them (_ALLOWED_SCHED) and hands them to serial.
+            'SchedStrategy_LCFSPI', 'SchedStrategy_FCFSPR', 'SchedStrategy_FCFSPI',
+            'SchedStrategy_LCFSPIPRIO', 'SchedStrategy_FCFSPIPRIO', 'SchedStrategy_LCFSPRIO',
             'SchedStrategy_PSPRIO', 'SchedStrategy_DPSPRIO', 'SchedStrategy_GPSPRIO',
             'SchedStrategy_PAS', 'SchedStrategy_OI', 'SchedStrategy_LPS', 'SchedStrategy_EXT',
             'SchedStrategy_POLLING',
@@ -2118,6 +2160,9 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
             'SignalType_REPLY',
             'SignalBatchRemoval', 'SignalRemovalPolicy',
             'Place', 'Transition', 'Linkage', 'Enabling', 'Inhibiting', 'Timing', 'Firing', 'Storage',
+            # Fluid places, flows, guards, impulses and level-dependent rates:
+            # a PDMP on the NRM Petri runner only (ssa_fluid_refusal).
+            'FluidPlace',
             # Fork-join, on the TAG-AUGMENTED copy runAnalyzer builds through
             # ModelAdapter.fjtag, exactly as SolverCTMC does. MATLAB, the JAR and
             # C++ have always declared these four; this port alone omitted them,
@@ -2156,24 +2201,21 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
             feat_supported = SolverFeatureSet()
             feat_supported.set_true(list(SolverSSA.getFeatureSet()))
             return SolverFeatureSet.supports(feat_supported, feat_used)
-        try:
-            if hasattr(model, 'nstations'):
-                nstations = model.nstations
-            elif hasattr(model, 'getNumberOfStations'):
-                nstations = model.getNumberOfStations()
-            else:
-                return False
-
-            if hasattr(model, 'nclasses'):
-                nclasses = model.nclasses
-            elif hasattr(model, 'getNumberOfClasses'):
-                nclasses = model.getNumberOfClasses()
-            else:
-                return False
-
-            return nstations > 0 and nclasses > 0
-        except Exception:
+        if hasattr(model, 'nstations'):
+            nstations = model.nstations
+        elif hasattr(model, 'getNumberOfStations'):
+            nstations = model.getNumberOfStations()
+        else:
             return False
+
+        if hasattr(model, 'nclasses'):
+            nclasses = model.nclasses
+        elif hasattr(model, 'getNumberOfClasses'):
+            nclasses = model.getNumberOfClasses()
+        else:
+            return False
+
+        return nstations > 0 and nclasses > 0
 
     @staticmethod
     def defaultOptions() -> OptionsDict:
@@ -2186,6 +2228,7 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
             'cutoff': float('inf'),
             'confidence_level': 0.95,
             'verbose': default_verbose(),
+            'config': OptionsDict(),  # as every MATLAB/JAR options object: options.config['symbolic'] = ...
         })
 
     GetAvg = NetworkSolver.getAvg
@@ -2220,14 +2263,6 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
     # Node-level aliases
     GetAvgNode = getAvgNode
     GetAvgNodeTable = getAvgNodeTable
-    GetAvgNodeChain = getAvgNodeChain
-    GetAvgNodeChainTable = getAvgNodeChainTable
-    GetAvgNodeQLenChain = getAvgNodeQLenChain
-    GetAvgNodeUtilChain = getAvgNodeUtilChain
-    GetAvgNodeRespTChain = getAvgNodeRespTChain
-    GetAvgNodeResidTChain = getAvgNodeResidTChain
-    GetAvgNodeTputChain = getAvgNodeTputChain
-    GetAvgNodeArvRChain = getAvgNodeArvRChain
     GetAvgSys = getAvgSys
     GetAvgSysTable = getAvgSysTable
     GetTranAvg = getTranAvg
@@ -2239,17 +2274,14 @@ class SolverSSA(FJTagTransformMixin, NetworkSolver):
     aT = getAvgTable
     aNT = getAvgNodeTable
     aCT = getAvgChainTable
-    aNCT = getAvgNodeChainTable
     aST = getAvgSysTable
     avgT = getAvgTable
     nodeAvgT = getAvgNodeTable
     chainAvgT = getAvgChainTable
-    nodeChainAvgT = getAvgNodeChainTable
     sysAvgT = getAvgSysTable
     avg_chain_table = getAvgChainTable
     avg_sys_table = getAvgSysTable
     avg_node_table = getAvgNodeTable
-    avg_node_chain_table = getAvgNodeChainTable
 
 
 __all__ = ['SolverSSA', 'SolverSSAOptions']

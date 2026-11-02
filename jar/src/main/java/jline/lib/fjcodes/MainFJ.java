@@ -48,6 +48,17 @@ public final class MainFJ {
             r = 31 * r + java.util.Arrays.hashCode(RTp);
             return r;
         }
+
+        @Override
+        public String toString() {
+            StringBuilder sb = new StringBuilder("FJPercentileResult (K=" + K + ")");
+            for (int i = 0; i < percentiles.length; i++) {
+                double q = percentiles[i];
+                String label = (q == Math.rint(q)) ? String.valueOf((long) q) : String.valueOf(q);
+                sb.append(String.format("%n  p%-5s RespT=%.6g", label, RTp[i]));
+            }
+            return sb.toString();
+        }
     }
 
     public static List<FJPercentileResult> mainFJ(FJArrival arrival, FJService service, double[] pers, int[] K) {

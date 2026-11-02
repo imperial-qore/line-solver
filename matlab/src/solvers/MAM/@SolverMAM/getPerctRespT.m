@@ -73,7 +73,7 @@ else
         % Class name provided
         classIdx = find(strcmp(sn.classnames, jobclass));
         if isempty(classIdx)
-            line_error(mfilename, 'Job class "%s" not found in model.', jobclass);
+            line_error('LINE:input:Argument', mfilename, 'Job class "%s" not found in model.', jobclass);
         end
         classes = classIdx;
     else
@@ -116,11 +116,20 @@ if useFJCodes
         PercRT(idx).method = percResults.method;
     end
 else
+    % A fork-join that is not the homogeneous FJ_codes topology was solved by
+    % dec.source.mmap, which yields means only, and the passage-time CDF has no
+    % fork-join arm: name the reason instead of returning an empty table
+    if sn_has_fork_join(sn)
+        [~, fjInfo] = fj_is_homogeneous(sn);
+        line_error('LINE:unsupported:Fork', mfilename, ['SolverMAM computes fork-join response-time percentiles ' ...
+            'only on the Source->Fork->K identical queues->Join->Sink topology (Qiu-Perez-Harrison FJ_codes): %s ' ...
+            'Use getPerctRespT(p, [], ''forktail'') for the topology-driven approximation.'], fjInfo.errorMsg);
+    end
     % Extract percentiles from CDF
     try
         RD = self.getCdfRespT();
     catch
-        line_error(mfilename, 'Unable to compute percentiles. getCdfRespT not available for this model.');
+        line_error('LINE:unsupported:Analysis', mfilename, 'Unable to compute percentiles. getCdfRespT not available for this model.');
     end
 
     for idx = 1:length(classes)

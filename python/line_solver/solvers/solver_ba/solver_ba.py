@@ -6,6 +6,7 @@ bound-analysis dispatch in solver_ba_analyzer. Mirrors matlab/src/solvers/BA.
 """
 
 import numpy as np
+from ...api.io.errors import LineUnsupportedValueError
 
 from ..solver_mva.solver_mva import SolverMVA as _NativeMVA
 from .solver_ba_analyzer import (
@@ -26,9 +27,18 @@ from .solver_ba_analyzer import (
 # fixed, K == 1 reproduces the CTMC exactly and K == 2 lands inside the glpsol
 # bound range. Infinite-server stations are rejected: qrf_noblo_* models every
 # station as a single server.
-BA_METHODS = ['default'] + sorted(
-    BA_ASYM | BA_CHAIN | BA_HIER | BA_HAREL | BA_LR | BA_MAPAMVA | BA_QRF_LP
-    | BA_QRF_NLP | BA_AUTO | BA_BPT | BA_BGT | BA_SNC | BA_SPNLP)
+# SolverBA's row of the method registry (doc/line-methods.json), which also
+# fixes the listing order. The family sets above say what each name IS; a name
+# in a family but not in the registry, or the reverse, is a defect caught here.
+from line_solver.solvers.method_registry import methods as _registry_methods
+BA_METHODS = _registry_methods('BA')
+_BA_FAMILIES = (BA_ASYM | BA_CHAIN | BA_HIER | BA_HAREL | BA_LR | BA_MAPAMVA | BA_QRF_LP
+                | BA_QRF_NLP | BA_AUTO | BA_BPT | BA_BGT | BA_SNC | BA_SPNLP)
+if set(BA_METHODS) != {'default'} | set(_BA_FAMILIES):
+    raise ImportError('SolverBA method families and the method registry disagree: '
+                      'only in the registry %s, only in a family %s'
+                      % (sorted(set(BA_METHODS) - {'default'} - set(_BA_FAMILIES)),
+                         sorted(set(_BA_FAMILIES) - set(BA_METHODS))))
 
 
 class SolverBA(_NativeMVA):
@@ -83,15 +93,16 @@ class SolverBA(_NativeMVA):
         needs more, and what it needs is a PH representation (the (D0, D1) pair
         out of sn.proc), which the phase-type families below carry.
 
-THE MODULATED LAWS 'MAP' AND 'MMPP2' ARE IN THE BASE ENVELOPE FOR ONE
-        FAMILY, 'mapamva', AND getMethodFeatureSet STRIPS THEM FROM EVERY OTHER.
-        They were out entirely until mapamva landed, on the correct ground that a
-        renewal bound derived for a product-form network says nothing about a
-        correlated one: its mean rate exists, so the utilization law still holds
+THE MODULATED LAWS 'MAP' AND 'MMPP2' ARE IN THE BASE ENVELOPE FOR THE
+        THREE FAMILIES THAT READ THE (D0,D1) LAW -- 'mapamva', 'qrf' and 'snc' --
+        AND getMethodFeatureSet STRIPS THEM FROM EVERY OTHER. A renewal bound
+        derived for a product-form network says nothing about a correlated one: its mean rate exists, so the utilization law still holds
         and the formula still returns a number, but that number brackets a
         DIFFERENT system. MAP-AMVA (Casale-Smirni, DSN 2009) is derived FOR the
         correlated model -- its variables are the per-phase QN(i,k) and UN(i,k)
-        -- so the same reasoning that refuses the others admits it.
+        -- so the same reasoning that refuses the others admits it, and likewise
+        QRF (derived for closed MAP queueing networks) and snc (which consumes a
+        Markovian Source's law).
 
         The direction matters and is forced: a feature set refuses a model for
         HAVING a construct and never for lacking one, so the only way to grant a
@@ -125,7 +136,7 @@ THE MODULATED LAWS 'MAP' AND 'MMPP2' ARE IN THE BASE ENVELOPE FOR ONE
             # needs the PH form, and sn.proc carries both
             'APH', 'Coxian', 'Cox2', 'Erlang', 'Exp', 'HyperExp', 'PH',
             'Det', 'Lognormal', 'Pareto', 'Uniform', 'Weibull',
-            # modulated service, for 'mapamva' alone; see the note above
+            # modulated service, for mapamva/qrf/snc; see the note above
             'MAP', 'MMPP2',
             'SchedStrategy_INF', 'SchedStrategy_PS',
             'SchedStrategy_FCFS', 'SchedStrategy_LCFSPR',
@@ -219,9 +230,13 @@ THE MODULATED LAWS 'MAP' AND 'MMPP2' ARE IN THE BASE ENVELOPE FOR ONE
         elif fam in ('sb', 'harel', 'sib', 'scb', 'lr'):
             feats -= {'Delay', 'DelayStation', 'SchedStrategy_INF'}
         # MODULATED SERVICE, THE ONE DELTA THAT RUNS THE OTHER WAY. 'MAP' and
-        # 'MMPP2' sit in the base envelope so that 'mapamva' can accept them,
-        # which means every OTHER family has to give them back: each of the rest
-        # reads the service MEAN alone and would bound a correlated model as
+        # 'MMPP2' sit in the base envelope so that the families reading the
+        # (D0,D1) law can accept them: 'mapamva', whose LP is written over the
+        # pair of its MAP station; 'qrf' (and its alias qr), whose q is built
+        # from D1 and D0 at every station, the closed MAP queueing network the
+        # QRF library is derived for; and 'snc', which CONSUMES a Markovian
+        # Source's law (snc_env_map) and refuses non-exponential service itself.
+        # Every OTHER family has to give them back: each reads the service MEAN alone and would bound a correlated model as
         # though its services were independent, quietly returning a bracket for a
         # different system. Written as a delta on the complement rather than as a
         # grant because a feature set can refuse a model for HAVING a construct
@@ -231,7 +246,7 @@ THE MODULATED LAWS 'MAP' AND 'MMPP2' ARE IN THE BASE ENVELOPE FOR ONE
         # and Casale-Smirni name the delay extension as open work.
         if fam == 'mapamva':
             feats -= {'Delay', 'DelayStation', 'SchedStrategy_INF'}
-        else:
+        elif fam not in ('qrf', 'snc'):
             feats -= {'MAP', 'MMPP2'}
         # MULTISERVER (registry name since 2026-09-05) is out of the base
         # envelope: every demand-parameterized family reads one server per
@@ -256,6 +271,20 @@ THE MODULATED LAWS 'MAP' AND 'MMPP2' ARE IN THE BASE ENVELOPE FOR ONE
         return feats
 
     get_method_feature_set = getMethodFeatureSet
+
+    def resolveMethod(self, options):
+        """The bound METHOD runs as on this model: ba_resolve_model_method, the
+        same resolution getMethodFeatureSet and runAnalyzer judge a name by
+        ('default' -> gb.upper, 'qr' -> qrf.mmi, ..., and 'qrf.bas' for a routable
+        name on a blocked model). Overrides SolverMVA's, whose rqna/erlanga
+        resolution is not a bound method. MATLAB SolverBA.resolveMethod."""
+        method = getattr(options, 'method', 'default') if options is not None else 'default'
+        model = getattr(self, 'model', None)
+        if model is not None and hasattr(model, 'get_struct'):
+            return ba_resolve_model_method(model.get_struct(), method)[0]
+        return ba_resolve_method(method)
+
+    resolve_method = resolveMethod
 
     def supportsModelMethod(self, method):
         """The base gate, NOT SolverMVA's.
@@ -521,13 +550,13 @@ THE MODULATED LAWS 'MAP' AND 'MMPP2' ARE IN THE BASE ENVELOPE FOR ONE
                 return routed
         detail = ('' if not why else
                   ' The QRF blocking bounds do not apply here either: %s' % why)
-        raise ValueError(
+        raise LineUnsupportedValueError(
             "Method '%s' does not support finite-buffer blocking: every SolverBA bound "
             "family but the QRF blocking ones is parameterized by demands and a population "
             "alone, so it bounds the model as if its buffers were unbounded. Use SolverMVA "
             "with method 'sqd', an exact solver (CTMC, SSA, JMT, LDES), or the QRF blocking "
             "bounds 'qrf.bas'/'qrf.rsrd', which model the finite buffer.%s"
-            % (method, detail))
+            % (method, detail), error_id='LINE:unsupported:FiniteCapacity')
 
     def runAnalyzer(self):
         # Gated before the lang dispatch so lang='cpp' is refused on the same
@@ -549,6 +578,14 @@ THE MODULATED LAWS 'MAP' AND 'MMPP2' ARE IN THE BASE ENVELOPE FOR ONE
         # METHOD is what _check_blocking resolved to, which is the request itself
         # unless a blocked model routed 'default'/'auto' onto 'qrf.bas'.
         self._result = solver_ba_analyzer(self, method, self.options)
+        if getattr(self.options, 'verbose', False):
+            # SolverBA bypasses the MVA run path, so it prints the banner MATLAB's NetworkSolver prints for it
+            import sys
+            from ..base import method_label, method_type, print_solver_banner
+            lbl = method_label(str(getattr(self, 'method', 'default')).lower(), self._result['method'])
+            print_solver_banner("BA analysis [method: %s; type: %s; lang: python; env: %d.%d.%d] completed in %fs."
+                                % (lbl, method_type('BA', lbl), sys.version_info.major, sys.version_info.minor,
+                                   sys.version_info.micro, self._result['runtime']))
         return self
 
     run_analyzer = runAnalyzer
@@ -575,11 +612,11 @@ THE MODULATED LAWS 'MAP' AND 'MMPP2' ARE IN THE BASE ENVELOPE FOR ONE
         _requested = str(getattr(self, 'method', 'default')).lower()
         _resolved = self._check_blocking(_requested)
         if _resolved != _requested:
-            raise ValueError(
+            raise LineUnsupportedValueError(
                 "'%s' resolves to '%s' on this model, which has a binding finite buffer, "
                 "and that bound is UPPER-only: there is no bracket to return. Call "
                 "getAvgTable/getAvg for the upper bound, or SolverMVA with method 'sqd' "
-                "for a point estimate." % (_requested, _resolved))
+                "for a point estimate." % (_requested, _resolved), error_id='LINE:unsupported:FiniteCapacity')
         valid = self.list_valid_methods()
         out = {'Tlower': np.nan, 'Tupper': np.nan,
                'Qlower': np.nan, 'Qupper': np.nan}

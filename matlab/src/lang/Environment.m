@@ -11,7 +11,10 @@ classdef Environment < Ensemble
         envGraph;
         num_stages; % Expected number of stages (optional, for API consistency)
         proc; % Markovian representation of each stage transition
-        holdTime; % holding times
+        holdTime; % holding times: a MAP cell for a Markovian stage, a struct for a semi-Markov one (see holdTimeCdf)
+        kernelProb; % E x E, the probability of a kernel arc (addKernelTransition), NaN for a competing arc or none
+        probEmb; % embedded jump chain of the environment
+        holdMean; % mean holding time of each stage
         probEnv; % steady-stage probability of the environment
         probOrig; % probability that a request originated from phase
         resetFun; % function implementing the reset policy for queue lengths
@@ -105,24 +108,45 @@ classdef Environment < Ensemble
             self.envGraph.Nodes.Type{end} = type;
             E = height(self.envGraph.Nodes);
             if E>1
-                if self.envGraph.Nodes.Model{1}.getNumberOfStatefulNodes ~= model.getNumberOfStatefulNodes
-                    line_error(mfilename,'Unsupported feature. Random environment stages must map to networks with identical number of stateful nodes.');
+                first = self.envGraph.Nodes.Model{1};
+                if isa(first, 'LayeredNetwork') && isa(model, 'LayeredNetwork')
+                    % compare LQN elements, not layers: a zero-capacity stage drops the layers
+                    % only its trapped reference tasks reach (SolverLN, ln_zero_capacity)
+                    lsn1 = first.getStruct(); lsn = model.getStruct();
+                    if lsn1.nidx ~= lsn.nidx || lsn1.tshift ~= lsn.tshift
+                        line_error('LINE:input:Model', mfilename,'Unsupported feature. Random environment stages must map to layered networks with the same hosts, tasks, entries and activities.');
+                    end
+                elseif first.getNumberOfStatefulNodes ~= model.getNumberOfStatefulNodes
+                    line_error('LINE:input:Model', mfilename,'Unsupported feature. Random environment stages must map to networks with identical number of stateful nodes.');
                 end
             end
             for e=E
                 for h=1:E
                     self.env{e,h} = Disabled.getInstance();
                     self.env{h,e} = Disabled.getInstance();
+                    self.kernelProb(e,h) = NaN;
+                    self.kernelProb(h,e) = NaN;
+                    % identity resets, so a stage with no outgoing arc (an
+                    % absorbing one) still has a row of them
+                    self.resetFun{e,h} = @(q) q;
+                    self.resetFun{h,e} = @(q) q;
+                    self.resetEnvRatesFun{e,h} = @(originalDist, QExit, UExit, TExit) originalDist;
+                    self.resetEnvRatesFun{h,e} = @(originalDist, QExit, UExit, TExit) originalDist;
                 end
             end
             self.ensemble{E} = model;
         end
         
         function self = addTransition(self, fromName, toName, distrib, resetFun, resetEnvRatesFun, resetStateFun)
+           % A COMPETING arc: DISTRIB is a latent clock started on entry to the
+           % stage, and the first of the stage's clocks to ring picks the
+           % destination. Any law is accepted; a non-Markovian one makes the
+           % environment semi-Markov, which only SolverENV method 'smp' solves.
            self.envGraph = self.envGraph.addedge(fromName, toName);
            e = self.envGraph.findnode(fromName);
            h = self.envGraph.findnode(toName);
            self.env{e,h} = distrib;
+           self.kernelProb(e,h) = NaN;
            if nargin<5 %~exist('resetFun','var')
                 self.resetFun{e,h} = @(q) q;
            else
@@ -140,10 +164,120 @@ classdef Environment < Ensemble
            end
         end
         
+        function self = addKernelTransition(self, fromName, toName, prob, distrib, varargin)
+            % SELF = ADDKERNELTRANSITION(FROMNAME, TONAME, PROB, DISTRIB, RESETFUN, RESETENVRATESFUN, RESETSTATEFUN)
+            %
+            % A KERNEL arc of the semi-Markov kernel Q(e,h,t) = PROB * DISTRIB(t):
+            % on entry to FROMNAME the next stage is TONAME with probability
+            % PROB, and the sojourn is then distributed as DISTRIB. This is the
+            % sojourn-time parameterization (Approach I of Asanjarani et al.),
+            % beside addTransition's competing clocks (Approach II). A stage's
+            % arcs must be all kernel or all competing, and the PROBs of a
+            % kernel stage must sum to one. Only SolverENV method 'smp' solves
+            % an environment with kernel arcs. The optional reset functions are
+            % those of addTransition.
+            if ~(isnumeric(prob) && isscalar(prob) && prob > 0 && prob <= 1)
+                line_error(mfilename, 'The probability of a kernel transition must be a scalar in (0,1].');
+            end
+            self.addTransition(fromName, toName, distrib, varargin{:});
+            e = self.envGraph.findnode(fromName);
+            h = self.envGraph.findnode(toName);
+            self.kernelProb(e,h) = prob;
+        end
+
+        function bool = isKernelStage(self, e)
+            % BOOL = ISKERNELSTAGE(E) True if stage E's arcs are kernel arcs.
+            bool = ~isempty(self.kernelProb) && e <= size(self.kernelProb,1) ...
+                && any(~isnan(self.kernelProb(e,:)));
+        end
+
+        function bool = isSemiMarkovStage(self, e)
+            % BOOL = ISSEMIMARKOVSTAGE(E)
+            % True if stage E's holding time has no Markovian (MAP) form: it has
+            % kernel arcs, or a competing arc whose law is not Markovian.
+            bool = self.isKernelStage(e);
+            if bool
+                return
+            end
+            for h = 1:size(self.env, 2)
+                arc = self.env{e,h};
+                if ~isempty(arc) && ~isa(arc, 'Disabled') && ~isa(arc, 'Markovian')
+                    bool = true;
+                    return
+                end
+            end
+        end
+
+        function bool = isAbsorbingStage(self, e)
+            % BOOL = ISABSORBINGSTAGE(E)
+            % True if stage E has no outgoing transition: once entered, the
+            % environment stays there, with infinite holding time.
+            bool = ~self.isKernelStage(e);
+            for h = setdiff(1:size(self.env, 2), e)
+                arc = self.env{e,h};
+                if bool && ~isempty(arc) && ~isa(arc, 'Disabled')
+                    bool = false;
+                end
+            end
+        end
+
+        function bool = isSemiMarkov(self)
+            % BOOL = ISSEMIMARKOV() True if any stage is semi-Markov.
+            bool = false;
+            for e = 1:size(self.env, 1)
+                if self.isSemiMarkovStage(e)
+                    bool = true;
+                    return
+                end
+            end
+        end
+
+        function [arcs, probs] = getStageArcs(self, e)
+            % [ARCS, PROBS] = GETSTAGEARCS(E)
+            % The transitions out of stage E in the form SMP_STAGE_CIF takes:
+            % ARCS{h} is the law of E->h or [] where there is none, and PROBS is
+            % empty for competing arcs or the kernel probabilities.
+            E = size(self.env, 2);
+            arcs = cell(1, E);
+            for h = 1:E
+                arc = self.env{e,h};
+                if h ~= e && ~isempty(arc) && ~isa(arc, 'Disabled')
+                    arcs{h} = arc;
+                end
+            end
+            probs = [];
+            if self.isKernelStage(e)
+                probs = zeros(1, E);
+                for h = 1:E
+                    if ~isempty(arcs{h})
+                        if isnan(self.kernelProb(e,h))
+                            line_error(mfilename, sprintf(['Stage %d mixes kernel and competing transitions ' ...
+                                '(the one to stage %d was added by addTransition). Declare all of a ' ...
+                                'stage''s transitions with addKernelTransition, or none.'], e, h));
+                        end
+                        probs(h) = self.kernelProb(e,h);
+                    elseif ~isnan(self.kernelProb(e,h))
+                        line_error(mfilename, sprintf('The kernel transition %d->%d has no law.', e, h));
+                    end
+                end
+                if abs(sum(probs) - 1) > 1e-8
+                    line_error(mfilename, sprintf(['The kernel probabilities out of stage %d sum to %.12g, ' ...
+                        'not 1.'], e, sum(probs)));
+                end
+            end
+        end
+
         function init(self)
             E = height(self.envGraph.Nodes);
             T = height(self.envGraph.Edges);
             Pemb = zeros(E);
+            if isempty(self.kernelProb) || any(size(self.kernelProb) < [E E])
+                kp = NaN(E);
+                if ~isempty(self.kernelProb)
+                    kp(1:size(self.kernelProb,1), 1:size(self.kernelProb,2)) = self.kernelProb;
+                end
+                self.kernelProb = kp;
+            end
 
             for t=1:T
                 e = self.envGraph.findnode(self.envGraph.Edges.EndNodes{t,1});
@@ -157,7 +291,26 @@ classdef Environment < Ensemble
                 emmap{e} = cell(1,E);
             end
             self.holdTime = {};
+            self.holdMean = zeros(1,E);
             for e=1:E
+                if self.isAbsorbingStage(e)
+                    % No exit: the stage is never left, so it has no jump law
+                    % and an infinite mean holding time (lambda(e) = 0 below).
+                    self.holdTime{e} = {0, 0};
+                    self.holdMean(e) = Inf;
+                    emmap{e} = {};
+                    continue
+                end
+                if self.isSemiMarkovStage(e)
+                    % No MAP form: the embedded jump probabilities and the mean
+                    % holding time come from quadrature on the arc CDFs, and
+                    % holdTime{e} keeps the arcs so holdTimeCdf can evaluate the law.
+                    [arcs, probs] = self.getStageArcs(e);
+                    [Pemb(e,:), self.holdMean(e)] = smp_stage_quad(arcs, probs);
+                    self.holdTime{e} = struct('arcs', {arcs}, 'probs', probs, 'mean', self.holdMean(e));
+                    emmap{e} = {};
+                    continue
+                end
                 for h=1:E
                     if isa(self.env{e,h},'Disabled')
                         emmap{e}{h} = {0,0}; % multiclass MMAP representation
@@ -185,14 +338,16 @@ classdef Environment < Ensemble
                 end
                 count_lambda = mmap_count_lambda(self.holdTime{e}); % completiom rates for the different transitions
                 Pemb(e,:) = count_lambda/sum(count_lambda);
+                self.holdMean(e) = map_mean(self.holdTime{e});
             end
             self.proc = emmap;
+            self.probEmb = Pemb;
             
             %
             lambda = zeros(1,E);
             A = zeros(E); I=eye(E);
             for e=1:E
-                lambda(e) = 1/map_mean(self.holdTime{e});
+                lambda(e) = 1/self.holdMean(e);
                 for h=1:E
                     A(e,h) = -lambda(e)*(I(e,h)-Pemb(e,h));
                 end
@@ -211,8 +366,11 @@ classdef Environment < Ensemble
                     end
                 end
             else
-                %T = A(lambda>0, lambda>0), % subgenerator
-                %t = A(lambda>0, lambda==0), % exit vector
+                % An absorbing environment has no single steady state: its limit
+                % depends on the initial stage, so it is left to the solver
+                % (SolverENV method 'occupation').
+                self.probEnv = [];
+                self.probOrig = [];
             end
         end
         
@@ -319,6 +477,10 @@ classdef Environment < Ensemble
             % Total failure rate (competing risks)
             lambda_total = sum(breakdownRates);
             MTTF = 1 / lambda_total;
+            if self.isSemiMarkovStage(upIdx)
+                % no rates to add: the time to failure is the UP holding time
+                MTTF = self.holdMean(upIdx);
+            end
 
             % Step 4: Extract repair rates (DOWN_* -> UP)
             repairRates = [];
@@ -327,6 +489,9 @@ classdef Environment < Ensemble
             for e = downIdx'
                 if ~isa(self.env{e, upIdx}, 'Disabled')
                     mu_e = 1 / self.env{e, upIdx}.getMean();
+                    if self.isSemiMarkovStage(e)
+                        mu_e = 1 / self.holdMean(e);
+                    end
                     repairRates(end+1) = mu_e;
                     downProbs(end+1) = self.probEnv(e);
                 end
@@ -429,7 +594,12 @@ classdef Environment < Ensemble
                     h = self.envGraph.findnode(toName);
                     if ~isa(self.env{e, h}, 'Disabled')
                         rate = 1 / self.env{e, h}.getMean();
-                        fprintf('  %s -> %s: rate = %.4f\n', fromName, toName, rate);
+                        if self.isKernelStage(e)
+                            fprintf('  %s -> %s: prob = %.4f, sojourn %s, mean = %.4f\n', fromName, toName, ...
+                                self.kernelProb(e, h), class(self.env{e, h}), 1 / rate);
+                        else
+                            fprintf('  %s -> %s: rate = %.4f\n', fromName, toName, rate);
+                        end
                     end
                 end
             end
@@ -790,6 +960,26 @@ classdef Environment < Ensemble
             else
                 line_error(mfilename, ['Reset policy must be a function handle @(q) -> q, or one of the ' ...
                     'named policies ''keep'' and ''clear''.']);
+            end
+        end
+
+        function F = holdTimeCdf(H, t)
+            % F = HOLDTIMECDF(H, T)  CDF of the holding-time law H = holdTime{e} at T.
+            % H is a MAP cell for a Markovian stage and a struct carrying the
+            % stage's arcs for a semi-Markov one (Environment.init).
+            if iscell(H)
+                F = map_cdf(H, t);
+            else
+                [~, F] = smp_stage_cif(H.arcs, H.probs, t); % a row, as map_cdf returns
+            end
+        end
+
+        function m = holdTimeMean(H)
+            % M = HOLDTIMEMEAN(H)  Mean of the holding-time law H = holdTime{e}.
+            if iscell(H)
+                m = map_mean(H);
+            else
+                m = H.mean;
             end
         end
     end

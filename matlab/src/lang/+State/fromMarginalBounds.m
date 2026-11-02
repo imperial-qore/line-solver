@@ -7,6 +7,9 @@ function space = fromMarginalBounds(sn, ind, lb, ub, cap, options)
 if nargin<6 %~exist('options','var')
     options = Solver.defaultOptions;
 end
+if isa(sn,'Network') % accept the model, as State.fromMarginal does
+    sn = sn.getStruct();
+end
 
 % ind: node index
 ist = sn.nodeToStation(ind);
@@ -20,6 +23,12 @@ R = sn.nclasses;
 if length(lb) == 1, isVectorLB =0; else, isVectorLB = 1; end
 if length(ub) == 1, isVectorUB =0; else, isVectorUB = 1; end
 if isVectorLB~=isVectorUB, line_error(mfilename,'Bounds must either be both vectors or both scalars'); end
+if any(lb(:) > ub(:))
+    line_error('LINE:input:Argument', mfilename, 'The lower bound LB exceeds the upper bound UB; the signature is fromMarginalBounds(sn, ind, lb, ub, cap).');
+end
+if ~isscalar(cap)
+    line_error('LINE:input:Argument', mfilename, 'CAP is the total number of jobs the node may hold, a scalar; per-class caps are read from sn.classcap.');
+end
 
 if isVectorUB && isVectorLB
     nmax = State.fromMarginal(sn, ind, ub, options);
@@ -30,7 +39,7 @@ if isVectorUB && isVectorLB
     while n ~= -1
         % Cooperative wall-clock budget checkpoint (options.timeout)
         if lineTimeoutExceeded(options)
-            line_error(mfilename,'State space generation exceeded the wall-clock time budget (options.timeout=%gs).', options.timeout);
+            line_error('LINE:numerical:Timeout', mfilename,'State space generation exceeded the wall-clock time budget (options.timeout=%gs).', options.timeout);
         end
         state = State.fromMarginal(sn, ind, n, options);
         space(end+1:end+size(state,1),(size(nmax,2)-size(state,2)+1):size(nmax,2)) = state;
@@ -43,7 +52,7 @@ else % both scalar
             for j=1:size(nset,1)
                 % Cooperative wall-clock budget checkpoint (options.timeout)
                 if nargin>=6 && lineTimeoutExceeded(options)
-                    line_error(mfilename,'State space generation exceeded the wall-clock time budget (options.timeout=%gs).', options.timeout);
+                    line_error('LINE:numerical:Timeout', mfilename,'State space generation exceeded the wall-clock time budget (options.timeout=%gs).', options.timeout);
                 end
                 state = State.fromMarginal(sn, ind, nset(j,:));
                 if bi==ub && j==1

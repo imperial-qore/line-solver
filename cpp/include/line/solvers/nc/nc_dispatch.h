@@ -132,7 +132,7 @@ NcSolution<T> solver_nc_analyzer(const qn::NetworkStruct<T>& sn, const NcSolverO
     // this analyzer directly, and without it the method falls through to the ordinary
     // normalizing-constant path and answers under the caller's label.
     if (opt.method == "morrison")
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Topology"},
             "solver_nc_analyzer: method 'morrison' requires a CLOSED network of exactly two "
             "stations, one infinite-server (think) station and one single-server DPS station with "
             "exponential service, which this model is not.");
@@ -150,7 +150,7 @@ NcSolution<T> solver_nc_analyzer(const qn::NetworkStruct<T>& sn, const NcSolverO
 
     bool pas = false;
     if (detail::has_svc_rate_fun(sn, pas))
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"SchedStrategy_OI"},
             "solver_nc_analyzer: a station with a service rate function (OI / PAS) has no "
             "product-form demand and cannot be solved by the ordinary normalizing-constant path");
 
@@ -159,7 +159,7 @@ NcSolution<T> solver_nc_analyzer(const qn::NetworkStruct<T>& sn, const NcSolverO
         if (std::isinf(c.population)) anyOpen = true;
 
     if (opt.method == "is" && anyOpen)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"OpenClass"},
             "solver_nc_analyzer: the 'is' importance-sampling method requires a closed queueing "
             "network. Use 'sampling' for an open or mixed model");
 
@@ -171,7 +171,7 @@ NcSolution<T> solver_nc_analyzer(const qn::NetworkStruct<T>& sn, const NcSolverO
     for (const qn::Station<T>& st : sn.stations)
         if (std::isfinite(st.nservers) && st.nservers > 1.0) multiserver = true;
     if (multiserver && anyOpen && opt.method == "exact")
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"MultiServer"},
             "solver_nc_analyzer: the NC solver cannot provide exact solutions for open or mixed "
             "multiserver queueing networks. Remove the 'exact' option");
 
@@ -185,6 +185,18 @@ NcSolution<T> solver_nc_analyzer(const qn::NetworkStruct<T>& sn, const NcSolverO
             if (e > eta_max) eta_max = e;
         }
     if (eta_max > GlobalConstants::FineTol) {
+        // solver_ncld_analyzer.m: the load-dependent analyzer refuses 'exact' on
+        // a fractional population, since the interpolation below is approximate.
+        // nc_method_refusal states the same rule before the multiserver rewrite;
+        // this is the analyzer's own copy, reached by an inner fork-join solve.
+        if (opt.method == "exact")
+            for (const qn::Station<T>& st : sn.stations)
+                if (!st.lldscaling.empty() || static_cast<bool>(st.cdscaling) ||
+                    static_cast<bool>(st.jdscaling) ||
+                    (std::isfinite(st.nservers) && st.nservers > 1.0))
+                    throw UnsupportedError(ErrorKind{"Structure"},
+                        "SolverNC: NC load-dependent solver cannot provide exact solutions for "
+                        "fractional populations.");
         qn::NetworkStruct<T> lo = sn, hi = sn;
         for (std::size_t k = 0; k < sn.nclasses; ++k) {
             const double p = sn.classes[k].population;

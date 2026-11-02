@@ -91,7 +91,7 @@ std::vector<T> pfqn_mu_ms(int N, int m, int c) {
     std::vector<T> mu(static_cast<std::size_t>(N), one);
     for (int n = 1; n <= N; ++n) {
         const T& den = g[static_cast<std::size_t>(m - 1)][static_cast<std::size_t>(n)];
-        if (den == zero) throw NumericError("pfqn_mu_ms: zero balance function");
+        if (den == zero) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_mu_ms: zero balance function");
         mu[static_cast<std::size_t>(n - 1)] =
             g[static_cast<std::size_t>(m - 1)][static_cast<std::size_t>(n - 1)] / den;
     }

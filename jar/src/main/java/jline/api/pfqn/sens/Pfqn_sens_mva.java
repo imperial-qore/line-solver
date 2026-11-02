@@ -12,6 +12,8 @@ package jline.api.pfqn.sens;
 import jline.io.Ret;
 import jline.util.matrix.Matrix;
 
+import jline.io.ErrorId;
+import jline.io.LineUnsupportedException;
 public final class Pfqn_sens_mva {
     private Pfqn_sens_mva() {}
 
@@ -94,7 +96,7 @@ public final class Pfqn_sens_mva {
         }
         for (int r = 0; r < R; r++) {
             if (Double.isInfinite(N.get(0, r))) {
-                throw new RuntimeException("pfqn_sens_mva: requires a closed population; use "
+                throw new LineUnsupportedException(ErrorId.unsupported("OpenClass"), "pfqn_sens_mva: requires a closed population; use "
                         + "pfqn_sens_mvaldmx for mixed models");
             }
         }

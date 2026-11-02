@@ -84,7 +84,7 @@ inline unsigned long long binom_exact(unsigned long long n, unsigned long long k
     for (unsigned long long i = 1ULL; i <= k; ++i) {
         const unsigned long long a = n - k + i;
         if (r > std::numeric_limits<unsigned long long>::max() / a)
-            throw NumericError("pfqn_recal: multiplicity state space overflows a 64-bit count");
+            throw NumericError(ErrorKind{"Overflow"}, "pfqn_recal: multiplicity state space overflows a 64-bit count");
         r = r * a / i;
     }
     return r;
@@ -251,7 +251,7 @@ NcResult<T> pfqn_recal(const Matrix<T>& L, const std::vector<int>& N, const Matr
 
     const unsigned long long states = detail::multichoose_count(Mz, static_cast<int>(Nt));
     if (states > detail::RECAL_MAX_STATES)
-        throw NumericError("pfqn_recal: multiplicity state space too large for this model");
+        throw NumericError(ErrorKind{"StateSpace"}, "pfqn_recal: multiplicity state space too large for this model");
 
     // g at the previous and the current job count. Level 0 is the largest, so a
     // single pair of buffers of that size serves every level.

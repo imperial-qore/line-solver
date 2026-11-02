@@ -97,19 +97,19 @@ classdef LineEvaluator < handle
                 else
                     model.refreshStruct();
 
-                    solver = SolverAuto(model);
+                    % Inner loop of the optimiser: AUTO's selection report would print once per evaluation.
+                    solver = SolverAuto(model, 'verbose', false);
                     [QN, UN, RN, ~, ~, TN] = solver.getAvg();
                     result.feasible = true;
-                    try
-                        result.solverUsed = solver.getSelectedSolverName();
-                    catch
-                        result.solverUsed = '';
-                    end
+                    % getSelectedSolverName never existed in MATLAB; the bare catch kept this ''
+                    result.solverUsed = solver.getSelectedSolver().getName();
                     obj.extractMetrics(model, QN, UN, RN, TN, result);
                     obj.extractSystemMetrics(solver, model, result);
                     result.sensitivities = opt.sens.computeModelSensitivities(model);
                 end
-            catch ME %#ok<NASGU>
+            catch ME
+                % A failed evaluation marks the point infeasible, but says why (as the Python twin logs it)
+                line_warning(mfilename, 'LINE evaluation failed, point marked infeasible: %s', ME.message);
                 result.feasible = false;
             end
         end

@@ -8,7 +8,7 @@
  % @brief Performs exact Mean Value Analysis for cache systems
  %
  % @details
- % This function computes exact performance metrics for cache systems
+ % Computes exact performance metrics for cache systems
  % using Mean Value Analysis with given item popularity probabilities
  % or arrival rates and cache capacity.
  %

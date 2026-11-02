@@ -39,18 +39,12 @@
  * in O(P R) instead, so a model with no load-dependent station reduces
  * operation for operation to pfqn_ca on the same demands.
  *
- * NO pfqn_lld HERE, deliberately. MATLAB, python and the JAR carry a pfqn_lld
- * alongside pfqn_gld: there the recursion is the unmemoised one described
- * above, and saturating the rate shift at the LLD threshold s_k makes its
- * state repeat, so a memo turns an exponential tree into a bounded one. That
- * is a cure for an algorithm this port does not use. The convolution here is
- * already polynomial and visits each station once, so there is nothing for the
- * threshold to collapse; the LLD structure would have to be exploited by a
- * different device, splitting a station's balance function into the s_k terms
- * below the threshold and a geometric tail folded in by the Buzen update, and
- * that is a change of algorithm rather than a port. pfqn_lldsingle IS ported,
- * because the single-class kernel it accelerates is the same recursion in
- * every language.
+ * pfqn_lld (pfqn_lld.h) is the port of MATLAB's memoised recursion with the
+ * rate shift saturated at the LLD threshold s_k, and returns the same constant
+ * as this convolution together with the detected thresholds. The convolution
+ * here is already polynomial and visits each station once, so pfqn_gld itself
+ * has nothing for the threshold to collapse. pfqn_lldsingle is the single-class
+ * kernel both share.
  *
  * Delay stations. MATLAB's pfqn_gld takes no think-time argument: a delay is
  * an ordinary row of L whose rates are mu(i,k) = k, for which the factorials

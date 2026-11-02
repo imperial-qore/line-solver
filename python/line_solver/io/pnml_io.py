@@ -37,6 +37,7 @@ from ..distributions import (Det, Disabled, Erlang, Exp, Gamma, HyperExp,
 from ..lang.classes import ClosedClass, OpenClass
 from ..lang.network import Network
 from ..lang.nodes import Place, TimingStrategy, Transition
+from line_solver.api.io.errors import LineUnsupportedError, LineUnsupportedValueError
 
 
 def _dist_params(dist):
@@ -202,6 +203,8 @@ def save_pnml(model, filename: str) -> None:
            '<pnml xmlns="http://www.pnml.org/version-2009/grammar/pnml">',
            '  <net id="%s" type="http://www.pnml.org/version-2009/grammar/ptnet">' % _escape(net_name),
            '    <name><text>%s</text></name>' % _escape(net_name),
+           # the token class's name, which the P/T grammar cannot carry; read back by load_pnml (else 'Class1')
+           '    <toolspecific tool="LINE" version="3.0"><class name="%s"/></toolspecific>' % _escape(classes[0].get_name()),
            '    <page id="page0">']
 
     for i, pl in enumerate(places):
@@ -401,9 +404,9 @@ def load_pnml(filename: str, net_id: Optional[str] = None) -> Network:
         raise ValueError('%s holds no net with id "%s".' % (filename, net_id))
     nettype = net.get('type') or ''
     if nettype and 'ptnet' not in nettype:
-        raise ValueError('Net "%s" declares type %s. Only the place/transition grammar '
+        raise LineUnsupportedValueError('Net "%s" declares type %s. Only the place/transition grammar '
                          '(http://www.pnml.org/version-2009/grammar/ptnet) is read: a coloured or a symmetric net '
-                         'carries token colours that a single-class LINE net cannot hold.' % (net.get('id'), nettype))
+                         'carries token colours that a single-class LINE net cannot hold.' % (net.get('id'), nettype), error_id='LINE:unsupported:Format')
 
     # Places, transitions and arcs may sit directly under <net> or under any
     # <page>; the grammar allows both and tools differ, so the whole subtree is
@@ -467,7 +470,13 @@ def load_pnml(filename: str, net_id: Optional[str] = None) -> Network:
     # The reference station is the first place holding tokens, so the class
     # starts where the marking says it does.
     ref_idx = next(i for i, mk in enumerate(place_marking) if mk > 0)
-    jobclass = ClosedClass(model, 'Class1', int(sum(place_marking)), place_obj[ref_idx], 0)
+    class_name = 'Class1'
+    for block in _children(net, 'toolspecific'):
+        if (block.get('tool') or '').upper() == 'LINE':
+            for ce in _children(block, 'class'):
+                if ce.get('name'):
+                    class_name = ce.get('name')
+    jobclass = ClosedClass(model, class_name, int(sum(place_marking)), place_obj[ref_idx], 0)
 
     mode_obj = []
     for i in range(len(trans_ids)):

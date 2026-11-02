@@ -29,10 +29,9 @@ function [all_jumps_red, rateBase_red, eventIdx_red, state_map, Emap, absorb] = 
 % event of ODE_JUMPS_NEW is a single -1 at EVENTIDX and a single +1 at its
 % destination, so a path through F composes to one event, -1 at the original
 % source and +1 at the absorbing coordinate, that keeps the original source's
-% GATING. Rebuilding the events from a reduced generator instead (the shape this
-% function had before) loses that identity, and with it the event ORDER that
-% FLUID_MOMENT_TERMS reads throughputs off -- which is the whole reason the
-% moment-closure methods used to refuse the reduction outright. EMAP carries the
+% GATING. Rebuilding the events from a reduced generator instead loses that
+% identity, and with it the event ORDER that FLUID_MOMENT_TERMS reads
+% throughputs off. EMAP carries the
 % identity across instead: EMAP(e,o) is the expected number of times the ORIGINAL
 % event o fires per firing of the reduced event e, so a caller maps any
 % per-event quantity with NEWATTR = EMAP * OLDATTR and gets an exact rate

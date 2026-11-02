@@ -36,7 +36,7 @@ end
 % the way SOLVER_NC_OI_ANALYZER does rather than return that silently.
 for c = 1:sn.nchains
     if numel(sn.inchain{c}) > 1
-        line_error(mfilename, 'solver_mva_oi requires one class per chain (no class switching).');
+        line_error('LINE:unsupported:ClassSwitch', mfilename, 'solver_mva_oi requires one class per chain (no class switching).');
     end
 end
 

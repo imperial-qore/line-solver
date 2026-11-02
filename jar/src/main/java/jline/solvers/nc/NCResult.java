@@ -42,6 +42,7 @@ public class NCResult extends SolverResult {
 
     /** Per-item occupancy of each cache node, (nitems x lists+1) keyed by node index; column 0 = miss. */
     public java.util.Map<Integer, Matrix> cacheItemProb = new java.util.HashMap<Integer, Matrix>();
+    public java.util.Map<Integer, Matrix> cacheListCost = new java.util.HashMap<Integer, Matrix>();
 
     public NCResult() {
         this.prob = new Prob();

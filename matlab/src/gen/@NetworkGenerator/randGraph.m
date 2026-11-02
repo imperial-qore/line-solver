@@ -1,5 +1,5 @@
 function graph = randGraph(numVertices)
-% This function takes as input an integer number of vertices
+% Takes as input an integer number of vertices
 % and returns a MATLAB digraph object representing a randomly
 % generated, strongly connected graph
 

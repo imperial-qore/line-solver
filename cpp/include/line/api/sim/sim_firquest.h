@@ -215,7 +215,7 @@ QuestResult<T> sim_firquest(const std::vector<std::vector<T>>& Y, double p, doub
     if (n < b0 * mStart) mStart = n / b0;
     if (mStart < 1)
         throw InputError("sim_firquest: each replication is too short for the initial batch count "
-                         "b0");
+                         "b0 (Y[r] is replication r)");
 
     long mMax = 0;
     bool failed = false;

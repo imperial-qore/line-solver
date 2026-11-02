@@ -220,7 +220,7 @@ classdef MarkedMMPP < MarkovModulated
             if mmpp_isfeasible(MarkedMMPP)
                 [X,C] = mmpp_sample(MarkedMMPP,n);
             else
-                line_error(mfilename,'This process is infeasible (negative rates).');
+                line_error('LINE:input:Argument', mfilename,'This process is infeasible (negative rates).');
             end
         end
 

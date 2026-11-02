@@ -133,11 +133,11 @@ public class MVARunner {
             // The struct form of the table, not the name-only one: the M/M/1/K
             // FiniteCapacity grant is judged on the model, and the dispatch below
             // claims that shape by shape rather than by name.
-            String reason = FeatureSet.supportsReason(
-                    SolverMVA.methodFeatureSet(this.sn, gateMethod),
-                    this.model.getUsedLangFeatures());
+            FeatureSet gateSet = SolverMVA.methodFeatureSet(this.sn, gateMethod);
+            FeatureSet usedSet = this.model.getUsedLangFeatures();
+            String reason = FeatureSet.supportsReason(gateSet, usedSet);
             if (!reason.isEmpty()) {
-                line_error(mfilename(new Object() {
+                line_error(FeatureSet.refusalId(gateSet, usedSet, reason), mfilename(new Object() {
                 }), "This model contains features not supported by the solver. " + reason);
                 return null;
             }
@@ -194,6 +194,12 @@ public class MVARunner {
             sn.rt = rtOrig;
         }
         Matrix AN = snGetArvRFromTput(sn, ret.TN, T);
+        // The OPEN retrieval analyzers book every fetch to the read-class column, which sn.rt does not route, so they
+        // return the fetch arrival rates from their own traffic equations; use those (Python solver_mva / solver_nc).
+        if (jline.solvers.nc.SolverNC.hasRetrievalCache(sn) && sn.nodetype.contains(NodeType.Source)
+                && ret.AN != null && !ret.AN.isEmpty()) {
+            AN = ret.AN;
+        }
         if (rtRefreshed != null) {
             sn.rt = rtRefreshed;
         }
@@ -226,6 +232,7 @@ public class MVARunner {
         // route, where the count aggregates the nested sweeps and saturates the
         // budget on a solve whose outer residual is exactly zero.
         this.res.converged = ret.converged;
+        this.res.fj = fjOut.fj; // fork-join section metrics, see NetworkSolver.getAvgFJ
         if (Solver.timeExceeded(T0, this.options.timeout)) {
             this.res.timedOut = true;
             line_warning(mfilename(new Object() {
@@ -258,11 +265,6 @@ public class MVARunner {
         return actualCounts.equals(expectedCounts);
     }
 
-    /**
-     * True if the (Source-Queue-Sink) model is a single-server HOL priority
-     * queue with Poisson (ca=1) arrivals for every class, so the exact
-     * non-preemptive Cobham formula applies.
-     */
     /**
      * True if the (Source-Queue-Sink) model is a single-server DPS queue with
      * Poisson (ca=1) arrivals and exponential (cs=1) service for every class,
@@ -331,15 +333,11 @@ public class MVARunner {
      *
      * ONE PREDICATE FOR THE INTERCEPTION AND THE RUN. The Source-Queue-Sink shape is
      * claimed by that analyzer, which answers this FIXED list of closed forms and
-     * refuses every other name -- so each general network method listValidMethods
-     * offers on an open model was advertised on the one open shape it could not run
-     * on, and threw "Unsupported method for a model with 1 station and 1 class" the
-     * moment it was asked for: mva, amva, sum, esum, lin, gflin, egflin, qli, fli,
-     * qd and qdlin. They are NETWORK methods, and the general branch solves a
-     * one-queue network exactly as it solves a larger one, so the interception
-     * stands aside for them rather than claiming a model it cannot answer. 'qna'
-     * was the first name found this way and used to be excluded by hand at the call
-     * site; it needs no special case now, having no arm here either.
+     * refuses every other name. The general network methods listValidMethods offers
+     * on an open model (mva, amva, sum, esum, lin, gflin, egflin, qli, fli, qd,
+     * qdlin, qna) are NETWORK methods, and the general branch solves a one-queue
+     * network exactly as it solves a larger one, so the interception stands aside
+     * for them rather than claiming a model it cannot answer.
      *
      * Mirrors qsys_serves_method.m and detail::qsys_serves_method in
      * cpp/include/line/solvers/mva/mva_dispatch.h.
@@ -369,6 +367,11 @@ public class MVARunner {
                 || (sn.jdscaling != null && !sn.jdscaling.isEmpty());
     }
 
+    /**
+     * True if the (Source-Queue-Sink) model is a single-server HOL priority
+     * queue with Poisson (ca=1) arrivals for every class, so the exact
+     * non-preemptive Cobham formula applies.
+     */
     private boolean snIsHolQsys(NetworkStruct sn) {
         int source_ist = -1;
         int queue_ist = -1;
@@ -403,8 +406,7 @@ public class MVARunner {
      * One inner solve of the MVA analyzer dispatch: pick the analyzer that fits
      * SN and return its metrics. This is the callback that
      * {@link FJFixedPoint} drives on each pass of the fork-join fixed point; on
-     * a model without forks it runs exactly once. The body is the dispatch that
-     * used to sit inline in runAnalyzer.
+     * a model without forks it runs exactly once.
      *
      * @param snIn the struct to solve, the transformed one under a fork-join model
      * @param opts the solver options
@@ -473,20 +475,15 @@ public class MVARunner {
                 //
                 // AND ONLY FOR A STATION WHOSE RATE IS A CONSTANT. Every closed
                 // form here reads mu = rates.get(queue_ist), one number, so a
-                // station declaring lldscaling, cdscaling or jdscaling was
-                // answered with the UNSCALED queue: beta = 0.8 on Source
-                // Exp(0.5) -> Queue(FCFS, Exp(1)) returned QLen 1, Util 0.5,
-                // RespT 2 -- the beta-free M/M/1 -- where the model it declares
-                // is the M/M/1 of rate 0.8, QLen 1.6667. Standing aside sends it
-                // to Solver_mvald_analyzer below, which carries all three
-                // lattices.
+                // station declaring lldscaling, cdscaling or jdscaling would be
+                // answered with the UNSCALED queue. Standing aside sends it to
+                // Solver_mvald_analyzer below, which carries all three lattices.
                 //
                 // CLAIMED ONLY FOR THE NAMES THE ANALYZER ANSWERS,
                 // qsysServesMethod. Anything else -- 'qna', 'mva', 'amva', the
                 // linearizers, the qd family, sum/esum -- falls through to the
                 // network branches below and is solved there, as it is on every
-                // larger open network; this branch used to claim the model for them
-                // and then refuse the method by name. 'rqna' and 'rqt' are served
+                // larger open network. 'rqna' and 'rqt' are served
                 // here: the analyzer answers them with single-queue robust formulas
                 // of their own.
                 //
@@ -521,6 +518,8 @@ public class MVARunner {
                     line_debug(this.options.verbose, "Detected closed integrated delayed-hit retrieval cache, calling solver_mva_cacheqn_retrieval_analyzer");
                     ret = jline.solvers.mva.analyzers.Solver_mva_cacheqn_retrieval_analyzer.solver_mva_cacheqn_retrieval_analyzer(this.sn, this.options.copy());
                 }
+                // the analyzers set the Cache results: rebuild the struct so its hit/miss routing reads them (MATLAB mvaDispatch)
+                this.model.refreshStruct(true);
             } else if (this.sn.nclosedjobs == 0 && this.sn.nodetype.size() == 3 && checkNodeTypes(this.sn.nodetype, NodeType.Source, NodeType.Cache, NodeType.Sink)) {
                 // Non-rentrant cache
                 // Random initialisation
@@ -704,9 +703,8 @@ public class MVARunner {
                         case "harel.upper":
                         case "mw.upper":
                         case "mw.lower":
-                            // Bounds are served by the dedicated SolverBA solver
-                            // (matching MATLAB, where bounds were moved out of
-                            // SolverMVA). Redirect rather than silently answer.
+                            // Bounds are served by the dedicated SolverBA solver,
+                            // as in MATLAB. Redirect rather than silently answer.
                             throw new RuntimeException("Bound method '" + method + "' is served by SolverBA, "
                                     + "not SolverMVA. Use SolverBA(model, \"method\", \"" + method + "\").");
                         default: // this is the main solution block for standard queueing networks

@@ -43,6 +43,8 @@
 #include "line/api/mam/map_moment.h"
 #include "line/api/mc/ctmc_solve.h"
 #include "line/api/pfqn/pfqn_mva.h"
+#include "line/api/pfqn/pfqn_mvams.h"
+#include "line/lang/lang_types.h"
 #include "line/num/number.h"
 #include "line/util/error.h"
 #include "line/util/linalg.h"
@@ -147,14 +149,22 @@ FesMapDeaggregateResult<T> fes_map_deaggregate(const std::vector<T>& pk, const s
     }
     Matrix<T> Zm(1, 1, Z);
 
+    // The reference: pfqn_mvams(0, Lq, k, Z, ones, miq), i.e. the server
+    // counts go in the S slot (pfqn_mva's mi is a multiplicity, not a server
+    // count), and Uk = Xk Lq ./ max(1, miq).
+    const std::vector<T> lambda0(1, zero);
+    const std::vector<int> ones_m(queueIdx.size(), 1);
+    const T gzero = num_traits<T>::from_double(lang::GlobalConstants::Zero);
     for (std::size_t k = 1; k <= n; ++k) {
-        if (pk[k] == zero) continue;
+        if (pk[k] <= gzero) continue;
         const std::vector<int> N(1, static_cast<int>(k));
-        const pfqn::MvaResult<T> r = pfqn::pfqn_mva(Lq, N, Zm, miq);
+        const pfqn::MvaResult<T> r = pfqn::pfqn_mvams(lambda0, Lq, N, Zm, ones_m, miq);
         const T Xk = r.XN[0];
         for (std::size_t j = 0; j < queueIdx.size(); ++j) {
+            const int mj = miq[j] > 1 ? miq[j] : 1;
+            const T Uk = Xk * Lq(j, 0) / num_traits<T>::from_int(mj);
             out.Q[queueIdx[j]] += pk[k] * r.QN(j, 0);
-            out.U[queueIdx[j]] += pk[k] * r.UN(j, 0);
+            out.U[queueIdx[j]] += pk[k] * Uk;
             out.X[queueIdx[j]] += pk[k] * Xk;
         }
         for (std::size_t i = 0; i < M; ++i) {
@@ -167,7 +177,7 @@ FesMapDeaggregateResult<T> fes_map_deaggregate(const std::vector<T>& pk, const s
     }
 
     for (std::size_t i = 0; i < M; ++i)
-        if (out.X[i] != zero) out.R[i] = out.Q[i] / out.X[i];
+        if (out.X[i] > gzero) out.R[i] = out.Q[i] / out.X[i];
     return out;
 }
 

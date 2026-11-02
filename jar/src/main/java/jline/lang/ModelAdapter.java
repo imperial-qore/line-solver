@@ -1,5 +1,8 @@
 package jline.lang;
 
+import jline.util.SerialCopy;
+import jline.io.ErrorId;
+import jline.io.LineUnsupportedException;
 import jline.io.Ret;
 import jline.GlobalConstants;
 import jline.lang.constant.NodeType;
@@ -93,15 +96,6 @@ public class ModelAdapter {
     }
     
     /**
-     * Create a tagged version of a job chain for response time analysis
-     * 
-     * @param model The original model
-     * @param chain The chain to tag
-     * @param jobclass The specific job class to tag (optional, defaults to first class in chain)
-     * @param suffix The suffix to add to tagged class names (optional, defaults to ".tagged")
-     * @return TaggedChainResult containing the tagged model and tagged job class
-     */
-    /**
      * Build a tagged copy of {@code model}: one job of {@code jobclass} is moved
      * out of its own class into a new class of population 1, so that a solver
      * can follow that single job.
@@ -123,6 +117,12 @@ public class ModelAdapter {
      * omitted: a service process at EVERY station cloned from the source class,
      * the source class's routing replicated for the new class over the linked
      * routing matrix, and one job actually MOVED rather than added.
+     *
+     * @param model The original model
+     * @param chain The chain to tag
+     * @param jobclass The specific job class to tag (optional, defaults to first class in chain)
+     * @param suffix The suffix to add to tagged class names (optional, defaults to ".tagged")
+     * @return TaggedChainResult containing the tagged model and tagged job class
      */
     public static TaggedChainResult tagChain(Network model, Chain chain, JobClass jobclass, String suffix) {
         if (suffix == null || suffix.isEmpty()) {
@@ -348,7 +348,27 @@ public class ModelAdapter {
                                      Matrix QN, Matrix TN, double currentTime, Matrix fjclassmap, Matrix fjforkmap,
                                      Network nonfjmodel) {
         return findPathsCS(sn, P, curNode, endNode, curClass, toMerge, QN, TN, currentTime, fjclassmap, fjforkmap,
-                nonfjmodel, new java.util.HashSet<Long>());
+                nonfjmodel, new java.util.HashSet<Long>(), null);
+    }
+
+    /**
+     * As above, also collecting the fork-join pairs NESTED on those paths into
+     * {@code inner}: one row {forkNode, class, d0} per nested fork visited, d0 being
+     * the order-statistic sojourn the path is charged for crossing it. FJFixedPoint
+     * reads it to report FJRespT of an inner pair.
+     */
+    public static Matrix findPathsCS(NetworkStruct sn, Matrix P, int curNode, int endNode, int curClass, ArrayList<Integer> toMerge,
+                                     Matrix QN, Matrix TN, double currentTime, Matrix fjclassmap, Matrix fjforkmap,
+                                     Network nonfjmodel, List<double[]> inner) {
+        return findPathsCS(sn, P, curNode, endNode, curClass, toMerge, QN, TN, currentTime, fjclassmap, fjforkmap,
+                nonfjmodel, new java.util.HashSet<Long>(), inner);
+    }
+
+    public static Matrix findPathsCS(NetworkStruct sn, Matrix P, int curNode, int endNode, int curClass, ArrayList<Integer> toMerge,
+                                     Matrix QN, Matrix TN, double currentTime, Matrix fjclassmap, Matrix fjforkmap,
+                                     Network nonfjmodel, java.util.Set<Long> onPath) {
+        return findPathsCS(sn, P, curNode, endNode, curClass, toMerge, QN, TN, currentTime, fjclassmap, fjforkmap,
+                nonfjmodel, onPath, null);
     }
 
     /**
@@ -360,7 +380,7 @@ public class ModelAdapter {
      */
     public static Matrix findPathsCS(NetworkStruct sn, Matrix P, int curNode, int endNode, int curClass, ArrayList<Integer> toMerge,
                                      Matrix QN, Matrix TN, double currentTime, Matrix fjclassmap, Matrix fjforkmap,
-                                     Network nonfjmodel, java.util.Set<Long> onPath) {
+                                     Network nonfjmodel, java.util.Set<Long> onPath, List<double[]> inner) {
         if (curNode == endNode) {
             double qLen = 0;
             double tput = 0;
@@ -372,7 +392,9 @@ public class ModelAdapter {
             ri.set(0, 0, currentTime - qLen / tput);
             return ri;
         }
-        int orignodes = nonfjmodel.getStruct(false).rtorig.get(nonfjmodel.getClasses().get(0)).get(nonfjmodel.getClasses().get(0)).getNumCols();
+        // P is the linked routing matrix, one M x M block per class pair, so M follows from its size. getStruct here re-ran
+        // refreshProcesses on every step, since the setService below marks the rates dirty (_kb/11 gotchas)
+        int orignodes = P.getNumRows() / nonfjmodel.getNumberOfClasses();
         Matrix ri = new Matrix(1, 0);
         long here = (long) curClass * orignodes + curNode;
         onPath.add(here);
@@ -414,7 +436,7 @@ public class ModelAdapter {
                 }
                 toMerge.add(s);
                 Matrix paths = findPathsCS(sn, P, nextNode, joinIdx, curClass, toMerge, QN,
-                        TN, 0, fjclassmap, fjforkmap, nonfjmodel, new java.util.HashSet<Long>(onPath));
+                        TN, 0, fjclassmap, fjforkmap, nonfjmodel, new java.util.HashSet<Long>(onPath), inner);
                 // The inner join fires on the k-th branch completion, k = the branch
                 // count on a standard join and the declared quorum on a PARTIAL one.
                 int kreq = SnJoinQuorum.snJoinQuorum(sn, nonfjmodel.getNodes().get(joinIdx),
@@ -429,13 +451,16 @@ public class ModelAdapter {
                             Exp.fitMean(innerSync));
                 }
                 toMerge.remove(toMerge.size() - 1);
+                if (inner != null) {
+                    inner.add(new double[]{nextNode, nextClass, d0});
+                }
                 ri = ri.concatCols(findPathsCS(sn, P, joinIdx, endNode, nextClass,
                         curMerge, QN, TN, currentTime + d0, fjclassmap,
-                        fjforkmap, nonfjmodel, new java.util.HashSet<Long>(onPath)));
+                        fjforkmap, nonfjmodel, new java.util.HashSet<Long>(onPath), inner));
             } else {
                 ri = ri.concatCols(findPathsCS(sn, P, nextNode, endNode, nextClass, curMerge,
                         QN, TN, currentTime + qLen / tput, fjclassmap, fjforkmap,
-                        nonfjmodel, new java.util.HashSet<Long>(onPath)));
+                        nonfjmodel, new java.util.HashSet<Long>(onPath), inner));
             }
         }
         return ri;
@@ -463,12 +488,7 @@ public class ModelAdapter {
         int fjforkmapSize = 0;
         Network nonfjmodel = null;
         try {
-            ByteArrayOutputStream bos = new ByteArrayOutputStream();
-            ObjectOutputStream out = new ObjectOutputStream(bos);
-            out.writeObject(model);
-            ByteArrayInputStream bis = new ByteArrayInputStream(bos.toByteArray());
-            ObjectInputStream in = new ObjectInputStream(bis);
-            nonfjmodel = (Network) in.readObject();
+            nonfjmodel = (Network) SerialCopy.deepCopy(model);
         } catch (IOException | ClassNotFoundException e) {
             line_error(mfilename(new Object() {
             }), "Could not create a copy of the model in the Heidelberger-Trivedi method");
@@ -591,7 +611,7 @@ public class ModelAdapter {
                     for (int par = 0; par < parallelBranches; par++) {
                         // One artificial class for each parallel branch
                         if (((Forker) model.getNodes().get(f).getOutput()).tasksPerLink > 1) {
-                            line_error(mfilename(new Object() {
+                            line_error(ErrorId.unsupported("Fork"), mfilename(new Object() {
                             }), "Multiple tasks per link are not supported in H-T.");
                         }
                         int auxPopulation = (int) (((Forker) model.getNodes().get(f).getOutput()).tasksPerLink *
@@ -623,12 +643,7 @@ public class ModelAdapter {
                                     default:
                                         Distribution distributionCopy = null;
                                         try {
-                                            ByteArrayOutputStream bos = new ByteArrayOutputStream();
-                                            ObjectOutputStream out = new ObjectOutputStream(bos);
-                                            out.writeObject(((jline.lang.nodes.Queue) model.getNodes().get(i)).getService(model.getClasses().get(r)));
-                                            ByteArrayInputStream bis = new ByteArrayInputStream(bos.toByteArray());
-                                            ObjectInputStream in = new ObjectInputStream(bis);
-                                            distributionCopy = (Distribution) in.readObject();
+                                            distributionCopy = (Distribution) SerialCopy.deepCopy(((jline.lang.nodes.Queue) model.getNodes().get(i)).getService(model.getClasses().get(r)));
                                         } catch (IOException | ClassNotFoundException e) {
                                             line_error(mfilename(new Object() {
                                             }), "Could not copy the distribution of the original class in H-T");
@@ -770,12 +785,7 @@ public class ModelAdapter {
         }
         Network nonfjmodel = null;
         try {
-            ByteArrayOutputStream bos = new ByteArrayOutputStream();
-            ObjectOutputStream out = new ObjectOutputStream(bos);
-            out.writeObject(model);
-            ByteArrayInputStream bis = new ByteArrayInputStream(bos.toByteArray());
-            ObjectInputStream in = new ObjectInputStream(bis);
-            nonfjmodel = (Network) in.readObject();
+            nonfjmodel = (Network) SerialCopy.deepCopy(model);
         } catch (IOException | ClassNotFoundException e) {
             line_error(mfilename(new Object() {
             }), "Could not create a copy of the model in the Heidelberger-Trivedi method");
@@ -806,16 +816,19 @@ public class ModelAdapter {
 
         // Replace each fork with a router
         for (int f : forkIndexes) {
-            // Read output strategies from the original model's Fork (matching MATLAB: model.nodes{f}).
-            // Use index comparison for JobClass (not identity) to handle deserialized objects.
-            List<OutputStrategy> forkOutputStrategies = model.getNodes().get(f).getOutputStrategies();
+            // The fan-out is the number of distinct destinations of the fork row of P, as in Python and C++: a Fork wired with
+            // addLink alone carries no PROB output strategies, and counting those gave 0 and an empty table (F62).
             for (JobClass r : P.keySet()) {
-                int parallelBranches = 0;
-                for (OutputStrategy o : forkOutputStrategies) {
-                    if (o.getJobClass().getIndex() == r.getIndex() && o.getDestination() != null) {
-                        parallelBranches++;
+                Set<Integer> dests = new HashSet<Integer>();
+                for (JobClass s : P.get(r).keySet()) {
+                    Matrix Prs = P.get(r).get(s);
+                    for (int j = 0; j < Prs.getNumCols(); j++) {
+                        if (Prs.get(f, j) > 1e-12) {
+                            dests.add(j);
+                        }
                     }
                 }
+                int parallelBranches = dests.size();
                 if (parallelBranches > 0) {
                     origfanout.set(f, r.getIndex() - 1, parallelBranches);
                     for (JobClass s : P.get(r).keySet()) {
@@ -995,12 +1008,7 @@ public class ModelAdapter {
                                 default:
                                     Distribution distributionCopy = null;
                                     try {
-                                        ByteArrayOutputStream bos = new ByteArrayOutputStream();
-                                        ObjectOutputStream out = new ObjectOutputStream(bos);
-                                        out.writeObject(((jline.lang.nodes.Queue) model.getNodes().get(i)).getService(model.getClasses().get(r)));
-                                        ByteArrayInputStream bis = new ByteArrayInputStream(bos.toByteArray());
-                                        ObjectInputStream in = new ObjectInputStream(bis);
-                                        distributionCopy = (Distribution) in.readObject();
+                                        distributionCopy = (Distribution) SerialCopy.deepCopy(((jline.lang.nodes.Queue) model.getNodes().get(i)).getService(model.getClasses().get(r)));
                                     } catch (IOException | ClassNotFoundException e) {
                                         line_error(mfilename(new Object(){}), "Could not copy the distribution of the original class in FJT");
                                     }
@@ -1281,12 +1289,7 @@ public class ModelAdapter {
             // distribution object rather than aliasing one across classes.
             Distribution svcCopy = null;
             try {
-                ByteArrayOutputStream bos = new ByteArrayOutputStream();
-                ObjectOutputStream out = new ObjectOutputStream(bos);
-                out.writeObject(svc);
-                ByteArrayInputStream bis = new ByteArrayInputStream(bos.toByteArray());
-                ObjectInputStream in = new ObjectInputStream(bis);
-                svcCopy = (Distribution) in.readObject();
+                svcCopy = (Distribution) SerialCopy.deepCopy(svc);
             } catch (IOException | ClassNotFoundException ex) {
                 return false;
             }
@@ -1455,23 +1458,6 @@ public class ModelAdapter {
     }
 
     /**
-     * Transform a multi-class model into an equivalent chain-aggregated model
-     *
-     * This function transforms a queueing network model with multiple classes
-     * into a stochastically equivalent model where each chain becomes a single
-     * class. Classes belonging to the same chain (i.e., classes that can switch
-     * into each other) are merged into one aggregate class.
-     *
-     * The aggregated model preserves:
-     * - Total chain population (closed chains)
-     * - Total arrival rate (open chains)
-     * - Service demands at each station
-     * - Routing structure at the chain level
-     *
-     * @param model Source Network model with potentially multiple classes per chain
-     * @return AggregateChainResult containing the aggregated model, alpha, and deaggInfo
-     */
-    /**
      * Returns a copy of the model with the specified job class removed,
      * updating all station configurations, routing matrices and class-dependent
      * parameters accordingly. The original model is left unchanged.
@@ -1486,6 +1472,23 @@ public class ModelAdapter {
         return newmodel;
     }
 
+    /**
+     * Transform a multi-class model into an equivalent chain-aggregated model
+     *
+     * Transforms a queueing network model with multiple classes
+     * into a stochastically equivalent model where each chain becomes a single
+     * class. Classes belonging to the same chain (i.e., classes that can switch
+     * into each other) are merged into one aggregate class.
+     *
+     * The aggregated model preserves:
+     * - Total chain population (closed chains)
+     * - Total arrival rate (open chains)
+     * - Service demands at each station
+     * - Routing structure at the chain level
+     *
+     * @param model Source Network model with potentially multiple classes per chain
+     * @return AggregateChainResult containing the aggregated model, alpha, and deaggInfo
+     */
     public static AggregateChainResult aggregateChains(Network model) {
         return aggregateChains(model, "");
     }
@@ -1865,7 +1868,7 @@ public class ModelAdapter {
     /**
      * Replace a station subset with a Flow-Equivalent Server (FES)
      *
-     * This function replaces a subset of stations in a closed product-form
+     * Replaces a subset of stations in a closed product-form
      * queueing network with a single Flow-Equivalent Server (FES). The FES has
      * Limited Joint Dependence (LJD) service rates where the rate for class-c
      * in state (n1,...,nK) equals the throughput of class-c in an isolated
@@ -1906,12 +1909,6 @@ public class ModelAdapter {
         }
     }
 
-    /**
-     * Validate that a fork-join model is within the supported feature set of
-     * the native CTMC/SSA fork-join implementation: closed chains only,
-     * non-nested fork-join pairs, standard join strategy, integer
-     * tasksPerLink. Mirrors matlab/src/api/fj/sn_fj_validate.m.
-     */
     /**
      * Can the exact fork-join construction be asked for this model?
      *
@@ -1962,6 +1959,12 @@ public class ModelAdapter {
         return "";
     }
 
+    /**
+     * Validate that a fork-join model is within the supported feature set of
+     * the native CTMC/SSA fork-join implementation: closed chains only,
+     * non-nested fork-join pairs, standard join strategy, integer
+     * tasksPerLink. Mirrors matlab/src/api/fj/sn_fj_validate.m.
+     */
     public static void fjValidate(NetworkStruct sn) {
         Matrix Vnodes = Matrix.cellsum(sn.nodevisits);
         for (int f = 0; f < sn.nodetype.size(); f++) {
@@ -1971,10 +1974,54 @@ public class ModelAdapter {
                 if (sn.fj.get(f, j) > 0) joins.add(j);
             }
             if (joins.isEmpty()) {
-                throw new RuntimeException("Fork nodes without a matched Join are not supported by the native CTMC/SSA fork-join implementation.");
+                throw new LineUnsupportedException(ErrorId.unsupported("Fork"), "Fork nodes without a matched Join are not supported by the native CTMC/SSA fork-join implementation.");
             }
             if (joins.size() > 1) {
-                throw new RuntimeException("Multiple Join nodes per Fork are not supported by the native CTMC/SSA fork-join implementation.");
+                throw new LineUnsupportedException(ErrorId.unsupported("Join"), "Multiple Join nodes per Fork are not supported by the native CTMC/SSA fork-join implementation.");
+            }
+            Object fpObj = sn.nodeparam == null ? null : sn.nodeparam.get(sn.nodes.get(f));
+            if (fpObj instanceof jline.lang.nodeparam.ForkNodeParam) {
+                jline.lang.nodeparam.ForkNodeParam fnp = (jline.lang.nodeparam.ForkNodeParam) fpObj;
+                // TASKS PER LINK. An integer count per branch is served exactly; a
+                // DISTRIBUTION has to be drawn per firing and is refused.
+                if (fnp.fanOutDist != null) {
+                    boolean anyDist = false;
+                    for (jline.lang.processes.DiscreteSampler[] row : fnp.fanOutDist) {
+                        if (row == null) continue;
+                        for (jline.lang.processes.DiscreteSampler d : row) {
+                            if (d != null) { anyDist = true; break; }
+                        }
+                        if (anyDist) break;
+                    }
+                    if (anyDist) {
+                        throw new LineUnsupportedException(ErrorId.unsupported("ForkFanoutRandom"), "A random tasks-per-link distribution (Fork.setTasksPerLinkDistribution) is not supported by the native CTMC/SSA fork-join implementation; use SolverJMT or SolverLDES, which draw the degree at the fork epoch.");
+                    }
+                }
+                if (fnp.fanOutLink != null && !fnp.fanOutLink.isEmpty()) {
+                    for (int k = 0; k < fnp.fanOutLink.getNumRows(); k++) {
+                        for (int r = 0; r < fnp.fanOutLink.getNumCols(); r++) {
+                            boolean taken = fnp.fanOutProb == null || fnp.fanOutProb.get(k, r) > 0;
+                            double val = fnp.fanOutLink.get(k, r);
+                            if (taken && val != Math.rint(val)) {
+                                throw new LineUnsupportedException(ErrorId.unsupported("Fork"), "Non-integer tasksPerLink is not supported by the native CTMC/SSA fork-join implementation.");
+                            }
+                        }
+                    }
+                } else if (!Double.isNaN(fnp.fanOut) && fnp.fanOut != Math.rint(fnp.fanOut)) {
+                    throw new LineUnsupportedException(ErrorId.unsupported("Fork"), "Non-integer tasksPerLink is not supported by the native CTMC/SSA fork-join implementation.");
+                }
+                // BRANCH PROBABILITIES. A branch that may decline makes the SET of
+                // siblings random, which the tag construction cannot record; refused by name.
+                if (fnp.fanOutProb != null && !fnp.fanOutProb.isEmpty()) {
+                    for (int k = 0; k < fnp.fanOutProb.getNumRows(); k++) {
+                        for (int r = 0; r < fnp.fanOutProb.getNumCols(); r++) {
+                            double pb = fnp.fanOutProb.get(k, r);
+                            if (pb > 0 && pb < 1) {
+                                throw new LineUnsupportedException(ErrorId.unsupported("ForkBranchProbability"), "A branch activation probability below one (Fork.setBranchProbability) is not supported by the native CTMC/SSA fork-join implementation: the sibling SET would be random and the tag construction fixes it when the state space is built. Use SolverJMT or SolverLDES, which draw the activation at the fork epoch, or SolverMVA, whose MMT transform sees the expected degree.");
+                            }
+                        }
+                    }
+                }
             }
             for (int r = 0; r < sn.nclasses; r++) {
                 if (Vnodes.get(f, r) <= 0) continue;
@@ -1991,7 +2038,7 @@ public class ModelAdapter {
                     chainPop = sn.njobs.get(r);
                 }
                 if (Double.isInfinite(sn.njobs.get(r)) || Double.isInfinite(chainPop)) {
-                    throw new RuntimeException("Open classes routed through a Fork are not supported by the native CTMC/SSA fork-join implementation.");
+                    throw new LineUnsupportedException(ErrorId.unsupported("OpenClass"), "Open classes routed through a Fork are not supported by the native CTMC/SSA fork-join implementation.");
                 }
             }
         }
@@ -2002,15 +2049,44 @@ public class ModelAdapter {
                 if (sn.fj.get(f, j) > 0) { matched = true; break; }
             }
             if (!matched) {
-                throw new RuntimeException("Join nodes without a matched Fork are not supported by the native CTMC/SSA fork-join implementation.");
+                throw new LineUnsupportedException(ErrorId.unsupported("Join"), "Join nodes without a matched Fork are not supported by the native CTMC/SSA fork-join implementation.");
             }
             Object npObj = sn.nodeparam.get(sn.nodes.get(j));
             if (npObj instanceof jline.lang.nodeparam.JoinNodeParam) {
                 jline.lang.nodeparam.JoinNodeParam jnp = (jline.lang.nodeparam.JoinNodeParam) npObj;
+                // JOIN STRATEGY. PARTIAL is served: the per-branch required count is a
+                // quorum lowered rather than a different mechanism. What it needs is a
+                // quorum that is reachable: one above the siblings the fork is certain
+                // to emit would never fire.
                 if (jnp.joinStrategy != null) {
-                    for (jline.lang.constant.JoinStrategy js : jnp.joinStrategy.values()) {
-                        if (js != null && js != jline.lang.constant.JoinStrategy.STD) {
-                            throw new RuntimeException("Only JoinStrategy.STD is supported by the native CTMC/SSA fork-join implementation.");
+                    for (int r = 0; r < sn.nclasses; r++) {
+                        JobClass jc = sn.jobclasses.get(r);
+                        jline.lang.constant.JoinStrategy st = jnp.joinStrategy.get(jc);
+                        if (st == null) continue;
+                        if (st != jline.lang.constant.JoinStrategy.STD && st != jline.lang.constant.JoinStrategy.PARTIAL) {
+                            throw new RuntimeException("Only JoinStrategy.STD and JoinStrategy.PARTIAL are supported by the native CTMC/SSA fork-join implementation.");
+                        }
+                        if (st == jline.lang.constant.JoinStrategy.PARTIAL && jnp.fanIn != null
+                                && jnp.fanIn.get(jc) != null) {
+                            double fq = jnp.fanIn.get(jc).doubleValue();
+                            int fsrc = -1;
+                            for (int f = 0; f < sn.fj.getNumRows(); f++) {
+                                if (sn.fj.get(f, j) > 0) { fsrc = f; break; }
+                            }
+                            Object fsObj = fsrc < 0 ? null : sn.nodeparam.get(sn.nodes.get(fsrc));
+                            if (fsObj instanceof jline.lang.nodeparam.ForkNodeParam) {
+                                jline.lang.nodeparam.ForkNodeParam fsp = (jline.lang.nodeparam.ForkNodeParam) fsObj;
+                                if (fsp.fanOutLink != null && !fsp.fanOutLink.isEmpty()) {
+                                    double emitted = 0.0;
+                                    for (int k = 0; k < fsp.fanOutLink.getNumRows(); k++) {
+                                        boolean certain = fsp.fanOutProb == null || fsp.fanOutProb.get(k, r) == 1.0;
+                                        if (certain) emitted += fsp.fanOutLink.get(k, r);
+                                    }
+                                    if (fq > emitted) {
+                                        throw new RuntimeException("A partial Join asks for more siblings than its Fork is certain to emit, so it could never fire.");
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -2051,6 +2127,49 @@ public class ModelAdapter {
     }
 
     /**
+     * Fold the auxiliary-class columns back into the original classes and
+     * return the metrics truncated to the first Korig columns, exactly as
+     * matlab/src/api/fj/sn_fj_foldback.m: QN, UN and TN of the sibling classes
+     * are added to the class they were forked from, RN is recomputed by
+     * Little's law (zero where TN is zero), and CN, XN keep only the original
+     * class columns. The inputs are not modified.
+     *
+     * @return {QN, UN, RN, TN, CN, XN}, all with Korig columns
+     */
+    public static Matrix[] fjFoldback(Matrix QN, Matrix UN, Matrix RN, Matrix TN, Matrix CN, Matrix XN,
+                                      Matrix fjclassmap, int Korig) {
+        Matrix QNf = QN.copy();
+        Matrix UNf = UN.copy();
+        Matrix TNf = TN.copy();
+        int Kaug = fjclassmap.getNumCols();
+        for (int a = 0; a < Kaug; a++) {
+            int r = (int) fjclassmap.get(0, a);
+            if (r >= 0) {
+                for (int ist = 0; ist < QNf.getNumRows(); ist++) {
+                    QNf.set(ist, r, QNf.get(ist, r) + QNf.get(ist, a));
+                    UNf.set(ist, r, UNf.get(ist, r) + UNf.get(ist, a));
+                    TNf.set(ist, r, TNf.get(ist, r) + TNf.get(ist, a));
+                }
+            }
+        }
+        QNf = Matrix.extract(QNf, 0, QNf.getNumRows(), 0, Korig);
+        UNf = Matrix.extract(UNf, 0, UNf.getNumRows(), 0, Korig);
+        TNf = Matrix.extract(TNf, 0, TNf.getNumRows(), 0, Korig);
+        Matrix RNf = new Matrix(QNf.getNumRows(), QNf.getNumCols());
+        for (int r = 0; r < Korig; r++) {
+            for (int ist = 0; ist < QNf.getNumRows(); ist++) {
+                if (TNf.get(ist, r) > 0) {
+                    RNf.set(ist, r, QNf.get(ist, r) / TNf.get(ist, r));
+                }
+            }
+        }
+        // system metrics are measured on the original class columns only
+        Matrix CNf = CN == null ? null : Matrix.extract(CN, 0, CN.getNumRows(), 0, Math.min(Korig, CN.getNumCols()));
+        Matrix XNf = XN == null ? null : Matrix.extract(XN, 0, XN.getNumRows(), 0, Math.min(Korig, XN.getNumCols()));
+        return new Matrix[] { QNf, UNf, RNf, TNf, CNf, XNf };
+    }
+
+    /**
      * Build a tag-augmented copy of a closed fork-join model for exact native
      * analysis by SolverCTMC/SolverSSA. For each (fork f, class r) pair with
      * matched join j, branch b and tag t (one per chain population slot), an
@@ -2071,12 +2190,7 @@ public class ModelAdapter {
 
         Network fjmodel;
         try {
-            ByteArrayOutputStream bos = new ByteArrayOutputStream();
-            ObjectOutputStream out = new ObjectOutputStream(bos);
-            out.writeObject(model);
-            ByteArrayInputStream bis = new ByteArrayInputStream(bos.toByteArray());
-            ObjectInputStream in = new ObjectInputStream(bis);
-            fjmodel = (Network) in.readObject();
+            fjmodel = (Network) SerialCopy.deepCopy(model);
         } catch (IOException | ClassNotFoundException e) {
             throw new RuntimeException("fjtag: could not create a copy of the model.");
         }
@@ -2120,7 +2234,7 @@ public class ModelAdapter {
             }
             double tplD = forkTasksPerLink.get(f);
             if (tplD != Math.rint(tplD)) {
-                throw new RuntimeException("Non-integer tasksPerLink is not supported by the native CTMC/SSA fork-join implementation.");
+                throw new LineUnsupportedException(ErrorId.unsupported("Fork"), "Non-integer tasksPerLink is not supported by the native CTMC/SSA fork-join implementation.");
             }
             int w = Math.max(1, (int) tplD);
             for (int r = 0; r < K; r++) {
@@ -2132,7 +2246,7 @@ public class ModelAdapter {
                 }
                 int B = heads.size();
                 if (B < 2) {
-                    throw new RuntimeException("Degenerate forks with a single output link are not supported by the native CTMC/SSA fork-join implementation.");
+                    throw new LineUnsupportedException(ErrorId.unsupported("Fork"), "Degenerate forks with a single output link are not supported by the native CTMC/SSA fork-join implementation.");
                 }
                 // branch discovery: class-r BFS closure from each head up to the join
                 List<List<Integer>> branchsets = new ArrayList<List<Integer>>();
@@ -2144,20 +2258,20 @@ public class ModelAdapter {
                     while (!frontier.isEmpty()) {
                         int cn = frontier.remove(0);
                         if (sn.nodetype.get(cn) == NodeType.Fork) {
-                            throw new RuntimeException("Nested fork-join is not supported by the native CTMC/SSA fork-join implementation.");
+                            throw new LineUnsupportedException(ErrorId.unsupported("Fork"), "Nested fork-join is not supported by the native CTMC/SSA fork-join implementation.");
                         }
                         if (sn.nodetype.get(cn) == NodeType.Join && cn != j) {
-                            throw new RuntimeException("Overlapping fork-join pairs are not supported by the native CTMC/SSA fork-join implementation.");
+                            throw new LineUnsupportedException(ErrorId.unsupported("Fork"), "Overlapping fork-join pairs are not supported by the native CTMC/SSA fork-join implementation.");
                         }
                         // see _kb/04-networkstruct.md (Python io/model_adapter.py: MMT cache-reuse invariants, JAR notes) for rationale
                         if (cn >= Ip) {
-                            throw new RuntimeException("Class switching between fork and join is not supported by the native CTMC/SSA fork-join implementation.");
+                            throw new LineUnsupportedException(ErrorId.unsupported("ClassSwitch"), "Class switching between fork and join is not supported by the native CTMC/SSA fork-join implementation.");
                         }
                         for (int jnd = 0; jnd < I; jnd++) {
                             for (int s = 0; s < K; s++) {
                                 if (sn.rtnodes.get(cn * K + r, jnd * K + s) > 0) {
                                     if (s != r) {
-                                        throw new RuntimeException("Class switching between fork and join is not supported by the native CTMC/SSA fork-join implementation.");
+                                        throw new LineUnsupportedException(ErrorId.unsupported("ClassSwitch"), "Class switching between fork and join is not supported by the native CTMC/SSA fork-join implementation.");
                                     }
                                     if (jnd != j && !visitset.contains(jnd)) {
                                         visitset.add(jnd);
@@ -2187,7 +2301,7 @@ public class ModelAdapter {
                     }
                     for (int cn : visitset) {
                         if (!canreach.contains(cn)) {
-                            throw new RuntimeException("Fork branches from which the Join is unreachable are not supported by the native CTMC/SSA fork-join implementation.");
+                            throw new LineUnsupportedException(ErrorId.unsupported("Fork"), "Fork branches from which the Join is unreachable are not supported by the native CTMC/SSA fork-join implementation.");
                         }
                     }
                     branchsets.add(visitset);
@@ -2220,12 +2334,7 @@ public class ModelAdapter {
                             if (sn.isstation.get(cn, 0) == 1 && sn.nodetype.get(cn) != NodeType.Join) {
                                 Distribution distributionCopy;
                                 try {
-                                    ByteArrayOutputStream bos = new ByteArrayOutputStream();
-                                    ObjectOutputStream out = new ObjectOutputStream(bos);
-                                    out.writeObject(((jline.lang.nodes.Queue) model.getNodes().get(cn)).getService(model.getClasses().get(r)));
-                                    ByteArrayInputStream bis = new ByteArrayInputStream(bos.toByteArray());
-                                    ObjectInputStream in = new ObjectInputStream(bis);
-                                    distributionCopy = (Distribution) in.readObject();
+                                    distributionCopy = (Distribution) SerialCopy.deepCopy(((jline.lang.nodes.Queue) model.getNodes().get(cn)).getService(model.getClasses().get(r)));
                                 } catch (IOException | ClassNotFoundException e) {
                                     throw new RuntimeException("fjtag: could not copy the service distribution of the original class.");
                                 }

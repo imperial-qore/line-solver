@@ -17,11 +17,8 @@
  * transform rewrites routing). MATLAB does the same through the `sn` its
  * Network caches.
  *
- * It grew out of the SolverLN layer -- which is now `qn::Layer<T>`, a
- * NetworkStruct plus the LQN element annotations -- so the fields a layer never
- * carries are being filled in as the solvers that read them are ported. What is
- * ABSENT is absent by name, never silently: a model needing an unported field
- * is refused where the field would be read.
+ * Fields are filled in as the solvers that read them are ported; a model
+ * needing an unported field is refused where the field would be read.
  *
  * NODES vs STATIONS vs STATEFUL NODES. There are three nested index spaces,
  * exactly as `sn` has, and they stopped coinciding the moment fork/join
@@ -44,12 +41,8 @@
  * `rt` removes them again, since they are not stateful, so `rt` is unchanged by
  * their presence; `rtnodes` and `nnodes` carry the extra hop, which is what the
  * node table reports and what the JSIM export needs (`jmt_writer.h` can only
- * emit a ClassSwitch for a node whose type IS ClassSwitch). Until 2026-08-04
- * this port kept the switch on the EDGE and synthesized nothing; the analytical
- * solvers read that correctly through `route_eff`, but the node count was one
- * short per switch and JMT silently simulated the UNSWITCHED model. Verified
- * rather than assumed: the regression compares chains, inchain, refstat,
- * refclass, njobs, nservers, rates, scv and visits against MATLAB dumps.
+ * emit a ClassSwitch for a node whose type IS ClassSwitch). Keeping the switch
+ * on the edge instead makes JMT silently simulate the UNSWITCHED model.
  *
  * ARITHMETIC. Rates, service times, routing probabilities and visits are T.
  * Populations and server counts are `double`, since they are counts that may
@@ -59,6 +52,7 @@
 #include "line/util/line_console.h"
 #include <algorithm>
 #include <cmath>
+#include <complex>
 #include <functional>
 #include <limits>
 #include <map>
@@ -71,6 +65,8 @@
 #include "line/api/mc/dtmc_stochcomp.h"
 #include "line/api/mc/stronglyconncomp.h"
 #include "line/api/pfqn/pfqn_sdr.h"
+#include "line/api/sn/sn_is_phasetype.h"
+#include "line/lang/distribution.h"
 #include "line/lang/lang_types.h"
 #include "line/num/number.h"
 #include "line/util/error.h"
@@ -248,23 +244,6 @@ struct NodeDef {
 };
 
 /**
- * The parameters of a Cache node, MATLAB's `sn.nodeparam{ind}` for a Cache.
- *
- * `itemcap` is the capacity of each of the `h` cache lists (a single-level
- * cache has one entry). `nitems` is the item population `n`.
- *
- * `pread[v]` is the read distribution of class v over the n items; an EMPTY row
- * is MATLAB's `NaN` placeholder, "class v does not read this cache", and leaves
- * that class's rates at zero. `accost[v][k]` is the ((h+1) x (h+1)) list-to-list
- * routing matrix of class v on item k; an EMPTY `accost` selects the reference
- * default, the linear cache in which an item moves from list l to l+1 on a hit.
- * These two match `da::CacheParam` exactly, so `da_cache_isolate` consumes them
- * without a conversion.
- *
- * `hitclass` and `missclass` are the 1-based classes a job of class r switches
- * into on a hit and on a miss, 0 meaning the transition is disabled.
- */
-/**
  * The parameters of a Transition node: MATLAB `sn.nodeparam{ind}` for an SPN
  * transition, as `refreshPetriNetNodes.m` writes them.
  *
@@ -276,12 +255,12 @@ struct NodeDef {
  * process -- which is why State.fromMarginal treats a Transition's state as
  * per-mode and cannot reuse the per-class station encoding.
  *
- * THE CLASS DIMENSION IS NOT DECORATION. Collapsing the arcs onto the place, as
- * this port did until 2026-08-12, lets a token of one class satisfy another
- * class's pre-arc -- a DIFFERENT net, not an approximation of this one. Every
- * consumer therefore reads a (node, class) pair, and the few that are genuinely
- * class-blind (the MDD level aggregation, the S-invariants) say so by refusing a
- * multiclass net rather than by summing it.
+ * THE CLASS DIMENSION IS NOT DECORATION. Collapsing the arcs onto the place lets
+ * a token of one class satisfy another class's pre-arc -- a DIFFERENT net, not
+ * an approximation of this one. Every consumer therefore reads a (node, class)
+ * pair, and the few that are genuinely class-blind (the MDD level aggregation,
+ * the S-invariants) say so by refusing a multiclass net rather than by summing
+ * it.
  */
 template <class T>
 struct TransitionParam {
@@ -391,9 +370,79 @@ struct TransitionParam {
     std::vector<std::size_t> firingphases;     ///< phase count per mode, 0 when non-Markovian
     /**
      * Marking-dependent firing-rate multiplier g_m(marking); an empty entry is
-     * the unit multiplier. Transition.setFiringRateDependence.
+     * the unit multiplier. Transition.setFiringRateDependence. The argument is the
+     * (nnodes x nclasses) marking flattened node-major, entry (i-1)*K + (r-1) for
+     * 1-based node i and class r, as MATLAB's g(M); single-class, it is node-indexed.
      */
     std::vector<std::function<T(const std::vector<T>&)>> firingdep;
+
+    /** One fluid arc of a mode: `node` is the 1-based fluid place, `value` a rate or an impulse. */
+    struct FluidArc {
+        std::size_t node = 0;
+        double value = 0.0;
+    };
+    /** A fluid guard: the mode is enabled only while level(node) >= thr (sgn = +1) or <= thr (sgn = -1). */
+    struct FluidGuard {
+        std::size_t node = 0;
+        int sgn = 1;
+        double thr = 0.0;
+    };
+    /** A fluid rate dependence: the firing rate is multiplied by fun(level(node)). */
+    struct FluidDep {
+        std::size_t node = 0;
+        std::function<double(double)> fun;
+    };
+    /**
+     * A marking-dependent fluid flow (`setFluidFlowDependence`): the flow of the mode on fluid place `node` is
+     * multiplied by fun(M). M is the (nnodes x nclasses) marking flattened row-major, entry (i-1)*nclasses + (r-1)
+     * for 1-based node i and class r, holding the token places `read` and 0 in every other row. `read` names the
+     * mode's input places unless `read_given`; the builder resolves it at `get_struct()`, as refreshPetriNetNodes.
+     */
+    struct FluidFlowDep {
+        std::size_t node = 0;
+        std::function<double(const std::vector<double>&)> fun;
+        std::vector<std::size_t> read;
+        bool read_given = false;
+    };
+    /**
+     * FSPN arcs per mode, MATLAB `sn.transparam{ind}.fluidrate/fluidguard/fluidimpulse/fluiddep`. A reader that
+     * builds the per-mode vectors itself (pnml, jsim) may leave these shorter than `nmodes`, so read them through
+     * the accessors below, which answer an empty list for a mode that declares nothing.
+     */
+    std::vector<std::vector<FluidArc>> fluidrate;
+    std::vector<std::vector<FluidGuard>> fluidguard;
+    std::vector<std::vector<FluidArc>> fluidimpulse;
+    std::vector<std::vector<FluidDep>> fluiddep;
+    std::vector<std::vector<FluidFlowDep>> fluidflowdep;
+
+    const std::vector<FluidArc>& fluid_rates(std::size_t m) const {
+        static const std::vector<FluidArc> none;
+        return m < fluidrate.size() ? fluidrate[m] : none;
+    }
+    const std::vector<FluidGuard>& fluid_guards(std::size_t m) const {
+        static const std::vector<FluidGuard> none;
+        return m < fluidguard.size() ? fluidguard[m] : none;
+    }
+    const std::vector<FluidArc>& fluid_impulses(std::size_t m) const {
+        static const std::vector<FluidArc> none;
+        return m < fluidimpulse.size() ? fluidimpulse[m] : none;
+    }
+    const std::vector<FluidDep>& fluid_deps(std::size_t m) const {
+        static const std::vector<FluidDep> none;
+        return m < fluiddep.size() ? fluiddep[m] : none;
+    }
+    const std::vector<FluidFlowDep>& fluid_flow_deps(std::size_t m) const {
+        static const std::vector<FluidFlowDep> none;
+        return m < fluidflowdep.size() ? fluidflowdep[m] : none;
+    }
+    /** `Transition.hasFluidArcs`: any mode declares a fluid rate, guard, impulse, rate or flow dependence. */
+    bool has_fluid_arcs() const {
+        for (std::size_t m = 0; m < nmodes; ++m)
+            if (!fluid_rates(m).empty() || !fluid_guards(m).empty() || !fluid_impulses(m).empty() ||
+                !fluid_deps(m).empty() || !fluid_flow_deps(m).empty())
+                return true;
+        return false;
+    }
 };
 
 /**
@@ -410,6 +459,10 @@ struct RetrialParam {
     std::vector<lang::Distrib<T>> retrial_proc;
     std::vector<T> retrial_rate;        ///< mu_r, the per-class orbit retry rate
     std::vector<int> max_attempts;      ///< 0 = unbounded
+    /** MATLAB `sn.retrialPolicy`: 1 = LINEAR (per-job clocks), 2 = CONSTANT (one clock per orbit). */
+    std::vector<int> policy;
+    /** MATLAB `sn.orbitMaxJobs`: -1 = unbounded. The capacity already bounds service plus orbit. */
+    std::vector<int> max_orbit;
 };
 
 /**
@@ -480,6 +533,23 @@ struct BreakdownParam {
     }
 };
 
+/**
+ * The parameters of a Cache node, MATLAB's `sn.nodeparam{ind}` for a Cache.
+ *
+ * `itemcap` is the capacity of each of the `h` cache lists (a single-level
+ * cache has one entry). `nitems` is the item population `n`.
+ *
+ * `pread[v]` is the read distribution of class v over the n items; an EMPTY row
+ * is MATLAB's `NaN` placeholder, "class v does not read this cache", and leaves
+ * that class's rates at zero. `accost[v][k]` is the ((h+1) x (h+1)) list-to-list
+ * routing matrix of class v on item k; an EMPTY `accost` selects the reference
+ * default, the linear cache in which an item moves from list l to l+1 on a hit.
+ * These two match `da::CacheParam` exactly, so `da_cache_isolate` consumes them
+ * without a conversion.
+ *
+ * `hitclass` and `missclass` are the 1-based classes a job of class r switches
+ * into on a hit and on a miss, 0 meaning the transition is disabled.
+ */
 template <class T>
 struct CacheParam {
     std::size_t nitems = 0;
@@ -520,6 +590,8 @@ struct CacheParam {
     lang::ReplacementStrategy replacestrat = lang::ReplacementStrategy::RR;
     std::vector<std::size_t> hitclass, missclass;
     std::vector<std::vector<Matrix<T>>> accost;  ///< (u) x (n) of (h+1)x(h+1), or empty
+    /** q-LRU admission probability; 1 admits every miss (plain LRU). */
+    T qlru = num_traits<T>::from_int(1);
     /**
      * Delayed-hit retrieval system (Cache.setRetrievalSystem). Zero capacity =
      * none. `retrieval_queues[r]` are the 1-based retrieval-station node indices
@@ -527,8 +599,6 @@ struct CacheParam {
      * is (nitems x nclasses), item i of read class r -> the per-item retrieval
      * class (1-based), 0 where none. Built by set_retrieval_system.
      */
-    /** q-LRU admission probability; 1 admits every miss (plain LRU). */
-    T qlru = num_traits<T>::from_int(1);
     int retrieval_capacity = 0;
     std::map<std::size_t, std::vector<std::size_t>> retrieval_queues;  ///< read class(0-based)->nodes
     std::vector<std::vector<std::size_t>> retrieval_classes;           ///< (nitems x nclasses), 1-based
@@ -793,6 +863,16 @@ struct Station {
     std::vector<std::size_t> marked_classes;
     /** `Place.departureDiscipline`, per class. */
     std::vector<lang::DepartureDiscipline> departure_discipline;
+    /**
+     * `Place.setFluid` (MATLAB `sn.fluid`): the place holds a continuous LEVEL rather than tokens, the fluid
+     * place of a Fluid Stochastic Petri Net (Horton, Kulkarni, Nicol and Trivedi, 1998). Tokens never enter it:
+     * timed modes pump it at a constant rate while enabled, any mode may move it by an impulse when it fires,
+     * and its level gates modes through guards. `fluidcap` is the level ceiling (`sn.fluidcap`, Inf when
+     * unbounded) and `fluidinit` the level at time zero (`sn.fluidinit`).
+     */
+    bool fluid = false;
+    double fluidcap = std::numeric_limits<double>::infinity();
+    double fluidinit = 0.0;
 };
 
 /** One job class of the network. */
@@ -902,6 +982,24 @@ struct CtmcMapc {
 };
 
 /**
+ * Refuses RENEGING on a class of finite population (`LINE:input:Model`; MATLAB `closedRenegingRefusal.m`, one
+ * sentence for `set_patience`, the JSON reader that calls it, and `refresh_struct`). A renege REMOVES the waiting
+ * job from the network, which a closed class cannot do: on Delay -> FCFS, N=4, Exp(0.5) patience, CTMC dropped the
+ * transition while SSA, JMT and LDES destroyed jobs until the one in service was left (_kb/06, "Reneging is
+ * open-class only"). `input`, not `unsupported`: no solver can help, so AUTO must not fall back.
+ *
+ * @param classname the class
+ * @param where     "" or ` at queue "<name>"`
+ */
+[[noreturn]] inline void closed_reneging_refusal(const std::string& classname, const std::string& where) {
+    throw InputError(ErrorKind{"Model"},
+                     "Class \"" + classname + "\" is closed, but reneging" + where +
+                     " removes a waiting job from the network, which would change a closed population. Reneging "
+                     "is defined for open classes only; model the abandonment as a routing (e.g. a probabilistic "
+                     "exit back to the reference station) or use an open class.");
+}
+
+/**
  * A network plus its refreshed NetworkStruct.
  *
  * The two halves are one object because every caller that mutates the model
@@ -971,6 +1069,22 @@ public:
         if (i >= stations.size() || stations[i].nodetype != NodeType::Place) return false;
         for (std::size_t r = 0; r < service[i].size(); ++r)
             if (!service[i][r].disabled) return true;
+        return false;
+    }
+
+    /** Is 1-based node `ind` a FLUID place (`Place.setFluid`, MATLAB `sn.fluid(ind)`)? */
+    bool is_fluid_node(std::size_t ind) const {
+        if (ind == 0 || ind > nodes.size()) return false;
+        const std::size_t st = nodes[ind - 1].station;
+        return st > 0 && st <= stations.size() && stations[st - 1].nodetype == NodeType::Place &&
+               stations[st - 1].fluid;
+    }
+    /** `sn_has_fluid_places`: does the net hold a fluid place, or a transition declaring a fluid arc? */
+    bool has_fluid_places() const {
+        for (const auto& s : stations)
+            if (s.nodetype == NodeType::Place && s.fluid) return true;
+        for (const auto& tp : transparam)
+            if (tp.second.has_fluid_arcs()) return true;
         return false;
     }
     /** P[(r,s)] is an (nnodes x nnodes) block; absent means all zero. */
@@ -1243,6 +1357,7 @@ public:
      */
     std::vector<std::vector<bool>> immfeed;
     std::vector<std::vector<bool>> chains;        ///< (nchains x nclasses)
+    std::vector<std::vector<bool>> csmask;        ///< (nclasses x nclasses) class r can switch into s, diagonal set
     std::vector<std::vector<std::size_t>> inchain;///< 1-based class indices per chain
     std::vector<std::size_t> refclass;            ///< (nchains) 1-based class, 0 = none
     std::vector<Matrix<T>> visits;      ///< (nchains) each (nstateful x nclasses)
@@ -1323,15 +1438,6 @@ public:
     std::vector<std::vector<bool>> isbasdestination;
 
     /**
-     * The G-network signal declaration, per CLASS. `issignal` is the gate: the
-     * remaining vectors are only read where it is true.
-     *
-     * `signaltarget` is the 1-based class a NEGATIVE signal may remove, or 0
-     * for the classic untargeted Gelenbe customer, which is eligible against
-     * every non-signal class. `signalremdist` is the batch-size pmf indexed by
-     * batch size 0,1,2,...; an empty entry means "remove exactly one".
-     */
-    /**
      * The pass-and-swap / order-independent parameters of a PAS station, keyed
      * by station index (Dorsman and Gardner 2024, Sect. 2).
      *
@@ -1407,6 +1513,15 @@ public:
         return pp;
     }
 
+    /**
+     * The G-network signal declaration, per CLASS. `issignal` is the gate: the
+     * remaining vectors are only read where it is true.
+     *
+     * `signaltarget` is the 1-based class a NEGATIVE signal may remove, or 0
+     * for the classic untargeted Gelenbe customer, which is eligible against
+     * every non-signal class. `signalremdist` is the batch-size pmf indexed by
+     * batch size 0,1,2,...; an empty entry means "remove exactly one".
+     */
     std::vector<bool> issignal;
     std::vector<lang::SignalType> signaltype;
     std::vector<std::size_t> signaltarget;
@@ -1441,6 +1556,323 @@ public:
     /** `sn.nclosedjobs`: the total population of the closed classes. */
     double nclosedjobs() const { return total_jobs(); }
 
+    // -----------------------------------------------------------------------
+    // MATLAB-SHAPED VIEWS of the fields this port derives instead of storing.
+    //
+    // Each accessor below assembles one whole `sn` field in MATLAB's layout and
+    // values (refreshStruct.m, refreshProcessPhases.m,
+    // refreshProcessRepresentations.m, refreshProcessTypes.m, refreshLST.m), so
+    // the NetworkStruct contract (sn_contract.h) can place the field on it. They
+    // are computed on demand from the stored records, as the per-element
+    // accessors (`phases_of`, `procid(i,r)`, `stateful_index`...) already are,
+    // and are never stored beside them. Indices are 1-based and NaN marks "none",
+    // as in MATLAB. They are views for the contract and for parity checks; the
+    // engines keep reading the per-element accessors, and two of those differ
+    // from the MATLAB field on purpose -- see `phases()` and `phasessz()`.
+    // -----------------------------------------------------------------------
+
+    /** `sn.nregions`: the number of finite capacity regions. */
+    std::size_t nregions() const { return regions.size(); }
+
+    /** `sn.nodeToStateful` (1 x N): the stateful index of each node, NaN when it is not stateful. */
+    std::vector<double> node_to_stateful() const {
+        std::vector<double> v(nodes.size(), std::nan(""));
+        for (std::size_t k = 0; k < stateful_nodes.size(); ++k)
+            if (stateful_nodes[k] >= 1 && stateful_nodes[k] <= nodes.size())
+                v[stateful_nodes[k] - 1] = static_cast<double>(k + 1);
+        return v;
+    }
+
+    /** `sn.stationToStateful` (1 x M): the stateful index of each station. */
+    std::vector<double> station_to_stateful() const {
+        const std::vector<double> nsf = node_to_stateful();
+        std::vector<double> v(nstations, std::nan(""));
+        for (std::size_t ist = 1; ist <= nstations && ist <= station_to_node.size(); ++ist) {
+            const std::size_t nd = station_to_node[ist - 1];
+            if (nd >= 1 && nd <= nsf.size()) v[ist - 1] = nsf[nd - 1];
+        }
+        return v;
+    }
+
+    /** `sn.statefulToStation` (1 x S): the station index of each stateful node, NaN when it is not a station. */
+    std::vector<double> stateful_to_station() const {
+        std::vector<double> v(stateful_nodes.size(), std::nan(""));
+        for (std::size_t k = 0; k < stateful_nodes.size(); ++k) {
+            const std::size_t nd = stateful_nodes[k];
+            if (nd >= 1 && nd <= nodes.size() && nodes[nd - 1].station != 0)
+                v[k] = static_cast<double>(nodes[nd - 1].station);
+        }
+        return v;
+    }
+
+    /**
+     * `sn.connmatrix` (N x N): 1 where some class routes node i to node j with
+     * positive probability. MATLAB records each such arc through `addLink` as
+     * `link` installs P; this port keeps P itself, so the arcs are read off it,
+     * the same class-independent topology `refresh_routing` builds for the
+     * RAND/RROBIN spreads. The Sink -> Source arcs are left out: they are the
+     * open-chain closure `apply_sink_closure` writes into P, which the reference
+     * adds after link.m has recorded its links, so they never reach its matrix.
+     */
+    Matrix<double> connmatrix() const {
+        const std::size_t I = nodes.size();
+        const T zero = num_traits<T>::from_int(0);
+        Matrix<double> c(I, I, 0.0);
+        for (const auto& kv : P) {
+            const Matrix<T>& B = kv.second;
+            if (B.rows() < I || B.cols() < I) continue;  // get_route reads such a block as zero
+            for (std::size_t a = 0; a < I; ++a)
+                for (std::size_t b = 0; b < I; ++b)
+                    if (B(a, b) > zero &&
+                        !(nodes[a].nodetype == NodeType::Sink && nodes[b].nodetype == NodeType::Source))
+                        c(a, b) = 1.0;
+        }
+        return c;
+    }
+
+    /**
+     * `sn.isstatedep` (N x 3): column 1 the input section (never set by the
+     * reference), column 2 state-dependent service (a Cache), column 3
+     * state-dependent routing (RROBIN, WRROBIN, JSQ, SQ, SDR for some class).
+     */
+    Matrix<double> isstatedep() const {
+        const std::size_t I = nodes.size();
+        Matrix<double> m(I, 3, 0.0);
+        for (std::size_t ind = 0; ind < I; ++ind) {
+            if (nodes[ind].nodetype == NodeType::Cache) m(ind, 1) = 1.0;
+            for (RoutingStrategy rs : nodes[ind].routing)
+                if (rs == RoutingStrategy::RROBIN || rs == RoutingStrategy::WRROBIN || rs == RoutingStrategy::JSQ ||
+                    rs == RoutingStrategy::SQ || rs == RoutingStrategy::SDR)
+                    m(ind, 2) = 1.0;
+        }
+        return m;
+    }
+
+    /** `sn.hasbreakdown` (N x 1): 1 where the node's server is subject to breakdowns. */
+    std::vector<double> hasbreakdown() const {
+        std::vector<double> v(nodes.size(), 0.0);
+        for (std::size_t ind = 1; ind <= nodes.size(); ++ind)
+            if (has_breakdown_node(ind)) v[ind - 1] = 1.0;
+        return v;
+    }
+
+    /** `sn.iscatastrophe` (K x 1): true where class r is a catastrophe signal. */
+    std::vector<bool> iscatastrophe() const {
+        std::vector<bool> v(nclasses, false);
+        for (std::size_t r = 0; r < nclasses && r < signaltype.size(); ++r)
+            v[r] = r < issignal.size() && issignal[r] && signaltype[r] == lang::SignalType::CATASTROPHE;
+        return v;
+    }
+
+    /**
+     * `sn.procid` (M x K): the ProcessType id of each (station, class) pair, as
+     * `refreshProcessTypes.m` writes it: a Join serves IMMEDIATE (its server is a
+     * ServiceTunnel the reference names so), an ordinary Place is NaN (a
+     * ServiceTunnel the reference leaves unset), every other pair the type of its
+     * law. The ids are this port's enum values, which are MATLAB's.
+     */
+    Matrix<double> procid() const {
+        Matrix<double> m(nstations, nclasses, std::nan(""));
+        for (std::size_t i = 0; i < nstations && i < service.size(); ++i)
+            for (std::size_t r = 0; r < nclasses && r < service[i].size(); ++r) {
+                if (stations[i].nodetype == NodeType::Join)
+                    m(i, r) = static_cast<double>(static_cast<int>(ProcessType::IMMEDIATE));
+                else if (stations[i].nodetype == NodeType::Place && !is_queueing_place(i))
+                    continue;
+                else
+                    m(i, r) = static_cast<double>(static_cast<int>(service[i][r].type));
+            }
+        return m;
+    }
+
+  private:
+    /** Is (0-based i, r) a pair whose law MATLAB's getServiceRates has no arm for (an empty `sn.proc` entry)? */
+    bool proc_is_empty(std::size_t i, std::size_t r) const {
+        const Distrib<T>& d = service[i][r];
+        if (d.disabled) return stations[i].nodetype == NodeType::Place && !is_queueing_place(i);
+        return d.is_prior();
+    }
+    /** Is (0-based i, r) a pair whose `sn.proc` entry is MATLAB's disabled `{NaN, NaN}`? */
+    bool proc_is_nan(std::size_t i, std::size_t r) const {
+        return service[i][r].disabled && !proc_is_empty(i, r);
+    }
+    /** The (D0, D1, D_k...) of `sn.proc{i}{r}` after refreshProcessRepresentations' Erlang conversion. */
+    std::vector<Matrix<T>> proc_blocks(std::size_t i, std::size_t r) const {
+        const Distrib<T>& d = service[i][r];
+        std::vector<Matrix<T>> b;
+        if (d.has_map()) {
+            b.push_back(d.D0);
+            b.push_back(d.D1);
+            for (const Matrix<T>& Dk : d.Dmark) b.push_back(Dk);
+        } else {
+            const mam::Map<T> m = lang::dist_to_map(d);
+            b.push_back(m.D0);
+            b.push_back(m.D1);
+        }
+        return b;
+    }
+
+  public:
+    /**
+     * `sn.phases` (M x K), as refreshProcessRepresentations.m leaves it: 0 for a
+     * disabled pair, 1 for an empty entry (an ordinary Place, a Prior) and for an
+     * NHPP, the order of the representation otherwise -- which for a
+     * non-Markovian law is the order of its Erlang conversion (`dist_to_map`).
+     * `phases_of(i, r)` answers 1 for such a law instead, because this port
+     * converts it only when a solver asks (sn_nonmarkov_toph.h); the two agree on
+     * every Markovian law.
+     */
+    Matrix<double> phases() const {
+        Matrix<double> m(nstations, nclasses, 0.0);
+        for (std::size_t i = 0; i < nstations && i < service.size(); ++i)
+            for (std::size_t r = 0; r < nclasses && r < service[i].size(); ++r) {
+                const Distrib<T>& d = service[i][r];
+                if (proc_is_empty(i, r) || d.type == ProcessType::NHPP)
+                    m(i, r) = 1.0;
+                else if (!d.disabled)
+                    m(i, r) = static_cast<double>(proc_blocks(i, r)[0].rows());
+            }
+        return m;
+    }
+
+    /**
+     * `sn.phasessz` (M x K) = max(phases, 1), with MATLAB's two exceptions: a
+     * Join keeps its 0 and a non-carrier mark of a marked arrival is 1. The
+     * engines size their state rows with `phasessz_of`, which gives a Join 1 and
+     * is built on `phases_of` (see `phases()`).
+     */
+    Matrix<double> phasessz() const {
+        Matrix<double> m = phases();
+        for (std::size_t i = 0; i < m.rows(); ++i)
+            for (std::size_t r = 0; r < m.cols(); ++r) {
+                if (stations[i].nodetype != NodeType::Join && m(i, r) < 1.0) m(i, r) = 1.0;
+                if (markidx_of(i + 1, r + 1) > 1) m(i, r) = 1.0;
+            }
+        return m;
+    }
+
+    /** `sn.phaseshift` (M x K+1) = [0, cumsum(phasessz, 2)]. */
+    Matrix<double> phaseshift() const {
+        const Matrix<double> sz = phasessz();
+        Matrix<double> m(sz.rows(), sz.cols() + 1, 0.0);
+        for (std::size_t i = 0; i < sz.rows(); ++i)
+            for (std::size_t r = 0; r < sz.cols(); ++r) m(i, r + 1) = m(i, r) + sz(i, r);
+        return m;
+    }
+
+    /**
+     * `sn.mu` (M x K cells): the total outgoing rate of each phase, MATLAB's
+     * getServiceRates/getSourceRates. NaN for a disabled pair, empty for an
+     * empty entry, the time-average rate for an NHPP, 1/mean for a DMAP (the
+     * per-slot event rate), `Distrib::mu_vec` otherwise.
+     */
+    std::vector<std::vector<std::vector<double>>> mu() const { return rate_cells(true); }
+
+    /** `sn.phi` (M x K cells): the completion probability of each phase; 1 where `mu` is a single rate. */
+    std::vector<std::vector<std::vector<double>>> phi() const { return rate_cells(false); }
+
+    /**
+     * `sn.pie` (M x K cells): the phase an arriving job enters, `map_pie` of
+     * `sn.proc{i}{r}` (the Erlang conversion for a non-Markovian law, the
+     * time-average nominal for MAPt/PHt). NaN for a disabled or empty entry and
+     * for an NHPP, whose rate schedule has no phase.
+     */
+    std::vector<std::vector<std::vector<double>>> pie() const {
+        std::vector<std::vector<std::vector<double>>> out(nstations, std::vector<std::vector<double>>(nclasses));
+        for (std::size_t i = 0; i < nstations && i < service.size(); ++i)
+            for (std::size_t r = 0; r < nclasses && r < service[i].size(); ++r) {
+                const Distrib<T>& d = service[i][r];
+                if (d.disabled || d.is_prior() || d.type == ProcessType::NHPP) {
+                    out[i][r] = {std::nan("")};
+                    continue;
+                }
+                const std::vector<Matrix<T>> b = proc_blocks(i, r);
+                mam::Map<T> m;
+                m.D0 = b[0];
+                m.D1 = b[1];
+                for (const T& x : mam::map_pie(m)) out[i][r].push_back(num_traits<T>::to_double(x));
+            }
+        return out;
+    }
+
+    /**
+     * `sn.isph` (M x K): true where `sn.proc{i}{r}` with `sn.pie{i}{r}` admits a
+     * phase-type reading (`sn_is_phasetype`); a disabled or empty entry is
+     * uninspectable and reads true, as in the reference.
+     */
+    Matrix<double> isph() const {
+        Matrix<double> m(nstations, nclasses, 1.0);
+        const auto pies = pie();
+        for (std::size_t i = 0; i < nstations && i < service.size(); ++i)
+            for (std::size_t r = 0; r < nclasses && r < service[i].size(); ++r) {
+                const Distrib<T>& d = service[i][r];
+                if (d.disabled || d.is_prior() || d.type == ProcessType::NHPP) continue;
+                std::vector<T> p;
+                for (double x : pies[i][r]) p.push_back(num_traits<T>::from_double(x));
+                m(i, r) = api::sn_is_phasetype(proc_blocks(i, r), p) ? 1.0 : 0.0;
+            }
+        return m;
+    }
+
+    /** One LST handle: E[exp(-sX)] at a complex argument. */
+    using LstHandle = std::function<std::complex<double>(const std::complex<double>&)>;
+
+    /**
+     * `sn.lst` (M x K handles), refreshLST.m: the Laplace-Stieltjes transform of
+     * each law, admitting a complex argument (`lang::dist_lst`). EMPTY at a Fork,
+     * a Join and a disabled Source class, as the reference leaves them; a
+     * disabled class at any other station answers NaN, which is what the
+     * reference's handle on a Disabled law returns. Under exact arithmetic a
+     * handle accepts only a real argument and evaluates the exact transform.
+     */
+    std::vector<std::vector<LstHandle>> lst() const {
+        std::vector<std::vector<LstHandle>> out(nstations, std::vector<LstHandle>(nclasses));
+        for (std::size_t i = 0; i < nstations && i < service.size(); ++i)
+            for (std::size_t r = 0; r < nclasses && r < service[i].size(); ++r) {
+                const NodeType nt = stations[i].nodetype;
+                const Distrib<T>& d = service[i][r];
+                if (nt == NodeType::Fork || nt == NodeType::Join) continue;
+                if (d.disabled) {
+                    if (nt != NodeType::Source)
+                        out[i][r] = [](const std::complex<double>&) { return std::complex<double>(std::nan(""), 0.0); };
+                    continue;
+                }
+                out[i][r] = [d](const std::complex<double>& s) -> std::complex<double> {
+                    if constexpr (num_traits<T>::has_transcendental) {
+                        return lang::dist_lst(d, s);
+                    } else {
+                        if (s.imag() != 0.0)
+                            throw UnsupportedError(ErrorKind{"Arithmetic"},
+                                "sn.lst: a complex argument needs transcendental arithmetic; solve in double");
+                        return std::complex<double>(
+                            num_traits<T>::to_double(lang::dist_lst(d, num_traits<T>::from_double(s.real()))), 0.0);
+                    }
+                };
+            }
+        return out;
+    }
+
+  private:
+    std::vector<std::vector<std::vector<double>>> rate_cells(bool want_mu) const {
+        std::vector<std::vector<std::vector<double>>> out(nstations, std::vector<std::vector<double>>(nclasses));
+        for (std::size_t i = 0; i < nstations && i < service.size(); ++i)
+            for (std::size_t r = 0; r < nclasses && r < service[i].size(); ++r) {
+                const Distrib<T>& d = service[i][r];
+                if (proc_is_empty(i, r)) continue;
+                if (d.disabled) {
+                    out[i][r] = {std::nan("")};
+                } else if (d.type == ProcessType::NHPP || d.type == ProcessType::DMAP) {
+                    out[i][r] = {want_mu ? num_traits<T>::to_double(d.rate()) : 1.0};
+                } else {
+                    for (const T& x : want_mu ? d.mu_vec() : d.phi_vec())
+                        out[i][r].push_back(num_traits<T>::to_double(x));
+                }
+            }
+        return out;
+    }
+
+  public:
+
     /** `sn.procid(i,r)`: the process type of a (station, class) pair. */
     ProcessType procid(std::size_t ist, std::size_t r) const {
         return service[ist - 1][r - 1].type;
@@ -1457,13 +1889,8 @@ public:
      * A non-queueing Place carries a `ServiceTunnel`, so its entry is EMPTY and
      * it gets 1; a Join is handed an explicit `Coxian(NaN,NaN)` and gets 0.
      * C++ spells both "no service" as a disabled `Distrib`, whose `phases()` is
-     * 0, so the Place silently took the Join's answer.
-     *
-     * The cost was total: `from_marginal_node_first` can build no row for a node
-     * with 0 phases, so `default_init_state` failed on EVERY Place and every
-     * closed SPN was refused with "the model's initial marking admits no state"
-     * -- spn_inhibiting, spn_basic_closed and spn_fourmodes alike, under a
-     * message about Place populations that were in fact correct.
+     * 0, so a Place must be answered 1 explicitly: with 0 phases
+     * `from_marginal_node_first` builds no row and every closed SPN is refused.
      *
      * A QUEUEING Place is untouched: it has a real server and a real law, so it
      * is not disabled and answers from its representation as before.
@@ -1481,14 +1908,8 @@ public:
      * reference keeps the column anyway: a disabled process is stored as a
      * `1 x 1 NaN`, never as an empty, so `length(sn.proc{ist}{r}{1})` is 1 and
      * `State.fromMarginal` emits one always-zero column for it. A Source
-     * serving one of six classes therefore writes `[Inf 1 0 0 0 0 0]`, and this
-     * port used to write `[Inf 1]`.
-     *
-     * The narrow row is internally consistent, so it is invisible until it
-     * CROSSES A BRIDGE: a `model.json` exported by MATLAB carries the wide row,
-     * and decoding it against a narrow layout put the arrival one-hot in
-     * another class's column. `solver_ssa_serial` then walked into a state with
-     * no enabled transition and reported a deadlock rather than a refusal.
+     * serving one of six classes therefore writes `[Inf 1 0 0 0 0 0]`. A narrow
+     * row is self-consistent but misdecodes a MATLAB-exported `model.json`.
      *
      * Use this wherever a WIDTH or an OFFSET is computed -- `row_layout`,
      * `to_marginal`, every `from_marginal*` builder -- and `phases_of` wherever
@@ -1544,15 +1965,26 @@ public:
      * EVALUATES PER STATE: Krzesinski's SDR.
      *
      * RROBIN, WRROBIN, JSQ and SQ are state dependent too and `sn_has_sd_routing`
-     * reports them, but their per-state tables need auxiliary state this port
-     * does not carry (a round-robin pointer) or are refused outright, so a
-     * generator asking "must I re-evaluate the routing at every state?" must ask
-     * this, not that.
+     * reports them. Round-robin carries its pointer in the state instead, and a
+     * generator asking "must I re-evaluate the routing at every state?" asks
+     * `has_rtfun_routing`, which adds JSQ and SQ to SDR.
      */
     bool has_sdr_routing() const {
         for (const NodeDef& n : nodes)
             for (RoutingStrategy rs : n.routing)
                 if (rs == RoutingStrategy::SDR) return true;
+        return false;
+    }
+    /**
+     * True when some routing must be re-read at every state from `rt_state`: SDR, and the JSQ and SQ(d)
+     * dispatchers, whose split is a function of the queue lengths the departing job sees (`sub_jsq` /
+     * `sub_sq` of refreshRoutingMatrix.m). Round-robin is not here: its pointer is a state coordinate.
+     */
+    bool has_rtfun_routing() const {
+        for (const NodeDef& n : nodes)
+            for (RoutingStrategy rs : n.routing)
+                if (rs == RoutingStrategy::SDR || rs == RoutingStrategy::JSQ || rs == RoutingStrategy::SQ)
+                    return true;
         return false;
     }
     /**
@@ -1746,7 +2178,6 @@ public:
         }
         return false;
     }
-    /** 1-based node index of a station, and the reverse; 0 when absent. */
     /** 1-based node index of station `st`, 0 when the map has no entry. */
     std::size_t node_of_station(std::size_t st) const {
         // A Layer built by the LQN path can carry fewer map entries than
@@ -1883,7 +2314,10 @@ public:
      */
     void refresh_struct() {
         line::util::LineConsole::compiling(this->name);
+        // A struct built any other way than through set_patience (direct field writes) is caught here.
+        check_closed_reneging();
         line::util::LineConsole::compile_detail("refreshing service and arrival processes");
+        fill_signal_services();
         refresh_rates();
         refresh_sched_param();
         // BEFORE the routing table: a round-robin Router must be STATEFUL, or
@@ -1905,6 +2339,15 @@ public:
         refresh_immfeed();
         // Needs the visit ratios, so it runs after refresh_chains.
         check_service_reachable();
+    }
+
+    /** Refuses RENEGING declared for a class of finite population at any station (`closed_reneging_refusal`). */
+    void check_closed_reneging() const {
+        for (std::size_t i = 0; i < stations.size(); ++i)
+            for (std::size_t r = 0; r < stations[i].impatience.size() && r < classes.size(); ++r)
+                if (stations[i].impatience[r] == lang::ImpatienceType::RENEGING &&
+                    std::isfinite(classes[r].population))
+                    closed_reneging_refusal(classes[r].name, " at queue \"" + stations[i].name + "\"");
     }
 
     /**
@@ -2016,23 +2459,14 @@ public:
      * asks whether the station serves ANY class, not whether it serves the
      * classes that reach it.
      *
-     * One such model gave three different wrong answers, none flagged, on a
-     * closed cycle D <-> Q whose class C2 has no service at Q: MVA reported
-     * Q/C2 with ArvR 1 against Tput 0, CTMC dropped C2 entirely, and SSA
-     * returned D/C2 QLen 2e-06 with the Q rows absent.
+     * Unguarded, such a model gets a different silent wrong answer from each of
+     * MVA, CTMC and SSA.
      *
-     * READS `rtnodes`, WALKED FORWARD FROM THE FEED POINTS -- not `nodevisits`,
-     * which this guard read until 2026-09-02 and which 94d5570f3 had made blind
-     * to the very case it exists for. That commit extended the `served` mask
-     * from the station chain to the NODE chain, and it had to: on a materialised
-     * LQN replica the unserved states close into a spurious cycle. But the mask
-     * zeroes exactly the (station, class) cell a flow sink shows up in. On
-     * Source -> Q -> Sink with class B unservable at Q, B's chain went from
-     * Q = 1 to Q = 0 and the guard fell silent, while the Sink still read 1 --
-     * flow arriving downstream of a node it never visited. A MASKED VISIT VECTOR
-     * CANNOT ANSWER THIS QUESTION, because the mask IS the answer being looked
-     * for. Do not route this guard back through `nodevisits` or `visits`; both
-     * carry that mask. See _kb/07-cross-language-parity.md.
+     * READS `rtnodes`, WALKED FORWARD FROM THE FEED POINTS. Do not route this
+     * guard through `nodevisits` or `visits`: both carry the `served` mask,
+     * which zeroes exactly the (station, class) cell a flow sink shows up in,
+     * so a masked visit vector cannot answer this question. See
+     * _kb/07-cross-language-parity.md.
      *
      * `rtnodes` on its own over-approximates -- it says where a class WOULD go
      * if one existed -- and the WALK is what removes the slack. It starts only
@@ -2047,11 +2481,23 @@ public:
      * that is the whole complaint -- so nothing downstream of it is evidence of
      * anything.
      *
-     * This SUBSUMES the fed-chain precondition the guard used to carry
-     * separately: a chain no job can enter has no seed, so its rows are never
-     * walked at all. That is strictly finer than the per-chain test it replaces,
-     * which admitted every class of a chain any one of whose classes was fed.
+     * A chain no job can enter has no seed, so its rows are never walked.
      */
+    /**
+     * A signal spends no time at the queue it reaches: it acts on arrival and leaves, so an unset slot is
+     * Immediate. Left Disabled, the routed-without-service check demanded a service no solver reads.
+     * MATLAB sanitize, the JAR and python fill the same slot.
+     */
+    void fill_signal_services() {
+        for (std::size_t i = 0; i < nstations; ++i) {
+            const NodeType nt = stations[i].nodetype;
+            if (nt != NodeType::Queue && nt != NodeType::Delay) continue;
+            for (std::size_t r = 0; r < classes.size() && r < issignal.size(); ++r)
+                if (issignal[r] && procid(i + 1, r + 1) == ProcessType::DISABLED)
+                    set_service(i + 1, r + 1, Distrib<T>::immediate());
+        }
+    }
+
     void check_service_reachable() const {
         if (nclasses == 0) return;
         // Same exemption as the reference's sanitize checks: a station of a
@@ -2117,24 +2563,6 @@ public:
     }
 
     /**
-     * Port of MNetwork.refreshLocalVars: the per-node local-variable widths.
-     *
-     * A column is reserved only where the model actually needs one, because the
-     * width is part of the state encoding -- a spurious column widens every
-     * state row and makes it unmatchable against the enumerated space.
-     */
-    /**
-     * A Router that DISPATCHES ROUND-ROBIN holds state, so it must survive the
-     * stochastic complement that removes the stateless nodes.
-     *
-     * The reference makes EVERY Router stateful (`refreshStruct.m:155`); this
-     * port promotes only the dispatching ones, because a PROB or RAND Router
-     * genuinely holds nothing and complementing it away is both correct and
-     * cheaper -- it keeps the state space of every existing model unchanged.
-     * The promotion happens at refresh rather than at `add_router`, since
-     * `set_routing` is called after the node exists.
-     */
-    /**
      * Make node `ind` stateful, keeping `stateful_nodes` ascending. Idempotent.
      *
      * Used by the fork-join transforms: the Router they put where a Fork stood
@@ -2152,22 +2580,43 @@ public:
                               ind);
     }
 
+    /**
+     * A Router that DISPATCHES (round-robin, JSQ or SQ(d)) holds state, so it must
+     * survive the stochastic complement that removes the stateless nodes: a
+     * pointer for round-robin, and for JSQ/SQ a departure the generator can flag
+     * as state dependent, which a complemented-away node would not have.
+     *
+     * The reference makes EVERY Router stateful (`refreshStruct.m:155`); this
+     * port promotes only the dispatching ones, because a PROB or RAND Router
+     * genuinely holds nothing and complementing it away is both correct and
+     * cheaper -- it keeps the state space of every existing model unchanged.
+     * The promotion happens at refresh rather than at `add_router`, since
+     * `set_routing` is called after the node exists.
+     */
     void refresh_router_stateful() {
         for (std::size_t ind = 1; ind <= nodes.size(); ++ind) {
             NodeDef& nd = nodes[ind - 1];
             if (nd.stateful || nd.nodetype != NodeType::Router) continue;
-            bool rr = false;
+            bool dispatch = false;
             for (std::size_t r = 0; r < nd.routing.size(); ++r)
                 if (nd.routing[r] == RoutingStrategy::RROBIN ||
-                    nd.routing[r] == RoutingStrategy::WRROBIN)
-                    rr = true;
-            if (!rr) continue;
+                    nd.routing[r] == RoutingStrategy::WRROBIN ||
+                    nd.routing[r] == RoutingStrategy::JSQ || nd.routing[r] == RoutingStrategy::SQ)
+                    dispatch = true;
+            if (!dispatch) continue;
             nd.stateful = true;
             stateful_nodes.insert(
                 std::lower_bound(stateful_nodes.begin(), stateful_nodes.end(), ind), ind);
         }
     }
 
+    /**
+     * Port of MNetwork.refreshLocalVars: the per-node local-variable widths.
+     *
+     * A column is reserved only where the model actually needs one, because the
+     * width is part of the state encoding -- a spurious column widens every
+     * state row and makes it unmatchable against the enumerated space.
+     */
     void refresh_local_vars() {
         const std::size_t R = classes.size();
         // One entry per class, 0 = none, as MATLAB's -ones(nclasses,1): a class added after the last binding
@@ -2226,7 +2675,7 @@ public:
             // the node block in this port) is refused too.
             if (ist != 0 && breakdownparam.find(ist) != breakdownparam.end()) {
                 if (stations[ist - 1].sched == SchedStrategy::POLLING)
-                    throw UnsupportedError(
+                    throw UnsupportedError(ErrorKind{"Breakdown"},
                         "Server breakdowns are not supported at a polling station (" +
                         nodes[ind - 1].name +
                         "): the polling controller and the breakdown status share one "
@@ -2234,7 +2683,7 @@ public:
                 for (std::size_t r = 1; r <= R; ++r)
                     if (replyblock.size() >= ind && replyblock[ind - 1].size() >= r &&
                         replyblock[ind - 1][r - 1])
-                        throw UnsupportedError(
+                        throw UnsupportedError(ErrorKind{"Breakdown"},
                             "Server breakdowns are not supported at station '" +
                             nodes[ind - 1].name +
                             "', which also holds servers for a synchronous reply: the reply "
@@ -2415,13 +2864,13 @@ public:
             // breakdown status and the polling controller, so the reference
             // rejects the combinations rather than widening the state.
             if (breakdownparam.find(ist) != breakdownparam.end())
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Breakdown"},
                     "station '" + nodes[ind - 1].name +
                     "' combines server breakdowns with true-BAS blocking: the breakdown status "
                     "and the BAS blocked marker share one local-state column. Remove the BAS drop "
                     "rule or the breakdown");
             if (stations[ist - 1].sched == SchedStrategy::POLLING)
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"SchedStrategy_POLLING"},
                     "true BAS blocking is not supported at the polling station '" +
                     nodes[ind - 1].name +
                     "': the polling controller and the BAS blocked marker share one local-state "
@@ -2430,7 +2879,7 @@ public:
             for (std::size_t r = 1; r <= R; ++r)
                 if (replyblock.size() >= ind && replyblock[ind - 1].size() >= r &&
                     replyblock[ind - 1][r - 1])
-                    throw UnsupportedError(
+                    throw UnsupportedError(ErrorKind{"SyncCall"},
                         "true BAS blocking is not supported at station '" + nodes[ind - 1].name +
                         "', which also holds servers for a synchronous reply: fromMarginal appends "
                         "the reply counters AFTER the blocked marker, so the marker would no "
@@ -2505,11 +2954,12 @@ public:
      * with probability C(r,s) -- the node itself is not stateful, and the
      * stochastic complement folds it into the edges around it.
      *
-     * Every other strategy is state dependent (WRROBIN, JSQ, SQ, FIRING) and is
-     * REFUSED by name: silently treating one as PROB returns a product-form
-     * answer for a model that does not have one. WRROBIN is not RROBIN with
-     * weights for this purpose -- its uniform expansion would be wrong even in
-     * the first moment.
+     * WRROBIN spreads by its weights, and JSQ, SQ and SDR uniformly: for those
+     * three the expansion is a PLACEHOLDER whose support is right and whose
+     * values are not, and a solver that declares them re-reads the row at every
+     * state from `rt_state`. Any other strategy (FIRING, say) is REFUSED by
+     * name: silently treating one as PROB returns a product-form answer for a
+     * model that does not have one.
      */
     void refresh_routing() {
         const T zero = num_traits<T>::from_int(0);
@@ -2568,7 +3018,7 @@ public:
                 if (rs != RoutingStrategy::RAND && rs != RoutingStrategy::RROBIN &&
                     rs != RoutingStrategy::JSQ && rs != RoutingStrategy::SQ &&
                     rs != RoutingStrategy::WRROBIN && rs != RoutingStrategy::SDR)
-                    throw UnsupportedError(std::string("network: routing strategy '") +
+                    throw UnsupportedError(ErrorKind{"RoutingStrategy"}, std::string("network: routing strategy '") +
                                            routing_to_text(rs) + "' at node '" + nd.name +
                                            "' has no routing-matrix expansion in this port");
                 // THE DESTINATIONS ARE THE NODE'S CONNECTIONS, NOT THIS CLASS'S
@@ -2704,34 +3154,6 @@ public:
     }
 
     /**
-     * Port of MNetwork.refreshCapacity.
-     *
-     * `classcap(i,r)` is the population of r's CHAIN, cut down by any explicit
-     * per-class or per-station buffer, and 0 where the class does not visit the
-     * station; `cap(i)` is the explicit station buffer when there is one, and
-     * otherwise the smaller of the chain and class sums.
-     *
-     * `chaincap` IS K COLUMNS WIDE, NOT nchains, exactly as the reference sizes
-     * it (`chaincap = Inf*ones(M,K)`). The last class of a chain wins the write,
-     * so a chain with a class disabled at station i can leave chaincap(i,c) at
-     * 0; under class switching, where nchains < K, the untouched columns stay
-     * Inf and carry the sum, which is what stops that 0 from capping a station
-     * that holds the whole chain population at nothing.
-     *
-     * The derived drop rule follows the reference exactly, including that WAITQ
-     * means "never consulted" at an unbounded station and "unsettled" for a
-     * closed class at a bounded one: only an OPEN class at a real finite buffer
-     * gets DROP.
-     *
-     * A PLACE IS EXEMPT FROM THE ZEROING. `disabled` is this port's marker for
-     * the reference's `isnan(sn.rates(i,r))`, and a Place holds a marking
-     * rather than serving, so it has no service process and every class reads
-     * as disabled there. Zeroing it leaves a token container that cannot hold a
-     * token: `cap` and `classcap` both come out 0, JMT is handed a Storage
-     * section of capacity 0, and the net is dead on arrival. `refreshCapacity.m`
-     * carries the same `~= NodeType.Place` guard on its `isnan` test.
-     */
-    /**
      * The number of siblings the fork-join pair ending at Join node `joinNode`
      * (1-based) emits per parent job: the matched Fork's out-degree times its
      * tasksPerLink, with the Join's in-degree as the fallback when no Fork is
@@ -2823,6 +3245,34 @@ public:
         return out;
     }
 
+    /**
+     * Port of MNetwork.refreshCapacity.
+     *
+     * `classcap(i,r)` is the population of r's CHAIN, cut down by any explicit
+     * per-class or per-station buffer, and 0 where the class does not visit the
+     * station; `cap(i)` is the explicit station buffer when there is one, and
+     * otherwise the smaller of the chain and class sums.
+     *
+     * `chaincap` IS K COLUMNS WIDE, NOT nchains, exactly as the reference sizes
+     * it (`chaincap = Inf*ones(M,K)`). The last class of a chain wins the write,
+     * so a chain with a class disabled at station i can leave chaincap(i,c) at
+     * 0; under class switching, where nchains < K, the untouched columns stay
+     * Inf and carry the sum, which is what stops that 0 from capping a station
+     * that holds the whole chain population at nothing.
+     *
+     * The derived drop rule follows the reference exactly, including that WAITQ
+     * means "never consulted" at an unbounded station and "unsettled" for a
+     * closed class at a bounded one: only an OPEN class at a real finite buffer
+     * gets DROP.
+     *
+     * A PLACE IS EXEMPT FROM THE ZEROING. `disabled` is this port's marker for
+     * the reference's `isnan(sn.rates(i,r))`, and a Place holds a marking
+     * rather than serving, so it has no service process and every class reads
+     * as disabled there. Zeroing it leaves a token container that cannot hold a
+     * token: `cap` and `classcap` both come out 0, JMT is handed a Storage
+     * section of capacity 0, and the net is dead on arrival. `refreshCapacity.m`
+     * carries the same `~= NodeType.Place` guard on its `isnan` test.
+     */
     void refresh_capacity() {
         const std::size_t M = stations.size(), K = classes.size();
         const double inf = std::numeric_limits<double>::infinity();
@@ -2898,7 +3348,7 @@ public:
                             st.droprule[r - 1] == static_cast<int>(DropStrategy::WAITQ) &&
                             std::isinf(classes[r - 1].population) &&
                             (cap_finite || classcap_finite))
-                            throw UnsupportedError(
+                            throw UnsupportedError(ErrorKind{"FiniteCapacity"},
                                 "station '" + st.name + "' declares setDropRule(WAITQ) for the "
                                 "open class '" + classes[r - 1].name + "' at a finite capacity: "
                                 "LINE does not implement waiting-room blocking for an open "
@@ -3125,6 +3575,7 @@ public:
                 for (std::size_t r = 0; r < row.size() && r < K; ++r)
                     if (row[r] != 0) cs[r][row[r] - 1] = true;
         }
+        csmask = cs;
         std::vector<std::size_t> comp(K, K);
         std::size_t ncomp = 0;
         for (std::size_t r = 0; r < K; ++r) {
@@ -3258,6 +3709,101 @@ public:
      * chain demands are built from, so an "improved" version would disagree
      * with every other codebase.
      */
+    /**
+     * sn_refresh_visits.m chainSeeds: the positions refpos*nIC+x, in a chain block over `sel`, of the chain
+     * classes holding jobs at the reference station: a populated closed class, or an open class with a
+     * positive, finite rate at its source.
+     */
+    std::vector<std::size_t> chain_seeds(std::size_t c, const std::vector<std::size_t>& sel) const {
+        const std::vector<std::size_t>& ic = inchain[c];
+        const std::size_t refst = classes[ic[0] - 1].refstat;  // 1-based
+        const std::size_t refnode = station_to_node[refst - 1];
+        std::vector<std::size_t> seeds;
+        std::size_t refpos = sel.size();
+        for (std::size_t a = 0; a < sel.size(); ++a)
+            if (sel[a] == refnode) refpos = a;
+        if (refpos == sel.size()) return seeds;
+        for (std::size_t x = 0; x < ic.size(); ++x) {
+            const JobClass& jc = classes[ic[x] - 1];
+            bool held;
+            if (std::isfinite(jc.population)) {
+                held = jc.population > 0;
+            } else {
+                const bool dis = refst - 1 < disabled.size() && ic[x] - 1 < disabled[refst - 1].size() &&
+                                 disabled[refst - 1][ic[x] - 1];
+                const double rate = (refst - 1 < rates.rows() && ic[x] - 1 < rates.cols())
+                                        ? num_traits<T>::to_double(rates(refst - 1, ic[x] - 1)) : 0.0;
+                held = !dis && std::isfinite(rate) && rate > 0;
+            }
+            if (held) seeds.push_back(refpos * ic.size() + x);
+        }
+        return seeds;
+    }
+
+    /**
+     * sn_refresh_visits.m retrievalEdges: extra [from, to] chain-block positions for a retrieval cache, which
+     * switches a read class into a per-item retrieval class INSIDE the node. The routing does not carry that
+     * switch, so without these edges the retrieval classes, and the stations only they visit, look unreachable.
+     */
+    std::vector<std::pair<std::size_t, std::size_t>> chain_retrieval_edges(const std::vector<std::size_t>& ic,
+                                                                          const std::vector<std::size_t>& sel) const {
+        std::vector<std::pair<std::size_t, std::size_t>> edges;
+        const std::size_t nIC = ic.size();
+        for (const auto& kv : nodeparam) {
+            const std::vector<std::vector<std::size_t>>& rc = kv.second.retrieval_classes;
+            if (rc.empty()) continue;
+            std::size_t pos = sel.size();
+            for (std::size_t a = 0; a < sel.size(); ++a)
+                if (sel[a] == kv.first) pos = a;
+            if (pos == sel.size()) continue;
+            for (std::size_t x = 0; x < nIC; ++x)
+                for (const std::vector<std::size_t>& row : rc) {
+                    if (ic[x] - 1 >= row.size() || row[ic[x] - 1] == 0) continue;
+                    for (std::size_t y = 0; y < nIC; ++y)
+                        if (ic[y] == row[ic[x] - 1]) edges.emplace_back(pos * nIC + x, pos * nIC + y);
+                }
+        }
+        return edges;
+    }
+
+    /** sn_refresh_visits.m chainReachable: states reachable from the seeds along nonzero entries and the
+     *  extra `edges`; all states when there is no seed. A NaN entry counts as an edge, as `~= 0` does in the
+     *  reference. */
+    static std::vector<bool> chain_reachable(const Matrix<T>& P, const std::vector<std::size_t>& seeds,
+                                             const std::vector<std::pair<std::size_t, std::size_t>>& edges) {
+        const std::size_t n = P.rows();
+        if (seeds.empty()) return std::vector<bool>(n, true);
+        std::vector<std::vector<std::size_t>> extra(n);
+        for (const std::pair<std::size_t, std::size_t>& e : edges)
+            if (e.first < n && e.second < n) extra[e.first].push_back(e.second);
+        std::vector<bool> reach(n, false);
+        std::vector<std::size_t> frontier;
+        for (std::size_t sd : seeds)
+            if (sd < n && !reach[sd]) {
+                reach[sd] = true;
+                frontier.push_back(sd);
+            }
+        while (!frontier.empty()) {
+            std::vector<std::size_t> nxt;
+            for (std::size_t row : frontier) {
+                for (std::size_t col = 0; col < n; ++col) {
+                    const double v = num_traits<T>::to_double(P(row, col));
+                    if (!reach[col] && v != 0.0) {
+                        reach[col] = true;
+                        nxt.push_back(col);
+                    }
+                }
+                for (std::size_t col : extra[row])
+                    if (!reach[col]) {
+                        reach[col] = true;
+                        nxt.push_back(col);
+                    }
+            }
+            frontier.swap(nxt);
+        }
+        return reach;
+    }
+
     Matrix<T> chain_visits(std::size_t c, const std::vector<std::size_t>& sel, bool complement,
                            bool fork) const {
         const T zero = num_traits<T>::from_int(0);
@@ -3331,13 +3877,16 @@ public:
                     for (std::size_t row = 0; row < dim; ++row) Pc(row, col) = zero;
         }
 
+        // keep only states a chain job can reach: an unreachable pass-through row whose successor is dropped
+        // would otherwise leak mass out of the solved block (sn_refresh_visits.m chainReachable)
+        const std::vector<bool> reach = chain_reachable(Pc, chain_seeds(c, sel), chain_retrieval_edges(ic, sel));
         std::vector<std::size_t> visited;
         std::vector<T> rowsum(dim, zero);
         for (std::size_t row = 0; row < dim; ++row) {
             T s = zero;
             for (std::size_t col = 0; col < dim; ++col) s += Pc(row, col);
             rowsum[row] = s;
-            if (s > zero) visited.push_back(row);
+            if (s > zero && reach[row]) visited.push_back(row);
         }
         bool oversum = false;
         if (fork) {
@@ -3436,7 +3985,7 @@ public:
             for (std::size_t row = 0; row < dim; ++row) {
                 T s = zero;
                 for (std::size_t col = 0; col < dim; ++col) s += Pc(row, col);
-                if (s > zero) visited.push_back(row);
+                if (s > zero && reach[row]) visited.push_back(row);
             }
         }
 
@@ -3572,11 +4121,17 @@ public:
                 if (v != v) Pc(row, col) = fill;
             }
         }
+        std::size_t chain = nchains;
+        for (std::size_t c = 0; c < nchains; ++c)
+            if (inchain[c] == ic) chain = c;
+        const std::vector<bool> reach =
+            chain_reachable(Pc, chain < nchains ? chain_seeds(chain, sel) : std::vector<std::size_t>(),
+                            chain_retrieval_edges(ic, sel));
         std::vector<std::size_t> visited;
         for (std::size_t row = 0; row < dim; ++row) {
             T s = zero;
             for (std::size_t col = 0; col < dim; ++col) s += Pc(row, col);
-            if (s > zero) visited.push_back(row);
+            if (s > zero && reach[row]) visited.push_back(row);
         }
         std::vector<T> alpha(dim, zero);
         if (!visited.empty()) {
@@ -3633,7 +4188,7 @@ public:
         const std::size_t K = nclasses, I = nodes.size(), M = stateful_nodes.size();
         for (const NodeDef& nd : nodes)
             if (nd.nodetype == NodeType::Fork)
-                throw UnsupportedError("da_recompute_visits_from_rtnodes: fork models keep the "
+                throw UnsupportedError(ErrorKind{"Fork"}, "da_recompute_visits_from_rtnodes: fork models keep the "
                                        "route_eff visit path");
         std::vector<std::size_t> keep;
         keep.reserve(M * K);
@@ -3787,7 +4342,7 @@ public:
                 for (std::size_t b = 0; b < nk; ++b) std::swap(X(col, b), X(best, b));
             }
             if (A(col, col) == zero)
-                throw NumericError("network: the stochastic complement is singular");
+                throw NumericError(ErrorKind{"Singular"}, "network: the stochastic complement is singular");
             // The update touches only the pivot row's nonzero columns; a zero one would change nothing
             std::vector<std::size_t> nzA, nzX;
             for (std::size_t b = 0; b < nd; ++b)
@@ -3912,18 +4467,19 @@ public:
     }
 
     /**
-     * Port of sn_has_homogeneous_scheduling.
-     *
-     * The MATLAB function is `length(findstring(sn.sched, strategy)) ==
-     * sn.nstations`, and findstring matches STRINGS: on the numeric sched
-     * vector its strcmp is false, so it returns the sentinel -1, whose length
-     * is 1. The predicate therefore reduces to nstations == 1 whatever the
-     * disciplines are, which is what the reference actually computes and what
-     * the AMVA dispatch in solver_amva actually sees. Reproduced rather than
-     * corrected: fixing it here would send homogeneous-delay layers down a
-     * different branch than every other codebase takes.
+     * Port of sn_has_homogeneous_scheduling: true when EVERY station uses
+     * `strategy`, the reference's `length(findstring(sn.sched, strategy)) ==
+     * sn.nstations` (the count of stations whose discipline is `strategy`
+     * equals the station count), as the JAR and Python ports evaluate it and
+     * as solver_amva's "trivial models" dispatch reads it. This port used to
+     * reduce it to `nstations == 1`; it now follows the reference.
      */
-    bool has_homogeneous_scheduling(SchedStrategy) const { return nstations == 1; }
+    bool has_homogeneous_scheduling(SchedStrategy strategy) const {
+        std::size_t count = 0;
+        for (std::size_t i = 0; i < nstations && i < stations.size(); ++i)
+            if (stations[i].sched == strategy) ++count;
+        return count == nstations;
+    }
 
     bool has_multi_class_heter_fcfs() const {
         bool bad = false;
@@ -3993,9 +4549,12 @@ public:
                 anyServed = true;
             }
         if (anyServed) k = std::min(k, ccap);
+        // Only the classes served here count, as in the reference: with none (every chain
+        // reaching the station has population 0, e.g. a chain parked by sn_zero_capacity)
+        // nothing can arrive, and summing every class instead read the zero cap as blocking.
         double reachable = 0.0;
         for (std::size_t r = 0; r < nclasses; ++r)
-            if (!anyServed || classcap[ist - 1][r] > 0.0) reachable += classes[r].population;
+            if (classcap[ist - 1][r] > 0.0) reachable += classes[r].population;
         return (k >= reachable) ? std::numeric_limits<double>::infinity() : k;
     }
 
@@ -4052,12 +4611,27 @@ public:
         return false;
     }
 
+    /** `sn_has_sd_routing`: RROBIN, WRROBIN, JSQ, SQ or SDR at some node. */
+    bool has_sd_routing() const {
+        for (const NodeDef& n : nodes)
+            for (RoutingStrategy rs : n.routing)
+                if (rs == RoutingStrategy::RROBIN || rs == RoutingStrategy::WRROBIN ||
+                    rs == RoutingStrategy::JSQ || rs == RoutingStrategy::SQ || rs == RoutingStrategy::SDR)
+                    return true;
+        return false;
+    }
+
+    /**
+     * `sn_has_product_form`, conjunct for conjunct. A surviving Fork/Join pair (`fj`, which the
+     * MMT and H-T transforms clear) and state-dependent routing are not product form: without
+     * them the exact NC and MVA gates offered 'exact' on a fork-join model the reference refuses.
+     */
     bool has_product_form() const {
         // BCMP asks for infinite buffers: without this conjunct a BAS-blocked station or
         // any binding finite buffer read as product form, though its truncation couples
         // the station occupancies.
         return sched_is_product_form() && !has_multi_class_heter_fcfs() && !has_priorities() &&
-               !has_blocking() && has_exponential_fcfs();
+               fj.empty() && !has_sd_routing() && !has_blocking() && has_exponential_fcfs();
     }
 
     /**

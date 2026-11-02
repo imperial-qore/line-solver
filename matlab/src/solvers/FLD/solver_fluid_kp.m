@@ -49,7 +49,7 @@ K = sn.nclasses;
 rt = sn.rt;
 
 if any(isfinite(sn.njobs))
-    line_error(mfilename, ['the ''kp'' method analyses the open (MAP_t/Ph_t/inf)^N network ' ...
+    line_error('LINE:unsupported:ClosedClass', mfilename, ['the ''kp'' method analyses the open (MAP_t/Ph_t/inf)^N network ' ...
         'of Ko and Pender (2017); a closed class has no arrival process to modulate. ' ...
         'Use ''closing'' or ''matrix'' for closed models.']);
 end
@@ -75,7 +75,7 @@ for ist = 1:M
 end
 dim = off;
 if isempty(ublocks)
-    line_error(mfilename, 'the ''kp'' method needs at least one Source with an arrival process');
+    line_error('LINE:unsupported:Structure', mfilename, 'the ''kp'' method needs at least one Source with an arrival process');
 end
 
 linearModel = true;
@@ -187,7 +187,7 @@ end
 if isfield(options,'config') && isfield(options.config,'kp_init_sol') ...
         && ~isempty(options.config.kp_init_sol)
     if numel(options.config.kp_init_sol) ~= dim
-        line_error(mfilename, sprintf(['options.config.kp_init_sol has %d entries but the ''kp'' ' ...
+        line_error('LINE:input:Option', mfilename, sprintf(['options.config.kp_init_sol has %d entries but the ''kp'' ' ...
             'state vector of this model has %d, laid out station-major over the (station,class) ' ...
             'blocks. It is NOT laid out ' ...
             'like options.init_sol.'], numel(options.config.kp_init_sol), dim));
@@ -204,14 +204,14 @@ if isfield(options,'config') && isfield(options.config,'init_cov') ...
         && ~isempty(options.config.init_cov)
     initCov = options.config.init_cov;
     if ~isequal(size(initCov), [dim dim])
-        line_error(mfilename, sprintf(['options.config.init_cov is %dx%d but the ''kp'' state ' ...
+        line_error('LINE:input:Option', mfilename, sprintf(['options.config.init_cov is %dx%d but the ''kp'' state ' ...
             'vector of this model has %d entries, so the covariance must be %dx%d.'], ...
             size(initCov,1), size(initCov,2), dim, dim, dim));
     end
     % Loose enough for the rounding of a covariance that was itself integrated,
     % tight enough to catch a matrix that is simply not one.
     if norm(initCov - initCov', 'fro') > 1e-6 * max(1, norm(initCov, 'fro'))
-        line_error(mfilename, 'options.config.init_cov must be symmetric.');
+        line_error('LINE:input:Option', mfilename, 'options.config.init_cov must be symmetric.');
     end
     Sigma0 = initCov;
 end
@@ -241,7 +241,7 @@ hasQCovSeed = isfield(options,'config') && isfield(options.config,'init_qcov') .
     && ~isempty(options.config.init_qcov);
 if hasQLenSeed || hasQCovSeed
     if hasPhaseSeed
-        line_error(mfilename, ['options.config.init_qlen/init_qcov and options.config.kp_init_sol/' ...
+        line_error('LINE:input:Option', mfilename, ['options.config.init_qlen/init_qcov and options.config.kp_init_sol/' ...
             'init_cov are two spellings of the same initial condition, the first over ' ...
             '(station,class) pairs and the second over this method''s own phase layout. Supply ' ...
             'one or the other, not both.']);
@@ -249,7 +249,7 @@ if hasQLenSeed || hasQCovSeed
     if hasQLenSeed
         Q0sc = options.config.init_qlen;
         if ~isequal(size(Q0sc), [M K])
-            line_error(mfilename, sprintf(['options.config.init_qlen is %dx%d but the model has %d ' ...
+            line_error('LINE:input:Option', mfilename, sprintf(['options.config.init_qlen is %dx%d but the model has %d ' ...
                 'stations and %d classes.'], size(Q0sc,1), size(Q0sc,2), M, K));
         end
     else
@@ -258,12 +258,12 @@ if hasQLenSeed || hasQCovSeed
     if hasQCovSeed
         C0sc = options.config.init_qcov;
         if ~isequal(size(C0sc), [M*K M*K])
-            line_error(mfilename, sprintf(['options.config.init_qcov is %dx%d but the model has %d ' ...
+            line_error('LINE:input:Option', mfilename, sprintf(['options.config.init_qcov is %dx%d but the model has %d ' ...
                 'station-class pairs, so the covariance must be %dx%d, indexed (r-1)*%d+i.'], ...
                 size(C0sc,1), size(C0sc,2), M*K, M*K, M*K, M));
         end
         if norm(C0sc - C0sc', 'fro') > 1e-6 * max(1, norm(C0sc, 'fro'))
-            line_error(mfilename, 'options.config.init_qcov must be symmetric.');
+            line_error('LINE:input:Option', mfilename, 'options.config.init_qcov must be symmetric.');
         end
     else
         C0sc = zeros(M*K, M*K);

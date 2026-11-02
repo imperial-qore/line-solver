@@ -43,7 +43,7 @@ if isa(f, 'function_handle')
     % built from: SolverCTMC.getStateSpace returns it in the same order.
     space = self.getStateSpace();
     if size(space, 1) ~= n
-        line_error(mfilename, sprintf(['the state space has %d rows but the generator is %dx%d; ' ...
+        line_error('LINE:input:Argument', mfilename, sprintf(['the state space has %d rows but the generator is %dx%d; ' ...
             'pass the reward as a vector instead'], size(space,1), n, n));
     end
     fvec = zeros(n, 1);
@@ -53,7 +53,7 @@ if isa(f, 'function_handle')
 else
     fvec = f(:);
     if numel(fvec) ~= n
-        line_error(mfilename, sprintf(['the reward vector has %d entries but the generator is ' ...
+        line_error('LINE:input:Argument', mfilename, sprintf(['the reward vector has %d entries but the generator is ' ...
             '%dx%d'], numel(fvec), n, n));
     end
 end

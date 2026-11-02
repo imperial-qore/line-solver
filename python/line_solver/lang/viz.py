@@ -127,7 +127,7 @@ def network_plot(self, graph_type='station', method='names', **kwargs):
             "Matplotlib and NetworkX are required for plotting. "
             "Install with: pip install matplotlib networkx")
 
-    H, G = self.get_graph()
+    H, G = network_get_graph(self)
     graph_data = H if graph_type == 'station' else G
 
     nx_graph = nx.DiGraph()
@@ -146,7 +146,7 @@ def network_plot(self, graph_type='station', method='names', **kwargs):
     plt.figure(figsize=kwargs.get('figsize', (12, 8)))
     try:
         pos = nx.nx_agraph.graphviz_layout(nx_graph, prog='dot')
-    except Exception:
+    except (ImportError, OSError, ValueError):  # pygraphviz or the dot executable unavailable
         pos = nx.spring_layout(nx_graph, k=5, iterations=100, seed=23000, scale=2)
 
     nx.draw(nx_graph, pos,

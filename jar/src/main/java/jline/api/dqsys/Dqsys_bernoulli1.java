@@ -4,6 +4,9 @@
  */
 package jline.api.dqsys;
 
+
+import jline.io.ErrorId;
+import jline.io.LineNumericalException;
 /**
  * Exact analysis of a state dependent Bernoulli server on a discrete time
  * scale.
@@ -45,7 +48,7 @@ public final class Dqsys_bernoulli1 {
             throw new IllegalArgumentException("service probabilities must be real and in (0,1]");
         }
         if (b >= p) {
-            throw new IllegalArgumentException(
+            throw new LineNumericalException(ErrorId.numerical("Instability"),
                     "load b/p must be strictly less than 1 on an unbounded buffer");
         }
         GeoGeo1Result g = Dqsys_geogeo1.dqsys_geogeo1(b, p, GeoGeo1Convention.LAS_DA);

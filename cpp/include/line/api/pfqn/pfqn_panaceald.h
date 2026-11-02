@@ -238,7 +238,7 @@ PanaceaLdResult<T> pfqn_panaceald(const Matrix<T>& L, const std::vector<int>& N,
     const std::size_t M = L.rows(), R = L.cols();
     if (N.size() != R) throw InputError("pfqn_panaceald: L and N disagree on the class count");
     if (terms < 1 || terms > 3)
-        throw InputError(
+        throw UnsupportedError(ErrorKind{"Option"},
             "pfqn_panaceald: the terms parameter must be 1, 2 or 3 (higher-order coefficients are "
             "not implemented)");
     const T zero = num_traits<T>::from_int(0), one = num_traits<T>::from_int(1);

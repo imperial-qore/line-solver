@@ -49,7 +49,7 @@ else
             % the gate could not see it and offered a pair that then raised.
             capReason = jmtStationCapRefusal(sn, ist);
             if ~isempty(capReason)
-                line_error(mfilename, capReason);
+                line_error('LINE:unsupported:Structure', mfilename, capReason);
             end
             % Send LINE's total capacity K directly to JMT
             valueNode.appendChild(simDoc.createTextNode(int2str(sn.cap(ist))));

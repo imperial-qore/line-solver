@@ -2,7 +2,7 @@ function [handled, options, runtime] = runAnalyzerPreamble(self, options, tag)
 % [HANDLED, OPTIONS, RUNTIME] = RUNANALYZERPREAMBLE(OPTIONS, TAG)
 %
 % Common opening of every runAnalyzer: stamp the wall-clock budget marker,
-% delegate to native python when options.lang says so and seed the RNG.
+% delegate to an early-dispatched LineBackend (python, cpp) and seed the RNG.
 %
 % The library attribution is NOT printed here: it is pull-based, like Sage's
 % sage.misc.citation.get_systems. Call solver.getLibrariesUsed() to obtain the
@@ -10,7 +10,7 @@ function [handled, options, runtime] = runAnalyzerPreamble(self, options, tag)
 % user that it exists. The wrapper acknowledgement (line_ack) follows the same
 % rule: it prints only at VerboseLevel.DEBUG.
 %
-% HANDLED is true when the call was served by the python delegation, in which
+% HANDLED is true when the call was served by a delegated backend, in which
 % case the results are already set and the caller must return RUNTIME
 % immediately. TAG is the short solver name used in the debug line (e.g. 'MVA').
 %
@@ -36,20 +36,17 @@ if ~isfield(options,'timeout_tic') || isempty(options.timeout_tic)
     options.timeout_tic = tic;
 end
 
-if strcmp(options.lang,'python')
-    line_debug(options, '%s: using lang=python, delegating to native line_solver', tag);
+% Delegation to another engine goes through the LineBackend interface. Only the
+% backends that apply their own gates are served here (python, cpp); java is
+% served from each solver's own lang switch, after the MATLAB-side gates. See
+% LineBackend for why the dispatch point is part of the contract.
+backend = LineBackend.forLang(options.lang);
+if ~isempty(backend) && backend.dispatchEarly
+    line_debug(options, '%s: using lang=%s, delegating through %s', tag, options.lang, class(backend));
     Solver.resetRandomGeneratorSeed(options.seed);
-    [QN,UN,RN,TN,AN,WN,runtime] = PYLINE.getAvg(self.name, self.model, options);
-    self.setAvgResults(QN,UN,RN,TN,AN,WN,[],[],runtime,options.method,NaN);
-    handled = true;
-    return
-end
-
-if strcmp(options.lang,'cpp')
-    line_debug(options, '%s: using lang=cpp, delegating to the C++ line-cli', tag);
-    Solver.resetRandomGeneratorSeed(options.seed);
-    [QN,UN,RN,TN,AN,WN,runtime] = CPPLINE.getAvg(self.name, self.model, options);
-    self.setAvgResults(QN,UN,RN,TN,AN,WN,[],[],runtime,options.method,NaN);
+    res = backend.getAvg(self, options);
+    LineBackend.store(self, res);
+    runtime = res.runtime;
     handled = true;
     return
 end

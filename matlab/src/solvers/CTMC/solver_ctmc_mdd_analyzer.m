@@ -59,12 +59,12 @@ if ~isfield(options, 'verbose'), options.verbose = 0; end
 % encoding KIND are read off the same call rather than recomputed here.
 [shapeOk, shapeReason, P, kind] = solver_ctmc_mdd_supports(sn, options);
 if ~shapeOk
-    line_error(mfilename, shapeReason);
+    line_error('LINE:unsupported:Structure', mfilename, shapeReason);
 end
 
 if any(sn.nodetype == NodeType.Place)
     if isempty(model)
-        line_error(mfilename, ['a stochastic Petri net is read from the model object, not from ' ...
+        line_error('LINE:input:Argument', mfilename, ['a stochastic Petri net is read from the model object, not from ' ...
             'the network structure; call SOLVER_CTMC_MDD_ANALYZER(SN, OPTIONS, MODEL)']);
     end
     [QN,UN,RN,TN,CN,XN,info] = i_spn(model, sn, options);

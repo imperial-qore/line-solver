@@ -1,13 +1,16 @@
 % this macro will need refactoring to decouple the observation from the Model class
-function [loggerBefore,loggerAfter] = linkAndLog(self, P, isNodeLogged, logPath)
-% [LOGGERBEFORE,LOGGERAFTER] = LINKANDLOG(P, ISNODELOGGED, LOGPATH)
+function [loggerBefore,loggerAfter] = linkAndLog(self, P, isNodeLogged, logPath, keepState)
+% [LOGGERBEFORE,LOGGERAFTER] = LINKANDLOG(P, ISNODELOGGED, LOGPATH, KEEPSTATE)
+%
+% KEEPSTATE (default false) is set by the SolverJMT samplers, which log a copy of an initialized model on
+% purpose so that the logged run starts from its state; it silences the warning below.
 
 % Copyright (c) 2012-2026, Imperial College London
 % All rights reserved.
 
 self.resetStruct; % important to regenerate the sn with the loggers
 
-if self.hasState
+if self.hasState && (nargin < 5 || ~keepState)
     line_warning(mfilename,'The network state cannot be initialized, or must be reset, before calling linkAndLog.');
 end
 

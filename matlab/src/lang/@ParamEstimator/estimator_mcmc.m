@@ -52,12 +52,25 @@ function estVal = estimator_mcmc(self, nodes)
     for n=1:size(nodes,2)
         node = nodes{n};
 
+        % per-class samples when every class has them; otherwise the aggregate,
+        % which identifies only sum_r Q(i,r), so it is shared equally by the
+        % classes (the symmetric split, as no sample tells the classes apart)
+        perClass = true;
         for r=1:sn.nclasses
-            avgAQLen{n,r} = self.getAggrQLen(node); % aggregate queue-length
-            if isempty(avgAQLen{n,r})
-                error('Transient queue-length data for node %d in class %d is missing.', self.model.getNodeIndex(node), r);
-            else
-                avgAQLen{n,r} = avgAQLen{n,r}.data;
+            qr = self.getQLen(node, self.model.classes{r});
+            if isempty(qr) || iscell(qr)
+                perClass = false;
+                break
+            end
+            avgAQLen{n,r} = qr.data;
+        end
+        if ~perClass
+            aggr = self.getAggrQLen(node);
+            if isempty(aggr)
+                error('Transient queue-length data for node %d is missing.', self.model.getNodeIndex(node));
+            end
+            for r=1:sn.nclasses
+                avgAQLen{n,r} = aggr.data / sn.nclasses;
             end
         end
     end
@@ -66,19 +79,34 @@ function estVal = estimator_mcmc(self, nodes)
         avgQL = cell2mat(avgAQLen);
         experiments = size(avgQL,1);
         avgQL = reshape(avgQL, size(avgQL,1)/size(avgAQLen, 1), size(avgAQLen, 1), sn.nclasses);
-        avgQL = squeeze(mean(avgQL,1))';
+        avgQL = reshape(mean(avgQL,1), size(avgAQLen,1), sn.nclasses); % stations x classes
     catch me
         switch me.identifier
             case 'MATLAB:catenate:dimensionMismatch'
                 error('Sampled metrics have different number of samples, use interpolate() before starting this estimation algorithm.');
+            otherwise
+                rethrow(me);
         end
     end
 
-    estVal = mcmc_data(avgQL, self.model.getStruct.visits, experiments, self.options.iter_max, P, Z);
+    % visit ratio of each class at each estimated node, to turn demands into
+    % mean service times
+    esn = self.getEvalStruct(nodes);
+    V = zeros(size(nodes,2), sn.nclasses);
+    for n=1:size(nodes,2)
+        % sn.visits rows are STATEFUL nodes, not stations: the two coincide
+        % only while no non-station stateful node precedes the estimated one
+        isf = esn.nodeToStateful(self.model.getNodeIndex(nodes{n}));
+        for r=1:sn.nclasses
+            V(n,r) = esn.visits{find(esn.chains(:,r),1)}(isf, r);
+        end
+    end
+
+    estVal = mcmc_data(avgQL, V, experiments, self.options.iter_max, P, Z);
 end
 
 % mcmc procedure based on the comon data format
-function demEst = mcmc_data(avgQL, visits, experiments, ITERMAX, P, Z)
+function demEst = mcmc_data(avgQL, V, experiments, ITERMAX, P, Z)
 
     %% number of resources
     M = size(avgQL,1);
@@ -91,8 +119,15 @@ function demEst = mcmc_data(avgQL, visits, experiments, ITERMAX, P, Z)
     %% Number of Gibbs samples
     S = 100;
 
-    mciVariant = 'imci';
-    integralRange = [0, max(avgQL(:))];
+    % a demand cannot exceed 1/X(c) (unit utilization), and X(c) is at least
+    % (P(c)-sum_i Q(i,c))/Z(c) when the rest of the population thinks at Z(c)
+    upper = max(avgQL(:));
+    for c=1:R
+        if Z(c) > 0 && P(c) > sum(avgQL(:,c))
+            upper = max(upper, Z(c) / (P(c) - sum(avgQL(:,c))));
+        end
+    end
+    integralRange = [0, upper];
     thetaStep = integralRange(2) / 400;
 
 
@@ -101,20 +136,29 @@ function demEst = mcmc_data(avgQL, visits, experiments, ITERMAX, P, Z)
         p = delta / (integralRange(2) - integralRange(1));
     end
 
+    % exact convolution while the population lattice is small, else pfqn_nc
+    exactG = prod(P+1) <= 1e4;
     theta = zeros(S, M, R);
     steps = integralRange(1):thetaStep:integralRange(2);
 
     for s=1:S
-        sampleTheta = theta(s,:,:);
+        sampleTheta = reshape(theta(s,:,:), M, R);
         for i=1:M
             for c=1:R
                 logPosteriors = zeros(size(steps));
+                logPrior = log(prior(integralRange, thetaStep));
                 for st=1:length(steps)
                     stepTheta = steps(st);
-                    logPrior = log(prior(integralRange, thetaStep));
-                    gNormalizingConstant = pfqn_mci(squeeze(sampleTheta)', P, Z, N, mciVariant);
-
-                    logPosteriors(st) =  N*avgQL(i, c)*log(stepTheta)-N*log(gNormalizingConstant)+logPrior;
+                    % the normalizing constant is a function of the candidate
+                    % demand, so it is evaluated with theta(i,c) set to it
+                    candTheta = sampleTheta;
+                    candTheta(i, c) = stepTheta;
+                    if exactG
+                        [~, lG] = pfqn_ca(candTheta, P, Z);
+                    else
+                        lG = pfqn_nc([], candTheta, P, Z);
+                    end
+                    logPosteriors(st) =  N*avgQL(i, c)*log(stepTheta)-N*lG+logPrior;
                 end
 
                 probs = exp(logPosteriors-max(logPosteriors));
@@ -126,20 +170,11 @@ function demEst = mcmc_data(avgQL, visits, experiments, ITERMAX, P, Z)
                 sampleTheta(i, c) = steps(index);
             end
         end
-        theta(s+1,:,:) = sampleTheta;
+        theta(s+1,:,:) = reshape(sampleTheta, 1, M, R);
     end
 
-    visitPerClass = zeros(R, M);
-    for i = 1 : R
-      visitPerClass(i, :) = visits{i}(2:M+1, i); %TODO investigate
-    end
-
-    theta = arrayfun(@(x) x ./ visitPerClass', theta, 'UniformOutput', false);
-
+    % posterior mean of the demands over the second half of the chain, divided
+    % by the visit ratios to give mean service times (stations x classes)
     cutoff = round(S / 2);
-    theta = theta(cutoff:end);
-
-    thetaAvg = mean(cat(3,theta{:}),3);
-
-    demEst = thetaAvg;
+    demEst = reshape(mean(theta(cutoff:end,:,:), 1), M, R) ./ V;
 end

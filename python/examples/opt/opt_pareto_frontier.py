@@ -42,7 +42,7 @@ for point in sweep.getFrontier():
 # sample points (e.g. util <= 0.9, same 4 servers as util <= 0.75) are shown
 # faintly and are not part of the frontier line.
 import os
-out = os.path.join(os.path.dirname(__file__), 'opt_pareto_frontier.png')
+out = os.path.abspath('opt_pareto_frontier.png')  # current directory, not the package
 sweep.plot(xlabel='utilization bound', ylabel='optimal cost',
            title='Cost-performance Pareto frontier', save_path=out)
 print(f"Frontier plot saved to {out}")

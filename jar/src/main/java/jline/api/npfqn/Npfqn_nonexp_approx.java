@@ -40,7 +40,8 @@ public final class Npfqn_nonexp_approx {
         Matrix gammaLocal = gamma.copy();
         Matrix nserversLocal = nservers.copy();
 
-        if ("default".equals(method) || "none".equals(method) || "hmva".equals(method)) {
+        if ("default".equals(method) || "none".equals(method) || "hvmva".equals(method)) {
+            // no-op (MATLAB: case {'default','none'} and case {'hvmva'})
             return new Ret.npfqnNonexpApprox(STLocal, gammaLocal, nserversLocal, rho, scva, scvs, eta);
         } else if ("interp".equals(method)) {
             int ist = 0;
@@ -110,9 +111,8 @@ public final class Npfqn_nonexp_approx {
                 }
                 ist++;
             }
-        } else {
-            throw new IllegalArgumentException("Unknown approximation method: " + method);
         }
+        // any other method string is a silent no-op, as MATLAB's switch has no otherwise branch
 
         return new Ret.npfqnNonexpApprox(STLocal, gammaLocal, nserversLocal, rho, scva, scvs, eta);
     }

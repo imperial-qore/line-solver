@@ -329,7 +329,7 @@ std::size_t max_row_width(const NetworkStruct<T>& sn, std::size_t ind,
     if (ist == 0 || sn.stations[ist - 1].nodetype == NodeType::Source) {
         std::vector<T> row;
         if (!qn::from_marginal_node_first(sn, ind, std::vector<std::size_t>(R, 0), ph, row))
-            throw UnsupportedError("SolverCTMC: node '" + sn.nodes[ind - 1].name +
+            throw UnsupportedError(ErrorKind{"Model"}, "SolverCTMC: node '" + sn.nodes[ind - 1].name +
                                    "' admits no state at all, so the WAITQ walk cannot start");
         return row.size();
     }
@@ -362,7 +362,7 @@ std::size_t max_row_width(const NetworkStruct<T>& sn, std::size_t ind,
         const std::vector<std::vector<T>> rows = qn::from_marginal_node(sn, ind, n, ph);
         if (!rows.empty()) return rows[0].size();
     }
-    throw UnsupportedError("SolverCTMC: station '" + sn.stations[ist - 1].name +
+    throw UnsupportedError(ErrorKind{"Model"}, "SolverCTMC: station '" + sn.stations[ist - 1].name +
                            "' admits no state at all, so the WAITQ walk cannot start");
 }
 
@@ -379,7 +379,7 @@ NetState<T> wide_init_state(const NetworkStruct<T>& sn,
                             const std::vector<std::size_t>& cutoff) {
     NetState<T> init;
     if (!analyzer_detail::default_init_state(sn, init))
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Model"},
             "SolverCTMC: the model's initial state admits no state at some node; check the class "
             "populations against their reference stations");
     for (std::size_t f = 0; f < sn.stateful_nodes.size() && f < init.local.size(); ++f) {
@@ -469,13 +469,13 @@ void waitq_successors(const NetworkStruct<T>& sn, const std::vector<Sync<T>>& sy
     std::vector<std::vector<double>> xf(F);
     for (std::size_t f = 0; f < F; ++f) xf[f] = region_aggr(sn, caps[f], net);
 
-    // State-dependent routing, evaluated once at the state the transitions leave
+    // State-dependent routing (SDR, JSQ, SQ), evaluated once at the state the transitions leave
     // from, exactly as the ordinary generator does. A region and an SDR
     // subnetwork are independent constructs, so this relation must carry eq. (10)
     // too -- reading the uniform placeholder in `sn.rt` here would answer a
     // uniformly-routed model under an SDR name at every model that has both.
     Matrix<T> rt_now;
-    const bool sdr = sn.has_sdr_routing();
+    const bool sdr = sn.has_rtfun_routing();
     if (sdr) rt_now = qn::rt_state(sn, net.local);
 
     /*
@@ -630,7 +630,7 @@ void waitq_successors(const NetworkStruct<T>& sn, const std::vector<Sync<T>>& sy
             if (isf_p == 0) continue;
             const std::size_t cls_p = sy.passive.cls;
             const std::size_t stat_p = sn.nodes[node_p - 1].station;
-            // The route is decided at departure and kept by a refused job: SDR reads the state the job leaves from,
+            // The route is decided at departure and kept by a refused job: SDR, JSQ and SQ read the state the job leaves from,
             // round-robin the pointer the active row carries once its departure advanced it. Neither reads the passive
             // row, so the same weight applies whether the region admits, parks or drops the job, as in LDES.
             T proute = sy.passive.statedep ? rt_now(sy.passive.rt_row, sy.passive.rt_col) : sy.passive.prob;
@@ -770,18 +770,17 @@ bool ctmc_has_waitq_region(const NetworkStruct<T>& sn) {
  * The first two are the reference's own: each needs a semantics for what a
  * parked token means that the reference declines to define. The routing check
  * and the last two are this port's, and all three are about state that does not
- * exist here rather than about semantics (JSQ and SQ never reach this point:
- * `refresh_routing` refuses them when the struct is built).
+ * exist here rather than about semantics.
  */
 template <class T>
 void ctmc_check_waitq_support(const NetworkStruct<T>& sn) {
     if (!sn.transparam.empty())
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Region"},
             "SolverCTMC: a WAITQ finite capacity region is not supported together with stochastic "
             "Petri net transitions; a firing is atomic across its arcs and has no single "
             "destination to park a refused token against");
     if (sn.has_fork() || !sn.fj.empty())
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Region"},
             "SolverCTMC: a WAITQ finite capacity region is not supported together with fork-join; "
             "a forked task refused entry would park without its siblings, and the join has no rule "
             "for a sibling that never arrived");
@@ -790,23 +789,25 @@ void ctmc_check_waitq_support(const NetworkStruct<T>& sn) {
         for (std::size_t r = 0; r < nd.routing.size(); ++r) {
             const lang::RoutingStrategy rs = nd.routing[r];
             // The route is drawn at departure and a refused job keeps it (LDES), so the strategies the ordinary generator
-            // evaluates, the round-robin pointer and Krzesinski SDR, carry over to the token FIFO unchanged.
+            // evaluates, the round-robin pointer and the per-state SDR/JSQ/SQ rows, carry over to the token FIFO
+            // unchanged, as in solver_ctmc_fcr_waitq.m.
             if (rs == lang::RoutingStrategy::PROB || rs == lang::RoutingStrategy::RAND ||
                 rs == lang::RoutingStrategy::DISABLED || rs == lang::RoutingStrategy::RROBIN ||
-                rs == lang::RoutingStrategy::WRROBIN || rs == lang::RoutingStrategy::SDR)
+                rs == lang::RoutingStrategy::WRROBIN || rs == lang::RoutingStrategy::SDR ||
+                rs == lang::RoutingStrategy::JSQ || rs == lang::RoutingStrategy::SQ)
                 continue;
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Region"},
                 "SolverCTMC: a WAITQ finite capacity region is not supported together with the "
                 "routing strategy at node '" +
                 nd.name +
-                "'; the generator evaluates PROB, RAND, RROBIN, WRROBIN and SDR routing only");
+                "'; the generator evaluates PROB, RAND, RROBIN, WRROBIN, SDR, JSQ and SQ routing only");
         }
     }
     for (std::size_t f = 0; f < sn.regions.size(); ++f)
         for (std::size_t r = 0; r < sn.regions[f].rule.size(); ++r) {
             const DropStrategy d = sn.regions[f].rule[r];
             if (d == DropStrategy::DROP || d == DropStrategy::WAITQ) continue;
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Region"},
                 "SolverCTMC: finite capacity region " + std::to_string(f + 1) +
                 " applies a blocking rule other than DROP or WAITQ to class " +
                 std::to_string(r + 1) +
@@ -826,7 +827,7 @@ void ctmc_check_waitq_support(const NetworkStruct<T>& sn) {
             const DropStrategy d = sn.droprule[i][r];
             if (d != DropStrategy::BAS && d != DropStrategy::BBS && d != DropStrategy::RSRD)
                 continue;
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"FiniteCapacity"},
                 "SolverCTMC: station '" + sn.stations[i].name +
                 "' applies true blocking (BAS/BBS/RSRD) to class " + std::to_string(r + 1) +
                 ", which holds the completing job at its server; this port allocates no "
@@ -893,7 +894,7 @@ WaitqResult<T> solver_ctmc_waitq(const NetworkStruct<T>& sn, const CtmcOptions& 
             index.find(key);
         if (it != index.end()) return it->second;
         if (states.size() >= opt.state_max)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"StateSpace"},
                 "SolverCTMC: the WAITQ state space exceeds the cap of " +
                 std::to_string(opt.state_max) +
                 " states; the region FIFO multiplies the space by its own occupancy");

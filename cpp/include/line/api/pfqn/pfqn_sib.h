@@ -161,7 +161,7 @@ SibBounds<T> pfqn_sib(const std::vector<T>& L, int N, const T& Z, int level) {
         for (int m = 2; m <= i; ++m) p *= T(num_traits<T>::from_int(NN - m) / T(one + phi_u1(NN - m)));
         const T Nim2 = num_traits<T>::from_int(NN - i - 2);  // MATLAB Nim2 = NN-1-i-1
         if (alpha[static_cast<std::size_t>(i) - 1] == zero)
-            throw NumericError("pfqn_sib: zero alpha coefficient in the level correction");
+            throw NumericError(ErrorKind{"Degenerate"}, "pfqn_sib: zero alpha coefficient in the level correction");
         const T corr =
             T(one + T(alpha[static_cast<std::size_t>(i)] / alpha[static_cast<std::size_t>(i) - 1]) *
                         Nim2 / T(one + Nim2 * alpha[0]));

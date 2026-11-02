@@ -26,6 +26,30 @@ for c = 1:K
     end
 end
 
+% A station with at least as many servers as the closed jobs that can ever reach it never
+% queues, whatever its (single-server-per-job) discipline, so the forward pass treats it
+% as the exact delay it is. The multiserver terms err there: a 6-server FCFS station
+% visited by 4 jobs read R = 1.177 against the exact S = 1.1085, enough to give each
+% layer of an LQN its own chain throughput. Load-, class- and joint-dependent stations
+% keep their own rates and are excluded.
+schedfw = sched;
+for k = 1:M
+    vis = Vchain(k,:) > 0 & STchain(k,:) > 0;
+    if ~isfinite(nservers(k)) || ~any(vis) || any(isinf(Nchain(vis))) || sum(Nchain(vis)) > nservers(k)
+        continue;
+    end
+    if ~any(sched(k) == [SchedStrategy.FCFS, SchedStrategy.SIRO, SchedStrategy.LCFS, SchedStrategy.LCFSPR, ...
+            SchedStrategy.PS, SchedStrategy.HOL, SchedStrategy.FCFSPRPRIO])
+        continue;
+    end
+    hasLD = ~isempty(lldscaling) && size(lldscaling,1) >= k && any(lldscaling(k,:) ~= 1);
+    hasCD = ~isempty(cdscaling) && numel(cdscaling) >= k && ~isempty(cdscaling{k});
+    hasJD = ~isempty(jdscaling) && numel(jdscaling) >= k && ~isempty(jdscaling{k});
+    if ~hasLD && ~hasCD && ~hasJD
+        schedfw(k) = SchedStrategy.INF;
+    end
+end
+
 % Which chains are open only because the fork-join transform made them so.
 % A chain qualifies when EVERY class in it is an MMT auxiliary class: the
 % transform gives the auxiliaries a chain of their own, and a chain mixing the
@@ -138,7 +162,7 @@ while (outer_iter < 2 || max(max(abs(Qchain-QchainOuter_1))) > tol) && outer_ite
                             Xchain_s_1 = Xchain_s;
                             Uchain_s_1 = Uchain_s;
 
-                            [Wchain_s, STeff_s] = solver_amvald_forward(M, K, nservers, schedparam, lldscaling, cdscaling, jdscaling, sched, classprio, gamma, tau, Xchain_ref, Qchain_s_1, Xchain_s_1, Uchain_s_1, STchain, Vchain, Nchain_s, SCVchain, options, fjauxchain);
+                            [Wchain_s, STeff_s] = solver_amvald_forward(M, K, nservers, schedparam, lldscaling, cdscaling, jdscaling, schedfw, classprio, gamma, tau, Xchain_ref, Qchain_s_1, Xchain_s_1, Uchain_s_1, STchain, Vchain, Nchain_s, SCVchain, options, fjauxchain);
                             totiter = totiter + 1;
                             if totiter >= max_totiter
                                 break
@@ -217,7 +241,7 @@ while (outer_iter < 2 || max(max(abs(Qchain-QchainOuter_1))) > tol) && outer_ite
         Xchain_1 = Xchain;
         Uchain_1 = Uchain;
 
-        [Wchain, STeff] = solver_amvald_forward(M, K, nservers, schedparam, lldscaling, cdscaling, jdscaling, sched, classprio, gamma, tau, Xchain_ref, Qchain_1, Xchain_1, Uchain_1, STchain, Vchain, Nchain, SCVchain, options, fjauxchain);
+        [Wchain, STeff] = solver_amvald_forward(M, K, nservers, schedparam, lldscaling, cdscaling, jdscaling, schedfw, classprio, gamma, tau, Xchain_ref, Qchain_1, Xchain_1, Uchain_1, STchain, Vchain, Nchain, SCVchain, options, fjauxchain);
         totiter = totiter + 1;
         if totiter >= max_totiter
             break

@@ -14,6 +14,8 @@ package jline.api.fj;
 import java.util.ArrayList;
 import java.util.List;
 
+import jline.io.ErrorId;
+import jline.io.LineNumericalException;
 public final class FJ_parallel {
     private FJ_parallel() {}
 
@@ -45,7 +47,7 @@ public final class FJ_parallel {
         }
         double rho = lambda / mu;
         if (rho >= 1) {
-            throw new IllegalArgumentException(
+            throw new LineNumericalException(ErrorId.numerical("Instability"),
                     "System is unstable: rho = lambda/mu = " + String.format("%.4f", rho) + " >= 1.");
         }
         return new FJResptNosplitResult((K - (K - 1) * rho / 2) / (mu - lambda), rho);
@@ -87,7 +89,7 @@ public final class FJ_parallel {
         }
         double rho = lambda * K / (c * mu);
         if (rho >= 1) {
-            throw new IllegalArgumentException(
+            throw new LineNumericalException(ErrorId.numerical("Instability"),
                     "System is unstable: rho = lambda*K/(c*mu) = " + String.format("%.4f", rho)
                             + " >= 1.");
         }
@@ -234,7 +236,7 @@ public final class FJ_parallel {
         }
         double rho = lambda * EB;
         if (rho >= 1) {
-            throw new IllegalArgumentException(
+            throw new LineNumericalException(ErrorId.numerical("Instability"),
                     "System is unstable: rho = lambda*E[B] = " + String.format("%.4f", rho) + " >= 1.");
         }
         int n = s + 1;
@@ -663,7 +665,7 @@ public final class FJ_parallel {
                 }
             }
             if (A[piv][col] == 0) {
-                throw new IllegalArgumentException("The linear system is singular.");
+                throw new LineNumericalException(ErrorId.numerical("Singular"), "The linear system is singular.");
             }
             double[] tmp = A[col];
             A[col] = A[piv];
@@ -727,7 +729,7 @@ public final class FJ_parallel {
         }
         pivotLoop(T, basis, obj, tol);
         if (-obj[width - 1] > 1e-7) {
-            throw new IllegalArgumentException("The linear program is infeasible.");
+            throw new LineNumericalException(ErrorId.numerical("Infeasible"), "The linear program is infeasible.");
         }
         // Drive the artificials out of the basis
         for (int row = 0; row < T.length; row++) {
@@ -798,7 +800,7 @@ public final class FJ_parallel {
                 }
             }
             if (leave < 0) {
-                throw new IllegalArgumentException("The linear program is unbounded.");
+                throw new LineNumericalException(ErrorId.numerical("Unbounded"), "The linear program is unbounded.");
             }
             doPivot(T, leave, enter);
             double f = obj[enter];

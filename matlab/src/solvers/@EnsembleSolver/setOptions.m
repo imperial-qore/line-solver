@@ -20,5 +20,7 @@ end
 if ~isfield(eoptions,'verbose')
     eoptions.verbose = defaultOptions.verbose;
 end
+% Refuse a config key the target lang would silently ignore.
+lineConfigValidate(eoptions, defaultOptions, self.name);
 self.options = eoptions;
 end

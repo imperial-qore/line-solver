@@ -224,35 +224,31 @@ public final class Aph2_adjust {
      * Check feasibility of M2, M3 for APH(2) fitting.
      */
     private static boolean isFeasible(double M1, double M2, double M3, int fitType) {
-        try {
-            double tmp0 = (8 * Math.pow(M1, 3) * M3) / 3 - 3 * Math.pow(M1, 2) * Math.pow(M2, 2) - 2 * M1 * M2 * M3 + 2 * Math.pow(M2, 3) + Math.pow(M3, 2) / 9;
+        double tmp0 = (8 * Math.pow(M1, 3) * M3) / 3 - 3 * Math.pow(M1, 2) * Math.pow(M2, 2) - 2 * M1 * M2 * M3 + 2 * Math.pow(M2, 3) + Math.pow(M3, 2) / 9;
 
-            if (tmp0 < 0) return false;
+        if (tmp0 < 0) return false;
 
-            double tmp1 = 3 * Math.sqrt(tmp0);
-            double tmp2 = M3 - 3 * M1 * M2;
-            double tmp3 = 6 * M2 - 12 * Math.pow(M1, 2);
+        double tmp1 = 3 * Math.sqrt(tmp0);
+        double tmp2 = M3 - 3 * M1 * M2;
+        double tmp3 = 6 * M2 - 12 * Math.pow(M1, 2);
 
-            if (Math.abs(tmp3) < 1e-10) return false;
+        if (Math.abs(tmp3) < 1e-10) return false;
 
-            double l1;
-            double l2;
-            if (fitType == 1) {
-                l1 = (tmp2 + tmp1) / tmp3;
-                l2 = (tmp2 - tmp1) / tmp3;
-            } else {
-                l1 = (tmp2 - tmp1) / tmp3;
-                l2 = (tmp2 + tmp1) / tmp3;
-            }
-
-            if (l1 < 1e-6 || l2 < 1e-6) return false;
-
-            double p1 = (M1 - l1) / l2;
-            if (p1 < 0 || p1 > 1) return false;
-
-            return true;
-        } catch (Exception e) {
-            return false;
+        double l1;
+        double l2;
+        if (fitType == 1) {
+            l1 = (tmp2 + tmp1) / tmp3;
+            l2 = (tmp2 - tmp1) / tmp3;
+        } else {
+            l1 = (tmp2 - tmp1) / tmp3;
+            l2 = (tmp2 + tmp1) / tmp3;
         }
+
+        if (l1 < 1e-6 || l2 < 1e-6) return false;
+
+        double p1 = (M1 - l1) / l2;
+        if (p1 < 0 || p1 > 1) return false;
+
+        return true;
     }
 }

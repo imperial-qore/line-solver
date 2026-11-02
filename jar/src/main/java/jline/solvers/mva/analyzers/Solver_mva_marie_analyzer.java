@@ -1,5 +1,7 @@
 package jline.solvers.mva.analyzers;
 
+import jline.io.LineUnsupportedException;
+import jline.io.ErrorId;
 import jline.api.pfqn.Pfqn_marie;
 import jline.api.sn.SnDeaggregateChainResults;
 import jline.api.sn.SnGetDemandsChain;
@@ -52,7 +54,7 @@ public final class Solver_mva_marie_analyzer {
             if (Double.isInfinite(Nchain.get(c))) hasSource = true;
         }
         if (hasSource) {
-            throw new RuntimeException("The 'marie' method supports closed models only; this model has "
+            throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("Structure"), "The 'marie' method supports closed models only; this model has "
                     + "open classes. Use another SolverMVA method (e.g. 'default').");
         }
 
@@ -64,7 +66,7 @@ public final class Solver_mva_marie_analyzer {
             isDelay[i] = delay;
             boolean ok = delay || s == SchedStrategy.FCFS || s == SchedStrategy.PS || s == SchedStrategy.LCFSPR;
             if (!ok) {
-                throw new RuntimeException("The 'marie' method supports FCFS, PS, LCFSPR and Delay stations "
+                throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("Structure"), "The 'marie' method supports FCFS, PS, LCFSPR and Delay stations "
                         + "only; station " + (i + 1) + " has an unsupported scheduling strategy.");
             }
         }
@@ -137,7 +139,7 @@ public final class Solver_mva_marie_analyzer {
             // not supported by the multiclass isolation sub-model.
             for (int j = 0; j < Mq; j++) {
                 if (nservers.get(j, 0) > 1) {
-                    throw new UnsupportedOperationException("Multiclass 'marie' supports single-server "
+                    throw new LineUnsupportedException(ErrorId.unsupported("MultiServer"), "Multiclass 'marie' supports single-server "
                             + "queueing stations only; station has " + (int) nservers.get(j, 0) + " servers.");
                 }
             }

@@ -1,7 +1,7 @@
 classdef Reward
     % REWARD Factory class for common reward function templates
     %
-    % This class provides static methods for creating common reward functions.
+    % Provides static methods for creating common reward functions.
     % Used with model.setReward() to define metrics on queueing networks.
     %
     % Static Methods:

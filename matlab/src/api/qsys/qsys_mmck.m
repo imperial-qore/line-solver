@@ -65,7 +65,7 @@ end
 % Normalize
 S = sum(p);
 if ~isfinite(S) || S <= 0
-    line_error(mfilename, 'Stationary distribution failed to normalize (numerical overflow?)');
+    line_error('LINE:numerical:Overflow', mfilename, 'Stationary distribution failed to normalize (numerical overflow?)');
 end
 p = p / S;
 

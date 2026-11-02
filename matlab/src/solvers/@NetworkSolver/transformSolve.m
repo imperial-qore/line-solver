@@ -44,7 +44,7 @@ if isfield(options.config,'transform') && ~isempty(options.config.transform)
 end
 [methodName, strategy] = transform_method(requested);
 if strcmp(methodName,'none')
-    line_error(mfilename, 'transformSolve called with options.config.transform=''none''.');
+    line_error('LINE:internal:Invariant', mfilename, 'transformSolve called with options.config.transform=''none''.');
 end
 
 depth = 0;
@@ -52,7 +52,7 @@ if isfield(options.config,'transform_depth') && ~isempty(options.config.transfor
     depth = options.config.transform_depth;
 end
 if depth > 0
-    line_error(mfilename, sprintf(['a model transformation (''%s'') cannot be nested inside another ' ...
+    line_error('LINE:input:Option', mfilename, sprintf(['a model transformation (''%s'') cannot be nested inside another ' ...
         'one; options.config.transform_depth is %d.'], methodName, depth));
 end
 

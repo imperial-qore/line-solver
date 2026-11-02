@@ -57,7 +57,6 @@ public class TikZLayoutEngine {
     /**
      * Gets the computed position for a node.
      *
-     * @param node The node
      * @return Array [x, y] in cm, or null if not computed
      */
     public double[] getPosition(Node node) {

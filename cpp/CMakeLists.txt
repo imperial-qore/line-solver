@@ -3,9 +3,9 @@
 #
 # Multiprecision C++ port of the LINE API layer.
 #
-# Default backends are header-only Boost.Multiprecision (BSL-1.0), so the
-# default build carries no LGPL obligation. -DLINE_MP_USE_GMP=ON switches the
-# exact and high-precision backends to GMP/MPFR, which are faster but LGPL.
+# The exact and high-precision backends are header-only Boost.Multiprecision
+# (BSL-1.0). No build option links LGPL code: the former LINE_MP_USE_GMP
+# (GMP/MPFR) switch was removed on 2026-11-01.
 
 cmake_minimum_required(VERSION 3.16)
 
@@ -38,24 +38,23 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release CACHE STRING "" FORCE)
 endif()
 
-option(LINE_MP_USE_GMP "Use GMP/MPFR backends instead of Boost (LGPL)" OFF)
 option(LINE_MP_USE_LAPACK "Link LAPACK for eigenvalues and singular values (BSD-3)" ON)
 option(LINE_MP_USE_HIGHS "Link HiGHS for the sparse simplex and convex QP (MIT)" ON)
 option(LINE_MP_USE_SYMENGINE "Link SymEngine for exact SYMBOLIC scalars (MIT)" OFF)
-# STATIC DEPENDENCIES, FOR A BINARY THAT LEAVES THIS MACHINE. Default OFF, which
-# is right for every build that runs where it was compiled. A PUBLISHED binary is
-# not one of those: `line-cli` links HiGHS, LAPACK and BLAS dynamically, and
-# HiGHS is not a distro package on most systems -- this roster builds it from
-# source into /usr/local/lib -- so a downloader's fetch succeeds and the exec
-# then dies with `error while loading shared libraries: libhighs.so.1`. Turning
-# this ON links those, the Fortran runtime and libstdc++/libgcc INTO the binary,
-# leaving libc and libm, which every Linux has. See upload-line-cli.sh, which
-# builds `make.sh -P -S` and refuses to publish a binary still asking for
-# anything else.
-option(LINE_MP_STATIC_DEPS "Link HiGHS, LAPACK/BLAS and the C++/Fortran runtimes statically (published binaries)" OFF)
-option(LINE_MP_BUILD_TESTS "Build the doctest suite" ON)
-option(LINE_MP_BUILD_BENCH "Build the arithmetic-backend benchmarks" ON)
-option(LINE_MP_BUILD_EXAMPLES "Build the example gallery binary" ON)
+# THE OPTIONAL TARGETS DEFAULT ON ONLY WHEN THIS IS THE TOP-LEVEL PROJECT. A program that pulls the
+# port in with add_subdirectory(<line>/cpp) wants line_mp_api and nothing else, and before this the
+# suite, the gallery and line-cli (17.9 GB peak in cc1plus) all landed in its `all`. PROJECT_IS_TOP_LEVEL
+# needs CMake 3.21 and the floor is 3.16, hence the directory comparison. A consumer can still ask for any
+# of them, and r/capi forces them OFF regardless.
+if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_SOURCE_DIR)
+  set(LINE_MP_TOP_LEVEL ON)
+else()
+  set(LINE_MP_TOP_LEVEL OFF)
+endif()
+option(LINE_MP_BUILD_TESTS "Build the doctest suite" ${LINE_MP_TOP_LEVEL})
+option(LINE_MP_BUILD_BENCH "Build the arithmetic-backend benchmarks" ${LINE_MP_TOP_LEVEL})
+option(LINE_MP_BUILD_EXAMPLES "Build the example gallery binary" ${LINE_MP_TOP_LEVEL})
+option(LINE_MP_BUILD_CLI "Build line-cli as part of the default target" ${LINE_MP_TOP_LEVEL})
 
 find_package(Boost REQUIRED)
 # glibc 2.34 (Ubuntu 22.04) folded libpthread INTO libc, so a host that new links
@@ -74,67 +73,14 @@ target_include_directories(line_mp INTERFACE
 target_compile_features(line_mp INTERFACE cxx_std_17)
 target_link_libraries(line_mp INTERFACE Threads::Threads)
 
-if(LINE_MP_USE_GMP)
-  find_library(GMP_LIB gmp REQUIRED)
-  find_library(MPFR_LIB mpfr REQUIRED)
-  target_compile_definitions(line_mp INTERFACE LINE_MP_USE_GMP)
-  target_link_libraries(line_mp INTERFACE ${GMP_LIB} ${MPFR_LIB})
-  message(STATUS "line_mp: GMP/MPFR backends (LGPL) enabled")
-else()
-  message(STATUS "line_mp: Boost.Multiprecision backends (BSL-1.0)")
-endif()
-
-# WITH LINE_MP_STATIC_DEPS THE SAME find_library CALLS RESOLVE ARCHIVES, because
-# the suffix list is what decides, not the call. Restored below, so nothing after
-# this point is affected.
-if(LINE_MP_STATIC_DEPS)
-  set(_line_mp_saved_suffixes "${CMAKE_FIND_LIBRARY_SUFFIXES}")
-  set(CMAKE_FIND_LIBRARY_SUFFIXES ".a")
-endif()
+message(STATUS "line_mp: Boost.Multiprecision backends (BSL-1.0)")
 
 if(LINE_MP_USE_LAPACK)
-  # OpenBLAS FIRST, and deliberately: on this roster `liblapack.so.3` resolves
-  # through the alternatives to OpenBLAS, so the archive of the same name is the
-  # implementation the dynamic build was already using and the published binary
-  # computes what the tested one computes. It is also self-contained -- BLAS and
-  # LAPACK in one archive -- whereas netlib's `liblapack.a` carries no BLAS at
-  # all: a shared liblapack.so.3 names libblas.so.3 in its DT_NEEDED and an
-  # archive names nothing, so the static netlib path has to add it by hand.
-  # Ubuntu builds OpenBLAS with DYNAMIC_ARCH, and the archive carries every
-  # kernel from ATOM to COOPERLAKE, so linking it statically keeps the RUNTIME
-  # CPU dispatch that makes a -P binary safe on an old client.
-  if(LINE_MP_STATIC_DEPS)
-    find_library(LAPACK_LIB NAMES openblas lapack)
-  else()
-    find_library(LAPACK_LIB lapack)
-  endif()
+  find_library(LAPACK_LIB lapack)
   if(LAPACK_LIB)
     target_compile_definitions(line_mp INTERFACE LINE_MP_HAVE_LAPACK)
     target_link_libraries(line_mp INTERFACE ${LAPACK_LIB})
     message(STATUS "line_mp: LAPACK enabled (BSD-3) at ${LAPACK_LIB}")
-    if(LINE_MP_STATIC_DEPS AND NOT LAPACK_LIB MATCHES "openblas")
-      # A netlib archive resolves the LAPACK routines and leaves every BLAS call
-      # undefined. Refuse rather than fail at link time with 200 lines of
-      # `undefined reference to dgemm_`.
-      find_library(BLAS_LIB NAMES blas)
-      if(NOT BLAS_LIB)
-        message(FATAL_ERROR "line_mp: LINE_MP_STATIC_DEPS is ON and the static LAPACK at "
-                            "${LAPACK_LIB} is not OpenBLAS, so a static libblas.a is needed "
-                            "beside it and none was found. Install libblas-dev, or install "
-                            "libopenblas-dev whose archive carries both.")
-      endif()
-      target_link_libraries(line_mp INTERFACE ${BLAS_LIB})
-      message(STATUS "line_mp: static BLAS at ${BLAS_LIB}")
-    endif()
-  elseif(LINE_MP_STATIC_DEPS)
-    # A STATIC REQUEST THAT CANNOT BE MET IS FATAL, where the ordinary one is a
-    # degradation. LINE_MP_STATIC_DEPS is only ever set to publish a binary, and
-    # falling through here would publish one that refuses eig_values and the
-    # fluid second moments on every client -- a worse outcome than a build that
-    # stops and says which package is missing.
-    message(FATAL_ERROR "line_mp: LINE_MP_STATIC_DEPS is ON but no LAPACK/BLAS ARCHIVE was "
-                        "found (a .so does not count: this build must carry it). Install "
-                        "libopenblas-dev, or liblapack-dev plus libblas-dev.")
   else()
     message(STATUS "line_mp: LAPACK not found; eig_values, svd_values, svd_full, "
                    "schur_decomposition, schur_reorder and sylvester_schur refuse by "
@@ -166,17 +112,6 @@ if(LINE_MP_USE_HIGHS)
     target_include_directories(line_mp INTERFACE ${HIGHS_INC})
     target_link_libraries(line_mp INTERFACE ${HIGHS_LIB})
     message(STATUS "line_mp: HiGHS enabled (MIT) at ${HIGHS_LIB}")
-  elseif(LINE_MP_STATIC_DEPS)
-    # As for LAPACK above: publishing is the only reason this option is ON, and
-    # `libhighs.a` is exactly what a published binary cannot do without, since
-    # HiGHS is the dependency almost no client has installed. The roster builds
-    # HiGHS from source; add a second configure with -DBUILD_SHARED_LIBS=OFF to
-    # get the archive beside the .so (install-line-deps.yml does this).
-    message(FATAL_ERROR "line_mp: LINE_MP_STATIC_DEPS is ON but no libhighs.a was found "
-                        "(a .so does not count: this build must carry it). Build "
-                        "github.com/ERGO-Code/HiGHS with -DBUILD_SHARED_LIBS=OFF and "
-                        "install it, or pass -DLINE_MP_USE_HIGHS=OFF to publish without "
-                        "the sparse simplex -- which changes what wide QRF bounds cost.")
   else()
     # WHAT THIS SAYS IS WHAT HAPPENS, checked against the code on 2026-09-11.
     # It used to promise that "the QRF NLP entry points refuse by name" and
@@ -223,6 +158,25 @@ if(LINE_MP_USE_SYMENGINE)
   find_library(SYMENGINE_LIB symengine)
   find_path(SYMENGINE_INC symengine/basic.h)
   if(SYMENGINE_LIB AND SYMENGINE_INC)
+    # REFUSE AN LGPL-LINKED SYMENGINE. Its default INTEGER_CLASS is GMP, and its
+    # optional MPFR/MPC/FLINT/ARB backends are LGPL too (ECM is GPL), so a
+    # SymEngine built that way would carry them into this build. Its config
+    # header records what it was built with; only a boostmp build is accepted.
+    set(_se_cfg "${SYMENGINE_INC}/symengine/symengine_config.h")
+    if(NOT EXISTS "${_se_cfg}")
+      message(FATAL_ERROR "line_mp: SymEngine at ${SYMENGINE_INC} has no "
+                          "symengine/symengine_config.h, so its backends cannot be "
+                          "checked for LGPL code.")
+    endif()
+    file(STRINGS "${_se_cfg}" _se_lgpl
+         REGEX "^#define[ \t]+HAVE_SYMENGINE_(GMP|MPFR|MPC|FLINT|ARB|ECM)([ \t]|$)")
+    if(_se_lgpl)
+      message(FATAL_ERROR "line_mp: the SymEngine at ${SYMENGINE_LIB} was built with "
+                          "LGPL/GPL backends (${_se_lgpl}), which this project does "
+                          "not link. Rebuild it with -DINTEGER_CLASS=boostmp "
+                          "-DWITH_MPFR=OFF -DWITH_MPC=OFF -DWITH_FLINT=OFF "
+                          "-DWITH_ARB=OFF -DWITH_ECM=OFF.")
+    endif()
     target_compile_definitions(line_mp INTERFACE LINE_MP_USE_SYMENGINE)
     target_include_directories(line_mp INTERFACE ${SYMENGINE_INC})
     target_link_libraries(line_mp INTERFACE ${SYMENGINE_LIB})
@@ -235,98 +189,6 @@ if(LINE_MP_USE_SYMENGINE)
                         "needs only Boost. Or leave the option OFF, which is "
                         "the default and costs nothing.")
   endif()
-endif()
-
-# WHAT A STATIC BUILD STILL HAS TO BE TOLD, once the archives above are chosen.
-# An ARCHIVE NAMES NOTHING: a shared library records its own dependencies in
-# DT_NEEDED and the loader follows them, while `libopenblas.a` and `libhighs.a`
-# record nothing at all, so everything they call has to appear on the link line
-# here -- the Fortran runtime for LAPACK, zlib for HiGHS's compressed readers.
-# Order matters and this is the order: the archives above, then what they call.
-#
-# The C++ and GCC runtimes go in too, and that is what removes the GLIBCXX floor
-# entirely rather than lowering it: a binary built here demanded GLIBCXX_3.4.26
-# and now demands no GLIBCXX at all, so the remaining floor is glibc's and the
-# only libraries left are libc and libm. Measured on the full combination
-# (static HiGHS + static OpenBLAS + this block): `ldd` reports libm, libc and
-# the loader, and nothing else.
-if(LINE_MP_STATIC_DEPS)
-  # ASK THE COMPILER WHERE ITS OWN RUNTIME IS. libgfortran.a and libquadmath.a
-  # live in GCC's private directory (/usr/lib/gcc/<triple>/<ver>/), which is NOT
-  # on CMake's default library search path, so find_library misses both on a
-  # stock Ubuntu and the static build fails for a package that IS installed.
-  # `-print-file-name` is the supported way to ask; it echoes the bare name back
-  # when the compiler has no such file, which is what IS_ABSOLUTE tests for.
-  set(LINE_MP_FORTRAN_RUNTIME "")
-  foreach(_rtlib gfortran quadmath)
-    execute_process(COMMAND "${CMAKE_CXX_COMPILER}" "-print-file-name=lib${_rtlib}.a"
-                    OUTPUT_VARIABLE _rtpath OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
-    if(NOT IS_ABSOLUTE "${_rtpath}" OR NOT EXISTS "${_rtpath}")
-      find_library(_rtfound ${_rtlib})
-      set(_rtpath "${_rtfound}")
-      unset(_rtfound CACHE)
-    endif()
-    if(NOT _rtpath OR NOT EXISTS "${_rtpath}")
-      # NAME THE VERSIONED PACKAGE, because the unversioned one is a trap: on
-      # Ubuntu 20.04 `gfortran` is gfortran-9 and ships only .../gcc/<triple>/9/
-      # libgfortran.a, while a g++-10 link looks in .../10/ and nowhere else. The
-      # whole roster had `gfortran` installed and still failed here (2026-09-18).
-      string(REGEX MATCH "^[0-9]+" _gxx_major "${CMAKE_CXX_COMPILER_VERSION}")
-      message(FATAL_ERROR "line_mp: LINE_MP_STATIC_DEPS is ON and lib${_rtlib}.a was not "
-                          "found for this compiler (GCC ${CMAKE_CXX_COMPILER_VERSION}). "
-                          "LAPACK is Fortran and an archive names none of its own "
-                          "dependencies, so the Fortran runtime has to be carried too. "
-                          "Install the archive MATCHING THE COMPILER -- on Debian/Ubuntu "
-                          "that is libgfortran-${_gxx_major}-dev (libquadmath.a comes with "
-                          "libgcc-${_gxx_major}-dev). A plain `gfortran` is usually a "
-                          "DIFFERENT major version and does not satisfy this.")
-    endif()
-    list(APPEND LINE_MP_FORTRAN_RUNTIME "${_rtpath}")
-  endforeach()
-  target_link_libraries(line_mp INTERFACE ${LINE_MP_FORTRAN_RUNTIME})
-  message(STATUS "line_mp: static Fortran runtime at ${LINE_MP_FORTRAN_RUNTIME}")
-
-  # zlib is the one dependency here that IS on every Linux, so a shared libz is
-  # not a publishing defect -- it is taken statically when the archive is there
-  # and left alone when it is not, rather than failing a release over it.
-  find_library(Z_STATIC z)
-  if(Z_STATIC)
-    target_link_libraries(line_mp INTERFACE ${Z_STATIC})
-    message(STATUS "line_mp: static zlib at ${Z_STATIC}")
-  else()
-    message(STATUS "line_mp: no libz.a; the published binary will name libz.so.1, which "
-                   "every Linux has. Install zlib1g-dev to carry it as well.")
-  endif()
-
-  # THE DYNAMIC LOADER, FOR HiGHS. HighsDynamicLibrary.cpp calls dlopen, dlsym,
-  # dlclose and dlerror, and the archive carrying it names no dependency of its
-  # own, so -ldl has to be spelled out AFTER it. Invisible on a 22.04 driver,
-  # whose glibc 2.34 folded libdl into libc; the 20.04 release host still has it
-  # separate and the first dispatched -P -S build died exactly here, four
-  # undefined references deep into libhighs.a. Same shape as the thread library
-  # below, and CMAKE_DL_LIBS is empty on a platform that needs nothing.
-  if(CMAKE_DL_LIBS)
-    target_link_libraries(line_mp INTERFACE ${CMAKE_DL_LIBS})
-  endif()
-
-  # AND THE THREAD LIBRARY LAST. Threads::Threads is already on line_mp, but it
-  # is linked BEFORE these archives and CMake will not reorder it. On a host
-  # where the thread library is still separate -- glibc < 2.34, which is exactly
-  # the 20.04 release host -- OpenBLAS's own pthread_create would then have to be
-  # resolved by a library standing to its left, and Ubuntu links --as-needed. A
-  # second, explicitly last -lpthread costs nothing where it is a stub (22.04
-  # folded libpthread into libc) and removes the question where it is not.
-  if(CMAKE_USE_PTHREADS_INIT)
-    target_link_libraries(line_mp INTERFACE -lpthread)
-  endif()
-
-  target_link_options(line_mp INTERFACE -static-libstdc++ -static-libgcc)
-endif()
-
-# The suffix list is restored whatever the option did, so anything added after
-# this point resolves the way it always has.
-if(LINE_MP_STATIC_DEPS)
-  set(CMAKE_FIND_LIBRARY_SUFFIXES "${_line_mp_saved_suffixes}")
 endif()
 
 # The --api dispatch table, compiled once: three arithmetics times a dozen
@@ -360,6 +222,11 @@ target_link_libraries(line_cli_core PUBLIC line_mp_api)
 
 add_executable(line-cli src/cli/line_cli_main.cpp)
 target_link_libraries(line-cli PRIVATE line_cli_core)
+# OFF keeps both targets DEFINED but out of `all`: `--target line-cli` still builds them, and a consumer
+# linking line_cli_core (r/capi) still pulls it in through the link.
+if(NOT LINE_MP_BUILD_CLI)
+  set_target_properties(line_cli_core line-cli PROPERTIES EXCLUDE_FROM_ALL ON)
+endif()
 
 # `ldes`, the simulation engine as its own binary. It is SEPARATE from line-cli
 # on purpose: this is the artefact `common/ldes` ships, and MATLAB, native
@@ -369,6 +236,11 @@ target_link_libraries(line-cli PRIVATE line_cli_core)
 # tie the engine's interface to line-cli's, which answers to nobody but itself.
 add_executable(ldes src/cli/ldes_cli.cpp)
 target_link_libraries(ldes PRIVATE line_mp)
+# SolverLDES in the facade runs this binary, so building line_mp_api builds it, and the facade looks in its
+# directory last. Without both, a program linking line_mp_api from its own build tree (the primer's recipe)
+# aborted its first tutorial with "no LDES engine was found".
+add_dependencies(line_mp_api ldes)
+target_compile_definitions(line_mp_api PUBLIC LINE_LDES_BUILD_DIR="$<TARGET_FILE_DIR:ldes>")
 
 # The example gallery: `matlab/examples` and `python/examples` as one binary
 # that runs an example by the name its script carries. One translation unit per
@@ -437,7 +309,8 @@ file(GLOB LINE_MP_TEST_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/tests/*.cpp)
 if(NOT LINE_MP_BUILD_EXAMPLES)
   list(REMOVE_ITEM LINE_MP_TEST_SOURCES
        ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_examples_basic.cpp
-       ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_examples_advanced.cpp)
+       ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_examples_advanced.cpp
+       ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_example_util_map_env.cpp)
 endif()
 list(LENGTH LINE_MP_TEST_SOURCES LINE_MP_TEST_LOCAL_COUNT)
 file(GLOB LINE_MP_TEST_SOURCES_EXT ${LINE_TEST_DIR}/cpp/tests/*.cpp)
@@ -452,6 +325,14 @@ if(LINE_MP_TEST_SOURCES)
   message(STATUS "line_mp_tests: ${LINE_MP_TEST_ALL_COUNT} sources "
                  "(${LINE_MP_TEST_EXT_COUNT} from ${LINE_TEST_DIR}/cpp/tests, "
                  "${LINE_MP_TEST_LOCAL_COUNT} in cpp/tests)")
+endif()
+# doctest's main() lives in line-test.git (test_main.cpp, with its progress listener). Without that
+# checkout the in-tree example tests would have no main and fail to link, so generate a bare one.
+if(LINE_MP_TEST_SOURCES AND NOT EXISTS ${LINE_TEST_DIR}/cpp/tests/test_main.cpp)
+  set(LINE_MP_TEST_MAIN ${CMAKE_CURRENT_BINARY_DIR}/line_mp_test_main.cpp)
+  file(WRITE ${LINE_MP_TEST_MAIN}
+       "#define DOCTEST_CONFIG_IMPLEMENT_WITH_MAIN\n#include \"doctest.h\"\n")
+  list(APPEND LINE_MP_TEST_SOURCES ${LINE_MP_TEST_MAIN})
 endif()
 if(LINE_MP_BUILD_TESTS AND LINE_MP_TEST_SOURCES)
   enable_testing()
@@ -475,6 +356,26 @@ if(LINE_MP_BUILD_TESTS AND LINE_MP_TEST_SOURCES)
     LINE_MP_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/.."
     LINE_MP_TEST_ROOT="${LINE_TEST_DIR}")
   add_dependencies(line_mp_tests line-cli)
+  # GOLD LINKS THE SUITE, because BFD ld cannot on a small no-swap host. The -O0 objects are
+  # ~4.2 GB and BFD peaks at 10.4 GB RSS (141 s) linking them, gold at 5.4 GB (17 s); measured
+  # 2026-10-14 on picard01, binutils 2.34, both binaries listing the same 3947 cases. On picard04
+  # (31 GB, no swap, /tmp tmpfs holding the objects) BFD drove MemAvailable under earlyoom's
+  # 4% floor and earlyoom SIGTERMed `ld`: "ld terminated with signal 15", no tests run, twice.
+  # Scoped to this target: the shipped binaries keep the system default. Probed rather than
+  # assumed, so a toolchain without gold silently keeps BFD; LINE_MP_TEST_LINKER="" opts out.
+  set(LINE_MP_TEST_LINKER "gold" CACHE STRING "Linker for line_mp_tests (-fuse-ld=<value>; empty = default)")
+  if(LINE_MP_TEST_LINKER)
+    include(CheckCXXSourceCompiles)
+    set(CMAKE_REQUIRED_LINK_OPTIONS "-fuse-ld=${LINE_MP_TEST_LINKER}")
+    check_cxx_source_compiles("int main() { return 0; }" LINE_MP_HAVE_LD_${LINE_MP_TEST_LINKER})
+    unset(CMAKE_REQUIRED_LINK_OPTIONS)
+    if(LINE_MP_HAVE_LD_${LINE_MP_TEST_LINKER})
+      target_link_options(line_mp_tests PRIVATE "-fuse-ld=${LINE_MP_TEST_LINKER}")
+      message(STATUS "line_mp_tests: linking with ${LINE_MP_TEST_LINKER}")
+    else()
+      message(STATUS "line_mp_tests: ${LINE_MP_TEST_LINKER} unavailable, default linker")
+    endif()
+  endif()
   add_test(NAME line_mp_tests COMMAND line_mp_tests)
 endif()
 

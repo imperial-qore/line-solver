@@ -34,24 +34,20 @@
  * reciprocal throughputs along the lattice path and taking the log once at the
  * end of a value that is still exact.
  *
- * Contract notes, where this port deliberately differs from MATLAB:
+ * Contract notes (both follow MATLAB):
  *
- *  1. UN in the closed multiserver branch. MATLAB documents pfqn_mvams as
- *     returning an (M x R) utilization, and three of its four branches do, but
- *     the closed multiserver branch forwards pfqn_mvald's UN, which is the
- *     (M x 1) aggregate 1 - P(station i empty). This port returns the (M x R)
- *     per-class utilization law U(i,r) = X(r) L(i,r) / S(i), the same formula
- *     pfqn_mvaldms already uses in the mixed multiserver branch, so the metric
- *     set matches MvaResult and is consistent across all four branches. The
- *     aggregate form is still available from pfqn_mvald directly, whose result
- *     carries both UN and the full marginal distribution.
+ *  1. Utilization shape. Three of the four branches return an (M x R)
+ *     per-class utilization, but the closed multiserver branch forwards
+ *     pfqn_mvald's UN, the (M x 1) aggregate 1 - P(station i empty). This port
+ *     follows MATLAB and returns that (M x 1) column on the closed multiserver
+ *     branch; callers needing a per-class law compute X(r) L(i,r) / S(i)
+ *     themselves, as the solvers do.
  *
  *  2. Queue replicas with multiservers. MATLAB rejects mi > 1 for the mixed
- *     multiserver branch but silently drops mi in the closed multiserver
+ *     multiserver branch and silently ignores mi in the closed multiserver
  *     branch, because pfqn_mvald has no mi argument: the replicas then affect
- *     only the residence time reported for absent classes. This port rejects
- *     mi > 1 in both multiserver branches rather than returning numbers that
- *     ignore an argument the caller supplied.
+ *     only the residence time reported for absent classes. This port does the
+ *     same.
  *
  * Index conventions. An open class is marked by OPEN_CLASS in the population
  * vector (MATLAB uses Inf, which an int vector cannot hold) and an infinite
@@ -206,7 +202,7 @@ MvaLdResult<T> pfqn_mvald(const Matrix<T>& L, const std::vector<int>& N, const M
                 res.WN(i, s) = w;
                 ctot += w;
             }
-            if (ctot == zero) throw NumericError("pfqn_mvald: zero total residence time");
+            if (ctot == zero) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_mvald: zero total residence time");
             x[s] = num_traits<T>::from_int(n[s]) / ctot;
         }
 
@@ -228,7 +224,8 @@ MvaLdResult<T> pfqn_mvald(const Matrix<T>& L, const std::vector<int>& N, const M
             for (long k = 1; k <= nsum; ++k) acc += pi[(idx * M + i) * K + static_cast<std::size_t>(k)];
             T p0 = one - acc;
             if (p0 < zero) {
-                res.isNumStable = false;
+                // a p0 within round-off of zero (all servers busy) is clamped without calling the recursion unstable
+                if (p0 < -num_traits<T>::from_double(1e-14)) res.isNumStable = false;
                 if (stabilize) p0 = tiny;
             }
             pi[(idx * M + i) * K + 0] = p0;
@@ -257,7 +254,7 @@ MvaLdResult<T> pfqn_mvald(const Matrix<T>& L, const std::vector<int>& N, const M
                 }
             if (prefixFull && suffixEmpty) {
                 const T& xr = x[static_cast<std::size_t>(last_nnz)];
-                if (xr == zero) throw NumericError("pfqn_mvald: zero throughput on the G path");
+                if (xr == zero) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_mvald: zero throughput on the G path");
                 res.G /= xr;
             }
         }
@@ -361,9 +358,8 @@ MvaResult<T> pfqn_mvamx(const std::vector<T>& lambda, const Matrix<T>& D,
     if (nClosed > 0) {
         Matrix<T> Dc(M, nClosed, zero);
         for (std::size_t i = 0; i < M; ++i) {
+            // no throw at slack <= 0, as in pfqn_mvamx.m: callers flag the station unstable afterwards
             const T slack = one - UNt[i];
-            if (!(slack > zero))
-                throw NumericError("pfqn_mvamx: open classes saturate a station, no closed solution exists");
             for (std::size_t c = 0; c < nClosed; ++c) Dc(i, c) = D(i, closedClasses[c]) / slack;
         }
         std::vector<int> Nc(nClosed);
@@ -397,8 +393,6 @@ MvaResult<T> pfqn_mvamx(const std::vector<T>& lambda, const Matrix<T>& D,
         for (std::size_t c = 0; c < nClosed; ++c) qc += QNc(i, c);
         const T slack = one - UNt[i];
         for (std::size_t r : openClasses) {
-            if (!(slack > zero))
-                throw NumericError("pfqn_mvamx: open classes saturate a station");
             res.CN(i, r) = D(i, r) * (one + qc) / slack;
             res.QN(i, r) = res.CN(i, r) * res.XN[r];
         }
@@ -484,7 +478,7 @@ LdmxEc<T> pfqn_ldmx_ec(const std::vector<T>& lambda, const Matrix<T>& D, const M
         const T Cb = C(i, bi - 1);
         const T slack = one - out.Lo[i] * Cb;
         if (slack == zero)
-            throw NumericError("pfqn_ldmx_ec: open-class load saturates a station, effective capacity diverges");
+            throw NumericError(ErrorKind{"Instability"}, "pfqn_ldmx_ec: open-class load saturates a station, effective capacity diverges");
         const T invSlack = one / slack;
 
         // prod_{j=1}^{b-1} C(j)/C(b), shared by E1(0) and F3(0,0).
@@ -546,7 +540,7 @@ LdmxEc<T> pfqn_ldmx_ec(const std::vector<T>& lambda, const Matrix<T>& D, const M
         // division by zero is undefined, can refuse it.
         for (std::size_t n = 1; n <= Nt; ++n) {
             if (num_traits<T>::is_exact && out.E(i, n - 1) == zero)
-                throw NumericError("pfqn_ldmx_ec: vanishing effective capacity");
+                throw NumericError(ErrorKind{"Degenerate"}, "pfqn_ldmx_ec: vanishing effective capacity");
             out.EC(i, n - 1) = C(i, n - 1) * out.E(i, n) / out.E(i, n - 1);
         }
     }
@@ -673,7 +667,7 @@ MvaResult<T> pfqn_mvaldmx(const std::vector<T>& lambda, const Matrix<T>& D,
             if (nvec[c] == 0) continue;  // MATLAB forms 0/0 here and never reads it
             T ctot = Zc[c];
             for (std::size_t i = 0; i < M; ++i) ctot += w(i, c);
-            if (ctot == zero) throw NumericError("pfqn_mvaldmx: zero total residence time");
+            if (ctot == zero) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_mvaldmx: zero total residence time");
             x[c] = num_traits<T>::from_int(nvec[c]) / ctot;
         }
 
@@ -737,7 +731,7 @@ MvaResult<T> pfqn_mvaldmx(const std::vector<T>& lambda, const Matrix<T>& D,
                 for (long k = 1; k <= Nct; ++k) {
                     const std::size_t kk = static_cast<std::size_t>(k - 1);
                     if (num_traits<T>::is_exact && ec.E(i, kk) == zero)
-                        throw NumericError("pfqn_mvaldmx: vanishing effective capacity");
+                        throw NumericError(ErrorKind{"Degenerate"}, "pfqn_mvaldmx: vanishing effective capacity");
                     u += Dc(i, c) * x[c] * ec.Eprime(i, kk) / ec.E(i, kk) * Pc[(idx_c * M + i) * K + kk];
                 }
                 res.UN(i, r) = u;
@@ -754,12 +748,12 @@ MvaResult<T> pfqn_mvaldmx(const std::vector<T>& lambda, const Matrix<T>& D,
                 q += lambda[r] * D(i, r) * num_traits<T>::from_int(k + 1) * ec.EC(i, kk) *
                      Pc[(idxN * M + i) * K + kk];
                 if (num_traits<T>::is_exact && ec.E(i, kk + 1) == zero)
-                    throw NumericError("pfqn_mvaldmx: vanishing effective capacity");
+                    throw NumericError(ErrorKind{"Degenerate"}, "pfqn_mvaldmx: vanishing effective capacity");
                 u += lambda[r] * ec.Eprime(i, kk + 1) / ec.E(i, kk + 1) * Pc[(idxN * M + i) * K + kk];
             }
             res.QN(i, r) = q;
             if (lambda[r] == zero)
-                throw NumericError("pfqn_mvaldmx: an open class must have a positive arrival rate");
+                throw NumericError(ErrorKind{"Degenerate"}, "pfqn_mvaldmx: an open class must have a positive arrival rate");
             res.CN(i, r) = q / lambda[r];
             res.UN(i, r) = u;
         }
@@ -846,9 +840,9 @@ MvaResult<T> pfqn_mvaldms(const std::vector<T>& lambda, const Matrix<T>& D,
  *               empty for all ones
  *
  * The returned CN is the (M x R) per-station residence time of the pfqn_mva
- * contract in every branch, and UN the (M x R) per-class utilization; see the
- * contract notes at the top of this header for the two points at which that
- * differs from MATLAB. In the mixed multiserver branch the normalizing
+ * contract in every branch, and UN the (M x R) per-class utilization except on
+ * the closed multiserver branch, where it is pfqn_mvald's (M x 1) aggregate as
+ * in MATLAB; see the contract notes at the top of this header. In the mixed multiserver branch the normalizing
  * constant is not available: G is 0 and lG is NaN, as in MATLAB.
  *
  * Standard arrival theorem throughout. For the interlocked-flow correction of
@@ -903,10 +897,12 @@ MvaResult<T> pfqn_mvams(const std::vector<T>& lambda, const Matrix<T>& L,
         return pfqn_mva(L, N, Z, miv);
     }
 
-    if (hasReplicas)
-        throw InputError("pfqn_mvams: queue replicas are not available in exact MVA with multiserver stations");
-
     if (hasOpenClasses) {
+        // MATLAB rejects replicas on the mixed multiserver branch only; the
+        // closed multiserver branch below silently ignores mi, as pfqn_mvald has
+        // no mi argument (it still shapes the absent-class residence time).
+        if (hasReplicas)
+            throw InputError(ErrorKind{"Argument"}, "pfqn_mvams: queue replicas are not available in exact MVA for mixed models");
         MvaResult<T> res = pfqn_mvaldms(lam, L, N, Z, Sv);
         // MATLAB discards the normalizing constant on this branch.
         res.G = zero;
@@ -926,7 +922,10 @@ MvaResult<T> pfqn_mvams(const std::vector<T>& lambda, const Matrix<T>& L,
     MvaResult<T> res;
     res.XN = ld.XN;
     res.QN = ld.QN;
-    res.UN = Matrix<T>(M, R, zero);
+    // MATLAB forwards pfqn_mvald's UN = 1 - pi(:,1), the (M x 1) aggregate
+    // utilization, on this branch.
+    res.UN = Matrix<T>(M, 1, zero);
+    for (std::size_t i = 0; i < M && i < ld.UN.size(); ++i) res.UN(i, 0) = ld.UN[i];
     res.CN = Matrix<T>(M, R, zero);
     res.G = ld.G;
     res.lG = ld.lG;
@@ -935,9 +934,6 @@ MvaResult<T> pfqn_mvams(const std::vector<T>& lambda, const Matrix<T>& L,
         for (std::size_t r = 0; r < R; ++r) {
             if (N[r] > 0) {
                 res.CN(i, r) = res.QN(i, r) / res.XN[r];
-                res.UN(i, r) = Sv[i] == INF_SERVERS
-                                   ? T(res.XN[r] * L(i, r))
-                                   : T(res.XN[r] * L(i, r) / num_traits<T>::from_int(Sv[i]));
             } else {
                 // An absent class, as in pfqn_mva.
                 res.CN(i, r) = L(i, r) * num_traits<T>::from_int(miv[i]);

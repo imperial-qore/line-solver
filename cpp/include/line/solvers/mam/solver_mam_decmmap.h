@@ -85,7 +85,7 @@ void check_disciplines(const qn::NetworkStruct<T>& L) {
         if (sc == SchedStrategy::EXT || sc == SchedStrategy::FCFS || sc == SchedStrategy::HOL ||
             sc == SchedStrategy::FCFSPRPRIO || sc == SchedStrategy::PS)
             continue;
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"SchedStrategy"},
             std::string("SolverMAM: the dec.mmap method has no branch for ") +
             lang::sched_to_text(sc) + " scheduling at station '" + L.stations[i].name +
             "'. solver_mam.m warns and returns EMPTY metrics with a cleared method name for such a "
@@ -106,7 +106,7 @@ template <class T>
 mva::MvaSolution<T> solver_mam_decmmap(const qn::NetworkStruct<T>& L, const MamOptions& opt) {
     if constexpr (!num_traits<T>::has_transcendental) {
         (void)L; (void)opt;
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_mam_decmmap: the departure-process fixed point stops on a tolerance, "
             "MMAP[K]/PH[K]/1 runs the ADDA doubling iteration and the ETAQA departure process "
             "needs transcendental arithmetic; rerun with --arith double or --arith real");
@@ -122,7 +122,7 @@ mva::MvaSolution<T> solver_mam_decmmap(const qn::NetworkStruct<T>& L, const MamO
 
     check_disciplines(L);
     if (!L.is_open_model())
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"ClosedClass"},
             "SolverMAM: the dec.mmap method solves open models only. solver_mam.m warns and "
             "returns the ZERO matrices it initialised for anything else, which reports an empty "
             "network rather than refusing; use 'dec.source', 'dec.source.mmap' or 'mna'");

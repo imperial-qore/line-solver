@@ -106,7 +106,7 @@ fprintf('\n=== Comparison with M/M/1/K Analytical Results ===\n');
 lambda = 2;  % Arrival rate
 mu = 3;      % Service rate
 rho = lambda / mu;
-K = 10;      % Buffer capacity
+K = 3;       % Buffer capacity; must match queue.setCapacity above
 
 % For M/M/1/K queue, steady-state probabilities:
 % pi(n) = (1-rho) * rho^n / (1 - rho^(K+1))

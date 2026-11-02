@@ -59,7 +59,7 @@ T xi_iter_occupancy(const std::vector<T>& ppl, const std::vector<T>& a, const T&
     T s = zero;
     for (std::size_t k = 0; k < ppl.size(); ++k) {
         const T den = nT * z * ppl[k] + a[k];
-        if (den == zero) throw NumericError("cache_xi_iter: singular occupancy denominator");
+        if (den == zero) throw NumericError(ErrorKind{"Singular"}, "cache_xi_iter: singular occupancy denominator");
         s += z * ppl[k] / den;
     }
     return s;
@@ -111,7 +111,7 @@ std::vector<T> cache_xi_iter(const Matrix<T>& gamma, const std::vector<int>& m) 
         }
         if (!(dmax > reltol * omax)) break;
         if (sweep > 10000)
-            throw NumericError("cache_xi_iter: the Gauss-Seidel sweep did not converge");
+            throw NumericError(ErrorKind{"NonConvergence"}, "cache_xi_iter: the Gauss-Seidel sweep did not converge");
         zold = z;
 
         // temp(k) = n sum_s z(s) pp(s,k)

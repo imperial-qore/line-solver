@@ -19,6 +19,7 @@ whatever the calling solver's own result object is.
 """
 
 import numpy as np
+from line_solver.api.io.errors import LineInputError
 
 
 class FJTagTransformMixin:
@@ -31,9 +32,9 @@ class FJTagTransformMixin:
         always did, ahead of its own solver-specific refusals.
         """
         if not hasattr(self.model, 'copy') or not hasattr(self.model, 'get_linked_routing_matrix'):
-            raise RuntimeError(
+            raise LineInputError(
                 "Native fork-join %s requires a Network model (not a bare NetworkStruct)."
-                % solver_label)
+                % solver_label, error_id='LINE:input:Argument')
 
     def _fjtag_expand(self, sn):
         """Substitute the tag-augmented struct and retain what the lift needs.

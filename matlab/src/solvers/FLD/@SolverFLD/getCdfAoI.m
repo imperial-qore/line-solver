@@ -49,13 +49,9 @@ function [AoI_cdf, PAoI_cdf] = getCdfAoI(self, t_values)
 
 % Ensure solver has been run
 
-% lang='cpp' fills aoiResults from line-cli (-s fluid -a aoi) and falls THROUGH
-% to the body below. The payload carries the (g,A,h) triples, not just a curve,
-% precisely so a caller-supplied t_values is still honoured here.
-if isfield(self.options,'lang') && strcmp(self.options.lang,'cpp')
-    self.result.solverSpecific.aoiResults = ...
-        CPPLINE.aoiResults(self.name, self.model, self.options);
-elseif isempty(self.result)
+% A backend that serves fldLoadAoI fills aoiResults (lang='cpp': line-cli -s
+% fluid -a aoi) and the body below builds the answer from them in one place.
+if ~LineBackend.serve(self, 'fldLoadAoI') && isempty(self.result)
     self.getAvg();
 end
 

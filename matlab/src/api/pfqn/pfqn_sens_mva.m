@@ -93,7 +93,7 @@ if length(N) ~= R
     line_error(mfilename,'demand matrix and population vector have different number of classes');
 end
 if any(isinf(N))
-    line_error(mfilename,'pfqn_sens_mva requires a closed population; use pfqn_sens_mvaldmx for mixed models');
+    line_error('LINE:unsupported:OpenClass', mfilename,'pfqn_sens_mva requires a closed population; use pfqn_sens_mvaldmx for mixed models');
 end
 
 X = zeros(1,R); Q = zeros(M,R); U = zeros(M,R); C = zeros(M,R);

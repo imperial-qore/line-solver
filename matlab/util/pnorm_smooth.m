@@ -28,6 +28,9 @@ end
 ratio = x / c;
 if p <= 0
     ghat = min(1, c/x); % fallback to hard min
+elseif ratio > 1
+    % same value as below, but ratio^p overflows to Inf (and ghat to 0) for large p
+    ghat = (1/ratio) / (1 + (1/ratio)^p)^(1/p);
 else
     ghat = 1 / (1 + ratio^p)^(1/p);
 end

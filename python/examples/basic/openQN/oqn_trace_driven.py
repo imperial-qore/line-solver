@@ -23,10 +23,10 @@ if __name__ == "__main__":
 
     source.set_arrival(jobclass, Exp(1))
 
-    # The trace ships with the MATLAB twin of this example
+    # The trace ships beside this example (the MATLAB tree is absent from an
+    # installed package)
     here = os.path.dirname(os.path.abspath(__file__))
-    trace_file = os.path.join(here, '..', '..', '..', '..', 'matlab', 'examples',
-                              'basic', 'openQN', 'example_trace.txt')
+    trace_file = os.path.join(here, 'example_trace.txt')
     queue.set_service(jobclass, Replayer(os.path.normpath(trace_file)))
 
     model.link(Network.serial_routing([source, queue, sink]))

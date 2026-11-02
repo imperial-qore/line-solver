@@ -125,13 +125,13 @@ inline bool ncld_method_try(const std::string& s, NcldMethod& out) {
 inline NcldMethod ncld_method_of(const std::string& s) {
     NcldMethod m = NcldMethod::Default;
     if (ncld_method_try(s, m)) return m;
-    throw UnsupportedError("pfqn_ncld: unrecognized method for solving load-dependent models: '" +
+    throw UnsupportedError(ErrorKind{"Method"}, "pfqn_ncld: unrecognized method for solving load-dependent models: '" +
                            s + "'");
 }
 
 /** Refuse a load-dependent method in an arithmetic it has no meaning in. */
 inline void pfqn_ncld_refuse(const std::string& method) {
-    throw UnsupportedError(
+    throw UnsupportedError(ErrorKind{"Arithmetic"},
         "pfqn_ncld: method '" + method +
         "' inverts a generating function, samples, or truncates an asymptotic series, and needs "
         "transcendental arithmetic. Use 'default', 'exact' or 'comomld' for an exact constant.");
@@ -176,7 +176,7 @@ NcldResult<T> pfqn_ncld(const Matrix<T>& L, const std::vector<int>& N, const Mat
     res.lG = 0.0;
     // The reference's `method = options.method` at entry: a degenerate return
     // reports the caller's own word. A resolvable name is normalized ('pana'
-    // reads back 'panald'), which is what the enum overload used to give.
+    // reads back 'panald').
     {
         NcldMethod m0 = NcldMethod::Default;
         res.method = ncld_method_try(method_name, m0) ? ncld_method_name(m0) : method_name;
@@ -284,7 +284,7 @@ NcldResult<T> pfqn_ncld(const Matrix<T>& L, const std::vector<int>& N, const Mat
             g *= num_pow_int(L2(0, k), static_cast<unsigned>(N2[k])) /
                  num_factorial<T>(static_cast<unsigned>(N2[k]));
         for (std::size_t k = 0; k < Nt; ++k) {
-            if (mu2(0, k) == zero) throw NumericError("pfqn_ncld: a load-dependent rate is zero");
+            if (mu2(0, k) == zero) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_ncld: a load-dependent rate is zero");
             g /= mu2(0, k);
         }
         return finish(g);
@@ -335,11 +335,9 @@ NcldResult<T> pfqn_ncld(const Matrix<T>& L, const std::vector<int>& N, const Mat
             std::vector<int> lat;
             std::vector<double> gam;
             // This cost estimate runs BEFORE any decomposition plan exists, so
-            // it asks for the defaults of the identity ordering. clw_defaults
-            // used to key the special cases on the chain POSITION and now keys
-            // them on `depth`; depth[j] = j+1 is the same thing for an unsplit
-            // ordering, so this reproduces the pre-decomposition defaults
-            // (l = 1, 2, 2, 3, ...) exactly.
+            // it asks for the defaults of the identity ordering: clw_defaults keys
+            // its special cases on `depth`, and depth[j] = j+1 on an unsplit
+            // ordering gives l = 1, 2, 2, 3, ...
             std::vector<std::size_t> keep(Rc), depth(Rc);
             for (std::size_t a = 0; a < Rc; ++a) {
                 keep[a] = a;
@@ -398,7 +396,7 @@ NcldResult<T> pfqn_ncld(const Matrix<T>& L, const std::vector<int>& N, const Mat
                     // The reference raises here rather than returning the NaN,
                     // because normal usage is the DOMAIN of the expansion and
                     // not a numerical failure it could retry out of.
-                    throw UnsupportedError(
+                    throw UnsupportedError(ErrorKind{"LoadDependence"},
                         std::string("pfqn_ncld: the 'panald' asymptotic expansion does not "
                                     "apply to this model: ") +
                         (pa.reason ? pa.reason : "the expansion declined") +
@@ -432,7 +430,7 @@ NcldResult<T> pfqn_ncld(const Matrix<T>& L, const std::vector<int>& N, const Mat
                 // in the fixed-rate case. The delay-CONFINED classes already left
                 // in Gzdem, so lgz still applies.
                 if (Z3tot > zero)
-                    throw UnsupportedError(
+                    throw UnsupportedError(ErrorKind{"DelayStation"},
                         "pfqn_ncld: the 'divdiff' method requires a model without think time, "
                         "which needs the integral form of Corollary 3.4. Use 'exact' or "
                         "'default'");
@@ -443,7 +441,7 @@ NcldResult<T> pfqn_ncld(const Matrix<T>& L, const std::vector<int>& N, const Mat
                 // warning. With no such channel, returning a constant double
                 // precision cannot carry would be a silent wrong answer.
                 if (!ex.valid || ex.lossDigits > 15)
-                    throw NumericError(
+                    throw NumericError(ErrorKind{"PrecisionLoss"},
                         "pfqn_ncld: the 'divdiff' closed form was exhausted by cancellation on "
                         "this model (" + std::to_string(ex.lossDigits) +
                         " decimal digits lost). Use 'exact', 'comomld' or 'rd', or merge the "

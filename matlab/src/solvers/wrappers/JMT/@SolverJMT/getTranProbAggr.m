@@ -23,10 +23,10 @@ if isfield(options,'timespan')  && isfinite(options.timespan(2))
     sn = self.getStruct;
     ist = sn.nodeToStation(node.index);
     if ist < 1
-        line_error(mfilename,'getTranProbAggr in SolverJMT requires the input node to be a station.');
+        line_error('LINE:input:Argument', mfilename,'getTranProbAggr in SolverJMT requires the input node to be a station.');
     end
     if sn.nodetype(node.index) == NodeType.Source
-        line_error(mfilename,'getTranProbAggr in SolverJMT does not apply to Source nodes.');
+        line_error('LINE:input:Argument', mfilename,'getTranProbAggr in SolverJMT does not apply to Source nodes.');
     end
 
     tu = [];
@@ -51,7 +51,12 @@ if isfield(options,'timespan')  && isfinite(options.timespan(2))
         if isempty(block) || isempty(tit) || any(isinf(block(:)))
             continue
         end
-        nodeStates(:,:,it) = interp1(tit, block, tu, 'previous');
+        if isscalar(tit)
+            % A replication that logged a single epoch holds its state from then on; interp1 needs two points.
+            nodeStates(tu >= tit,:,it) = repmat(block, sum(tu >= tit), 1);
+        else
+            nodeStates(:,:,it) = interp1(tit, block, tu, 'previous');
+        end
     end
 
     % flatten to (nT*iterMax) x nclasses, drop rows with any NaN, take unique
@@ -77,6 +82,6 @@ if isfield(options,'timespan')  && isfinite(options.timespan(2))
 
     Pi_t = [tu, pi_t];
 else
-    line_error(mfilename,'getTranProbAggr in SolverJMT requires to specify a finite timespan T, e.g., SolverJMT(model,''timespan'',[0,T]).');
+    line_error('LINE:input:Option', mfilename,'getTranProbAggr in SolverJMT requires to specify a finite timespan T, e.g., SolverJMT(model,''timespan'',[0,T]).');
 end
 end

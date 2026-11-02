@@ -33,6 +33,7 @@ package jline.api.nc;
 import jline.io.InputOutput;
 import jline.util.matrix.Matrix;
 
+import jline.io.ErrorId;
 public final class Me_oqn_blk {
     private Me_oqn_blk() {}
 
@@ -183,7 +184,7 @@ public final class Me_oqn_blk {
             }
             Matrix Tm = new Matrix(M, 1);
             if (!Matrix.solveSafe(sys, b, Tm)) {
-                InputOutput.line_error("me_oqn_blk", "MEM flow balance is singular: the routing matrix is reducible under blocking.");
+                InputOutput.line_error(ErrorId.numerical("Singular"), "me_oqn_blk", "MEM flow balance is singular: the routing matrix is reducible under blocking.");
             }
             for (int i = 0; i < M; i++) {
                 Tv[i] = Math.max(0.0, Tm.get(i, 0));

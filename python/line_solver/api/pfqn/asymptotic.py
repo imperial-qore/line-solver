@@ -275,18 +275,23 @@ def pfqn_le(
 def pfqn_ble(
     L: np.ndarray, N: np.ndarray, Z: np.ndarray = None
 ) -> Tuple[float, float]:
-    """Logistic expansion with the eps->0 bias correction (BLE).
+    """Logistic expansion with the eps->0 bias correction (LE+).
 
-    Cas17 Theorem 4.1 holds for eps >= eps_N > 0, where the K(1+eps*N) self-looping
+    Cas17 Theorem 2 holds for eps >= eps_N > 0, where the K(1+eps*N) self-looping
     populations make the integrand concentrate. Evaluated at eps->0, as pfqn_le does,
     the curvature at the saddle tends to 1 rather than growing with N, so Laplace's
-    method has no asymptotic regime there and carries an O(1) relative bias of
-    e/sqrt(2*pi) PER LAPLACED DIRECTION. The count is the exponent on sqrt(2*pi) in
-    the branch taken: M-1 with Z=0, where the radial integral is exact as
-    Gamma(N+M), and M with Z>0, where the radius is Laplaced too. Measured over the
-    1562 models of the Cas17 dataset (Zenodo 546873, sec5.3.1, sigma=100) the Z>0
-    deficit is M to within 0.01 units. The published expansion is NOT in error; the
-    correction is EMPIRICAL and is not part of Cas17. See _kb/03-api-layer.md.
+    method has no asymptotic regime there and carries an O(1) relative bias per
+    Laplaced direction. Following MATLAB pfqn_ble, the correction is the Stirling
+    remainder deficit of the uniform (Dirichlet alpha=1) reference measure on the
+    balanced model, with kappa = r(1) = 1-log(2*pi)/2 and
+    r(a) = gammaln(a) - ((a-1/2)*log(a) - a + log(2*pi)/2):
+
+        Z=0 : M*kappa - r(M)   (M-1 simplex directions plus the Jacobian; the
+                                radial integral is exact as Gamma(N+M))
+        Z>0 : M*kappa          (the radial direction, Laplaced in t=log(v),
+                                contributes exactly +r(M), cancelling -r(M))
+
+    The published expansion is NOT in error. See _kb/03-api-layer.md.
 
     Args:
         L: Service demand matrix (MxR).
@@ -303,11 +308,23 @@ def pfqn_ble(
     if L.size == 0 or N.size == 0 or np.sum(N) == 0 or np.sum(L) < 1e-4:
         # Degenerate branch: the delay term is exact, no Laplace step to correct.
         return float(np.exp(lGn)), float(lGn)
-    # Same predicate pfqn_le branches on, so the count always matches the branch.
+    # Same predicate pfqn_le branches on, so the constant always matches the branch.
     no_delay = Z is None or np.sum(Z) < GlobalConstants.Zero
-    n_gauss = M - 1 if no_delay else M
-    lGn = lGn + n_gauss * (1.0 - np.log(2 * np.pi) / 2)
+    kappa = 1.0 - np.log(2 * np.pi) / 2
+    if no_delay:
+        # M*kappa - r(M): exact deficit of pfqn_le on the balanced model (MATLAB pfqn_ble).
+        lGn = lGn + M * kappa - _stirlingrem(M)
+    else:
+        lGn = lGn + M * kappa
     return float(np.exp(lGn)), float(lGn)
+
+
+def _stirlingrem(a: float) -> float:
+    """Stirling remainder r(a)=log(Gamma(a))-((a-1/2)*log(a)-a+log(2*pi)/2), the amount
+    by which Laplace's method underestimates log(Gamma(a)). r(1)=1-log(2*pi)/2 and
+    r(a)=1/(12*a)+O(a^-2)."""
+    a = float(a)
+    return float(gammaln(a) - ((a - 0.5) * np.log(a) - a + 0.5 * np.log(2 * np.pi)))
 
 
 def pfqn_lekt_route(L: np.ndarray, N: np.ndarray, Z: np.ndarray = None) -> str:
@@ -340,7 +357,7 @@ def pfqn_lekt(
     radius exactly as Gamma(N+M) while KT Laplaces it, so the two differ by the
     constant (1-log(2 pi)/2) - r(N+M), r the Stirling remainder of a Gamma direction;
     the common estimator is defined as the KT value, and the LE side here carries
-    M(1-log(2 pi)/2) - r(N+M) rather than pfqn_ble's (M-1)(1-log(2 pi)/2). The route
+    M(1-log(2 pi)/2) - r(N+M) rather than pfqn_ble's M(1-log(2 pi)/2) - r(M). The route
     is pfqn_lekt_route. See _kb/03-api-layer.md.
 
     Args:
@@ -363,44 +380,35 @@ def pfqn_lekt(
         return G, lGn  # pfqn_ble's degenerate branch: the delay term is exact
     if np.sum(Z) >= GlobalConstants.Zero:
         return G, lGn
-    # the Z = 0 branch of pfqn_ble counts M-1 directions; the common estimator
+    # the Z = 0 branch of pfqn_ble carries M kappa - r(M); the common estimator
     # carries M kappa - r(N+M)
     eta = float(np.sum(N) + M)
-    kappa = 1.0 - np.log(2 * np.pi) / 2
-    r = gammaln(eta) - (eta - 0.5) * np.log(eta) + eta - 0.5 * np.log(2 * np.pi)
-    lGn = float(lGn + kappa - r)
+    lGn = float(lGn + _stirlingrem(M) - _stirlingrem(eta))
     return float(np.exp(lGn)), lGn
 
 
-def _grnmol(
-    f, V: np.ndarray, s: int, tol: float = 1e-8
-) -> Tuple[np.ndarray, int]:
-    """
-    Grundmann-Moeller cubature rule for simplex integration.
+_GM_NODES_CACHE = {}
 
-    Reference:
-        "Invariant Integration Formulas for the N-Simplex by Combinatorial Methods",
-        A. Grundmann and H. M. Moller, SIAM J Numer. Anal. 15(1978), pp. 282-290.
-    """
-    n = V.shape[0]
-    Q = np.zeros(s + 1)
-    Qv = np.zeros(s + 1)
-    import math
-    Vol = 1.0 / math.factorial(n)
-    nv = 0
-    d = 0
 
-    while True:
+def _gm_nodes(n: int, s: int):
+    """Grundmann-Moeller nodes on the standard n-simplex, one (P_d, n) array per degree.
+
+    Grundmann and Moeller, "Invariant Integration Formulas for the N-Simplex by
+    Combinatorial Methods", SIAM J Numer. Anal. 15 (1978), pp. 282-290; the node
+    enumeration of MATLAB's grnmol with V = eye(n, n+1), so x = [alz, al][:n] / m.
+    Cached: pfqn_cub's think-time branch integrates the same rule at thousands of v.
+    """
+    key = (n, s)
+    if key in _GM_NODES_CACHE:
+        return _GM_NODES_CACHE[key]
+    out = []
+    for d in range(s + 1):
         m = n + 2 * d + 1
-        al = np.ones(n, dtype=float)
+        al = [1] * n
         alz = 2 * d + 1
-        Qs = 0.0
-
+        pts = []
         while True:
-            x = V @ np.append([alz], al) / m
-            Qs += f(x)
-            nv += 1
-
+            pts.append([alz] + al[:n - 1] if n > 0 else [])
             for j in range(n):
                 alz -= 2
                 if alz > 0:
@@ -408,23 +416,45 @@ def _grnmol(
                     break
                 alz += al[j] + 1
                 al[j] = 1
-
             if alz == 2 * d + 1:
                 break
+        out.append(np.asarray(pts, dtype=float).reshape(len(pts), n) / m)
+    _GM_NODES_CACHE[key] = out
+    return out
 
-        d += 1
-        Qv[d - 1] = Vol * Qs
 
-        Q[d - 1] = 0
+def _gm_coeffs(n: int, s: int) -> np.ndarray:
+    """C with Q[d-1] = C[d-1, :] @ Qv: the Grundmann-Moeller degree combination."""
+    C = np.zeros((s + 1, s + 1))
+    for d in range(1, s + 2):
+        m = n + 2 * (d - 1) + 1
         p = 2.0 / np.prod(np.arange(n + 1, m + 1) * 2.0)
         for i in range(1, d + 1):
-            Q[d - 1] += ((m + 2 - 2 * i) ** (2 * d - 1)) * p * Qv[d - i]
+            C[d - 1, d - i] += ((m + 2 - 2 * i) ** (2 * d - 1)) * p
             p = -p * (m + 1 - i) / i
+    return C
 
-        if d > s or (d > 1 and abs(Q[d - 1] - Q[d - 2]) < tol * abs(Q[d - 2])):
-            return Q[:d], nv
 
-    return Q, nv
+def _grnmol_vec(F, n: int, s: int, tol: float = 1e-8) -> np.ndarray:
+    """Last estimate of the Grundmann-Moeller rule (V = eye(n, n+1)) for a BATCH of integrands.
+
+    F maps a (P, n) node array to (C, P) values, one row per integrand. Every degree
+    up to s is evaluated, then each row is truncated by the sequential stopping rule,
+    so each entry equals the sequential rule's Q(end) for that integrand.
+    """
+    import math
+    nodes = _gm_nodes(n, s)
+    Vol = 1.0 / math.factorial(n)
+    Qv = np.stack([Vol * np.sum(F(nodes[d]), axis=-1) for d in range(s + 1)], axis=-1)
+    Q = Qv @ _gm_coeffs(n, s).T
+    out = Q[:, s].copy()
+    stopped = np.zeros(Q.shape[0], dtype=bool)
+    for d in range(2, s + 1):
+        hit = ~stopped & (np.abs(Q[:, d - 1] - Q[:, d - 2]) < tol * np.abs(Q[:, d - 2]))
+        out[hit] = Q[hit, d - 1]
+        stopped |= hit
+    return out
+
 
 # quadrature points of v in the think-time branch of pfqn_cub; matches
 # pfqn_cub.m and Pfqn_cub.java, and pfqn_nc prices CUB against it
@@ -490,16 +520,13 @@ def pfqn_cub(
         Nt = np.sum(N)
         beta = N / Nt
 
-        V = np.eye(M - 1, M)  # Simplex vertices
+        def F(X):
+            # complete each simplex point
+            X_full = np.hstack([X, 1 - np.sum(X, axis=1, keepdims=True)])
+            h = beta * np.log(np.maximum(X_full @ L, 1e-100))
+            return np.prod(np.exp(Nt * h), axis=1)[None, :]
 
-        def f(x):
-            # Complete the simplex point
-            x_full = np.append(x, 1 - np.sum(x))
-            Lx = x_full @ L
-            h = beta * np.log(np.maximum(Lx, 1e-100))
-            return np.prod(np.exp(Nt * h))
-
-        Q, _ = _grnmol(f, V, order, atol)
+        Q = _grnmol_vec(F, M - 1, order, atol)
         if len(Q) > 0:
             Gn = Q[-1] * np.exp(
                 gammaln(1 + np.sum(N) + M - 1) - np.sum(gammaln(1 + N))
@@ -516,24 +543,29 @@ def pfqn_cub(
         vmax = Nt * 10
         dv = vmax / steps
 
-        V = np.eye(M - 1, M)
+        # Lx(v) = x_full @ (L v + Z) = v (x_full @ L) + Z, so the integrand is
+        # evaluated for a whole chunk of v at once; the sum stops at the same v
+        vgrid = np.arange(0, vmax + dv, dv)
+        chunk = 256
+        for c0 in range(0, vgrid.size, chunk):
+            vs = vgrid[c0:c0 + chunk]
 
-        for v_val in np.arange(0, vmax + dv, dv):
-            Lv = L * v_val + np.tile(Z, (M, 1))
-
-            def f(x):
-                x_full = np.append(x, 1 - np.sum(x))
-                Lx = x_full @ Lv
+            def F(X):
+                X_full = np.hstack([X, 1 - np.sum(X, axis=1, keepdims=True)])
+                Lx = vs[:, None, None] * (X_full @ L)[None, :, :] + Z[None, None, :]
                 h = beta * np.log(np.maximum(Lx, 1e-100))
-                return np.exp(np.sum(Nt * h))
+                return np.exp(np.sum(Nt * h, axis=2))
 
-            Q, _ = _grnmol(f, V, order, atol)
-            if len(Q) > 0:
-                dG = np.exp(-v_val) * (v_val ** (M - 1)) * Q[-1] * dv
+            Qlast = _grnmol_vec(F, M - 1, order, atol)
+            stop = False
+            for v_val, q in zip(vs, Qlast):
+                dG = np.exp(-v_val) * (v_val ** (M - 1)) * q * dv
                 Gn += dG
-
                 if v_val > 0 and Gn > 0 and dG / Gn < atol:
+                    stop = True
                     break
+            if stop:
+                break
 
         Gn *= np.exp(-np.sum(_factln(N)))
 
@@ -610,7 +642,8 @@ def pfqn_mci(
 
     # Handle empty or trivial cases
     if D.size == 0 or np.sum(D) < 1e-4:
-        lGn = -np.sum(_factln(N)) + np.sum(N * np.log(np.sum(Z)))
+        # MATLAB: sum(N.*log(sum(Z,1))), i.e. the per-class think time log(Z_r)
+        lGn = -np.sum(_factln(N)) + np.sum(N * np.log(Z))
         G = np.exp(lGn)
         return float(G), float(lGn), np.array([])
 

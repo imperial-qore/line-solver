@@ -267,7 +267,7 @@ classdef ParamEstimator < handle
                 case 'ekf'
                     desc = 'RespT (per-class) + Util (aggregate). Sequential/recursive estimation.';
                 case 'mcmc'
-                    desc = 'QLen (aggregate). Gibbs sampling with MCMC. Open/mixed via closed equivalence.';
+                    desc = 'QLen (per-class, or aggregate shared equally by the classes). Gibbs sampling with MCMC. Open/mixed via closed equivalence.';
                 case 'mle'
                     desc = 'ArvR (per-class) + RespT (per-class) + Util (aggregate)';
                 case 'mlps'

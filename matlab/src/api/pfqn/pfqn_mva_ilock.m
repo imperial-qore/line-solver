@@ -31,10 +31,13 @@ function [XN,QN,UN,CN,lGN] = pfqn_mva_ilock(L,N,Z,mi,IL)
 % the recursion has to carry per-class queue lengths that PFQN_MVA does not
 % need. Pass an empty IL to PFQN_MVA instead.
 %
-% The discounted arrival-instant queue is floored at the in-service component,
-% as in lqns MVA::queueOnly_adjusted, so the correction damps itself out as a
-% station saturates. That is a self-limiting guard, NOT a hard capacity test:
-% sum_s XN(s)*L(i,s) <= mi(i) is still asserted nowhere.
+% The discount splits each class's queue at the in-service component, as lqns
+% MVA::queueOnly_adjusted does: the queue-only part max(ILw*Qc-Uc, 0) is floored
+% at zero, and the in-service part is discounted on its own as ILw*Uc. Flooring
+% the whole term at Uc instead cancelled the correction wherever a class holds
+% one customer (Qc == Uc), i.e. every task-layer chain (BUGS.md BUG-103).
+% A level whose full discount would take a station past mi(i) applies only the
+% feasible fraction of it (BUG-107).
 % See git show 8bad654e7:_kb/log.md.
 %
 % Copyright (c) 2012-2026, Imperial College London
@@ -101,55 +104,66 @@ totpop=prod(N+1);
 ctr=totpop;
 Q=zeros(totpop,M);
 Qc=zeros(totpop,M,R); % per-class queue lengths, needed by the interlock
-Uc=zeros(totpop,M,R); % per-class in-service component, the interlock's floor
+Uc=zeros(totpop,M,R); % per-class in-service component, where the interlock splits each queue
 currentpop=2;
 
 n=zeros(1,R);
 n(1,firstnonempty)=1;
 while ctr % for each population
-    s=1;
-    while s <= R
-        pos_n_1s=0;
-        if n(s)>0
-            n(s) = n(s)-1;
-            pos_n_1s= n(R);
-            w=1;
-            while w <= R-1
-                pos_n_1s = pos_n_1s + n(w)*prods(w);
-                w=w+1;
-            end % while w <= R-1
-            n(s) = n(s)+1;
-        end % if
-        CNtot=0;
-        i=1;
-        while i <= M
-            Lis=L(i,s);
-            qarv=0;
-            r=1;
-            while r <= R
-                % In-service protection, as in lqns MVA::queueOnly_adjusted:
-                % the discount bites on the WAITING part only, never on the job
-                % already in service. As a station saturates, Uc approaches Qc
-                % and the correction damps itself out, which is what keeps the
-                % interlocked rates near the station's capacity.
-                qarv=qarv+max(ILw(s,r)*Qc(1+pos_n_1s,i,r), Uc(1+pos_n_1s,i,r));
-                r=r+1;
+    % Arrival-instant queues seen at this level, in full and discounted. The
+    % discount follows lqns MVA::queueOnly_adjusted: the queue-only part
+    % max(ILw*Qc-Uc, 0) floored at zero plus the in-service part ILw*Uc.
+    qfull=zeros(M,R);
+    qdisc=zeros(M,R);
+    for s=1:R
+        if n(s)==0
+            continue
+        end
+        n(s) = n(s)-1;
+        pos_n_1s= n(R);
+        for w=1:R-1
+            pos_n_1s = pos_n_1s + n(w)*prods(w);
+        end
+        n(s) = n(s)+1;
+        for i=1:M
+            for r=1:R
+                qc=Qc(1+pos_n_1s,i,r);
+                uc=Uc(1+pos_n_1s,i,r);
+                qfull(i,s)=qfull(i,s)+qc;
+                qdisc(i,s)=qdisc(i,s)+max(ILw(s,r)*qc-uc, 0)+ILw(s,r)*uc;
             end
-            CN(i,s)=Lis*(mi(i)+qarv);
-            CNtot=CNtot+CN(i,s);
-            i=i+1;
-        end % while i <= M
-        XN(s)=n(s)/(Z(s)+CNtot);
-        i=1;
-        while i <= M
+        end
+    end
+    % THE DISCOUNT MAY NOT TAKE A STATION PAST ITS CAPACITY. Each class removes
+    % the interlocked share of the others, in service included, and when two
+    % classes do it to each other at once the recursion stops satisfying
+    % Little's law at the station: two single-thread tasks on one PS processor
+    % reported it at Util 1.02, a throughput above the demand bound that lqsim
+    % sits on (BUGS.md BUG-107). The full discount is kept wherever it is
+    % feasible; otherwise this level takes the largest fraction theta of it that
+    % keeps every station within its servers. theta = 0 is the arrival theorem.
+    [XN,CN,Ulev]=ilockLevel(1);
+    if any(Ulev > mi(:) * (1 + 1e-12))
+        lo=0; hi=1;
+        for it=1:60
+            mid=(lo+hi)/2;
+            [~,~,Umid]=ilockLevel(mid);
+            if any(Umid > mi(:) * (1 + 1e-12))
+                hi=mid;
+            else
+                lo=mid;
+            end
+        end
+        [XN,CN]=ilockLevel(lo);
+    end
+    for s=1:R
+        for i=1:M
             QN(i,s)=XN(s)*CN(i,s);
             Q(currentpop,i)=Q(currentpop,i)+QN(i,s);
             Qc(currentpop,i,s)=QN(i,s);
             Uc(currentpop,i,s)=XN(s)*L(i,s);
-            i=i+1;
-        end % while i <= M
-        s=s+1;
-    end % while s <= R
+        end
+    end
     s=R;
     while s>0 && (n(1,s)==N(s)) || s>firstnonempty
         s=s-1;
@@ -178,4 +192,16 @@ end
 if M < M_original
     [QN, UN, CN] = pfqn_expand(QN, UN, CN, mapping, M_original);
 end
+
+    function [Xl,Cl,Ul] = ilockLevel(theta)
+        % throughput, residence and station utilization of the current level
+        % with a fraction THETA of the interlock discount applied
+        Xl=zeros(1,R);
+        Cl=zeros(M,R);
+        for ss=1:R
+            Cl(:,ss)=L(:,ss).*(mi(:)+qfull(:,ss)-theta*(qfull(:,ss)-qdisc(:,ss)));
+            Xl(ss)=n(ss)/(Z(ss)+sum(Cl(:,ss)));
+        end
+        Ul=L*Xl(:);
+    end
 end

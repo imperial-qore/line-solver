@@ -24,7 +24,8 @@
  *   3. one PH block per station, shared stations slowed by 1/(1+phitilde_s),
  *      routed by R, absorbing on return to the cache
  *   4. the two moments, hence d_i
- *   5. Z = sum_i (phi_i + d_i) / sum_i lambda_i (phi_i + pi_{i,0})
+ *   5. Z = sum_i (phi_i + d_i) / sum_i lambda_i, the paper's eq. (latency tot): the mean
+ *      latency over ALL read requests, a hit (pi_{i,j}) waiting zero
  *
  * Routing convention, as in MATLAB: index 0 is the outside (entry on a miss,
  * return to the cache on completion) and indices 1..S are the retrieval
@@ -67,7 +68,7 @@ inline bool is_shared_station(RetrievalStationType t) {
 /** Mirrors the [Z, d, phi, pi0] return list of the MATLAB function. */
 template <class T>
 struct RetrievalFpiLatencyResult {
-    T Z;                 ///< expected latency of the delayed-hit system
+    T Z;                 ///< expected latency per read request (hits wait zero) of the delayed-hit system
     std::vector<T> d;    ///< (n) mean delayed hits awaiting fetch, per item
     std::vector<T> phi;  ///< (n) delayed-hit ratio phi_i
     std::vector<T> pi0;  ///< (n) miss ratio pi_{i,0}
@@ -152,7 +153,7 @@ RetrievalFpiLatencyResult<T> retrieval_fpi_latency(const std::vector<int>& m,
         if ((station[s].type == RetrievalStationType::SIRO ||
              station[s].type == RetrievalStationType::FCFS) &&
             fsz[s] > 1)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"CacheRetrieval"},
                 "retrieval_fpi_latency: SIRO/FCFS retrieval stations require exponential "
                 "(single-phase) service");
     }
@@ -178,7 +179,7 @@ RetrievalFpiLatencyResult<T> retrieval_fpi_latency(const std::vector<int>& m,
             if (i == 0 || x > hi) hi = x;
         }
         if (hi - lo > 1e-9 * hi)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"CacheRetrieval"},
                 "retrieval_fpi_latency: SIRO/FCFS retrieval stations require class-independent "
                 "mean service rates");
     }
@@ -293,18 +294,18 @@ RetrievalFpiLatencyResult<T> retrieval_fpi_latency(const std::vector<int>& m,
         }
         M2 *= num_traits<T>::from_int(2);
         if (M1 == num_traits<T>::from_int(0))
-            throw NumericError("retrieval_fpi_latency: zero mean fetch period");
+            throw NumericError(ErrorKind{"Degenerate"}, "retrieval_fpi_latency: zero mean fetch period");
         out.d[i] = out.phi[i] * lambda[i] * M2 / (num_traits<T>::from_int(2) * M1);
     }
 
-    // step 5: the expected latency
+    // step 5: the expected latency over all read requests (paper eq. latency tot)
     T num = num_traits<T>::from_int(0), den = num_traits<T>::from_int(0);
     for (std::size_t i = 0; i < n; ++i) {
         num += out.phi[i] + out.d[i];
-        den += lambda[i] * (out.phi[i] + out.pi0[i]);
+        den += lambda[i];
     }
     if (den == num_traits<T>::from_int(0))
-        throw NumericError("retrieval_fpi_latency: no fetching traffic, the latency is undefined");
+        throw NumericError(ErrorKind{"Degenerate"}, "retrieval_fpi_latency: no read traffic, the latency is undefined");
     out.Z = num / den;
     return out;
 }

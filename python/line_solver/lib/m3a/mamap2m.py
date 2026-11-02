@@ -205,10 +205,7 @@ def mamap2m_fit_fb_multiclass(map_: Sequence[np.ndarray], p: Sequence[float],
             hv[base] = -2.0 / F[c] * fw
             hv[base + 1] = -2.0 / B[c] * bw
 
-        x0 = np.empty(n)
-        x0[0::2] = F
-        x0[1::2] = B
-        x = solve_qp(H, hv, A, b, Aeq, beq, lb=1e-6, ub=1e6, x0=x0)
+        x = solve_qp(H, hv, A, b, Aeq, beq, lb=1e-6, ub=1e6)
         for c in range(k):
             for j in range(3):
                 q[j, c] = x[c * 2] * q_f[j, c] + x[c * 2 + 1] * q_b[j, c] + q_0[j, c]
@@ -247,7 +244,7 @@ def _solve_single(q_x: np.ndarray, q_0: np.ndarray, target: np.ndarray,
     for c in range(k):
         H[c, c] = 2.0 / target[c] ** 2 * weights[c]
         h[c] = -2.0 / target[c] * weights[c]
-    return solve_qp(H, h, A, b, Aeq, beq, lb=1e-6, ub=1e6, x0=np.asarray(target, float).copy())
+    return solve_qp(H, h, A, b, Aeq, beq, lb=1e-6, ub=1e6)
 
 
 def mamap2m_fit_gamma_fb(M1: float, M2: float, M3: float, GAMMA: float,

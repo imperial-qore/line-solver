@@ -100,7 +100,11 @@ try
         L = [];
         U = [];
     end
-catch
+catch ME
+    % ilu's own breakdown (zero pivot) falls back to Jacobi; any other error is a fault
+    if ~startsWith(ME.identifier, 'MATLAB:ilu')
+        rethrow(ME);
+    end
     L = [];
     U = [];
 end

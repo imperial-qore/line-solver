@@ -19,6 +19,15 @@ public final class Mmap_sample {
      * Generates samples of inter-arrival times and event types from a MMAP.
      */
     public static Ret.mamMMAPSample mmap_sample(MatrixCell MMAP, long n, Random random) {
+        return mmap_sample(MMAP, n, null, random);
+    }
+
+    /**
+     * Generates samples of inter-arrival times and event types from a MMAP,
+     * starting from the initial phase distribution pi (1 x order). A null pi
+     * starts from the stationary embedded distribution, as m3a mmap_sample.m.
+     */
+    public static Ret.mamMMAPSample mmap_sample(MatrixCell MMAP, long n, Matrix pi, Random random) {
         Matrix D0 = MMAP.get(0);
         Matrix D1 = MMAP.get(1);
         int C = MMAP.size() - 2;
@@ -54,7 +63,7 @@ public final class Mmap_sample {
             }
         } else {
             int nphases = D0.getNumCols();
-            Matrix pie = Map_pie.map_pie(D0, D1);
+            Matrix pie = (pi != null) ? pi : Map_pie.map_pie(D0, D1);
             int currentState = pie.getNumRows();
             double sum = 0.0;
             double r = random.nextDouble();

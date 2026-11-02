@@ -8,7 +8,7 @@
  % @brief Returns the aggregated initial state of the network
  %
  % @details
- % This function extracts and aggregates the initial state of all stateful
+ % Extracts and aggregates the initial state of all stateful
  % nodes in the network.
  %
  % @par Syntax:

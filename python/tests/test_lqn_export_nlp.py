@@ -76,6 +76,9 @@ def forked(d1=0.30, d2=0.15, nclient=3, host=float('inf'), quorum=None,
     S.add_precedence(ActivityPrecedence.AndFork(head, [b1, b2]))
     if join:
         S.add_precedence(ActivityPrecedence.AndJoin([b1, b2], tail, quorum))
+    else:
+        # tail must stay reachable (getStruct refuses an orphan), so only b1 leads to it and the branches never meet
+        S.add_precedence(ActivityPrecedence.Serial(b1, tail))
     return m
 
 

@@ -63,7 +63,7 @@ T fj_rmax_erlang(unsigned K, unsigned k, const T& lambda, const T& mu) {
 
     const T mean_service = kt / mu;
     const T rho = lambda * mean_service;
-    if (rho >= one) throw NumericError("fj_rmax_erlang: unstable system, rho >= 1");
+    if (rho >= one) throw NumericError(ErrorKind{"Instability"}, "fj_rmax_erlang: unstable system, rho >= 1");
 
     const T cv2 = one / kt;
     const T R_single = mean_service * (one + rho * (one + cv2) / (two * (one - rho)));
@@ -92,7 +92,7 @@ T fj_rmax_erlang(unsigned K, unsigned k, const T& lambda, const T& mu) {
             [&](const T& t) { return T(one - num_pow_int(detail::erlang_cdf(t, k_resp, mu_resp), K)); },
             num_traits<T>::from_int(0), upper);
     } else {
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "fj_rmax_erlang: only K = 2 has a closed form; any other branch count needs a "
             "quadrature of the fitted Erlang response-time CDF and therefore transcendental "
             "arithmetic");

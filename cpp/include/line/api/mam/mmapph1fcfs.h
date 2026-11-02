@@ -168,7 +168,7 @@ AgeProcess<T> build(const Mmap<T>& arrival, const std::vector<PhService<T>>& svc
         beta[k] = ph_equilibrium(svc[k]);
         for (std::size_t i = 0; i < a.Nsk[k]; ++i)
             for (std::size_t j = 0; j < a.Nsk[k]; ++j) mu[k] -= beta[k][i] * svc[k].S(i, j);
-        if (!(mu[k] > zero)) throw NumericError("mmapph1fcfs: a service law has zero rate");
+        if (!(mu[k] > zero)) throw NumericError(ErrorKind{"Degenerate"}, "mmapph1fcfs: a service law has zero rate");
         a.rho += lambda[k] / mu[k];
     }
 
@@ -319,7 +319,7 @@ std::vector<StDistrPh<T>> mmapph1fcfs_stdistr_ph(const Mmap<T>& arrival,
     for (std::size_t i = 0; i < n; ++i)
         if (num_traits<T>::to_double(vv[i]) > precision) nz.push_back(i);
     if (nz.empty())
-        throw NumericError("mmapph1fcfs_stdistr_ph: the age density has empty support");
+        throw NumericError(ErrorKind{"Degenerate"}, "mmapph1fcfs_stdistr_ph: the age density has empty support");
 
     std::vector<StDistrPh<T>> out(K);
     for (std::size_t k = 0; k < K; ++k) {
@@ -327,7 +327,7 @@ std::vector<StDistrPh<T>> mmapph1fcfs_stdistr_ph(const Mmap<T>& arrival,
         T norm = zero;
         for (std::size_t i = 0; i < n; ++i) norm += a.pi0[i] * clo[i];
         if (!(num_traits<T>::to_double(norm) > 0.0))
-            throw NumericError("mmapph1fcfs_stdistr_ph: class " + std::to_string(k + 1) +
+            throw NumericError(ErrorKind{"Degenerate"}, "mmapph1fcfs_stdistr_ph: class " + std::to_string(k + 1) +
                                " carries no sojourn-time mass");
         // cl = -T clo / (pi0 clo)
         const std::vector<T> Tclo = mulvec(a.T_, clo);

@@ -360,7 +360,7 @@ def marie_multi(L, N, Z=None, scv=None, tol=1e-8, maxiter=1000):
                 isPF = False
                 break
     if isPF:
-        XN, CN, QN, UN, RN, TN, AN = pfqn_mva(L, N, Z)
+        XN, CN, QN, UN, RN, TN, AN, _ = pfqn_mva(L, N, Z)
         return (np.ravel(XN).astype(float), np.asarray(QN, float),
                 np.asarray(UN, float), np.asarray(CN, float), 0, [])
 

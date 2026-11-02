@@ -5,10 +5,12 @@
  * Q(n-1_s,i) by a per-class weighted sum, so the recursion has to carry per-class queue
  * lengths that {@link Pfqn_mva} does not need. Closed single-server models only.
  *
- * The discounted arrival-instant queue is floored at the in-service component, as in lqns
- * MVA::queueOnly_adjusted, so the correction damps itself out as a station saturates. That
- * is a self-limiting guard, NOT a hard capacity test: sum_s XN(s)*L(i,s) &lt;= mi(i) is
- * still asserted nowhere. See git show 8bad654e7:_kb/log.md.
+ * The discount splits each class's queue at the in-service component, as lqns
+ * MVA::queueOnly_adjusted does: the queue-only part max(ILw*Qc-Uc, 0) is floored at zero,
+ * and the in-service part is discounted on its own as ILw*Uc. Flooring the whole term at Uc
+ * instead cancelled the correction wherever a class holds one customer (Qc == Uc), i.e. every
+ * task-layer chain (BUGS.md BUG-103). A level whose full discount would take a station past
+ * mi(i) applies only the feasible fraction of it (BUG-107).
  *
  * @since LINE 3.0
  */
@@ -117,7 +119,7 @@ public final class Pfqn_mva_ilock {
         double ctr = totpop;
         Matrix Q = new Matrix((int) totpop, M);
         Matrix[] Qc = new Matrix[R]; // per-class queue lengths, needed by the interlock
-        Matrix[] Uc = new Matrix[R]; // per-class in-service component, the interlock's floor
+        Matrix[] Uc = new Matrix[R]; // per-class in-service component, where the interlock splits each queue
         for (int r = 0; r < R; r++) {
             Qc[r] = new Matrix((int) totpop, M);
             Uc[r] = new Matrix((int) totpop, M);
@@ -127,50 +129,64 @@ public final class Pfqn_mva_ilock {
         Matrix n = new Matrix(1, R);
         n.set(0, firstNonEmpty, 1);
         while (ctr > 0) {
-            int s = 0;
-            while (s < R) {
-                int pos_n_1s = 0;
-                if (n.get(0, s) > 0) {
-                    n.set(0, s, n.get(0, s) - 1);
-                    pos_n_1s = (int) n.get(0, R - 1);
-                    // for w=1:R-1
-                    int w = 0;
-                    while (w < R - 1) {
-                        pos_n_1s = (int) (pos_n_1s + n.get(0, w) * prods.get(0, w));
-                        w++;
-                    }
-                    n.set(0, s, n.get(0, s) + 1);
+            // Arrival-instant queues seen at this level, in full and discounted, as lqns
+            // MVA::queueOnly_adjusted splits them: the queue-only part max(ILw*Qc-Uc, 0)
+            // floored at zero plus the in-service part ILw*Uc.
+            double[][] qfull = new double[M][R];
+            double[][] qdisc = new double[M][R];
+            for (int s = 0; s < R; s++) {
+                if (n.get(0, s) <= 0) continue;
+                n.set(0, s, n.get(0, s) - 1);
+                int pos_n_1s = (int) n.get(0, R - 1);
+                for (int w = 0; w < R - 1; w++) {
+                    pos_n_1s = (int) (pos_n_1s + n.get(0, w) * prods.get(0, w));
                 }
-                double CNtot = 0.0;
-                int i = 0;
-                // Compute the residence times. Compute the total residence time as well to avoid another iteration
-                // through all the stations.
-                while (i < M) {
-                    double Lis = L_reduced.get(i, s);
-                    double qarv = 0.0;
+                n.set(0, s, n.get(0, s) + 1);
+                for (int i = 0; i < M; i++) {
                     for (int r = 0; r < R; r++) {
-                        // In-service protection, as in lqns MVA::queueOnly_adjusted: the
-                        // discount bites on the WAITING part only, never on the job already
-                        // in service, so it damps itself out as the station saturates.
-                        qarv += Math.max(ILw.get(s, r) * Qc[r].get(pos_n_1s, i), Uc[r].get(pos_n_1s, i));
+                        double qc = Qc[r].get(pos_n_1s, i);
+                        double uc = Uc[r].get(pos_n_1s, i);
+                        qfull[i][s] += qc;
+                        qdisc[i][s] += Math.max(ILw.get(s, r) * qc - uc, 0.0) + ILw.get(s, r) * uc;
                     }
-                    CN.set(i, s, Lis * (mi.get(0, i) + qarv));
-                    CNtot += CN.get(i, s);
-                    i++;
                 }
-                // Compute the throughput for class s
+            }
+            // THE DISCOUNT MAY NOT TAKE A STATION PAST ITS CAPACITY. Two classes that each remove
+            // the other's interlocked share, in service included, break Little's law at the
+            // station: two single-thread tasks on one PS processor reported Util 1.02, a
+            // throughput above the demand bound lqsim sits on (BUGS.md BUG-107). The full discount
+            // is kept where feasible, else the largest feasible fraction of it.
+            double theta = 1.0;
+            if (ilockLevelInfeasible(1.0, n, L_reduced, Z, mi, qfull, qdisc, M, R)) {
+                double lo = 0.0, hi = 1.0;
+                for (int it = 0; it < 60; it++) {
+                    double mid = 0.5 * (lo + hi);
+                    if (ilockLevelInfeasible(mid, n, L_reduced, Z, mi, qfull, qdisc, M, R)) {
+                        hi = mid;
+                    } else {
+                        lo = mid;
+                    }
+                }
+                theta = lo;
+            }
+            for (int s = 0; s < R; s++) {
+                double CNtot = 0.0;
+                for (int i = 0; i < M; i++) {
+                    CN.set(i, s, L_reduced.get(i, s)
+                            * (mi.get(0, i) + qfull[i][s] - theta * (qfull[i][s] - qdisc[i][s])));
+                    CNtot += CN.get(i, s);
+                }
                 XN.set(0, s, n.get(0, s) / (Z.get(0, s) + CNtot));
-                i = 0;
-                // Compute the queue lengths
-                while (i < M) {
+            }
+            for (int s = 0; s < R; s++) {
+                for (int i = 0; i < M; i++) {
                     QN.set(i, s, XN.get(0, s) * CN.get(i, s));
                     Q.set(currentpop, i, Q.get(currentpop, i) + QN.get(i, s));
                     Qc[s].set(currentpop, i, QN.get(i, s));
                     Uc[s].set(currentpop, i, XN.get(0, s) * L_reduced.get(i, s));
-                    i++;
                 }
-                s++;
             }
+            int s;
             s = R - 1;
             while ((s >= 0 && (n.get(0, s) == N.get(0, s))) || s > firstNonEmpty) {
                 s--;
@@ -230,5 +246,31 @@ public final class Pfqn_mva_ilock {
         }
 
         return new Ret.pfqnMVA(XN, QN, UN, CN, lGN);
+    }
+
+    /**
+     * Whether a population level, with a fraction THETA of the interlock discount applied, would
+     * take some station past its capacity mi (BUG-107).
+     */
+    private static boolean ilockLevelInfeasible(double theta, Matrix n, Matrix L, Matrix Z, Matrix mi,
+                                                double[][] qfull, double[][] qdisc, int M, int R) {
+        double[] X = new double[R];
+        for (int s = 0; s < R; s++) {
+            double tot = Z.get(0, s);
+            for (int i = 0; i < M; i++) {
+                tot += L.get(i, s) * (mi.get(0, i) + qfull[i][s] - theta * (qfull[i][s] - qdisc[i][s]));
+            }
+            X[s] = n.get(0, s) / tot;
+        }
+        for (int i = 0; i < M; i++) {
+            double u = 0.0;
+            for (int s = 0; s < R; s++) {
+                u += X[s] * L.get(i, s);
+            }
+            if (u > mi.get(0, i) * (1.0 + 1e-12)) {
+                return true;
+            }
+        }
+        return false;
     }
 }

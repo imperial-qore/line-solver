@@ -44,7 +44,7 @@ Mmpp2FitResult<T> mmpp2_fit4(const T& mean, const T& scv, const T& skew, const T
     const T three = num_traits<T>::from_int(3);
 
     if (skew == -one)
-        throw InputError("mmpp2_fit4: skew = -1 (automatic third moment) is not supported");
+        throw InputError(ErrorKind{"Argument"}, "mmpp2_fit4: skew = -1 (automatic third moment) is not supported");
     if (scv == num_traits<T>::from_int(0)) throw InputError("mmpp2_fit4: zero SCV");
     const T rho0 = (one - one / scv) / two;
     if (rho0 == num_traits<T>::from_int(0))

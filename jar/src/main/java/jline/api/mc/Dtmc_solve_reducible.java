@@ -57,6 +57,16 @@ public final class Dtmc_solve_reducible {
      */
     public static Pair<Matrix, List<List<Integer>>> dtmc_solve_reducible(
             Matrix P, Matrix pin, Map<String, Object> options) {
+        DtmcSolveReducibleResult full = solveReducible(P, pin, options);
+        return new Pair<Matrix, List<List<Integer>>>(full.pi, full.scc);
+    }
+
+    /**
+     * Core of dtmc_solve_reducible.m returning every MATLAB output
+     * (pi, pis, pi0, scc, isrec, Pl, pil).
+     */
+    private static DtmcSolveReducibleResult solveReducible(
+            Matrix P, Matrix pin, Map<String, Object> options) {
         Pair<int[], boolean[]> sccInfo = stronglyconncomp(P);
         int[] scc = sccInfo.getLeft();
         boolean[] isrec = sccInfo.getRight();
@@ -68,12 +78,18 @@ public final class Dtmc_solve_reducible {
         int numSCC = maxScc + 1;
 
         if (numSCC == 1) {
+            // MATLAB: pi = dtmc_solve(P); pis = pi; pi0 = []; Pl = P; pil = pi
             Matrix piResult = Dtmc_solve.dtmc_solve(P);
             List<Integer> all = new ArrayList<Integer>();
             for (int i = 0; i < P.getNumRows(); i++) all.add(i);
             List<List<Integer>> sccList = new ArrayList<List<Integer>>();
             sccList.add(all);
-            return new Pair<Matrix, List<List<Integer>>>(piResult, sccList);
+            List<Matrix> pisList = new ArrayList<Matrix>();
+            pisList.add(piResult);
+            List<Boolean> isrecList = new ArrayList<Boolean>();
+            isrecList.add(Boolean.valueOf(isrec.length > 0 ? isrec[0] : true));
+            return new DtmcSolveReducibleResult(piResult, pisList, new Matrix(0, 0), sccList,
+                    isrecList, P, piResult);
         }
 
         // Create lumped transition matrix
@@ -209,10 +225,22 @@ public final class Dtmc_solve_reducible {
             if (!isrec[i]) transientStates.add(i);
         }
         if (transientStates.size() == 1 && pin == null) {
-            return new Pair<Matrix, List<List<Integer>>>(pis.get(transientStates.get(0)), sccIdx);
+            piResult = pis.get(transientStates.get(0));
         }
 
-        return new Pair<Matrix, List<List<Integer>>>(piResult, sccIdx);
+        // MATLAB: pi0 = eye(numSCC) (one lumped initial distribution per SCC) and
+        // pil(i,:) = pi0(i,:)*PI, i.e. pil = PI.
+        Matrix pi0 = Matrix.eye(numSCC);
+        Matrix pil = new Matrix(numSCC, numSCC);
+        for (int i = 0; i < numSCC; i++) {
+            for (int j = 0; j < numSCC; j++) {
+                pil.set(i, j, PI.get(i, j));
+            }
+        }
+        List<Boolean> isrecList = new ArrayList<Boolean>();
+        for (int i = 0; i < numSCC; i++) isrecList.add(Boolean.valueOf(isrec[i]));
+
+        return new DtmcSolveReducibleResult(piResult, pis, pi0, sccIdx, isrecList, Pl, pil);
     }
 
     public static Pair<Matrix, List<List<Integer>>> dtmc_solve_reducible(Matrix P) {
@@ -224,21 +252,15 @@ public final class Dtmc_solve_reducible {
     }
 
     /**
-     * Full version that returns all computed values.
+     * Full-output form of dtmc_solve_reducible.m: (pi, pis, pi0, scc, isrec, Pl, pil).
+     * pis holds one row per SCC (the limiting distribution when the chain starts in that
+     * SCC), pi0 is the identity over the lumped chain, Pl the lumped stochastic matrix
+     * and pil = pi0 * PI its limiting matrix. For an irreducible chain pis = [pi],
+     * pi0 is empty, Pl = P and pil = pi.
      */
     public static DtmcSolveReducibleResult dtmc_solve_reducible_full(
             Matrix P, Matrix pin, Map<String, Object> options) {
-        Pair<Matrix, List<List<Integer>>> r = dtmc_solve_reducible(P, pin, options);
-        Matrix pi = r.getLeft();
-        List<List<Integer>> scc = r.getRight();
-
-        List<Matrix> pis = new ArrayList<Matrix>();
-        pis.add(pi);
-
-        List<Boolean> isrec = new ArrayList<Boolean>();
-        for (int i = 0; i < scc.size(); i++) isrec.add(true);
-
-        return new DtmcSolveReducibleResult(pi, pis, Matrix.zeros(1, 1), scc, isrec, P, pi);
+        return solveReducible(P, pin, options);
     }
 
     public static DtmcSolveReducibleResult dtmc_solve_reducible_full(Matrix P) {
@@ -372,7 +394,7 @@ public final class Dtmc_solve_reducible {
             Matrix V = eigs.vectors;
             try {
                 V.inv();
-            } catch (Exception e) {
+            } catch (jline.io.LineNumericalException e) {
                 return computeLimitingMatrixPowerMethod(P);
             }
         } catch (Exception e) {

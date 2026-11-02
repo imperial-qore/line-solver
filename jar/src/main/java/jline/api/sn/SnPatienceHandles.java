@@ -72,13 +72,141 @@ public final class SnPatienceHandles {
     }
 
     /**
+     * The by-name refusal of a reneging patience that is not a Markovian law at
+     * station {@code ist}, class {@code r}, or "" when there is none. The
+     * analytical solvers read the patience through its (D0,D1) pair, which the
+     * struct carries for a Markovian law only; a Det, Gamma, Lognormal, Pareto,
+     * Uniform or Weibull patience is REFUSED, never replaced by an exponential
+     * of the same mean. SolverMAM, SolverMVA and SolverFluid raise this sentence
+     * in the gate and in the run. Twin of MATLAB {@code sn_patience_refusal.m}.
+     *
+     * @param sn  the network struct
+     * @param ist station index
+     * @param r   class index
+     * @return the refusal sentence, or ""
+     */
+    public static String refusal(NetworkStruct sn, int ist, int r) {
+        if (sn == null || sn.impatienceClass == null || sn.stations == null || sn.jobclasses == null
+                || ist < 0 || ist >= sn.stations.size() || r < 0 || r >= sn.jobclasses.size()) {
+            return "";
+        }
+        Station station = sn.stations.get(ist);
+        JobClass jobClass = sn.jobclasses.get(r);
+        Map<JobClass, ImpatienceType> clsMap = sn.impatienceClass.get(station);
+        if (clsMap == null || clsMap.get(jobClass) != ImpatienceType.RENEGING) {
+            return "";
+        }
+        if (sn.impatienceProc != null && sn.impatienceProc.get(station) != null) {
+            MatrixCell pair = sn.impatienceProc.get(station).get(jobClass);
+            if (pair != null && pair.size() >= 2 && pair.get(0) != null && pair.get(1) != null) {
+                return "";
+            }
+        }
+        double mu = 0.0;
+        if (sn.impatienceMu != null && sn.impatienceMu.get(station) != null) {
+            Matrix muM = sn.impatienceMu.get(station).get(jobClass);
+            if (muM != null && muM.length() > 0) {
+                mu = muM.get(0);
+            }
+        }
+        if (!(mu > 0)) {
+            return ""; // reneging declared with no law at all: nothing to name
+        }
+        ProcessType pt = null;
+        if (sn.impatienceType != null && sn.impatienceType.get(station) != null) {
+            pt = sn.impatienceType.get(station).get(jobClass);
+        }
+        return "The patience of this class is " + ProcessType.toText(pt) + ", not a Markovian law (the patience "
+                + "must be a Markovian law: Exp, Erlang, HyperExp, Coxian, APH or PH).";
+    }
+
+    /**
+     * {@link #refusal(NetworkStruct, int, int)} over every station-class pair.
+     *
+     * @param sn the network struct
+     * @return the first refusal sentence, or ""
+     */
+    public static String refusal(NetworkStruct sn) {
+        if (sn == null || sn.stations == null || sn.jobclasses == null) {
+            return "";
+        }
+        for (int i = 0; i < sn.stations.size(); i++) {
+            for (int r = 0; r < sn.jobclasses.size(); r++) {
+                String why = refusal(sn, i, r);
+                if (!why.isEmpty()) {
+                    return why;
+                }
+            }
+        }
+        return "";
+    }
+
+    /**
+     * The by-name refusal of a reneging patience that is not EXPONENTIAL at
+     * station {@code ist}, class {@code r}, or "" when there is none. The
+     * stricter twin of {@link #refusal(NetworkStruct, int, int)}, worded in the
+     * same shape, for the analyses that read the patience as one memoryless
+     * rate: SolverCTMC and SolverSSA, whose RENEGE event keeps no patience phase
+     * per waiting job, and SolverMVA method 'erlanga', the M/M/s/r+M chain.
+     * Callers append their own redirect. Twin of MATLAB
+     * {@code sn_patience_exp_refusal.m}.
+     *
+     * @param sn  the network struct
+     * @param ist station index
+     * @param r   class index
+     * @return the refusal sentence, or ""
+     */
+    public static String expRefusal(NetworkStruct sn, int ist, int r) {
+        if (sn == null || sn.impatienceClass == null || sn.impatienceType == null || sn.stations == null
+                || sn.jobclasses == null || ist < 0 || ist >= sn.stations.size() || r < 0
+                || r >= sn.jobclasses.size()) {
+            return "";
+        }
+        Station station = sn.stations.get(ist);
+        JobClass jobClass = sn.jobclasses.get(r);
+        Map<JobClass, ImpatienceType> clsMap = sn.impatienceClass.get(station);
+        if (clsMap == null || clsMap.get(jobClass) != ImpatienceType.RENEGING) {
+            return "";
+        }
+        Map<JobClass, ProcessType> typeMap = sn.impatienceType.get(station);
+        ProcessType pt = typeMap == null ? null : typeMap.get(jobClass);
+        if (pt == null || pt == ProcessType.EXP) {
+            return "";
+        }
+        return "The patience of this class is " + ProcessType.toText(pt) + ", not an exponential law (the "
+                + "patience must be an exponential law: Exp).";
+    }
+
+    /**
+     * {@link #expRefusal(NetworkStruct, int, int)} over every station-class pair.
+     *
+     * @param sn the network struct
+     * @return the first refusal sentence, or ""
+     */
+    public static String expRefusal(NetworkStruct sn) {
+        if (sn == null || sn.stations == null || sn.jobclasses == null) {
+            return "";
+        }
+        for (int i = 0; i < sn.stations.size(); i++) {
+            for (int r = 0; r < sn.jobclasses.size(); r++) {
+                String why = expRefusal(sn, i, r);
+                if (!why.isEmpty()) {
+                    return why;
+                }
+            }
+        }
+        return "";
+    }
+
+    /**
      * Build the patience handles of station {@code ist}, class {@code r}.
      *
      * @param sn  the network struct
      * @param ist station index
      * @param r   class index
      * @return the handles, or {@code null} when the station-class pair has no
-     *         reneging patience configured
+     *         Markovian reneging patience (a non-Markovian one is named by
+     *         {@link #refusal(NetworkStruct, int, int)})
      */
     public static Handles snPatienceHandles(NetworkStruct sn, int ist, int r) {
         if (sn == null || sn.impatienceClass == null) {
@@ -115,27 +243,10 @@ public final class SnPatienceHandles {
         }
 
         if (pair == null || pair.size() < 2 || pair.get(0) == null || pair.get(1) == null) {
-            if (rate <= 0) {
-                return null;
-            }
-            // Only the rate is on record, so the law is exponential by construction.
-            final double theta = rate;
-            return new Handles(new DoubleUnaryOperator() {
-                @Override
-                public double applyAsDouble(double t) {
-                    return Math.exp(-theta * t);
-                }
-            }, new DoubleUnaryOperator() {
-                @Override
-                public double applyAsDouble(double t) {
-                    return theta * Math.exp(-theta * t);
-                }
-            }, new DoubleUnaryOperator() {
-                @Override
-                public double applyAsDouble(double t) {
-                    return theta;
-                }
-            }, 1.0 / theta, true, theta);
+            // No (D0,D1) pair: a non-Markovian law (Det, Gamma, ...), which is
+            // refused by name (see refusal), never replaced by an exponential of
+            // the same mean as it was before 2026-10-22.
+            return null;
         }
 
         final Matrix D0 = pair.get(0);

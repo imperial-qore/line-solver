@@ -13,13 +13,16 @@ import jline.solvers.mva.SolverMVA;
 import jline.solvers.nc.SolverNC;
 import jline.solvers.ssa.SolverSSA;
 
+import jline.io.ErrorId;
+import jline.io.LineInputException;
+import jline.io.LineUnsupportedException;
 import static jline.io.InputOutput.line_error;
 import static jline.io.InputOutput.mfilename;
 
 /**
  * LINE solver - Java implementation equivalent to MATLAB LINE.m
  * <p>
- * This class serves as an alias for SolverAUTO and provides a static factory method
+ * Alias for SolverAUTO; provides a static factory method
  * for creating solver instances based on the chosen method, matching the MATLAB interface.
  * <p>
  * Copyright (c) 2012-2026, Imperial College London
@@ -291,9 +294,9 @@ public class LINE extends SolverAUTO {
             // Default fallback: the AUTO selection intents ('default', 'heur',
             // 'sim', 'fast', 'accurate', 'bound', ...) land here and are answered
             // by the auto solver. An UNRECOGNISED name must NOT: without this
-            // gate the branch accepted any string and silently returned a full
-            // answer from the auto solver, so 'nc.bogus' and a removed name like
-            // 'nc.mom' were indistinguishable from a supported method. Gate on
+            // gate the branch would accept any string and silently return a full
+            // answer from the auto solver, so 'nc.bogus' would be
+            // indistinguishable from a supported method. Gate on
             // the cross-solver vocabulary, which is the same list MATLAB's
             // LINE.m 'otherwise' branch checks.
             default:
@@ -301,7 +304,7 @@ public class LINE extends SolverAUTO {
                     options.method = "default";
                 }
                 if (!listValidOptions().get("allMethods").contains(options.method)) {
-                    line_error(mfilename(new Object() {
+                    line_error(ErrorId.unsupported("Method"), mfilename(new Object() {
                     }), "The '" + options.method + "' method is unsupported by this solver.");
                 }
                 return new LINE(model, options);
@@ -342,7 +345,7 @@ public class LINE extends SolverAUTO {
                 }
                 return lqnModel.getModel(0);
             } catch (Exception e) {
-                throw new RuntimeException("Failed to load LQN model from: " + filename, e);
+                throw new LineInputException(ErrorId.input("Format"), "Failed to load LQN model from: " + filename, e);
             }
         } else if (lowerFilename.endsWith(".jsim") || lowerFilename.endsWith(".jsimg") || lowerFilename.endsWith(".jsimw")) {
             // JSIM/JMT format - delegate to M2M.JSIM2LINE
@@ -354,7 +357,7 @@ public class LINE extends SolverAUTO {
                 }
                 return jsimModel;
             } catch (Exception e) {
-                throw new RuntimeException("Failed to load JSIM model from: " + filename, e);
+                throw new LineInputException(ErrorId.input("Format"), "Failed to load JSIM model from: " + filename, e);
             }
         } else if (lowerFilename.endsWith(".jmva")) {
             // JMVA format - delegate to M2M.JMVA2LINE
@@ -366,10 +369,10 @@ public class LINE extends SolverAUTO {
                 }
                 return jmvaModel;
             } catch (Exception e) {
-                throw new RuntimeException("Failed to load JMVA model from: " + filename, e);
+                throw new LineInputException(ErrorId.input("Format"), "Failed to load JMVA model from: " + filename, e);
             }
         } else {
-            throw new IllegalArgumentException("Unsupported file format: " + filename +
+            throw new LineUnsupportedException(ErrorId.unsupported("Format"), "Unsupported file format: " + filename +
                 ". Supported formats: .xml, .lqn, .lqnx (LQN), .jsim, .jsimg, .jsimw (JMT), .jmva (JMVA)");
         }
     }

@@ -171,7 +171,7 @@ Mmap<T> compress_or_refuse(const Mmap<T>& m) {
     if constexpr (num_traits<T>::has_transcendental) {
         return mmap_compress(m, MmapCompressMethod::MixtureOrder1);
     } else {
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_mam_traffic: the superposition passed config.space_max and must be compressed, "
             "which needs transcendental arithmetic (aph2_fit); raise space_max or run at double");
     }
@@ -250,14 +250,14 @@ void reject_opaque_node(const qn::NetworkStruct<T>& sn, std::size_t a, bool fj_a
         case qn::NodeType::Fork:
         case qn::NodeType::Join:
             if (fj_aware) return;
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Fork"},
                 std::string("solver_mam_traffic: node '") + sn.nodes[a].name +
                 "' is a Fork or a Join, which the plain traffic step has no branch for; the "
                 "fork-join variant is solver_mam_traffic_mmap, which synchronizes the join with "
                 "mmap_max");
         default: return;
     }
-    throw UnsupportedError(std::string("solver_mam_traffic: node '") + sn.nodes[a].name + "' is a " +
+    throw UnsupportedError(ErrorKind{"NodeType"}, std::string("solver_mam_traffic: node '") + sn.nodes[a].name + "' is a " +
                            what +
                            " node. The reference's node switch has no branch for it, so it emits "
                            "no outgoing link and every node downstream of it is described as "

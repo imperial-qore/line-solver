@@ -2,9 +2,6 @@ function stationStateAggr = sampleAggr(self, node, numEvents, markActivePassive)
 % SAMPLE = SAMPLEAGGR(NODE, NUMSAMPLES)
 
 
-% The trajectory is the C++ engine's; markActivePassive below is a rearrangement
-% of the event cell and applies to it unchanged.
-useCpp = isfield(self.options,'lang') && strcmp(self.options.lang,'cpp');
 
 if GlobalConstants.DummyMode
     stationStateAggr = NaN;
@@ -12,24 +9,35 @@ if GlobalConstants.DummyMode
 end
 
 if nargin<2 %~exist('node','var')
-    line_error(mfilename,'sampleAggr requires to specify a station.');
+    line_error('LINE:input:Argument', mfilename,'sampleAggr requires to specify a station.');
+end
+
+if nargin<4
+    markActivePassive = false;
 end
 
 %if exist('numsamples','var')
     %line_warning(mfilename,'SolveSSA does not support the numsamples parameter, use instead the samples option upon instantiating the solver.');
 %end
 
-if useCpp
-    stationStateAggr = CPPLINE.nodeSamplePath(self.name, self.model, self.options, ...
-        node, numEvents, true);
-else
+% A backend that samples the trajectory itself (lang='cpp') answers here; the
+% markActivePassive rearrangement below applies to its event cell unchanged.
+if nargin >= 3, args = {node, numEvents}; else, args = {node}; end
+[served, stationStateAggr] = LineBackend.serve(self, 'sampleAggr', args{:});
+if ~served
 options = self.getOptions;
+if strcmp(options.method,'mlmc')
+    error('LINE:MLMC:Getter','SSA MLMC estimates rewards; use getTranReward.');
+end
 switch options.method
     case {'default','serial'}
         options.samples = numEvents;
         options.force = true;
         options.method = 'serial'; % nrm does not support tran*
-        [~, tranSystemState, event] = self.runAnalyzer(options);
+        if ~isfield(options.config, 'warmupfrac') || isempty(options.config.warmupfrac)
+            options.config.warmupfrac = 0; % a sample path keeps its initial transient (ssa_warmupfrac)
+        end
+        [tranSystemState, event] = self.trajectory(options);
         sn = self.getStruct;
         isf = sn.nodeToStateful(node.index);
         [~,nir]=State.toMarginal(sn,sn.statefulToNode(isf),tranSystemState{1+isf});
@@ -51,7 +59,7 @@ switch options.method
         end       
         stationStateAggr.isaggregate = true;
     otherwise
-        line_error(mfilename,'sampleAggr is not available in SolverSSA with the chosen method.');
+        line_error('LINE:unsupported:Analysis', mfilename,'sampleAggr is not available in SolverSSA with the chosen method.');
 end
 end
 %stationStateAggr.t = [0; stationStateAggr.t(2:end)];

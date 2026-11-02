@@ -171,7 +171,7 @@ K = max(nmax + 8, 16);
 murows = local_rates(mu, subnet, K);
 rho = alpha ./ murows(:, end)';
 if max(rho) >= 1
-    line_error(mfilename, 'The subnetwork is not stable, its busy period is infinite.');
+    line_error('LINE:numerical:Instability', mfilename, 'The subnetwork is not stable, its busy period is infinite.');
 end
 while true
     lg = local_lgvec(alpha, local_rates(mu, subnet, K), K);
@@ -187,7 +187,7 @@ while true
     end
     K = 2*K;
     if K > 1e6
-        line_error(mfilename, 'The open busy period sum did not converge, the subnetwork is nearly saturated.');
+        line_error('LINE:numerical:Instability', mfilename, 'The open busy period sum did not converge, the subnetwork is nearly saturated.');
     end
 end
 end

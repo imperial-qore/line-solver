@@ -295,6 +295,28 @@ class TranResult:
         self.metric = metric
 
 
+class TranProbResult(tuple):
+    """(Pi_t, SSnode_a) of getTranProbAggr, as MATLAB's two outputs and the JAR's TranProbResult.
+
+    Pi_t is [t, pi_t], one row per time point; SSnode_a lists the per-class states the
+    columns of pi_t refer to. The parts also read by name: 'Pi_t', 'SSnode_a', and
+    't', 'prob', 'states' for the time grid, pi_t and SSnode_a.
+    """
+
+    def __new__(cls, Pi_t, SSnode_a):
+        return super().__new__(cls, (Pi_t, SSnode_a))
+
+    Pi_t = property(lambda self: tuple.__getitem__(self, 0))
+    SSnode_a = property(lambda self: tuple.__getitem__(self, 1))
+
+    def __getitem__(self, key):
+        if isinstance(key, str):
+            parts = {'Pi_t': self.Pi_t, 'SSnode_a': self.SSnode_a, 'states': self.SSnode_a,
+                     't': self.Pi_t[:, 0], 'prob': self.Pi_t[:, 1:]}
+            return parts[key]
+        return tuple.__getitem__(self, key)
+
+
 class NodeType(IntEnum):
     """Node types in a queueing network.
 
@@ -654,7 +676,7 @@ class SchedStrategy(IntEnum):
     OI = 38        # Order-independent (pass-and-swap specialization with empty/zero swap graph)
     PSJF = 39      # Preemptive Shortest Job First
     FB = 40        # Foreground-Background
-    LAS = 41       # Least Attained Service (the FB alias)
+    LAS = 40       # Least Attained Service: an ALIAS of FB (same value, `LAS is FB`), as in MATLAB; 41 stays unused
     LRPT = 42      # Longest Remaining Processing Time
     # appended, not slotted next to FCFSPR: 43 was the first id free in every
     # Python SchedStrategy when FCFSPI was added, and toID below is positional
@@ -727,8 +749,8 @@ _SCHED_FEATURE_BY_NAME = {
     'LPS': 'SchedStrategy_LPS',
     'PSJF': 'SchedStrategy_PSJF',
     'FB': 'SchedStrategy_FB',
-    # Least attained service is feedback scheduling; MATLAB defines LAS as an
-    # alias of FB, native python keeps a separate member.
+    # Least attained service is feedback scheduling; LAS is an alias of FB here
+    # as in MATLAB, so this key is only reached by the string 'LAS'.
     'LAS': 'SchedStrategy_FB',
     'LRPT': 'SchedStrategy_LRPT',
     'SETF': 'SchedStrategy_SETF',
@@ -768,9 +790,8 @@ class SchedStrategyType(IntEnum):
         answering it, because until 2026-09-17 they answered it separately and
         disagreed on eleven disciplines.
 
-        `RAND` and `LAS` are classified here but not in MATLAB, which has no
-        RAND member and spells LAS as the same id as FB; native python declares
-        all four, so both aliases need naming.
+        `RAND` is classified here but not in MATLAB, which has no RAND member.
+        `LAS` is an alias of FB in both, so its entry is only reached by name.
 
         Raises ValueError on a discipline no Queue accepts (the node markers
         EXT, FORK, JOIN and REF), as MATLAB raises there.
@@ -992,7 +1013,7 @@ class GlobalConstants:
     FineTol = 1e-8  # Match MATLAB's default
     Immediate = 1e8  # 1/FineTol - large but finite rate for immediate service (matches MATLAB)
     MaxInt = 2**31 - 1
-    Version = "3.0.8"
+    Version = "3.0.9"
     DummyMode = False
     # Latch for the once-per-session library attribution printed by the solvers
     # (mirrors MATLAB GlobalConstants and jline.lang.GlobalConstants).

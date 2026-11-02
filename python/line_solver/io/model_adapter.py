@@ -31,6 +31,7 @@ from dataclasses import dataclass
 from ..api.io.logging import line_warning
 from ..api.sn.network_struct import NodeType
 from ..api.sn.transforms import get_chain_for_class
+from line_solver.api.io.errors import LineInputError, LineInternalError, LineUnsupportedError, LineUnsupportedValueError
 
 
 @dataclass
@@ -86,6 +87,10 @@ class TaggedModelResult:
     """Result of tagging a chain for response time analysis."""
     model: Any  # Tagged model
     tagged_job: Any  # Tagged job class
+
+    def __iter__(self):
+        # unpacks as MATLAB's [taggedModel, taggedJob] = ModelAdapter.tagChain(...)
+        return iter((self.model, self.tagged_job))
 
 
 @dataclass
@@ -148,8 +153,8 @@ class ModelAdapter:
         # routing over the original (pre-augmentation) class set, as list P[r][s]
         P = model.get_linked_routing_matrix()
         if P is None:
-            raise RuntimeError('The native CTMC/SSA fork-join implementation requires the routing '
-                               'topology to be generated using Network.link.')
+            raise LineInputError('The native CTMC/SSA fork-join implementation requires the routing '
+                               'topology to be generated using Network.link.', error_id='LINE:input:Model')
         # deep-copy P into a mutable list-of-lists of node matrices
         P = [[np.array(P[r][s], dtype=float, copy=True) if (r < len(P) and s < len(P[r]) and P[r][s] is not None)
               else np.zeros((I, I)) for s in range(K)] for r in range(K)]
@@ -196,8 +201,8 @@ class ModelAdapter:
                         branchheads.append(jnd)
                 B = len(branchheads)
                 if B < 2:
-                    raise RuntimeError('Degenerate forks with a single output link are not supported '
-                                       'by the native CTMC/SSA fork-join implementation.')
+                    raise LineUnsupportedError('Degenerate forks with a single output link are not supported '
+                                       'by the native CTMC/SSA fork-join implementation.', error_id='LINE:unsupported:Fork')
                 # branch discovery: class-r BFS closure from each head up to the join
                 branchsets = [None] * B
                 for b in range(B):
@@ -206,21 +211,21 @@ class ModelAdapter:
                     while frontier:
                         cn = frontier.pop(0)
                         if nodetype_vals[cn] == fork_val:
-                            raise RuntimeError('Nested fork-join is not supported by the native '
-                                               'CTMC/SSA fork-join implementation.')
+                            raise LineUnsupportedError('Nested fork-join is not supported by the native '
+                                               'CTMC/SSA fork-join implementation.', error_id='LINE:unsupported:Fork')
                         if nodetype_vals[cn] == join_val and cn != j:
-                            raise RuntimeError('Overlapping fork-join pairs are not supported by the '
-                                               'native CTMC/SSA fork-join implementation.')
+                            raise LineUnsupportedError('Overlapping fork-join pairs are not supported by the '
+                                               'native CTMC/SSA fork-join implementation.', error_id='LINE:unsupported:Fork')
                         # see _kb/12-interfaces-and-docs.md (ModelAdapter mmt/fjtag port notes) for rationale
                         if cn >= Ip:
-                            raise RuntimeError('Class switching between fork and join is not '
-                                               'supported by the native CTMC/SSA fork-join implementation.')
+                            raise LineUnsupportedError('Class switching between fork and join is not '
+                                               'supported by the native CTMC/SSA fork-join implementation.', error_id='LINE:unsupported:ClassSwitch')
                         for jnd in range(I):
                             for s in range(K):
                                 if rtnodes[cn * K + r, jnd * K + s] > 0:
                                     if s != r:
-                                        raise RuntimeError('Class switching between fork and join is not '
-                                                           'supported by the native CTMC/SSA fork-join implementation.')
+                                        raise LineUnsupportedError('Class switching between fork and join is not '
+                                                           'supported by the native CTMC/SSA fork-join implementation.', error_id='LINE:unsupported:ClassSwitch')
                                     if jnd != j and jnd not in visitset:
                                         visitset.append(jnd)
                                         frontier.append(jnd)
@@ -237,8 +242,8 @@ class ModelAdapter:
                                         changed = True
                                         break
                     if not all(cn in canreach for cn in visitset):
-                        raise RuntimeError('Fork branches from which the Join is unreachable are not '
-                                           'supported by the native CTMC/SSA fork-join implementation.')
+                        raise LineUnsupportedError('Fork branches from which the Join is unreachable are not '
+                                           'supported by the native CTMC/SSA fork-join implementation.', error_id='LINE:unsupported:Fork')
                     branchsets[b] = visitset
                 # tag pool size = chain population of class r
                 c = ModelAdapter._fj_find_chain(chains, r)
@@ -247,8 +252,8 @@ class ModelAdapter:
                 else:
                     T = int(round(njobs[r]))
                 if not np.isfinite(T):
-                    raise RuntimeError('Chains with infinite population routed through a Fork are not '
-                                       'supported by the native CTMC/SSA fork-join implementation.')
+                    raise LineUnsupportedError('Chains with infinite population routed through a Fork are not '
+                                       'supported by the native CTMC/SSA fork-join implementation.', error_id='LINE:unsupported:OpenClass')
                 auxmatrix = np.zeros((B, T), dtype=int)
                 for t in range(T):
                     for b in range(B):
@@ -459,10 +464,11 @@ class ModelAdapter:
         # see _kb/12-interfaces-and-docs.md (ModelAdapter mmt/fjtag port notes) for rationale
         P_orig = model.get_linked_routing_matrix()
         if P_orig is None:
-            raise ValueError(
-                "SolverMVA can process fork-join networks only if their routing "
-                "topology has been generated using Network.link()."
-            )
+            # Wired with add_link alone: the routing table is the node routing matrix with the class switches complemented
+            # away, as the JAR's getStruct does (F62); this used to refuse a model every simulator solves.
+            from ..api.sn.utils import sn_rtnodes_to_rtorig
+            cell, _ = sn_rtnodes_to_rtorig(sn)
+            P_orig = [[cell[(r, s)] for s in range(sn.nclasses)] for r in range(sn.nclasses)]
         # Deep copy P so modifications don't affect the original model
         P = [[P_orig[r][s].copy() for s in range(len(P_orig[r]))] for r in range(len(P_orig))]
 
@@ -939,18 +945,18 @@ class ModelAdapter:
                         if tasks_per_link is None:
                             tasks_per_link = 1
                         elif np.any(tasks_per_link > 1):
-                            raise ValueError(
+                            raise LineUnsupportedValueError(
                                 "Multiple tasks per link are not supported in H-T."
-                            )
+                            , error_id='LINE:unsupported:Fork')
                         else:
                             tasks_per_link = 1
 
                         # Get population for original class
                         orig_class = model._classes[r]
                         if not hasattr(orig_class, 'population'):
-                            raise ValueError(
+                            raise LineUnsupportedValueError(
                                 "H-T method can be used only on closed models."
-                            )
+                            , error_id='LINE:unsupported:OpenClass')
 
                         aux_population = tasks_per_link * orig_class.population
 
@@ -1219,7 +1225,7 @@ class ModelAdapter:
                       cur_class: int, to_merge: List[int], QN: np.ndarray,
                       TN: np.ndarray, current_time: float,
                       fjclassmap: np.ndarray, fjforkmap: np.ndarray,
-                      nonfjmodel, on_path=None) -> np.ndarray:
+                      nonfjmodel, on_path=None, inner=None) -> np.ndarray:
         """
         Find response times along paths with class switches.
 
@@ -1241,6 +1247,11 @@ class ModelAdapter:
             fjforkmap: fjforkmap[aux_idx] = fork node index
             nonfjmodel: Transformed model
             on_path: (class, node) states already held by the current path
+            inner: optional list; when given, one row [fork_node, class, d0] is
+                appended for every NESTED fork walked on those paths, d0 being the
+                order-statistic sojourn the path is charged for crossing it. This
+                is the second output INNER of MATLAB findPathsCS, which
+                fjFixedPoint reads to report FJRespT of an inner pair.
 
         Returns:
             Array of response times, one per parallel path
@@ -1324,11 +1335,13 @@ class ModelAdapter:
                     paths = ModelAdapter.find_paths_cs(
                         sn, P, next_node, join_idx, next_class,
                         cur_merge + [s], QN, TN, 0,
-                        fjclassmap, fjforkmap, nonfjmodel, on_path
+                        fjclassmap, fjforkmap, nonfjmodel, on_path, inner
                     )
 
                     # Compute E[max] for synchronization
                     d0 = ModelAdapter._compute_sync_delay(paths)
+                    if inner is not None:
+                        inner.append([int(next_node), int(next_class), float(d0)])
 
                     # Set sync delay at join for nested fork
                     from ..distributions.continuous import Exp
@@ -1344,7 +1357,7 @@ class ModelAdapter:
                     nested_ri = ModelAdapter.find_paths_cs(
                         sn, P, join_idx, end_node, next_class,
                         cur_merge, QN, TN, current_time + d0,
-                        fjclassmap, fjforkmap, nonfjmodel, on_path
+                        fjclassmap, fjforkmap, nonfjmodel, on_path, inner
                     )
                     ri.extend(nested_ri)
             else:
@@ -1352,7 +1365,7 @@ class ModelAdapter:
                 nested_ri = ModelAdapter.find_paths_cs(
                     sn, P, next_node, end_node, next_class,
                     cur_merge, QN, TN, current_time + q_len / tput,
-                    fjclassmap, fjforkmap, nonfjmodel, on_path
+                    fjclassmap, fjforkmap, nonfjmodel, on_path, inner
                 )
                 ri.extend(nested_ri)
 
@@ -1587,7 +1600,7 @@ class ModelAdapter:
         """
         Find indices of nodes with a specific type.
 
-        This method properly handles enum comparisons with lists of NodeType values,
+        Handles enum comparisons with lists of NodeType values,
         avoiding issues with numpy's broadcasting on enum comparisons.
 
         Args:
@@ -1708,6 +1721,17 @@ class ModelAdapter:
         """
         from ..lang.classes import ClosedClass
 
+        # the chain may be given as Network.get_chains()'s Chain, its 0-based position, its name ('Chain1'), or the
+        # list of its classes; anything else used to read as "carries no class to tag"
+        if isinstance(chain, (int, np.integer)) and not isinstance(chain, bool):
+            chain = model.get_chains()[int(chain)]
+        elif isinstance(chain, str):
+            named = [ch for ch in model.get_chains() if ch.name == chain]
+            if not named:
+                raise ValueError("tag_chain: the model has no chain named '%s'" % chain)
+            chain = named[0]
+        elif isinstance(chain, (list, tuple)):
+            chain = type('_Chain', (), {'classes': list(chain)})()
         chain_classes = list(getattr(chain, 'classes', []) or [])
         if jobclass is None and chain_classes:
             jobclass = chain_classes[0]
@@ -1916,8 +1940,8 @@ class ModelAdapter:
             else:
                 refstat = station_map.get(int(refstatchain[c]))
                 if refstat is None:
-                    raise RuntimeError(
-                        f"Reference station {int(refstatchain[c])} for chain {c} not found in aggregated model.")
+                    raise LineInternalError(
+                        f"Reference station {int(refstatchain[c])} for chain {c} not found in aggregated model.", error_id='LINE:internal:Invariant')
                 chain_class.append(ClosedClass(chain_model, name, float(Nchain[c]), refstat))
 
         if np.any(is_open_chain):
@@ -2103,10 +2127,11 @@ def find_paths(sn: Any, P: np.ndarray, start: int, end_node: int,
 def find_paths_cs(sn: Any, P: np.ndarray, cur_node: int, end_node: int,
                   cur_class: int, to_merge: List[int], QN: np.ndarray,
                   TN: np.ndarray, current_time: float, fjclassmap: np.ndarray,
-                  fjforkmap: np.ndarray, nonfjmodel: Any) -> List[float]:
+                  fjforkmap: np.ndarray, nonfjmodel: Any, inner=None) -> List[float]:
     """Find paths with class switching for fork-join. See ModelAdapter.find_paths_cs."""
     return ModelAdapter.find_paths_cs(sn, P, cur_node, end_node, cur_class, to_merge,
-                                       QN, TN, current_time, fjclassmap, fjforkmap, nonfjmodel)
+                                       QN, TN, current_time, fjclassmap, fjforkmap, nonfjmodel,
+                                       inner=inner)
 
 
 def fjtag(model):

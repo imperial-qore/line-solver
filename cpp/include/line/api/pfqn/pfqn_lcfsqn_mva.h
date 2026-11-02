@@ -135,13 +135,13 @@ LcfsMvaResult<T> pfqn_lcfsqn_mva(const std::vector<T>& alpha, const std::vector<
                 const T dnp = QB(B, ir, 0, k);
                 const T dpr = QB(B, ir, 1, k);
                 if (dnp == zero || dpr == zero)
-                    throw NumericError("pfqn_lcfsqn_mva: a back probability vanished");
+                    throw NumericError(ErrorKind{"Degenerate"}, "pfqn_lcfsqn_mva: a back probability vanished");
                 wnp += alpha[k] / alpha[r] * (QB(B, ik, 0, r) / dnp) * QB(Q, ir, 0, k);
                 wpr += alpha[r] / alpha[k] * (QB(B, ik, 1, r) / dpr) * QB(Q, ir, 1, k);
             }
             const T Apr = num_pow_int(alpha[k], static_cast<unsigned>(tot - 1)) * beta[k];
             const T W = A * wnp + Apr * wpr;
-            if (W == zero) throw NumericError("pfqn_lcfsqn_mva: zero total waiting time");
+            if (W == zero) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_lcfsqn_mva: zero total waiting time");
             const T nk = num_traits<T>::from_int(n[k]);
             QB(B, idx, 0, k) = A * nk / W;
             QB(B, idx, 1, k) = Apr * nk / W;

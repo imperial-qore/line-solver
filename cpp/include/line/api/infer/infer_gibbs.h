@@ -246,7 +246,7 @@ GibbsStateProbs<T> gibbs_analyse_data(const std::vector<GibbsTrace<T>>& data,
     }
 
     const T obs_length = ev[total - 1].t - ev[burnin].t;
-    if (obs_length <= zero) throw NumericError("gibbs_analyse_data: the record has no duration");
+    if (obs_length <= zero) throw NumericError(ErrorKind{"Degenerate"}, "gibbs_analyse_data: the record has no duration");
 
     out.states = Matrix<long>(acc.size(), K * GIBBS_NNODES, 0L);
     out.prob.assign(acc.size(), zero);
@@ -306,7 +306,7 @@ GibbsSlice<T> gibbs_slice(const std::vector<T>& think_time, const std::vector<T>
     GibbsSlice<T> out;
     const std::size_t n =
         detail::colon_count(num_traits<T>::to_double(range_size), interval);
-    if (n == 0) throw NumericError("gibbs_slice: the candidate grid collapsed to nothing");
+    if (n == 0) throw NumericError(ErrorKind{"Degenerate"}, "gibbs_slice: the candidate grid collapsed to nothing");
     out.grid.assign(n, zero);
     for (std::size_t i = 0; i < n; ++i)
         out.grid[i] = num_traits<T>::from_int(static_cast<long>(i)) * step;
@@ -357,7 +357,7 @@ GibbsSlice<T> gibbs_slice(const std::vector<T>& think_time, const std::vector<T>
     for (std::size_t i = 0; i < testset.rows(); ++i)
         coeff += num_traits<T>::from_int(testset(i, K + index));
     if (coeff == zero)
-        throw NumericError(
+        throw NumericError(ErrorKind{"Degenerate"},
             "gibbs_slice: no sampled state has a job of this class at the queue, so the slice "
             "density is 0 log 0 at the first grid point and carries no information");
     const T nt = num_traits<T>::from_int(static_cast<long>(testset.rows()));
@@ -373,7 +373,7 @@ GibbsSlice<T> gibbs_slice(const std::vector<T>& think_time, const std::vector<T>
         out.prob[i] = exp(T(lp[i] - mx));
         tot += out.prob[i];
     }
-    if (!(tot > zero)) throw NumericError("gibbs_slice: the slice has no mass");
+    if (!(tot > zero)) throw NumericError(ErrorKind{"Degenerate"}, "gibbs_slice: the slice has no mass");
     for (std::size_t i = 0; i < n; ++i) out.prob[i] = out.prob[i] / tot;
 
     // empty-find slice-mass rationale: see _kb/03-api-layer.md (cpp port notes: infer)
@@ -427,7 +427,7 @@ std::vector<T> infer_gibbs(const std::vector<GibbsTrace<T>>& data, const T& nbCo
         used += (q > nbCores ? nbCores : q) * st.prob[i];
     }
     const T denom = one - st.prob[ns - 1];
-    if (denom == zero) throw NumericError("infer_gibbs: the record holds a single state");
+    if (denom == zero) throw NumericError(ErrorKind{"Degenerate"}, "infer_gibbs: the record holds a single state");
     used = used / denom;
 
     std::vector<T> Nt(K, zero), think_time(K, zero);
@@ -438,10 +438,10 @@ std::vector<T> infer_gibbs(const std::vector<GibbsTrace<T>>& data, const T& nbCo
         T s = zero;
         for (std::size_t i = 0; i < data[k].think_obs.size(); ++i) s += data[k].think_obs[i];
         const T m = s / num_traits<T>::from_int(static_cast<long>(data[k].think_obs.size()));
-        if (m == zero) throw NumericError("infer_gibbs: a class has a zero think-time mean");
+        if (m == zero) throw NumericError(ErrorKind{"Degenerate"}, "infer_gibbs: a class has a zero think-time mean");
         think_time[k] = (Nt[k] - st.N0[k]) / m;
         if (!(think_time[k] > zero))
-            throw NumericError("infer_gibbs: a class has a non-positive think time");
+            throw NumericError(ErrorKind{"Degenerate"}, "infer_gibbs: a class has a non-positive think time");
     }
 
     // Test set: states drawn from the empirical distribution by inversion.
@@ -461,7 +461,7 @@ std::vector<T> infer_gibbs(const std::vector<GibbsTrace<T>>& data, const T& nbCo
                 break;
             }
         if (pick == ns)
-            throw NumericError("infer_gibbs: the empirical distribution does not sum to one");
+            throw NumericError(ErrorKind{"Degenerate"}, "infer_gibbs: the empirical distribution does not sum to one");
         for (std::size_t j = 0; j < K * GIBBS_NNODES; ++j) testset(s, j) = st.states(pick, j);
     }
 
@@ -553,7 +553,7 @@ std::vector<T> infer_gibbs(const std::vector<GibbsTrace<T>>& data, const T& nbCo
     const std::size_t nb = si == 0 ? 0 : si - 1;
     const std::size_t lo = static_cast<std::size_t>(
         std::floor(static_cast<double>(nb) / 2.0 + 0.5));  // round(nb/2)+1, 0-based
-    if (nb == 0 || lo >= nb) throw NumericError("infer_gibbs: the chain produced no usable tail");
+    if (nb == 0 || lo >= nb) throw NumericError(ErrorKind{"NonConvergence"}, "infer_gibbs: the chain produced no usable tail");
     std::vector<T> demand(K, zero);
     for (std::size_t k = 0; k < K; ++k) {
         T s = zero;

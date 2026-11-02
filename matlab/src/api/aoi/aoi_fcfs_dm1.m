@@ -50,7 +50,7 @@ rho = lambda / mu;
 
 % Check stability
 if rho >= 1
-    line_error(mfilename, 'System unstable: rho = 1/(tau*mu) = %.4f >= 1', rho);
+    line_error('LINE:numerical:Instability', mfilename, 'System unstable: rho = 1/(tau*mu) = %.4f >= 1', rho);
 end
 
 % Compute sigma: unique root in (0,1) of sigma = exp(-mu*tau*(1-sigma))

@@ -658,11 +658,13 @@ public class AfterEventCache implements Serializable {
                                                     // In Java (0-indexed): inew goes from i to h-1
                                                     for (int inew = i; inew < h; inew++) {
                                                         Matrix varp = var.copy();
-                                                        varp.set(cpos(m, i, j), var.get(cpos(m, inew, (int) m.get(inew) - 1)));
-                                                        if (m.get(inew) > 1) {
-                                                            Matrix.extract(var, 0, 1, cpos(m, inew, 0), cpos(m, inew, (int) m.get(inew) - 1), varp, 0, cpos(m, inew, 1));
+                                                        if (inew != i) { // staying in list i is a leaf hit: no change
+                                                            varp.set(cpos(m, i, j), var.get(cpos(m, inew, (int) m.get(inew) - 1)));
+                                                            if (m.get(inew) > 1) {
+                                                                Matrix.extract(var, 0, 1, cpos(m, inew, 0), cpos(m, inew, (int) m.get(inew) - 1), varp, 0, cpos(m, inew, 1));
+                                                            }
+                                                            varp.set(cpos(m, inew, 0), k + 1);
                                                         }
-                                                        varp.set(cpos(m, inew, 0), k + 1);
 
                                                         if (spaceSrvK.isEmpty()) {
                                                             spaceSrvK = spaceSrvE.copy();
@@ -698,9 +700,11 @@ public class AfterEventCache implements Serializable {
                                                     int probchoose = Maths.probchoose(aci);
                                                     int inew = i + probchoose;
 
-                                                    int r = (int) (Maths.rand() * m.get(inew));
-                                                    varp.set(cpos(m, i, j), var.get(cpos(m, inew, r)));
-                                                    varp.set(cpos(m, inew, r), k + 1);
+                                                    if (inew != i) { // staying in list i is a leaf hit: no change
+                                                        int r = (int) (Maths.rand() * m.get(inew));
+                                                        varp.set(cpos(m, i, j), var.get(cpos(m, inew, r)));
+                                                        varp.set(cpos(m, inew, r), k + 1);
+                                                    }
                                                     outprob = Matrix.concatRows(outprob, Matrix.singleton(ac[jobClass][k].get(1 + i, 1 + inew) * p.get(k).doubleValue() / m.get(inew)), null);
 
                                                     if (spaceSrvK.isEmpty()) {
@@ -723,10 +727,15 @@ public class AfterEventCache implements Serializable {
                                                     }
                                                 } else {
                                                     for (int inew = i; inew < h; inew++) {
-                                                        for (int r = 0; r < (int) m.get(inew); r++) {
+                                                        // staying in list i is a leaf hit: one unchanged state carries the whole ac(i,i) mass
+                                                        int nr = (inew == i) ? 1 : (int) m.get(inew);
+                                                        double share = (inew == i) ? 1.0 : m.get(inew);
+                                                        for (int r = 0; r < nr; r++) {
                                                             Matrix varp = var.copy();
-                                                            varp.set(cpos(m, i, j), var.get(cpos(m, inew, r)));
-                                                            varp.set(cpos(m, inew, r), k + 1);
+                                                            if (inew != i) {
+                                                                varp.set(cpos(m, i, j), var.get(cpos(m, inew, r)));
+                                                                varp.set(cpos(m, inew, r), k + 1);
+                                                            }
 
                                                             if (spaceSrvK.isEmpty()) {
                                                                 spaceSrvK = spaceSrvE.copy();
@@ -740,10 +749,10 @@ public class AfterEventCache implements Serializable {
                                                             }
                                                             if (outrate.isEmpty()) {
                                                                 outrate = new Matrix(1, 1);
-                                                                outrate.set(0, 0, ac[jobClass][k].get(1 + i, 1 + inew) * p.get(k) / m.get(inew) * GlobalConstants.Immediate);
+                                                                outrate.set(0, 0, ac[jobClass][k].get(1 + i, 1 + inew) * p.get(k) / share * GlobalConstants.Immediate);
                                                             } else {
                                                                 Matrix bottom_row = new Matrix(1, 1);
-                                                                bottom_row.set(0, 0, ac[jobClass][k].get(1 + i, 1 + inew) * p.get(k) / m.get(inew) * GlobalConstants.Immediate);
+                                                                bottom_row.set(0, 0, ac[jobClass][k].get(1 + i, 1 + inew) * p.get(k) / share * GlobalConstants.Immediate);
                                                                 outrate = Matrix.concatRows(outrate, bottom_row, null);
                                                             }
                                                         }
@@ -766,10 +775,7 @@ public class AfterEventCache implements Serializable {
                                                     int probchoose = Maths.probchoose(aci);
                                                     int inew = i + probchoose;
 
-                                                    Matrix.extract(var, 0, 1, cpos(m, i, 0), cpos(m, i, j), varp, 0, cpos(m, i, 1));
-                                                    varp.set(cpos(m, i, 0), var.get(cpos(m, inew, (int) m.get(inew) - 1)));
-                                                    Matrix.extract(var, 0, 1, cpos(m, inew, 0), cpos(m, inew, (int) m.get(inew) - 1), varp, 0, cpos(m, inew, 1));
-                                                    varp.set(cpos(m, inew, 0), k + 1);
+                                                    varp = hitPromoteOrdered(var, m, k, i, j, inew, replacement);
 
                                                     if (spaceSrvK.isEmpty()) {
                                                         spaceSrvK = spaceSrvE.copy();
@@ -792,15 +798,7 @@ public class AfterEventCache implements Serializable {
                                                     outprob = Matrix.concatRows(outprob, Matrix.singleton(ac[jobClass][k].get(1 + i, 1 + inew) * p.get(k).doubleValue()), null);
                                                 } else {
                                                     for (int inew = i; inew < h; inew++) {
-                                                        Matrix varp = var.copy();
-                                                        if (j > 0) {
-                                                            Matrix.extract(var, 0, 1, cpos(m, i, 0), cpos(m, i, j), varp, 0, cpos(m, i, 1));
-                                                        }
-                                                        varp.set(cpos(m, i, 0), var.get(cpos(m, inew, (int) m.get(inew) - 1)));
-                                                        if (m.get(inew) > 1) {
-                                                            Matrix.extract(var, 0, 1, cpos(m, inew, 0), cpos(m, inew, (int) m.get(inew) - 1), varp, 0, cpos(m, inew, 1));
-                                                        }
-                                                        varp.set(cpos(m, inew, 0), k + 1);
+                                                        Matrix varp = hitPromoteOrdered(var, m, k, i, j, inew, replacement);
 
                                                         if (spaceSrvK.isEmpty()) {
                                                             spaceSrvK = spaceSrvE.copy();
@@ -925,6 +923,32 @@ public class AfterEventCache implements Serializable {
         return new Ret.EventResult(outspace, outrate, outprob);
     }
 
+    /**
+     * Cache state after a hit at 0-based position j of list i &lt; h under LRU(m)/SFIFO(m) with target list inew
+     * (Gast-Van Houdt, QUESTA 2016). For inew &gt; i the item goes to the head of list inew, whose tail goes to the
+     * head of list i. A hit that stays (inew == i) is a leaf hit: LRU moves the item to the head of list i, SFIFO
+     * changes nothing.
+     */
+    private static Matrix hitPromoteOrdered(Matrix var, Matrix m, int k, int i, int j, int inew, ReplacementStrategy replacement) {
+        Matrix varp = var.copy();
+        if (inew == i && replacement == ReplacementStrategy.SFIFO) {
+            return varp;
+        }
+        if (j > 0) {
+            Matrix.extract(var, 0, 1, cpos(m, i, 0), cpos(m, i, j), varp, 0, cpos(m, i, 1));
+        }
+        if (inew == i) {
+            varp.set(cpos(m, i, 0), k + 1);
+            return varp;
+        }
+        varp.set(cpos(m, i, 0), var.get(cpos(m, inew, (int) m.get(inew) - 1)));
+        if (m.get(inew) > 1) {
+            Matrix.extract(var, 0, 1, cpos(m, inew, 0), cpos(m, inew, (int) m.get(inew) - 1), varp, 0, cpos(m, inew, 1));
+        }
+        varp.set(cpos(m, inew, 0), k + 1);
+        return varp;
+    }
+
     public static int cpos(Matrix matrix, int i, int j) {
         int pos = 0;
 
@@ -945,7 +969,6 @@ public class AfterEventCache implements Serializable {
      *
      * @param var: Matrix representing the space [Cache contents | Retrieval-system bitmap]
      * @param item: Zero-indexed item identifier
-     * @param totalCacheCapacity: Total capacity of the cache
      * @return true if item is in the retrieval system, false otherwise
      */
     private static boolean isInRetrievalSystem(Matrix var, int item, int totalCacheCapacity) {
@@ -962,7 +985,6 @@ public class AfterEventCache implements Serializable {
      *
      * @param var: Matrix representing the space [Cache contents | Retrieval-system bitmap]
      * @param item: Zero-indexed item identifier
-     * @param totalCacheCapacity: Total capacity of the cache
      */
     private static void addToRetrievalSystem(Matrix var, int item, int totalCacheCapacity) {
         int col = totalCacheCapacity + item;
@@ -982,7 +1004,6 @@ public class AfterEventCache implements Serializable {
      *
      * @param var: Matrix representing the space [Cache contents | Retrieval-system bitmap]
      * @param item: Zero-indexed item identifier
-     * @param totalCacheCapacity: Total capacity of the cache
      */
     private static void removeFromRetrievalSystem(Matrix var, int item, int totalCacheCapacity) {
         int col = totalCacheCapacity + item;

@@ -153,8 +153,8 @@ public class ModelVisualizer {
             System.err.println("Warning: Could not initialize FlatLaf theme: " + e.getMessage());
             try {
                 UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
-            } catch (Exception ex) {
-                // Ignore
+            } catch (ReflectiveOperationException | javax.swing.UnsupportedLookAndFeelException ex) {
+                // no system look-and-feel either: Swing keeps its cross-platform default, which is still usable
             }
         }
     }
@@ -2060,14 +2060,10 @@ public class ModelVisualizer {
             addSectionHeader(panel, "Arrival Rates");
             List<JobClass> classes = networkModel.getClasses();
             for (JobClass jc : classes) {
-                try {
-                    Source source = (Source) node;
-                    Object dist = source.getArrivalDistribution(jc);
-                    if (dist != null) {
-                        addReadOnlyField(panel, jc.getName(), dist.toString());
-                    }
-                } catch (Exception e) {
-                    // Ignore
+                Source source = (Source) node;
+                Object dist = source.getArrivalDistribution(jc);
+                if (dist != null) {
+                    addReadOnlyField(panel, jc.getName(), dist.toString());
                 }
             }
         }

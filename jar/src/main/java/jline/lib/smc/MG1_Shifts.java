@@ -47,16 +47,13 @@ public final class MG1_Shifts {
                 MG1DecayResult decayResult = MG1_Decay.mg1_decay(workA, true);
                 tau = decayResult.getEta();
                 Matrix uT = decayResult.getUT();
-                if (uT == null) uT = Matrix.ones(1, m).scale(1.0 / m);
 
                 for (int i = 0; i < m; i++) {
                     workA.set(i, m + i, workA.get(i, m + i) - 1.0);
                 }
 
-                double uTSum = uT.elementSum();
-                if (uTSum != 0.0) {
-                    uT = uT.scale(1.0 / uTSum);
-                }
+                // uT = uT/sum(uT): the eigenvector's sign is arbitrary and this fixes it
+                uT = uT.scale(1.0 / uT.elementSum());
 
                 Matrix rowhatA = new Matrix(1, (maxd + 1) * m);
                 for (int c = 0; c < m; c++) {
@@ -176,12 +173,8 @@ public final class MG1_Shifts {
                 GIM1CaudalResult caudalResult = GIM1_Caudal.gim1_caudal(inputA, false, true);
                 tau = caudalResult.getEta();
                 v = caudalResult.getV();
-                if (v == null) v = Matrix.ones(m, 1).scale(1.0 / m);
-
-                double vSum = v.elementSum();
-                if (vSum > 0) {
-                    v = v.scale(1.0 / vSum);
-                }
+                // v = v/sum(v): the eigenvector's sign is arbitrary and this fixes it
+                v = v.scale(1.0 / v.elementSum());
 
                 Matrix tauA = inputA.copy();
                 for (int i = 0; i < m; i++) {

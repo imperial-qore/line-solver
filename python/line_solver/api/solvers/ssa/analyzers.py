@@ -89,6 +89,14 @@ def solver_ssa_analyzer(
 
     if options is None:
         options = SolverSSAOptions()
+    # Resolve the warmup discard once for every engine below (see ssa_warmupfrac)
+    import dataclasses as _dc
+    from .handler import ssa_warmupfrac
+    _wf = ssa_warmupfrac(sn, options)
+    if _dc.is_dataclass(options):
+        options = _dc.replace(options, warmupfrac=_wf)
+    else:
+        options.warmupfrac = _wf
 
     method = options.method.lower()
     result = SSAResult()
@@ -106,7 +114,7 @@ def solver_ssa_analyzer(
         # see _kb/06-solver-catalog.md (SSA: "NRM engine internals")
         from .nrm import (solver_ssa_nrm, _ALLOWED_SCHED, _fcr_nrm_ok,
                           _impatience_nrm_ok, _phase_nrm_ok,
-                          _cache_nrm_ok)
+                          _cache_nrm_ok, _sdr_nrm_ok)
         supported = all(sn.sched[ist] in _ALLOWED_SCHED for ist in range(sn.nstations))
         # see _kb/06-solver-catalog.md (SSA: "NRM engine now supports FCR directly")
         if supported and not _fcr_nrm_ok(sn):
@@ -121,6 +129,9 @@ def solver_ssa_analyzer(
         # Cache nodes are simulated natively; only the retrieval (delayed-hit)
         # system still needs the serial engine.
         if supported and not _cache_nrm_ok(sn):
+            supported = False
+        # State-dependent routing draws from sn.rtfun, which only the serial engine evaluates.
+        if supported and not _sdr_nrm_ok(sn):
             supported = False
         if supported:
             ret = solver_ssa_nrm(sn, options)
@@ -158,6 +169,10 @@ def solver_ssa_analyzer(
         result.T_ci = ret.T_ci
         result.total_time = ret.total_time
         result.samples = ret.samples
+        # TN at Immediate stations from flow balance (MATLAB ssa_imm_tput_balance)
+        if result.TN is not None and result.XN is not None:
+            from .imm_tput_balance import ssa_imm_tput_balance
+            ssa_imm_tput_balance(sn, result.QN, result.RN, result.TN, result.CN, result.XN)
 
     # Clean up NaN values
     if result.QN is not None:

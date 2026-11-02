@@ -35,6 +35,7 @@
 #include <vector>
 
 #include "line/lang/qn/network_struct.h"
+#include "line/solvers/fj_metrics.h"
 #include "line/solvers/mva/fj_mmt.h"
 #include "line/solvers/mva/solver_mva.h"
 #include "line/util/error.h"
@@ -69,6 +70,66 @@ T fj_node_time(const qn::NetworkStruct<T>& V, std::size_t nd,
 }
 
 /**
+ * `fjR` of `fjFixedPoint.m`: the order-statistic sojourn d0 the fixed point charges
+ * each fork-join section, per (fork node, ORIGINAL class), overwritten on every pass
+ * so the converged one wins. `set` stands in for the reference's NaN initialiser,
+ * which an exact arithmetic has no value for.
+ */
+template <class T>
+struct FjSectionAcc {
+    Matrix<T> R;                         ///< (nnodes x nclasses) d0, 0-based storage
+    std::vector<std::vector<bool>> set;  ///< whether R(node, class) was ever written
+    void init(std::size_t nnodes, std::size_t nclasses) {
+        R = Matrix<T>(nnodes, nclasses, num_traits<T>::from_int(0));
+        set.assign(nnodes, std::vector<bool>(nclasses, false));
+    }
+    /** Record d0 for a 1-based (node, class); a class outside the base set is ignored. */
+    void put(std::size_t node, std::size_t cls, const T& d0) {
+        if (node == 0 || cls == 0 || node > R.rows() || cls > R.cols()) return;
+        R(node - 1, cls - 1) = d0;
+        set[node - 1][cls - 1] = true;
+    }
+};
+
+/** One nested fork walked by fj_find_paths: the second output `inner` of findPathsCS. */
+template <class T>
+struct FjInnerD0 {
+    std::size_t node = 0;  ///< 1-based fork node
+    std::size_t cls = 0;   ///< 1-based class arriving at it, possibly auxiliary
+    T d0;                  ///< the order statistic the outer path is charged for it
+};
+
+/**
+ * `fjSectionMetrics` of `fjFixedPoint.m`: one row per Fork/Join pair of the BASE
+ * model. FJTput is the class throughput the solve reports at the Join's station,
+ * FJRespT the d0 recorded for the pair's fork, and FJQLen = FJTput * FJRespT
+ * (Little). A class with no throughput there, or no d0, reports zero in all three.
+ */
+template <class T>
+solvers::FjMetrics<T> fj_section_metrics(const qn::NetworkStruct<T>& L, const Matrix<T>& TN,
+                                         const FjSectionAcc<T>& acc) {
+    const T zero = num_traits<T>::from_int(0);
+    solvers::FjMetrics<T> out = solvers::fj_metrics_zero<T>(L, L.nclasses);
+    for (std::size_t p = 0; p < out.npairs(); ++p) {
+        const std::size_t f = out.forks[p];
+        const std::size_t jst = L.nodes[out.joins[p] - 1].station;
+        for (std::size_t r = 0; r < L.nclasses; ++r) {
+            T x = zero;
+            if (jst != 0 && jst <= TN.rows() && r < TN.cols()) x = TN(jst - 1, r);
+            const bool has_d0 = f <= acc.set.size() && r < acc.set[f - 1].size() &&
+                                acc.set[f - 1][r] &&
+                                std::isfinite(num_traits<T>::to_double(acc.R(f - 1, r)));
+            if (x > zero && has_d0) {
+                out.Tput(p, r) = x;
+                out.RespT(p, r) = acc.R(f - 1, r);
+                out.QLen(p, r) = T(x * acc.R(f - 1, r));
+            }
+        }
+    }
+    return out;
+}
+
+/**
  * Port of ModelAdapter.findPathsCS: the response time along every path from a
  * fork to ITS join, in the given class. `merge`'s first entry is the class being
  * traversed and its remaining entries the auxiliary classes of the forks whose
@@ -95,7 +156,8 @@ template <class T>
 void fj_find_paths(FjMmt<T>& tr, std::size_t curNode, std::size_t endNode, std::size_t curClass,
                    const std::vector<std::size_t>& merge, const Matrix<T>& QN, const Matrix<T>& TN,
                    const T& t0, std::vector<T>& out,
-                   std::vector<std::pair<std::size_t, std::size_t>> visited) {
+                   std::vector<std::pair<std::size_t, std::size_t>> visited,
+                   std::vector<FjInnerD0<T>>* inner_d0 = nullptr) {
     qn::NetworkStruct<T>& V = tr.V;
     const T zero = num_traits<T>::from_int(0);
     if (curNode == endNode) {
@@ -132,7 +194,7 @@ void fj_find_paths(FjMmt<T>& tr, std::size_t curNode, std::size_t endNode, std::
                 if (iaux != 0) m3.push_back(iaux);
 
                 std::vector<T> paths;
-                fj_find_paths(tr, nd, ijoin, s, m3, QN, TN, zero, paths, visited);
+                fj_find_paths(tr, nd, ijoin, s, m3, QN, TN, zero, paths, visited, inner_d0);
                 T d0 = zero;
                 if (!paths.empty()) {
                     T mean = zero;
@@ -151,10 +213,20 @@ void fj_find_paths(FjMmt<T>& tr, std::size_t curNode, std::size_t endNode, std::
                     if (istat != 0)
                         for (std::size_t cls : m3) V.set_service(istat, cls, d);
                 }
-                fj_find_paths(tr, ijoin, endNode, s, m2, QN, TN, T(t0 + d0), out, visited);
+                // findPathsCS' second output: the nested pair's d0, after those of the
+                // pairs nested inside it and before those met past its join
+                if (inner_d0 != nullptr) {
+                    FjInnerD0<T> rec;
+                    rec.node = nd;
+                    rec.cls = s;
+                    rec.d0 = d0;
+                    inner_d0->push_back(rec);
+                }
+                fj_find_paths(tr, ijoin, endNode, s, m2, QN, TN, T(t0 + d0), out, visited,
+                              inner_d0);
             } else {
                 fj_find_paths(tr, nd, endNode, s, m2, QN, TN,
-                              T(t0 + fj_node_time(V, nd, m2, QN, TN)), out, visited);
+                              T(t0 + fj_node_time(V, nd, m2, QN, TN)), out, visited, inner_d0);
             }
         }
 }
@@ -266,7 +338,8 @@ T fj_finite_or_zero(const T& x) {
  * warning channel out of the fixed point (see mva_dispatch.h).
  */
 template <class T>
-void fj_ht_sync_delays(const qn::NetworkStruct<T>& L, FjMmt<T>& tr, const MvaSolution<T>& out) {
+void fj_ht_sync_delays(const qn::NetworkStruct<T>& L, FjMmt<T>& tr, const MvaSolution<T>& out,
+                       FjSectionAcc<T>* fjacc = nullptr) {
     const T zero = num_traits<T>::from_int(0);
     qn::NetworkStruct<T>& V = tr.V;
     for (std::size_t fa = 0; fa < tr.forks.size(); ++fa) {
@@ -316,6 +389,7 @@ void fj_ht_sync_delays(const qn::NetworkStruct<T>& L, FjMmt<T>& tr, const MvaSol
                 }
                 if (br.empty()) continue;
                 const T d0 = fj_expected_ordstat(ri, fj_join_quorum(L, jnode, br.size()));
+                if (fjacc != nullptr) fjacc->put(fnode, r, d0);  // fjR(f,r) = d0
 
                 T r0 = zero;
                 for (std::size_t i = 0; i < out.R.rows(); ++i) {
@@ -428,13 +502,16 @@ void fj_ht_merge(const qn::NetworkStruct<T>& L, const FjMmt<T>& tr, MvaSolution<
  *             the caller across outer iterations and updated here in place
  * @param opt  MVA options (iter_max, iter_tol)
  * @param inner the inner solve over the auxiliary-expanded model
+ * @param warning when non-null, receives the reference's line_warning text if the
+ *             loop exhausts iter_max, and is left untouched otherwise
  * @return the merged MvaSolution over the base class set (auxiliary columns
- *         dropped, join and Source throughputs kept at their original-class value)
+ *         dropped, join and Source throughputs kept at their original-class value);
+ *         `converged` is false when the loop exhausted iter_max
  */
 template <class T, class InnerSolve>
 MvaSolution<T> fj_fixed_point(const qn::NetworkStruct<T>& L, FjMmt<T>& tr,
                               std::vector<T>& lam, const MvaOptions& opt,
-                              InnerSolve inner) {
+                              InnerSolve inner, std::string* warning = nullptr) {
     const T zero = num_traits<T>::from_int(0);
     const T two = num_traits<T>::from_int(2);
     qn::NetworkStruct<T>& V = tr.V;
@@ -478,6 +555,9 @@ MvaSolution<T> fj_fixed_point(const qn::NetworkStruct<T>& L, FjMmt<T>& tr,
     Matrix<T> QN(1, L.nclasses, num_traits<T>::from_double(GlobalConstants::Immediate));
     Matrix<T> QN_1(1, L.nclasses, zero);
     MvaSolution<T> out;
+    // fjR of fjFixedPoint.m, the section sojourn per (fork node, original class)
+    FjSectionAcc<T> fjR;
+    fjR.init(L.nodes.size(), L.nclasses);
     bool forkLoop = true;
     int forkIter = 0;
     while (forkLoop && forkIter < opt.iter_max) {
@@ -521,7 +601,7 @@ MvaSolution<T> fj_fixed_point(const qn::NetworkStruct<T>& L, FjMmt<T>& tr,
         out = inner(V);
 
         if (tr.heidelberger_trivedi) {
-            fj_ht_sync_delays(L, tr, out);
+            fj_ht_sync_delays(L, tr, out, &fjR);
             fj_ht_merge(L, tr, out);
             QN = out.Q;
             continue;
@@ -565,8 +645,16 @@ MvaSolution<T> fj_fixed_point(const qn::NetworkStruct<T>& L, FjMmt<T>& tr,
 
                 std::vector<T> ri;
                 std::vector<std::size_t> merge{r, s};
+                std::vector<FjInnerD0<T>> innerFJ;
                 fj_find_paths(tr, fnode, tr.forks[fa].joinNode, r, merge, out.Q, out.Tp, zero, ri,
-                              {});
+                              {}, &innerFJ);
+                // nested pairs are charged d0 on the outer path; an auxiliary class
+                // maps back to the original class it stands for
+                for (const FjInnerD0<T>& q : innerFJ) {
+                    std::size_t cq = q.cls;
+                    if (cq > L.nclasses) cq = cq < tr.fjclassmap.size() ? tr.fjclassmap[cq] : 0;
+                    if (cq >= 1 && cq <= L.nclasses) fjR.put(q.node, cq, q.d0);
+                }
                 T sync = zero;
                 if (!ri.empty()) {
                     // tasksPerLink = w sends w IDENTICAL tasks down each link, so the
@@ -592,6 +680,7 @@ MvaSolution<T> fj_fixed_point(const qn::NetworkStruct<T>& L, FjMmt<T>& tr,
                     // is the replicated length.
                     const T d0 = fj_expected_ordstat(
                         ri, fj_join_quorum(L, tr.forks[fa].joinNode, ri.size()));
+                    fjR.put(fnode, r, d0);  // stored before the syncDelay floor below
                     const T raw = T(d0 - mean);
                     // The quorum can be met BEFORE the branch this transform's own
                     // token walks, and then the parent ought to leave ahead of it.
@@ -648,6 +737,17 @@ MvaSolution<T> fj_fixed_point(const qn::NetworkStruct<T>& L, FjMmt<T>& tr,
         out.Tp = fj_leading_cols(out.Tp, L.nclasses);
         QN = out.Q;
     }
+    // fjFixedPoint.m warns and returns the interim solution; a caller that
+    // passed no sink still sees it through `converged` (BUG-100).
+    if (forkLoop && forkIter >= opt.iter_max) {
+        out.converged = false;
+        if (warning != nullptr)
+            *warning = std::string("The fork-join (") +
+                       (tr.heidelberger_trivedi ? "ht" : "mmt") +
+                       ") fixed point did not converge in options.iter_max=" +
+                       std::to_string(opt.iter_max) +
+                       " iterations; returning the interim solution.";
+    }
     // A fork model that comes back non-finite has not been solved. It happens
     // when the auxiliary open stream saturates a branch station: the mixed MVA
     // then divides by a non-positive slack and the NaN propagates, where it
@@ -658,10 +758,12 @@ MvaSolution<T> fj_fixed_point(const qn::NetworkStruct<T>& L, FjMmt<T>& tr,
                 !std::isfinite(num_traits<T>::to_double(out.U(i, k))) ||
                 !std::isfinite(num_traits<T>::to_double(out.R(i, k))) ||
                 !std::isfinite(num_traits<T>::to_double(out.Tp(i, k))))
-                throw NumericError(
+                throw NumericError(ErrorKind{"Instability"},
                     "SolverMVA: the fork-join fixed point of model '" + L.name +
                     "' returned a non-finite metric; the auxiliary open classes the transform "
                     "adds have saturated one of the branch stations");
+    // fjSectionMetrics: FJTput off the merged Join throughput, FJRespT off fjR
+    out.fj = fj_section_metrics(L, out.Tp, fjR);
     return out;
 }
 

@@ -1,5 +1,7 @@
 package jline.solvers.ssa.handlers;
 
+import jline.io.LineUnsupportedException;
+import jline.io.ErrorId;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -51,6 +53,11 @@ public final class Solver_ssa {
         // The caller's options, not solverSSA.getOptions(): the analyzers hand a copy on every fallback, with the
         // run length already adjusted, and reading the solver's own options there ran one event fewer than 'serial'
         NetworkStruct sn = sn_in.copy();
+        // shared with SolverCTMC (MATLAB solver_ssa.m): both drive the same afterEvent machinery
+        String stateWhy = jline.solvers.ctmc.CtmcStateSupports.reason(sn, "SolverSSA");
+        if (!stateWhy.isEmpty()) {
+            throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("Structure"), stateWhy);
+        }
 
         // Set master seed for reproducible SSA simulation
         RandomManager.setMasterSeed(options.seed);
@@ -158,7 +165,7 @@ public final class Solver_ssa {
                 if (!disabled && sn.rates.get(ii, r) > 0) served.add(r);
             }
             if (served.size() > 1) {
-                throw new RuntimeException("SolverSSA supports heterogeneous servers only for single-class stations. Use SolverJMT or SolverLDES for multi-class heterogeneous servers.");
+                throw new LineUnsupportedException(ErrorId.unsupported("HeteroServers"), "SolverSSA supports heterogeneous servers only for single-class stations. Use SolverJMT or SolverLDES for multi-class heterogeneous servers.");
             }
             if (served.size() == 1) {
                 int r = served.get(0);
@@ -652,13 +659,23 @@ public final class Solver_ssa {
         List<String> uniqueKeysOrdered = new ArrayList<String>();
         int estimatedCapacity = (tranStateRows - 1) * 20;
 
-        for (int col = firstCol; col < nSamples; col++) {
+        // The per-state rates (arv/dep/start/preempt) are read at a state's FIRST visit over the
+        // WHOLE run, warmup included: with the event cache on, only the visit that ran findEnabled
+        // records the tag rates, and that visit may lie in the discarded warmup.
+        Map<String, Integer> firstVisit = new HashMap<String, Integer>();
+        for (int col = 0; col < nSamples; col++) {
             StringBuilder sb = new StringBuilder(estimatedCapacity);
             for (int row = 1; row < tranStateRows; row++) {
                 if (row > 1) sb.append(',');
                 sb.append(tranStateD.get(row, col));
             }
             String key = sb.toString();
+            if (!firstVisit.containsKey(key)) {
+                firstVisit.put(key, col);
+            }
+            if (col < firstCol) {
+                continue;
+            }
             List<Integer> indices = rowKeyMap.get(key);
             if (indices == null) {
                 List<Integer> newList = new ArrayList<Integer>();
@@ -680,7 +697,7 @@ public final class Solver_ssa {
         for (int i = 0; i < numUniqueStates; i++) {
             String key = uniqueKeysOrdered.get(i);
             List<Integer> indices = rowKeyMap.get(key);
-            ui[i] = indices.get(0);
+            ui[i] = firstVisit.get(key);
             uj[i] = indices;
         }
 

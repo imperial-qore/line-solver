@@ -32,7 +32,7 @@ C = sn.nchains;
 % caller reads here is the sentence that kept the row off the report.
 marieReason = mva_marie_reason(sn);
 if ~isempty(marieReason)
-    line_error(mfilename, marieReason);
+    line_error('LINE:unsupported:Structure', mfilename, marieReason);
 end
 
 % Delay/infinite-server stations (fold into think time); the rest are queueing.

@@ -259,6 +259,35 @@ public class LayeredNetworkStruct implements Copyable {
 
     }
 
+    /**
+     * Servers of the processor hosting element idx that its work can reach: the divisor of
+     * every LQN Util column (SolverLN, SolverLQNS, SolverLDES). It is maxmult capped by the
+     * declared multiplicity, and 1.0 at an infinite server, whose stored multiplicity
+     * (MaxInt) is finite but meaningless, or where the element has no host.
+     *
+     * @param idx absolute 0-based element index
+     * @return the reachable host multiplicity
+     */
+    public double hostReachMult(int idx) {
+        int cur = idx;
+        for (int hops = 0; hops <= nidx; hops++) {
+            if (cur < 0 || cur >= nidx) return 1.0;
+            if ((int) type.get(cur) == LayeredNetworkElement.PROCESSOR) {
+                if (sched != null && sched.get(cur) == SchedStrategy.INF) return 1.0;
+                double m = mult.get(cur);
+                if (maxmult != null && cur < maxmult.length()) {
+                    double mm = maxmult.get(cur);
+                    if (mm > 0 && mm < m) m = mm;
+                }
+                return (m > 0 && !Double.isInfinite(m) && m < jline.GlobalConstants.MaxInt) ? m : 1.0;
+            }
+            int p = (int) parent.get(cur);
+            if (p < 0 || p == cur) return 1.0;
+            cur = p;
+        }
+        return 1.0;
+    }
+
     /** Absolute index of host h, h in 0..nhosts-1. */
     public int hostIdx(int h) {
         return hshift + h;

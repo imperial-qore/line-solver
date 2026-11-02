@@ -1,7 +1,7 @@
 function convertSignalPlaceholders(self)
 % CONVERTSIGNALPLACEHOLDERS Validate Signal class chain consistency
 %
-% This function examines Signal classes and validates they are consistent
+% Examines Signal classes and validates they are consistent
 % with the routing matrix. Since Signal extends OpenClass, all Signal
 % objects are open classes by default. This function validates that any
 % class-switching involving signals maintains chain consistency.
@@ -31,6 +31,6 @@ end
 
 % Signal classes extending OpenClass are already properly typed.
 % No conversion needed - Signal inherits from OpenClass.
-% This function now serves as a validation pass.
+% Validation pass only.
 
 end

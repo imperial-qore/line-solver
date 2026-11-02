@@ -36,8 +36,6 @@ import numpy as np
 import os
 import sys
 
-dir_path = os.path.dirname(os.path.realpath(__file__))
-sys.path.insert(1, dir_path)
 pd.set_option('display.max_rows', None)
 pd.set_option('display.max_columns', None)
 pd.set_option('display.precision', 5)
@@ -54,7 +52,7 @@ class GlobalImport:
     def __exit__(self, *args):
         try:
             globals().update(self.collector)
-        except:
+        except AttributeError:  # __call__ never ran, so there is nothing to export
             pass
 
 
@@ -120,10 +118,12 @@ def jlineMatrixToArray(data):
 
 
 # Import from standard modules
-from .api import *
+from . import api
+from .api import __all__ as _API_ALL
 from .constants import *
+__version__ = GlobalConstants.Version
 from .utils import *
-from .solvers import *
+from .solvers import Solver, SolverOptions, _LAZY_SOLVER_EXPORTS
 
 # Import native Python implementations
 from .lang import *
@@ -141,86 +141,125 @@ from .lang import Reward, RewardState, RewardStateView
 # Import environment (random environment models)
 from .environment import Environment, SolverENV, SolverEnv, ENV
 
-# Import I/O functions (native only)
-from .api.io import qn2jsimg, lqn2qn
 # The exception every deliberate LINE refusal raises, so a caller can
 # `except LineError` instead of catching every RuntimeError in sight. It is
 # re-homed onto the package the way numpy re-homes its own public exceptions:
 # a traceback then ends in `line_solver.LineError`, not in the private
 # `line_solver.api.io.logging.LineError` the reader has no business knowing.
 # Unpickling still resolves, because the name is bound right here.
-from .api.io import LineError
+from .api.io.logging import LineError
 LineError.__module__ = __name__
-from .io.linemodel_io import save_model, load_model, model_to_dict, model_from_dict
-from .io.pnml_io import save_pnml, load_pnml, pnml_save, pnml_load
-from .io.wfcommons_loader import WfCommonsLoader, WfCommonsOptions
-# `from .api import *` binds api's own `io` subpackage (it is in api.__all__) over this package's
-# line_solver.io, so `import line_solver.io as m` and `line_solver.io.X` reached line_solver.api.io.
-# Rebind the attribute to the real subpackage; line_solver.api.io stays reachable by its own path.
-import sys as _sys
-io = _sys.modules[__name__ + '.io']
-del _sys
-
-# Environment check (mirror of MATLAB lineInstall)
-from .install import line_install
+from .api.io.errors import (LineUnsupportedError, LineNumericalError, LineInputError,
+                            LineExternalError, LineInternalError,
+                            LineUnsupportedValueError, LineNumericalValueError)
+for _cls in (LineUnsupportedError, LineNumericalError, LineInputError,
+             LineExternalError, LineInternalError,
+             LineUnsupportedValueError, LineNumericalValueError):
+    _cls.__module__ = __name__
+del _cls
+# Ensure `line_solver.io` points to `line_solver.io` (not `line_solver.api.io`)
+from . import io
 
 # Import gallery after lang and distributions to avoid circular import
 from .gallery import *
 
-# Server-farm builder (mirror of jline.gen.Cluster)
-from .gen import Cluster
-
 # Native implementations
 from . import distributions
 
-# see _kb/05-solvers-overview.md (LineOpt) / _kb/11-conventions-and-gotchas.md (long-tail gotchas) for rationale
-from .opt import (
-    OptimizationProblem,
-    DecisionVariable,
-    ServerAllocation,
-    StationReplicas,
-    RoutingProbabilities,
-    ClassServiceMapping,
-    ServiceRate,
-    JobPopulation,
-    ClassPriority,
-    HostDemand,
-    ActivityThinkTime,
-    TaskThinkTime,
-    TaskMultiplicity,
-    TaskReplication,
-    ProcessorMultiplicity,
-    Objective,
-    MinimizeCost,
-    MaximizePerformance,
-    MinimizeSystemResponseTime,
-    Constraint,
-    ResponseTimeConstraint,
-    SystemResponseTimeConstraint,
-    ThroughputConstraint,
-    UtilizationConstraint,
-    BudgetConstraint,
-    LineOptSolver,
-    LineOptSolverOptions,
-    BisectionSolver,
-    ParetoPoint,
-    ParetoSweep,
-    SubProblem,
-    DecompositionWorkflow,
-    EvaluationResult,
-    OptimizationResult,
-    SubProblemResult,
-    WorkflowResult,
-    LineEvaluator,
-)
+import importlib as _importlib
+
+# Lazily loaded top-level symbols (keeps `import line_solver` and `from line_solver import *` fast)
+_LAZY_TOPLEVEL_EXPORTS = {
+    **{k: '.api' for k in _API_ALL if k != 'io'},
+    **{k: '.solvers' for k in _LAZY_SOLVER_EXPORTS},
+    'line_install': '.install',
+    'qn2jsimg': '.api.io.jmt_io',
+    'lqn2qn': '.api.io.converters',
+    'ModelAdapter': '.io.model_adapter',
+    'save_model': '.io.linemodel_io',
+    'load_model': '.io.linemodel_io',
+    'model_to_dict': '.io.linemodel_io',
+    'model_from_dict': '.io.linemodel_io',
+    'fes_map_aggregate': '.api.fes.map_fes',
+    'fes_map_solve': '.api.fes.map_fes',
+    'fes_map_interdeparture': '.api.fes.map_fes',
+    'fes_map_moments': '.api.fes.map_fes',
+    'fes_map_deaggregate': '.api.fes.map_fes',
+    'map_exponential': '.api.mam.map_analysis',
+    'save_pnml': '.io.pnml_io',
+    'load_pnml': '.io.pnml_io',
+    'WorkflowNet': '.api.wfn',
+    'WFNPlace': '.api.wfn',
+    'WFNTransition': '.api.wfn',
+    'WFNArc': '.api.wfn',
+    'WFNResource': '.api.wfn',
+    'pnml_save': '.io.pnml_io',
+    'pnml_load': '.io.pnml_io',
+    'WfCommonsLoader': '.io.wfcommons_loader',
+    'WfCommonsOptions': '.io.wfcommons_loader',
+    'Cluster': '.gen',
+    'NetworkGenerator': '.gen',
+    'LayeredNetworkGenerator': '.gen',
+    'cyclic_graph': '.gen',
+
+    # see _kb/05-solvers-overview.md (LineOpt) / _kb/11-conventions-and-gotchas.md (long-tail gotchas) for rationale
+    'OptimizationProblem': '.opt',
+    'DecisionVariable': '.opt',
+    'ServerAllocation': '.opt',
+    'StationReplicas': '.opt',
+    'RoutingProbabilities': '.opt',
+    'ClassServiceMapping': '.opt',
+    'ServiceRate': '.opt',
+    'JobPopulation': '.opt',
+    'ClassPriority': '.opt',
+    'HostDemand': '.opt',
+    'ActivityThinkTime': '.opt',
+    'TaskThinkTime': '.opt',
+    'TaskMultiplicity': '.opt',
+    'TaskReplication': '.opt',
+    'ProcessorMultiplicity': '.opt',
+    'Objective': '.opt',
+    'MinimizeCost': '.opt',
+    'MaximizePerformance': '.opt',
+    'MinimizeSystemResponseTime': '.opt',
+    'Constraint': '.opt',
+    'ResponseTimeConstraint': '.opt',
+    'SystemResponseTimeConstraint': '.opt',
+    'ThroughputConstraint': '.opt',
+    'UtilizationConstraint': '.opt',
+    'BudgetConstraint': '.opt',
+    'LineOptSolver': '.opt',
+    'LineOptSolverOptions': '.opt',
+    'BisectionSolver': '.opt',
+    'ParetoPoint': '.opt',
+    'ParetoSweep': '.opt',
+    'SubProblem': '.opt',
+    'DecompositionWorkflow': '.opt',
+    'EvaluationResult': '.opt',
+    'OptimizationResult': '.opt',
+    'SubProblemResult': '.opt',
+    'WorkflowResult': '.opt',
+    'LineEvaluator': '.opt',
+}
+
+
+def __getattr__(name):
+    submod_name = _LAZY_TOPLEVEL_EXPORTS.get(name)
+    if submod_name is not None:
+        mod = _importlib.import_module(submod_name, __name__)
+        val = getattr(mod, name)
+        globals()[name] = val
+        return val
+    raise AttributeError(f"module '{__name__}' has no attribute '{name}'")
+
 
 # see _kb/11-conventions-and-gotchas.md (Python long-tail low-hit gotchas) for rationale
 import types as _types
-__all__ = [
+__all__ = sorted((set([
     _name for _name in dir()
     if not _name.startswith('_')
     and not isinstance(globals().get(_name), _types.ModuleType)
-]
+]) | set(_LAZY_TOPLEVEL_EXPORTS.keys())) - set(_API_ALL))
 del _types
 
 

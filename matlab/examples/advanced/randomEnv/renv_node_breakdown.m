@@ -116,7 +116,7 @@ envSolver = ENV(env1, @(model) FLD(model, sfoptions), options);
 
 % Get and display results
 fprintf('\nAverage Performance Metrics:\n');
-[QN, UN, TN] = envSolver.getAvg();
+[QN, UN, RN, TN] = envSolver.getAvg();
 AvgTable = envSolver.getAvgTable()
 
 fprintf('\nInterpretation:\n');

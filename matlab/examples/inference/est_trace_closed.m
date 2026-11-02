@@ -18,6 +18,9 @@ P{1} = [0,1; 1,0];
 model.link(P);
 
 %% Generate synthetic trace data
+% Uniform draws, NOT sampled from the model above, so there is no true demand to recover. The
+% three estimators read it through different likelihoods and are expected to disagree.
+rng(1);
 n = 200;
 arrival_times = sort(rand(n,1) * 100);
 response_times = 0.5 + rand(n,1) * 0.3;
@@ -84,7 +87,7 @@ catch e
 end
 
 %% Compare results
-fprintf(1, '\n=== Comparison (true demand ~ 0.5) ===\n');
+fprintf(1, '\n=== Comparison (synthetic trace, no ground truth) ===\n');
 fprintf(1, 'MLPS:  %.4f\n', estVal_mlps(1));
 fprintf(1, 'FMLPS: %.4f\n', estVal_fmlps(1));
 fprintf(1, 'Gibbs: %.4f\n', estVal_gibbs(1));

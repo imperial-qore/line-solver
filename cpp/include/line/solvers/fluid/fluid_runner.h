@@ -53,11 +53,13 @@
 #include "line/solvers/fluid/fluid_nonhyperbolic.h"
 #include "line/solvers/fluid/fluid_passage.h"
 #include "line/solvers/fluid/fluid_stiff.h"
+#include "line/api/sn/sn_patience_handles.h"
 #include "line/solvers/fluid/fluid_petri.h"
 #include "line/solvers/fluid/solver_fluid.h"
 #include "line/solvers/mva/fj_driver.h"
 #include "line/solvers/mva/fj_ht.h"
 #include "line/util/error.h"
+#include "line/solvers/method_registry.h"
 
 namespace line {
 namespace fluid {
@@ -72,34 +74,15 @@ namespace fluid {
  * reading) is an alias of `mfq`.
  */
 inline std::vector<std::string> fluid_list_valid_methods() {
-    return {"default",
-            "matrix",    "fld.matrix",    "pnorm",  "fld.pnorm",
-            "softmin",   "fld.softmin",
-            "statedep",  "fld.statedep",
-            "closing",   "fld.closing",
-            "minnormal", "fld.minnormal",
-            "refined",   "fld.refined",
-            "tbi",       "fld.tbi",
-            "diffusion", "fld.diffusion",
-            "mfq",       "fld.mfq",
-            "rmf",       "fld.rmf",
-            "aoi",       "fld.aoi",
-            "kp",        "fld.kp",
-            "dae",       "fld.dae",
-            // The single-station fluid limits (Source -> Queue -> Sink, one
-            // class), which `fluid_qsys_handles` routes to `solver_fluid_qsys`.
-            "ggisgi",       "fld.ggisgi",
-            "ggingi",       "fld.ggingi",
-            "tvms",         "fld.tvms",
-            "mtginf",       "fld.mtginf",
-            "mol",          "fld.mol"};
+    // the names and their order are this solver's row of the method registry (doc/line-methods.json)
+    return ::line::method_registry::methods("FLD");
 }
 
 /** Port of `runAnalyzerChecks`' method gate: an unlisted method is refused. */
 inline void fluid_check_method(const std::string& method) {
     const std::vector<std::string> valid = fluid_list_valid_methods();
     if (std::find(valid.begin(), valid.end(), method) != valid.end()) return;
-    throw UnsupportedError("SolverFLD: the '" + method + "' method is unsupported by this solver");
+    throw UnsupportedError(ErrorKind{"Method"}, "SolverFLD: the '" + method + "' method is unsupported by this solver");
 }
 
 
@@ -327,6 +310,18 @@ std::string fluid_resolve_method(const qn::NetworkStruct<T>& sn, const std::stri
         reason = "the model has no cache nodes";
         return "refined";
     }
+    // `mfq` (and `aoi`, folded onto it above) RESOLVES TO `matrix` off the shape
+    // `fluid_mfq_admits` accepts, as in `SolverFLD.resolveMethod`: the
+    // analyzer's documented fallback, stated before the gate so the gate checks
+    // and the result names the method that answers.
+    if (m == "mfq") {
+        const FluidMfqAdmits adm = fluid_mfq_admits(sn);
+        if (!adm.ok) {
+            reason = adm.reason;
+            return "matrix";
+        }
+        return m;
+    }
     if (m != "default") return m;
     if (fluid_has_cache(sn)) {
         reason = "the model has cache nodes";
@@ -378,7 +373,7 @@ void fluid_check_load_dependence(const qn::NetworkStruct<T>& sn, const std::stri
         for (std::size_t k = 0; k < sn.stations[i].lldscaling.size(); ++k)
             if (std::fabs(num_traits<T>::to_double(sn.stations[i].lldscaling[k]) - 1.0) >
                 lang::GlobalConstants::Zero)
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"LoadDependence"},
                     "solver_fluid_run_analyzer: this model uses load dependence (setLoadDependence), which "
                     "the '" +
                     m +
@@ -444,12 +439,12 @@ template <class T>
 void fluid_check_dae(const qn::NetworkStruct<T>& sn, const std::string& m) {
     if (m != "dae") return;
     if (fluid_has_cache(sn))
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Cache"},
             "solver_fluid_run_analyzer: the dae method does not support caching stations: a cache model is "
             "solved by decomposition, so it has no single drift to constrain. Use "
             "method 'minnormal' for the same closure, or 'rmf'");
     const std::string fj = fluid_forkjoin_supports(sn, m);
-    if (!fj.empty()) throw UnsupportedError(fj);
+    if (!fj.empty()) throw UnsupportedError(ErrorKind{"Fork"}, fj);
 }
 
 /**
@@ -470,6 +465,8 @@ void fluid_check_dae(const qn::NetworkStruct<T>& sn, const std::string& m) {
 template <class T>
 void fluid_check_finite_capacity(const qn::NetworkStruct<T>& sn, const std::string& m) {
     if (m == "dae" || m == "fld.dae" || m == "mol" || m == "fld.mol") return;
+    // The AoI arm of `mfq` is stated for the capacity-1/2 queue, so there the cap is the model (`fluid_method_refusal.m`).
+    if ((m == "mfq" || m == "fld.mfq" || m == "aoi" || m == "fld.aoi") && aoi_is_aoi(sn).ok) return;
     qn::check_binding_capacity("SolverFLD", sn);
 }
 
@@ -601,16 +598,23 @@ FluidSolution fluid_fork_join_run(const qn::NetworkStruct<T>& sn, const FluidOpt
     mva::MvaOptions mopt;
     mopt.method = opt.method;
     mopt.tol = opt.tol;
-    mopt.iter_tol = opt.iter_tol;
+    // FluidOptions.iter_tol = 0 means "run the PASS loop to iter_max", but the
+    // fork-join loop tests it as fjFixedPoint.m does, where 0 can never pass the
+    // mixed abs/rel test: every fork-join run then exhausted iter_max (BUG-100).
+    // The sentinel therefore maps to the reference's SolverOptions iter_tol.
+    mopt.iter_tol = opt.iter_tol > 0.0 ? opt.iter_tol : 1e-4;
     mopt.iter_max = opt.iter_max;
     mopt.fork_join = opt.fork_join;
     mopt.base_has_fork = true;
     FluidOptions inner = opt;
+    std::string fjw;
     const mva::MvaSolution<T> merged =
         mva::fj_fixed_point(sn, tr, lam, mopt, [&inner](qn::NetworkStruct<T>& V) {
             return fluid_as_mva_solution<T>(solver_fluid_run_analyzer(V, inner));
-        });
+        }, &fjw);
     FluidSolution out = fluid_from_mva_solution<T>(merged, opt.method);
+    out.warning = fjw;
+    out.fj = solvers::fj_metrics_to_double(merged.fj);  // fork-join section metrics
     // The driver drops the auxiliary CLASS columns but not the transform's own
     // STATION row: it appends a Source to carry the auxiliary arrivals, and the
     // base stations are the prefix of that list. `solver_mva_run_analyzer` trims it in
@@ -620,6 +624,13 @@ FluidSolution fluid_fork_join_run(const qn::NetworkStruct<T>& sn, const FluidOpt
     out.UN = detail::fluid_leading_rows(out.UN, sn.nstations);
     out.RN = detail::fluid_leading_rows(out.RN, sn.nstations);
     out.TN = detail::fluid_leading_rows(out.TN, sn.nstations);
+    // getAvgHandles.m disables the Util handle at a Join: the transform serves it
+    // as an infinite server, whose utilization would restate its queue length.
+    // The MVA arm applies that through filter_metric; this path returns the
+    // table directly, so it applies it here (BUG-100: Join Util read 3.43).
+    for (std::size_t i = 0; i < sn.nstations && i < out.UN.rows(); ++i)
+        if (sn.stations[i].nodetype == qn::NodeType::Join)
+            for (std::size_t k = 0; k < out.UN.cols(); ++k) out.UN(i, k) = 0.0;
     return out;
 }
 
@@ -648,7 +659,7 @@ template <class T>
 inline FluidSolution fluid_petri_run(const qn::NetworkStruct<T>& sn, const FluidOptions& opt) {
     const std::string m = (opt.method.rfind("fld.", 0) == 0) ? opt.method.substr(4) : opt.method;
     if (!(m == "default" || m == "dae"))
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Place"},
             "SolverFluid: method '" + opt.method +
             "' cannot solve a Petri net: its conserved quantities are P-invariants rather than "
             "chain populations, an immediate transition is an algebraic FLOW rather than an "
@@ -656,7 +667,10 @@ inline FluidSolution fluid_petri_run(const qn::NetworkStruct<T>& sn, const Fluid
             "'dae' states those as equations; every other fluid method builds its drift from the "
             "station/class/phase encoding, where a Place contributes no coordinate at all, and "
             "would integrate the net as an empty model and report zeros without a warning");
-    const petri::PetriSolution ps = petri::solver_fluid_petri(sn, petri::PetriOptions());
+    petri::PetriOptions po;
+    if (opt.dae_maxstate > 0) po.dae_maxstate = opt.dae_maxstate;
+    po.fluid_boundary = opt.fluid_boundary;
+    const petri::PetriSolution ps = petri::solver_fluid_petri(sn, po);
     FluidSolution out;
     out.QN = ps.QN;
     out.UN = ps.UN;
@@ -686,6 +700,64 @@ inline FluidSolution fluid_petri_run(const qn::NetworkStruct<T>& sn, const Fluid
     return out;
 }
 
+/**
+ * The 'dae' method's Petri arm of `getTranAvg`: the transient DAE of `solver_fluid_petri` over [0, horizon],
+ * read at RODAS's own steps plus a uniform grid of `points` instants (MATLAB reports the steps of ode15s).
+ *
+ * ONLY 'dae' HAS A PETRI TRANSIENT. MATLAB's getTranAvg replaces every other method, 'default' included, by
+ * 'closing', whose feature gate refuses the Place; the same refusal is raised here, by name.
+ */
+template <class T>
+inline std::vector<FluidTranPoint> fluid_petri_transient(const qn::NetworkStruct<T>& sn, const FluidOptions& opt,
+                                                         std::size_t points) {
+    const std::string m = (opt.method.rfind("fld.", 0) == 0) ? opt.method.substr(4) : opt.method;
+    if (m != "dae")
+        throw UnsupportedError(ErrorKind{"Place"},
+            "SolverFluid: getTranAvg integrates the first-order 'closing' drift for method '" + opt.method +
+            "', which has no coordinate for a Place, so a Petri net has no transient under it. Use method "
+            "'dae', which integrates the net's own differential-algebraic system");
+    petri::PetriOptions po;
+    if (opt.dae_maxstate > 0) po.dae_maxstate = opt.dae_maxstate;
+    if (opt.dae_maxcov > 0) po.dae_maxcov = opt.dae_maxcov;
+    po.fluid_boundary = opt.fluid_boundary;
+    po.timespan_end = fluid_default_horizon(sn, opt);
+    const std::size_t np = std::max<std::size_t>(points, 2);
+    for (std::size_t j = 1; j < np; ++j)
+        po.tranpoints.push_back(po.timespan_end * static_cast<double>(j) / static_cast<double>(np - 1));
+    const petri::PetriSolution ps = petri::solver_fluid_petri(sn, po);
+    const petri::PetriTerms terms = petri::petri_build_terms(sn);
+    const std::size_t M = ps.QN.rows(), K = ps.QN.cols(), nt = ps.t.size();
+    const bool withvar = ps.Sigmat.size() == nt && nt > 0;
+    std::vector<FluidTranPoint> traj(nt);
+    for (std::size_t a = 0; a < nt; ++a) {
+        FluidTranPoint& p = traj[a];
+        // t(1) = 0 is moved to FineTol as on every other fluid route
+        p.t = (a == 0 && ps.t[a] == 0.0) ? petri::petri_fine_tol() : ps.t[a];
+        p.QN = Matrix<double>(M, K, 0.0);
+        p.UN = Matrix<double>(M, K, 0.0);
+        p.TN = Matrix<double>(M, K, 0.0);
+        for (std::size_t i = 0; i < M; ++i)
+            for (std::size_t k = 0; k < K; ++k) {
+                p.QN(i, k) = ps.QNt[i][k][a];
+                p.UN(i, k) = ps.UNt[i][k][a];
+                p.TN(i, k) = ps.TNt[i][k][a];
+            }
+        if (!withvar) continue;
+        // the integrated marking covariance, read per station-class as the steady-state QVar is
+        p.QVar = Matrix<double>(M, K, 0.0);
+        for (std::size_t ci = 0; ci < terms.cov_idx.size(); ++ci) {
+            const std::size_t s = terms.cov_idx[ci];
+            const double v = std::max(0.0, ps.Sigmat[a](ci, ci));
+            if (s < terms.nm && terms.coord_station[s] >= 0 && static_cast<std::size_t>(terms.coord_station[s]) < M)
+                p.QVar(static_cast<std::size_t>(terms.coord_station[s]), terms.coord_class[s]) = v;
+            for (std::size_t q = 0; q < terms.nf; ++q)
+                if (terms.fluid_slot[q] == s && terms.fluid_station[q] >= 0 && K > 0)
+                    p.QVar(static_cast<std::size_t>(terms.fluid_station[q]), 0) = v;
+        }
+    }
+    return traj;
+}
+
 }  // namespace detail
 
 template <class T>
@@ -695,6 +767,11 @@ FluidSolution solver_fluid_run_analyzer(const qn::NetworkStruct<T>& sn, const Fl
                                solvers::CacheMetrics<T>* cache_out) {
     std::string why;
     if (sn_out) *sn_out = sn;
+    // a non-Markovian reneging patience is refused by name for every method
+    {
+        const std::string patWhy = api::sn_patience_refusal(sn);
+        if (!patWhy.empty()) throw UnsupportedError(ErrorKind{"Structure"}, "SolverFLD: " + patWhy);
+    }
     // A MODEL HOLDING ANY Transition NODE IS A DIFFERENT FORMALISM and goes to a
     // dedicated runner rather than through the queueing dispatch. The queueing
     // path rewrites UN from sn.rates (NaN at a Place) and RN from the station
@@ -864,6 +941,8 @@ template <class T>
 std::vector<FluidTranPoint> solver_fluid_run_transient(const qn::NetworkStruct<T>& sn,
                                                        const FluidOptions& opt,
                                                        std::size_t points = 101) {
+    // a Petri net has its own transient DAE, and no other method's trajectory
+    if (detail::fluid_is_petri_net(sn)) return detail::fluid_petri_transient(sn, opt, points);
     // The single-station fluid limits produce their OWN trajectory over the
     // horizon -- that is what they are -- so substituting the first-order
     // closing drift for them would answer a different model with a
@@ -907,7 +986,7 @@ std::vector<std::vector<FluidPassage> > solver_fluid_cdf_respt(const qn::Network
     qn::NetworkStruct<T> snr = sn;
     const FluidSolution r = solver_fluid_run_analyzer(sn, opt, &snr);
     if (r.xvec.empty())
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Analysis"},
             "solver_fluid_cdf_respt: the '" + r.method +
             "' method reports no fluid state vector to mark a job in, so it has no passage time; "
             "use 'closing', 'matrix' or a moment closure");
@@ -924,8 +1003,10 @@ std::vector<std::vector<FluidPassage> > solver_fluid_cdf_respt(const qn::Network
 }
 
 /**
- * Port of `@@SolverFLD/exportODEs.m` at the runner's own method resolution, so
- * the exported system is the one `solver_fluid_run_analyzer` would integrate.
+ * Port of `@@SolverFLD/exportODEs.m`, which hands `options.method` to
+ * `solver_fluid_symodes` UNRESOLVED: `default` exports the `matrix` system, as
+ * in MATLAB and Python, even where the runner would integrate `minnormal`,
+ * which has no symbolic form. The resolution is consulted only to refuse `rmf`.
  *
  * `rmf` has no single exported drift -- the cache decomposition rewrites the
  * routing between passes, so there is one fluid system per sweep and none of
@@ -938,14 +1019,12 @@ std::string solver_fluid_export_odes(const qn::NetworkStruct<T>& sn, const Fluid
                                      const std::string& model_name = "model") {
     const std::string m = detail::fluid_resolve_method(sn, opt.method);
     if (m == "rmf")
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Cache"},
             "solver_fluid_export_odes: a Cache model is solved by alternating a cache drift with a "
             "queueing drift whose routing is rewritten at every sweep, so it has no one ODE system "
             "to export; export the model without its Cache node, or read the sweeps through "
             "solver_fld_cacheqn_tran");
-    FluidOptions o = opt;
-    o.method = m;
-    return fluid_export_odes(sn, o, notation, model_name);
+    return fluid_export_odes(sn, opt, notation, model_name);
 }
 
 }  // namespace fluid

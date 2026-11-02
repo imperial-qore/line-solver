@@ -8,7 +8,7 @@
  % @brief Computes average throughputs at nodes from station throughputs
  %
  % @details
- % This function calculates the average throughput at each node in steady-state
+ % Calculates the average throughput at each node in steady-state
  % from the station throughputs and node-level routing matrix.
  %
  % @par Syntax:

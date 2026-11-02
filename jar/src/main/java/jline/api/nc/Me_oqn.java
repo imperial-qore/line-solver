@@ -322,10 +322,9 @@ public final class Me_oqn {
     }
 
     /**
-     * Mean queue length of a stable GE/GE/c/FCFS queue via the exact ME
-     * solution of Kouvatsos (1994), eq. (3.9).
+     * Mean queue length of a stable infinite-capacity GE/GE/c/FCFS queue via the exact ME
+     * solution of Kouvatsos (1994), eq. (3.9). Shared with {@link Me_oqn_blk}.
      */
-    /** Mean queue length of a stable infinite-capacity GE/GE/c/FCFS queue, eq. (3.9). Shared with {@link Me_oqn_blk}. */
     static double geGecMql(double lambda, double Ca, double mu, double Cs, int c) {
         double alpha2 = 2.0 / (Cs + 1.0);
         double alpha1 = 1.0 - alpha2;

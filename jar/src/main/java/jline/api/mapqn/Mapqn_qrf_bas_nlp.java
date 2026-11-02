@@ -8,6 +8,8 @@ package jline.api.mapqn;
 import java.util.HashMap;
 import java.util.Map;
 
+import jline.io.ErrorId;
+import jline.io.LineNumericalException;
 /**
  * Minimum-mutual-information, maximum-entropy and tree-reweighted (Bethe)
  * bounds on the BAS-blocking polytope, the JAR twin of MATLAB
@@ -82,7 +84,7 @@ public final class Mapqn_qrf_bas_nlp {
 
         double[] x0 = Mapqn_nlp_solver.feasibleStart(Aeq, beq, Aub, bub, n);
         if (x0 == null) {
-            throw new IllegalStateException(
+            throw new LineNumericalException(ErrorId.numerical("Infeasible"),
                     "The BAS polytope is infeasible: no phase-1 point was found. Check the "
                             + "blocking parameters (F, BB, MM, ZZ, ZM).");
         }

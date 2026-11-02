@@ -182,7 +182,7 @@ M3pp2mFitcTraceResult<T> m3pp2m_fitc_trace(const std::vector<T>& Tv, const std::
     const trace::MtraceCountsResult<T> Ninf = trace::mtrace_iat2counts(Tv, A, tinf);
     const std::size_t m = N1.labels.size();
     if (method == "approx_cov" && m > 2)
-        throw InputError("m3pp2m_fitc_trace: approximate covariance fitting only supports two "
+        throw InputError(ErrorKind{"Argument"}, "m3pp2m_fitc_trace: approximate covariance fitting only supports two "
                          "classes");
 
     T sumT = num_traits<T>::from_int(0);

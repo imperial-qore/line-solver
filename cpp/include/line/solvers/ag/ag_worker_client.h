@@ -117,7 +117,7 @@ class AgWorkerPool {
                 msg["agents"] = agents;
                 const nlohmann::json reply = call(w, msg);
                 if (reply.value("op", std::string()) != "assigned") {
-                    throw std::runtime_error("worker did not acknowledge the assignment");
+                    throw ExternalError(ErrorKind{"AgWorker"}, "worker did not acknowledge the assignment");
                 }
             } catch (const std::exception& e) {
                 std::cerr << "[LINE] Warning: AG worker " << endpoints_[w]
@@ -145,13 +145,13 @@ class AgWorkerPool {
                 msg["x"] = x;
                 const nlohmann::json reply = call(w, msg);
                 if (reply.value("op", std::string()) != "swept") {
-                    throw std::runtime_error("unexpected reply '" +
+                    throw ExternalError(ErrorKind{"AgWorker"}, "unexpected reply '" +
                                              reply.value("op", std::string()) + "'");
                 }
                 for (const nlohmann::json& e : reply.at("agents")) {
                     const std::size_t k = e.at("k").get<std::size_t>();
                     if (k >= pi.size()) {
-                        throw std::runtime_error("worker answered for an agent out of range");
+                        throw ExternalError(ErrorKind{"AgWorker"}, "worker answered for an agent out of range");
                     }
                     pi[k] = e.at("pi").get<std::vector<double>>();
                     pending[k] = false;
@@ -210,7 +210,7 @@ class AgWorkerPool {
         const std::string& ep = endpoints_[w];
         const std::size_t colon = ep.rfind(':');
         if (colon == std::string::npos || colon == 0) {
-            throw std::runtime_error("malformed endpoint '" + ep + "', expected host:port");
+            throw InputError(ErrorKind{"Option"}, "malformed endpoint '" + ep + "', expected host:port");
         }
         const std::string host = ep.substr(0, colon);
         const std::string port = ep.substr(colon + 1);
@@ -220,7 +220,7 @@ class AgWorkerPool {
         hints.ai_socktype = SOCK_STREAM;
         addrinfo* res = nullptr;
         if (::getaddrinfo(host.c_str(), port.c_str(), &hints, &res) != 0 || res == nullptr) {
-            throw std::runtime_error("cannot resolve " + ep);
+            throw ExternalError(ErrorKind{"AgWorker"}, "cannot resolve " + ep);
         }
         int fd = -1;
         for (addrinfo* p = res; p != nullptr; p = p->ai_next) {
@@ -236,7 +236,7 @@ class AgWorkerPool {
             fd = -1;
         }
         ::freeaddrinfo(res);
-        if (fd < 0) throw std::runtime_error("cannot connect to " + ep);
+        if (fd < 0) throw ExternalError(ErrorKind{"AgWorker"}, "cannot connect to " + ep);
         fds_[w] = fd;
     }
 
@@ -245,19 +245,19 @@ class AgWorkerPool {
         std::size_t sent = 0;
         while (sent < line.size()) {
             const ssize_t n = ::send(fds_[w], line.data() + sent, line.size() - sent, 0);
-            if (n <= 0) throw std::runtime_error("send failed: " + std::string(std::strerror(errno)));
+            if (n <= 0) throw ExternalError(ErrorKind{"AgWorker"}, "send failed: " + std::string(std::strerror(errno)));
             sent += static_cast<std::size_t>(n);
         }
         std::string reply;
         char ch = 0;
         while (true) {
             const ssize_t n = ::recv(fds_[w], &ch, 1, 0);
-            if (n <= 0) throw std::runtime_error("worker closed the connection");
+            if (n <= 0) throw ExternalError(ErrorKind{"AgWorker"}, "worker closed the connection");
             if (ch == '\n') break;
             reply.push_back(ch);
         }
         nlohmann::json j = nlohmann::json::parse(reply);
-        if (j.contains("error")) throw std::runtime_error(j.at("error").get<std::string>());
+        if (j.contains("error")) throw ExternalError(ErrorKind{"AgWorker"}, j.at("error").get<std::string>());
         return j;
     }
 

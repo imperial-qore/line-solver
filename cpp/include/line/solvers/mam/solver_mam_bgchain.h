@@ -324,7 +324,7 @@ BgchainCtmc<T> mam_bgchain_ctmc(const std::vector<int>& Nb,
             if (supp.empty() || supp[i][b]) idxb[b].push_back(i);
         if (idxb[b].empty()) {
             if (Nb[b] > 0)
-                throw UnsupportedError("mam_bgchain_ctmc: background class " + std::to_string(b + 1) +
+                throw UnsupportedError(ErrorKind{"Model"}, "mam_bgchain_ctmc: background class " + std::to_string(b + 1) +
                                        " holds " + std::to_string(Nb[b]) +
                                        " jobs but visits no station");
             idxb[b].push_back(0);  // an empty class still needs one slot
@@ -338,7 +338,7 @@ BgchainCtmc<T> mam_bgchain_ctmc(const std::vector<int>& Nb,
         nstates *= nst[b];
     }
     if (nstates > states_max)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"StateSpace"},
             "mam_bgchain_ctmc: the background chain of this model has " + std::to_string(nstates) +
             " states, above the limit of " + std::to_string(states_max) +
             ". The chain enumerates the closed-class population vector over the " +
@@ -765,14 +765,6 @@ BgchainStation<T> mam_bgchain_station(const Matrix<T>& Da0, const Matrix<T>& Da1
 }
 
 /**
- * Port of `solver_mam_bgchain.m`.
- *
- * @param L   the refreshed struct; must be mixed (at least one open and one
- *            closed chain)
- * @param opt the MAM options; `cutoff` bounds the open level truncation,
- *            `bgstates_max` the background chain, `qbdphases_max` each station
- */
-/**
  * Number of states of the background-chain CTMC solver_mam_bgchain would build
  * on this model, WITHOUT building it. Mirrors `mam_bgchain_states.m`.
  *
@@ -870,10 +862,18 @@ double bgchain_states(const qn::NetworkStruct<T>& L, const MamOptions& opt) {
     return worst;
 }
 
+/**
+ * Port of `solver_mam_bgchain.m`.
+ *
+ * @param L   the refreshed struct; must be mixed (at least one open and one
+ *            closed chain)
+ * @param opt the MAM options; `cutoff` bounds the open level truncation,
+ *            `bgstates_max` the background chain, `qbdphases_max` each station
+ */
 template <class T>
 mva::MvaSolution<T> solver_mam_bgchain(const qn::NetworkStruct<T>& L, const MamOptions& opt) {
     if constexpr (!num_traits<T>::has_transcendental) {
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_mam_bgchain: the level-dependent QBD recursion inverts a matrix per level and "
             "falls back to a pseudo-inverse when a level is singular, neither of which is exact "
             "arithmetic; rerun with --arith double or --arith real");
@@ -907,7 +907,7 @@ mva::MvaSolution<T> solver_mam_bgchain(const qn::NetworkStruct<T>& L, const MamO
     }
     const std::size_t R = closedChains.size();
     if (R == 0)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"OpenClass"},
             "solver_mam_bgchain: the bgchain method requires at least one closed class: the "
             "background chain IS the closed population vector, so a purely open model has nothing "
             "to build it from. Use dec.source.");
@@ -922,7 +922,7 @@ mva::MvaSolution<T> solver_mam_bgchain(const qn::NetworkStruct<T>& L, const MamO
     }
     const std::size_t Mc = cst.size();
     if (Mc == 0)
-        throw UnsupportedError("solver_mam_bgchain: the closed classes of this model visit no "
+        throw UnsupportedError(ErrorKind{"Model"}, "solver_mam_bgchain: the closed classes of this model visit no "
                                "station");
 
     // ---- chain-level station routing, folding the class axis of rt --------
@@ -1299,7 +1299,7 @@ mva::MvaSolution<T> solver_mam_bgchain(const qn::NetworkStruct<T>& L, const MamO
 
                             const std::size_t nphases = Da.D0.rows() * esup.size() * msTotal;
                             if (nphases > phases_max)
-                                throw UnsupportedError(
+                                throw UnsupportedError(ErrorKind{"StateSpace"},
                                     "solver_mam_bgchain: the modulated QBD of station " +
                                     std::to_string(i + 1) + " needs " + std::to_string(nphases) +
                                     " phases (" + std::to_string(Da.D0.rows()) + " arrival x " +

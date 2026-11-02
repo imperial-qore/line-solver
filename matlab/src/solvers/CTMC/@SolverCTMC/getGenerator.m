@@ -24,41 +24,8 @@ if self.isChainSolver()
     return
 end
 
-% lang='cpp' takes the generator from line-cli (-a gen plus -a states), never
-% from the MATLAB state-space generator: returning MATLAB's chain here would
-% label a MATLAB enumeration as a C++ one, and every getter below reads it.
-if isfield(self.options,'lang') && strcmp(self.options.lang,'cpp')
-    if isempty(self.result) || ~isfield(self.result,'infGen')
-        g = CPPLINE.generator(self.name, self.model, self.options);
-        self.result.infGen = g.infGen;
-        self.result.space = g.space;
-        self.result.spaceAggr = g.spaceAggr;
-        % The C++ sends a state as its per-node block widths and not the split
-        % matrices; slicing the space here would be this bridge deciding what a
-        % node's block is, so the local spaces are left unset rather than guessed.
-        self.result.nodeSpace = {};
-        self.result.eventFilt = g.eventFilt;
-        % Present only when the C++ CLI sent the derived filtrations; left
-        % empty otherwise, so the accessors say they are unavailable rather
-        % than reporting an all-zero rate as if it had been measured.
-        if isfield(g,'auxFilt') && ~isempty(g.auxFilt)
-            self.result.auxFilt = g.auxFilt;
-        end
-        self.result.pi = g.pi;
-    end
-    infGen = self.result.infGen;
-    eventFilt = self.result.eventFilt;
-    % The filtration is returned in the CLI's synchronization order. Handing
-    % back sn.sync alongside it is only correct if the two enumerate the same
-    % events, so the counts are CHECKED: a mismatched pairing would label one
-    % engine's filtration matrix with another engine's event descriptor.
-    ev = self.getStruct.sync;
-    if numel(ev) ~= numel(eventFilt)
-        line_error(mfilename, sprintf(['line-cli returned %d event filtration matrices ' ...
-            'where the MATLAB struct declares %d synchronizations; the two event ' ...
-            'enumerations cannot be paired. Use lang=''matlab'' for getGenerator on ' ...
-            'this model.'], numel(eventFilt), numel(ev)));
-    end
+[served, infGen, eventFilt, ev] = LineBackend.serve(self, 'ctmcGetGenerator');
+if served
     return
 end
 
@@ -77,7 +44,7 @@ if isempty(self.result) || ~isfield(self.result,'infGen')
     %line_warning(mfilename,'The model has not been cached. Running SolverCTMC state space generator.');
     [InfGen,StateSpace,StateSpaceAggr,EventFiltration,~,~,sn,AuxFiltration] = solver_ctmc(sn, options);
     if isempty(InfGen)
-        line_error(mfilename, ['SolverCTMC generated an EMPTY infinitesimal generator for this model. ' ...
+        line_error('LINE:unsupported:Structure', mfilename, ['SolverCTMC generated an EMPTY infinitesimal generator for this model. ' ...
             'A 0x0 generator is a solver limitation, not a valid chain: every caller that loops over its ' ...
             'states would silently do nothing.']);
     end

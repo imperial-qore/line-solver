@@ -18,7 +18,7 @@ switch mode
         route = 'mva';
         resultExt = 'jmva';
     otherwise
-        line_error(mfilename, sprintf('Unknown JMT analysis mode: %s', mode));
+        line_error('LINE:unsupported:Analysis', mfilename, sprintf('Unknown JMT analysis mode: %s', mode));
 end
 
 url = regexprep(char(restUrl), '/+$', '');
@@ -49,29 +49,29 @@ end
 try
     resp = webwrite(url, req, wopts);
 catch ME
-    line_error(mfilename, sprintf('JMT REST request to %s failed: %s', url, ME.message));
+    line_error('LINE:external:JMT', mfilename, sprintf('JMT REST request to %s failed: %s', url, ME.message));
 end
 
 if ~isstruct(resp) || ~isfield(resp, 'status')
-    line_error(mfilename, sprintf('JMT REST server at %s returned an unexpected payload.', url));
+    line_error('LINE:external:JMT', mfilename, sprintf('JMT REST server at %s returned an unexpected payload.', url));
 end
 if ~strcmpi(resp.status, 'completed')
     msg = 'unspecified error';
     if isfield(resp, 'error') && ~isempty(resp.error)
         msg = resp.error;
     end
-    line_error(mfilename, sprintf('JMT REST solve failed: %s', strtrim(char(msg))));
+    line_error('LINE:external:JMT', mfilename, sprintf('JMT REST solve failed: %s', strtrim(char(msg))));
 end
 if ~isfield(resp, 'raw_output') || ~isstruct(resp.raw_output) ...
         || ~isfield(resp.raw_output, 'result_xml') || isempty(resp.raw_output.result_xml)
-    line_error(mfilename, ['JMT REST response carries no result document. The server was ', ...
+    line_error('LINE:external:JMT', mfilename, ['JMT REST response carries no result document. The server was ', ...
         'asked to include the raw output; check that include_raw_output is not disabled.']);
 end
 
 resultPath = [fname, '-result.', resultExt];
 fid = fopen(resultPath, 'w');
 if fid < 0
-    line_error(mfilename, sprintf('Cannot write the JMT result file %s', resultPath));
+    line_error('LINE:external:JMT', mfilename, sprintf('Cannot write the JMT result file %s', resultPath));
 end
 fprintf(fid, '%s', resp.raw_output.result_xml);
 fclose(fid);

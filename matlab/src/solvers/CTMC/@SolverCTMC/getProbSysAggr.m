@@ -15,11 +15,8 @@ function Pn = getProbSysAggr_impl(self)
 % GETPROBSYSAGGR_IMPL Implementation of GETPROBSYSAGGR; see the wrapper above.
 
 
-% lang='cpp' answers this from -a prob; a state prior over several rows is
-% refused there by name. See CPPLINE.assertSingleState.
-if isfield(self.options,'lang') && strcmp(self.options.lang,'cpp')
-    CPPLINE.assertSingleState(self.name, 'getProbSysAggr', self.model);
-    Pn = CPPLINE.probAggr(self.name, self.model, self.options).ProbSysAggr;
+[served, Pn] = LineBackend.serve(self, 'getProbSysAggr');
+if served
     return
 end
 

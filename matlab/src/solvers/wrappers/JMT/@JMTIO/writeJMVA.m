@@ -30,7 +30,7 @@ algTypeElement = mvaDoc.createElement('algType');
 % qnsolver run was handed JSIM's buffer verdict.
 structural = jmtMethodRefusal(sn, options.method, options, 'jmva');
 if ~isempty(structural)
-    line_error(mfilename, structural);
+    line_error('LINE:unsupported:Structure', mfilename, structural);
 end
 switch options.method
     case {'jmva.recal'}

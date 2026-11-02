@@ -21,8 +21,14 @@ line_debug('CTMC transient analyzer starting: nstations=%d, nclasses=%d', M, K);
 if options.keep
     fname = lineTempName;
     save([fname,'.mat'],'InfGen','StateSpace','StateSpaceAggr','EventFiltration')
-    line_printf('\nCTMC infinitesimal generator and state space saved in: ');
-    line_printf([fname, '.mat'])
+    % same form as solver_ctmc_analyzer: the old leading-newline, unterminated
+    % line ran into whatever was printed next (an ENV stage banner, say)
+    if LineConsole.isActive()
+        LineConsole.substep('generator and state space saved in %s.mat', fname);
+    else
+        line_printf('CTMC infinitesimal generator and state space saved in: ');
+        line_printf(strrep(sprintf('%s.mat\n',fname),'\','\\'))
+    end
 end
 
 state = [];
@@ -39,7 +45,7 @@ if state0 == -1
     state0 = matchrow(StateSpace, round(state));
     state = round(state);
     if state0 == -1
-        line_error(mfilename,'Initial state not contained in the state space.');
+        line_error('LINE:input:Model', mfilename,'Initial state not contained in the state space.');
     end
 end
 pi0(state0) = 1; % find initial state and set it to probability 1
@@ -61,7 +67,7 @@ if isempty(rate_sched)
         case 'ode'
             [pit,t] = ctmc_transient(InfGen,pi0,options.timespan(1),options.timespan(2),options.stiff,[],options.timestep);
         otherwise
-            line_error(mfilename,sprintf('Unknown options.config.transient_method ''%s''; use ''ode'' or ''fau''.',transient_method));
+            line_error('LINE:input:Option', mfilename,sprintf('Unknown options.config.transient_method ''%s''; use ''ode'' or ''fau''.',transient_method));
     end
     mscale = [];
 else
@@ -69,7 +75,7 @@ else
         % A time-INHOMOGENEOUS generator is integrated by its own
         % piecewise-constant propagator below; accepting 'fau' here would
         % silently answer the constant-rate question instead.
-        line_error(mfilename,'options.config.transient_method is not available together with a rate schedule.');
+        line_error('LINE:unsupported:Analysis', mfilename,'options.config.transient_method is not available together with a rate schedule.');
     end
     [pit,t,mscale] = local_ctmc_timevarying(sn, options, InfGen, StateSpace, pi0, rate_sched, M, K);
 end
@@ -172,7 +178,7 @@ function [pit, t] = local_ctmc_fau(Q, pi0, options)
 % point of the method is that its error is a measured quantity.
 ts = options.timespan;
 if ~isfinite(ts(2))
-    line_error(mfilename,'transient_method ''fau'' needs a finite horizon; options.timespan(2) is not finite.');
+    line_error('LINE:input:Option', mfilename,'transient_method ''fau'' needs a finite horizon; options.timespan(2) is not finite.');
 end
 if isfield(options,'timestep') && ~isempty(options.timestep) && options.timestep > 0
     t = (ts(1):options.timestep:ts(2))';

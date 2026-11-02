@@ -39,8 +39,22 @@ else
                 end
             end
             SMMAP = m3pp2m_interleave(FLOW);
+            % the interleave concatenates the class lists of its flows, while mark k
+            % of every flow is class k: fold like marks together, as 'match' does
+            R = length(FLOW{1}) - 2;
+            if any(cellfun(@(f) length(f) - 2 ~= R, FLOW))
+                line_error('LINE:input:Model', mfilename, 'Merged flows carry different numbers of classes.');
+            end
+            folded = SMMAP(1:2);
+            for k = 1:R
+                folded{2+k} = SMMAP{2+k};
+                for j = 2:length(FLOW)
+                    folded{2+k} = folded{2+k} + SMMAP{2+(j-1)*R+k};
+                end
+            end
+            SMMAP = folded;
         otherwise
-            line_error(mfilename,'Unsupported configuration for merge.');
+            line_error('LINE:unsupported:Structure', mfilename,'Unsupported configuration for merge.');
     end
     
     switch config.compress

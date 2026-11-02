@@ -281,7 +281,7 @@ public final class Solver_ctmc_pools {
         SchedStrategy sched = sn.sched.get(station);
         if (sched != SchedStrategy.FCFS && sched != SchedStrategy.HOL && sched != SchedStrategy.FCFSPRIO
                 && sched != SchedStrategy.LCFS && sched != SchedStrategy.LCFSPRIO && sched != SchedStrategy.SIRO) {
-            throw new RuntimeException("SolverCTMC supports heterogeneous server pools under FCFS, HOL, FCFSPRIO, LCFS, LCFSPRIO and "
+            throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("HeteroServers"), "SolverCTMC supports heterogeneous server pools under FCFS, HOL, FCFSPRIO, LCFS, LCFSPRIO and "
                     + "SIRO; station '" + name + "' uses " + sched + ".");
         }
         refuseFeatures(sn, ind, ist, R, p);

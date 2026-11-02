@@ -768,7 +768,7 @@ ClwResult<T> pfqn_clw(const Matrix<T>& L, const std::vector<int>& N, const std::
     std::vector<detail::Cx<T>> w(p, detail::Cx<T>(zero, zero));
     const detail::Cx<T> gv = detail::clw_invert_d(0, w, cx, gbar);
     if (!(gv.re > zero))
-        throw NumericError("pfqn_clw: the inverted generating function is not positive");
+        throw NumericError(ErrorKind{"Degenerate"}, "pfqn_clw: the inverted generating function is not positive");
 
     T lG = log(gv.re);
     for (std::size_t b = 0; b < off.size(); ++b) lG += off[b];
@@ -949,7 +949,7 @@ ClwResult<T> pfqn_clw_lld(const Matrix<T>& L, const std::vector<int>& N, const s
     std::vector<detail::Cx<T>> w(p, detail::Cx<T>(zero, zero));
     const detail::Cx<T> gv = detail::clw_invert_d(0, w, cx, gbar);
     if (!(gv.re > zero))
-        throw NumericError("pfqn_clw_lld: the inverted generating function is not positive");
+        throw NumericError(ErrorKind{"Degenerate"}, "pfqn_clw_lld: the inverted generating function is not positive");
 
     T lG = log(gv.re);
     for (std::size_t j = 0; j < p; ++j)

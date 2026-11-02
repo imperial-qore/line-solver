@@ -57,7 +57,7 @@ verboseGuard = self.runAnalyzerChecks(options); %#ok<NASGU> restores the caller 
 % per-class admission weights) by name. Every other method keeps the blanket
 % refusal, because for them it is still true.
 if isfield(sn,'nregions') && sn.nregions > 0 && ~any(strcmp(options.method,{'dae','fld.dae'}))
-    line_error(mfilename,'This model uses a Finite Capacity Region (addRegion), which is not supported by SolverFLD. Use options.method=''dae'', or SolverCTMC, SolverJMT, SolverSSA or SolverLDES.');
+    line_error('LINE:unsupported:Region', mfilename,'This model uses a Finite Capacity Region (addRegion), which is not supported by SolverFLD. Use options.method=''dae'', or SolverCTMC, SolverJMT, SolverSSA or SolverLDES.');
 end
 
 % THE RULES THE REGISTRY CANNOT NAME -- the single-queue shape of 'mfq', the
@@ -80,7 +80,7 @@ end
 % would report zeros with no warning. GETMETHODFEATURESET states the same limit
 % so the gate refuses it one step earlier, and this names the alternative.
 if any(sn.nodetype == NodeType.Transition) && ~any(strcmp(options.method,{'dae','fld.dae','default'}))
-    line_error(mfilename, sprintf(['This model is a stochastic Petri net, which the ''%s'' method has no ' ...
+    line_error('LINE:unsupported:Transition', mfilename, sprintf(['This model is a stochastic Petri net, which the ''%s'' method has no ' ...
         'drift for. Use options.method=''dae'' (the default for a Petri net), or SolverCTMC, SolverJMT, ' ...
         'SolverSSA or SolverLDES.'], options.method));
 end
@@ -94,42 +94,18 @@ hasOpenClasses = sn_has_open_classes(sn);
 switch options.lang
     case {'java'}
         line_debug(options, 'FLD: using lang=java, delegating to JLINE');
-        jmodel = LINE2JLINE(self.model);
-        %M = jmodel.getNumberOfStatefulNodes;
-        M = jmodel.getNumberOfStations;
-        R = jmodel.getNumberOfClasses;
-        switch options.method
-            % 'kp' is forwarded because the JAR implements it (KoPenderAnalyzer);
-            % without this arm it fell back to 'default' and the java row silently
-            % solved a DIFFERENT model than the matlab one.
-            case {'default', 'closing', 'matrix', 'rmf', 'refined', 'kp'}
-                jsolver = JLINE.SolverFluid(jmodel, options);
-            otherwise
-                line_warning(mfilename,'This solver does not support the specified method. Setting to default.\n');
-                options.method = 'default';
-                jsolver = JLINE.SolverFluid(jmodel, options);
+        % 'kp' is forwarded because the JAR implements it (KoPenderAnalyzer);
+        % without it in this list it fell back to 'default' and the java row
+        % silently solved a DIFFERENT model than the matlab one.
+        if ~any(strcmp(options.method, {'default', 'closing', 'matrix', 'rmf', 'refined', 'kp'}))
+            line_warning(mfilename,'This solver does not support the specified method. Setting to default.\n');
+            options.method = 'default';
         end
-        % getAvgTable(true) is the UNFILTERED grid, and the reshape below needs it:
-        % the no-argument getter DROPS every (station,class) cell whose six metrics
-        % are all zero, so on a model with a disabled pair it returns fewer than M*R
-        % entries and reshape(...,R,M) errors out. MATLAB applies its own filter when
-        % the table is PRINTED, so the bridge must carry the whole grid, zeros included.
-        [QN,UN,RN,WN,AN,TN] = JLINE.arrayListToResults(jsolver.getAvgTable(true));
-        runtime = toc(T0);
-        CN = [];
-        XN = [];
-        QN = reshape(QN',R,M)';
-        UN = reshape(UN',R,M)';
-        RN = reshape(RN',R,M)';
-        WN = reshape(WN',R,M)';
-        AN = reshape(AN',R,M)';
-        TN = reshape(TN',R,M)';
-        lG = NaN;
-        lastiter = NaN;
-        self.setAvgResults(QN,UN,RN,TN,AN,WN,CN,XN,runtime,options.method,lastiter);
-        self.result.Prob.logNormConstAggr = lG;
-        self.result.solverSpecific.sn = JLINE.from_jline_struct(jmodel);
-        self.result.solverSpecific.odeStateVec = JLINE.from_jline_matrix(jsolver.result.odeStateVec);
+        res = JavaBackend().getAvg(self, options, 'Tic', T0, 'LogNormConst', NaN);
+        LineBackend.store(self, res);
+        runtime = res.runtime;
+        self.result.solverSpecific.sn = JLINE.from_jline_struct(res.jmodel);
+        self.result.solverSpecific.odeStateVec = JLINE.from_jline_matrix(res.jsolver.result.odeStateVec);
         return
     case 'matlab'
         line_debug(options, 'FLD: using lang=matlab');
@@ -139,7 +115,7 @@ switch options.lang
                 line_debug(options, 'FLD method: matrix/pnorm requested');
                 % Matrix method now supports mixed/open models per Ruuskanen et al., PEVA 151 (2021)
                 if sn_has_dps(sn)
-                    line_error(mfilename,'The matrix solver does not support DPS scheduling. Use options.method=''closing'' instead.');
+                    line_error('LINE:unsupported:SchedStrategy_DPS', mfilename,'The matrix solver does not support DPS scheduling. Use options.method=''closing'' instead.');
                 end
             case {'closing','fld.closing'}
                 options.method = 'closing';
@@ -160,10 +136,10 @@ switch options.lang
                 % Trajectory-based iteration (Sheldon, Tuncer, Casale, IEEE T-ITS):
                 % cell-decomposed waveform relaxation of the closing ODEs
                 if hasOpenClasses
-                    line_error(mfilename,'The tbi method supports closed models only.');
+                    line_error('LINE:unsupported:OpenClass', mfilename,'The tbi method supports closed models only.');
                 end
                 if any(sn.nodetype == NodeType.Cache)
-                    line_error(mfilename,'The tbi method does not support caching stations. Use options.method=''rmf'' instead.');
+                    line_error('LINE:unsupported:Cache', mfilename,'The tbi method does not support caching stations. Use options.method=''rmf'' instead.');
                 end
             case {'minnormal','fld.minnormal','refined','fld.refined'}
                 line_debug(options, 'FLD method: moment closure (%s)', options.method);
@@ -179,7 +155,7 @@ switch options.lang
                 % keeps the closed-model restriction instead of being declared
                 % on an untested path.
                 if hasOpenClasses && any(strcmp(options.method,{'refined','fld.refined'}))
-                    line_error(mfilename,'The refined method supports closed models only: its 1/N correction is solved over the full state, including the source pool. Use options.method=''minnormal'' for open or mixed models.');
+                    line_error('LINE:unsupported:OpenClass', mfilename,'The refined method supports closed models only: its 1/N correction is solved over the full state, including the source pool. Use options.method=''minnormal'' for open or mixed models.');
                 end
             case {'dae','fld.dae'}
                 line_debug(options, 'FLD method: min-normal closure as a DAE');
@@ -196,7 +172,7 @@ switch options.lang
                 % network step for 'minnormal' and 'rmf'; no such route exists
                 % for the DAE form.
                 if any(sn.nodetype == NodeType.Cache)
-                    line_error(mfilename,'The dae method does not support caching stations: a cache model is solved by decomposition, so it has no single drift to constrain. Use options.method=''minnormal'' for the same closure, or ''rmf''.');
+                    line_error('LINE:unsupported:Cache', mfilename,'The dae method does not support caching stations: a cache model is solved by decomposition, so it has no single drift to constrain. Use options.method=''minnormal'' for the same closure, or ''rmf''.');
                 end
                 % DPS and GPS close on the covariance BETWEEN class coordinates
                 % rather than on the station total, so their closure state is a
@@ -204,7 +180,7 @@ switch options.lang
                 % the quartic cost the DAE form exists to avoid; carrying them
                 % by substitution restores the alternation it exists to remove.
                 if sn_has_dps(sn)
-                    line_error(mfilename,'The dae method closes on the per-station variance only, and DPS closes on the covariance between its class coordinates. Use options.method=''minnormal''.');
+                    line_error('LINE:unsupported:SchedStrategy_DPS', mfilename,'The dae method closes on the per-station variance only, and DPS closes on the covariance between its class coordinates. Use options.method=''minnormal''.');
                 end
                 % The fork-join route (FLUID_FORKJOIN_ADMITS) is asked above,
                 % through FLUID_METHOD_REFUSAL, for every method at once.
@@ -229,7 +205,7 @@ switch options.lang
                 % Refined mean field method for multi-list cache analysis
                 % Uses DDPP framework with 1/N correction
             otherwise
-                line_error(mfilename,sprintf('The ''%s'' method is unsupported by this solver.',options.method));
+                line_error('LINE:unsupported:Method', mfilename,sprintf('The ''%s'' method is unsupported by this solver.',options.method));
         end
 end
 
@@ -251,7 +227,7 @@ end
 if isfield(sn,'lldscaling') && ~isempty(sn.lldscaling) && any(abs(sn.lldscaling(:)-1) > GlobalConstants.Zero) ...
         && ~any(strcmp(options.method, {'closing','fld.closing', ...
             'minnormal','fld.minnormal','refined','fld.refined'}))
-    line_error(mfilename,sprintf(['This model uses load dependence (setLoadDependence), which the ''%s'' method ' ...
+    line_error('LINE:unsupported:LoadDependence', mfilename,sprintf(['This model uses load dependence (setLoadDependence), which the ''%s'' method ' ...
         'does not evaluate. Use options.method=''closing'' for the mean-field answer, or ''minnormal''/''refined'' ' ...
         'for the moment-closure correction.'], options.method));
 end
@@ -285,7 +261,7 @@ if self.enableChecks && ~any(strcmp(options.method,{'dae','fld.dae', ...
         'ggisgi','fld.ggisgi','ggingi','fld.ggingi','tvms','fld.tvms', ...
         'mtginf','fld.mtginf','mol','fld.mol'})) ...
         && ~self.supports(self.model)
-    line_error(mfilename,'This model contains features not supported by the solver.');
+    line_error(self.unsupportedRefusalId(options.method), mfilename,'This model contains features not supported by the solver.');
 end
 
 % The resolution of 'default' is PER SOLVE and must not be persisted: the
@@ -315,6 +291,7 @@ if self.model.hasFork
         fjLabel = reportedMethod;
     end
     self.setAvgResults(QN,UN,RN,TN,AN,WN,CN,XN,runtime,fjLabel,iter);
+    self.result.FJ = fjres.FJ; % fork-join section metrics, see getAvgFJ
     if lineTimeoutExceeded(options)
         self.result.Avg.timedOut = true;
         line_warning(mfilename,'Solver stopped after the wall-clock time budget (options.timeout=%gs) was exceeded; returning the interim solution.\n', options.timeout);
@@ -400,7 +377,7 @@ while s0_id>=0 % for all possible initial states
         try
             [Qfull, Ufull, Rfull, Tfull, Cfull, Xfull, t, Qfull_t, Ufull_t, Tfull_t, lastSol, iter, aoiResults] = solver_fluid_analyzer(sn, options);
         catch ME
-            if ~strcmp(ME.identifier,'LINE:FluidNonHyperbolic')
+            if ~strcmp(ME.identifier,'LINE:numerical:FluidNonHyperbolic')
                 rethrow(ME);
             end
             solved = false;
@@ -418,7 +395,7 @@ while s0_id>=0 % for all possible initial states
                         line_debug(options, 'FLD minnormal declined at the Lyapunov step (%s); falling back to dae', ...
                             ME.message);
                     catch MEdae
-                        if ~strcmp(MEdae.identifier,'LINE:FluidNonHyperbolic')
+                        if ~strcmp(MEdae.identifier,'LINE:numerical:FluidNonHyperbolic')
                             rethrow(MEdae);
                         end
                         line_debug(options, 'FLD dae also declined at the Lyapunov step (%s)', MEdae.message);
@@ -454,7 +431,8 @@ while s0_id>=0 % for all possible initial states
                 end
             end
         else
-            if isempty(self.result) && max(size(Qt))==0 %~exist('Qt','var')
+            % first initial state with positive prior: a solver re-run inside ENV carries an old self.result, so it cannot be the test
+            if isempty(Qt)
                 Q = Qfull*s0prior_val;
                 R = Rfull*s0prior_val;
                 T = Tfull*s0prior_val;

@@ -20,9 +20,6 @@ import shutil
 import subprocess
 import warnings
 
-from line_solver.api.sym.sage_client import DOCKER_IMAGES, _find_image
-from line_solver.api.solvers.jmt import jmt_find_path
-
 
 def _run_ok(cmd):
     """True if the command runs and exits zero, False on any failure."""
@@ -40,22 +37,32 @@ def line_install():
     was issued. Never raises: a missing dependency degrades a subset of solvers
     but leaves the rest of LINE fully usable.
     """
+    from line_solver.api.sym.sage_client import DOCKER_IMAGES, _find_image
+    from line_solver.api.solvers.jmt import jmt_find_path
+
     has_warnings = False
 
+
     print("Checking Java...")
-    if shutil.which("java") is None:
+    java_path = shutil.which("java")
+    if java_path is None:
         warnings.warn(
             "the Java Runtime Environment (JRE) is not on PATH, this is required "
             "by lang='java' and the JMT/LDES solvers.")
         has_warnings = True
+    else:
+        print("  %s" % java_path)
 
     print("Checking LQNS...")
-    if shutil.which("lqns") is None:
+    lqns_path = shutil.which("lqns")
+    if lqns_path is None:
         warnings.warn(
             "LQNS is not on PATH, so SolverLQNS cannot run. It needs the "
             "lqns, lqsim and qnsolver "
             "commands. Download them at: https://github.com/layeredqueuing/V6")
         has_warnings = True
+    else:
+        print("  %s" % lqns_path)
 
     print("Checking JMT...")
     jmt_path = jmt_find_path()
@@ -99,12 +106,14 @@ def line_install():
             "SolverFluid (set_backend('sage')). Install Docker, then run: "
             "docker pull %s" % DOCKER_IMAGES[0])
         has_warnings = True
-    elif _find_image() is None:
+    elif (sage_image := _find_image()) is None:
         warnings.warn(
             "the line-sage-rest image is not present locally, this may be "
             "required by some LINE methods. Pull it with: "
             "docker pull %s" % DOCKER_IMAGES[0])
         has_warnings = True
+    else:
+        print("  %s" % sage_image)
 
     if has_warnings:
         print("Completed. LINE has warnings.")

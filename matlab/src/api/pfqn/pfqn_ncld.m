@@ -176,7 +176,7 @@ switch options.method
         if isnan(lG)
             % normal usage (1 - lambda_i/mu_i(Ntot) > 0 at every queueing
             % center) is the domain of the expansion, not a numerical failure
-            line_error(mfilename,'The model is not in normal usage, so the ''panald'' asymptotic expansion does not apply. Use ''exact'', ''clw'' or an approximate load-dependent method instead.');
+            line_error('LINE:unsupported:Structure', mfilename,'The model is not in normal usage, so the ''panald'' asymptotic expansion does not apply. Use ''exact'', ''clw'' or an approximate load-dependent method instead.');
         end
     case 'divdiff'
         % Divided-difference closed form with the limited load-dependent kernel
@@ -207,7 +207,7 @@ switch options.method
             method = 'rd';
         end
     otherwise
-        line_error(mfilename,sprintf('Unrecognized method for solving load-dependent models: %s',options.method));
+        line_error('LINE:unsupported:Method', mfilename,sprintf('Unrecognized method for solving load-dependent models: %s',options.method));
 end
 return
 end

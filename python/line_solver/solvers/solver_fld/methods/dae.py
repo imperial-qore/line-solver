@@ -94,6 +94,7 @@ from .minnormal import (FluidNonHyperbolicError, MinNormalSolver,
                         fluid_lyapunov)
 from line_solver.constants import GlobalConstants
 from ..utils.metrics import fluid_visited_pairs
+from line_solver.api.io.errors import LineNumericalError
 
 __all__ = ["DaeSolver", "solve_dae", "capacity_constraints", "capacity_staging",
            "capacity_gates", "CapacityConstraints", "CapacityStaging",
@@ -1422,7 +1423,7 @@ class DaeSolver(MinNormalSolver):
         if quiet:
             try:
                 r = terms.rates(x, s2, covblk)
-            except Exception:
+            except (ArithmeticError, ValueError, np.linalg.LinAlgError):  # closure not evaluable here: back off
                 return None, None, None
         else:
             r = terms.rates(x, s2, covblk)
@@ -1438,7 +1439,7 @@ class DaeSolver(MinNormalSolver):
         if quiet:
             try:
                 s2new, _ = self._sigma(x, s2, terms, cidx, covblk, rup, clampT)
-            except Exception:
+            except (ArithmeticError, ValueError, np.linalg.LinAlgError):  # closure not evaluable here: back off
                 return None, None, None
         else:
             s2new, _ = self._sigma(x, s2, terms, cidx, covblk, rup, clampT)
@@ -2028,8 +2029,8 @@ class DaeSolver(MinNormalSolver):
                             mas=mas, imas=1, mlmas=0, mumas=0,
                             solout=solout, iout=1)
                 if res.idid != 1 and hit['c'] < 0:
-                    raise RuntimeError("RODAS returned idid=%d" % res.idid)
-            except Exception as exc:
+                    raise LineNumericalError("RODAS returned idid=%d" % res.idid, error_id='LINE:numerical:Integration')
+            except Exception as exc:  # noqa: BLE001 - warned fallback to the seed trajectory
                 warnings.warn("The transient DAE failed (%s); reporting the seed trajectory and "
                               "the stationary variance instead." % exc, RuntimeWarning)
                 return tfall, xfall, None, None, switches
@@ -2220,8 +2221,13 @@ class DaeSolver(MinNormalSolver):
                     UN[i, k] = QN[i, k]
                 else:
                     UN[i, k] = float(np.sum(gfac[blk])) / Seff[i]
+                # Summed over ORIGINAL events through Emap, as minnormal does: the
+                # events are classified before ode_eliminate_immediate and the rates
+                # are of the reduced set, so a plain mask over r mismatched in length
+                # on any model with an Immediate coordinate -- the fork-join
+                # transform's Join (BUG-106). Emap is the identity otherwise.
                 sel = terms.evIsDeparture & (terms.evStation == i) & (terms.evClass == k)
-                TN[i, k] = float(np.sum(r[sel]))
+                TN[i, k] = float(np.dot(r, terms.Emap @ sel.astype(float)))
             if terms.sched[i] == SchedStrategy.EXT:
                 # A Source holds no jobs: its coordinates are the arrival
                 # process's phase indicator, and the station-level routing folds
@@ -2298,7 +2304,7 @@ class DaeSolver(MinNormalSolver):
                     else:
                         UNt[(i, k)] = np.sum(Gt[:, blk], axis=1) / Seff[i]
                     sel = terms.evIsDeparture & (terms.evStation == i) & (terms.evClass == k)
-                    TNt[(i, k)] = np.sum(Rt[:, sel], axis=1)
+                    TNt[(i, k)] = Rt @ (terms.Emap @ sel.astype(float))
 
         CN = np.sum(RN, axis=0, keepdims=True)
         XN = self._compute_system_throughput(TN, M, K)

@@ -553,7 +553,7 @@ public:
     void unsupported(const char* key, const std::string& why) {
         seen_.insert(key);
         if (j_.find(key) != j_.end())
-            throw UnsupportedError(fn_ + ": argument '" + key + "' cannot cross the JSON API "
+            throw UnsupportedError(ErrorKind{"JsonApi"}, fn_ + ": argument '" + key + "' cannot cross the JSON API "
                                                                 "boundary: " +
                                    why);
     }

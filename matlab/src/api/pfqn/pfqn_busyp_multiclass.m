@@ -200,7 +200,7 @@ while true
     prev = b;
     trunc = 2*trunc;
     if trunc > 4096
-        line_error(mfilename, 'The mixed busy period did not converge: the truncated open dimension keeps growing, so some station of the subnetwork is nearly saturated.');
+        line_error('LINE:numerical:Instability', mfilename, 'The mixed busy period did not converge: the truncated open dimension keeps growing, so some station of the subnetwork is nearly saturated.');
     end
 end
 end

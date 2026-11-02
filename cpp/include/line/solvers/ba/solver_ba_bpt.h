@@ -78,7 +78,7 @@ void solver_ba_bpt(const qn::NetworkStruct<T>& L, Solution& out) {
     // ---- model gates ----
     for (std::size_t r = 0; r < K; ++r)
         if (std::isfinite(L.classes[r].population))
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"ClosedClass"},
                 "solver_ba_bpt: method 'bpt.lower' supports fully open networks only "
                 "(no closed classes)");
     std::vector<std::size_t> srcList, qstat;
@@ -89,17 +89,17 @@ void solver_ba_bpt(const qn::NetworkStruct<T>& L, Solution& out) {
             qstat.push_back(i);
     }
     if (srcList.empty())
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"ClosedClass"},
             "solver_ba_bpt: method 'bpt.lower' requires an open network with a Source station");
     for (std::size_t a = 0; a < qstat.size(); ++a) {
         const std::size_t i = qstat[a];
         if (L.stations[i].sched == lang::SchedStrategy::INF)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"DelayStation"},
                 "solver_ba_bpt: method 'bpt.lower' does not support delay (infinite-server) "
                 "stations: the achievable region is derived for one server per station");
         const double ns = num_traits<T>::to_double(L.stations[i].nservers);
         if (std::isfinite(ns) && ns > 1)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"MultiServer"},
                 "solver_ba_bpt: method 'bpt.lower' does not support multi-server stations");
     }
 
@@ -149,7 +149,7 @@ void solver_ba_bpt(const qn::NetworkStruct<T>& L, Solution& out) {
     std::vector<std::size_t> keep;
     for (std::size_t p = 0; p < np; ++p)
         if (lamAll(p, 0) > lamTol) keep.push_back(p);
-    if (keep.empty()) throw UnsupportedError("solver_ba_bpt: the model carries no open traffic");
+    if (keep.empty()) throw UnsupportedError(ErrorKind{"ClosedClass"}, "solver_ba_bpt: the model carries no open traffic");
 
     const std::size_t nk = keep.size();
     std::vector<T> lam0k(nk, zero), muk(nk, zero);
@@ -164,11 +164,11 @@ void solver_ba_bpt(const qn::NetworkStruct<T>& L, Solution& out) {
         muk[a] = L.rates(statk[a], clsk[a]);
         const double md = num_traits<T>::to_double(muk[a]);
         if (!std::isfinite(md) || !(muk[a] > zero))
-            throw UnsupportedError("solver_ba_bpt: station " + std::to_string(statk[a] + 1) +
+            throw UnsupportedError(ErrorKind{"Model"}, "solver_ba_bpt: station " + std::to_string(statk[a] + 1) +
                                    " has no service rate for class " + std::to_string(clsk[a] + 1) +
                                    " but carries its traffic");
         if (L.procid(statk[a] + 1, clsk[a] + 1) != lang::ProcessType::EXP)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"NonExponential"},
                 "solver_ba_bpt: method 'bpt.lower' requires exponential service: station " +
                 std::to_string(statk[a] + 1) + " class " + std::to_string(clsk[a] + 1) +
                 " is not exponential");

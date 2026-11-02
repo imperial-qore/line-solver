@@ -99,7 +99,7 @@ inline std::string fmt_d(int x) { return std::to_string(x); }
 inline std::string sched_property(lang::SchedStrategy s) {
     const std::string t = lang::sched_to_text(s);
     if (t == "none")
-        throw UnsupportedError("code_gen: a station carries no scheduling strategy to write");
+        throw UnsupportedError(ErrorKind{"Export"}, "code_gen: a station carries no scheduling strategy to write");
     std::string out;
     for (std::size_t i = 0; i < t.size(); ++i)
         out.push_back(static_cast<char>(std::toupper(static_cast<unsigned char>(t[i]))));
@@ -137,7 +137,7 @@ ProcSpec proc_spec(const qn::NetworkStruct<T>& sn, std::size_t i, std::size_t k)
     const bool has_service_prop = nt == lang::NodeType::Queue || nt == lang::NodeType::Delay;
     if (has_service_prop && !d.disabled && d.type == lang::ProcessType::REPLAYER) {
         if (d.trace_file.empty())
-            throw UnsupportedError("code_gen: the Replayer of class '" + sn.classes[k].name + "' at '" +
+            throw UnsupportedError(ErrorKind{"Export"}, "code_gen: the Replayer of class '" + sn.classes[k].name + "' at '" +
                                    sn.nodes[nd - 1].name +
                                    "' was built from in-memory samples, so there is no trace file to name");
         ps.kind = ProcSpec::REPLAYER;
@@ -228,7 +228,7 @@ void check_node_types(const qn::NetworkStruct<T>& sn, const char* who) {
             case lang::NodeType::ClassSwitch:
                 break;
             default:
-                throw UnsupportedError(std::string(who) + ": node '" + sn.nodes[i].name + "' is a " +
+                throw UnsupportedError(ErrorKind{"Export"}, std::string(who) + ": node '" + sn.nodes[i].name + "' is a " +
                                        lang::node_type_to_text(sn.nodes[i].nodetype) +
                                        ", which the generator has no statement for");
         }
@@ -624,7 +624,7 @@ std::string java_dist(const lang::Distrib<T>& d) {
     const std::vector<T>& p = d.params;
     auto par = [&](std::size_t k) -> const T& {
         if (k >= p.size())
-            throw UnsupportedError(std::string("LQN2JAVA: the ") + lang::process_to_text(d.type) +
+            throw UnsupportedError(ErrorKind{"Export"}, std::string("LQN2JAVA: the ") + lang::process_to_text(d.type) +
                                    " carries fewer parameters than its constructor takes");
         return p[k];
     };
@@ -672,7 +672,7 @@ std::string java_dist(const lang::Distrib<T>& d) {
         }
         case ProcessType::REPLAYER: {
             if (d.trace_file.empty())
-                throw UnsupportedError("LQN2JAVA: a Replayer built from in-memory samples has no trace file to name");
+                throw UnsupportedError(ErrorKind{"Export"}, "LQN2JAVA: a Replayer built from in-memory samples has no trace file to name");
             std::string f;
             for (char c : d.trace_file) {
                 if (c == '\\' || c == '"') f.push_back('\\');
@@ -1113,7 +1113,7 @@ std::string m_dist(const lang::Distrib<T>& d) {
     const std::vector<T>& p = d.params;
     auto par = [&](std::size_t k) -> std::string {
         if (k >= p.size())
-            throw UnsupportedError(std::string("LQN2MATLAB: the ") + lang::process_to_text(d.type) +
+            throw UnsupportedError(ErrorKind{"Export"}, std::string("LQN2MATLAB: the ") + lang::process_to_text(d.type) +
                                    " carries fewer parameters than its constructor takes");
         return m_scalar_t(p[k]);
     };
@@ -1162,7 +1162,7 @@ std::string m_dist(const lang::Distrib<T>& d) {
         }
         case ProcessType::REPLAYER:
             if (d.trace_file.empty())
-                throw UnsupportedError("LQN2MATLAB: a Replayer built from in-memory samples has no trace file to name");
+                throw UnsupportedError(ErrorKind{"Export"}, "LQN2MATLAB: a Replayer built from in-memory samples has no trace file to name");
             return "Replayer(" + m_quote(d.trace_file) + ")";
         default:
             return "APH.fitMeanAndSCV(" + m_scalar_t(d.mean) + ", " + m_scalar_t(d.scv) + ")";
@@ -1238,7 +1238,7 @@ void m_server_extras(std::ostream& os, const std::string& v, const std::string& 
                << ");\n";
     if (lld && !lld->empty()) os << v << ".setLoadDependence(" << m_row(*lld) << ");\n";
     if (has_cd || has_jd)
-        throw UnsupportedError("LQN2MATLAB: " + owner + " declares a " + (has_cd ? "class" : "joint") +
+        throw UnsupportedError(ErrorKind{"Export"}, "LQN2MATLAB: " + owner + " declares a " + (has_cd ? "class" : "joint") +
                                "-dependent rate as a compiled function, which has no MATLAB source to write");
     if (pools)
         for (const lqn::detail::RawServerPool<T>& sp : *pools)
@@ -1376,7 +1376,7 @@ void lqn2matlab(const lqn::LqnModel<T>& m, const std::string& model_name, std::o
             if (g.first == lang::RoutingStrategy::RROBIN) rs = "RoutingStrategy.RROBIN";
             else if (g.first == lang::RoutingStrategy::JSQ) rs = "RoutingStrategy.JSQ";
             else
-                throw UnsupportedError(std::string("LQN2MATLAB: call groups carry RROBIN or JSQ; routing strategy ") +
+                throw UnsupportedError(ErrorKind{"Export"}, std::string("LQN2MATLAB: call groups carry RROBIN or JSQ; routing strategy ") +
                                        lang::routing_to_text(g.first) + " cannot be written out");
             os << av << ".recordCallGroup(" << rs << ", " << m_cellstr(g.second) << ");\n";
         }

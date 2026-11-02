@@ -4,57 +4,82 @@ Native Python implementations of LINE solvers.
 These implementations use pure Python/NumPy algorithms.
 """
 
-# Import base Solver and SolverOptions from parent module
-import sys
-import os
-_parent_module = os.path.join(os.path.dirname(__file__), '..', 'solvers.py')
-import importlib.util
-_spec = importlib.util.spec_from_file_location("_solvers_base", _parent_module)
-_solvers_base = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(_solvers_base)
-Solver = _solvers_base.Solver
-SolverOptions = _solvers_base.SolverOptions
+from ._solver_base import Solver, SolverOptions
 
-from .solver_mva import SolverMVA
-from .solver_ba import SolverBA
-from .solver_ln import SolverLN, SolverLNOptions
-from .solver_auto import SolverAUTO, SolverAUTOOptions, ModelAnalyzer
-from .wrappers.solver_lqns import SolverLQNS, LQNSOptions, LQNSResult
-try:
-    from .wrappers.solver_ldes.solver_ldes import SolverLDES
-except ImportError:
-    SolverLDES = None
-from .wrappers.solver_ldes.ldes_options import LDESOptions, LDESResult
-from .solver_mam import SolverMAM, SolverMAMOptions
-from .solver_ag import SolverAG, SolverAGOptions
-from .solver_fld import SolverFLD
-from .solver_fld.options import SolverFLDOptions, FLDResult
-from .solver_ctmc import SolverCTMC, SolverCTMCOptions
-from .solver_ssa import SolverSSA, SolverSSAOptions, SamplePath, SampleEvent
-from .solver_nc import SolverNC, SolverNCOptions
-from .wrappers.solver_jmt import SolverJMT, SolverJMTOptions
-from .solver_uq import SolverUQ, UQOptions, UQResult, EmpiricalCDF
+import importlib as _importlib
 
-# Short aliases for solver classes (MATLAB-style)
-MVA = SolverMVA
-BA = SolverBA
-NC = SolverNC
-CTMC = SolverCTMC
-SSA = SolverSSA
-FLD = SolverFLD
-SolverFluid = SolverFLD  # MATLAB/wrapper class-name alias for portability
-Fluid = SolverFLD
-MAM = SolverMAM
-AG = SolverAG
-JMT = SolverJMT
-LDES = SolverLDES
-AUTO = SolverAUTO
-SolverAuto = SolverAUTO  # pre-rename name, kept for existing scripts
-SolverAutoOptions = SolverAUTOOptions
-LINE = SolverAUTO
-LN = SolverLN
-LQNS = SolverLQNS
-UQ = SolverUQ
+_LAZY_SOLVER_EXPORTS = {
+    'SolverMVA': ('.solver_mva', 'SolverMVA'),
+    'MVA': ('.solver_mva', 'SolverMVA'),
+    'SolverBA': ('.solver_ba', 'SolverBA'),
+    'BA': ('.solver_ba', 'SolverBA'),
+    'SolverLN': ('.solver_ln', 'SolverLN'),
+    'LN': ('.solver_ln', 'SolverLN'),
+    'SolverLNOptions': ('.solver_ln', 'SolverLNOptions'),
+    'SolverAUTO': ('.solver_auto', 'SolverAUTO'),
+    'SolverAuto': ('.solver_auto', 'SolverAUTO'),
+    'AUTO': ('.solver_auto', 'SolverAUTO'),
+    'LINE': ('.solver_auto', 'SolverAUTO'),
+    'SolverAUTOOptions': ('.solver_auto', 'SolverAUTOOptions'),
+    'SolverAutoOptions': ('.solver_auto', 'SolverAUTOOptions'),
+    'ModelAnalyzer': ('.solver_auto', 'ModelAnalyzer'),
+    'SolverLQNS': ('.wrappers.solver_lqns', 'SolverLQNS'),
+    'LQNS': ('.wrappers.solver_lqns', 'SolverLQNS'),
+    'LQNSOptions': ('.wrappers.solver_lqns', 'LQNSOptions'),
+    'LQNSResult': ('.wrappers.solver_lqns', 'LQNSResult'),
+    'SolverLDES': ('.wrappers.solver_ldes.solver_ldes', 'SolverLDES'),
+    'LDES': ('.wrappers.solver_ldes.solver_ldes', 'SolverLDES'),
+    'LDESOptions': ('.wrappers.solver_ldes.ldes_options', 'LDESOptions'),
+    'LDESResult': ('.wrappers.solver_ldes.ldes_options', 'LDESResult'),
+    'SolverMAM': ('.solver_mam', 'SolverMAM'),
+    'MAM': ('.solver_mam', 'SolverMAM'),
+    'SolverMAMOptions': ('.solver_mam', 'SolverMAMOptions'),
+    'SolverAG': ('.solver_ag', 'SolverAG'),
+    'AG': ('.solver_ag', 'SolverAG'),
+    'SolverAGOptions': ('.solver_ag', 'SolverAGOptions'),
+    'SolverFLD': ('.solver_fld', 'SolverFLD'),
+    'SolverFluid': ('.solver_fld', 'SolverFLD'),
+    'Fluid': ('.solver_fld', 'SolverFLD'),
+    'FLD': ('.solver_fld', 'SolverFLD'),
+    'SolverFLDOptions': ('.solver_fld.options', 'SolverFLDOptions'),
+    'FLDResult': ('.solver_fld.options', 'FLDResult'),
+    'SolverCTMC': ('.solver_ctmc', 'SolverCTMC'),
+    'CTMC': ('.solver_ctmc', 'SolverCTMC'),
+    'SolverCTMCOptions': ('.solver_ctmc', 'SolverCTMCOptions'),
+    'SolverSSA': ('.solver_ssa', 'SolverSSA'),
+    'SSA': ('.solver_ssa', 'SolverSSA'),
+    'SolverSSAOptions': ('.solver_ssa', 'SolverSSAOptions'),
+    'SamplePath': ('.solver_ssa', 'SamplePath'),
+    'SampleEvent': ('.solver_ssa', 'SampleEvent'),
+    'SolverNC': ('.solver_nc', 'SolverNC'),
+    'NC': ('.solver_nc', 'SolverNC'),
+    'SolverNCOptions': ('.solver_nc', 'SolverNCOptions'),
+    'SolverJMT': ('.wrappers.solver_jmt', 'SolverJMT'),
+    'JMT': ('.wrappers.solver_jmt', 'SolverJMT'),
+    'SolverJMTOptions': ('.wrappers.solver_jmt', 'SolverJMTOptions'),
+    'SolverUQ': ('.solver_uq', 'SolverUQ'),
+    'UQ': ('.solver_uq', 'SolverUQ'),
+    'UQOptions': ('.solver_uq', 'UQOptions'),
+    'UQResult': ('.solver_uq', 'UQResult'),
+    'EmpiricalCDF': ('.solver_uq', 'EmpiricalCDF'),
+}
+
+
+def __getattr__(name):
+    target = _LAZY_SOLVER_EXPORTS.get(name)
+    if target is not None:
+        submod_name, attr_name = target
+        try:
+            mod = _importlib.import_module(submod_name, __name__)
+            val = getattr(mod, attr_name)
+        except ImportError:
+            if name in ('SolverLDES', 'LDES'):
+                val = None
+            else:
+                raise
+        globals()[name] = val
+        return val
+    raise AttributeError(f"module '{__name__}' has no attribute '{name}'")
 
 __all__ = [
     'Solver',

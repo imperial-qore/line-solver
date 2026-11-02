@@ -12,6 +12,8 @@ package jline.api.pfqn.sens;
 import jline.io.Ret;
 import jline.util.matrix.Matrix;
 
+import jline.io.ErrorId;
+import jline.io.LineUnsupportedException;
 public final class Pfqn_sens_mom {
     private Pfqn_sens_mom() {}
 
@@ -123,7 +125,7 @@ public final class Pfqn_sens_mom {
         }
         for (int r = 0; r < R; r++) {
             if (Double.isInfinite(N.get(0, r))) {
-                throw new RuntimeException("pfqn_sens_mom: requires a closed population");
+                throw new LineUnsupportedException(ErrorId.unsupported("OpenClass"), "pfqn_sens_mom: requires a closed population");
             }
         }
         // see _kb/03-api-layer.md for rationale

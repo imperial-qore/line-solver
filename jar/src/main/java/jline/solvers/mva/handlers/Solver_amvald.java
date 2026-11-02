@@ -4,6 +4,8 @@
  */
 package jline.solvers.mva.handlers;
 
+import jline.io.LineInputException;
+import jline.io.ErrorId;
 import jline.GlobalConstants;
 import jline.api.pfqn.ld.*;
 import jline.api.sn.SnDeaggregateChainResults;
@@ -91,6 +93,41 @@ public final class Solver_amvald {
         List<SchedStrategy> sched = new ArrayList<SchedStrategy>();
         for (int i = 0; i < M; i++) {
             sched.add(sn.sched.get(sn.stations.get(i)));
+        }
+        // A station with at least as many servers as the closed jobs that can ever reach it never
+        // queues, whatever its (single-server-per-job) discipline, so the forward pass treats it
+        // as the exact delay it is. The multiserver terms err there: a 6-server FCFS station
+        // visited by 4 jobs read R = 1.177 against the exact S = 1.1085, enough to give each
+        // layer of an LQN its own chain throughput. Load-, class- and joint-dependent stations
+        // keep their own rates and are excluded. Mirrors solver_amvald.m.
+        for (int k = 0; k < M; k++) {
+            double c = nservers.get(k, 0);
+            if (!Double.isFinite(c)) continue;
+            boolean any = false, open = false;
+            double nvis = 0.0;
+            for (int r = 0; r < K; r++) {
+                if (Vchain.get(k, r) > 0 && STchain.get(k, r) > 0) {
+                    any = true;
+                    if (Double.isInfinite(Nchain.get(0, r))) open = true;
+                    else nvis += Nchain.get(0, r);
+                }
+            }
+            if (!any || open || nvis > c) continue;
+            SchedStrategy s = sched.get(k);
+            if (s != SchedStrategy.FCFS && s != SchedStrategy.SIRO && s != SchedStrategy.LCFS && s != SchedStrategy.LCFSPR
+                    && s != SchedStrategy.PS && s != SchedStrategy.HOL && s != SchedStrategy.FCFSPRIO && s != SchedStrategy.FCFSPRPRIO) {
+                continue;
+            }
+            boolean hasLD = false;
+            if (lldscaling != null && !lldscaling.isEmpty() && lldscaling.getNumRows() > k) {
+                for (int j = 0; j < lldscaling.getNumCols(); j++) {
+                    if (lldscaling.get(k, j) != 1.0) { hasLD = true; break; }
+                }
+            }
+            Station st = stations.get(k);
+            boolean hasCD = cdscaling != null && cdscaling.get(st) != null;
+            boolean hasJD = jdscaling != null && jdscaling.get(st) != null;
+            if (!hasLD && !hasCD && !hasJD) sched.set(k, SchedStrategy.INF);
         }
 
         // Which chains are open only because the fork-join transform made them so.
@@ -864,14 +901,12 @@ public final class Solver_amvald {
         // point matters. The arrival theorem gives the arriving class-r job ONE
         // extra job of its own class and leaves the others at their full mean, so
         // the point is eta_k(Q_{k,1}, ..., 1 + delta_r Q_{k,r}, ..., Q_{k,R}), with
-        // only coordinate r shifted. Incrementing every coordinate made the tagged
-        // job count itself once per class and forced full support on a support-rank
-        // eta: on the IS+2xOI order-independent model it inflated the OI-AMVA
-        // misplaced-jobs error from 1.33% to 9.23% at N=(1,1) and from 0.35% to
-        // 5.92% at N=(3,3), the latter worse than the class-dependent closure that
-        // joint dependence exists to beat. python had this right; MATLAB and the JAR
-        // did not. Only cd and jd are mutually exclusive per station, so at most one
-        // of cdterm/jdterm differs from 1 at any station.
+        // only coordinate r shifted, as in MATLAB and python. Do not increment every
+        // coordinate: the tagged job would count itself once per class and force
+        // full support on a support-rank eta, making the closure worse than the
+        // class-dependent one that joint dependence exists to beat. Only cd and jd
+        // are mutually exclusive per station, so at most one of cdterm/jdterm
+        // differs from 1 at any station.
         // See _kb/06-solver-catalog.md (joint-dependence section).
         Matrix jdterm = new Matrix(M, K);
         jdterm.fill(1.0);
@@ -985,7 +1020,11 @@ public final class Solver_amvald {
             msterm = new Matrix(M, 1);
             msterm.fill(1.0); // No demand scaling; multiserver handled via suriFactor in Wchain
         } else {
-            throw new RuntimeException("Unrecognized multiserver approximation method");
+            throw new LineInputException(ErrorId.input("Option"), "Unrecognized multiserver approximation method");
+        }
+        // a finite pool solver_amvald re-marked INF (servers >= jobs) serves each job at full rate
+        for (int i = 0; i < M; i++) {
+            if (sched.get(i) == SchedStrategy.INF) msterm.set(i, 0, 1.0);
         }
 
         // Compute Suri correction factor per station
@@ -1315,10 +1354,15 @@ public final class Solver_amvald {
                                     deltaclass_r.get(0, i2) * Xchain_in.get(0, i2) * Vchain_in.get(k, i2) * STeff.get(k, i2));
                             i2++;
                         }
-                        if (BK_tmp.elementSum() < 0.75) {
-                            Bk = BK_tmp.copy();
+                        // all-servers-busy is a station property, so Bk reads the TOTAL utilization for every class;
+                        // a per-class rho_s^(c-1) vanishes with K classes and lets the station exceed its capacity
+                        double Utot = BK_tmp.elementSum();
+                        // NOT Rolia's U^c (MOL as in Franks-Woodside MASCOTS'04 eq. 5): steeper at U=1, the fixed point
+                        // stops converging on a saturated station (see _kb/06-solver-catalog.md, Bk bullet)
+                        if (Utot < 0.75) {
+                            Bk.fill(Utot);
                         } else {
-                            Bk = BK_tmp.elementPower(nservers.get(k, 0) - 1);
+                            Bk.fill(FastMath.pow(Utot, nservers.get(k, 0) - 1));
                         }
                     } else {
                         Bk.fill(1.0);
@@ -1355,13 +1399,20 @@ public final class Solver_amvald {
                         for (Integer s : sd) steff_mult_stationarQlen_mult_Bk += STeff.get(k, s) * stationaryQlen.get(k, s) * Bk.get(0, s);
 
                         if ("softmin".equals(options.config.multiserver)) {
-                            if (ocl.contains(r)) {
-                                Wchain.set(k, r,
-                                        STeff.get(k, r) + STeff.get(k, r) * stationaryQlen.get(k, r) * Bk.get(0, r) + steff_mult_stationarQlen_mult_Bk);
-                            } else {
-                                Wchain.set(k, r,
-                                        STeff.get(k, r) + STeff.get(k, r) * selfArvlQlenSeenByClosed.get(k, r) * Bk.get(0, r) + steff_mult_stationarQlen_mult_Bk);
+                            // own service is the full S = STeff/msterm; of the nB jobs found, softmin(n,c)-1 hold other
+                            // servers, so only (nB+1-softmin)/nB of the backlog queues. With one class this is S(1+nB)/softmin
+                            double selfQ = ocl.contains(r) ? stationaryQlen.get(k, r) : selfArvlQlenSeenByClosed.get(k, r);
+                            double nB = selfQ;
+                            double Wq = STeff.get(k, r) * selfQ;
+                            for (Integer s : sd) {
+                                nB += stationaryQlen.get(k, s);
+                                Wq += STeff.get(k, s) * stationaryQlen.get(k, s);
                             }
+                            double Wsm = STeff.get(k, r) / msterm.get(k, 0);
+                            if (nB > 0) {
+                                Wsm += Wq * Math.max(0.0, nB + 1.0 - 1.0 / msterm.get(k, 0)) / nB;
+                            }
+                            Wchain.set(k, r, Wsm);
                         } else if ("suri".equals(options.config.multiserver)) {
                             if (ocl.contains(r)) {
                                 double L_m = deltaclass.get(0, r) * stationaryQlen.get(k, r);
@@ -1436,6 +1487,14 @@ public final class Solver_amvald {
                         ii++;
                     }
 
+                    // softmin and suri leave STeff above S/c, so the priority utilization and residual use the per-server time
+                    double[] STps = new double[K];
+                    boolean perServer = nservers.get(k, 0) > 1 && Double.isFinite(nservers.get(k, 0))
+                            && ("softmin".equals(options.config.multiserver) || "suri".equals(options.config.multiserver));
+                    for (int h = 0; h < K; h++) {
+                        STps[h] = perServer ? STeff.get(k, h) / msterm.get(k, 0) / nservers.get(k, 0) : STeff.get(k, h);
+                    }
+
                     // Higher-priority work that OVERTAKES the job while it waits. It is disjoint
                     // from the sdprio backlog: no higher-priority job is left at the station at
                     // the instant the tagged job enters service.
@@ -1445,41 +1504,40 @@ public final class Solver_amvald {
                     if ("default".equals(options.config.np_priority) || "cl".equals(options.config.np_priority)) {
                         double UHigherPrio = 0.0;
                         for (Integer h : nnzclasses_hprio.get(r)) {
-                            UHigherPrio += Vchain_in.get(k, h) * STeff.get(k, h) * (Xchain_ref.get(0, h) + tau.get(r, h));
+                            UHigherPrio += Vchain_in.get(k, h) * STps[h] * (Xchain_ref.get(0, h) + tau.get(r, h));
                         }
                         prioScaling = FastMath.min(Math.max(options.tol, 1 - UHigherPrio), 1 - options.tol);
                     } else if ("shadow".equals(options.config.np_priority)) {
                         double UHigherPrio = 0.0;
                         for (Integer h : nnzclasses_hprio.get(r)) {
-                            UHigherPrio += Vchain_in.get(k, h) * STeff.get(k, h) * Xchain_ref.get(0, h);
+                            UHigherPrio += Vchain_in.get(k, h) * STps[h] * Xchain_ref.get(0, h);
                         }
                         prioScaling = FastMath.min(Math.max(options.tol, 1 - UHigherPrio), 1 - options.tol);
                     }
 
                     Matrix Bk = new Matrix(1, K);
                     if (nservers.get(k, 0) > 1) {
-                        Matrix BK_tmp = new Matrix(1, K);
-                        int i2 = 0;
-                        while (i2 < K) {
-                            BK_tmp.set(0, i2,
-                                    deltaclass.get(0, i2) * Xchain_in.get(0, i2) * Vchain_in.get(k, i2) * STeff.get(k, i2));
-                            i2++;
+                        // all-servers-busy is a station property: Bk reads the TOTAL utilization, the same for every class.
+                        // default/seidmann use the FCFS factor itself (arrival discount on r only, power c-1, STeff already
+                        // per server), so a station whose classes all tie in priority reproduces FCFS exactly
+                        boolean softmin = "softmin".equals(options.config.multiserver);
+                        double Utot = 0.0;
+                        for (int i2 = 0; i2 < K; i2++) {
+                            double dr = (softmin || i2 == r) ? deltaclass.get(0, i2) : 1.0;
+                            Utot += dr * Xchain_in.get(0, i2) * Vchain_in.get(k, i2) * STeff.get(k, i2);
                         }
-
-                        if (BK_tmp.elementSum() < 0.75) {
-                            if ("softmin".equals(options.config.multiserver)) {
-                                Bk = BK_tmp.copy();
-                            } else if ("default".equals(options.config.multiserver) || "seidmann".equals(options.config.multiserver)) {
-                                BK_tmp.divide(nservers.get(k, 0), Bk, true);
+                        double ns = nservers.get(k, 0);
+                        if (Utot < 0.75) {
+                            if (softmin || "default".equals(options.config.multiserver) || "seidmann".equals(options.config.multiserver)) {
+                                Bk.fill(Utot);
                             } else if ("suri".equals(options.config.multiserver)) {
                                 Bk.fill(1.0);
                             }
                         } else {
-                            if ("softmin".equals(options.config.multiserver)) {
-                                Bk = BK_tmp.elementPower(nservers.get(k, 0));
+                            if (softmin) {
+                                Bk.fill(FastMath.pow(Utot, ns));
                             } else if ("default".equals(options.config.multiserver) || "seidmann".equals(options.config.multiserver)) {
-                                BK_tmp.divide(nservers.get(k, 0), BK_tmp, true);
-                                Bk = BK_tmp.elementPower(nservers.get(k, 0));
+                                Bk.fill(FastMath.pow(Utot, ns - 1));
                             } else if ("suri".equals(options.config.multiserver)) {
                                 Bk.fill(1.0);
                             }
@@ -1493,8 +1551,8 @@ public final class Solver_amvald {
                     double npResidual = 0.0;
                     if (!"hvmva".equals(options.config.highvar)) { // hvmva already spans every class
                         for (Integer l : nnzclasses_lprio.get(r)) {
-                            npResidual += Vchain_in.get(k, l) * STeff.get(k, l) * (Xchain_ref.get(0, l) + tau.get(r, l))
-                                    * STeff.get(k, l) * Bk.get(0, l);
+                            npResidual += Vchain_in.get(k, l) * STps[l] * (Xchain_ref.get(0, l) + tau.get(r, l))
+                                    * STps[l] * Bk.get(0, l);
                         }
                     }
                     double sdprioQlen = 0.0;      // equal-priority backlog, unweighted
@@ -1533,12 +1591,15 @@ public final class Solver_amvald {
                         }
                     } else {
                         if ("softmin".equals(options.config.multiserver)) {
+                            // own service is the full S (STeff/msterm): only the backlog sees softmin(n, c), discounted by Bk
                             if (ocl.contains(r)) {
                                 Wchain.set(k, r,
-                                        STeff.get(k, r) + (STeff.get(k, r) * stationaryQlen.get(k, r) * Bk.get(0, r) + sdprioQlenBk + npResidual) / prioScaling);
+                                        STps[r] * nservers.get(k, 0)
+                                                + (STeff.get(k, r) * stationaryQlen.get(k, r) * Bk.get(0, r) + sdprioQlenBk + npResidual) / prioScaling);
                             } else {
                                 Wchain.set(k, r,
-                                        STeff.get(k, r) + (STeff.get(k, r) * selfArvlQlenSeenByClosed.get(k, r) * Bk.get(0, r) + sdprioQlenBk + npResidual) / prioScaling);
+                                        STps[r] * nservers.get(k, 0)
+                                                + (STeff.get(k, r) * selfArvlQlenSeenByClosed.get(k, r) * Bk.get(0, r) + sdprioQlenBk + npResidual) / prioScaling);
                             }
                         } else if ("seidmann".equals(options.config.multiserver) || "default".equals(options.config.multiserver)) {
                             if (ocl.contains(r)) {

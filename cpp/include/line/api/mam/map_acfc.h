@@ -79,7 +79,7 @@ std::vector<T> map_acfc(const Map<T>& m, const std::vector<unsigned>& kset, cons
     const std::vector<T> uv(1, u);
     const T vart = map_varcount(m, uv)[0];
     if (vart == num_traits<T>::from_int(0))
-        throw NumericError("map_acfc: the counts have zero variance at this timescale");
+        throw NumericError(ErrorKind{"Degenerate"}, "map_acfc: the counts have zero variance at this timescale");
 
     std::vector<T> out;
     out.reserve(kset.size());

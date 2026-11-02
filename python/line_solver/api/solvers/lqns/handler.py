@@ -20,6 +20,7 @@ from typing import Optional, Dict, Any
 from xml.etree import ElementTree as ET
 import time
 import concurrent.futures
+from line_solver.api.io.errors import LineExternalError, LineInputError, LineUnsupportedError
 
 
 @dataclass
@@ -263,8 +264,8 @@ def _parse_lqxo_results(result_path: str, names: Dict[int, str], nidx: int, ncal
                             except ValueError:
                                 pass
 
-    except Exception as e:
-        # Return partially parsed results on error
+    except (ET.ParseError, OSError):
+        # Return partially parsed results on an unreadable or truncated result file
         pass
 
     return U, P, S, T, W, edges_W, iterations
@@ -280,7 +281,7 @@ def solver_lqns(
     """
     LQNS solver handler - calls lqns/lqsim via subprocess.
 
-    This function expects an LQNX file to already exist. For full model
+    Expects an LQNX file to already exist. For full model
     serialization, use the Java-based wrapper.
 
     Args:
@@ -302,7 +303,7 @@ def solver_lqns(
         options = SolverLQNSOptions()
 
     if not is_lqns_available():
-        raise RuntimeError(
+        raise LineExternalError(
             "SolverLQNS requires the 'lqns' and 'lqsim' commands to be available in your system PATH.\n"
             "Obtain them from their authors at: http://www.sce.carleton.ca/rads/lqns/\n"
             "LINE ships no LQNS binary and does not redistribute one.\n\n"
@@ -311,10 +312,10 @@ def solver_lqns(
             "     options.config.remote = True\n"
             "     options.config.remote_url = 'http://localhost:8080'\n"
             "     solver = SolverLQNS(model, options)"
-        )
+        , error_id='LINE:external:LQNS')
 
     if not os.path.exists(lqnx_path):
-        raise RuntimeError(f"LQNX file not found: {lqnx_path}")
+        raise LineInputError(f"LQNX file not found: {lqnx_path}", error_id='LINE:input:File')
 
     # Build command
     verbose_flag = '-a -w' if not options.verbose else ''
@@ -325,9 +326,9 @@ def solver_lqns(
     if method == 'srvn':
         cmd = f'lqns {common} -Playering=srvn'
     elif method == 'exactmva':
-        cmd = f'lqns {common} -Pmva=exact'
+        cmd = f'lqns {common} -Pmva=exact-mva'
     elif method == 'srvn.exactmva':
-        cmd = f'lqns {common} -Playering=srvn -Pmva=exact'
+        cmd = f'lqns {common} -Playering=srvn -Pmva=exact-mva'
     elif method in ('sim', 'lqsim'):
         cmd = f'lqsim {common} -A {options.samples}'
     elif method == 'lqns.default':
@@ -353,10 +354,10 @@ def solver_lqns(
         if result.returncode != 0:
             stderr = result.stderr.decode('utf-8', errors='ignore')
             if stderr:
-                raise RuntimeError(f"LQNS failed: {stderr}")
+                raise LineExternalError(f"LQNS failed: {stderr}", error_id='LINE:external:LQNS')
     except subprocess.TimeoutExpired:
-        raise RuntimeError(
-            "LQNS exceeded the wall-clock time budget (timeout=%gs) and was terminated." % _sub_timeout)
+        raise LineExternalError(
+            "LQNS exceeded the wall-clock time budget (timeout=%gs) and was terminated." % _sub_timeout, error_id='LINE:external:LQNS')
 
     # Parse results
     result_path = lqnx_path.replace('.lqnx', '.lqxo')
@@ -414,15 +415,10 @@ def solver_lqns_from_model(
         lqnx_path = os.path.join(temp_dir, 'model.lqnx')
 
         # Try to get model structure for parsing
-        try:
-            lqn = model.getStruct()
-            names = dict(lqn.names) if hasattr(lqn, 'names') else {}
-            nidx = lqn.nidx if hasattr(lqn, 'nidx') else 0
-            ncalls = lqn.ncalls if hasattr(lqn, 'ncalls') else 0
-        except Exception:
-            names = {}
-            nidx = 0
-            ncalls = 0
+        lqn = model.getStruct()
+        names = dict(lqn.names) if hasattr(lqn, 'names') else {}
+        nidx = lqn.nidx if hasattr(lqn, 'nidx') else 0
+        ncalls = lqn.ncalls if hasattr(lqn, 'ncalls') else 0
 
         # Generate LQNX file
         if hasattr(model, 'writeXML'):
@@ -430,7 +426,7 @@ def solver_lqns_from_model(
         elif hasattr(model, 'obj') and hasattr(model.obj, 'writeXML'):
             model.obj.writeXML(lqnx_path, False)
         else:
-            raise RuntimeError("Model does not support LQNX export")
+            raise LineUnsupportedError("Model does not support LQNX export", error_id='LINE:unsupported:Format')
 
         # Run solver
         result = solver_lqns(lqnx_path, names, nidx, ncalls, options)

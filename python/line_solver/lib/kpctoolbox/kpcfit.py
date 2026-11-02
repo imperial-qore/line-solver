@@ -28,6 +28,17 @@ ArrayLike = Union[np.ndarray, list]
 # Default tolerance for KPC fitting
 KPCFIT_TOL = 1e-10
 
+# Numerical failures a fitting heuristic recovers from by trying another start or candidate
+# (LinAlgError is a ValueError). Anything else is a fault and propagates.
+_FIT_ERRORS = (ValueError, ArithmeticError)
+
+
+def _aph_fit_map(e1, e2, e3, nmax):
+    """(D0, D1) of aph_fit, which returns ({'D0', 'D1'}, exact); MATLAB's PH = aph_fit(...) is that first output."""
+    from . import aph_fit
+    aph, _ = aph_fit(e1, e2, e3, nmax)
+    return aph['D0'], aph['D1']
+
 
 # ---------------------------------------------------------------------------
 # Helper: scale a MAP to a desired mean (MATLAB map_scale semantics)
@@ -362,7 +373,7 @@ def kpcfit_sub_acfit(E: np.ndarray, SA: np.ndarray, SAlags: np.ndarray,
             f = objfun(x0)
             try:
                 f = objfun(x)
-            except Exception:
+            except _FIT_ERRORS:
                 pass
 
         dt = time.time() - t0
@@ -509,7 +520,7 @@ def kpcfit_sub_bcfit(E: np.ndarray, SCVj: np.ndarray, G2j: np.ndarray,
             try:
                 BCj[indexL] = map_joint(compMAP[0], compMAP[1],
                                         BCLags[indexL, :], np.array([1, 1, 1]))
-            except Exception:
+            except _FIT_ERRORS:
                 BCj[indexL] = 0.0
         f = np.linalg.norm(BC - BCj, 2) / NBC
         if np.isnan(f):
@@ -539,7 +550,7 @@ def kpcfit_sub_bcfit(E: np.ndarray, SCVj: np.ndarray, G2j: np.ndarray,
                                     'disp': False})
             x = res.x
             f = res.fun
-        except Exception:
+        except _FIT_ERRORS:
             x = x0.copy()
             f = np.inf
 
@@ -656,7 +667,7 @@ def kpcfit_sub_bic(SA: np.ndarray, orders: ArrayLike) -> int:
             n = len(Y_fit)
             sbc = n * np.log(max(sse, 1e-300)) - n * np.log(n) + np.log(n) * order_val
             SBC.append(sbc)
-        except Exception:
+        except _FIT_ERRORS:
             SBC.append(np.inf)
 
     if len(SBC) == 0 or all(np.isinf(SBC)):
@@ -683,7 +694,7 @@ def kpcfit_sub_bic(SA: np.ndarray, orders: ArrayLike) -> int:
                 print("Warning! The residual sum of square indicates that the "
                       "trace may not be well characterized by a MAP with less "
                       "than 64 states!")
-        except Exception:
+        except _FIT_ERRORS:
             pass
 
     return Nstar
@@ -728,7 +739,7 @@ def kpcfit_sub_compose(E1j: np.ndarray, SCVj: np.ndarray,
     try:
         E2_1 = (1 + SCVj[0]) * E1j[0] ** 2
         kpc_map = mmpp2_fit3(E1j[0], E2_1, E3j[0], G2j[0])
-    except Exception:
+    except _FIT_ERRORS:
         kpc_map = None
 
     kpc_feasible = False
@@ -741,7 +752,7 @@ def kpcfit_sub_compose(E1j: np.ndarray, SCVj: np.ndarray,
             else:
                 kpc_map = (np.real(kpc_map[0]), np.real(kpc_map[1]))
                 kpc_feasible = map_isfeasible(kpc_map[0], kpc_map[1])
-        except Exception:
+        except _FIT_ERRORS:
             kpc_feasible = False
 
     if not kpc_feasible:
@@ -769,7 +780,7 @@ def kpcfit_sub_compose(E1j: np.ndarray, SCVj: np.ndarray,
 
         try:
             feasible = map_isfeasible(map_j[0], map_j[1])
-        except Exception:
+        except _FIT_ERRORS:
             if verbose > 0:
                 print(f"Could not check feasibility of MAP-{j+1}")
             feasible = False
@@ -800,7 +811,7 @@ def kpcfit_sub_compose(E1j: np.ndarray, SCVj: np.ndarray,
                         p = max(0, min(1, p))
                         D1 = -D0 @ np.array([[p, 1 - p], [p, 1 - p]])
                         map_j = map_normalize(np.real(D0), np.real(D1))
-                    except Exception:
+                    except _FIT_ERRORS:
                         pass
 
         if map_j is None:
@@ -930,7 +941,7 @@ def kpcfit_manual(NumMAPs: int, E: np.ndarray, AC: np.ndarray,
             try:
                 mapBC[j_idx] = map_joint(D0, D1, BCLags[j_idx, :],
                                           np.array([1, 1, 1]))
-            except Exception:
+            except _FIT_ERRORS:
                 mapBC[j_idx] = 0.0
         objBC = np.linalg.norm(BC - mapBC, 2) / max(np.linalg.norm(BC, 2), 1e-30)
         return objAC, objBC
@@ -1075,7 +1086,7 @@ def kpcfit_auto(trace_data: KpcfitTraceData,
         try:
             NumMAPs = kpcfit_sub_bic(trace_data.ACFull,
                                      np.array([2, 4, 8, 16, 32, 64, 128]))
-        except Exception:
+        except _FIT_ERRORS:
             print("BIC order selection failed. Using 3 MAPs")
             NumMAPs = 3
 
@@ -1381,8 +1392,8 @@ def kpcfit_ph_exact(E: np.ndarray, options: KpcfitPhOptions
                 print(f"kpcfit_ph: fitting APH distribution (best effort, "
                       f"max order = {maxorder}).")
             try:
-                PH = aph_fit(E[0], E[1], E[2] if len(E) > 2 else E[1] * 1.5,
-                             maxorder)
+                PH = _aph_fit_map(E[0], E[1], E[2] if len(E) > 2 else E[1] * 1.5,
+                                  maxorder)
                 if map_isfeasible(PH[0], PH[1]):
                     aph_matched = 0
                     n_ph = PH[0].shape[0]
@@ -1398,7 +1409,7 @@ def kpcfit_ph_exact(E: np.ndarray, options: KpcfitPhOptions
                 else:
                     if options.verbose:
                         print("kpcfit_ph: cannot fit APH distribution.")
-            except Exception:
+            except _FIT_ERRORS:
                 if options.verbose:
                     print("kpcfit_ph: cannot fit APH distribution.")
     else:
@@ -1509,15 +1520,15 @@ def kpcfit_ph_search(E: np.ndarray, J: int, options: KpcfitPhOptions,
             # APH for first component
             j = 0
             try:
-                ph = aph_fit(np.exp(logEtable_in[j, 0]),
-                             np.exp(logEtable_in[j, 1]),
-                             np.exp(logEtable_in[j, 2]),
-                             max_aph_order)
+                ph = _aph_fit_map(np.exp(logEtable_in[j, 0]),
+                                  np.exp(logEtable_in[j, 1]),
+                                  np.exp(logEtable_in[j, 2]),
+                                  max_aph_order)
                 ph = _map_scale_to_mean(ph[0], ph[1], np.exp(logEtable_in[j, 0]))
                 for k in range(K):
                     mk = map_moment(ph[0], ph[1], k + 1)
                     logEtable_out[j, k] = np.log(max(mk, 1e-300))
-            except Exception:
+            except _FIT_ERRORS:
                 pass
             for j in range(1, J):
                 try:
@@ -1529,7 +1540,7 @@ def kpcfit_ph_search(E: np.ndarray, J: int, options: KpcfitPhOptions,
                     for k in range(K):
                         mk = map_moment(ph_j[0], ph_j[1], k + 1)
                         logEtable_out[j, k] = np.log(max(mk, 1e-300))
-                except Exception:
+                except _FIT_ERRORS:
                     pass
         else:
             # Hyperexponential: use charpoly for higher moments
@@ -1564,7 +1575,7 @@ def kpcfit_ph_search(E: np.ndarray, J: int, options: KpcfitPhOptions,
                             val = -F[k] * m_poly[1:len(idxs[valid]) + 1] @ (Ej / F[idxs[valid]])
                             if val > 0:
                                 logEtable_out[j, k] = np.log(val)
-                except Exception:
+                except _FIT_ERRORS:
                     pass
         return logEtable_out
 
@@ -1648,13 +1659,13 @@ def kpcfit_ph_search(E: np.ndarray, J: int, options: KpcfitPhOptions,
     j = 0
     if SCV < 1:
         try:
-            PH[0] = aph_fit(np.exp(logEtable[0, 0]),
-                            np.exp(logEtable[0, 1]),
-                            np.exp(logEtable[0, 2]),
-                            max_aph_order)
+            PH[0] = _aph_fit_map(np.exp(logEtable[0, 0]),
+                                 np.exp(logEtable[0, 1]),
+                                 np.exp(logEtable[0, 2]),
+                                 max_aph_order)
             PH[0] = _map_scale_to_mean(PH[0][0], PH[0][1],
                                         np.exp(logEtable[0, 0]))
-        except Exception:
+        except _FIT_ERRORS:
             PH[0] = map_feasblock(np.exp(logEtable[0, 0]),
                                   np.exp(logEtable[0, 1]),
                                   np.exp(logEtable[0, 2]), 0)
@@ -1766,7 +1777,7 @@ def psfit_hyperexp_weighted(E: np.ndarray, n: int
                        ],
                        options={'maxiter': MAXITER, 'ftol': TOL, 'disp': False})
         x = res.x
-    except Exception:
+    except _FIT_ERRORS:
         x = x0
 
     alpha, T = topar(x)
@@ -1870,7 +1881,7 @@ def psfit_aph_weighted(E: np.ndarray, n: int
                        ],
                        options={'maxiter': MAXITER, 'ftol': TOL, 'disp': False})
         x = res.x
-    except Exception:
+    except _FIT_ERRORS:
         x = x0
 
     alpha, T = topar(x)
@@ -2018,7 +2029,7 @@ def kpcfit_ph_auto(E: np.ndarray, options: KpcfitPhOptions = None
                 else:
                     if options.verbose:
                         print(f"\t\t\t\tx infeasible result.", end='')
-            except Exception:
+            except _FIT_ERRORS:
                 if options.verbose:
                     print(f"\t\t\t\tx optimization solver failed.", end='')
 
@@ -2070,7 +2081,7 @@ def kpcfit_ph_auto(E: np.ndarray, options: KpcfitPhOptions = None
                     else:
                         if options.verbose:
                             print(f"\t\t\t\tinfeasible result.", end='')
-                except Exception:
+                except _FIT_ERRORS:
                     if options.verbose:
                         print(f"\t\t\t\tx optimization solver failed.", end='')
     else:
@@ -2117,7 +2128,7 @@ def kpcfit_ph_auto(E: np.ndarray, options: KpcfitPhOptions = None
                     else:
                         if options.verbose:
                             print(f"\t\t\t\tinfeasible result.", end='')
-                except Exception:
+                except _FIT_ERRORS:
                     if options.verbose:
                         print(f"\t\t\t\tx optimization solver failed.", end='')
 
@@ -2134,7 +2145,7 @@ def kpcfit_ph_auto(E: np.ndarray, options: KpcfitPhOptions = None
             ph_moments = np.array([map_moment(ph[0], ph[1], k + 1)
                                    for k in range(len(E_normalized))])
             dist = dist_fun(E_normalized, ph_moments)
-        except Exception:
+        except _FIT_ERRORS:
             dist = np.inf
         results.append((ph_scaled, dist, None, 'exact'))
 
@@ -2145,7 +2156,7 @@ def kpcfit_ph_auto(E: np.ndarray, options: KpcfitPhOptions = None
             ph_moments = np.array([map_moment(ph[0], ph[1], k + 1)
                                    for k in range(len(E_normalized))])
             dist = dist_fun(E_normalized, ph_moments)
-        except Exception:
+        except _FIT_ERRORS:
             dist = np.inf
         results.append((ph_scaled, dist, entry[2], 'approx_moment_space'))
 
@@ -2156,7 +2167,7 @@ def kpcfit_ph_auto(E: np.ndarray, options: KpcfitPhOptions = None
             ph_moments = np.array([map_moment(ph[0], ph[1], k + 1)
                                    for k in range(len(E_normalized))])
             dist = dist_fun(E_normalized, ph_moments)
-        except Exception:
+        except _FIT_ERRORS:
             dist = np.inf
         results.append((ph_scaled, dist, entry[2], 'approx_param_space'))
 
@@ -2251,7 +2262,7 @@ def kpcfit_ph_manual(E: np.ndarray,
             try:
                 PH[0] = mmpp2_fit3(E1j[0], E2j[0], E3j[0], np.random.rand())
                 PH[0] = (np.real(PH[0][0]), np.real(PH[0][1]))
-            except Exception:
+            except _FIT_ERRORS:
                 PH[0] = map_feasblock(E1j[0], E2j[0], E3j[0], np.random.rand())
         PH[0] = _map_scale_to_mean(PH[0][0], PH[0][1], E1j[0])
 
@@ -2359,7 +2370,7 @@ def kpcfit_ph_manual(E: np.ndarray,
         try:
             PH[0] = mmpp2_fit3(E1j[0], E2j[0], E3j[0], np.random.rand())
             PH[0] = (np.real(PH[0][0]), np.real(PH[0][1]))
-        except Exception:
+        except _FIT_ERRORS:
             PH[0] = map_feasblock(E1j[0], E2j[0], E3j[0], np.random.rand())
     PH[0] = _map_scale_to_mean(PH[0][0], PH[0][1], E1j[0])
 

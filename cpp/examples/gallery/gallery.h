@@ -90,14 +90,14 @@ Net gallery_mmap1_multiclass();
 Net gallery_lukumar_reentrant(const std::string& sched = "FCFS");
 
 // --- Closed networks --------------------------------------------------------
-// The three drawn factories keep the reference's `seed` argument: their
-// parameters come from `random.random()`, which `py_random.h` replays, so the
-// seed is part of the model and not a detail of how it was built.
+// The drawn factories keep the reference's `seed` argument: their parameters come from
+// MATLAB's stream after `rng(seed)`, which `NumpyRandomState` (directly, or through the
+// `gen::` generators for the two `*_random` ones) replays, so the seed is part of the model.
 Net gallery_cqn(std::size_t M = 2, bool use_delay = false, unsigned long long seed = 23000);
 Net gallery_cqn_multiclass(std::size_t m = 1, std::size_t r = 2, bool wantdelay = true,
                            unsigned long long seed = 23000);
 Net gallery_repairmen(double nservers = 1, unsigned long long seed = 2300);
-Net gallery_qn_random();
+Net gallery_qn_random(long long seed = 23000);
 
 // --- Caches, fork-join, finite capacity ------------------------------------
 Net gallery_cache_lru();
@@ -112,7 +112,7 @@ env::Environment<double> gallery_renv_breakdown();
 
 // --- Layered networks -------------------------------------------------------
 Lqn gallery_lqn_basic();
-Lqn gallery_lqn_random();
+Lqn gallery_lqn_random(long long seed = 23000);
 Lqn gallery_lqn_workflows();
 Lqn gallery_multitier();
 Lqn gallery_multitier_storage();

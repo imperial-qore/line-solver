@@ -5,6 +5,10 @@
 
 package jline.solvers.nc;
 
+import jline.solvers.MethodRegistry;
+
+import jline.io.LineUnsupportedException;
+import jline.io.ErrorId;
 import java.util.HashMap;
 import java.util.Map;
 import jline.lang.FeatureSet;
@@ -215,21 +219,32 @@ public class SolverNC extends NetworkSolver {
         return featSupported;
     }
 
+    /**
+     * Normalizing constants are defined on CLOSED populations: an open class carries an infinite
+     * population into the recursion. Refuses by name, as MATLAB and Python do.
+     */
+    private void refuseOpenProb(String getter) {
+        if (this.model.hasOpenClasses()) {
+            line_error(ErrorId.unsupported("OpenClass"), mfilename(new Object(){}), getter
+                    + " in SolverNC is defined on a CLOSED network; this model has an open class. "
+                    + "Use SolverCTMC, SolverSSA or SolverLDES for state probabilities with open classes.");
+        }
+    }
+
     public Double getProb(Node node, Matrix state) {
         if (GlobalConstants.DummyMode) {
             return Double.NaN;
         }
-
-        Matrix state_new = state.copy();
-
-        if (state_new == null || state_new.isEmpty()) {
-            state_new = sn.state.get((StatefulNode) this.model.getNodes().get((int) sn.nodeToStateful.get(node.getNodeIndex())));
-        }
+        refuseOpenProb("getProb");
 
         long startTimeMillis = System.nanoTime();
-        NetworkStruct sn = getStruct();
+        // getStruct(true) syncs the node states into sn.state, as getProbAggr does: the cached struct
+        // answered for the state before the last setState. A null state means the node's current state.
+        NetworkStruct sn = this.model.getStruct(true);
         int ist = (int) sn.nodeToStation.get(node.getNodeIndex());
         int isf = (int) sn.nodeToStateful.get(node.getNodeIndex());
+        Matrix state_new = (state == null || state.isEmpty())
+                ? sn.state.get(this.model.getStatefulNodes().get(isf)) : state.copy();
         sn.state.put(this.model.getStatefulNodes().get(isf), state_new);
         resetRandomGeneratorSeed(options.seed);
 
@@ -250,7 +265,9 @@ public class SolverNC extends NetworkSolver {
         double runtime = (double) (endTimeMillis - startTimeMillis) / 1000000000.0;
         this.result.runtime = runtime;
 
-        return Pnir.get(ist);
+        // solver_nc_marg returns the LOG probability; getProb returns the probability, as SolverCTMC.getProb,
+        // getProbAggr/getProbSys here and the C++ port do.
+        return FastMath.exp(Pnir.get(ist));
     }
 
     /**
@@ -264,6 +281,7 @@ public class SolverNC extends NetworkSolver {
         if (GlobalConstants.DummyMode) {
             return Double.NaN;
         }
+        refuseOpenProb("getProbAggr");
 
         long startTimeMillis = System.nanoTime();
         // getStruct(true) syncs node states into sn.state (a plain getStruct
@@ -318,15 +336,18 @@ public class SolverNC extends NetworkSolver {
     }
 
     /**
-     * Get marginal queue-length probability distribution at a node.
+     * Node-index form of {@link #getProbAggr(Node, Matrix)}, the overload the CLI's
+     * {@code prob-aggr} analysis calls; without it the base class refused NC by name.
      *
-     * Returns P(n total jobs) for n=0,1,...,N, summing over all class combinations.
-     * When method is "comom", uses pfqn_procomom directly for efficiency.
-     * Otherwise falls back to enumeration via getProbAggr.
-     *
-     * @param node The node to compute marginal probability for
-     * @return Matrix of marginal probabilities where element j = P(j total jobs at node)
+     * @param node  the node index
+     * @param state per-class job counts, or null for the node's own state
+     * @return scalar probability in [0,1]
      */
+    @Override
+    public ProbabilityResult getProbAggr(int node, Matrix state) {
+        return new ProbabilityResult(getProbAggr(this.model.getNodes().get(node), state));
+    }
+
     /**
      * Marginal queue-length distribution at a station, routing the CLI's
      * (station, class) call to the exact procomom/enumeration path in
@@ -345,6 +366,16 @@ public class SolverNC extends NetworkSolver {
         return getProbMarg(model.getNodes().get(nodeIdx));
     }
 
+    /**
+     * Get marginal queue-length probability distribution at a node.
+     *
+     * Returns P(n total jobs) for n=0,1,...,N, summing over all class combinations.
+     * When method is "comom", uses pfqn_procomom directly for efficiency.
+     * Otherwise falls back to enumeration via getProbAggr.
+     *
+     * @param node The node to compute marginal probability for
+     * @return Matrix of marginal probabilities where element j = P(j total jobs at node)
+     */
     public ProbabilityResult getProbMarg(Node node) {
         if (GlobalConstants.DummyMode) {
             return new ProbabilityResult();
@@ -518,8 +549,9 @@ public class SolverNC extends NetworkSolver {
 
         try {
             this.runAnalyzer();
-        } catch (Exception e) {
-            return new ProbabilityResult(Double.NaN, true);
+        } catch (IllegalAccessException e) {
+            // no MATLAB try here: a refusal or failure surfaces instead of reading as NaN
+            throw new RuntimeException(e);
         }
         NCResult ncResult = (NCResult) this.result;
         return new ProbabilityResult(ncResult.prob.logNormConstAggr, true);
@@ -534,9 +566,11 @@ public class SolverNC extends NetworkSolver {
         if (GlobalConstants.DummyMode) {
             return new ProbabilityResult(Double.NaN);
         }
+        refuseOpenProb("getProbSys");
 
         long startTimeMillis = System.nanoTime();
-        NetworkStruct sn = getStruct();
+        // getStruct(true) syncs the node states into sn.state, as getProb does.
+        NetworkStruct sn = this.model.getStruct(true);
         resetRandomGeneratorSeed(options.seed);
         
         SolverNCJointReturn result = solver_nc_joint(sn, this.options);
@@ -562,6 +596,7 @@ public class SolverNC extends NetworkSolver {
         if (GlobalConstants.DummyMode) {
             return new ProbabilityResult(Double.NaN);
         }
+        refuseOpenProb("getProbSysAggr");
 
         long startTimeMillis = System.nanoTime();
         // Get a fresh sn from the model - runAnalyzer may have modified
@@ -716,9 +751,9 @@ public class SolverNC extends NetworkSolver {
         // multiserver-to-lldscaling conversion and the method downgrade it may
         // perform are scoped to the call. Here both are references into state
         // shared with the model and outlive it, and SolverLN re-solves each layer
-        // once per iteration: a leaked lldscaling made the next solve read it as
-        // a user-supplied load dependence, misclassify the layer as
-        // non-product-form, downgrade the method to 'comom', and then route that
+        // once per iteration: a leaked lldscaling would make the next solve read it
+        // as a user-supplied load dependence, misclassify the layer as
+        // non-product-form, downgrade the method to 'comom', and route that
         // method to the ncld analyzer, which does not implement it.
         Matrix lldOrig = this.sn.lldscaling != null ? this.sn.lldscaling.copy() : null;
         String methodOrig = this.options.method;
@@ -760,13 +795,12 @@ public class SolverNC extends NetworkSolver {
         }
         if (!knownMethod && this.enableChecks) {
             // Mirrors MATLAB NetworkSolver.runAnalyzerChecks, which rejects any method
-            // outside listValidMethods before applying the feature gate below. This
-            // used to be a debug-level message only, so an unadvertised method (e.g.
-            // 'mom', which SolverNC does not implement) fell through to the default
-            // analyzer and returned ALL-ZERO queue lengths while still reporting a
-            // completed analysis -- and NetworkAvgTable then hid the zero rows, so the
-            // caller saw an empty table rather than an error. Refuse instead.
-            line_error(mfilename(new Object() {
+            // outside listValidMethods before applying the feature gate below. Refuse,
+            // do not just log: an unadvertised method (e.g. 'mom', which SolverNC does
+            // not implement) would fall through to the default analyzer and return
+            // ALL-ZERO queue lengths while reporting a completed analysis, and
+            // NetworkAvgTable would then hide the zero rows behind an empty table.
+            line_error(ErrorId.unsupported("Method"), mfilename(new Object() {
             }), String.format("The '%s' method is unsupported by this solver.", origMethod));
         }
         if (!knownMethod) {
@@ -784,7 +818,7 @@ public class SolverNC extends NetworkSolver {
             // differ for "mmint2"/"gleint", which the reference performs by name.
             String reason = this.supportsModelMethod(options.method, false);
             if (!reason.isEmpty()) {
-                line_error(mfilename(new Object() {
+                line_error(unsupportedRefusalId(options.method, reason), mfilename(new Object() {
                 }), "This model contains features not supported by the solver. " + reason);
                 return;
             }
@@ -829,7 +863,7 @@ public class SolverNC extends NetworkSolver {
         // table; see ncMethodRefusal.
         String ncRefusal = ncMethodRefusal(this.sn, options.method, this.options, false);
         if (!ncRefusal.isEmpty()) {
-            throw new RuntimeException(ncRefusal);
+            throw new LineUnsupportedException(ErrorId.unsupported("Structure"), ncRefusal);
         }
 
         // Closed think+DPS network -> Solver_nc_dps_analyzer (Morrison's heavy-usage
@@ -849,10 +883,9 @@ public class SolverNC extends NetworkSolver {
                 ((NCResult) this.result).prob.logNormConstAggr = dpsRet.lG;
                 return;
             }
-            // The three refusal arms that used to follow -- another method on a DPS
-            // model, a DPS station outside Morrison's shape, and "morrison" on a model
-            // with no DPS station at all -- moved into ncMethodRefusal above, with
-            // their wording unchanged.
+            // Another method on a DPS model, a DPS station outside Morrison's shape,
+            // and "morrison" on a model with no DPS station at all are refused in
+            // ncMethodRefusal above.
         }
 
         // Krzesinski state-dependent routing: the model has its own product form
@@ -869,8 +902,8 @@ public class SolverNC extends NetworkSolver {
             ((NCResult) this.result).prob.logNormConstAggr = sdrRet.lG;
             return;
         }
-        // The arm that used to follow -- "sdr"/"sdr.mva" on a model declaring no
-        // state-dependent routing -- moved into ncMethodRefusal, wording unchanged.
+        // "sdr"/"sdr.mva" on a model declaring no state-dependent routing is
+        // refused in ncMethodRefusal.
 
         // Discrete-time (slotted) route: explicit request only, and an error
         // rather than a fallback when the model is outside the discrete-time
@@ -919,6 +952,7 @@ public class SolverNC extends NetworkSolver {
             this.setAvgResults(fjRet.QN, fjRet.UN, fjRet.RN, fjRet.TN, ANfj, new Matrix(0, 0),
                     fjRet.CN, fjRet.XN, runtimeFj, options.method, fjOut.iter);
             ((NCResult) this.result).prob.logNormConstAggr = fjRet.logNormConstAggr;
+            this.result.fj = fjOut.fj; // fork-join section metrics, see getAvgFJ
             return;
         }
 
@@ -944,7 +978,7 @@ public class SolverNC extends NetworkSolver {
 
         // Maximum Entropy Method (Kouvatsos 1994): explicit request only. The
         // method='default' path routes to the native normalizing-constant
-        // analyzer, as it did before MEM was introduced.
+        // analyzer.
         boolean useMem = "mem".equals(options.method);
         if (useMem) {
             NCResult memRet;
@@ -1040,7 +1074,7 @@ public class SolverNC extends NetworkSolver {
                                     // server count must be kept: utilization is the fraction of
                                     // the c servers busy, and c is not recoverable from
                                     // lldscaling once Nt<c (min(1:Nt,c) is then just 1:Nt).
-                                    // Zeroing it to 1 made Solver_ncld normalize U by
+                                    // Zeroing it to 1 makes Solver_ncld normalize U by
                                     // max(lldscaling)=min(Nt,c) instead of c, overstating U by
                                     // c/Nt whenever the population is below the servers.
                                     for (int j = 0; j < Nt; j++) {
@@ -1139,6 +1173,8 @@ public class SolverNC extends NetworkSolver {
                 line_debug(options.verbose, "NC: detected closed integrated delayed-hit retrieval cache, calling solver_nc_cacheqn_retrieval_analyzer");
                 ret = jline.solvers.nc.analyzers.Solver_nc_cacheqn_retrieval_analyzer.solver_nc_cacheqn_retrieval_analyzer(this.sn, this.options.copy());
             }
+            // the analyzers set the Cache results: rebuild the struct so its hit/miss routing reads them (MATLAB runAnalyzer)
+            this.model.refreshStruct(true);
             actualMethod = ret.method;
         } else if (sn.nclosedjobs == 0 && sn.nodetype.size() == 3 && sn.nodetype.containsAll(nonReentrant)) {
             line_debug(options.verbose, "NC: detected non-reentrant cache model (Source-Cache-Sink), calling solver_nc_cache_analyzer");
@@ -1234,6 +1270,9 @@ public class SolverNC extends NetworkSolver {
                         cacheNode.setResultMissProb(missProb);
                         if (ret.cacheItemProb != null && ret.cacheItemProb.containsKey(ind)) {
                             cacheNode.setResultItemProb(ret.cacheItemProb.get(ind));
+                        }
+                        if (ret.cacheListCost != null && ret.cacheListCost.containsKey(ind)) {
+                            cacheNode.setResultListCost(ret.cacheListCost.get(ind));
                         }
                     }
                 }
@@ -1340,21 +1379,19 @@ public class SolverNC extends NetworkSolver {
                             iter = ret.iter;
                         } else {
                             // WAITQ (blocking) not supported - error and stop
-                            throw new RuntimeException("SolverNC does not support finite capacity regions with WAITQ (blocking) policy. Use DROP policy instead.");
+                            throw new LineUnsupportedException(ErrorId.unsupported("Region"), "SolverNC does not support finite capacity regions with WAITQ (blocking) policy. Use DROP policy instead.");
                         }
                     }
                 }
-                // The token gates that used to stand here -- "ms"/"erlangfp" and
-                // "rec" off a loss network, "rayint"/"spm" with no Cache node, and
-                // the residual Finite Capacity Region on queueing stations -- moved
-                // into ncMethodRefusal, which decides them from the same struct
-                // before the dispatch begins and which the support gate asks too;
-                // their wording is unchanged. The six load-dependent evaluators on
-                // an OPEN chain are now refused by the feature set instead
-                // (methodFeatureSet drops OpenClass from them): "closed population
-                // only" is a rule the registry CAN name, and naming it there is what
-                // makes Network.findSolver drop the row rather than report it
-                // runnable.
+                // The method gates ("ms"/"erlangfp" and "rec" off a loss network,
+                // "rayint"/"spm" with no Cache node, the residual Finite Capacity
+                // Region on queueing stations) live in ncMethodRefusal, which decides
+                // them from the same struct before the dispatch begins and which the
+                // support gate asks too. The six load-dependent evaluators on an
+                // OPEN chain are refused by the feature set instead (methodFeatureSet
+                // drops OpenClass from them): "closed population only" is a rule the
+                // registry CAN name, and naming it there is what makes
+                // Network.findSolver drop the row rather than report it runnable.
                 if (ret == null && ((sn.lldscaling != null && !sn.lldscaling.isEmpty()) || (sn.cdscaling != null && !sn.cdscaling.isEmpty()) || (sn.jdscaling != null && !sn.jdscaling.isEmpty()))) {
                     line_debug(options.verbose, "NC: detected load-/class-/joint-dependent scaling, calling solver_ncld_analyzer");
                     ret = solver_ncld_analyzer(this.sn, this.options.copy());
@@ -1435,6 +1472,12 @@ public class SolverNC extends NetworkSolver {
             sn.rt = rtOrig;
         }
         Matrix AN = snGetArvRFromTput(sn, ret.TN, T);
+        // The OPEN retrieval analyzers book every fetch to the read-class column, which sn.rt does not route, so they
+        // return the fetch arrival rates from their own traffic equations; use those (Python solver_mva / solver_nc).
+        if (jline.solvers.nc.SolverNC.hasRetrievalCache(sn) && sn.nodetype.contains(NodeType.Source)
+                && ret.AN != null && !ret.AN.isEmpty()) {
+            AN = ret.AN;
+        }
         if (rtRefreshed != null) {
             sn.rt = rtRefreshed;
         }
@@ -1476,48 +1519,9 @@ public class SolverNC extends NetworkSolver {
      * @return array of valid method names
      */
     public String[] listValidMethods() {
-        // "ms" names the Manjunath-Sikdar transform of the loss-network analyzer,
-        // which is the only place it is admissible; it is listed because
-        // solver_nc_lossn_analyzer branches on the token and would otherwise be
-        // unreachable.
-        return new String[]{
-            // "rayint" and "spm" both name the SPM saddle point on a cache, which
-            // serves Cache_spm_size once the items carry storage costs. On a retrieval
-            // model "rayint" is instead the ray/WKB delayed-hit expansion, admissible
-            // only with an infinite-server fetch system; Solver_nc_retrieval_analyzer
-            // branches on the token and warns and falls back to "exact" anywhere else.
-            // "divdiff" is the divided-difference closed form of Casale (SIGMETRICS
-            // 2017); it needs no think time, since a delay would ask for the integral
-            // form of Cor. 3.4, and Pfqn_nc refuses one by name. Load-dependent rates
-            // ARE served: Pfqn_ncld substitutes the limited load-dependent kernel of
-            // Casale-Harrison-Ong (Perform. Eval. 2021), Thm. 1, and reports itself as
-            // "divdiff.ld/...".
-            "default", "exact", "divdiff", "rayint", "spm", "ms", "erlangfp", "mci", "imci", "ls", "le", "ble", "aghq", "mmint2", "gleint",
-            "pana", "panald", "ca", "clw", "kt", "bkt", "lekt", "bk", "bkue", "lc", "lc.ue", "sampling", "is",
-            // Chen-O'Cinneide regularization; a Markov chain Monte Carlo estimator of
-            // the throughput RATIOS G(N-e_r)/G(N), which supplies no constant of its own
-            "mcmc",
-            "propfair", "comom", "comomld", "cub",
-            // "rgf" (recursion by generating functions, single-class) was the one
-            // name in the reference's list with neither a dispatch arm nor an
-            // entry here, although Pfqn_rgf sat at the API layer unreached.
-            "rgf", "rd", "nrp", "nrl", "nre", "gm", "mem", "ger", "sdr", "sdr.mva",
-            // "morrison" is the heavy-usage asymptotic expansion of the generating
-            // function for a closed think+DPS network (Npfqn_dps_morrison,
-            // Solver_nc_dps_analyzer). It is the DEFAULT on that shape and inadmissible
-            // anywhere else, where runAnalyzer refuses it: nothing else in NC can see
-            // the DPS weights. Non-product-form, so it returns no lG.
-            "morrison",
-            // "rec" is the MDD-rec route: on a loss network it is the exact
-            // normalizing constant without the residue transform's integrality
-            // demand, and on a Petri net it is the only admissible method.
-            "rec",
-            // Kijima-Matsui monotone coupling from the past: iid draws from the
-            // closed single-class Gordon-Newell law, read off its balance
-            // function (Solver_nc_cftp_analyzer); "cftp.approx" is the rapidly
-            // mixing chain stopped before coalescence. Neither yields a G.
-            "cftp", "cftp.approx"
-        };
+        // The names and their order are this solver's row of the method registry
+        // (doc/line-methods.json, MethodRegistry).
+        return MethodRegistry.methods("NC").toArray(new String[0]);
     }
 
     /**
@@ -1532,14 +1536,6 @@ public class SolverNC extends NetworkSolver {
         return meOpen(new jline.api.nc.MeOqnOptions());
     }
 
-    /**
-     * True when any finite arrival or service scv in the model deviates from
-     * one, i.e. the model carries non-Markovian variability that product-form
-     * normalizing-constant methods would silently exponentialize.
-     */
-    private static boolean snHasNonUnitScv(NetworkStruct sn) {
-        return snHasNonUnitScv(sn, false);
-    }
 
     /** True if any station has a finite server count greater than 1. */
     private static boolean ncHasFiniteMultiserver(NetworkStruct sn) {
@@ -1649,29 +1645,6 @@ public class SolverNC extends NetworkSolver {
             }
         }
         return lldscaling;
-    }
-
-    private static boolean snHasNonUnitScv(NetworkStruct sn, boolean productForm) {
-        if (sn.scv == null) {
-            return false;
-        }
-        for (int i = 0; i < sn.scv.getNumRows(); i++) {
-            if (productForm && i < sn.nstations && isInsensitiveStation(sn, i)) {
-                continue; // insensitive station: service distribution irrelevant
-            }
-            for (int r = 0; r < sn.scv.getNumCols(); r++) {
-                double v = sn.scv.get(i, r);
-                if (!Double.isNaN(v) && !Double.isInfinite(v) && Math.abs(v - 1.0) > 1e-8) {
-                    return true;
-                }
-            }
-        }
-        return false;
-    }
-
-    private static boolean isInsensitiveStation(NetworkStruct sn, int ist) {
-        SchedStrategy sk = sn.sched.get(sn.stations.get(ist));
-        return sk == SchedStrategy.INF || sk == SchedStrategy.PS || sk == SchedStrategy.LCFSPR;
     }
 
     /**
@@ -1958,7 +1931,7 @@ public class SolverNC extends NetworkSolver {
         NetworkStruct sn = getStruct();
 
         if (!model.hasClosedClasses() || model.hasOpenClasses()) {
-            line_error(mfilename(new Object() {}), "meClosed only supports closed queueing networks.");
+            line_error(ErrorId.unsupported("OpenClass"), mfilename(new Object() {}), "meClosed only supports closed queueing networks.");
             return null;
         }
 
@@ -2067,7 +2040,7 @@ public class SolverNC extends NetworkSolver {
         NetworkStruct sn = getStruct();
 
         if (!model.hasClosedClasses() || !model.hasOpenClasses()) {
-            line_error(mfilename(new Object() {}), "meMixed only supports mixed open/closed queueing networks.");
+            line_error(ErrorId.unsupported("Structure"), mfilename(new Object() {}), "meMixed only supports mixed open/closed queueing networks.");
             return null;
         }
 
@@ -2259,13 +2232,13 @@ public class SolverNC extends NetworkSolver {
 
         // Check if model is open
         if (!model.hasOpenClasses()) {
-            line_error(mfilename(new Object() {}), "meOpen only supports open queueing networks.");
+            line_error(ErrorId.unsupported("ClosedClass"), mfilename(new Object() {}), "meOpen only supports open queueing networks.");
             return null;
         }
 
         // Check for closed classes
         if (model.hasClosedClasses()) {
-            line_error(mfilename(new Object() {}), "meOpen does not support models with closed classes.");
+            line_error(ErrorId.unsupported("ClosedClass"), mfilename(new Object() {}), "meOpen does not support models with closed classes.");
             return null;
         }
 
@@ -2509,7 +2482,7 @@ public class SolverNC extends NetworkSolver {
         
         // NC solver doesn't support sampling in the same way as SSA
         // This method would need specialized implementation for NC methods
-        line_error(mfilename(new Object(){}), "sample is not available in SolverNC. Use SolverSSA for sampling capabilities.");
+        line_error(ErrorId.unsupported("Analysis"), mfilename(new Object(){}), "sample is not available in SolverNC. Use SolverSSA for sampling capabilities.");
         return null;
     }
 
@@ -2572,23 +2545,20 @@ public class SolverNC extends NetworkSolver {
     }
 
     /**
-     * Feature-driven resolution of method='default': an open network with
-     * non-Markovian (non-unit SCV) variability within the MEM feature set is
-     * solved by the Maximum Entropy Method by default, since the
-     * normalizing-constant path would silently exponentialize it. Mirrors the
-     * dispatch in runAnalyzer and the MATLAB/Python SolverNC.resolveMethod.
+     * 'default' is NOT resolved ahead of the run. Every route the default
+     * dispatch can take (Morrison, the OI convolution, the cache and
+     * loss-network families, comom, the cubature) is gated as 'default' itself:
+     * the base envelope plus the structural NC refusal, which is what
+     * runAnalyzer asks. MATLAB SolverNC.resolveMethod.
+     *
+     * <p>This used to resolve an open non-Markovian model to 'mem', mirroring a
+     * dispatch the run had stopped taking (mem on explicit request only), so the
+     * gate asked mem's questions about a run that took the product-form path and
+     * findSolver reported nc.default as running something it does not.
      */
     @Override
     public String resolveMethod(SolverOptions options) {
-        String method = options == null ? "default" : options.method;
-        if ("default".equals(method) && this.model != null
-                && model.hasOpenClasses() && !model.hasClosedClasses()) {
-            NetworkStruct s = this.sn != null ? this.sn : this.model.getStruct(false);
-            if (memUnsupportedReason(s) == null && snHasNonUnitScv(s)) {
-                return "mem";
-            }
-        }
-        return method;
+        return options == null ? "default" : options.method;
     }
 
     /**
@@ -2628,7 +2598,7 @@ public class SolverNC extends NetworkSolver {
         // be ANSWERED by that recursion under a name that says something else.
         // It is exact for the product-form beta_{i,r}(n) but a joint eta_i(n)
         // breaks the BCMP recurrence it runs on, so "exact" keeps the former
-        // only. Missing until 2026-09-13.
+        // only.
         if (!"default".equals(m) && !"exact".equals(m)) {
             featSupported.setFalse(new String[]{"ClassDependence", "JointDependence"});
         } else if ("exact".equals(m)) {
@@ -2647,7 +2617,7 @@ public class SolverNC extends NetworkSolver {
             // Solver_ncld only on its CLOSED branch, where Pfqn_ncld reads the
             // method name. An open chain sends the model to the mixed route
             // (Pfqn_mvaldmx), which never reads it, so every one of these names
-            // silently became "ncldmx".
+            // would silently become "ncldmx".
             featSupported.setFalse(new String[]{"OpenClass"});
         } else if ("is".equals(m)) {
             // The sample-an-ordering estimator of Pfqn_is integrates over a closed
@@ -2656,7 +2626,7 @@ public class SolverNC extends NetworkSolver {
             // or mixed model.
             featSupported.setFalse(new String[]{"OpenClass"});
         }
-        // MULTISERVER (registry name since 2026-09-05): the divided-difference
+        // MULTISERVER (registry name): the divided-difference
         // closed form of "divdiff" covers load-independent single-server
         // queues, and ncMethodRefusal keeps wording why (a c-server station
         // enters the constant as Seidmann's surrogate delay); every other route
@@ -2664,7 +2634,7 @@ public class SolverNC extends NetworkSolver {
         if ("divdiff".equals(m)) {
             featSupported.setFalse(new String[]{"MultiServer"});
         }
-        // FINITECAPACITY (registry name since 2026-09-05) is NOT in the base
+        // FINITECAPACITY (registry name) is NOT in the base
         // envelope: the product-form routes solve a buffer away, which is what
         // the binding-capacity gate in supportsModelMethod refuses. Two arms
         // honour one: "mem" represents it as a GE/GE/c/0;N queue
@@ -2773,10 +2743,10 @@ public class SolverNC extends NetworkSolver {
      *       names the method keeps that answer.</li>
      * </ul>
      *
-     * <p>THE ASYMMETRY IS A RULING, NOT AN OVERSIGHT (2026-07-25, reaffirmed when this
-     * gate was added): the report answers "should this be offered" and the run answers
-     * "what does the reference do". "comomld" is NOT in that bucket --
-     * Pfqn_comomrm_ld raises "The solver accepts at most a single queueing station."
+     * <p>THE ASYMMETRY IS A RULING, NOT AN OVERSIGHT: the report answers "should
+     * this be offered" and the run answers "what does the reference do".
+     * "comomld" is NOT in that bucket -- Pfqn_comomrm_ld raises
+     * "The solver accepts at most a single queueing station."
      * natively -- so it is refused on both paths.</p>
      *
      * @param sn        the network struct
@@ -2877,10 +2847,36 @@ public class SolverNC extends NetworkSolver {
         // -- caches -----------------------------------------------------------
         // "rayint" and "spm" both name the SPM saddle point of a cache (and, on a
         // retrieval model, the ray/WKB delayed-hit expansion), so they are
-        // admissible here and nowhere else.
+        // admissible here and nowhere else. Three cache routes, three name sets:
+        //   Source-Cache-Sink     Solver_nc_cache_analyzer switches on exact / sampling and sends
+        //                         EVERY other name to the SPM saddle point;
+        //   open retrieval cache  Solver_nc_retrieval_analyzer reads "rayint" and answers every
+        //                         other name with the exact recurrences;
+        //   cache-queueing        the cache is solved exact or SPM and the name is handed to the
+        //                         network solve, where pfqn_nc has no arm for "rayint"/"spm".
         if (sn.nodetype != null && sn.nodetype.contains(NodeType.Cache)) {
-            if ("exact".equals(m) && ncIsNoreentrantCache(sn)) {
-                CacheNodeParam cp = ncFirstCacheParam(sn);
+            CacheNodeParam cp = ncFirstCacheParam(sn);
+            boolean hasRetrieval = cp != null && cp.retrievalSystemCapacity > 0;
+            if (ncIsNoreentrantCache(sn)) {
+                if (!"default".equals(m) && !"exact".equals(m) && !"sampling".equals(m)
+                        && !"rayint".equals(m) && !"spm".equals(m)) {
+                    return String.format("Method '%s' has no route on a Source-Cache-Sink model: "
+                            + "solver_nc_cache_analyzer would answer it with the SPM saddle point under that "
+                            + "name. Use 'default' (or 'spm'/'rayint'), 'exact' or 'sampling'.", method);
+                }
+            } else if (hasRetrieval && sn.nodetype.contains(NodeType.Source)) {
+                if (!"default".equals(m) && !"exact".equals(m) && !"rayint".equals(m)) {
+                    return String.format("Method '%s' has no route on a delayed-hit retrieval cache: "
+                            + "solver_nc_retrieval_analyzer would answer it with the exact recurrences under "
+                            + "that name. Use 'default', 'exact' or 'rayint'.", method);
+                }
+            } else if (("rayint".equals(m) || "spm".equals(m)) && sn.nclosedjobs > 0) {
+                return String.format("Method '%s' names the SPM saddle point of an isolated cache; on an "
+                        + "integrated cache-queueing model the name is handed to the network solve, where "
+                        + "pfqn_nc has no arm for it. Use 'default' (SPM cache, default network) or 'exact'.",
+                        method);
+            }
+            if ("exact".equals(m) && !hasRetrieval) {
                 // Cache_prob_erec is exact for the exchangeable (RR/FIFO) family
                 // only; anything else has to take the approximate route.
                 if (cp != null && cp.replacestrat != null
@@ -2893,7 +2889,7 @@ public class SolverNC extends NetworkSolver {
             return "";
         }
         if ("rayint".equals(m) || "spm".equals(m)) {
-            return "SolverNC: method " + method + " names the SPM saddle point of a cache and, on "
+            return "Method " + method + " names the SPM saddle point of a cache and, on "
                     + "a retrieval model, the ray/WKB delayed-hit expansion; this model declares no "
                     + "Cache node.";
         }
@@ -2957,7 +2953,7 @@ public class SolverNC extends NetworkSolver {
             // refuse rather than silently return the unconstrained answer.
             return "This model uses a Finite Capacity Region (addRegion) on queueing stations, "
                     + "which is not supported by SolverNC (only the single-Delay loss-network case "
-                    + "is). Use SolverJMT, or setCapacity for a single-station limit.";
+                    + "is). Use SolverCTMC, SolverSSA, SolverLDES or SolverJMT, or setCapacity for a single-station limit.";
         }
 
         // -- class- and joint-dependent rates: closed only ----------------------
@@ -3030,6 +3026,15 @@ public class SolverNC extends NetworkSolver {
                 }
                 return why;
             }
+            // Off the lattice "pana" is gated for the REPORT ONLY, like "mmint2":
+            // Pfqn_panacea returns NaN outside normal usage and Pfqn_nc answers with
+            // an empty constant, so the run renders an empty table under that name.
+            // The question is asked in the Seidmann form Solver_nc hands Pfqn_nc.
+            if (forReport && !divertedToConv && !reachesLdKernel && !ncIsNormalUsage(sn, true)) {
+                return "The model is not in normal usage, so the 'pana' asymptotic expansion "
+                        + "does not apply (pfqn_panacea returns NaN and the analyzer an empty "
+                        + "table). Use 'exact', 'clw' or 'default' instead.";
+            }
         }
 
         // -- the single-queueing-station recursions ------------------------------
@@ -3037,7 +3042,10 @@ public class SolverNC extends NetworkSolver {
         // station, and neither can say so with a feature name: it is a COUNT, and
         // a feature set has no arithmetic. Pfqn_nc states it for "mmint2"/"gleint"
         // in those words and Pfqn_comomrm_ld raises "The solver accepts at most a
-        // single queueing station."
+        // single queueing station." "comom" is the same recursion at fixed rates:
+        // Pfqn_nc raises for it on a multiclass model with more than one queue, and
+        // on a single-class one the queue-length step augments the model with an
+        // auxiliary class and raises there, so the rule is the station count alone.
         //
         // The count is taken over the CLOSED chains only, and the rule is inactive
         // without a closed population, because Pfqn_nc answers an open network
@@ -3048,13 +3056,19 @@ public class SolverNC extends NetworkSolver {
         // with an empty constant and the caller renders a table of zeros, which is a
         // pair the report must not offer and a run the reference nonetheless
         // performs. See the forReport parameter above.
-        if ("comomld".equals(m) || (forReport && ("mmint2".equals(m) || "gleint".equals(m)))) {
+        if ("comom".equals(m) || "comomld".equals(m)
+                || (forReport && ("mmint2".equals(m) || "gleint".equals(m)))) {
             int nq = ncClosedQueueingStations(sn);
             if (nq > 1) {
                 if ("comomld".equals(m)) {
                     return "Method 'comomld' is the load-dependent CoMoM recursion, and "
                             + "Pfqn_comomrm_ld accepts at most a single queueing station; this "
                             + "model has " + nq + ".";
+                } else if ("comom".equals(m)) {
+                    return "Method 'comom' is the CoMoM recursion of pfqn_comomrm, which accepts "
+                            + "at most a single queueing station; this model has " + nq + ". Use "
+                            + "'default' or 'ca' for an exact normalizing constant, or SolverJMT "
+                            + "with method 'jmva.recal'.";
                 }
                 return "The '" + method + "' method requires a model with a delay and a single "
                         + "queueing station; this model has " + nq + ".";
@@ -3068,6 +3082,13 @@ public class SolverNC extends NetworkSolver {
             if (multiserver && hasOpen) {
                 return "NC solver cannot provide exact solutions for open or mixed queueing "
                         + "networks. Remove the 'exact' option.";
+            }
+            // The fork-join fixed point hands ncDispatch the MMT image, whose parallelism rides
+            // on OPEN auxiliary classes, so the inner model is mixed (nc_method_refusal.m:462).
+            if (multiserver && sn.nodetype != null && sn.nodetype.contains(NodeType.Fork)) {
+                return "NC solver cannot provide exact solutions for a fork-join model with a "
+                        + "multiserver station: the fork-join transformation carries the parallelism as "
+                        + "open auxiliary classes, so the inner model is mixed. Remove the 'exact' option.";
             }
             boolean scaling = (sn.lldscaling != null && !sn.lldscaling.isEmpty())
                     || (sn.cdscaling != null && !sn.cdscaling.isEmpty())
@@ -3242,6 +3263,23 @@ public class SolverNC extends NetworkSolver {
      * @return true when the expansion applies
      */
     public static boolean ncIsNormalUsage(NetworkStruct sn) {
+        return ncIsNormalUsage(sn, false);
+    }
+
+    /**
+     * The same test in either of the two shapes the demands take on the way to
+     * the expansion. The lattice form (seidmann = false) is the load-dependent
+     * one Pfqn_panaceald receives. The Seidmann form is the load-INDEPENDENT one
+     * of the "pana" arm of Pfqn_nc, which Solver_nc reaches through Seidmann's
+     * approximation: a c-server centre enters as demand L/c with mu = 1 and its
+     * remainder L(c-1)/c joins the think demand, so a multiserver model may be in
+     * normal usage in one form and not in the other.
+     *
+     * @param sn       the network struct
+     * @param seidmann true for the Seidmann form, false for the lattice form
+     * @return true when the expansion applies
+     */
+    public static boolean ncIsNormalUsage(NetworkStruct sn, boolean seidmann) {
         if (snHasOpenClasses(sn)) {
             return true;
         }
@@ -3266,10 +3304,12 @@ public class SolverNC extends NetworkSolver {
         int M = sn.nstations;
 
         double[][] mu = new double[M][Nt];
-        boolean haveLld = sn.lldscaling != null && !sn.lldscaling.isEmpty();
+        boolean haveLld = !seidmann && sn.lldscaling != null && !sn.lldscaling.isEmpty();
         for (int i = 0; i < M; i++) {
             for (int n = 0; n < Nt; n++) {
-                if (haveLld) {
+                if (seidmann) {
+                    mu[i][n] = 1.0;
+                } else if (haveLld) {
                     int col = FastMath.min(n, sn.lldscaling.getNumCols() - 1);
                     mu[i][n] = sn.lldscaling.get(i, col);
                 } else if (!Utils.isInf(sn.nservers.get(i)) && sn.nservers.get(i) > 1) {
@@ -3281,10 +3321,19 @@ public class SolverNC extends NetworkSolver {
         }
 
         double[] Ztot = new double[C];
+        double[][] Lq = new double[M][C];
         for (int i = 0; i < M; i++) {
-            if (Utils.isInf(sn.nservers.get(i))) {
-                for (int c = 0; c < C; c++) {
-                    Ztot[c] += Lchain.get(i, c);
+            double ci = sn.nservers.get(i);
+            for (int c = 0; c < C; c++) {
+                double L = Lchain.get(i, c);
+                if (Utils.isInf(ci)) {
+                    Ztot[c] += L;
+                } else if (seidmann && ci > 1) {
+                    // Seidmann's split, as Solver_nc builds Lms and Zms before Pfqn_nc
+                    Ztot[c] += L * (ci - 1) / ci;
+                    Lq[i][c] = L / ci;
+                } else {
+                    Lq[i][c] = L;
                 }
             }
         }
@@ -3307,7 +3356,7 @@ public class SolverNC extends NetworkSolver {
             double lambda = 0;
             for (int c = 0; c < C; c++) {
                 if (Ztot[c] > 0) {
-                    lambda += Lchain.get(i, c) / Ztot[c] * Nchain.get(c);
+                    lambda += Lq[i][c] / Ztot[c] * Nchain.get(c);
                 }
             }
             if (1.0 - lambda / muK <= 0) {
@@ -3375,7 +3424,7 @@ public class SolverNC extends NetworkSolver {
         }
         if ("mem".equals(method)) {
             NetworkStruct s = this.sn != null ? this.sn : this.model.getStruct(false);
-            // MEM now supports both open (Section 3.2) and closed (Section 3.3)
+            // MEM supports both open (Section 3.2) and closed (Section 3.3)
             // networks, so validate against the model's actual class composition.
             String r = memUnsupportedReason(s, model.hasOpenClasses(), model.hasClosedClasses());
             if (r != null) {
@@ -3510,12 +3559,11 @@ public class SolverNC extends NetworkSolver {
      * First-probe-time summary of the response time CDF, one scalar per station
      * and class.
      *
-     * NOT A DISTRIBUTION. This was called getCdfRespT(AvgHandle...) and was
-     * renamed because that name made it an OVERLOAD of the base
-     * {@link NetworkSolver#getCdfRespT(AvgHandle)} rather than an override --
-     * varargs erases to AvgHandle[], so one handle reached the base
-     * implementation and zero handles reached this class, two implementations
-     * behind one name selected by argument count. For the CDF itself, one
+     * NOT A DISTRIBUTION. Do not name it getCdfRespT(AvgHandle...): that would
+     * OVERLOAD the base {@link NetworkSolver#getCdfRespT(AvgHandle)} rather than
+     * override it, since varargs erases to AvgHandle[], leaving two
+     * implementations behind one name selected by argument count. For the CDF
+     * itself, one
      * (T x 2) matrix of [F(t) t] per station and class as MATLAB's cell array
      * carries, call {@link #getCdfRespT()} and read its {@code cdfData}.
      *
@@ -3558,9 +3606,9 @@ public class SolverNC extends NetworkSolver {
         String algorithm = options.method != null ? options.method : "exact";
         
         // [station][class], each entry a (T x 2) [F(t) t] matrix or null.
-        // STATION-indexed, matching NetworkSolver:6629 and SolverJMT:635; this
-        // method used to index the outer dimension by NODE, which every
-        // cdfData consumer reads as a station.
+        // STATION-indexed, matching NetworkSolver:6629 and SolverJMT:635; do not
+        // index the outer dimension by NODE, since every cdfData consumer reads
+        // it as a station.
         List<List<Matrix>> RD = null;
 
         try {
@@ -3571,13 +3619,14 @@ public class SolverNC extends NetworkSolver {
             Matrix Z = params.Z;  // Think times
             Matrix S = params.S;  // Number of servers
             
-            // THREE INDEX SPACES MEET HERE, and using one index for all three is
-            // how this method came to be dead code. Named explicitly:
-            //   STATION space  sn.stations / sn.sched / sn.rates, 0..nstations-1
+            // THREE INDEX SPACES MEET HERE, and using one index for all three
+            // makes this method dead code. Named explicitly:
+            //   STATION space  sn.stations / sn.sched / sn.rates and the rows of
+            //                  the returned RD, 0..nstations-1
             //   QUEUE space    the ROWS of D and S, one per Queue-type NODE in
             //                  node order (snGetProductFormParams builds them
             //                  from sn.nodetype == Queue)
-            //   NODE space     the rows of the returned RD, 0..nnodes-1
+            //   NODE space     sn.nodetype and sn.stationToNode values, 0..nnodes-1
             // pfqn_stdf applies ONE index to L, S and rates, so whatever is
             // passed as fcfsNodes must be in QUEUE space and rates must be too.
 
@@ -3596,9 +3645,9 @@ public class SolverNC extends NetworkSolver {
 
             for (int ist = 0; ist < sn.nstations; ist++) {
                 // sn.sched is Map<Station,SchedStrategy>; get(int) on it silently
-                // returns null, which left this list empty on EVERY model and made
-                // the whole method return an empty matrix. Use the keyed lookup the
-                // rest of the JAR uses (e.g. SnHasHomogeneousScheduling).
+                // returns null, which would leave this list empty on EVERY model.
+                // Use the keyed lookup the rest of the JAR uses (e.g.
+                // SnHasHomogeneousScheduling).
                 SchedStrategy sched = sn.sched.get(sn.stations.get(ist));
                 if (sched == SchedStrategy.FCFS) {
                     Integer qrow = queueRowOfNode.get((int) sn.stationToNode.get(ist));
@@ -3627,30 +3676,44 @@ public class SolverNC extends NetworkSolver {
                     }
                 }
                 
-                // Calculate mean service time across FCFS nodes
-                double meanServiceTime = 0.0;
-                int count = 0;
-                for (int i = 0; i < fcfsRates.getNumRows(); i++) {
-                    for (int j = 0; j < fcfsRates.getNumCols(); j++) {
-                        if (fcfsRates.get(i, j) > 0) {
-                            meanServiceTime += 1.0 / fcfsRates.get(i, j);
+                // T is the time scale of a sojourn: sum(N) mean services at the slowest FCFS station (the
+                // per-station class mean, omitting NaN), or a Delay's own longest mean when larger, since its CDF
+                // uses the same grid. The grid spans two decades below T to one above it, as getCdfRespT.m does:
+                // the former logspace(0,2*log10(T)) started at t=1 whatever the scale, so a fast system was
+                // already at CDF~1 on its first point, and for T<1 it ran DOWN to T^2.
+                double T = Double.NEGATIVE_INFINITY;
+                for (int i = 0; i < fcfsStationsList.size(); i++) {
+                    int ist = fcfsStationsList.get(i);
+                    double sum = 0.0;
+                    int count = 0;
+                    for (int j = 0; j < sn.nclasses; j++) {
+                        double inv = 1.0 / sn.rates.get(ist, j);
+                        if (!Double.isNaN(inv)) {
+                            sum += inv;
                             count++;
                         }
                     }
+                    if (count > 0) {
+                        T = Math.max(T, totalPop * sum / count);
+                    }
                 }
-                if (count > 0) {
-                    meanServiceTime /= count;
+                for (int i = 0; i < delayStationsList.size(); i++) {
+                    int ist = delayStationsList.get(i);
+                    for (int j = 0; j < sn.nclasses; j++) {
+                        double inv = 1.0 / sn.rates.get(ist, j);
+                        if (!Double.isNaN(inv)) {
+                            T = Math.max(T, inv);
+                        }
+                    }
                 }
-                
-                double T = totalPop * meanServiceTime;
-                
-                // Create logarithmic time set: logspace(0, 2*log10(T), 100)
+
+                // logspace(log10(T)-2, log10(T)+1, 100)
                 Matrix tset = new Matrix(1, 100);
                 for (int i = 0; i < 100; i++) {
-                    double logVal = (2.0 * Math.log10(T)) * i / 99.0;
+                    double logVal = (Math.log10(T) - 2.0) + 3.0 * i / 99.0;
                     tset.set(i, Math.pow(10, logVal));
                 }
-                
+
                 // fcfsNodes in QUEUE space, matching D, S and fcfsRates
                 Matrix fcfsNodes = new Matrix(fcfsQueueRows.size(), 1);
                 for (int i = 0; i < fcfsQueueRows.size(); i++) {
@@ -3705,9 +3768,8 @@ public class SolverNC extends NetworkSolver {
                 }
 
                 // Process delay results. sn.proc is Map<Station,Map<JobClass,..>>,
-                // so it is keyed by the objects and NOT by an int -- the same defect
-                // the sched scan had, and it would have thrown a NullPointerException
-                // here the moment that one was fixed.
+                // so it is keyed by the objects and NOT by an int, as for sn.sched
+                // above.
                 for (int i = 0; i < delayStationsList.size(); i++) {
                     int ist = delayStationsList.get(i);
                     int nodeId = (int) sn.stationToNode.get(ist);
@@ -3753,7 +3815,7 @@ public class SolverNC extends NetworkSolver {
             }
             
         } catch (Exception e) {
-            line_error(mfilename(new Object(){}), "Error in getCdfRespT: " + e.getMessage());
+            line_error(jline.io.LineException.errorIdOf(e), mfilename(new Object(){}), "Error in getCdfRespT: " + e.getMessage());
         }
         
         return RD;
@@ -3764,9 +3826,7 @@ public class SolverNC extends NetworkSolver {
      *
      * {@code cdfData} is indexed [station][class], each entry a (T x 2) matrix
      * of [F(t) t], matching MATLAB's RD cell array and the layout SolverJMT
-     * fills. Entries are null where the pair has no distribution. This used to
-     * compute the curves and DISCARD them, returning the empty structure
-     * initializeCdfData allocates.
+     * fills. Entries are null where the pair has no distribution.
      *
      * @return the response time distributions, station by class
      */
@@ -3783,13 +3843,10 @@ public class SolverNC extends NetworkSolver {
     /**
      * Response time CDF, ignoring the handle argument as the reference does.
      *
-     * THIS GENUINELY OVERRIDES {@link NetworkSolver#getCdfRespT(AvgHandle)}.
-     * Before it existed, SolverNC declared only a varargs method, which erases
-     * to AvgHandle[] and therefore did NOT override the base: a caller passing
-     * one handle silently received the base class's EXPONENTIAL FIT of the mean
-     * response time, while a caller passing none received this class's exact
-     * law. Both returned plausible numbers, so nothing looked wrong. The two now
-     * agree because both delegate to {@link #computeCdfRespT()}.
+     * THIS GENUINELY OVERRIDES {@link NetworkSolver#getCdfRespT(AvgHandle)}, so
+     * a caller passing one handle gets this class's exact law and not the base
+     * class's EXPONENTIAL FIT of the mean response time; a varargs method alone
+     * would not override it. Both overloads delegate to {@link #computeCdfRespT()}.
      *
      * @param R response time handles, unused -- the CDF is computed at every
      *          station and class, as MATLAB's getCdfRespT.m does
@@ -3943,9 +4000,7 @@ public class SolverNC extends NetworkSolver {
      *
      * <p>The Java twin of MATLAB's {@code @SolverNC/getAvgBusyPeriod.m} and of
      * {@code solver_nc_busyp} in the C++ port, which this follows step for
-     * step. It had no Java spelling until now, so {@code -a busyperiod} on the
-     * CLI and every {@code lang="java"} caller had to fall back to SolverLDES,
-     * i.e. to a simulation of a quantity there is a transform for.
+     * step.
      *
      * @param stations zero-based STATION indexes forming the subnetwork; a
      *                 non-empty proper subset of the stations
@@ -3960,7 +4015,7 @@ public class SolverNC extends NetworkSolver {
         }
         NetworkStruct snb = this.model.getStruct(false);
         if (snb.nchains > 1) {
-            line_error(mfilename(new Object(){}),
+            line_error(ErrorId.unsupported("MultiClass"), mfilename(new Object(){}),
                 "The busy period of a subnetwork is defined for single-chain models only. "
                 + "Section 5 of Daduna (1988) sketches the multichain extension, which is "
                 + "not implemented.");

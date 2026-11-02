@@ -111,7 +111,7 @@ MmintResult<T> pfqn_mmint2(const std::vector<T>& L, const std::vector<T>& N,
     const T hi = num_traits<T>::from_double(-std::log(1.0 - (1.0 - std::pow(10.0, -order))));
     const T atol = num_traits<T>::from_double(std::pow(10.0, -order));
     const T I = qsys::detail::num_integral<T>(f, zero, hi, num_traits<T>::from_double(1e-12), atol);
-    if (I <= zero) throw NumericError("pfqn_mmint2: non-positive integral");
+    if (I <= zero) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_mmint2: non-positive integral");
 
     MmintResult<T> res;
     T lG = log(I);

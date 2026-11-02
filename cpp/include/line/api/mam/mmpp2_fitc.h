@@ -55,7 +55,7 @@ T lambertw0(const T& z, unsigned max_iter) {
     const T two = num_traits<T>::from_int(2);
     const T e = num_exp(one);
     const T ez1 = e * z + one;
-    if (ez1 < zero) throw NumericError("lambertw0: argument below the branch point -1/e");
+    if (ez1 < zero) throw NumericError(ErrorKind{"Degenerate"}, "lambertw0: argument below the branch point -1/e");
     if (z == zero) return zero;
     T w;
     if (ez1 < num_traits<T>::from_double(0.3)) {
@@ -134,7 +134,7 @@ Mmpp2FitcResult<T> mmpp2_fitc(const T& mu, const T& bt1, const T& bt2, const T& 
     const T zarg = -c * num_exp(T(-c));
     const T w0 = lambertw0(zarg, 200u);
     const T x = (w0 + c) / t1;
-    if (x <= zero) throw NumericError("mmpp2_fitc: non-positive switching rate");
+    if (x <= zero) throw NumericError(ErrorKind{"Degenerate"}, "mmpp2_fitc: non-positive switching rate");
 
     const T k1 = pw(mu, 3) * pw(t2, 3);
     const T k2 = three * mu * mu * (binf - one) * t2 * t2;
@@ -144,7 +144,7 @@ Mmpp2FitcResult<T> mmpp2_fitc(const T& mu, const T& bt1, const T& bt2, const T& 
     const T g1t2 = m3t2 + three * mu * t2 * (mu * t2 - one) * bt2 +
                    mu * t2 * (mu * t2 - one) * (mu * t2 - two);
     const T hden = (k3 / x) + k4 - k5;
-    if (hden == zero) throw NumericError("mmpp2_fitc: degenerate third-moment equation");
+    if (hden == zero) throw NumericError(ErrorKind{"Degenerate"}, "mmpp2_fitc: degenerate third-moment equation");
     const T h = (g1t2 - k1 - k2 - k3 * (-mu) - k4 * mu * x) / hden;
 
     T r1, r2, l1, l2;
@@ -163,7 +163,7 @@ Mmpp2FitcResult<T> mmpp2_fitc(const T& mu, const T& bt1, const T& bt2, const T& 
             r1 = r2;
             r2 = tmp;
         }
-        if (r1 == r2) throw NumericError("mmpp2_fitc: degenerate switching rates");
+        if (r1 == r2) throw NumericError(ErrorKind{"Degenerate"}, "mmpp2_fitc: degenerate switching rates");
         const T wv = h / (r1 - r2);
         const T w_min = -mu / r1 * (r1 + r2);
         const T w_max = mu / r2 * (r1 + r2);

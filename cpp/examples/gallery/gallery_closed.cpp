@@ -9,23 +9,24 @@
  *
  * FOUR OF THESE FACTORIES DRAW THEIR PARAMETERS. Three of them --
  * `gallery_cqn`, `gallery_cqn_multiclass` and `gallery_repairmen` -- draw from
- * `random.random()` after `random.seed(seed)`, and they draw a NUMBER OF VALUES
- * THAT DEPENDS ON THEIR ARGUMENTS, so `py_random.h` replays that stream bit for
- * bit rather than freezing the default model's draws as literals. They keep the
- * reference's `seed` argument for the same reason: the seed is part of the
- * model. The realized values at the default arguments were checked against the
- * reference (2026-07-31): population 3 and means 1.2090597453293104,
- * 2.282549310366711 for `gallery_cqn`; population 8 and mean 1.301152946901345
- * for `gallery_repairmen`; means 31, 21, 14, 12 for `gallery_cqn_multiclass`.
+ * MATLAB's `rand` after `rng(seed)`, which is numpy's `RandomState(seed)`
+ * (MT19937 seeded by `init_genrand`, genrand_res53 doubles), and they draw a
+ * NUMBER OF VALUES THAT DEPENDS ON THEIR ARGUMENTS, so `NumpyRandomState`
+ * replays that stream bit for bit rather than freezing the default model's
+ * draws as literals. They keep the reference's `seed` argument for the same
+ * reason: the seed is part of the model. Realized values at the default
+ * arguments (2026-10-13): population 3 and means 1.9046930127225612,
+ * 2.6938004863879654 for `gallery_cqn`; population 3 and mean 1.731791758838436
+ * for `gallery_repairmen`; means 26, 90, 35, 57 for `gallery_cqn_multiclass`.
+ * Until 2026-10-13 the Python twins drew from `random.seed`, a different
+ * seeding of the same generator, so all three disagreed with MATLAB.
  *
- * EACH DRAW IS SEQUENCED INTO ITS OWN VARIABLE. Two `rng.random()` calls in one
- * expression are evaluated in an unspecified order in C++, so the model would
- * get the draws transposed on some compilers and not others.
+ * EACH DRAW IS SEQUENCED INTO ITS OWN VARIABLE. Two `rng.random_sample()`
+ * calls in one expression are evaluated in an unspecified order in C++, so the
+ * model would get the draws transposed on some compilers and not others.
  *
- * `gallery_qn_random` is the fourth and is the one exception: it seeds NUMPY as
- * well and runs `NetworkGenerator`, whose draws interleave two streams, so its
- * realized topology is transcribed as literals instead. It takes no arguments,
- * so there is no second model to get wrong.
+ * `gallery_qn_random` is the fourth: it runs `gen::NetworkGenerator`, which draws
+ * the same MATLAB stream through `gen::MatlabRng`, so it too is replayed, not transcribed.
  */
 
 #include <cmath>
@@ -34,6 +35,8 @@
 #include <vector>
 
 #include "gallery.h"
+#include "line/gen/network_generator.h"
+#include "line/opt/de/numpy_random_state.h"
 #include "py_random.h"
 
 namespace line {
@@ -55,23 +58,22 @@ std::vector<double> uniform_pread(std::size_t n) {
 /**
  * Single-class CQN: M PS queues in a cycle, optionally behind a Delay.
  *
- * `random.seed(23000)`, then M + 1 draws: the population is
- * `round(random.random() * M + 2)` and each queue's mean is
- * `random.random() + i + 1`. The Delay's mean is the literal 2.0 the reference
+ * `rng(23000)`, then M + 1 draws: the population is
+ * `round(rand * M + 2)` and each queue's mean is `rand + i + 1`. The Delay's mean is the literal 2.0 the reference
  * writes and consumes no draw.
  */
 Net gallery_cqn(std::size_t M, bool use_delay, unsigned long long seed) {
-    PyRandom rng(seed);
+    opt::de::NumpyRandomState rng(seed);
     Net m("Single-class CQN");
     std::vector<std::size_t> station;
     for (std::size_t i = 0; i < M; ++i)
         station.push_back(m.add_queue("Queue" + std::to_string(i + 1), SchedStrategy::PS));
     if (use_delay) station.push_back(m.add_delay("Delay1"));
 
-    const double u_pop = rng.random();
+    const double u_pop = rng.random_sample();
     ClosedClass c1(m, "Class1", py_round(u_pop * static_cast<double>(M) + 2.0), station[0], 0);
     for (std::size_t i = 0; i < M; ++i) {
-        const double u = rng.random();
+        const double u = rng.random_sample();
         m.set_service(station[i], c1, D::exp_mean(u + static_cast<double>(i) + 1.0));
     }
     if (use_delay) m.set_service(station.back(), c1, D::exp_mean(2.0));
@@ -85,14 +87,14 @@ Net gallery_cqn(std::size_t M, bool use_delay, unsigned long long seed) {
 /**
  * Multi-class CQN: m PS queues and a Delay, r classes of five jobs each.
  *
- * `random.seed(23000)`, then per class `round(50 * random.random())` at each
- * queue and `round(100 * random.random())` at the Delay, in that order. The
+ * `rng(23000)`, then per class `round(50 * rand)` at each queue and
+ * `round(100 * rand)` at the Delay, in that order. The
  * draws are interleaved with the classes, so the stream has to be replayed
  * rather than tabulated.
  */
 Net gallery_cqn_multiclass(std::size_t m_queues, std::size_t r, bool wantdelay,
                            unsigned long long seed) {
-    PyRandom rng(seed);
+    opt::de::NumpyRandomState rng(seed);
     Net m("Multi-class CQN");
     std::vector<std::size_t> node;
     for (std::size_t i = 0; i < m_queues; ++i)
@@ -105,11 +107,11 @@ Net gallery_cqn_multiclass(std::size_t m_queues, std::size_t r, bool wantdelay,
 
     for (std::size_t s = 0; s < r; ++s) {
         for (std::size_t i = 0; i < m_queues; ++i) {
-            const double u = rng.random();
+            const double u = rng.random_sample();
             m.set_service(node[i], jobclass[s], D::exp_mean(py_round(50.0 * u)));
         }
         if (wantdelay) {
-            const double u = rng.random();
+            const double u = rng.random_sample();
             m.set_service(node.back(), jobclass[s], D::exp_mean(py_round(100.0 * u)));
         }
     }
@@ -124,21 +126,21 @@ Net gallery_cqn_multiclass(std::size_t m_queues, std::size_t r, bool wantdelay,
  * The finite-repairmen model: a PS repair queue and a Delay holding the
  * up time.
  *
- * `random.seed(2300)`, then `round(random.random() * 10 * M + 3)` for the
- * population and `random.random() + 1` for the repair mean, with the
+ * `rng(2300)`, then `round(rand * 10 * M + 3)` for the population and
+ * `rand + 1` for the repair mean, with the
  * reference's M fixed at 1.
  */
 Net gallery_repairmen(double nservers, unsigned long long seed) {
     const double M = 1.0;
-    PyRandom rng(seed);
+    opt::de::NumpyRandomState rng(seed);
     Net m("Finite repairmen CQN");
     Queue queue(m, "Queue1", SchedStrategy::PS);
     queue.set_number_of_servers(nservers);
     Delay delay(m, "Delay1");
 
-    const double u_pop = rng.random();
+    const double u_pop = rng.random_sample();
     ClosedClass c1(m, "Class1", py_round(u_pop * 10.0 * M + 3.0), queue, 0);
-    const double u_svc = rng.random();
+    const double u_svc = rng.random_sample();
     queue.set_service(c1, D::exp_mean(u_svc + 1.0));
     delay.set_service(c1, D::exp_mean(2.0));
 
@@ -149,34 +151,24 @@ Net gallery_repairmen(double nservers, unsigned long long seed) {
 }
 
 /**
- * `NetworkGenerator(...).generate(3, 1, 0, 2)` at seed 23000: three FCFS
+ * `NetworkGenerator(...).generate(3, 1, 0, 2)` after `rng(seed)`: three FCFS
  * queues, one Delay and two closed classes on a cyclic topology.
  *
- * The generator's ranges are all degenerate, so every service rate is exactly
- * 1 and the only drawn quantities are the two populations (14 and 11) and the
- * reference station (queue2 for both classes). Extracted from the reference's
- * `getStruct()` -- rates, njobs, refstat and rt.
+ * Every rate is exactly 1, so the only drawn quantities are the two populations
+ * and the shared reference station. At seed 23000 (MATLAB R2026a, 2026-10-13)
+ * they are 20 and 17 at queue3, every route taken with probability 1.
  */
-Net gallery_qn_random() {
-    Net m("nw");
-    Queue q1(m, "queue1", SchedStrategy::FCFS);
-    Queue q2(m, "queue2", SchedStrategy::FCFS);
-    Queue q3(m, "queue3", SchedStrategy::FCFS);
-    Delay d1(m, "delay1");
-
-    ClosedClass c1(m, "CClass1", 14, q2, 0);
-    ClosedClass c2(m, "CClass2", 11, q2, 0);
-    const std::size_t nodes[4] = {q1, q2, q3, d1};
-    for (std::size_t i = 0; i < 4; ++i) {
-        m.set_service(nodes[i], c1, Exp(1.0));
-        m.set_service(nodes[i], c2, Exp(1.0));
-    }
-
-    Routing P;
-    cyclic(P, c1, {q1, q2, q3, d1});
-    cyclic(P, c2, {q1, q2, q3, d1});
-    m.link(P);
-    return m;
+Net gallery_qn_random(long long seed) {
+    gen::NetworkGenerator<double> g(seed, gen::TopologyKind::Cyclic);
+    g.set_sched_strat("fcfs");
+    g.set_routing_strat("Probabilities");
+    g.set_distribution("Exp");
+    g.set_cclass_job_load("medium");
+    g.set_varying_service_rates(false);
+    g.set_multi_server_queues(false);
+    g.set_random_cs_nodes(false);
+    g.set_multi_chain_cs(false);
+    return g.generate(3, 1, 0, 2);
 }
 
 // ---------------------------------------------------------------------------

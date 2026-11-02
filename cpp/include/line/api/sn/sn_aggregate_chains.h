@@ -239,7 +239,7 @@ ChainAggregationResult<T> sn_aggregate_chains(const qn::NetworkStruct<T>& sn,
                 // which is the reference's behaviour on both of its branches.
                 break;
             default:
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"NodeType"},
                     std::string("sn_aggregate_chains: node '") + nd.name + "' is a " +
                     lang::node_type_to_text(nd.nodetype) +
                     ", which the chain aggregate cannot carry; the transform keeps Source, Sink, "

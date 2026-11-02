@@ -16,11 +16,7 @@ function [infGen, eventFilt, syncInfo, stateSpace, nodeStateSpace] = getSymbolic
 % All rights reserved.
 
 
-% lang='cpp' cannot serve this getter; the reason is named, not blanket.
-if isfield(self.options,'lang') && strcmp(self.options.lang,'cpp')
-    CPPLINE.cppUnsupported(self.name, 'getSymbolicGenerator', ...
-        ['the C++ port has no symbolic arithmetic backend; --arith exact is rational and not symbolic']);
-end
+LineBackend.serve(self, 'ctmcGetSymbolicGenerator');
 
 if nargin<2
     invertSymbol = false;
@@ -36,7 +32,7 @@ end
 
 useSym = SAGE.hasSymbolicToolbox();
 if ~useSym && ~SAGE.isAvailable(SolverCTMC.symbolicBackend(self))
-    line_error(mfilename, ['This method requires MATLAB''s Symbolic Toolbox or a ' ...
+    line_error('LINE:external:Sage', mfilename, ['This method requires MATLAB''s Symbolic Toolbox or a ' ...
         'symbolic backend. Start one with: docker run -d -p 8080:8080 imperialqore/line-sage-rest:latest']);
 end
 

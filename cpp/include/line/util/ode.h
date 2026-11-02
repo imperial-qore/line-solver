@@ -104,8 +104,7 @@ namespace line {
  * Integration controls. All fields are caller-supplied; the defaults match the
  * odeset('RelTol',1e-8,'AbsTol',1e-10) that the MATLAB callers of ode15s in
  * this tree use.
- */
-/**
+ *
  * A note on how tight rtol can usefully be. The step is chosen so that the
  * ORDER-TWO embedded estimate meets the tolerance, so h scales as rtol^(1/3)
  * while the order-four solution is far more accurate than asked. Asking for
@@ -149,11 +148,11 @@ struct OdeSolution {
     std::size_t f_evals = 0;           ///< right-hand side evaluations
 
     const std::vector<T>& final_state() const {
-        if (y.empty()) throw NumericError("OdeSolution: no state was recorded");
+        if (y.empty()) throw NumericError(ErrorKind{"Degenerate"}, "OdeSolution: no state was recorded");
         return y.back();
     }
     const T& final_time() const {
-        if (t.empty()) throw NumericError("OdeSolution: no state was recorded");
+        if (t.empty()) throw NumericError(ErrorKind{"Degenerate"}, "OdeSolution: no state was recorded");
         return t.back();
     }
 };
@@ -345,7 +344,7 @@ OdeSolution<T> ode_rosenbrock4(const F& f, const J& jac, const T& t0, const T& t
 
     while (t < t1) {
         if (sol.steps >= opt.max_steps)
-            throw NumericError("ode_rosenbrock4: step budget exhausted before reaching t1");
+            throw NumericError(ErrorKind{"NonConvergence"}, "ode_rosenbrock4: step budget exhausted before reaching t1");
         // exact landing on t1: see _kb/14-cpp-multiprecision.md
         bool last_step = false;
         const T remaining = t1 - t;
@@ -355,7 +354,7 @@ OdeSolution<T> ode_rosenbrock4(const F& f, const J& jac, const T& t0, const T& t
             last_step = true;
         }
         if (h < hmin && !last_step)
-            throw NumericError("ode_rosenbrock4: the step size fell below h_min; the problem is "
+            throw NumericError(ErrorKind{"Singular"}, "ode_rosenbrock4: the step size fell below h_min; the problem is "
                                "either singular or the tolerances are unreachable in this "
                                "arithmetic");
 

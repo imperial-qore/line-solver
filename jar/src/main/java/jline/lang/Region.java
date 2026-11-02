@@ -217,6 +217,17 @@ public class Region implements Serializable {
     }
 
     /**
+     * Alias of {@link #setLinearConstraints(Matrix, Matrix)}, matching the
+     * MATLAB and Python {@code setConstraint}/{@code set_constraint}.
+     *
+     * @param A constraint matrix (C x K)
+     * @param b capacity vector (C x 1)
+     */
+    public void setConstraint(Matrix A, Matrix b) {
+        setLinearConstraints(A, b);
+    }
+
+    /**
      * Gets the linear admission constraints as the pair (A, b).
      *
      * @return a two-element array {A, b} holding the constraint matrix A

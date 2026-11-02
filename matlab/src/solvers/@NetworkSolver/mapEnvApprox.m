@@ -54,11 +54,11 @@ if strcmpi(envMethod,'auto')
     end
 end
 if ~any(strcmpi(envMethod, {'dec','avg','meanfield'}))
-    line_error(mfilename, sprintf(['options.config.map_env_method=''%s'' is not a supported environment ' ...
+    line_error('LINE:input:Option', mfilename, sprintf(['options.config.map_env_method=''%s'' is not a supported environment ' ...
         'recombination. Use ''meanfield'', ''dec'', ''avg'' or ''auto''.'], envMethod));
 end
 if strcmpi(envMethod,'meanfield') && ~self.supportsTransientAnalysis()
-    line_error(mfilename, sprintf(['The mean-field environment coupling integrates each stage over its ' ...
+    line_error('LINE:unsupported:Analysis', mfilename, sprintf(['The mean-field environment coupling integrates each stage over its ' ...
         'sojourn, so it needs transient averages from the stage solver, which %s does not produce. Use ' ...
         'options.config.map_env_method=''dec'' or ''avg''.'], class(self)));
 end
@@ -154,10 +154,10 @@ function T = maxHoldTime(envModel)
 E = numel(envModel.holdTime);
 T = 0;
 for e = 1:E
-    T = max(T, map_mean(envModel.holdTime{e}));
+    T = max(T, Environment.holdTimeMean(envModel.holdTime{e}));
 end
 if ~isfinite(T) || T <= 0
-    line_error(mfilename, 'The environment image has no finite stage sojourn, so no integration horizon can be set.');
+    line_error('LINE:unsupported:Structure', mfilename, 'The environment image has no finite stage sojourn, so no integration horizon can be set.');
 end
 end
 

@@ -42,35 +42,25 @@
  *
  * REFERENCE DEFECTS in qsys_bmapphnn_retrial.m:
  *
- *  1. AN UNSTABLE MODEL RETURNS A FINITE, PLAUSIBLE-LOOKING ANSWER. The
- *     truncated chain is always positive recurrent, and line 202 renormalizes
- *     it (pi = pi / sum(pi)), so divergence appears as a number rather than as
- *     an error. MATLAB reproduction, from matlab/:
- *         for L = [100 200 400 800 1600]
- *           r = qsys_bmapphnn_retrial({-2,2}, 1, -1, 3, 0.5, 0, 0, 0, 'MaxLevel', L);
- *           fprintf('%d %g %g\n', L, r.L_orbit, sum(r.pi(end,:)));
- *         end
- *     gives L_orbit 94.5, 194.0, 393.7, 793.6, 1593.5 -- growing linearly with
- *     the truncation level -- while the mass sitting at the TOP level stays at
- *     about 0.18 instead of decaying, and the reported throughput drifts from
- *     1.8607 to 1.8741. With R = 0 a retrial succeeds only when the system is
- *     completely empty, so the orbit is not stable even though the offered
- *     load rho = 2/3 is well below one. Nothing warns.
- *  2. THE DEFAULT TRUNCATION LEVEL IGNORES EVERY ORBIT PARAMETER. Line 127
- *     sets truncLevel = max(100, ceil(50/(1 - min(rho, 0.99)))) with
- *     rho = lambda b1 / N, so it depends on neither alpha nor gamma nor the
- *     blocking probability, which are exactly what govern the decay of the
- *     orbit tail. MATLAB reproduction: with alpha = 0.02 the default level is
- *     150, and L_orbit converges to 57.73566168 (reached by MaxLevel 400),
- *     while MaxLevel 100 gives 57.5935191, an error of 0.25 per cent with no
- *     indication that anything was truncated.
- *
- *     Neither is worked around here. The port returns truncLevel and, as the
- *     diagnostic the reference lacks, topLevelMass: the probability mass at
- *     the highest retained level. A caller can test it (it should be
- *     negligible, of the order of 1e-16 on a converged instance) and raise
- *     maxLevel when it is not. The default level and the returned means are
- *     the reference's, unchanged.
+ *  1. AN UNSTABLE ORBIT CAN RETURN A FINITE, PLAUSIBLE-LOOKING ANSWER. The
+ *     truncated chain is always positive recurrent and pi is renormalized, so
+ *     divergence appears as a number. With R = 0 a retrial succeeds only when
+ *     the system is empty, so the orbit is unstable even at rho = 2/3:
+ *         qsys_bmapphnn_retrial({-2,2}, 1, -1, 3, 0.5, 0, 0, 0, 'MaxLevel', L)
+ *     gives L_orbit 94.5, 194.0, ..., 1593.5 for L = 100, 200, ..., 1600, with
+ *     the top-level mass stuck near 0.18. A fixed MaxLevel never warns; the
+ *     adaptive default below fails to converge, so the reference warns and the
+ *     port reports converged = false.
+ *  2. THE STARTING TRUNCATION LEVEL IGNORES EVERY ORBIT PARAMETER:
+ *     max(100, ceil(50/(1 - min(rho, 0.99)))) with rho = lambda b1 / N depends
+ *     on neither alpha nor gamma nor the blocking probability. With
+ *     alpha = 0.02 it is 150, and MaxLevel 100 gives L_orbit 57.5935191 against
+ *     the converged 57.73566168. The reference and this port therefore double
+ *     the level until the relative orbit-truncation error (truncError, the
+ *     top-level mass times the level over the mean orbit length) falls under
+ *     TailTolerance, or the next generator would exceed MaxDim. A fixed maxLevel
+ *     disables the refinement. The port also returns topLevelMass as a direct
+ *     diagnostic, and supports RetrialPolicy.CONSTANT and the MaxBlockSize cap.
  *
  *  3. THE DOCUMENTED MEANING OF R DOES NOT MATCH THE CODE. The header of the
  *     .m file says "When n > R(nu), arriving customers go to orbit", but R
@@ -96,8 +86,11 @@
 
 #include <cmath>
 #include <cstddef>
+#include <limits>
+#include <string>
 #include <vector>
 
+#include "line/lang/lang_types.h"
 #include "line/num/number.h"
 #include "line/util/error.h"
 #include "line/util/linalg.h"
@@ -107,10 +100,30 @@
 namespace line {
 namespace qsys {
 
-/** Options of qsys_bmapphnn_retrial. */
+/** Retrial admission policy (RetrialPolicy in MATLAB). */
+enum class RetrialPolicy {
+    LINEAR,   ///< each orbiting customer retries at rate alpha (orbit rate i*alpha)
+    CONSTANT  ///< the orbit retries at rate alpha whenever it is non-empty
+};
+
+/** Options of qsys_bmapphnn_retrial (the name-value pairs of the .m file). */
 struct BmapPhNnRetrialOptions {
-    /** Orbit truncation level; 0 selects the reference's automatic choice. */
+    /**
+     * Fixed orbit truncation level ('MaxLevel'); 0 selects the reference's
+     * adaptive choice, which doubles the level until the mass retained at the
+     * top level contributes less than tailTolerance of the mean orbit length.
+     */
     std::size_t maxLevel = 0;
+    /** 'RetrialPolicy'. */
+    RetrialPolicy retrialPolicy = RetrialPolicy::LINEAR;
+    /** 'Tolerance' (parsed by the reference and, like there, not consumed). */
+    double tolerance = 1e-10;
+    /** 'TailTolerance': relative orbit-truncation error target. */
+    double tailTolerance = 1e-6;
+    /** 'MaxDim': cap on the total generator dimension of the refinement. */
+    double maxDim = 2e5;
+    /** 'MaxBlockSize': cap on the per-level block size V*d; exceeding it is an error. */
+    double maxBlockSize = 5000;
 };
 
 /** Result of qsys_bmapphnn_retrial. */
@@ -126,8 +139,15 @@ struct BmapPhNnRetrialResult {
     T P_empty_system;  ///< probability that the system is empty
     Matrix<T> pi;      ///< stationary law, (truncLevel + 1) x (V d)
     std::size_t truncLevel;  ///< truncation level used
+    T truncError;      ///< relative orbit-truncation error estimate at truncLevel
     T topLevelMass;    ///< mass at the highest retained level; see defect 2
     bool clipped;      ///< a negative probability had to be clipped to zero
+    /**
+     * The adaptive refinement reached tailTolerance (always true for a fixed
+     * maxLevel). False stands for the reference's line_warning that the orbit
+     * measures are underestimated at the dimension cap maxDim.
+     */
+    bool converged;
 };
 
 namespace detail {
@@ -460,6 +480,84 @@ BmapPhNnRetrialResult<T> qsys_bmapphnn_retrial(const std::vector<Matrix<T>>& D,
         throw InputError("qsys_bmapphnn_retrial: the PH service is malformed");
     if (R.empty()) throw InputError("qsys_bmapphnn_retrial: no admission threshold given");
 
+    // validateRetrialInputs: reject anything that is not a well-formed BMAP/PH
+    // pair before any large allocation, as the reference does.
+    {
+        const double fineTol = lang::GlobalConstants::FineTol;
+        const double sqrtFineTol = std::sqrt(fineTol);
+        Matrix<T> DsumV(static_cast<std::size_t>(V), static_cast<std::size_t>(V), zero);
+        for (std::size_t k = 0; k < D.size(); ++k)
+            for (std::size_t i = 0; i < D[k].rows(); ++i)
+                for (std::size_t j = 0; j < D[k].cols(); ++j) {
+                    const double v = num_traits<T>::to_double(D[k](i, j));
+                    if (!std::isfinite(v))
+                        throw InputError("qsys_bmapphnn_retrial: BMAP matrix D{" +
+                                         std::to_string(k + 1) +
+                                         "} contains NaN or Inf entries. The arrival process is "
+                                         "disabled or not phase-type representable.");
+                    if (k >= 1 && v < -fineTol)
+                        throw InputError("qsys_bmapphnn_retrial: BMAP arrival matrix D{" +
+                                         std::to_string(k + 1) + "} must be non-negative.");
+                    DsumV(i, j) += D[k](i, j);
+                }
+        for (std::size_t i = 0; i < D[0].rows(); ++i) {
+            if (num_traits<T>::to_double(D[0](i, i)) > fineTol)
+                throw InputError("qsys_bmapphnn_retrial: BMAP matrix D0 must have non-positive "
+                                 "diagonal entries.");
+            T rs = zero;
+            for (std::size_t j = 0; j < DsumV.cols(); ++j) rs += DsumV(i, j);
+            if (std::fabs(num_traits<T>::to_double(rs)) > sqrtFineTol)
+                throw InputError("qsys_bmapphnn_retrial: BMAP matrices are inconsistent: sum_k D_k "
+                                 "must have zero row sums.");
+        }
+        T betaSum = zero;
+        for (std::size_t i = 0; i < beta.size(); ++i) {
+            const double v = num_traits<T>::to_double(beta[i]);
+            if (!std::isfinite(v))
+                throw InputError("qsys_bmapphnn_retrial: Phase-type service vector beta is empty or "
+                                 "contains NaN/Inf. The service distribution is disabled or not "
+                                 "phase-type representable.");
+            if (v < -fineTol)
+                throw InputError("qsys_bmapphnn_retrial: Phase-type service vector beta must be "
+                                 "non-negative and sum to one.");
+            betaSum += beta[i];
+        }
+        if (std::fabs(num_traits<T>::to_double(betaSum) - 1.0) > sqrtFineTol)
+            throw InputError("qsys_bmapphnn_retrial: Phase-type service vector beta must be "
+                             "non-negative and sum to one.");
+        for (std::size_t i = 0; i < S.rows(); ++i) {
+            T rs = zero;
+            for (std::size_t j = 0; j < S.cols(); ++j) {
+                if (!std::isfinite(num_traits<T>::to_double(S(i, j))))
+                    throw InputError("qsys_bmapphnn_retrial: Phase-type service subgenerator S "
+                                     "contains NaN or Inf entries. The service distribution is "
+                                     "disabled or not phase-type representable.");
+                rs += S(i, j);
+            }
+            if (!(S(i, i) < zero))
+                throw InputError("qsys_bmapphnn_retrial: Phase-type service subgenerator S must "
+                                 "have strictly negative diagonal entries.");
+            if (num_traits<T>::to_double(T(-rs)) < -fineTol)
+                throw InputError("qsys_bmapphnn_retrial: Phase-type service subgenerator S must "
+                                 "have non-negative exit rates.");
+        }
+        const double ad = num_traits<T>::to_double(alpha), gd = num_traits<T>::to_double(gamma),
+                     pd = num_traits<T>::to_double(p);
+        if (!std::isfinite(ad) || ad < 0.0)
+            throw InputError("qsys_bmapphnn_retrial: Retrial rate alpha must be a finite "
+                             "non-negative scalar.");
+        if (!std::isfinite(gd) || gd < 0.0)
+            throw InputError("qsys_bmapphnn_retrial: Orbit impatience rate gamma must be a finite "
+                             "non-negative scalar.");
+        if (!std::isfinite(pd) || pd < 0.0 || pd > 1.0)
+            throw InputError("qsys_bmapphnn_retrial: Batch rejection probability p must lie in "
+                             "[0,1].");
+        for (std::size_t i = 0; i < R.size(); ++i)
+            if (R[i] < 0 || R[i] > static_cast<long>(N))
+                throw InputError("qsys_bmapphnn_retrial: Admission threshold R must lie in [0," +
+                                 std::to_string(N) + "].");
+    }
+
     detail::RetrialCtx<T> c;
     c.D = D;
     c.beta = beta;
@@ -526,14 +624,20 @@ BmapPhNnRetrialResult<T> qsys_bmapphnn_retrial(const std::vector<Matrix<T>>& D,
     for (int i = 0; i < M; ++i) b1 += beta[static_cast<std::size_t>(i)] * tau[static_cast<std::size_t>(i)];
     if (!(b1 > zero)) throw InputError("qsys_bmapphnn_retrial: the mean service time must be positive");
 
-    // truncation level, the reference's formula
-    std::size_t truncLevel = opt.maxLevel;
-    if (truncLevel == 0) {
-        const double rho = num_traits<T>::to_double(T(lambda * b1)) / static_cast<double>(N);
-        const double capped = rho < 0.99 ? rho : 0.99;
-        const double lv = std::ceil(50.0 / (1.0 - capped));
-        truncLevel = lv > 100.0 ? static_cast<std::size_t>(lv) : static_cast<std::size_t>(100);
-    }
+    const std::size_t Vd = static_cast<std::size_t>(V) * c.d;
+
+    // A level block of size Vd is dense and is built once per level, so an
+    // oversized block must be rejected rather than attempted ('MaxBlockSize').
+    if (static_cast<double>(Vd) > opt.maxBlockSize)
+        throw InputError("qsys_bmapphnn_retrial: Per-level block size V*d = " + std::to_string(Vd) +
+                         " exceeds MaxBlockSize = " +
+                         std::to_string(static_cast<long long>(std::llround(opt.maxBlockSize))) +
+                         ". The service distribution has " + std::to_string(M) +
+                         " phases and the station has " + std::to_string(N) +
+                         " servers, which yields " + std::to_string(c.d) +
+                         " service configurations. Reduce the phase-type order (e.g. fit the "
+                         "service distribution with fewer phases), reduce the number of servers, "
+                         "or raise maxBlockSize if the memory cost is acceptable.");
 
     // Blocks that do not depend on the level, built once (the reference
     // rebuilds them per block pair).
@@ -559,101 +663,157 @@ BmapPhNnRetrialResult<T> qsys_bmapphnn_retrial(const std::vector<Matrix<T>>& D,
             if (nu != nup) Btilde[static_cast<std::size_t>(nu)][static_cast<std::size_t>(nup)] =
                     detail::retrial_Btilde(c, P, nu, nup);
 
-    const std::size_t Vd = static_cast<std::size_t>(V) * c.d;
-    const std::size_t total = (truncLevel + 1) * Vd;
-    Matrix<T> Q(total, total, zero);
+    bool clipped = false;
 
-    for (std::size_t i = 0; i <= truncLevel; ++i) {
-        const T iT = num_traits<T>::from_int(static_cast<long>(i));
-        // diagonal block
-        for (int nu = 0; nu < V; ++nu) {
-            const std::size_t rs = i * Vd + static_cast<std::size_t>(nu) * c.d;
-            for (int nup = 0; nup < V; ++nup) {
-                const std::size_t cs = i * Vd + static_cast<std::size_t>(nup) * c.d;
-                const T d0 = D[0](static_cast<std::size_t>(nu), static_cast<std::size_t>(nup));
-                if (nu == nup) {
-                    for (std::size_t a = 0; a < c.d; ++a)
-                        for (std::size_t b = 0; b < c.d; ++b) {
-                            T v = B[static_cast<std::size_t>(nu)](a, b) +
-                                  iT * alpha * Gam[static_cast<std::size_t>(nu)](a, b);
-                            if (a == b) v += d0 - iT * T(gamma + alpha);
-                            Q(rs + a, cs + b) = v;
-                        }
-                } else {
-                    const Matrix<T>& bt =
-                        Btilde[static_cast<std::size_t>(nu)][static_cast<std::size_t>(nup)];
-                    for (std::size_t a = 0; a < c.d; ++a)
-                        for (std::size_t b = 0; b < c.d; ++b)
-                            Q(rs + a, cs + b) = bt(a, b) + (a == b ? d0 : zero);
-                }
-            }
-        }
-        // subdiagonal block: abandonment and successful retrials
-        if (i >= 1) {
-            for (int nu = 0; nu < V; ++nu) {
-                const std::size_t rs = i * Vd + static_cast<std::size_t>(nu) * c.d;
-                const std::size_t cs = (i - 1) * Vd + static_cast<std::size_t>(nu) * c.d;
-                for (std::size_t a = 0; a < c.d; ++a)
-                    for (std::size_t b = 0; b < c.d; ++b) {
-                        T v = iT * alpha * Bbar[static_cast<std::size_t>(nu)](a, b);
-                        if (a == b) v += iT * gamma;
-                        Q(rs + a, cs + b) = v;
-                    }
-            }
-        }
-        // superdiagonal blocks: batches that overflow into the orbit
-        for (int k = 1; k <= c.K; ++k) {
-            const std::size_t j = i + static_cast<std::size_t>(k);
-            if (j > truncLevel) break;
+    // solveAtLevel: build the level-truncated generator and solve pi Q = 0,
+    // pi e = 1; returns pi reshaped to (truncLevel + 1) x Vd. The impatience
+    // terms scale with the orbit size i; the retrial terms with the policy
+    // weight: i under LINEAR, one whenever the orbit is non-empty under CONSTANT.
+    auto solveAtLevel = [&](std::size_t truncLevel) -> Matrix<T> {
+        const std::size_t total = (truncLevel + 1) * Vd;
+        Matrix<T> Q(total, total, zero);
+
+        for (std::size_t i = 0; i <= truncLevel; ++i) {
+            const T iT = num_traits<T>::from_int(static_cast<long>(i));
+            const T wT = opt.retrialPolicy == RetrialPolicy::CONSTANT ? (i >= 1 ? one : zero) : iT;
+            // diagonal block
             for (int nu = 0; nu < V; ++nu) {
                 const std::size_t rs = i * Vd + static_cast<std::size_t>(nu) * c.d;
                 for (int nup = 0; nup < V; ++nup) {
-                    const std::size_t cs = j * Vd + static_cast<std::size_t>(nup) * c.d;
-                    const std::size_t ncol = detail::retrial_offset(c, N);
-                    for (int n = 0; n <= N; ++n) {
-                        const Matrix<T> Cnk = detail::retrial_C(c, P, n, k, nu, nup);
-                        if (Cnk.rows() == 0) continue;
-                        if (Cnk.cols() != c.Tn[static_cast<std::size_t>(N)]) continue;
-                        const std::size_t nrow = detail::retrial_offset(c, n);
-                        for (std::size_t a = 0; a < Cnk.rows(); ++a)
-                            for (std::size_t b = 0; b < Cnk.cols(); ++b)
-                                Q(rs + nrow + a, cs + ncol + b) += Cnk(a, b);
+                    const std::size_t cs = i * Vd + static_cast<std::size_t>(nup) * c.d;
+                    const T d0 = D[0](static_cast<std::size_t>(nu), static_cast<std::size_t>(nup));
+                    if (nu == nup) {
+                        for (std::size_t a = 0; a < c.d; ++a)
+                            for (std::size_t b = 0; b < c.d; ++b) {
+                                T v = B[static_cast<std::size_t>(nu)](a, b) +
+                                      wT * alpha * Gam[static_cast<std::size_t>(nu)](a, b);
+                                if (a == b) v += d0 - iT * gamma - wT * alpha;
+                                Q(rs + a, cs + b) = v;
+                            }
+                    } else {
+                        const Matrix<T>& bt =
+                            Btilde[static_cast<std::size_t>(nu)][static_cast<std::size_t>(nup)];
+                        for (std::size_t a = 0; a < c.d; ++a)
+                            for (std::size_t b = 0; b < c.d; ++b)
+                                Q(rs + a, cs + b) = bt(a, b) + (a == b ? d0 : zero);
+                    }
+                }
+            }
+            // subdiagonal block: abandonment and successful retrials
+            if (i >= 1) {
+                for (int nu = 0; nu < V; ++nu) {
+                    const std::size_t rs = i * Vd + static_cast<std::size_t>(nu) * c.d;
+                    const std::size_t cs = (i - 1) * Vd + static_cast<std::size_t>(nu) * c.d;
+                    for (std::size_t a = 0; a < c.d; ++a)
+                        for (std::size_t b = 0; b < c.d; ++b) {
+                            T v = wT * alpha * Bbar[static_cast<std::size_t>(nu)](a, b);
+                            if (a == b) v += iT * gamma;
+                            Q(rs + a, cs + b) = v;
+                        }
+                }
+            }
+            // superdiagonal blocks: batches that overflow into the orbit
+            for (int k = 1; k <= c.K; ++k) {
+                const std::size_t j = i + static_cast<std::size_t>(k);
+                if (j > truncLevel) break;
+                for (int nu = 0; nu < V; ++nu) {
+                    const std::size_t rs = i * Vd + static_cast<std::size_t>(nu) * c.d;
+                    for (int nup = 0; nup < V; ++nup) {
+                        const std::size_t cs = j * Vd + static_cast<std::size_t>(nup) * c.d;
+                        const std::size_t ncol = detail::retrial_offset(c, N);
+                        for (int n = 0; n <= N; ++n) {
+                            const Matrix<T> Cnk = detail::retrial_C(c, P, n, k, nu, nup);
+                            if (Cnk.rows() == 0) continue;
+                            if (Cnk.cols() != c.Tn[static_cast<std::size_t>(N)]) continue;
+                            const std::size_t nrow = detail::retrial_offset(c, n);
+                            for (std::size_t a = 0; a < Cnk.rows(); ++a)
+                                for (std::size_t b = 0; b < Cnk.cols(); ++b)
+                                    Q(rs + nrow + a, cs + ncol + b) += Cnk(a, b);
+                        }
                     }
                 }
             }
         }
-    }
 
-    // conservative diagonal, as the reference does after assembly
-    for (std::size_t i = 0; i < total; ++i) {
-        T s = zero;
-        for (std::size_t j = 0; j < total; ++j) s += Q(i, j);
-        Q(i, i) = Q(i, i) - s;
-    }
+        // conservative diagonal, as the reference does after assembly
+        for (std::size_t i = 0; i < total; ++i) {
+            T s = zero;
+            for (std::size_t j = 0; j < total; ++j) s += Q(i, j);
+            Q(i, i) = Q(i, i) - s;
+        }
 
-    // pi Q = 0 with the last column carrying the normalization
-    for (std::size_t i = 0; i < total; ++i) Q(i, total - 1) = one;
-    Matrix<T> QT = Q.transpose();
-    std::vector<T> rhs2(total, zero);
-    rhs2[total - 1] = one;
-    std::vector<T> pi = solve(QT, rhs2);
+        // pi Q = 0 with the last column carrying the normalization
+        for (std::size_t i = 0; i < total; ++i) Q(i, total - 1) = one;
+        Matrix<T> QT = Q.transpose();
+        std::vector<T> rhs2(total, zero);
+        rhs2[total - 1] = one;
+        std::vector<T> pi = solve(QT, rhs2);
+
+        // Handle numerical issues: the reference warns below -1e-8, clips every
+        // negative entry and renormalizes.
+        const T warnTol = num_traits<T>::from_double(-1e-8);
+        T mass = zero;
+        for (std::size_t i = 0; i < total; ++i) {
+            if (pi[i] < warnTol) clipped = true;
+            if (pi[i] < zero) pi[i] = zero;
+            mass += pi[i];
+        }
+        if (!(mass > zero)) throw NumericError(ErrorKind{"Degenerate"}, "qsys_bmapphnn_retrial: the solution has no mass");
+        Matrix<T> pim(truncLevel + 1, Vd);
+        for (std::size_t i = 0; i <= truncLevel; ++i)
+            for (std::size_t j = 0; j < Vd; ++j) pim(i, j) = pi[i * Vd + j] / mass;
+        return pim;
+    };
+
+    // orbitTruncationError: relative contribution the truncated tail would add
+    // to the mean orbit length, bounded by the mass sitting at the top level.
+    auto orbitTruncationError = [&](const Matrix<T>& pim, std::size_t truncLevel) -> T {
+        T lorbit = zero, top = zero;
+        for (std::size_t i = 0; i <= truncLevel; ++i) {
+            T lv = zero;
+            for (std::size_t j = 0; j < Vd; ++j) lv += pim(i, j);
+            lorbit += num_traits<T>::from_int(static_cast<long>(i)) * lv;
+            if (i == truncLevel) top = lv;
+        }
+        const T realmin = num_traits<T>::from_double(std::numeric_limits<double>::min());
+        const T denom = lorbit > realmin ? lorbit : realmin;
+        return T(num_traits<T>::from_int(static_cast<long>(truncLevel)) * top / denom);
+    };
+
+    // Truncation level: fixed when given, else the reference's starting formula
+    // followed by the doubling refinement against tailTolerance under maxDim.
+    std::size_t truncLevel = opt.maxLevel;
+    Matrix<T> pim;
+    T truncError = zero;
+    bool converged = true;
+    if (truncLevel > 0) {
+        pim = solveAtLevel(truncLevel);
+        truncError = orbitTruncationError(pim, truncLevel);
+    } else {
+        const double rho = num_traits<T>::to_double(T(lambda * b1)) / static_cast<double>(N);
+        const double capped = rho < 0.99 ? rho : 0.99;
+        const double lv = std::ceil(50.0 / (1.0 - capped));
+        truncLevel = lv > 100.0 ? static_cast<std::size_t>(lv) : static_cast<std::size_t>(100);
+        converged = false;
+        while (true) {
+            pim = solveAtLevel(truncLevel);
+            truncError = orbitTruncationError(pim, truncLevel);
+            if (num_traits<T>::to_double(truncError) <= opt.tailTolerance) {
+                converged = true;
+                break;
+            }
+            const std::size_t nextLevel = 2 * truncLevel;
+            if (static_cast<double>(nextLevel + 1) * static_cast<double>(Vd) > opt.maxDim) break;
+            truncLevel = nextLevel;
+        }
+        // !converged stands for the reference's line_warning: orbit measures
+        // are underestimated; raise maxDim or set maxLevel explicitly.
+    }
 
     BmapPhNnRetrialResult<T> r;
-    r.clipped = false;
-    T mass = zero;
-    for (std::size_t i = 0; i < total; ++i) {
-        if (pi[i] < zero) {
-            pi[i] = zero;
-            r.clipped = true;
-        }
-        mass += pi[i];
-    }
-    if (!(mass > zero)) throw NumericError("qsys_bmapphnn_retrial: the solution has no mass");
-    for (std::size_t i = 0; i < total; ++i) pi[i] = pi[i] / mass;
-
-    r.pi = Matrix<T>(truncLevel + 1, Vd);
-    for (std::size_t i = 0; i <= truncLevel; ++i)
-        for (std::size_t j = 0; j < Vd; ++j) r.pi(i, j) = pi[i * Vd + j];
+    r.clipped = clipped;
+    r.converged = converged;
+    r.pi = pim;
 
     r.L_orbit = zero;
     for (std::size_t i = 1; i <= truncLevel; ++i) {
@@ -684,6 +844,7 @@ BmapPhNnRetrialResult<T> qsys_bmapphnn_retrial(const std::vector<Matrix<T>>& D,
     r.utilization = T(r.N_server / num_traits<T>::from_int(N));
     r.throughput = T(r.N_server / b1);
     r.truncLevel = truncLevel;
+    r.truncError = truncError;
     return r;
 }
 

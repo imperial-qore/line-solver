@@ -8,7 +8,7 @@
  % @brief Extracts product-form parameters aggregated by chain
  %
  % @details
- % This function extracts parameters from a network structure and aggregates
+ % Extracts parameters from a network structure and aggregates
  % them by chain for use in product-form analysis methods. The mu parameter
  % includes extra elements beyond population |N| as required by MVALDMX.
  %

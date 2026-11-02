@@ -215,8 +215,10 @@ switch options.config.multiserver
     case 'suri'
         msterm = ones(M,1); % No demand scaling; multiserver handled via suriFactor in Wchain
     otherwise
-        line_error(mfilename,'Unrecognized multiserver approximation method');
+        line_error('LINE:unsupported:Method', mfilename,'Unrecognized multiserver approximation method');
 end
+% a finite pool solver_amvald re-marked INF (servers >= jobs) serves each job at full rate
+msterm(sched == SchedStrategy.INF) = 1;
 
 % Compute Suri correction factor per station
 suriFactor = ones(M,1);
@@ -325,7 +327,7 @@ end
 if isfield(options.config,'interlock_chain') && ~isempty(options.config.interlock_chain)
     IL = options.config.interlock_chain;
     if size(IL,1)~=K || size(IL,2)~=K
-        line_error(mfilename, sprintf('the interlock matrix is %dx%d but the model has %d chains.', size(IL,1), size(IL,2), K));
+        line_error('LINE:input:Option', mfilename, sprintf('the interlock matrix is %dx%d but the model has %d chains.', size(IL,1), size(IL,2), K));
     end
     for k=1:M
         for r = nnzclasses
@@ -442,10 +444,15 @@ for ir=1:length(nnzclasses)
                     if nservers(k)>1
                         deltaclass_r = ones(size(Xchain_in));
                         deltaclass_r(r) = deltaclass(r);
-                        if sum(deltaclass_r .* Xchain_in .* Vchain_in(k,:) .* STeff(k,:)) < 0.75 % light-load case
-                            Bk = ((deltaclass_r .* Xchain_in .* Vchain_in(k,:) .* STeff(k,:))); % note: this is in 0-1 as a utilization
+                        % all-servers-busy is a station property, so Bk reads the TOTAL utilization for every class;
+                        % a per-class rho_s^(c-1) vanishes with K classes and lets the station exceed its capacity
+                        Utot = sum(deltaclass_r .* Xchain_in .* Vchain_in(k,:) .* STeff(k,:)); % in 0-1 as a utilization
+                        % NOT Rolia's U^c (MOL as in Franks-Woodside MASCOTS'04 eq. 5): steeper at U=1, the fixed point
+                        % stops converging on a saturated station (see _kb/06-solver-catalog.md, Bk bullet)
+                        if Utot < 0.75 % light-load case
+                            Bk = Utot * ones(1,K);
                         else % high-load case
-                            Bk = (deltaclass_r .* Xchain_in .* Vchain_in(k,:) .* STeff(k,:)).^(nservers(k)-1);
+                            Bk = Utot^(nservers(k)-1) * ones(1,K);
                         end
                     else
                         Bk = ones(1,K);
@@ -477,18 +484,18 @@ for ir=1:length(nnzclasses)
                     else
                         switch options.config.multiserver
                             case 'softmin'
-                                Wchain(k,r) = STeff(k,r); % high SCV
+                                % own service is the full S = STeff/msterm; of the nB jobs found, softmin(n,c)-1 hold other
+                                % servers, so only (nB+1-softmin)/nB of the backlog queues. With one class this is S(1+nB)/softmin
                                 if any(ismember(ocl,r))
-                                    Wchain(k,r) = Wchain(k,r) + STeff(k,r) * stationaryQlen(k,r) * Bk(r) + STeff(k,sd) * (stationaryQlen(k,sd) .* Bk(sd))';
+                                    selfQ = stationaryQlen(k,r);
                                 else
-                                    % FCFS approximation + reducing backlog proportionally to server utilizations; somewhat similar to
-                                    % Rolia-Sevcik -  method of layers - Sec IV.
-                                    switch options.method
-                                        %case {'default', 'amva.lin', 'lin', 'amva.qdlin','qdlin'} % Linearizer
-                                        %    Wchain(k,r) = Wchain(k,r) + STeff(k,r) * selfArvlQlenSeenByClosed(k,r) * Bk(r) + STeff(k,sd) * (stationaryQlen(k,sd) .* Bk(sd))' + (STeff(k,ccl).*Nchain(ccl)*permute(gamma(r,k,ccl),3:-1:1) - STeff(k,r)*gamma(r,k,r));
-                                        otherwise
-                                            Wchain(k,r) = Wchain(k,r) + STeff(k,r) * selfArvlQlenSeenByClosed(k,r) * Bk(r) + STeff(k,sd) * (stationaryQlen(k,sd) .* Bk(sd))';
-                                    end
+                                    selfQ = selfArvlQlenSeenByClosed(k,r);
+                                end
+                                nB = selfQ + sum(stationaryQlen(k,sd));
+                                Wq = STeff(k,r) * selfQ + STeff(k,sd) * stationaryQlen(k,sd)';
+                                Wchain(k,r) = STeff(k,r) / msterm(k);
+                                if nB > 0
+                                    Wchain(k,r) = Wchain(k,r) + Wq * max(0, nB + 1 - 1/msterm(k)) / nB;
                                 end
                             case {'default','seidmann'}
                                 Wchain(k,r) = STeff(k,r) * (nservers(k)-1); % multi-server correction with serial think time, (1/nservers(k)) term already in STeff
@@ -547,7 +554,7 @@ for ir=1:length(nnzclasses)
                 % which is a study of exactly this approximation's accuracy.
                 if STeff(k,r) > 0
                     if nservers(k) > 1
-                        line_error(mfilename, sprintf(['Station %d uses FCFSPRPRIO with %d servers. The ' ...
+                        line_error('LINE:unsupported:MultiServer', mfilename, sprintf(['Station %d uses FCFSPRPRIO with %d servers. The ' ...
                             'preemptive-resume priority arm (priomva) is implemented for single-server ' ...
                             'stations only; use SolverCTMC or SolverSSA for multiserver PRS.'], k, nservers(k)));
                     end
@@ -573,39 +580,52 @@ for ir=1:length(nnzclasses)
             case {SchedStrategy.HOL} % non-preemptive priority
                 if STeff(k,r) > 0
                     Uchain_r = Uchain_in ./ repmat(Xchain_in,M,1) .* repmat(Xchain_ref + tau(r,:),M,1); % utilization seen at arrival
+                    % softmin and suri leave STeff above S/c, so the priority utilization and residual use the per-server time
+                    STps = STeff(k,:);
+                    if nservers(k)>1 && isfinite(nservers(k)) && any(strcmp(options.config.multiserver,{'softmin','suri'}))
+                        STps = STeff(k,:) / msterm(k) / nservers(k);
+                    end
 
                     switch options.config.np_priority
                         case {'default','cl'} % Chandy-Lakshmi [ChaL83], in the arrival-instant
                                               % utilization form of Eager-Lipscomb [EagL88]
                             UHigherPrio=0;
                             for h=nnzclasses_hprio{r}
-                                UHigherPrio = UHigherPrio + Vchain_in(k,h)*STeff(k,h)*(Xchain_ref(h)+tau(r,h));
+                                UHigherPrio = UHigherPrio + Vchain_in(k,h)*STps(h)*(Xchain_ref(h)+tau(r,h));
                             end
                             prioScaling = min([max([options.tol,1-UHigherPrio]),1-options.tol]);
                         case 'shadow' % Sevcik's shadow server
                             UHigherPrio=0;
                             for h=nnzclasses_hprio{r}
-                                UHigherPrio = UHigherPrio + Vchain_in(k,h)*STeff(k,h)*Xchain_ref(h);
+                                UHigherPrio = UHigherPrio + Vchain_in(k,h)*STps(h)*Xchain_ref(h);
                             end
                             prioScaling = min([max([options.tol,1-UHigherPrio]),1-options.tol]);
                     end
 
                     if nservers(k)>1
-                        if sum(deltaclass .* Xchain_in .* Vchain_in(k,:) .* STeff(k,:)) < 0.75 % light-load case
+                        % all-servers-busy is a station property: Bk reads the TOTAL utilization, the same for every class.
+                        % default/seidmann use the FCFS factor itself (arrival discount on r only, power c-1, STeff already
+                        % per server), so a station whose classes all tie in priority reproduces FCFS exactly
+                        if strcmp(options.config.multiserver,'softmin')
+                            Utot = sum(deltaclass .* Xchain_in .* Vchain_in(k,:) .* STeff(k,:)); % in 0-1 as a utilization
+                        else
+                            deltaclass_r = ones(size(Xchain_in));
+                            deltaclass_r(r) = deltaclass(r);
+                            Utot = sum(deltaclass_r .* Xchain_in .* Vchain_in(k,:) .* STeff(k,:)); % in 0-1 as a utilization
+                        end
+                        if Utot < 0.75 % light-load case
                             switch options.config.multiserver
-                                case 'softmin'
-                                    Bk = ((deltaclass .* Xchain_in .* Vchain_in(k,:) .* STeff(k,:))); % note: this is in 0-1 as a utilization
-                                case {'default','seidmann'}
-                                    Bk = ((deltaclass .* Xchain_in .* Vchain_in(k,:) .* STeff(k,:)) / nservers(k)); % note: this is in 0-1 as a utilization
+                                case {'softmin','default','seidmann'}
+                                    Bk = Utot * ones(1,K);
                                 case 'suri'
                                     Bk = ones(1,K); % not used; suriFactor handles multiserver correction
                             end
                         else % high-load case
                             switch options.config.multiserver
                                 case 'softmin'
-                                    Bk = (deltaclass .* Xchain_in .* Vchain_in(k,:) .* STeff(k,:)).^nservers(k); % Rolia
+                                    Bk = Utot^nservers(k) * ones(1,K); % Rolia
                                 case {'default','seidmann'}
-                                    Bk = (deltaclass .* Xchain_in .* Vchain_in(k,:) .* STeff(k,:) / nservers(k)).^nservers(k); % Rolia
+                                    Bk = Utot^(nservers(k)-1) * ones(1,K); % Rolia, as at FCFS
                                 case 'suri'
                                     Bk = ones(1,K); % not used; suriFactor handles multiserver correction
                             end
@@ -624,7 +644,7 @@ for ir=1:length(nnzclasses)
                     npResidual = 0;
                     if ~strcmp(options.config.highvar,'hvmva') % hvmva already spans every class
                         for l=nnzclasses_lprio{r}
-                            npResidual = npResidual + Vchain_in(k,l)*STeff(k,l)*(Xchain_ref(l)+tau(r,l)) * STeff(k,l) * Bk(l);
+                            npResidual = npResidual + Vchain_in(k,l)*STps(l)*(Xchain_ref(l)+tau(r,l)) * STps(l) * Bk(l);
                         end
                     end
 
@@ -652,7 +672,8 @@ for ir=1:length(nnzclasses)
                     else
                         switch options.config.multiserver
                             case 'softmin'
-                                Wchain(k,r) = STeff(k,r); % own service is not overtaken
+                                % own service is the full S (STeff/msterm): only the backlog sees softmin(n,c), discounted by Bk
+                                Wchain(k,r) = STps(r) * nservers(k); % own service is not overtaken
                                 if any(ismember(ocl,r))
                                     Wchain(k,r) = Wchain(k,r) + (STeff(k,r) * stationaryQlen(k,r) * Bk(r) + STeff(k,sdprio) * (stationaryQlen(k,sdprio) .* Bk(sdprio))' + npResidual) / prioScaling;
                                 else

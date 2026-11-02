@@ -10,11 +10,6 @@ import time
 from typing import Optional, List, Tuple
 
 from ....api.sn.network_struct import NetworkStruct
-from line_solver.lib.thirdparty.fj.fj_codes import (
-    fj_percentiles_fork_join,
-    fj_percentiles_general,
-    FJPercentileResult,
-)
 from .validator import fj_is_homogeneous
 from .extractor import fj_extract_params
 
@@ -24,7 +19,10 @@ class FJSolver:
 
     def __init__(self, verbose: bool = False):
         """Initialize FJ solver."""
-        self.verbose = verbose
+        # A diagnostic trace, so only at DEBUG: the analyzer hands over options.verbose, whose STD default is truthy and
+        # used to print these lines on every fork-join solve.
+        v = getattr(verbose, 'value', verbose)
+        self.verbose = not isinstance(v, bool) and isinstance(v, (int, float)) and v >= 2
 
     def can_solve(self, sn: NetworkStruct) -> Tuple[bool, Optional[str]]:
         """
@@ -40,7 +38,7 @@ class FJSolver:
         return result.is_fj, result.reason
 
     def compute_percentiles(self, sn: NetworkStruct, percentiles: List[float],
-                          mean_response_time: float) -> Optional[FJPercentileResult]:
+                          mean_response_time: float):
         """
         Compute response time percentiles for Fork-Join network.
 
@@ -52,10 +50,16 @@ class FJSolver:
         Returns:
             FJPercentileResult with percentile response times, or None if not FJ
         """
+        from line_solver.lib.thirdparty.fj.fj_codes import (
+            fj_percentiles_fork_join,
+            fj_percentiles_general,
+            FJPercentileResult,
+        )
         # Validate topology
         result = fj_is_homogeneous(sn)
         if not result.is_fj:
             return None
+
 
         # Extract parameters
         params = fj_extract_params(sn)
@@ -123,7 +127,7 @@ class FJSolver:
 
         return fj_result
 
-    def integrate_into_result(self, fj_result: FJPercentileResult) -> dict:
+    def integrate_into_result(self, fj_result: "FJPercentileResult") -> dict:
         """
         Convert FJ percentile result to format compatible with SolverMAM.
 
@@ -181,13 +185,9 @@ def solve_fork_join(sn: NetworkStruct, percentiles: Optional[List[float]] = None
     from ..algorithms.dec_source import DecSourceAlgorithm
     from ..algorithms import MAMResult
 
-    try:
-        dec_solver = DecSourceAlgorithm()
-        basic_result = dec_solver.solve(sn)
-
-        mean_rt_system = np.sum(basic_result.RN[:, 0]) if basic_result.RN.size > 0 else 1.0
-    except:
-        mean_rt_system = 1.0  # Fallback
+    dec_solver = DecSourceAlgorithm()
+    basic_result = dec_solver.solve(sn)
+    mean_rt_system = np.sum(basic_result.RN[:, 0]) if basic_result.RN.size > 0 else 1.0
 
     # Compute percentiles
     fj_result = solver.compute_percentiles(sn, percentiles, mean_rt_system)

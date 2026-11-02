@@ -23,7 +23,7 @@ import java.util.Scanner;
 /**
  * Closed queueing network examples mirroring the example notebooks in closedQN.
  * <p>
- * This class contains Java implementations that mirror the example notebooks
+ * Contains Java implementations that mirror the example notebooks
  * found in jar/src/main/java/jline/examples/java/basic/closedQN/. Each method
  * demonstrates a specific closed queueing network concept using models from the basic package.
  * <p>
@@ -185,6 +185,21 @@ public class ClosedExamples {
         pauseForUser();
     }
     
+    /**
+     * Closed cyclic BAS network solved by MVABLO and by the CTMC side by side. MVABLO counts a
+     * blocked job at the station holding it, the CTMC at the full destination, so the QLen
+     * columns follow different conventions; Tput is comparable directly.
+     *
+     * @throws Exception if solver fails
+     */
+    public static void cqn_mvablo() throws Exception {
+        Network model = ClosedModel.cqn_mvablo();
+        show("MVA (method=mvablo)", () -> new MVA(model, "mvablo").getAvgTable());
+        show("CTMC", () -> new CTMC(model).getAvgTable());
+
+        pauseForUser();
+    }
+
     /**
      * Repairman model (cqn_repairmen.ipynb).
      * <p>
@@ -388,6 +403,14 @@ public class ClosedExamples {
             cqn_mmpp2_service();
         } catch (Exception e) {
             System.err.println("cqn_mmpp2_service failed: " + e.getMessage());
+            e.printStackTrace();
+        }
+
+        System.out.println("\n=== Running example: cqn_mvablo ===");
+        try {
+            cqn_mvablo();
+        } catch (Exception e) {
+            System.err.println("cqn_mvablo failed: " + e.getMessage());
             e.printStackTrace();
         }
 

@@ -3,6 +3,7 @@ import numpy as np
 from line_solver import Network, Delay, Queue, Source, Sink, Exp, OpenClass, SchedStrategy, MVA, MetricType
 from line_solver.inference import ParamEstimator, SampledMetric
 
+np.random.seed(1)
 model = Network('model')
 node = [None] * 4
 node[0] = Delay(model, 'Delay')
@@ -23,8 +24,8 @@ model.link(P)
 n = 100
 ts = np.arange(1, n + 1, dtype=float)
 arvr_samples = 1.0 * np.ones(n) + np.random.randn(n) * 0.05
-util_samples = 0.4 * np.ones(n) + np.random.randn(n) * 0.02
-util_samples = np.clip(util_samples, 0.01, 0.95)
+# M/M/1 at the true demand 0.4: U = lambda*D and R = D/(1-U)
+util_samples = 0.4 * arvr_samples
 respt_samples = 0.4 / (1 - util_samples)
 
 lambda1 = SampledMetric(MetricType.ArvR, ts, arvr_samples, node[1], jobclass[0])

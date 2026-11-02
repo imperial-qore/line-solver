@@ -55,7 +55,7 @@ template <class T>
 void assert_scope(const qn::NetworkStruct<T>& sn) {
     using lang::SchedStrategy;
     if (!api::sn_is_open_model(sn))
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"ClosedClass"},
             "SolverMAM: the discrete-time path supports open models only. A closed slotted model "
             "needs a level-dependent discrete chain, which the Q-MAM discrete-time catalogue does "
             "not cover.");
@@ -69,11 +69,11 @@ void assert_scope(const qn::NetworkStruct<T>& sn) {
         const SchedStrategy sched = sn.stations[ist].sched;
         if (sched == SchedStrategy::EXT) continue;
         if (sched != SchedStrategy::FCFS)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"SchedStrategy"},
                 "SolverMAM: the discrete-time path supports FCFS single-server stations and the "
                 "Source only.");
         if (sn.stations[ist].nservers > 1)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"MultiServer"},
                 "SolverMAM: the discrete-time path models one server per station; a slotted "
                 "multiserver queue needs the level-dependent boundary of Geo/Geo/c.");
     }
@@ -236,7 +236,7 @@ MamSolution<T> solver_mam_dt(const qn::NetworkStruct<T>& sn, const MamOptions& o
             queue_idx.push_back(ist);
     }
     if (source_idx == M)
-        throw UnsupportedError("SolverMAM: the discrete-time path requires an open model with a Source.");
+        throw UnsupportedError(ErrorKind{"ClosedClass"}, "SolverMAM: the discrete-time path requires an open model with a Source.");
 
     const std::size_t nq = queue_idx.size();
     std::vector<T> QN(nq, zero), UN(nq, zero), TN(nq, zero);

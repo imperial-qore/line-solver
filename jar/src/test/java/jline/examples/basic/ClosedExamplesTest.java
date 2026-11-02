@@ -1352,13 +1352,13 @@ public class ClosedExamplesTest {
         assertTrue(solver.result.method.contains("default/lin"),
             "MVA solver should use default/lin method");
         
-        // Expected values regenerated from actual MVA solver output with softmin option
-        double[] expectedQLen = {2.4670402035979135, 1.3803772667070058, 1.5329044141831067, 0.6195989903741663};
-        double[] expectedUtil = {2.4670743631953718, 1.3803936575875446, 0.822358121065124, 0.04601312191958482};
-        double[] expectedRespT = {0.9999861538030763, 0.9999881259375188, 0.6213450380951138, 0.4488567351555448};
-        double[] expectedResidT = {0.9999861538030763, 0.9999881259375188, 0.6213450380951138, 0.4488567351555448};
-        double[] expectedArvR = {2.4670743631953718, 1.3803936575875446, 2.4670743631953718, 1.3803936575875446};
-        double[] expectedTput = {2.4670743631953718, 1.3803936575875446, 2.4670743631953718, 1.3803936575875446};
+        // Re-recorded 2026-10-15 with approval after the softmin FCFS fix (own service is the full S); CTMC: QLen 1.9455, 1.6383, 2.0545, 0.36172
+        double[] expectedQLen = {1.999999999922983, 1.716340462472829, 1.9999999999313474, 0.2836213389342764};
+        double[] expectedUtil = {1.999999999995801, 1.7163732443265123, 0.666666666665267, 0.05721244147755041};
+        double[] expectedRespT = {0.999999999963591, 0.9999809005099609, 0.9999999999677732, 0.16524455847339112};
+        double[] expectedResidT = {0.999999999963591, 0.9999809005099609, 0.9999999999677732, 0.16524455847339112};
+        double[] expectedArvR = {1.999999999995801, 1.7163732443265123, 1.999999999995801, 1.7163732443265123};
+        double[] expectedTput = {1.999999999995801, 1.7163732443265123, 1.999999999995801, 1.7163732443265123};
         
         assertEquals(4, avgTable.getQLen().size(), "Expected 4 entries (2 stations × 2 classes)");
         
@@ -1391,12 +1391,13 @@ public class ClosedExamplesTest {
                 "MVA solver should use default/lin method");
 
         // Expected values from MATLAB MVA solver with default:lin method
-        double[] expectedQLen = {1.7793834727499, 1.29930092907015, 2.22061650137793, 0.70069921864037};
-        double[] expectedUtil = {1.77938347916487, 1.29930083297884, 0.593127826388291, 0.0433100277659615};
-        double[] expectedRespT = {0.999999996394833, 1.00000007395617, 1.24796960710242, 0.539289440024379};
-        double[] expectedResidT = {0.999999996394833, 1.00000007395617, 1.24796960710242, 0.539289440024379};
-        double[] expectedArvR = {1.77938347916487, 1.29930083297884, 1.77938347916487, 1.29930083297884};
-        double[] expectedTput = {1.77938347916487, 1.29930083297884, 1.77938347916487, 1.29930083297884};
+        // Re-recorded 2026-10-17 with approval: 522674a0e5 keeps total station utilization in the multiserver Bk factor
+        double[] expectedQLen = {1.753076116792949, 1.281296129340458, 2.2469237620089393, 0.7187041624917457};
+        double[] expectedUtil = {1.7530761597607647, 1.281295942102259, 0.5843587199202549, 0.042709864736741966};
+        double[] expectedRespT = {0.9999999754900462, 1.000000146131891, 1.2817034499605358, 0.5609197211009248};
+        double[] expectedResidT = {0.9999999754900462, 1.000000146131891, 1.2817034499605358, 0.5609197211009248};
+        double[] expectedArvR = {1.7530761597607647, 1.281295942102259, 1.7530761597607647, 1.281295942102259};
+        double[] expectedTput = {1.7530761597607647, 1.281295942102259, 1.7530761597607647, 1.281295942102259};
 
         assertEquals(4, avgTable.getQLen().size(), "Expected 4 entries (2 stations × 2 classes)");
 

@@ -71,7 +71,7 @@ if nargin < 3 || isempty(imm)
         j = terms.immIdx(k);
         md = terms.modes(j);
         if isempty(md.arcSlot)
-            line_error(mfilename, sprintf(['Immediate mode %s has no enabling arc, so nothing bounds its ' ...
+            line_error('LINE:input:Model', mfilename, sprintf(['Immediate mode %s has no enabling arc, so nothing bounds its ' ...
                 'firing flow and the net has no fluid limit. Give it an input place, or make it timed.'], md.label));
         end
         if i_inhibited(terms, md, x)

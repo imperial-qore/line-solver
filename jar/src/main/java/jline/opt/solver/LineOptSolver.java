@@ -547,8 +547,17 @@ public class LineOptSolver {
         double[] grad = new double[x.length];
         for (int i = 0; i < vars.size(); i++) {
             HostDemand hd = (HostDemand) vars.get(i);
-            String sk = hd.sensKey(model);
-            if (sk == null || !sens.containsKey(sk)) {
+            // The row key depends on how the LN method named the layer classes
+            // (activity under 'srvn.cs', caller task under 'srvn.ph'), so the
+            // candidates are tried in order rather than assumed.
+            String sk = null;
+            for (String cand : hd.sensKeys(model)) {
+                if (sens.containsKey(cand)) {
+                    sk = cand;
+                    break;
+                }
+            }
+            if (sk == null) {
                 // No sensitivity row for this variable: leave 0.
                 continue;
             }
@@ -561,7 +570,7 @@ public class LineOptSolver {
                     continue;
                 }
                 double dSdMetric = scalarMetricDerivative(res, allValues, e.getKey(),
-                        targets.get(e.getKey()), pw, h);
+                        targets.get(e.getKey()), pw, h, true);
                 dSdRate += dSdMetric * dMetricDRate;
             }
             Object demandObj = allValues.get(hd.getName());
@@ -648,16 +657,58 @@ public class LineOptSolver {
 
     private double scalarMetricDerivative(EvaluationResult res, Map<String, Object> allValues,
                                           String kind, String mkey, double pw, double h) {
+        return scalarMetricDerivative(res, allValues, kind, mkey, pw, h, false);
+    }
+
+    private double scalarMetricDerivative(EvaluationResult res, Map<String, Object> allValues,
+                                          String kind, String mkey, double pw, double h,
+                                          boolean coupleSystem) {
         // central FD of the penalized scalar w.r.t. a stored metric (no solving)
         Double base = readMetric(res, kind, mkey);
         if (base == null) {
             return 0.0;
         }
+        Map<String, Double> sys = null;
+        String sref = null;
+        double w = 0.0;
+        if (coupleSystem && ("RespT".equals(kind) || "Tput".equals(kind))
+                && res.systemThroughputs.size() == 1) {
+            // The system metrics are precomputed from the reference task, so a perturbed
+            // activity metric must reach them or a system-level objective sees a zero
+            // gradient. One reference task: visits per cycle are X_act/X_ref, giving
+            // d(sysRespT)/d(RespT_act) = X_act/X_ref and d(sysTput)/d(Tput_act) = X_ref/X_act.
+            // Several reference tasks are not identified from the aggregates: no coupling.
+            Map.Entry<String, Double> ref = res.systemThroughputs.entrySet().iterator().next();
+            Double xact = readMetric(res, "Tput", mkey);
+            double xref = ref.getValue();
+            if (xact != null && xact > 0.0 && xref > 0.0) {
+                if ("RespT".equals(kind)) {
+                    if (res.systemResponseTimes.containsKey(ref.getKey())) {
+                        sys = res.systemResponseTimes;
+                        w = xact / xref;
+                    }
+                } else {
+                    sys = res.systemThroughputs;
+                    w = xref / xact;
+                }
+                sref = ref.getKey();
+            }
+        }
+        double sbase = (sys != null) ? sys.get(sref) : 0.0;
         writeMetric(res, kind, mkey, base + h);
+        if (sys != null) {
+            sys.put(sref, sbase + h * w);
+        }
         double fp = scalar(res, allValues, pw);
         writeMetric(res, kind, mkey, base - h);
+        if (sys != null) {
+            sys.put(sref, sbase - h * w);
+        }
         double fm = scalar(res, allValues, pw);
         writeMetric(res, kind, mkey, base);
+        if (sys != null) {
+            sys.put(sref, sbase);
+        }
         return (fp - fm) / (2.0 * h);
     }
 

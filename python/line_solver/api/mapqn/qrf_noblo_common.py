@@ -11,6 +11,7 @@ Port of MATLAB qrf_noblo_mmi.m / qrf_noblo_mem.m shared infrastructure.
 import numpy as np
 from scipy.linalg import qr as scipy_qr
 from scipy.optimize import linprog
+from line_solver.api.io.errors import LineNumericalError
 
 LOGTOL = 1e-6
 
@@ -358,8 +359,8 @@ def solve_qrf_nlp(objective, gradient, x0, Aeq, beq, Aub, bub, name):
     varies = row_norm > 1e-12 * max(1.0, float(np.max(row_norm)))
     pinned = ~varies
     if np.any(pinned) and (np.min(x0[pinned]) < -1e-9 or np.max(x0[pinned]) > 1 + 1e-9):
-        raise RuntimeError("%s: the equality system pins a variable outside "
-                           "[0,1]; the polytope is empty." % name)
+        raise LineNumericalError("%s: the equality system pins a variable outside "
+                           "[0,1]; the polytope is empty." % name, error_id='LINE:numerical:Infeasible')
     A = np.vstack([Z[varies], -Z[varies]])
     b = np.concatenate([1.0 - x0[varies], x0[varies]])
     if Aub is not None and len(Aub) > 0:
@@ -368,9 +369,9 @@ def solve_qrf_nlp(objective, gradient, x0, Aeq, beq, Aub, bub, name):
         rhs = np.asarray(bub, dtype=float) - Aub @ x0
         keep = np.linalg.norm(AubZ, axis=1) > 1e-12
         if np.any(~keep) and np.max(rhs[~keep]) < -1e-9:
-            raise RuntimeError("%s: an inequality independent of the free "
+            raise LineNumericalError("%s: an inequality independent of the free "
                                "directions is violated at the feasible start."
-                               % name)
+                               % name, error_id='LINE:numerical:Infeasible')
         if np.any(keep):
             A = np.vstack([A, AubZ[keep]])
             b = np.concatenate([b, rhs[keep]])
@@ -451,14 +452,14 @@ def solve_qrf_nlp(objective, gradient, x0, Aeq, beq, Aub, bub, name):
                     best_t, best_f = t_try, float(f_try)
         if best_t is None:
             if stuck:
-                raise RuntimeError(
+                raise LineNumericalError(
                     "%s: the NLP did not move from the feasible start although "
                     "a feasible descent direction exists there (directional "
                     "derivative %.3e, status %d: %s), and no finite step to a "
                     "vertex of the polytope improved the objective either. The "
                     "reported metrics would be those of the phase-1 LP vertex, "
                     "not of the QRF optimum."
-                    % (name, probe.fun, result.status, result.message))
+                    % (name, probe.fun, result.status, result.message), error_id='LINE:numerical:NonConvergence')
             break
         result = _run(best_t)
         if float(result.fun) > best_f:      # keep the better of the two

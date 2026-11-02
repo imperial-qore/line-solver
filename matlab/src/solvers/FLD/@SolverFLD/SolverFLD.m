@@ -82,39 +82,33 @@ classdef SolverFLD < NetworkSolver
             % NOT listed: the qn sanity goldens baseline every name on this
             % list, so a new one needs its block generated first
             % (genMissingSanityBaselines), and 'default' is the same run.
-            allMethods = {'default', ...
-                'matrix','fld.matrix','pnorm','fld.pnorm', ...
-                'softmin','fld.softmin', ...
-                'statedep','fld.statedep', ...
-                'closing','fld.closing', ...
-                'minnormal','fld.minnormal', ...
-                'refined','fld.refined', ...
-                'tbi','fld.tbi', ...
-                'diffusion','fld.diffusion', ...
-                'mfq','fld.mfq', ...
-                'rmf','fld.rmf', ...
-                'aoi','fld.aoi', ...
-                'kp','fld.kp', ...
-                'dae','fld.dae'};
-            % The single-station fluid limits, for the Source -> Queue -> Sink
-            % shape they are stated for. Listing them on any other model would
-            % name a method that cannot run.
+            % The names and their order are this solver's row of the method
+            % registry (doc/line-methods.json, lineMethodRegistry).
+            allMethods = lineMethodRegistry('FLD');
+            % The single-queue methods (mtginf, mol, and the abandonment trio
+            % ggisgi/ggingi/tvms) answer one open class through one queue; the
+            % abandonment trio only when that queue reneges.
+            single = {'mtginf','fld.mtginf','mol','fld.mol'};
+            abandon = {'ggisgi','fld.ggisgi','ggingi','fld.ggingi','tvms','fld.tvms'};
+            keepSingle = false;
+            keepAbandon = false;
             if isa(self.model,'Network')
                 sn = self.model.getStruct();
                 if sn.nclasses == 1 && sn.nclosedjobs == 0 && numel(sn.nodetype) == 3 && ...
                         any(sn.nodetype == NodeType.Source) && any(sn.nodetype == NodeType.Sink)
-                    % the 'fld.'-qualified spelling too: runAnalyzer.m:270
-                    % and :311 both accept it, and the JAR, python and C++ all
-                    % advertise it, so omitting it refused a name every
-                    % codebase serves
-                    allMethods = {allMethods{:}, 'mtginf','fld.mtginf','mol','fld.mol'}; %#ok<CCAT>
+                    keepSingle = true;
                     queue_ist = sn.nodeToStation(sn.nodetype == NodeType.Queue);
-                    if ~isempty(queue_ist) && ~isempty(sn_patience_handles(sn, queue_ist, 1))
-                        allMethods = {allMethods{:}, 'ggisgi','fld.ggisgi', ...
-                            'ggingi','fld.ggingi','tvms','fld.tvms'}; %#ok<CCAT>
-                    end
+                    keepAbandon = ~isempty(queue_ist) && ~isempty(sn_patience_handles(sn, queue_ist, 1));
                 end
             end
+            drop = {};
+            if ~keepSingle
+                drop = [drop, single];
+            end
+            if ~keepAbandon
+                drop = [drop, abandon];
+            end
+            allMethods = allMethods(~ismember(allMethods, drop));
         end
 
         function moments = getMoments(self)
@@ -351,7 +345,7 @@ classdef SolverFLD < NetworkSolver
             % an empty model and report zeros without a warning.
             if ~strcmp(m, 'dae')
                 featSupported.setFalse({'Place','Transition','Enabling', ...
-                    'Inhibiting','Timing','Firing','Storage','Linkage'});
+                    'Inhibiting','Timing','Firing','Storage','Linkage','FluidPlace'});
             end
             if strcmp(m, 'dae')
                 featSupported.setFalse({'SchedStrategy_DPS'});
@@ -387,7 +381,7 @@ classdef SolverFLD < NetworkSolver
             if ~strcmp(m, 'mfq')
                 featSupported.setFalse({'SchedStrategy_HOL'});
             end
-            % MULTISERVER (registry name since 2026-09-05): the drifts carry
+            % MULTISERVER (registry name): the drifts carry
             % min(n,c) except SOLVER_FLUID_DIFFUSION, whose SDE is written for
             % one or infinitely many servers, and SOLVER_MFQ, a single-queue
             % model on the same server counts (off them 'mfq' resolves to
@@ -450,6 +444,14 @@ classdef SolverFLD < NetworkSolver
                 opts = self.getOptions();
                 opts.method = m;
                 m = SolverFLD.canonicalMethod(self.resolveMethod(opts));
+            end
+            % named ahead of the feature set, which would only say "Reneging"
+            if isNet
+                reason = sn_patience_refusal(self.model.getStruct());
+                if ~isempty(reason)
+                    bool = false;
+                    return
+                end
             end
             [bool, reason] = supportsModelMethod@NetworkSolver(self, m);
             if ~bool || ~isNet
@@ -597,6 +599,10 @@ classdef SolverFLD < NetworkSolver
                 ... % _kb/06-solver-catalog.md and FLUID_PETRI_IMMEDIATE.
                 'Place','Transition','Enabling','Inhibiting','Timing','Firing',...
                 'Storage','Linkage',...
+                ... % Fluid stochastic Petri nets (Place.setFluid, Transition.setFluidRate
+                ... % and its guards, impulses and level dependence): 'dae' only, as one
+                ... % more coordinate per fluid place in the same min-normal drift.
+                'FluidPlace',...
                 'RandomSource','Sink','Source','OpenClass','JobSink',...
                 ... % c-server stations: the drifts carry min(n,c); withdrawn
                 ... % from 'diffusion' and 'mfq' in getMethodFeatureSet.

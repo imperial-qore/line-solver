@@ -15,13 +15,13 @@ package jline.solvers.fluid.moments;
  * once the mean is solved -- so {@code SolverFluid} switches a RESOLVED
  * {@code minnormal} to the first-order method on this class alone. An explicit
  * {@code options.method="minnormal"} still propagates. MATLAB twin: the
- * {@code LINE:FluidNonHyperbolic} identifier raised by {@code fluid_lyapunov.m}.</p>
+ * {@code LINE:numerical:FluidNonHyperbolic} identifier raised by {@code fluid_lyapunov.m}.</p>
  */
-public class FluidNonHyperbolicException extends RuntimeException {
+public class FluidNonHyperbolicException extends jline.io.LineNumericalException {
 
     private static final long serialVersionUID = 1L;
 
     public FluidNonHyperbolicException(String message) {
-        super(message);
+        super(jline.io.ErrorId.numerical("FluidNonHyperbolic"), message);
     }
 }

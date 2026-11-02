@@ -10,6 +10,7 @@ import jline.util.matrix.Matrix;
 
 import static jline.io.InputOutput.line_error;
 
+import jline.io.ErrorId;
 /**
  * Sojourn time distribution of the MAP/M/1 processor-sharing queue.
  *
@@ -194,7 +195,7 @@ public final class Map_m1ps {
         }
         double rho = lambda / mu;
         if (rho >= 1.0) {
-            line_error("map_m1ps_sojourn", "the system is unstable (rho = " + rho + " >= 1).");
+            line_error(ErrorId.numerical("Instability"), "map_m1ps_sojourn", "the system is unstable (rho = " + rho + " >= 1).");
         }
 
         Matrix R = map_compute_R(C, D, mu);

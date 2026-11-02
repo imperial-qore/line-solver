@@ -411,7 +411,7 @@ void NrmSpaceEngine<T>::check() {
         if (s == SchedStrategy::INF || s == SchedStrategy::EXT || s == SchedStrategy::PS ||
             s == SchedStrategy::FCFS || s == SchedStrategy::LCFS)
             continue;
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"SchedStrategy"},
             "solver_ssa_nrm_space: station '" + sn_.stations[i].name + "' uses '" +
             std::string(lang::sched_to_text(s)) +
             "' scheduling, which has no rate law in the explicit state-space variant. Its "
@@ -425,7 +425,7 @@ void NrmSpaceEngine<T>::check() {
             if (pt == lang::ProcessType::EXP || pt == lang::ProcessType::DISABLED ||
                 pt == lang::ProcessType::IMMEDIATE)
                 continue;
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"NonExponential"},
                 "solver_ssa_nrm_space: class '" + sn_.classes[r].name +
                 "' has non-exponential service at station '" + sn_.stations[i].name +
                 "'. The explicit state-space variant carries no phase dimension -- its state is "
@@ -434,7 +434,7 @@ void NrmSpaceEngine<T>::check() {
         }
     for (std::size_t r = 0; r < sn_.nclasses; ++r)
         if (!std::isfinite(sn_.classes[r].population))
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"OpenClass"},
                 "solver_ssa_nrm_space: class '" + sn_.classes[r].name +
                 "' is open. In the aggregate reaction network a Sink has no outgoing routing and "
                 "a Source's slot is a fictitious token that every arrival consumes, so the "
@@ -445,34 +445,34 @@ void NrmSpaceEngine<T>::check() {
     // the dispatch gate no longer stops them before they reach it.
     for (std::size_t i = 0; i < sn_.nstations; ++i)
         if (sn_.stations[i].cdscaling || sn_.stations[i].jdscaling)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"ClassDependence"},
                 "solver_ssa_nrm_space: station '" + sn_.stations[i].name +
                 "' declares a class- or joint-dependent scaling. The explicit state-space "
                 "variant builds its propensities from sn.rates without evaluating the handle; "
                 "use method='nrm', whose engine applies it");
     if (!sn_.regions.empty())
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Region"},
             "solver_ssa_nrm_space: the model declares a finite capacity region. The explicit "
             "state-space variant carries no region gate and no WAITQ FIFO; use method='nrm', "
             "whose engine carries both");
     for (const qn::NodeDef& nd : sn_.nodes) {
         switch (nd.nodetype) {
             case lang::NodeType::Cache:
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Cache"},
                     "solver_ssa_nrm_space: node '" + nd.name +
                     "' is a Cache. The aggregate reaction network is built from sn.rtnodes and "
                     "sn.rates alone and carries no cache contents, so the hit/miss class switch "
                     "cannot be resolved at firing time");
             case lang::NodeType::Place:
             case lang::NodeType::Transition:
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Place"},
                     "solver_ssa_nrm_space: node '" + nd.name +
                     "' makes this model a stochastic Petri net. A firing is atomic across every "
                     "arc it touches and is not a (node, class) departure, which is the only "
                     "reaction shape this variant builds");
             case lang::NodeType::Fork:
             case lang::NodeType::Join:
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Fork"},
                     "solver_ssa_nrm_space: node '" + nd.name +
                     "' makes this a fork-join model. A fork emits on several branches at once, "
                     "which no single-destination reaction can express, and the NRM does not "
@@ -688,7 +688,7 @@ double NrmSpaceEngine<T>::propensity(std::size_t j, const NrmSpaceState& st) con
             return rate_[ind][r] * std::max(0.0, class_pop(X, ind, r) - waiting);
         }
         default:
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"SchedStrategy"},
                 "solver_ssa_nrm_space: the scheduling policy '" +
                 std::string(lang::sched_to_text(sched_[ist])) + "' at station '" +
                 sn_.stations[ist].name + "' has no rate law in the explicit state-space variant");
@@ -767,7 +767,7 @@ std::vector<NrmSpaceState> NrmSpaceEngine<T>::enumerate_space() const {
                 const std::vector<double> key = space_detail::space_key(ns);
                 if (seen.find(key) != seen.end()) continue;
                 if (out.size() >= opt_.state_max)
-                    throw UnsupportedError(
+                    throw UnsupportedError(ErrorKind{"StateSpace"},
                         "solver_ssa_nrm_space: the reachable aggregate state space exceeds the "
                         "cap of " + std::to_string(opt_.state_max) +
                         " states. The explicit state-space variant tabulates one row per state, "
@@ -813,6 +813,9 @@ SsaNrmSpaceRun<T> NrmSpaceEngine<T>::run() {
 
     out.tran_time.reserve(opt_.samples);
     out.tran_rx.reserve(opt_.samples);
+    // Warmup discard (`ssa_resolve_warmupfrac`): the first `n_warm` sojourns
+    // enter no probability. The path and its clock keep every firing.
+    const std::size_t n_warm = ssa_warmup_firings(opt_.warmupfrac, opt_.samples);
     for (std::size_t n = 0; n < opt_.samples; ++n) {
         std::size_t kfire = 0;
         double dt = std::numeric_limits<double>::infinity();
@@ -822,7 +825,7 @@ SsaNrmSpaceRun<T> NrmSpaceEngine<T>::run() {
                 kfire = k;
             }
         if (std::isinf(dt))
-            throw NumericError(
+            throw NumericError(ErrorKind{"Degenerate"},
                 "solver_ssa_nrm_space: deadlock -- every reaction has propensity zero, so the "
                 "sample path cannot advance");
 
@@ -835,7 +838,7 @@ SsaNrmSpaceRun<T> NrmSpaceEngine<T>::run() {
             si = it->second;
         } else {
             if (out.space.size() >= opt_.state_max)
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"StateSpace"},
                     "solver_ssa_nrm_space: the path has visited more than the cap of " +
                     std::to_string(opt_.state_max) +
                     " distinct states. The explicit state-space variant tabulates one row per "
@@ -848,7 +851,7 @@ SsaNrmSpaceRun<T> NrmSpaceEngine<T>::run() {
             out.pi.push_back(0.0);
             cached.push_back(Ak);
         }
-        out.pi[si] += dt;
+        if (n >= n_warm) out.pi[si] += dt;
         total_time += dt;
         out.tran_time.push_back(total_time);
         out.tran_rx.push_back(kfire);
@@ -949,7 +952,7 @@ SsaNrmSpaceSolution<T> solver_ssa_nrm_space_analyzer(const qn::NetworkStruct<T>&
     if constexpr (!std::is_same<T, double>::value) {
         (void)sn;
         (void)opt;
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_ssa_nrm_space: an SSA sample path is generated from exponential clocks, which "
             "are logarithms of uniform draws; there is no exact value to compute and a wider "
             "float carries no information the Monte Carlo error does not swamp. Rerun with "

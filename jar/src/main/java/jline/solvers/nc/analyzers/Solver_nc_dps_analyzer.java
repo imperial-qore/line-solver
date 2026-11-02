@@ -6,6 +6,8 @@
 package jline.solvers.nc.analyzers;
 
 import jline.api.npfqn.Npfqn_dps_morrison;
+import jline.io.ErrorId;
+import jline.io.LineNumericalException;
 import jline.lang.NetworkStruct;
 import jline.lang.constant.SchedStrategy;
 import jline.solvers.SolverOptions;
@@ -133,7 +135,7 @@ public class Solver_nc_dps_analyzer {
         // every quantity below -- think time, DPS service time, weights, visit ratios --
         // is meaningless off the shape the expansion was derived for.
         if (!nc_is_dps_model(sn)) {
-            throw new RuntimeException("solver_nc_dps_analyzer applies only to a CLOSED network of exactly two "
+            throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("Topology"), "solver_nc_dps_analyzer applies only to a CLOSED network of exactly two "
                     + "stations, one infinite-server (think) station and one single-server DPS station with "
                     + "exponential service and one visit each per cycle (see nc_is_dps_model).");
         }
@@ -150,7 +152,7 @@ public class Solver_nc_dps_analyzer {
             }
         }
         if (iInf < 0 || iDps < 0) {
-            throw new RuntimeException("Solver_nc_dps_analyzer requires one INF and one DPS station.");
+            throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("Topology"), "Solver_nc_dps_analyzer requires one INF and one DPS station.");
         }
 
         Matrix Npop = new Matrix(1, K);
@@ -178,13 +180,10 @@ public class Solver_nc_dps_analyzer {
         if (!Double.isFinite(c) || c <= 0) {
             c = 1;
         }
+        refuseInfeasible(mor, Npop, Z, S, c);
         for (int r = 0; r < K; r++) {
             double q = mor.Q.get(0, r);
             double np = Npop.get(0, r);
-            if (!(q >= 0) || q > np) {
-                // outside the moderately-heavy regime the expansion can leave [0,N]
-                q = Math.min(Math.max(q, 0.0), np);
-            }
             double x = (np - q) / Z.get(0, r);
             QN.set(iDps, r, q);
             QN.set(iInf, r, np - q);          // population conservation (exact, closed)
@@ -257,5 +256,34 @@ public class Solver_nc_dps_analyzer {
             }
         }
         return V;
+    }
+
+    /**
+     * Refuses an expansion result no closed network can produce. Off the moderately-heavy regime
+     * the two-term expansion can leave [0,N] or imply a DPS utilization above one; clamping Q used
+     * to hide that and still return the impossible throughputs.
+     */
+    private static void refuseInfeasible(Npfqn_dps_morrison.Result mor, Matrix Npop, Matrix Z, Matrix S, double c) {
+        int K = Npop.getNumCols();
+        boolean bad = false;
+        double udps = 0;
+        StringBuilder qs = new StringBuilder("[");
+        for (int r = 0; r < K; r++) {
+            double q = mor.Q.get(0, r);
+            double np = Npop.get(0, r);
+            if (!Double.isFinite(q) || q < 0 || q > np) {
+                bad = true;
+            }
+            udps += (np - q) / Z.get(0, r) * S.get(0, r);
+            qs.append(r > 0 ? ", " : "").append(q);
+        }
+        udps /= c;
+        if (bad || !Double.isFinite(udps) || udps > 1 + 1e-9) {
+            throw new LineNumericalException(ErrorId.numerical("Infeasible"),
+                    "SolverNC method 'morrison': the heavy-usage expansion returned an infeasible result (DPS queue lengths "
+                            + qs.append("]") + ", DPS utilization " + udps + "; usage rho=" + mor.rho + ", a=" + mor.a
+                            + "). The model is outside the moderately-heavy regime the expansion assumes; use SolverCTMC, "
+                            + "SolverJMT or SolverLDES instead.");
+        }
     }
 }

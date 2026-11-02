@@ -91,6 +91,7 @@ public final class Pfqn_conv {
                     }
                     if (!pprodNext(n, N)) break;
                 }
+                checkProductForm(Xm[ist], L, ist, N, cdscaling.get(ist));
             }
         }
 
@@ -146,6 +147,51 @@ public final class Pfqn_conv {
         double G = gCurr[stateSpaceSize - 1];
         double lG = (G > 0) ? Math.log(G) : Double.NEGATIVE_INFINITY;
         return new double[] { G, lG };
+    }
+
+    /**
+     * Refuses a class/joint scaling under which the station factor depends on the path (pfqn_conv.m). The
+     * recursion walks each population vector along its FIRST busy class; that is the product-form factor only if
+     * every other class gives the same value (Kolmogorov's criterion). A joint scaling eta(n) = min(n_A, c) is zero
+     * whenever no class-A job is present, and class B alone was then never served (QLen 0 with Tput 2).
+     */
+    private static void checkProductForm(double[] Xm, Matrix L, int ist, int[] N,
+                                         SerializableFunction<Matrix, Matrix> cdh) {
+        int R = N.length;
+        int[] n = new int[R];
+        while (true) {
+            int tot = 0;
+            for (int v : n) tot += v;
+            if (tot > 0) {
+                int idx = hashpop(n, N);
+                Matrix nvec = new Matrix(1, R);
+                for (int k = 0; k < R; k++) nvec.set(0, k, (double) n[k]);
+                Matrix bval = cdh.apply(nvec);
+                for (int r = 0; r < R; r++) {
+                    if (n[r] > 0 && L.get(ist, r) > 0) {
+                        double beta = (bval.length() > 1) ? bval.get(r) : bval.get(0);
+                        if (!(beta > 0)) {
+                            throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("ClassDependence"),
+                                    "The class/joint dependence at station " + (ist + 1) + " stops class " + (r + 1)
+                                    + " in the population " + java.util.Arrays.toString(n) + " (zero rate): the network has no "
+                                    + "product form, so the normalizing constant does not apply. Use SolverCTMC, SolverSSA or SolverLDES.");
+                        }
+                        double nr = n[r];
+                        n[r]--;
+                        int idxPrev = hashpop(n, N);
+                        n[r]++;
+                        double cand = ((double) tot / nr) * (L.get(ist, r) / beta) * Xm[idxPrev];
+                        if (Math.abs(cand - Xm[idx]) > 1e-8 * Math.max(Math.abs(Xm[idx]), Double.MIN_NORMAL)) {
+                            throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("ClassDependence"),
+                                    "The class/joint dependence at station " + (ist + 1) + " does not satisfy Kolmogorov's "
+                                    + "criterion (population " + java.util.Arrays.toString(n) + "): the network has no product form, "
+                                    + "so the normalizing constant does not apply. Use SolverCTMC, SolverSSA or SolverLDES.");
+                        }
+                    }
+                }
+            }
+            if (!pprodNext(n, N)) break;
+        }
     }
 
     private static int hashpop(int[] n, int[] N) {

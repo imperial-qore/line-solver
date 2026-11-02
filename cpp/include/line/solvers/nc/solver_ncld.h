@@ -121,7 +121,7 @@ NcSolution<T> solver_ncld(const qn::NetworkStruct<T>& sn_in, const NcSolverOptio
     if constexpr (!num_traits<T>::has_transcendental) {
         (void)sn_in;
         (void)opt;
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_ncld: the load-dependent normalizing-constant analyzer forms "
             "X = exp(lG(N-1_c) - lG(N)) and needs transcendental arithmetic; this backend has "
             "none");
@@ -182,7 +182,7 @@ NcSolution<T> solver_ncld(const qn::NetworkStruct<T>& sn_in, const NcSolverOptio
                 }
                 anyLld = true;
             } else if (!detail::lld_encodes_multiserver(sn)) {
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"MultiServer"},
                     "solver_ncld: the load-dependent solver does not support multi-server "
                     "stations unless they are expressed as limited load dependence mu(n) = "
                     "min(n, c)");

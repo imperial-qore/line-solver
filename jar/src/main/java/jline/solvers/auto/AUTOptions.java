@@ -13,10 +13,8 @@ public class AUTOptions extends SolverOptions {
      * method FAMILY that pins the delegate outright ("nc", "mva", ...,
      * optionally qualified as "nc.comom").
      *
-     * <p>"ai" and "nn" are NOT among them. Both were documented here while
-     * {@code SolverAUTO.METHOD_AI} sat commented out as "not yet available", so
-     * this javadoc invited a caller to ask for a classifier that does not exist;
-     * {@code SolverAUTO.resolveMethodToken} now rejects an unknown token by name
+     * <p>"ai" and "nn" are NOT among them: no such classifier exists.
+     * {@code SolverAUTO.resolveMethodToken} rejects an unknown method name by name
      * and lists what it will take.
      */
     public String selectionMethod = "default";

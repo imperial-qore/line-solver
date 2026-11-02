@@ -65,10 +65,15 @@ public class ExampleRunner {
 
         try {
             Object result = target.invoke(null);
-            // A builder returns the model rather than printing it. Showing the
-            // model's own toString is closer to the reference than showing
-            // nothing, and keeps a builder distinguishable from a silent demo.
-            if (result != null) {
+            // A builder returns the model rather than printing it. Print its name,
+            // as the python twin's __main__ does: Object.toString would put a
+            // hash code such as jline.lang.Network@dcf3e99 into the manual.
+            // A builder that also hands back its nodes returns an Object[] led by the model.
+            Object model = (result instanceof Object[] && ((Object[]) result).length > 0)
+                    ? ((Object[]) result)[0] : result;
+            if (model instanceof jline.lang.Model) {
+                System.out.println("Model: " + ((jline.lang.Model) model).getName());
+            } else if (result != null) {
                 System.out.println(result);
             }
         } catch (IllegalAccessException e) {

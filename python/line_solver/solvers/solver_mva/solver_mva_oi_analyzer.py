@@ -23,6 +23,7 @@ import numpy as np
 from typing import Dict, List
 
 from line_solver.api.pfqn import pfqn_mvaoi
+from line_solver.api.io.errors import LineUnsupportedError
 
 
 def _is_oi_nodeparam(param) -> bool:
@@ -73,7 +74,7 @@ class SolverMVAOIAnalyzer:
         self.njobs = np.asarray(sn.njobs, dtype=float).ravel().astype(int)
         self.oi_list = find_oi_stations(sn)
         if not self.oi_list:
-            raise RuntimeError("OI solver requires at least one order-independent station")
+            raise LineUnsupportedError("OI solver requires at least one order-independent station", error_id='LINE:unsupported:Structure')
 
         # ---- reject class switching (OI rank rates are per raw class) ------
         # The recursion is driven by the per-class population vector sn.njobs,
@@ -83,7 +84,7 @@ class SolverMVAOIAnalyzer:
         # rather than return that silently.
         for c in range(sn.nchains):
             if len(np.atleast_1d(sn.inchain[c])) > 1:
-                raise RuntimeError('solver_mva_oi requires one class per chain (no class switching).')
+                raise LineUnsupportedError('solver_mva_oi requires one class per chain (no class switching).', error_id='LINE:unsupported:ClassSwitch')
 
         rates = np.asarray(sn.rates, dtype=float)
         visits = np.zeros((self.M, self.R))

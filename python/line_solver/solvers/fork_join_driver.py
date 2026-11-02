@@ -27,6 +27,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 
 from ..api.fjnative import fj_ordstat_exp, sn_join_quorum
+from ..api.fjnative.fj_section_metrics import fj_section_metrics
 from ..api.io.logging import line_debug, line_warning
 from ..api.sn.network_struct import NodeType
 from ..api.sn.transforms import get_chain_for_class
@@ -39,6 +40,18 @@ class ForkJoinDriverMixin:
     def reset_fork_warm_start(self):
         """Discard the retained fork-join (MMT) fixed point."""
         self._fj_fork_lambda = None
+
+    def _fj_iter_max(self) -> int:
+        """options.iter_max, the cap fjFixedPoint.m puts on every fork-join loop.
+
+        FLD and NC options spell it ``iter_max`` and SolverMVAOptions ``max_iter``.
+        The loops read one spelling or the other, or hardcoded 500, so the cap
+        was silently 1000 or 500 on half the solvers (BUG-100).
+        """
+        im = getattr(self.options, 'iter_max', None)
+        if im is None:
+            im = getattr(self.options, 'max_iter', None)
+        return int(im) if im is not None else 1000
 
     def _has_fork_join(self) -> bool:
         """Check if the model contains fork-join nodes."""
@@ -76,6 +89,39 @@ class ForkJoinDriverMixin:
         getters read that, so the dict must be converted rather than assigned.
         """
         return result
+
+    def _fj_attach(self, fj):
+        """Attach the fork-join section metrics to the published result as field FJ.
+
+        Mirrors MATLAB self.result.FJ. The solvers keep their result in `_result`, `result` or both
+        (SolverFLD holds the driver dict in one and an FLDResult in the other), so both are tagged.
+        """
+        for name in ('_result', 'result'):
+            res = getattr(self, name, None)
+            if res is None:
+                continue
+            if isinstance(res, dict):
+                res['FJ'] = fj
+            else:
+                try:
+                    setattr(res, 'FJ', fj)
+                except AttributeError:
+                    pass
+
+    @staticmethod
+    def _fj_record_inner(fjR, inner, fjclassmap, orig_nclasses):
+        """Write the d0 of every nested pair find_paths_cs walked into fjR(fork, class).
+
+        An auxiliary class index (>= orig_nclasses) is mapped back to its original class, as
+        fjFixedPoint does with fjclassmap.
+        """
+        for node, cls, d0 in inner:
+            cq = int(cls)
+            if cq >= orig_nclasses:
+                a = cq - orig_nclasses
+                cq = int(fjclassmap[a]) if a < len(fjclassmap) else -1
+            if 0 <= cq < orig_nclasses and 0 <= int(node) < fjR.shape[0]:
+                fjR[int(node), cq] = d0
 
     @staticmethod
     def _fj_result_dict(solver):
@@ -274,8 +320,10 @@ class ForkJoinDriverMixin:
         QN = GlobalConstants.Immediate * np.ones((1, orig_nclasses))
         QN_1 = np.zeros_like(QN)
         UN = np.zeros_like(QN)
+        # FJRespT per (fork node, original class): the d0 of the section, overwritten every pass
+        fjR = np.full((sn.nnodes, orig_nclasses), np.nan)
 
-        max_iter = getattr(self.options, 'max_iter', 1000)
+        max_iter = self._fj_iter_max()
         # The SOLVER's iteration tolerance, not GlobalConstants.CoarseTol.
         # CoarseTol is 1e-3 and is a display tolerance; using it here stops the
         # MMT iterate ~1e-3 short of its fixed point, so the auxiliary open
@@ -334,7 +382,7 @@ class ForkJoinDriverMixin:
                 else:
                     try:
                         mmt_result = ModelAdapter.mmt(self.model, fork_lambda[:orig_nclasses])
-                    except Exception as e:
+                    except Exception as e:  # noqa: BLE001 - warned fallback
                         import warnings
                         warnings.warn(f"MMT transformation failed: {e}")
                         return None
@@ -429,16 +477,15 @@ class ForkJoinDriverMixin:
             nonfj_solver = self._fj_inner_solver(nonfjmodel, method='amva')
             nonfj_solver._skip_fork_join = True
 
-            try:
-                nonfj_result = self._fj_avg_tuple(nonfj_solver)
-                if nonfj_result is None:
-                    return None
-                QN_new, UN_new, RN, TN, AN, WN = nonfj_result
-                XN = self._fj_sys_tput(nonfj_solver)
-            except Exception as e:
-                import warnings
-                warnings.warn(f"MVA failed: {e}")
+            # An inner failure propagates, as in fjFixedPoint.m. It used to be
+            # caught and turned into None, and the caller then solved the fork
+            # model as one drift: fluid 'tbi' answered Q1 = Q2 = 1 with the Join
+            # and Delay empty instead of refusing (BUG-100).
+            nonfj_result = self._fj_avg_tuple(nonfj_solver)
+            if nonfj_result is None:
                 return None
+            QN_new, UN_new, RN, TN, AN, WN = nonfj_result
+            XN = self._fj_sys_tput(nonfj_solver)
 
             if debug_mmt and (fork_iter <= 5 or fork_iter % 50 == 0):
                 print(f"\n=== MMT Iteration {fork_iter} ===")
@@ -515,11 +562,14 @@ class ForkJoinDriverMixin:
                     # MATLAB lines 222-225: Find paths using findPathsCS
                     if P_combined is not None:
                         to_merge = [r, aux_class_idx]
+                        inner_fj = []
                         ri = ModelAdapter.find_paths_cs(
                             sn, P_combined, f, join_idx, r,
                             to_merge, QN_new, TN, 0.0,
-                            fjclassmap, fjforkmap, nonfjmodel
+                            fjclassmap, fjforkmap, nonfjmodel, inner=inner_fj
                         )
+                        # nested pairs are charged d0 on the outer path
+                        self._fj_record_inner(fjR, inner_fj, fjclassmap, orig_nclasses)
                     else:
                         ri = np.array([GlobalConstants.FineTol, GlobalConstants.FineTol])
 
@@ -544,6 +594,7 @@ class ForkJoinDriverMixin:
                     # the replicated length is (see sn_join_siblings).
                     kreq = sn_join_quorum(sn, join_idx, r, len(ri))
                     d0 = fj_ordstat_exp(ri, kreq)
+                    fjR[f, r] = d0
 
                     # MATLAB lines 234-235: Set sync delay
                     mean_ri = np.mean(ri)
@@ -640,7 +691,8 @@ class ForkJoinDriverMixin:
         # was returned as a normal result.
         if fork_loop and fork_iter >= max_iter:
             line_warning('solver_mva',
-                         'The fork-join (mmt) fixed point did not converge in options.iter_max=%d iterations; returning the interim solution.\n' % max_iter)
+                         'The fork-join (%s) fixed point did not converge in options.iter_max=%d iterations; returning the interim solution.\n'
+                         % (getattr(self.options, 'fork_join', 'default'), max_iter))
         if getattr(self, '_fj_quorum_clamped', False):
             line_warning('solver_mva',
                          'A quorum join fires before the branch the fork-join transformation follows, '
@@ -684,6 +736,7 @@ class ForkJoinDriverMixin:
             'method': 'mmt',
             'iter': total_iter
         })
+        self._fj_attach(fj_section_metrics(self._sn, TN_final, fjR))
 
         return self._result
 
@@ -1072,11 +1125,13 @@ class ForkJoinDriverMixin:
         QN = GlobalConstants.Immediate * np.ones(orig_nclasses)
         QN_1 = np.zeros(orig_nclasses)
         UN = np.zeros(orig_nclasses)
+        # FJRespT per (fork node, original class): the d0 of the section, overwritten every pass
+        fjR = np.full((sn.nnodes, orig_nclasses), np.nan)
 
         fork_loop = True
         fork_iter = 0
         stop_next = False  # convergence latch: one more solve after firing
-        max_iter = 500  # options.iter_max
+        max_iter = self._fj_iter_max()
 
         nonfjmodel = None
         fjclassmap = None
@@ -1110,47 +1165,41 @@ class ForkJoinDriverMixin:
                     outer_forks, parent_forks = ModelAdapter.sort_forks(
                         sn, fjforkmap, fjclassmap, nonfjmodel
                     )
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - warned fallback
                     import warnings
                     warnings.warn(f"MMT transformation failed: {e}. Falling back to standard MVA.")
                     return None
             else:
                 # Subsequent iterations: update auxiliary class arrival rates (MATLAB lines 78-94)
-                try:
-                    from ..distributions.continuous import Disabled
-                    nonfj_source = nonfjmodel.get_source()
-                    nonfj_classes = nonfjmodel._classes
+                from ..distributions.continuous import Disabled
+                nonfj_source = nonfjmodel.get_source()
+                nonfj_classes = nonfjmodel._classes
+                if DEBUG_MMT and fork_iter <= 3:
+                    print(f"DEBUG: len(fjclassmap)={len(fjclassmap)}, fjclassmap={fjclassmap}, fanout={fanout}")
+                    print(f"DEBUG: nonfj_classes count={len(nonfj_classes)}")
+                for r in range(len(fjclassmap)):  # r is auxiliary class index
+                    s = int(fjclassmap[r])  # s is original class
                     if DEBUG_MMT and fork_iter <= 3:
-                        print(f"DEBUG: len(fjclassmap)={len(fjclassmap)}, fjclassmap={fjclassmap}, fanout={fanout}")
-                        print(f"DEBUG: nonfj_classes count={len(nonfj_classes)}")
-                    for r in range(len(fjclassmap)):  # r is auxiliary class index
-                        s = int(fjclassmap[r])  # s is original class
-                        if DEBUG_MMT and fork_iter <= 3:
-                            print(f"DEBUG: r={r}, s={s}, check s>=0:{s>=0}, r<len(fanout):{r<len(fanout)}, fanout[r]>0:{fanout[r]>0 if r<len(fanout) else 'N/A'}")
-                        if s >= 0 and r < len(fanout) and fanout[r] > 0:
-                            # MATLAB: nonfjSource.arrivalProcess{r}.setRate((fanout(r)-1)*forkLambda(r))
-                            # In Python, use set_arrival with the aux class object
-                            aux_class_idx = orig_nclasses + r
-                            if aux_class_idx < len(nonfj_classes):
-                                aux_class = nonfj_classes[aux_class_idx]
-                                arr_proc = nonfj_source.get_arrival(aux_class)
-                                is_disabled = isinstance(arr_proc, Disabled) if arr_proc is not None else True
+                        print(f"DEBUG: r={r}, s={s}, check s>=0:{s>=0}, r<len(fanout):{r<len(fanout)}, fanout[r]>0:{fanout[r]>0 if r<len(fanout) else 'N/A'}")
+                    if s >= 0 and r < len(fanout) and fanout[r] > 0:
+                        # MATLAB: nonfjSource.arrivalProcess{r}.setRate((fanout(r)-1)*forkLambda(r))
+                        # In Python, use set_arrival with the aux class object
+                        aux_class_idx = orig_nclasses + r
+                        if aux_class_idx < len(nonfj_classes):
+                            aux_class = nonfj_classes[aux_class_idx]
+                            arr_proc = nonfj_source.get_arrival(aux_class)
+                            is_disabled = isinstance(arr_proc, Disabled) if arr_proc is not None else True
+                            if DEBUG_MMT and fork_iter <= 3:
+                                print(f"DEBUG: aux_class={aux_class.name}, arr_proc={arr_proc}, is_disabled={is_disabled}")
+                            if arr_proc is not None and not is_disabled:
+                                new_rate = (fanout[r] - 1) * fork_lambda[r]
                                 if DEBUG_MMT and fork_iter <= 3:
-                                    print(f"DEBUG: aux_class={aux_class.name}, arr_proc={arr_proc}, is_disabled={is_disabled}")
-                                if arr_proc is not None and not is_disabled:
-                                    new_rate = (fanout[r] - 1) * fork_lambda[r]
-                                    if DEBUG_MMT and fork_iter <= 3:
-                                        print(f"DEBUG: Updating aux class {aux_class.name} rate to {new_rate}, fanout={fanout[r]}, forkLambda={fork_lambda[r]}")
-                                    if new_rate > 0:
-                                        # Update by setting a new Exp distribution with the updated rate
-                                        nonfj_source.set_arrival(aux_class, Exp(new_rate))
-                    # Refresh the model struct after updating arrival rates
-                    nonfjmodel.refresh_struct()
-                except Exception as ex:
-                    if DEBUG_MMT:
-                        print(f"DEBUG: Exception in arrival rate update: {ex}")
-                        import traceback
-                        traceback.print_exc()
+                                    print(f"DEBUG: Updating aux class {aux_class.name} rate to {new_rate}, fanout={fanout[r]}, forkLambda={fork_lambda[r]}")
+                                if new_rate > 0:
+                                    # Update by setting a new Exp distribution with the updated rate
+                                    nonfj_source.set_arrival(aux_class, Exp(new_rate))
+                # Refresh the model struct after updating arrival rates
+                nonfjmodel.refresh_struct()
 
             # Solve nonfjmodel (MATLAB line 96, then lines 181-190)
             nonfjmodel.refresh_struct()
@@ -1164,13 +1213,9 @@ class ForkJoinDriverMixin:
             transformed_solver = self._fj_inner_solver(nonfjmodel, method='amva')
             transformed_solver._skip_fork_join = True  # Avoid recursion
 
-            try:
-                transformed_solver.runAnalyzer()
-                trans_result = self._fj_result_dict(transformed_solver)
-            except Exception as e:
-                import warnings
-                warnings.warn(f"MVA on transformed model failed: {e}.")
-                break
+            # an inner failure propagates, for the reason the closed loop gives
+            transformed_solver.runAnalyzer()
+            trans_result = self._fj_result_dict(transformed_solver)
 
             if trans_result is None:
                 break
@@ -1287,29 +1332,25 @@ class ForkJoinDriverMixin:
                         continue
 
                     # MATLAB lines 222-225: Find paths using findPathsCS
-                    try:
-                        P = P_precomputed
+                    P = P_precomputed
+                    if DEBUG_MMT and fork_iter <= 3:
+                        print(f"DEBUG findPaths: P is None: {P is None}")
+                    if P is not None:
+                        # Convert cell array to combined matrix
+                        P_combined = SolverMVA._combine_routing_matrix(P)
                         if DEBUG_MMT and fork_iter <= 3:
-                            print(f"DEBUG findPaths: P is None: {P is None}")
-                        if P is not None:
-                            # Convert cell array to combined matrix
-                            P_combined = SolverMVA._combine_routing_matrix(P)
-                            if DEBUG_MMT and fork_iter <= 3:
-                                print(f"DEBUG findPaths: P_combined shape={P_combined.shape if P_combined is not None else None}")
-                            ri = ModelAdapter.find_paths_cs(
-                                sn, P_combined, f, join_idx, r,
-                                [r, orig_nclasses + s_idx], QN_full, TN_full, 0,
-                                fjclassmap, fjforkmap, nonfjmodel
-                            )
-                            if DEBUG_MMT and fork_iter <= 3:
-                                print(f"DEBUG findPaths: ri={ri}, len(ri)={len(ri)}")
-                        else:
-                            ri = np.array([])
-                    except Exception as ex:
+                            print(f"DEBUG findPaths: P_combined shape={P_combined.shape if P_combined is not None else None}")
+                        inner_fj = []
+                        ri = ModelAdapter.find_paths_cs(
+                            sn, P_combined, f, join_idx, r,
+                            [r, orig_nclasses + s_idx], QN_full, TN_full, 0,
+                            fjclassmap, fjforkmap, nonfjmodel, inner=inner_fj
+                        )
+                        # nested pairs are charged d0 on the outer path
+                        self._fj_record_inner(fjR, inner_fj, fjclassmap, orig_nclasses)
                         if DEBUG_MMT and fork_iter <= 3:
-                            print(f"DEBUG findPaths: Exception {ex}")
-                            import traceback
-                            traceback.print_exc()
+                            print(f"DEBUG findPaths: ri={ri}, len(ri)={len(ri)}")
+                    else:
                         ri = np.array([])
 
                     if len(ri) == 0:
@@ -1325,6 +1366,7 @@ class ForkJoinDriverMixin:
                         # standard join and the declared quorum on a PARTIAL one.
                         kreq = sn_join_quorum(sn, join_idx, r, len(ri))
                         d0 = fj_ordstat_exp(ri, kreq)
+                        fjR[f, r] = d0
 
                         # MATLAB fjFixedPoint: syncDelay = d0 - mean(ri)
                         sync_delay = d0 - np.mean(ri)
@@ -1336,31 +1378,30 @@ class ForkJoinDriverMixin:
                         if DEBUG_MMT and fork_iter <= 3:
                             print(f"DEBUG sync_delay: d0={d0}, fan_out={fan_out}, mean(ri)={np.mean(ri)}, sync_delay={sync_delay}")
 
-                    try:
-                        nonfj_nodes = nonfjmodel._nodes
-                        nonfj_classes = nonfjmodel._classes
-                        if join_idx < len(nonfj_nodes):
-                            join_node = nonfj_nodes[join_idx]
-                            if DEBUG_MMT and fork_iter <= 3:
-                                print(f"DEBUG sync_delay: join_idx={join_idx}, join_node type={type(join_node)}, has set_service={hasattr(join_node, 'set_service')}")
-                            # MATLAB sets the delay unconditionally, so a zero overwrites a stale one
-                            if hasattr(join_node, 'set_service'):
-                                # Set for auxiliary class
-                                if orig_nclasses + s_idx < len(nonfj_classes):
-                                    if DEBUG_MMT and fork_iter <= 3:
-                                        print(f"DEBUG sync_delay: Setting aux class {nonfj_classes[orig_nclasses + s_idx].name} sync delay={sync_delay}")
-                                    join_node.set_service(nonfj_classes[orig_nclasses + s_idx], Exp.fit_mean(sync_delay))
-                                # Set for original class
-                                if r < len(nonfj_classes):
-                                    if DEBUG_MMT and fork_iter <= 3:
-                                        print(f"DEBUG sync_delay: Setting orig class {nonfj_classes[r].name} sync delay={sync_delay}")
-                                    join_node.set_service(nonfj_classes[r], Exp.fit_mean(sync_delay))
-                                nonfjmodel.refresh_struct()
-                    except Exception as ex:
-                        if DEBUG_MMT:
-                            print(f"DEBUG sync_delay: Exception {ex}")
-                            import traceback
-                            traceback.print_exc()
+                    nonfj_nodes = nonfjmodel._nodes
+                    nonfj_classes = nonfjmodel._classes
+                    if join_idx < len(nonfj_nodes):
+                        join_node = nonfj_nodes[join_idx]
+                        if DEBUG_MMT and fork_iter <= 3:
+                            print(f"DEBUG sync_delay: join_idx={join_idx}, join_node type={type(join_node)}, has set_service={hasattr(join_node, 'set_service')}")
+                        # MATLAB sets the delay unconditionally, so a zero overwrites a stale one
+                        if hasattr(join_node, 'set_service'):
+                            # Set for auxiliary class
+                            if orig_nclasses + s_idx < len(nonfj_classes):
+                                if DEBUG_MMT and fork_iter <= 3:
+                                    print(f"DEBUG sync_delay: Setting aux class {nonfj_classes[orig_nclasses + s_idx].name} sync delay={sync_delay}")
+                                join_node.set_service(nonfj_classes[orig_nclasses + s_idx], Exp.fit_mean(sync_delay))
+                            # Set for original class
+                            if r < len(nonfj_classes):
+                                if DEBUG_MMT and fork_iter <= 3:
+                                    print(f"DEBUG sync_delay: Setting orig class {nonfj_classes[r].name} sync delay={sync_delay}")
+                                join_node.set_service(nonfj_classes[r], Exp.fit_mean(sync_delay))
+                            nonfjmodel.refresh_struct()
+
+        if fork_loop and fork_iter >= max_iter:
+            line_warning('solver_mva',
+                         'The fork-join (%s) fixed point did not converge in options.iter_max=%d iterations; returning the interim solution.\n'
+                         % (getattr(self.options, 'fork_join', 'default'), max_iter))
 
         # After loop: merge results (MATLAB lines 303-328)
         QN = QN_full.copy()
@@ -1446,6 +1487,7 @@ class ForkJoinDriverMixin:
             'method': 'mmt_open',
             'iter': total_iter
         })
+        self._fj_attach(fj_section_metrics(orig_sn, TN_final, fjR))
 
         return self._result
 
@@ -1495,7 +1537,7 @@ class ForkJoinDriverMixin:
         # Step 1: Transform model using ModelAdapter.ht() (ONCE at the start)
         try:
             ht_result = ModelAdapter.ht(self.model)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - warned fallback
             import warnings
             warnings.warn(f"H-T transformation failed: {e}. Falling back to approximate method.")
             return self._run_approximate_ht()
@@ -1533,7 +1575,7 @@ class ForkJoinDriverMixin:
                 fork_indices.append(i)
 
         # Iteration parameters
-        max_iter = self.options.max_iter if hasattr(self.options, 'max_iter') else 1000
+        max_iter = self._fj_iter_max()
         iter_tol = getattr(self.options, 'iter_tol', 1e-4)
         if iter_tol is None:
             iter_tol = 1e-4
@@ -1542,6 +1584,8 @@ class ForkJoinDriverMixin:
         QN_prev = None
         converged = False
         iter_count = 0
+        # FJRespT per (fork node, original class): the d0 of the section, overwritten every pass
+        fjR = np.full((orig_sn.nnodes, orig_nclasses), np.nan)
 
         if debug_ht:
             print(f"\nFork indices: {fork_indices}")
@@ -1582,7 +1626,7 @@ class ForkJoinDriverMixin:
 
             try:
                 nonfj_solver.runAnalyzer()
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - warned fallback
                 import warnings
                 warnings.warn(f"MVA on transformed model failed: {e}. Falling back to approximate method.")
                 return self._run_approximate_ht()
@@ -1739,6 +1783,7 @@ class ForkJoinDriverMixin:
                     # count on a standard join and the declared quorum on a PARTIAL one.
                     kreq = sn_join_quorum(sn, join_idx, r, len(branch_classes))
                     d0 = fj_ordstat_exp(ri_arr, kreq)
+                    fjR[f, r] = d0
 
                     if debug_ht:
                         print(f"    ri={ri_arr}, k={kreq}, d0={d0:.6f}")
@@ -1807,6 +1852,11 @@ class ForkJoinDriverMixin:
                             nonfjmodel._classes[aux_idx], glacial)
                         nonfjmodel._nodes[aux_delay_idx].set_service(
                             nonfjmodel._classes[aux_idx], outside)
+
+        if not converged and iter_count >= max_iter:
+            line_warning('solver_mva',
+                         'The fork-join (%s) fixed point did not converge in options.iter_max=%d iterations; returning the interim solution.\n'
+                         % (getattr(self.options, 'fork_join', 'ht'), max_iter))
 
         # Step 3: Merge results (MATLAB lines 274-302)
         if debug_ht:
@@ -1955,6 +2005,7 @@ class ForkJoinDriverMixin:
             'method': 'ht',
             'iter': iter_count
         })
+        self._fj_attach(fj_section_metrics(orig_sn, TN_final, fjR))
 
         return self._result
 
@@ -2082,7 +2133,7 @@ class ForkJoinDriverMixin:
         # H-T MVA for closed fork-join with outer convergence loop
         # This matches MATLAB's approach which iterates until QN converges
         # Key H-T insight: Each branch is analyzed INDEPENDENTLY with full population N
-        max_outer_iter = self.options.max_iter if hasattr(self.options, 'max_iter') else 1000
+        max_outer_iter = self._fj_iter_max()
         coarse_tol = 1e-3  # Convergence tolerance (MATLAB's CoarseTol)
 
         # Initialize sync delays to 0

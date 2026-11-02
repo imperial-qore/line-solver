@@ -175,7 +175,7 @@ RdResult<T> pfqn_rd(const Matrix<T>& L0, const std::vector<int>& N, const Matrix
             for (std::size_t k = 0; k < Nt; ++k)
                 if (is_finite(muT(i, k))) lastfinite = k + 1;
             if (lastfinite == 0)
-                throw NumericError("pfqn_rd: a station has no finite load-dependent rate");
+                throw NumericError(ErrorKind{"Degenerate"}, "pfqn_rd: a station has no finite load-dependent rate");
             s[i] = lastfinite;
         }
         for (std::size_t r = 0; r < R; ++r) y(i, r) = y(i, r) / muT(i, s[i] - 1);
@@ -243,16 +243,14 @@ RdResult<T> pfqn_rd(const Matrix<T>& L0, const std::vector<int>& N, const Matrix
 }
 
 /**
- * Reference defaults: tol 1e-6, and the exact convolution for the reduced
- * load-independent constant. The reference sets options.method = 'default',
- * whose multi-station branch in this tree dispatches to the cub / le family
- * that is not ported; 'ca' is what MATLAB's 'default' itself selects for
- * models of the size this heuristic targets, and it is exact.
+ * Reference defaults: tol 1e-6 and, as pfqn_rd.m sets options.method = 'default'
+ * before both of its pfqn_nc calls, the 'default' load-independent constant
+ * (the cub / ble family on M > 1, the same dispatch pfqn_nc.m runs).
  */
 template <class T>
 RdResult<T> pfqn_rd(const Matrix<T>& L, const std::vector<int>& N, const Matrix<T>& Z,
                     const Matrix<T>& mu) {
-    return pfqn_rd(L, N, Z, mu, 1e-6, NcMethod::Ca);
+    return pfqn_rd(L, N, Z, mu, 1e-6, NcMethod::Default);
 }
 
 }  // namespace pfqn

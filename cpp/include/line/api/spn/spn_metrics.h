@@ -83,7 +83,7 @@ SpnMetrics<T> spn_metrics(const mdd::MddStruct& mdds, const std::vector<std::vec
     SpnMetrics<T> out;
     out.G = mdd::mdd_rec(mdds, g);
     if (!(num_traits<T>::to_double(out.G) > 0))
-        throw NumericError("spn_metrics: the normalising constant is not positive; the g_l passed "
+        throw NumericError(ErrorKind{"Degenerate"}, "spn_metrics: the normalising constant is not positive; the g_l passed "
                            "do not describe a product form over this reachable set");
 
     out.marginal.assign(L, std::vector<T>());
@@ -110,7 +110,7 @@ SpnMetrics<T> spn_metrics(const mdd::MddStruct& mdds, const std::vector<std::vec
         // has no single rate, so its throughput is left to the phase-level
         // marginal rather than reported through this formula.
         if (mde.nph > 1)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"NonExponential"},
                 "spn_metrics: mode " + std::to_string(mde.mode + 1) + " of node " +
                 std::to_string(mde.trans) +
                 " has a phase-type firing time, whose throughput is not W(T) times an enabling "
@@ -122,7 +122,7 @@ SpnMetrics<T> spn_metrics(const mdd::MddStruct& mdds, const std::vector<std::vec
         // The MARGINALS above are unaffected -- they come from the product form,
         // not the rates.
         if (mde.dep)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"MarkingDependence"},
                 "spn_metrics: mode " + std::to_string(mde.mode + 1) + " of node " +
                 std::to_string(mde.trans) +
                 " has a marking-dependent firing rate, so its throughput is not W(T) times a "

@@ -7,8 +7,7 @@ rho = lambda/mu;
 if abs(rho-1) < GlobalConstants.FineTol
     % At rho = 1 the closed form is 0/0. The limit is the uniform law over
     % 0..K, so every state including the full one has probability 1/(K+1).
-    % Returning NaN here was a defect: the JAR and C++ twins both special-case
-    % it, so MATLAB was the outlier (found 2026-09-05 porting the arm to the JAR).
+    % Return the limit, not NaN, as the JAR, C++ and python twins do.
     lossprob_mm1k = 1/(K+1);
 else
     lossprob_mm1k = (1-rho)/(1-rho^(K+1))*rho^K;

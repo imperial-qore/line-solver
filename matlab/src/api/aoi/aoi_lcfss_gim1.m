@@ -61,7 +61,7 @@ rho = lambda / mu;
 
 % Check stability: without discarding the backlog of stale updates must drain
 if rho >= 1
-    line_error(mfilename, 'System unstable: rho = 1/(E_Y*mu) = %.4f >= 1', rho);
+    line_error('LINE:numerical:Instability', mfilename, 'System unstable: rho = 1/(E_Y*mu) = %.4f >= 1', rho);
 end
 
 % gamma: probability an arrival finds the server busy, root of Y*(mu - mu*x) = x

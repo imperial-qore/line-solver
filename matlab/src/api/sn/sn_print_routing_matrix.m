@@ -8,7 +8,7 @@
  % @brief Prints the routing matrix of the network
  %
  % @details
- % This function displays the routing probabilities between nodes and classes
+ % Displays the routing probabilities between nodes and classes
  % in a human-readable format.
  %
  % @par Syntax:

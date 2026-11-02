@@ -61,7 +61,7 @@ class WfAnalyzer:
     """
     Main workflow analyzer that coordinates pattern detection and optimization.
 
-    This class serves as the primary interface for workflow analysis, combining
+    Primary interface for workflow analysis, combining
     all pattern detectors and the pattern updater to provide comprehensive
     workflow optimization capabilities.
 

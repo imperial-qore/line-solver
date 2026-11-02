@@ -121,7 +121,7 @@ public class RowView {
 
     /**
      * Returns the value at the specified column in this row.
-     * This method searches through the non-zero elements, so it's O(nnz_in_row).
+     * Searches through the non-zero elements, so it's O(nnz_in_row).
      * For frequent access to multiple elements, consider using the non-zero iterators.
      *
      * @param col the column index
@@ -170,7 +170,6 @@ public class RowView {
      * Returns the value of the i-th non-zero element in this row.
      *
      * @param i the index into the non-zero elements (0 to getNonZeroCount()-1)
-     * @return the value
      */
     public double getNonZeroValue(int i) {
         if (i < 0 || i >= nonZeroCount) {

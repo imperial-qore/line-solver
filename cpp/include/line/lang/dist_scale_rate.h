@@ -50,11 +50,11 @@ Distrib<T> dist_scale_rate(const Distrib<T>& d, const T& factor) {
     if (!(factor > zero))
         throw InputError("dist_scale_rate: the scaling factor must be positive");
     if (d.is_prior())
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Prior"},
             "dist_scale_rate: a Prior is a set of alternative models, not one law with a time "
             "scale; perturb the alternatives instead");
     if (d.has_schedule())
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"MAPt"},
             "dist_scale_rate: a MAPt / PHt / NHPP / MMAPt / MPHt / BMMAPt schedule carries a "
             "second time scale in its breakpoints, which scaling the rates alone would leave "
             "inconsistent");
@@ -122,7 +122,7 @@ Distrib<T> dist_scale_rate(const Distrib<T>& d, const T& factor) {
             return Distrib<T>::weibull(T(d.params[0] / factor), d.params[1]);
         case ProcessType::LOGNORMAL: {
             if constexpr (!num_traits<T>::has_transcendental) {
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Arithmetic"},
                     "dist_scale_rate: scaling a Lognormal shifts its log-mean by log(factor), "
                     "which exact arithmetic has no representation for");
             } else {
@@ -141,7 +141,7 @@ Distrib<T> dist_scale_rate(const Distrib<T>& d, const T& factor) {
             break;
     }
     (void)one;
-    throw UnsupportedError(
+    throw UnsupportedError(ErrorKind{"Distribution"},
         "dist_scale_rate: rate scaling is not defined for this process family; supported are "
         "Exp, Erlang, HyperExp, Coxian, Cox2, APH, PH, MAP, MMPP2, Det, Uniform, Gamma, Pareto, "
         "Weibull, Lognormal, Replayer and Immediate");

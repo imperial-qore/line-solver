@@ -15,7 +15,6 @@ public final class SnHasProductFormExceptMultiClassHeterExpFCFS {
      * Checks if the network satisfies product-form assumptions except multiclass heterogeneous FCFS
      *
      * @param sn - NetworkStruct object for the queueing network model
-     * @return boolean
      */
     public static boolean snHasProductFormExceptMultiClassHeterExpFCFS(NetworkStruct sn) {
         return SnHasProductFormNotHetFCFS.snHasProductFormNotHetFCFS(sn);

@@ -431,13 +431,13 @@ def trace_gamma(T, limit=1000):
                             maxfev=100000)
         GAMMA = _robust_fair_refit(geometric, lag, rho, RHO0, float(popt[0]))
         RESIDUALS = rho - geometric(lag, GAMMA)
-    except Exception:
+    except (RuntimeError, ValueError):  # curve_fit did not converge
         try:
             # Fallback: bounded least squares (matches MATLAB lsqcurvefit fallback)
             popt, _ = curve_fit(geometric, lag, rho, p0=[0.99], bounds=(-1.0, 1.0))
             GAMMA = float(popt[0])
             RESIDUALS = rho - geometric(lag, GAMMA)
-        except Exception:
+        except (RuntimeError, ValueError):
             GAMMA = 0.5
             RESIDUALS = rho - geometric(lag, GAMMA)
 

@@ -50,11 +50,11 @@ if size(lqn.iscaller,2) > 0 % ignore models without callers
             end
             if lqn.sched(tidx) == SchedStrategy.INF % first we consider the update where t is an infinite server
                 % obtain total self.utilization of task t
-                self.util(tidx) = sum(results{end,layer_t}.UN(station_t,:),2);
+                self.util(tidx) = ln_thread_busy_fraction(self.ensemble{layer_t}, station_t, results{end,layer_t}.UN, results{end,layer_t}.TN);
                 % key LQN think-time update: in LINE an infinite-server self.utilization is dimensionally a mean number of jobs
                 self.thinkt(tidx) = max(GlobalConstants.Zero, (njobs-self.util(tidx)) / xcyc - tidx_thinktime);
             else % otherwise we consider the case where t is a regular queueing station (other than an infinite server)
-                self.util(tidx) = sum(results{end,layer_t}.UN(station_t,:),2); % self.utilization of t as a server
+                self.util(tidx) = ln_thread_busy_fraction(self.ensemble{layer_t}, station_t, results{end,layer_t}.UN, results{end,layer_t}.TN); % self.utilization of t as a server
                 % key LQN think-time update: in LINE self.utilization is scaled to [0,1] for all queueing stations regardless of server count
                 self.thinkt(tidx) = max(GlobalConstants.Zero, njobs*abs(1-self.util(tidx)) / xcyc - tidx_thinktime);
             end
@@ -132,6 +132,7 @@ if size(lqn.iscaller,2) > 0 % ignore models without callers
                             host_residt = host_residt + self.residt(aidx_arv);
                         end
                     end
+                    host_residt = host_residt + syncCallResidt(self, lqn, lqn.actsof{eidx_arv});
                 end
                 self.thinkt(tidx) = max(GlobalConstants.Zero, njobs/arvrate - host_residt - tidx_thinktime);
                 omega = self.relax_omega;
@@ -174,6 +175,7 @@ if size(lqn.iscaller,2) > 0 % ignore models without callers
                     for aidx_fwd = lqn.actsof{target_eidx}
                         host_residt = host_residt + self.residt(aidx_fwd);
                     end
+                    host_residt = host_residt + syncCallResidt(self, lqn, lqn.actsof{target_eidx});
                     self.thinkt(tidx) = max(GlobalConstants.Zero, njobs / arrival_rate - host_residt - tidx_thinktime);
                 else
                     % Source throughput not yet available; use large think time
@@ -191,6 +193,25 @@ if size(lqn.iscaller,2) > 0 % ignore models without callers
                 self.thinktproc{tidx} = Immediate();
             end
         end
+    end
+end
+end
+
+function r = syncCallResidt(self, lqn, aidxs)
+% Residence time of the synchronous calls the activities AIDXS make. A thread of
+% a chain closed on a known rate (an open-arrival or forwarding target) cycles
+% through these calls as well as its host demand, so its think time must leave
+% room for them. Leaving them out throttled the chain below the rate it is
+% closed on: lqns 0.1 against LN 0.0870 for an open stream into an entry with
+% one call, and 0.0059 against 0.01 for t2 on 90-B07 (BUG-103).
+r = 0;
+if isempty(self.callresidt)
+    return
+end
+for cidx = 1:lqn.ncalls
+    if lqn.calltype(cidx) == CallType.SYNC && any(lqn.callpair(cidx,1) == aidxs) ...
+            && isfinite(self.callresidt(cidx))
+        r = r + self.callresidt(cidx);
     end
 end
 end

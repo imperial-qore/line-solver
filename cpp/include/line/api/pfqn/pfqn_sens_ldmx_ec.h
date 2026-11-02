@@ -96,7 +96,7 @@ SensLdmxEcResult<T> pfqn_sens_ldmx_ec(const std::vector<T>& lambda, const Matrix
     for (std::size_t i = 0; i < M; ++i)
         for (std::size_t k = 0; k < Cw; ++k) {
             const T& rate = k < Nt ? mu(i, k) : mu(i, Nt - 1);
-            if (rate == zero) throw NumericError("pfqn_sens_ldmx_ec: a load-dependent rate is zero");
+            if (rate == zero) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_sens_ldmx_ec: a load-dependent rate is zero");
             C(i, k) = one / rate;
         }
     // 1-based rate index of the reference.
@@ -114,7 +114,7 @@ SensLdmxEcResult<T> pfqn_sens_ldmx_ec(const std::vector<T>& lambda, const Matrix
         const T Cb = Cq(i, bi);
         const T den = one - res.Lo[i] * Cb;
         if (den == zero)
-            throw NumericError(
+            throw NumericError(ErrorKind{"Instability"},
                 "pfqn_sens_ldmx_ec: the station is saturated by the open classes (Lo * C(b) = 1)");
         const std::size_t nhead = bi >= 2 ? bi - 1 : 0;  // n0 = 0 .. bi-2
 
@@ -227,7 +227,7 @@ SensLdmxEcResult<T> pfqn_sens_ldmx_ec(const std::vector<T>& lambda, const Matrix
 
         // EC(n) = C(n) E(n)/E(n-1), eq. (19), and the quotient rule for dEC.
         for (std::size_t n = 1; n <= Nt; ++n) {
-            if (res.E(i, n - 1) == zero) throw NumericError("pfqn_sens_ldmx_ec: E vanishes");
+            if (res.E(i, n - 1) == zero) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_sens_ldmx_ec: E vanishes");
             res.EC(i, n - 1) = Cq(i, n) * res.E(i, n) / res.E(i, n - 1);
             res.dEC(i, n - 1) = Cq(i, n) *
                                 (res.dE(i, n) * res.E(i, n - 1) - res.E(i, n) * res.dE(i, n - 1)) /

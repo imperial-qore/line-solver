@@ -63,6 +63,7 @@ classdef SolverENV < EnsembleSolver
         compressionResult;  % Results from Courtois decomposition
         Ecompress;  % Number of macro-states after compression
         MS;  % Macro-state partition
+        uncompressed;  % Original envObj/ensemble/solvers/sn/env/reset maps, restored by init before compressing again
         % Analyzer strategy: which inter-stage coupling to use.
         analyzerMode = 'meanfield';                  % 'meanfield' (default) | 'statevec'
         analyzerFcn = @solver_env_meanfield_analyzer; % phase-dispatched analyzer handle
@@ -101,6 +102,12 @@ classdef SolverENV < EnsembleSolver
             for e=1:length(self.env)
                 self.sn{e} = self.ensemble{e}.getStruct;
                 self.setSolver(solverFactory(self.ensemble{e}),e);
+            end
+            % a stage solver prints a completion line per transient solve, dozens per ENV run: keep them for DEBUG
+            if ~(isfield(self.options,'verbose') && self.options.verbose >= VerboseLevel.DEBUG)
+                for e=1:length(self.env)
+                    self.solvers{e}.options.verbose = VerboseLevel.SILENT;
+                end
             end
 
             for e=1:length(self.env)
@@ -142,7 +149,7 @@ classdef SolverENV < EnsembleSolver
 
             for e=1:length(self.ensemble)
                 if ~self.solvers{e}.supports(self.ensemble{e})
-                    line_error(mfilename,sprintf('Model in the environment stage %d is not supported by the %s solver.',e,self.getName));
+                    line_error('LINE:unsupported:Structure', mfilename,sprintf('Model in the environment stage %d is not supported by the %s solver.',e,self.getName));
                 end
             end
         end
@@ -150,7 +157,7 @@ classdef SolverENV < EnsembleSolver
         function setStateDepMethod(self, method)
             % SETSTATEDEPMETHOD(METHOD) Sets the state-dependent method
             if isempty(method)
-                line_error(mfilename, 'State-dependent method cannot be null or empty.');
+                line_error('LINE:input:Argument', mfilename, 'State-dependent method cannot be null or empty.');
             end
             self.stateDepMethod = method;
         end
@@ -221,7 +228,7 @@ classdef SolverENV < EnsembleSolver
                     [p, ~, ~, eps, epsMax] = ctmc_multi(Q, MS, MSS);
                     q = 1.05 * max(max(abs(Q)));
                 otherwise
-                    line_error(mfilename, sprintf('Unknown decomposition method: %s', method));
+                    line_error('LINE:unsupported:Method', mfilename, sprintf('Unknown decomposition method: %s', method));
             end
         end
 
@@ -252,6 +259,10 @@ classdef SolverENV < EnsembleSolver
             if isfield(self.options,'method') && any(strcmpi(self.options.method,{'avg','dec'}))
                 self.solveEnvLimit();
                 self.harvestCacheResults();
+                return
+            end
+            if isfield(self.options,'method') && strcmpi(self.options.method,'occupation')
+                self.solveEnvOccupation();
                 return
             end
 
@@ -319,10 +330,17 @@ classdef SolverENV < EnsembleSolver
             end
             [okm, whym] = self.methodRefusal(method);
             if ~okm
-                line_error(mfilename, whym);
+                line_error('LINE:unsupported:Structure', mfilename, whym);
             end
             if isfield(options,'seed')
                 Solver.resetRandomGeneratorSeed(options.seed);
+            end
+            if ~isempty(self.uncompressed)
+                u = self.uncompressed;
+                self.envObj = u.envObj; self.ensemble = u.ensemble; self.solvers = u.solvers; self.sn = u.sn;
+                self.env = u.env; self.resetFromMarginal = u.resetFromMarginal;
+                self.resetEnvRates = u.resetEnvRates; self.resetStateFun = u.resetStateFun;
+                self.uncompressed = [];
             end
             self.envObj.init();
 
@@ -385,7 +403,7 @@ classdef SolverENV < EnsembleSolver
                 % stage cannot provide. see _kb/06-solver-catalog.md for rationale
                 for e=1:E
                     if isa(self.ensemble{e}, 'LayeredNetwork')
-                        line_error(mfilename, sprintf(['The state-vector (statevec) analyzer does not support ' ...
+                        line_error('LINE:unsupported:Method', mfilename, sprintf(['The state-vector (statevec) analyzer does not support ' ...
                             'LayeredNetwork stages (stage %d): an LQN has no single stage generator. ' ...
                             'Use the default mean-field analyzer (omit method=''statevec'').'], e));
                     end
@@ -397,90 +415,28 @@ classdef SolverENV < EnsembleSolver
                 self.analyzerFcn = @solver_env_meanfield_analyzer;
             end
 
-            % SMPMethod (method 'smp') or newMethod: stage probabilities from the embedded jump chain
-            % P(k,e) = int dF_ke(t) prod_{h~=k,e} (1-F_kh(t)) and the mean holding times, as in the JAR.
-            % probOrig is then rebuilt from these probabilities and the arc rates E0 (JAR SolverENV.init).
+            % SMPMethod (method 'smp') or newMethod: the semi-Markov stage
+            % probabilities, which Environment.init has already computed: the
+            % embedded jump chain P(k,e) = CIF_ke(Inf) and the mean holding
+            % times, exactly from the MAP for a Markovian stage and by
+            % smp_stage_quad for a semi-Markov one. probEnv = pie(k) hold(k)
+            % normalized and probOrig(h,e) = pie(h) P(h,e) normalized over h
+            % are the semi-Markov ones. Before 2026-10-19 this block recomputed
+            % P by its own quadrature and rebuilt probOrig from the arc rates
+            % 1/E[arc] (the CTMC entry rule), which is wrong for any arc that
+            % is not exponential.
             if self.SMPMethod || self.newMethod
-                line_debug('ENV using DTMC-based semi-Markov stage probabilities (SMPMethod/newMethod)');
-                self.dtmcP = zeros(E, E);
-                for k = 1:E
-                    for e = 1:E
-                        if k == e || isa(self.envObj.env{k,e}, 'Disabled')
-                            self.dtmcP(k, e) = 0.0;
-                        else
-                            % Compute the upper limit of the sojourn time
-                            epsilon = 1e-8;
-                            T = 1;
-                            while self.transitionCdfs{k,e}(T) < 1.0 - epsilon
-                                T = T * 2;
-                                if T > 1e6  % safety limit
-                                    break;
-                                end
-                            end
-                            % Adaptive number of integration intervals based on T
-                            N = max(1000, round(T * 100));
-                            dt = T / N;
-                            sumVal = 0;
-                            for i = 0:(N-1)
-                                t0 = i * dt;
-                                t1 = t0 + dt;
-                                deltaF = self.transitionCdfs{k,e}(t1) - self.transitionCdfs{k,e}(t0);
-                                survival = 1;
-                                for h = 1:E
-                                    if h ~= k && h ~= e && ~isa(self.envObj.env{k,h}, 'Disabled')
-                                        % Use midpoint for better accuracy
-                                        tmid = (t0 + t1) / 2.0;
-                                        survival = survival * (1.0 - self.envObj.env{k,h}.evalCDF(tmid));
-                                    end
-                                end
-                                sumVal = sumVal + deltaF * survival;
-                            end
-                            self.dtmcP(k, e) = sumVal;
-                        end
-                    end
-                end
-
-                % Solve DTMC for stationary distribution
-                dtmcPie = dtmc_solve(self.dtmcP);
-
-                % Calculate hold times using numerical integration
-                self.holdTimeMatrix = self.computeHoldTime(E);
-
-                % Compute steady-state probabilities
-                pi = zeros(1, E);
-                denomSum = 0;
-                for e = 1:E
-                    denomSum = denomSum + dtmcPie(e) * self.holdTimeMatrix(e);
-                end
-                for k = 1:E
-                    pi(k) = dtmcPie(k) * self.holdTimeMatrix(k) / denomSum;
-                end
-                self.envObj.probEnv = pi;
-
-                % Update embedding weights
-                newEmbweight = zeros(E, E);
-                for e = 1:E
-                    sumVal = 0.0;
-                    for h = 1:E
-                        if h ~= e
-                            sumVal = sumVal + pi(h) * self.E0(h, e);
-                        end
-                    end
-                    for k = 1:E
-                        if k == e
-                            newEmbweight(k, e) = 0;
-                        else
-                            if sumVal > 0
-                                newEmbweight(k, e) = pi(k) * self.E0(k, e) / sumVal;
-                            end
-                        end
-                    end
-                end
-                self.envObj.probOrig = newEmbweight;
+                self.dtmcP = self.envObj.probEmb;
+                self.holdTimeMatrix = self.envObj.holdMean;
             end
 
             % Compression: Use Courtois decomposition for large environments
             if self.compression
+                if self.envObj.isSemiMarkov()
+                    line_error('LINE:unsupported:Structure', mfilename, ['Compression aggregates the ' ...
+                        'environment through its transition RATES, which a semi-Markov environment ' ...
+                        '(a non-Markovian or kernel transition) does not have.']);
+                end
                 line_debug('ENV using compression (Courtois decomposition)');
                 self.applyCompression(E, M, K);
             end
@@ -488,7 +444,7 @@ classdef SolverENV < EnsembleSolver
 
         function applyCompression(self, E, M, K)
             % APPLYCOMPRESSION Apply Courtois decomposition to reduce environment size
-            % This method finds a good partition of the environment states and
+            % Finds a good partition of the environment states and
             % creates compressed macro-state networks.
 
             % Find best partition
@@ -499,8 +455,8 @@ classdef SolverENV < EnsembleSolver
                 self.MS = self.beamSearchPartition(E);
             end
 
-            if isempty(self.MS)
-                % No compression possible, use singletons
+            if isempty(self.MS) || length(self.MS) >= E
+                % No compression possible, use singletons and keep the exact probEnv (Courtois p is approximate)
                 self.MS = cell(E, 1);
                 for i = 1:E
                     self.MS{i} = i;
@@ -524,12 +480,11 @@ classdef SolverENV < EnsembleSolver
             self.compressionResult.epsMax = epsMax;
             self.compressionResult.q = q;
 
-            % Update probEnv with macro-state probabilities
+            % Macro-state probabilities (probEnv of the compressed environment)
             pMacro = zeros(1, self.Ecompress);
             for i = 1:self.Ecompress
                 pMacro(i) = sum(p(self.MS{i}));
             end
-            self.envObj.probEnv = pMacro;
 
             % Compute micro-state probabilities within each macro-state
             pmicro = zeros(E, 1);
@@ -560,7 +515,6 @@ classdef SolverENV < EnsembleSolver
                     end
                 end
             end
-            self.envObj.probOrig = newEmbweight;
 
             % Build macro-state networks with weighted-average rates
             macroEnsemble = cell(self.Ecompress, 1);
@@ -596,12 +550,42 @@ classdef SolverENV < EnsembleSolver
                 macroEnsemble{i}.refreshStruct(true);
                 macroSn{i} = macroEnsemble{i}.getStruct(true);
 
-                % Create solver for macro-state
-                % Use the same solver factory pattern as original
-                macroSolvers{i} = SolverFluid(macroEnsemble{i}, self.solvers{firstMicro}.options);
+                % Create solver for macro-state, of the same class and options as the micro-state one
+                macroSolvers{i} = feval(class(self.solvers{firstMicro}), macroEnsemble{i}, self.solvers{firstMicro}.options);
             end
 
-            % Replace ensemble and solvers with compressed versions
+            % A genuinely compressed environment, as C++ env_compress builds: the analyzer integrates the
+            % macro transients against the macro arcs and holding times, not the stale micro ones.
+            names = self.envObj.envGraph.Nodes.Name;
+            types = self.envObj.envGraph.Nodes.Type;
+            envC = Environment([self.envObj.name '-compressed'], Ecomp);
+            macroNames = cell(Ecomp, 1);
+            for i = 1:Ecomp
+                macroNames{i} = sprintf('%s+', names{self.MS{i}(1)});
+                envC.addStage(macroNames{i}, types{self.MS{i}(1)}, macroEnsemble{i});
+            end
+            for i = 1:Ecomp
+                for j = 1:Ecomp
+                    rate = self.computeMacroRate(i, j);
+                    if i ~= j && rate > 0
+                        fi = self.MS{i}(1); fj = self.MS{j}(1);
+                        envC.addTransition(macroNames{i}, macroNames{j}, Exp(rate), ...
+                            self.resetFromMarginal{fi,fj}, self.resetEnvRates{fi,fj}, self.resetStateFun{fi,fj});
+                    end
+                end
+            end
+            envC.init();
+            envC.probEnv = pMacro;
+            envC.probOrig = newEmbweight;
+
+            self.uncompressed = struct('envObj', self.envObj, 'ensemble', {self.ensemble}, 'solvers', {self.solvers}, ...
+                'sn', {self.sn}, 'env', {self.env}, 'resetFromMarginal', {self.resetFromMarginal}, ...
+                'resetEnvRates', {self.resetEnvRates}, 'resetStateFun', {self.resetStateFun});
+            self.envObj = envC;
+            self.env = envC.getEnv;
+            self.resetFromMarginal = envC.resetFun;
+            self.resetEnvRates = envC.resetEnvRatesFun;
+            self.resetStateFun = envC.resetStateFun;
             self.ensemble = macroEnsemble;
             self.solvers = macroSolvers;
             self.sn = macroSn;
@@ -739,47 +723,11 @@ classdef SolverENV < EnsembleSolver
             self.Ecompress = length(MS);
         end
 
-        function holdTime = computeHoldTime(self, E)
-            % COMPUTEHOLDTIME Compute expected holding times using numerical integration
-            holdTime = zeros(1, E);
-            for k = 1:E
-                % Survival function: 1 - sojournCDF
-                surv = @(t) 1 - self.sojournCdfs{k}(t);
-
-                % Compute upper limit
-                upperLimit = 10;
-                while surv(upperLimit) > 1e-8
-                    upperLimit = upperLimit * 2;
-                    if upperLimit > 1e6  % safety limit
-                        break;
-                    end
-                end
-
-                % Simpson's rule integration
-                N = 10000;
-                dt = upperLimit / N;
-                integral = 0;
-                for i = 0:(N-1)
-                    t0 = i * dt;
-                    t1 = t0 + dt;
-                    tmid = (t0 + t1) / 2;
-                    % Simpson's rule: (f(a) + 4*f(mid) + f(b)) * h/6
-                    integral = integral + (surv(t0) + 4*surv(tmid) + surv(t1)) * dt / 6;
-                end
-                holdTime(k) = integral;
-            end
-        end
-
         function cdf = computeSojournCdf(self, e, t)
-            % COMPUTESOJOURNCDF Compute sojourn time CDF for environment stage e
-            E = self.getNumberOfModels;
-            surv = 1.0;
-            for h = 1:E
-                if h ~= e
-                    surv = surv * (1 - self.transitionCdfs{e,h}(t));
-                end
-            end
-            cdf = 1 - surv;
+            % COMPUTESOJOURNCDF Sojourn time CDF of environment stage e: the
+            % holding-time law Environment.init built, a MAP for a Markovian
+            % stage and the arc race or kernel mixture for a semi-Markov one.
+            cdf = Environment.holdTimeCdf(self.envObj.holdTime{e}, t);
         end
 
         function pre(self, it)
@@ -831,7 +779,7 @@ classdef SolverENV < EnsembleSolver
                 if isa(self.solvers{e},'SolverCTMC')
                     [stageInfGen{e}, stageEventFilt{e}, stageEvents{e}] = self.solvers{e}.getGenerator();
                 else
-                    line_error(mfilename,'This method requires SolverENV to be instantiated with the CTMC solver.');
+                    line_error('LINE:unsupported:Method', mfilename,'This method requires SolverENV to be instantiated with the CTMC solver.');
                 end
             end
 
@@ -967,6 +915,16 @@ classdef SolverENV < EnsembleSolver
             [varargout{1:nargout}] = getEnsembleAvg( varargin{:} );
         end
 
+        function varargout = avg(varargin)
+            % Alias for getAvg, as on NetworkSolver
+            [varargout{1:nargout}] = getEnsembleAvg( varargin{:} );
+        end
+
+        function varargout = avgTable(self, varargin)
+            % Alias for getAvgTable, as on NetworkSolver
+            [varargout{1:nargout}] = self.getAvgTable(varargin{:});
+        end
+
         function [QNclass, UNclass, RNclass, TNclass, ANclass, WNclass] = getEnsembleAvg(self)
             % [QNCLASS, UNCLASS, RNCLASS, TNCLASS, ANCLASS, WNCLASS] = GETENSEMBLEAVG()
             % Solver console: SolverENV drives an ensemble of stage models and
@@ -991,105 +949,11 @@ classdef SolverENV < EnsembleSolver
             % console at all, so an explicit call is the one that prints.
             envTstart = tic;
 
-            if isfield(self.options,'lang') && strcmp(self.options.lang,'python')
-                % the stage solvers this ensemble was built with decide the
-                % bridge's stage-solver class AND its options; see
-                % PYLINE.getEnvAvg
-                % The forwarded horizon is the RESOLVED one, so the engine
-                % integrates the interval the native path does instead of
-                % dropping a non-finite value and falling back to its own
-                % default of 100. On renv_fourstages_repairmen that was 30
-                % against 100 -- a different question asked of each codebase,
-                % and most of what the example's parity slack used to measure.
-                % stageOptions is a struct COPY, so this states the horizon
-                % without leaving it on the stage solver.
-                self.assertOneStageHorizon_('python');
-                stageSolverName = '';
-                stageOptions = struct();
-                if ~isempty(self.solvers) && ~isempty(self.solvers{1})
-                    stageSolverName = class(self.solvers{1});
-                    if isprop(self.solvers{1}, 'options') && isstruct(self.solvers{1}.options)
-                        stageOptions = self.solvers{1}.options;
-                        stageTs = self.stageHorizon_(1);
-                        if numel(stageTs) >= 2
-                            stageOptions.timespan = stageTs;
-                        end
-                    end
-                end
-                [QNclass, UNclass, TNclass] = PYLINE.getEnvAvg(self.envObj, self.options, stageSolverName, stageOptions);
-                WNclass = QNclass ./ TNclass;
-                RNclass = NaN*WNclass;
-                ANclass = NaN*TNclass;
-                self.result.Avg.Q = QNclass;
-                self.result.Avg.U = UNclass;
-                self.result.Avg.T = TNclass;
-                self.printBanner_(toc(envTstart));
-                return
-            end
-
-            if isfield(self.options,'lang') && strcmp(self.options.lang,'cpp')
-                % THE STAGE SOLVER IS NOT IN THE MODEL, which is the root of
-                % this: model.json carries the stage Networks and the transition
-                % process, and the ensemble's solver choice lives on this object.
-                % An engine that defaults to the fluid transient therefore
-                % answered a DIFFERENT model in silence -- on
-                % renv_threestages_repairmen, whose stages are SolverCTMC, that
-                % returned Queue1 throughput 1.5577 against the 1.3333 the CTMC
-                % stages give. line-cli now takes --stage-solver, and its
-                % mean-field coupling runs the enumerated CTMC as well as the
-                % fluid transient, so CPPLINE.getEnvAvg names the ensemble's own.
-                % A MIXED ensemble is still refused: one coupling runs one stage
-                % solver, so sending the first stage's name would answer for the
-                % rest under it.
-                self.assertOneStageHorizon_('cpp');
-                stageClass = '';
-                if ~isempty(self.solvers) && ~isempty(self.solvers{1})
-                    stageClass = class(self.solvers{1});
-                end
-                % isa on the BASE class. Fluid is the only solver with a three
-                % level chain, FLD < SolverFluid < SolverFLD, so naming the
-                % middle one silently excludes a plain SolverFLD stage.
-                stageTok = '';
-                allSame = true;
-                for si = 1:numel(self.solvers)
-                    if isempty(self.solvers{si}), continue; end
-                    if isa(self.solvers{si},'SolverFLD')
-                        tok = 'fluid';
-                    elseif isa(self.solvers{si},'SolverCTMC')
-                        tok = 'ctmc';
-                    else
-                        tok = '';
-                    end
-                    if isempty(tok) || (~isempty(stageTok) && ~strcmp(tok, stageTok))
-                        allSame = false;
-                        break
-                    end
-                    stageTok = tok;
-                end
-                if ~allSame || isempty(stageTok)
-                    line_error(mfilename, sprintf(['SolverENV does not support ' ...
-                        'lang=''cpp'' with %s stages: the C++ ENV engine solves every ' ...
-                        'stage by the fluid transient or by the enumerated CTMC, and one ' ...
-                        'coupling runs one stage solver. Use lang=''matlab'' or ' ...
-                        'lang=''python'' for an ensemble built on another stage solver.'], ...
-                        stageClass));
-                end
-                % The horizon the STAGE transients are integrated over travels
-                % with the request, RESOLVED as in the python branch above; see
-                % CPPLINE.getEnvAvg.
-                cppOptions = self.options;
-                stageTs = self.stageHorizon_(1);
-                if numel(stageTs) >= 2
-                    cppOptions.stagetimespan = stageTs;
-                end
-                % WHICH SOLVER RUNS EACH STAGE, which model.json does not carry.
-                cppOptions.stagesolver = stageTok;
-                if strcmp(stageTok,'ctmc') && ~isempty(self.solvers{1}) && ...
-                        isfield(self.solvers{1}.options,'cutoff') && ...
-                        isfinite(self.solvers{1}.options.cutoff)
-                    cppOptions.stagecutoff = self.solvers{1}.options.cutoff;
-                end
-                [QNclass, UNclass, TNclass] = CPPLINE.getEnvAvg(self.envObj, self.ensemble{1}, cppOptions);
+            % lang='python' and lang='cpp' solve the whole environment in the
+            % other engine, named by the stage solvers this ensemble was built
+            % with; see PythonBackend.envGetAvg and CppBackend.envGetAvg.
+            [served, QNclass, UNclass, TNclass] = LineBackend.serve(self, 'envGetAvg');
+            if served
                 WNclass = QNclass ./ TNclass;
                 RNclass = NaN*WNclass;
                 ANclass = NaN*TNclass;
@@ -1109,6 +973,8 @@ classdef SolverENV < EnsembleSolver
             if didSolve
                 if isfield(self.options,'method') && any(strcmpi(self.options.method,{'avg','dec'}))
                     self.solveEnvLimit();
+                elseif isfield(self.options,'method') && strcmpi(self.options.method,'occupation')
+                    self.solveEnvOccupation();
                 else
                     iterate(self);
                 end
@@ -1155,7 +1021,7 @@ classdef SolverENV < EnsembleSolver
             self.runAnalyzer();
             if isempty(self.result) || ~isfield(self.result,'Avg') ...
                     || ~isfield(self.result.Avg,'QCov') || isempty(self.result.Avg.QCov)
-                line_error(mfilename, ['getAvgQLenCov needs options.method=''meancov''; the other ' ...
+                line_error('LINE:unsupported:Analysis', mfilename, ['getAvgQLenCov needs options.method=''meancov''; the other ' ...
                     'SolverENV couplings carry the mean queue lengths alone and compute no second ' ...
                     'moment.']);
             end
@@ -1351,7 +1217,7 @@ classdef SolverENV < EnsembleSolver
                             SolverENV.cacheArrivalRow(ANn, c, K));
                     end
                 otherwise
-                    line_error(mfilename, sprintf('solveEnvLimit called with unsupported method %s.', method));
+                    line_error('LINE:unsupported:Method', mfilename, sprintf('solveEnvLimit called with unsupported method %s.', method));
             end
 
             % Write aggregated cache metrics onto the stage-1 reference model
@@ -1367,6 +1233,136 @@ classdef SolverENV < EnsembleSolver
             self.result.Avg.Q = Qval;
             self.result.Avg.U = Uval;
             self.result.Avg.T = Tval;
+        end
+
+        function solveEnvOccupation(self)
+            % SOLVEENVOCCUPATION()  Stages weighted by their expected occupation.
+            %
+            % Method 'occupation' solves each stage in steady state, as 'dec'
+            % does, but weights it by the time the environment is expected to
+            % spend there from the initial stage law options.config.env_init
+            % (default: stage 1), so the environment may be ABSORBING:
+            %   timespan [0,T], T finite: occupation int_0^T pi0*exp(A*t) dt and
+            %         weights occupation/T, the time-averaged stage law over the
+            %         horizon (A the environment generator, exponential arcs).
+            %   T = Inf, absorbing stages: occupation pi0_t*(-A_tt)^-1 of the
+            %         transient stages, and the weights are the absorption
+            %         probabilities, i.e. the limit of the stage law.
+            %   T = Inf, no absorbing stage: weights probEnv, as 'dec'.
+            % The T = Inf cases read the embedded chain and mean holding times
+            % only, so they hold for a semi-Markov environment too. Stages that
+            % share one model object are solved once; LayeredNetwork stages are
+            % read over their LQN elements (SolverLN.getAvg), which a zero-capacity
+            % stage shares with the others while its layers do not.
+            self.init();
+            E = self.getNumberOfModels;
+            [occ, w] = self.stageOccupation_();
+            Qval = []; Uval = []; Tval = [];
+            done = zeros(1, E); % stage whose solve stage e reuses, 0 if none
+            stageAvg = cell(E, 3);
+            for e = 1:E
+                if w(e) == 0
+                    continue
+                end
+                for f = find(done)
+                    if self.ensemble{f} == self.ensemble{e}
+                        done(e) = f;
+                        break
+                    end
+                end
+                if done(e) > 0
+                    stageAvg(e,:) = stageAvg(done(e),:);
+                else
+                    done(e) = e;
+                    se = self.solvers{e};
+                    se.reset();
+                    [Qe, Ue, ~, Te] = se.getAvg(); % a LayeredNetwork answers over its own elements
+                    stageAvg(e,:) = {Qe, Ue, Te};
+                end
+                if isempty(Qval)
+                    Qval = zeros(size(stageAvg{e,1})); Uval = Qval; Tval = Qval;
+                end
+                Qval = Qval + w(e) * local_absent_zero(stageAvg{e,1});
+                Uval = Uval + w(e) * local_absent_zero(stageAvg{e,2});
+                Tval = Tval + w(e) * local_absent_zero(stageAvg{e,3});
+            end
+            self.result.Avg.Q = Qval;
+            self.result.Avg.U = Uval;
+            self.result.Avg.T = Tval;
+            self.result.Occupation = occ;
+            self.result.OccupationWeight = w;
+        end
+
+        function [occ, w] = getStageOccupation(self)
+            % [OCC, W] = GETSTAGEOCCUPATION()
+            % Method 'occupation': OCC(e) is the expected time spent in stage e
+            % over the horizon (Inf for a stage the environment ends in when
+            % T = Inf) and W(e) the weight of stage e in getAvg.
+            if ~strcmpi(self.options.method, 'occupation')
+                line_error('LINE:input:Method', mfilename, ...
+                    'getStageOccupation is defined for SolverENV method ''occupation''.');
+            end
+            if isempty(self.result) || ~isfield(self.result, 'Occupation')
+                self.getAvg();
+            end
+            occ = self.result.Occupation;
+            w = self.result.OccupationWeight;
+        end
+
+        function [occ, w] = stageOccupation_(self)
+            % [OCC, W] = STAGEOCCUPATION_()  See solveEnvOccupation.
+            E = self.getNumberOfModels;
+            pi0 = self.envInitProb_();
+            T = self.envHorizon_();
+            if isfinite(T)
+                Z = expm([self.Eutil, eye(E); zeros(E, 2*E)] * T);
+                occ = pi0 * Z(1:E, E+1:2*E);
+                w = occ / T;
+                return
+            end
+            lambda = 1 ./ self.envObj.holdMean(:)';
+            absorb = lambda == 0;
+            if ~any(absorb)
+                w = self.envObj.probEnv(:)';
+                occ = Inf(1, E);
+                occ(w == 0) = 0;
+                return
+            end
+            tr = ~absorb;
+            A = diag(lambda) * (self.envObj.probEmb - eye(E)); % mean-equivalent generator
+            N = -A(tr, tr);
+            if rcond(N) < GlobalConstants.FineTol
+                line_error('LINE:unsupported:Structure', mfilename, ['Method ''occupation'' with ' ...
+                    'timespan(2) = Inf needs every non-absorbing stage to reach an absorbing one: ' ...
+                    'some stages form a closed class. Set a finite horizon, timespan [0,T].']);
+            end
+            occ = zeros(1, E);
+            occ(tr) = pi0(tr) / N;
+            w = zeros(1, E);
+            w(absorb) = pi0(absorb) + occ(tr) * A(tr, absorb);
+            occ(absorb & w > 0) = Inf;
+        end
+
+        function pi0 = envInitProb_(self)
+            % PI0 = ENVINITPROB_()  Initial stage law, options.config.env_init.
+            E = self.getNumberOfModels;
+            pi0 = zeros(1, E);
+            pi0(1) = 1;
+            if isfield(self.options, 'config') && isfield(self.options.config, 'env_init') ...
+                    && ~isempty(self.options.config.env_init)
+                pi0 = self.options.config.env_init(:)';
+            end
+        end
+
+        function T = envHorizon_(self)
+            % T = ENVHORIZON_()  Length of options.timespan, Inf when unbounded.
+            T = Inf;
+            if isfield(self.options, 'timespan') && numel(self.options.timespan) >= 2
+                ts = self.options.timespan;
+                if isfinite(ts(1)) && isfinite(ts(2))
+                    T = ts(2) - ts(1);
+                end
+            end
         end
 
         function avgModel = buildRateAveragedModel(self, probEnv)
@@ -1525,7 +1521,7 @@ classdef SolverENV < EnsembleSolver
 
             % Validate input
             if isempty(samplePath)
-                line_error(mfilename, 'Sample path cannot be empty.');
+                line_error('LINE:input:Argument', mfilename, 'Sample path cannot be empty.');
             end
 
             % Initialize if needed
@@ -1556,19 +1552,19 @@ classdef SolverENV < EnsembleSolver
                 if ischar(stageSpec) || isstring(stageSpec)
                     e = self.envObj.envGraph.findnode(stageSpec);
                     if e == 0
-                        line_error(mfilename, sprintf('Stage "%s" not found.', stageSpec));
+                        line_error('LINE:input:Argument', mfilename, sprintf('Stage "%s" not found.', stageSpec));
                     end
                     stageName = char(stageSpec);
                 else
                     e = stageSpec;
                     if e < 1 || e > E
-                        line_error(mfilename, sprintf('Stage index %d out of range [1, %d].', e, E));
+                        line_error('LINE:input:Argument', mfilename, sprintf('Stage index %d out of range [1, %d].', e, E));
                     end
                     stageName = self.envObj.envGraph.Nodes.Name{e};
                 end
 
                 if duration <= 0
-                    line_error(mfilename, 'Duration must be positive.');
+                    line_error('LINE:input:Argument', mfilename, 'Duration must be positive.');
                 end
 
                 % Initialize model from current queue lengths
@@ -1694,13 +1690,14 @@ classdef SolverENV < EnsembleSolver
             %   'statevec'             the state-vector coupling: the whole joint
             %                          distribution crosses (analyzerMode
             %                          'statevec', solver_env_statevec_analyzer)
-            %   'smp'                  the mean-field coupling with probEnv and
-            %                          probOrig recomputed from the embedded
-            %                          jump chain of the arc CDFs and the mean
-            %                          holding times (init, as the JAR does).
-            %                          Arcs must still be Markovian, since
-            %                          Environment.init reads each as (D0,D1)
-            %                          (see methodRefusal)
+            %   'smp'                  the mean-field coupling on the exact
+            %                          SEMI-MARKOV environment: arcs of any
+            %                          law, competing or kernel
+            %                          (addKernelTransition), probEnv and
+            %                          probOrig from the embedded jump chain
+            %                          and the mean holding times, and each
+            %                          exit averaged over the cumulative
+            %                          incidence of its own destination
             %   'statedep'             the environment transition depends on the
             %                          state it leaves (meanfield analyzer:264)
             %   'avg'/'dec'            the closed-form fast/slow environment
@@ -1717,7 +1714,9 @@ classdef SolverENV < EnsembleSolver
             % No getStruct here: the model is an Environment, which has none,
             % and the call made every probe of this family raise, so model.help
             % on an Environment listed no env row at all.
-            allMethods = {'default','meanfield','mean','meancov','blend','blending','smp','statedep','statevec','avg','dec'};
+            % The names and their order are this solver's row of the method
+            % registry (doc/line-methods.json, lineMethodRegistry).
+            allMethods = lineMethodRegistry('ENV');
         end
 
         function [bool, reason] = supportsModelMethod(self, method)
@@ -1735,13 +1734,14 @@ classdef SolverENV < EnsembleSolver
             % run raises the sentence the report showed rather than an index
             % error inside Environment.init or a table of zeros.
             %
-            % THE RULES. (1) Every arc is Markovian. Environment.init reads each
-            % transition as a (D0,D1) process to build the holding-time MMAPs
-            % and probEnv; a Det, Gamma or Uniform arc has no such form, its
-            % getProcess returns bare parameters, and init indexes them as a
-            % MAP (an index error for Det, garbage for the others). 'smp' used
-            % to lift only the constructor's check and reach that same init, so
-            % it is gated alike until a semi-Markov analyzer exists.
+            % THE RULES. (1) Every arc is Markovian and competing, except under
+            % 'smp'. The other couplings read each stage's holding time as a
+            % (D0,D1) race of its transitions (holdTime{e} a MAP, statevec's
+            % generator, the cache drift's phase process); a Det, Gamma or
+            % Weibull arc, or a kernel arc, has no such form. 'smp' solves the
+            % semi-Markov environment from the arc CDFs (Environment.init,
+            % smp_stage_quad), except under the all-fluid cache fixed point,
+            % which integrates the holding time as a phase process.
             % (2) The mean-field family ('default', 'meanfield', 'mean',
             % 'meancov', 'blend', 'blending', 'smp', 'statedep') integrates each stage over
             % its sojourn, so every
@@ -1756,23 +1756,60 @@ classdef SolverENV < EnsembleSolver
             ok = true;
             reason = '';
             method = lower(char(method));
+            nstages = numel(self.ensemble);
             E = size(self.env, 1); % an E x E cell of arcs, as the constructor reads it
-            for e = 1:E
-                for h = 1:E
-                    arc = self.env{e,h};
-                    if isempty(arc) || isa(arc,'Disabled') || isa(arc,'Markovian')
-                        continue
-                    end
+            if strcmp(method, 'occupation')
+                [ok, reason] = self.occupationRefusal_();
+                return
+            end
+            for e = 2:nstages
+                if isa(self.ensemble{e}, 'LayeredNetwork') && isa(self.ensemble{1}, 'LayeredNetwork') ...
+                        && self.ensemble{e}.getNumberOfStatefulNodes ~= self.ensemble{1}.getNumberOfStatefulNodes
                     ok = false;
-                    reason = sprintf(['The distribution of the environment transition from stage ' ...
-                        '%d to %d is a %s, which is not Markovian: Environment.init reads every ' ...
-                        'arc as a (D0,D1) process to build the holding-time laws, and no method ' ...
-                        'of %s analyses a semi-Markov environment yet, ''smp'' included. Fit the ' ...
-                        'arc to a phase-type law, e.g. APH.fitMeanAndSCV.'], e, h, class(arc), self.getName);
+                    reason = sprintf(['Stages 1 and %d are layered networks whose layers differ (a ' ...
+                        'zero-capacity element removes the layers only a trapped reference task reaches), ' ...
+                        'and method ''%s'' couples the stages layer by layer. Use method ''occupation''.'], e, method);
                     return
                 end
             end
-            nstages = numel(self.ensemble);
+            if ~strcmp(method, 'smp')
+                for e = 1:E
+                    if self.envObj.isKernelStage(e)
+                        ok = false;
+                        reason = sprintf(['Stage %d has kernel transitions (addKernelTransition), which ' ...
+                            'only method ''smp'' of %s solves: the other couplings read each stage''s ' ...
+                            'holding time as a Markovian (D0,D1) race of its transitions.'], e, self.getName);
+                        return
+                    end
+                    for h = 1:E
+                        arc = self.env{e,h};
+                        if isempty(arc) || isa(arc,'Disabled') || isa(arc,'Markovian')
+                            continue
+                        end
+                        ok = false;
+                        reason = sprintf(['The distribution of the environment transition from stage ' ...
+                            '%d to %d is a %s, which is not Markovian: method ''%s'' reads every ' ...
+                            'arc as a (D0,D1) process to build the holding-time laws. Use ' ...
+                            'method ''smp'', which solves the semi-Markov environment, or fit the ' ...
+                            'arc to a phase-type law, e.g. APH.fitMeanAndSCV.'], e, h, class(arc), method);
+                        return
+                    end
+                end
+            elseif self.envObj.isSemiMarkov() && isfield(self.sn{1}, 'nodetype') ...
+                    && any(self.sn{1}.nodetype == NodeType.Cache)
+                allFluid = true;
+                for e = 1:nstages
+                    allFluid = allFluid && isa(self.solvers{e}, 'SolverFLD');
+                end
+                if allFluid
+                    ok = false;
+                    reason = ['The mean-field cache fixed point integrates each stage''s holding time as ' ...
+                        'a phase process inside the cache drift, which a semi-Markov stage (a ' ...
+                        'non-Markovian or kernel transition) does not have. Fit the transitions to ' ...
+                        'phase-type laws, or use a non-fluid stage solver.'];
+                    return
+                end
+            end
             if strcmp(method, 'statevec')
                 for e = 1:nstages
                     if isa(self.ensemble{e}, 'LayeredNetwork')
@@ -1823,6 +1860,46 @@ classdef SolverENV < EnsembleSolver
                         return
                     end
                 end
+            end
+        end
+
+        function [ok, reason] = occupationRefusal_(self)
+            % [OK, REASON] = OCCUPATIONREFUSAL_()  Method 'occupation' rules.
+            % (5) A finite horizon integrates exp(A*t), which only an
+            % environment of exponential arcs has; T = Inf reads the embedded
+            % chain and mean holding times, which any semi-Markov stage has.
+            % The initial stage law must be a distribution over the stages.
+            ok = true;
+            reason = '';
+            E = size(self.env, 1);
+            if isfinite(self.envHorizon_())
+                for e = 1:E
+                    if self.envObj.isKernelStage(e)
+                        ok = false;
+                        reason = sprintf(['Stage %d has kernel transitions, but method ''occupation'' ' ...
+                            'over a finite timespan needs exponential transitions to integrate ' ...
+                            'the stage law. Use timespan(2) = Inf.'], e);
+                        return
+                    end
+                    for h = 1:E
+                        arc = self.envObj.env{e,h};
+                        if h == e || isempty(arc) || isa(arc, 'Disabled') || isa(arc, 'Exp')
+                            continue
+                        end
+                        ok = false;
+                        reason = sprintf(['The environment transition from stage %d to %d is a %s: ' ...
+                            'method ''occupation'' over a finite timespan needs exponential ' ...
+                            'transitions. Expand it into exponential stages, or use ' ...
+                            'timespan(2) = Inf.'], e, h, class(arc));
+                        return
+                    end
+                end
+            end
+            pi0 = self.envInitProb_();
+            if numel(pi0) ~= E || any(pi0 < 0) || abs(sum(pi0) - 1) > GlobalConstants.CoarseTol
+                ok = false;
+                reason = sprintf(['options.config.env_init must be a probability vector over the %d ' ...
+                    'stages of the environment.'], E);
             end
         end
 
@@ -2010,3 +2087,8 @@ classdef SolverENV < EnsembleSolver
     end
 end
 
+function A = local_absent_zero(A)
+% A NaN or Inf cell is an ABSENT metric (no such station or class in a stage),
+% not a number, and must not propagate into the occupation-weighted sum.
+A(~isfinite(A)) = 0;
+end

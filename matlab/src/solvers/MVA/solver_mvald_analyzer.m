@@ -17,7 +17,7 @@ line_debug('MVA load-dependent analyzer starting: method=%s, nclasses=%d, njobs=
 switch options.method
     case {'exact','mva'}
         if ~isempty(sn.cdscaling) || ~isempty(sn.jdscaling)
-            line_error(mfilename,'Exact class-/joint-dependent solver not available in MVA.');
+            line_error('LINE:unsupported:ClassDependence', mfilename,'Exact class-/joint-dependent solver not available in MVA.');
         end
         line_debug('Using exact load-dependent MVA, calling solver_mvald');
         [Q,U,R,T,C,X,lG,iter] = solver_mvald(sn, options);
@@ -31,6 +31,14 @@ switch options.method
             line_debug('Default method: using exact load-dependent MVA\n');
             [Q,U,R,T,C,X,lG,iter] = solver_mvald(sn, options);
             method = 'exact';
+        elseif strcmpi(options.method, 'default') && isempty(sn.cdscaling) && isempty(sn.jdscaling) ...
+                && all(isinf(sn.njobs)) && sn_has_product_form(sn)
+            % Open product-form LD network: every station is an independent birth-death queue, so the exact
+            % recursion costs nothing. AMVA evaluates alpha at the mean queue length and on an M/M/3 written as
+            % alpha=[1,2,3] returned the M/M/1 value at rate 3 (4.0 against the exact 4.989).
+            line_debug('Default method: using exact load-dependent MVA for the open network\n');
+            [Q,U,R,T,C,X,lG,iter] = solver_mvald(sn, options);
+            method = 'exact';
         else
             if strcmpi(options.method, 'default')
                 line_debug('Default method: using approximate MVA\n');
@@ -39,7 +47,7 @@ switch options.method
             [Q,U,R,T,C,X,lG,iter,method] = solver_amva(sn, options);
         end
     otherwise
-        line_error(mfilename,sprintf('The %s method is not supported by the load-dependent MVA solver.',options.method));
+        line_error('LINE:unsupported:Method', mfilename,sprintf('The %s method is not supported by the load-dependent MVA solver.',options.method));
 end
 
 runtime = toc(Tstart);

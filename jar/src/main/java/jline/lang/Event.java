@@ -191,7 +191,7 @@ public class Event implements Serializable {
 
     /**
      * Computes the probability of this event using the probability function and current system state.
-     * This method requires that a probability function was set during construction.
+     * Requires that a probability function was set during construction.
      * 
      * @param state the current system state as a pair of node-to-matrix mappings
      * @return the computed probability

@@ -39,7 +39,7 @@ if nargin < 5 || isempty(r)
     r = Inf;
 end
 if theta <= 0 && ~isfinite(r) && lambda >= s*mu
-    line_error(mfilename, ['without abandonment (theta = 0) and with an infinite waiting ' ...
+    line_error('LINE:numerical:Instability', mfilename, ['without abandonment (theta = 0) and with an infinite waiting ' ...
         'room the queue is unstable at lambda >= s*mu; give a finite r or a positive theta']);
 end
 

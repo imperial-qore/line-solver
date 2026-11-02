@@ -52,7 +52,7 @@ inline const std::map<std::string, std::string>& method_type_registry() {
         // product-form evaluation and the exact single-queue closed forms
         const Group groups[] = {
             {"exact,deterministic",
-             "exact mva mvac recal conv ca comom comomld rd nrp nrl nre clw gleint mmint2 rgf "
+             "exact mva mvac recal conv ca comom comomld gld clw gleint mmint2 rgf "
              "ger "
              "lcfsqn.ca nc.oi.exact mm1 mmk mxm1 mm1k mg1 gm1 mapm1ps pas mg1.prio mg1.fb "
              "mg1.srpt mg1.psjf mg1.setf mg1.lrpt mm1.dps ctmc sync flat fd "
@@ -77,15 +77,17 @@ inline const std::map<std::string, std::string>& method_type_registry() {
             {"approximate,deterministic",
              "amva bs aql qsa lin gflin egflin dmlin qd qdlin qdaql qli fli ab schmidt "
              "schmidt-ext schmidtext sqni sum esum cl chandy-lakshmi shadow seidmann "
-             "linearizerms conway rolia zhou suri reiser.ms chow marie sqd mapqn interp highvar "
-             "balanced qna rqna rqt gig1 gigk klb kraemer mg1k mm1k.approx le ble dir aghq cub kt bkt lekt pana "
+             "linearizerms conway rolia zhou suri reiser.ms chow marie sqd mvablo mapqn interp highvar "
+             "balanced qna rqna rqt gig1 gigk klb kraemer mg1k mm1k.approx rd nrp nrl nre le ble dir aghq cub kt bkt lekt nc.pana "
              "panald mem mem.blocking gm erlangfp propfair fpi spm ttl oi "
              "balancedfairness stationtime fld fluid matrix closing statedep softmin pnorm "
-             "mfq rmf tbi diffusion minnormal refined kp "
+             "mfq rmf tbi minnormal refined kp "
              "mam dec mna inap inaprc inapinf ldqbd qbd qiu cdf "
+             // synchronous approximation: one-sided by construction, proven only without losses
+             "sync "
              "reneging retrial ln layers ln.dec enhanced ln.fld moment3 lqns srvn "
              "lqns.default exactmva srvn.exactmva ln.mva qns env env.blend blend blending "
-             "mean meancov env.meancov dec.avg jmva.amva "
+             "mean meancov env.meancov smp env.smp dec.avg occupation env.occupation jmva.amva "
              "jmva.chow jmva.bs jmva.aql jmva.lin jmva.dmlin auto tree auto.tree forest cart"},
             // formal one-sided bounds; 'cub.upper', 'qrf.mem' and 'qrf.bas.mem' are
             // spelt out because their tails 'cub' and 'mem' are NC method names
@@ -96,7 +98,7 @@ inline const std::map<std::string, std::string>& method_type_registry() {
             // sampler that stops before coalescence
             {"approximate,randomized",
              "ssa ldes serial para pana parallel nrm jsim jmt lqsim sim uq mci imci "
-             "ls is sampling lossn.mci cftp.approx "
+             "amci lhsmci ls is sampling lossn.mci cftp.approx diffusion "
              // Markov chain Monte Carlo on the regularized network (Chen-O'Cinneide)
              "mcmc nc.mcmc"},
             // per-solver default for a method with no entry of its own; '#' keeps the

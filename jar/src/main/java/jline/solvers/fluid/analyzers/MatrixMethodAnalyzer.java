@@ -376,7 +376,8 @@ public class MatrixMethodAnalyzer implements FluidAnalyzer {
                     // and the station's throughput would stop balancing against its neighbours.
                     sojournTI = QTI.mult(negQIIinv);
                     reduced = QTT.add(1.0, QTI.mult(absorbII));
-                } catch (Exception ex) {
+                } catch (jline.io.LineNumericalException ex) {
+                    // Matrix.inv() signals a singular -Q_II with LineNumericalException: handled as a non-finite reduction below
                     reduced = null;
                 }
                 boolean finite = reduced != null;
@@ -763,24 +764,6 @@ public class MatrixMethodAnalyzer implements FluidAnalyzer {
         return Tmax;
     }
 
-    /**
-     * Is the returned point one of a CONTINUUM of fixed points?
-     *
-     * <p>A station whose queue exceeds its server count has theta pinned at the
-     * server count, so the drift cannot tell one split of the mass between two
-     * such stations from another. The test is direct rather than structural: move
-     * a little mass from one station to another along a POPULATION-CONSERVING
-     * direction and see whether the drift moves at all. Both directions are
-     * tried, because the integrator typically stops on the BOUNDARY of the
-     * degenerate set, where one of the two does change the drift.</p>
-     *
-     * <p>The DIRECTIONAL DERIVATIVE is the scale-free quantity to threshold: a
-     * live direction moves the drift at the station's own service rate (measured
-     * 9.99e-01) and a null one only by the FineTol the share carries (measured
-     * 1.00e-08), four orders apart. Source and INF states are excluded: neither
-     * can be the pinned coordinate. Returns false whenever the point is not a
-     * fixed point at all, so a transient run is never repaired.</p>
-     */
     /**
      * Is the returned point one of a CONTINUUM of fixed points?
      *

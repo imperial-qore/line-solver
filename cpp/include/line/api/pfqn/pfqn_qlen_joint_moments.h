@@ -150,7 +150,7 @@ inline std::size_t qlen_findrow(const std::vector<std::vector<int>>& rows,
                                 const std::vector<int>& key) {
     for (std::size_t p = 0; p < rows.size(); ++p)
         if (rows[p] == key) return p;
-    throw NumericError("pfqn_qlen_joint_moments: a requested population was not evaluated");
+    throw NumericError(ErrorKind{"Degenerate"}, "pfqn_qlen_joint_moments: a requested population was not evaluated");
 }
 
 /** Log normalizing constant of a pure-delay network, prod_r Z_r^n_r / n_r!. */

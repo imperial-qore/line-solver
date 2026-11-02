@@ -43,7 +43,7 @@ namespace snc {
  */
 inline SncResult snc_bound_delay(const Envelope& arv, const Envelope& srv, double d,
                                  double thetamax = 1e3) {
-    if (d < 0) throw UnsupportedError("snc_bound_delay: d must be nonnegative");
+    if (d < 0) throw InputError(ErrorKind{"Argument"}, "snc_bound_delay: d must be nonnegative");
     const SncResult r = snc_thetaopt(
         [&](double theta) {
             const detail::SncPair p = detail::snc_pair(arv, srv, theta);

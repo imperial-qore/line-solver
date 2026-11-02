@@ -74,15 +74,18 @@ for ist=statSet
     end
     for r=classSet
         if ~isempty(mu_i{r})
-        mu{ist}{r} = mu_i{r};
-        phi{ist}{r} = phi_i{r};
-        if isnan(mu_i{r}) % disabled
-            phases(ist,r) = 0;
-        else
-            phases(ist,r) = length(mu_i{r});
+            mu{ist}{r} = mu_i{r};
+            phi{ist}{r} = phi_i{r};
+            if isnan(mu_i{r}) % disabled
+                phases(ist,r) = 0;
+            else
+                phases(ist,r) = length(mu_i{r});
+            end
         end
     end
 end
+% The if above once lacked its end, so the station loop ran the write-back and
+% refreshProcessRepresentations below once PER STATION, the last pass winning.
 
 if ~isempty(self.sn) %&& isprop(self.sn,'mu')
     self.sn.mu = mu;

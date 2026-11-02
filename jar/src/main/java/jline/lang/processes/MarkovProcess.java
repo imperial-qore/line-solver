@@ -170,6 +170,25 @@ public class MarkovProcess extends Process {
     }
 
     /**
+     * Distribution at time 1 from the uniform distribution, by Jensen uniformization.
+     *
+     * @return the distribution at time 1
+     */
+    public Matrix transientProb() {
+        return transientProb(null, 1.0, "unif");
+    }
+
+    /**
+     * Distribution at time 1 from pi0, by Jensen uniformization.
+     *
+     * @param pi0 initial distribution, uniform when null
+     * @return the distribution at time 1
+     */
+    public Matrix transientProb(Matrix pi0) {
+        return transientProb(pi0, 1.0, "unif");
+    }
+
+    /**
      * Distribution at time t from pi0, by Jensen uniformization.
      *
      * @param pi0 initial distribution, uniform when null
@@ -286,6 +305,31 @@ public class MarkovProcess extends Process {
      */
     public jline.solvers.ctmc.SolverCTMC.StochCompResult stochCompFull(List<Double> I) {
         return ctmc_stochcomp(infGen, I);
+    }
+
+    /**
+     * Stochastic complement with the retained states given as ints, the same
+     * call shape MarkovChain.stochComp(int...) accepts.
+     *
+     * @param I 0-based indices of the states to retain
+     * @return the generator of the complement on those states
+     */
+    public Matrix stochComp(int... I) {
+        return stochCompFull(I).S;
+    }
+
+    /**
+     * stochCompFull with the retained states given as ints.
+     *
+     * @param I 0-based indices of the states to retain
+     * @return the complement and the blocks it was built from
+     */
+    public jline.solvers.ctmc.SolverCTMC.StochCompResult stochCompFull(int... I) {
+        List<Double> L = new ArrayList<Double>(I.length);
+        for (int i : I) {
+            L.add((double) i);
+        }
+        return ctmc_stochcomp(infGen, L);
     }
 
     /**

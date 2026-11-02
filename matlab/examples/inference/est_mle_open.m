@@ -7,7 +7,7 @@ clear node jobclass solver AvgTable
 model = Network('model');
 
 node{1} = Delay(model, 'Delay');
-node{2} = Queue(model, 'Queue1', SchedStrategy.FCFS);
+node{2} = Queue(model, 'Queue1', SchedStrategy.PS);
 node{3} = Source(model, 'Source');
 node{4} = Sink(model, 'Sink');
 
@@ -27,6 +27,7 @@ P{2,2} = [0,1,0,0; 0,0,0,1; 1,0,0,0; 0,0,0,0];
 model.link(P);
 
 %% Generate synthetic dataset consistent with model
+rng(1);
 % True demands D1=0.1, D2=0.3, arrival rates lambda1=1.0, lambda2=0.5
 % True utilization U = lambda1*D1 + lambda2*D2 = 0.1 + 0.15 = 0.25
 % True response times R1 = D1/(1-U) = 0.133, R2 = D2/(1-U) = 0.4
@@ -34,8 +35,8 @@ n = 100;
 ts = 1:n;
 arvr1_samples = 1.0*ones(n,1) + randn(n,1)*0.05;
 arvr2_samples = 0.5*ones(n,1) + randn(n,1)*0.03;
-util_samples = 0.25*ones(n,1) + randn(n,1)*0.02;
-util_samples = max(0.01, min(0.95, util_samples));
+% PS station: U = sum_r lambda_r*D_r and R_r = D_r/(1-U), at the true demands (0.1, 0.3)
+util_samples = 0.1*arvr1_samples + 0.3*arvr2_samples;
 respt1_samples = 0.1./(1 - util_samples);
 respt2_samples = 0.3./(1 - util_samples);
 

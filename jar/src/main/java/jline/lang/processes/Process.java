@@ -57,8 +57,6 @@ public abstract class Process implements Serializable {
     /**
      * Set a parameter by id, name and value
      * @param id parameter index (1-based)
-     * @param paramName parameter name
-     * @param paramValue parameter value
      */
     public void setParam(int id, String paramName, Object paramValue) {
         if (id > params.size()) {

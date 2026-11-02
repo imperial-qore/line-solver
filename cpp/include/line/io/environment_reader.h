@@ -65,7 +65,7 @@ inline void reject_unconsumed_env_keys(const json& model) {
     static const char* kEnvKeys[] = {"name",        "type",   "numStages", "stages",
                                      "transitions", "format", "version",   "nodeFailures"};
     static const char* kStageKeys[] = {"name", "type", "model"};
-    static const char* kArcKeys[] = {"from", "to", "distribution"};
+    static const char* kArcKeys[] = {"from", "to", "distribution", "probability"};
     static const char* kFailKeys[] = {"node",        "breakdownRate",        "repairRate",
                                       "downService", "breakdownResetPolicy", "repairResetPolicy"};
     auto known = [](const char* const* tab, std::size_t n, const std::string& k) {
@@ -79,26 +79,26 @@ inline void reject_unconsumed_env_keys(const json& model) {
         "for a different environment";
     for (json::const_iterator it = model.begin(); it != model.end(); ++it)
         if (!known(kEnvKeys, sizeof(kEnvKeys) / sizeof(*kEnvKeys), it.key()))
-            throw UnsupportedError("environment_reader: the model carries '" + it.key() + why);
+            throw UnsupportedError(ErrorKind{"Import"}, "environment_reader: the model carries '" + it.key() + why);
     if (model.contains("nodeFailures"))
         for (const json& nf : model.at("nodeFailures"))
             for (json::const_iterator it = nf.begin(); it != nf.end(); ++it)
                 if (!known(kFailKeys, sizeof(kFailKeys) / sizeof(*kFailKeys), it.key()))
-                    throw UnsupportedError("environment_reader: the node failure on '" +
+                    throw UnsupportedError(ErrorKind{"Import"}, "environment_reader: the node failure on '" +
                                            nf.value("node", std::string("?")) + "' carries '" +
                                            it.key() + why);
     if (model.contains("stages"))
         for (const json& st : model.at("stages"))
             for (json::const_iterator it = st.begin(); it != st.end(); ++it)
                 if (!known(kStageKeys, sizeof(kStageKeys) / sizeof(*kStageKeys), it.key()))
-                    throw UnsupportedError("environment_reader: stage '" +
+                    throw UnsupportedError(ErrorKind{"Import"}, "environment_reader: stage '" +
                                            st.value("name", std::string("?")) + "' carries '" +
                                            it.key() + why);
     if (model.contains("transitions"))
         for (const json& tr : model.at("transitions"))
             for (json::const_iterator it = tr.begin(); it != tr.end(); ++it)
                 if (!known(kArcKeys, sizeof(kArcKeys) / sizeof(*kArcKeys), it.key()))
-                    throw UnsupportedError("environment_reader: an environment transition carries '" +
+                    throw UnsupportedError(ErrorKind{"Import"}, "environment_reader: an environment transition carries '" +
                                            it.key() + why);
 }
 
@@ -122,15 +122,15 @@ template <class T>
 NodeFailureSpec<T> node_failure_fields(const json& nf) {
     NodeFailureSpec<T> s;
     if (!nf.contains("node"))
-        throw InputError(
+        throw InputError(ErrorKind{"Format"},
             "environment_reader: a 'nodeFailures' entry is missing the required 'node' field, "
             "which names the node that breaks down");
     s.node = nf.at("node").get<std::string>();
     if (!nf.contains("breakdownRate") || nf.at("breakdownRate").is_null())
-        throw InputError("environment_reader: the node failure on '" + s.node +
+        throw InputError(ErrorKind{"Format"}, "environment_reader: the node failure on '" + s.node +
                          "' is missing the required 'breakdownRate' field, the time to failure");
     if (!nf.contains("downService") || nf.at("downService").is_null())
-        throw InputError("environment_reader: the node failure on '" + s.node +
+        throw InputError(ErrorKind{"Format"}, "environment_reader: the node failure on '" + s.node +
                          "' is missing the required 'downService' field, the service the node "
                          "gives while it is down");
     s.breakdown = dist_from_json<T>(nf.at("breakdownRate"));
@@ -163,16 +163,16 @@ template <class T>
 env::Environment<T> expand_node_failures(const json& model, const json& stage0,
                                          const std::vector<NodeFailureSpec<T> >& fails) {
     if (model.at("stages").size() != 1)
-        throw InputError(
+        throw InputError(ErrorKind{"Format"},
             "environment_reader: 'nodeFailures' expands the base model into the UP and "
             "DOWN_<node> stages, so 'stages' must declare exactly one stage, holding the base "
             "(UP) model");
     if (model.contains("transitions") && !model.at("transitions").empty())
-        throw InputError(
+        throw InputError(ErrorKind{"Format"},
             "environment_reader: 'nodeFailures' implies the breakdown and repair transitions; "
             "'transitions' must not be declared alongside it");
     if (!stage0.contains("model") || stage0.at("model").is_null())
-        throw InputError(
+        throw InputError(ErrorKind{"Format"},
             "environment_reader: 'nodeFailures' requires the base stage to carry a 'model'");
 
     qn::Network<T> base_net = build_network_from_json<T>(stage0.at("model"));
@@ -185,7 +185,7 @@ env::Environment<T> expand_node_failures(const json& model, const json& stage0,
     if (model.contains("numStages")) {
         const std::size_t declared = model.at("numStages").get<std::size_t>();
         if (declared != E && declared != 1)
-            throw InputError("environment_reader: 'numStages' is " + std::to_string(declared) +
+            throw InputError(ErrorKind{"Format"}, "environment_reader: 'numStages' is " + std::to_string(declared) +
                              " but the 'nodeFailures' block expands one base stage into " +
                              std::to_string(E) + " stages");
     }
@@ -218,16 +218,16 @@ env::Environment<T> build_environment_from_json(const detail::json& root) {
     const json& model = root.contains("model") ? root.at("model") : root;
     const std::string mtype = model.value("type", std::string(""));
     if (mtype != "Environment")
-        throw UnsupportedError("environment_reader: model type '" + mtype +
+        throw UnsupportedError(ErrorKind{"Import"}, "environment_reader: model type '" + mtype +
                                "' is not an Environment; -s env solves a random-environment "
                                "model and the Network path solves the rest");
     detail::reject_unconsumed_env_keys(model);
 
     if (!model.contains("stages"))
-        throw InputError("environment_reader: the environment declares no 'stages'");
+        throw InputError(ErrorKind{"Format"}, "environment_reader: the environment declares no 'stages'");
     const json& stages = model.at("stages");
     const std::size_t D = stages.size();
-    if (D == 0) throw InputError("environment_reader: the environment declares no stage");
+    if (D == 0) throw InputError(ErrorKind{"Format"}, "environment_reader: the environment declares no stage");
     std::vector<std::string> declared_names(D);
     for (std::size_t s = 0; s < D; ++s)
         declared_names[s] = stages[s].value("name", std::string("Stage") + std::to_string(s + 1));
@@ -249,7 +249,7 @@ env::Environment<T> build_environment_from_json(const detail::json& root) {
     for (std::size_t k = 0; k < fails.size(); ++k)
         for (std::size_t j = k + 1; j < fails.size(); ++j)
             if (fails[k].node == fails[j].node)
-                throw InputError("environment_reader: 'nodeFailures' declares node '" +
+                throw InputError(ErrorKind{"Format"}, "environment_reader: 'nodeFailures' declares node '" +
                                  fails[k].node +
                                  "' twice, and a node has ONE down stage; merge the two entries");
 
@@ -263,7 +263,7 @@ env::Environment<T> build_environment_from_json(const detail::json& root) {
     if (model.contains("numStages")) {
         const std::size_t declared = model.at("numStages").get<std::size_t>();
         if (declared != E)
-            throw InputError("environment_reader: 'numStages' is " + std::to_string(declared) +
+            throw InputError(ErrorKind{"Format"}, "environment_reader: 'numStages' is " + std::to_string(declared) +
                              " but 'stages' holds " + std::to_string(E) + " entries");
     }
 
@@ -275,7 +275,7 @@ env::Environment<T> build_environment_from_json(const detail::json& root) {
         // runs a transient solve per stage per iteration, so the missing model
         // would surface as an empty drift rather than as a missing input.
         if (!st.contains("model"))
-            throw InputError("environment_reader: stage '" + nm +
+            throw InputError(ErrorKind{"Format"}, "environment_reader: stage '" + nm +
                              "' carries no 'model'; every stage of a random environment holds "
                              "the network in force while it lasts");
         qn::Network<T> net = build_network_from_json<T>(st.at("model"));
@@ -285,23 +285,31 @@ env::Environment<T> build_environment_from_json(const detail::json& root) {
     if (model.contains("transitions")) {
         for (const json& tr : model.at("transitions")) {
             if (!tr.contains("from") || !tr.contains("to"))
-                throw InputError(
+                throw InputError(ErrorKind{"Format"},
                     "environment_reader: an environment transition is missing 'from' or 'to'");
             const long long from = tr.at("from").get<long long>();
             const long long to = tr.at("to").get<long long>();
             if (from < 0 || to < 0 || static_cast<std::size_t>(from) >= E ||
                 static_cast<std::size_t>(to) >= E)
-                throw InputError("environment_reader: transition " + std::to_string(from) + " -> " +
+                throw InputError(ErrorKind{"Format"}, "environment_reader: transition " + std::to_string(from) + " -> " +
                                  std::to_string(to) +
                                  " names a stage outside 0.." + std::to_string(E - 1) +
                                  " (the wire index is zero-based in both writers)");
             if (!tr.contains("distribution"))
-                throw InputError("environment_reader: the transition " + std::to_string(from) +
+                throw InputError(ErrorKind{"Format"}, "environment_reader: the transition " + std::to_string(from) +
                                  " -> " + std::to_string(to) +
                                  " carries no 'distribution'; the arc holding time is what the "
                                  "environment process is made of");
-            e.add_transition(static_cast<std::size_t>(from), static_cast<std::size_t>(to),
-                             detail::dist_from_json<T>(tr.at("distribution")));
+            if (tr.contains("probability") && !tr.at("probability").is_null()) {
+                // a kernel arc: drawn with this probability on entry
+                e.add_kernel_transition(static_cast<std::size_t>(from),
+                                        static_cast<std::size_t>(to),
+                                        tr.at("probability").get<double>(),
+                                        detail::dist_from_json<T>(tr.at("distribution")));
+            } else {
+                e.add_transition(static_cast<std::size_t>(from), static_cast<std::size_t>(to),
+                                 detail::dist_from_json<T>(tr.at("distribution")));
+            }
         }
     }
 
@@ -320,12 +328,12 @@ env::Environment<T> build_environment_from_json(const detail::json& root) {
 template <class T>
 env::Environment<T> read_environment_json(const std::string& path) {
     std::ifstream in(path.c_str());
-    if (!in) throw InputError("environment_reader: cannot open " + path);
+    if (!in) throw InputError(ErrorKind{"File"}, "environment_reader: cannot open " + path);
     detail::json root;
     try {
         in >> root;
     } catch (const detail::json::parse_error& err) {
-        throw InputError("environment_reader: malformed JSON in " + path + ": " + err.what());
+        throw InputError(ErrorKind{"Format"}, "environment_reader: malformed JSON in " + path + ": " + err.what());
     }
     return build_environment_from_json<T>(root);
 }

@@ -1,5 +1,7 @@
 package jline.lang.state;
 
+import jline.io.ErrorId;
+import jline.io.LineUnsupportedException;
 import static jline.GlobalConstants.Inf;
 
 import jline.GlobalConstants;
@@ -55,10 +57,10 @@ public class FromMarginal implements Serializable {
             if (mapOrMMPP2ProcTypes) {
                 // pair form (Solver_ctmc_mapc) is how the CTMC represents a multiserver MAP station
                 if (sn.nservers.get(ind) > 1 && (sn.ctmcmapc == null || !sn.ctmcmapc.containsKey((int) sn.nodeToStation.get(ind)))) {
-                    throw new RuntimeException("Multiserver MAP stations are not supported.");
+                    throw new LineUnsupportedException(ErrorId.unsupported("MultiServer"), "Multiserver MAP stations are not supported.");
                 }
                 if (sn.sched.get(((Station) sn.nodes.get(ind))) != FCFS && !sn.nodetype.contains(NodeType.Source)) {
-                    throw new RuntimeException("Non-FCFS MAP stations are not supported.");
+                    throw new LineUnsupportedException(ErrorId.unsupported("SchedStrategy"), "Non-FCFS MAP stations are not supported.");
                 }
             }
         }
@@ -424,8 +426,11 @@ public class FromMarginal implements Serializable {
                                 vi = newVi.copy();
                             }
                         }
-                        // gen permutation of their positions in the waiting buffer
-                        mi = Maths.multisetPerms(vi);
+                        // gen permutation of their positions in the waiting buffer; a
+                        // priority-ordered station enumerates only the canonical buffers
+                        mi = isPriorityOrdered(sn.sched.get(sn.stations.get(ist)))
+                                ? priorityCanonicalPerms(sn, n, S.get(ist))
+                                : Maths.multisetPerms(vi);
                         Matrix mi_buf = new Matrix(0, 0);
                         // now generate server states
                         if (mi.isEmpty()) {
@@ -820,7 +825,7 @@ public class FromMarginal implements Serializable {
                         break;
                     default:
                         // For other scheduling policies in cache nodes
-                        throw new RuntimeException("Unsupported scheduling policy for Cache node: " + sn.sched.get(ist));
+                        throw new LineUnsupportedException(ErrorId.unsupported("Cache"), "Unsupported scheduling policy for Cache node: " + sn.sched.get(ist));
                 }
                 
                 // Handle round-robin routing for cache nodes
@@ -1026,7 +1031,10 @@ public class FromMarginal implements Serializable {
                 case LCFS:
                 case LCFSPRIO:
                 case EDD:
-                    double sizeEstimator = Maths.multinomialln(n.sub(1, s));
+                    boolean prioOrdered = isPriorityOrdered(sn.sched.get(sn.stations.get(ist)));
+                    double sizeEstimator = prioOrdered
+                            ? priorityCanonicalLogCount(sn, n.sub(1, s))
+                            : Maths.multinomialln(n.sub(1, s));
                     sizeEstimator = FastMath.round(sizeEstimator / FastMath.log(10));
                     if (sizeEstimator > 2) {
                         if (!optionsForce) {
@@ -1058,14 +1066,13 @@ public class FromMarginal implements Serializable {
                         }
                     }
 
-                    // gen permutation of their positions in the fcfs buffer
-                    Matrix mi = Maths.multisetPerms(inbuf);
-                    if (mi.isEmpty()) {
-                        Matrix mi_buf = new Matrix(1, (int) Maths.max(0, n.elementSum() - S.get(ist)));
-                        state = new Matrix(1, R);
-                        state.zero();
-                        state = Matrix.cartesian(state, mi_buf.concatCols(state));
-                    } else {
+                    // gen permutation of their positions in the fcfs buffer (canonical
+                    // buffers only at a priority-ordered station)
+                    Matrix mi = prioOrdered ? priorityCanonicalBuffers(sn, n.sub(1, s))
+                            : Maths.multisetPerms(inbuf);
+                    {
+                        // n == s leaves mi empty: every job present is running, so the buffer is the
+                        // single empty slot of the sumN == sums arm below (fromMarginalAndStarted)
                         // mi_buf: class of job in buffer position i (0=empty)
                         Matrix mi_buf = new Matrix(0, 0);
                         double sumN = n.elementSum();
@@ -1147,13 +1154,9 @@ public class FromMarginal implements Serializable {
 
                     // gen permutation of their positions in the FCFS buffer
                     Matrix miLpr = Maths.multisetPerms(inbufLpr);
-                    if (miLpr.isEmpty()) {
-                        Matrix mi_buf = new Matrix(1, (int) FastMath.max(0, n.elementSum() - S.get(ist)));
-                        mi_buf.zero();
-                        state = new Matrix(1, R);
-                        state.zero();
-                        state = Matrix.cartesian(state, mi_buf.concatCols(state));
-                    } else {
+                    {
+                        // n == s leaves mi empty: every job present is running, so the buffer is the
+                        // single empty slot of the sumN == sums arm below (fromMarginalAndStarted)
                         // mi_buf: class of job in buffer position i (0=empty)
                         Matrix mi_buf = new Matrix(0, 0);
                         if (n.elementSum() > s.elementSum()) {
@@ -1254,7 +1257,7 @@ public class FromMarginal implements Serializable {
                     space = Matrix.cartesian(space, state);
                     break;
                 default:
-                    throw new RuntimeException("Cache nodes only support INF scheduling strategy");
+                    throw new LineUnsupportedException(ErrorId.unsupported("Cache"), "Cache nodes only support INF scheduling strategy");
             }
         }
 
@@ -1680,6 +1683,25 @@ public class FromMarginal implements Serializable {
                         // inbuf is built in ascending class order, so its reversal is the
                         // descending sort
                         mi_buf = reverseCols(inbuf);
+                        if (isPriorityOrdered(sn.sched.get(sn.stations.get(ist)))) {
+                            // the canonical layout groups the buffer by level, highest level
+                            // rightmost; a stable sort keeps the descending class order within it
+                            final NetworkStruct snF = sn;
+                            List<Double> cls = new ArrayList<Double>();
+                            for (int j = 0; j < mi_buf.getNumCols(); j++) {
+                                cls.add(mi_buf.get(0, j));
+                            }
+                            Collections.sort(cls, new Comparator<Double>() {
+                                @Override
+                                public int compare(Double a, Double b) {
+                                    return Double.compare(snF.classprio.get(b.intValue() - 1),
+                                            snF.classprio.get(a.intValue() - 1));
+                                }
+                            });
+                            for (int j = 0; j < cls.size(); j++) {
+                                mi_buf.set(0, j, cls.get(j));
+                            }
+                        }
                     } else { // set an empty buffer
                         mi_buf = new Matrix(1, 1);
                         mi_buf.zero();
@@ -1830,13 +1852,13 @@ public class FromMarginal implements Serializable {
                     space = Matrix.cartesian(space, state);
                     break;
                 default:
-                    throw new RuntimeException("Cache nodes only support INF scheduling strategy");
+                    throw new LineUnsupportedException(ErrorId.unsupported("Cache"), "Cache nodes only support INF scheduling strategy");
             }
         } else if (sn.nodetype.get(ind) == NodeType.Transition) {
-            InputOutput.line_error(mfilename(new Object() {
+            InputOutput.line_error(ErrorId.unsupported("Transition"), mfilename(new Object() {
             }), "fromMarginalAndStarted cannot be used on Petri net elements");
         } else if (sn.nodetype.get(ind) == NodeType.Place) {
-            InputOutput.line_error(mfilename(new Object() {
+            InputOutput.line_error(ErrorId.unsupported("Place"), mfilename(new Object() {
             }), "fromMarginalAndStarted cannot be used on Petri net elements");
         } else if (sn.nodetype.get(ind) == NodeType.Join) {
             if (sn.isfjaugmented) {
@@ -1938,24 +1960,20 @@ public class FromMarginal implements Serializable {
                     }
                 }
             }
+            // Rows are collected and the matrix built once: regrowing a sparse matrix per population
+            // vector is quadratic, and a cache bounds every class by one, so it visits 2^R vectors.
+            int colNum = nmax.getNumCols();
+            List<double[]> rows = new ArrayList<double[]>();
             while (checkN) {
                 Matrix state = fromMarginal(sn, ind, n);
-
-                int colNum = nmax.getNumCols();
-                int originalRows = space.getNumRows();
                 int cols = state.getNumCols();
-                int originalCols = nmax.getNumCols() - state.getNumCols();
-                space.expandMatrix(space.getNumRows() + state.getNumRows(), colNum, space.getNumNonZeros());
-
-
+                int originalCols = colNum - cols;
                 for (int row = 0; row < state.getNumRows(); row++) {
+                    double[] r = new double[colNum];
                     for (int col = 0; col < cols; col++) {
-//            System.out.println("rowIdx: " + (row + originalRows) + ", col: " + (col + originalCols) + " space size: " + space.getNumRows() + " * " + space.getNumCols());
-//            System.out.println("space size: row - " + space.getNumRows() + "   col - " + space.getNumCols());
-//            System.out.println("current row: " + originalRows + row + "   current col: " + col + originalCols);
-//            System.out.println("nmax cols: " + nmax.getNumCols() + "   state cols: " + state.getNumCols());
-                        space.set(originalRows + row, col + originalCols, state.get(row, col));
+                        r[col + originalCols] = state.get(row, col);
                     }
+                    rows.add(r);
                 }
                 n = PopulationLattice.pprodcon(n, lb, ub);
                 for (int row = 0; row < n.getNumRows(); row++) {
@@ -1966,6 +1984,7 @@ public class FromMarginal implements Serializable {
                     }
                 }
             }
+            space = rows.isEmpty() ? new Matrix(0, colNum) : new Matrix(rows.toArray(new double[0][]));
         } else {
             if (ub.get(0, 0) >= lb.get(0, 0)) {
                 for (int bi = (int) ub.get(0, 0); bi >= (int) lb.get(0, 0); bi--) {
@@ -2100,21 +2119,157 @@ public class FromMarginal implements Serializable {
         return space.reverseRows();
     }
 
+    /** Whether the station keeps its waiting jobs in the priority-canonical order (see priorityCanonicalBuffers).
+     * HOL retains its full arrival-order state: although dispatch selects the highest-priority
+     * job, the remaining order is observable after that dispatch. */
+    public static boolean isPriorityOrdered(SchedStrategy sched) {
+        return sched == SchedStrategy.FCFSPRIO || sched == SchedStrategy.LCFSPRIO;
+    }
+
     /**
-     * Appends the round-robin routing-variable columns for node ind to space.
-     * Every exit of fromMarginal must produce rows carrying these columns,
-     * including the empty-station early returns: an empty state emitted
-     * without the pointer column misaligns in fromMarginalBounds and silently
-     * drops the empty configuration from the state space, which inflates the
-     * station QLen by about one job (the chain can then never empty the
-     * station).
+     * Every waiting-buffer content with per-class counts b at a FCFSPRIO or LCFSPRIO
+     * station, in the PRIORITY-CANONICAL layout: the jobs are grouped by priority level,
+     * the highest level (lowest classprio) at the head of the buffer, i.e. rightmost, and
+     * only the order WITHIN a level is enumerated. Which job such a server takes next never
+     * depends on the order across levels, so enumerating it only multiplied the chain: a
+     * two-class priority queue at cutoff 25 priced at 1e14 states. AfterEventStation keeps
+     * the layout by inserting an arrival at the tail of its own level.
      *
-     * @param sn    network structure
-     * @param ind   node index
-     * @param R     number of classes
-     * @param space the state rows built so far
-     * @return the rows with the routing-variable columns appended
+     * @param sn network structure, read for classprio
+     * @param b  per-class waiting counts (1 x R)
+     * @return one row per canonical buffer, class ids 1-based; 0 x 0 when b is empty
      */
+    static Matrix priorityCanonicalBuffers(NetworkStruct sn, Matrix b) {
+        int R = b.length();
+        List<Double> levels = new ArrayList<Double>();
+        int total = 0;
+        for (int r = 0; r < R; r++) {
+            if (b.get(r) > 0) {
+                total += (int) b.get(r);
+                if (!levels.contains(sn.classprio.get(r))) {
+                    levels.add(sn.classprio.get(r));
+                }
+            }
+        }
+        if (total == 0) {
+            return new Matrix(0, 0);
+        }
+        Collections.sort(levels, Collections.reverseOrder()); // the lowest level is leftmost
+        List<double[]> acc = new ArrayList<double[]>();
+        acc.add(new double[0]);
+        for (double lev : levels) {
+            int len = 0;
+            for (int r = 0; r < R; r++) {
+                if (b.get(r) > 0 && sn.classprio.get(r) == lev) {
+                    len += (int) b.get(r);
+                }
+            }
+            Matrix vi = new Matrix(1, len);
+            int c = 0;
+            for (int r = 0; r < R; r++) {
+                if (b.get(r) > 0 && sn.classprio.get(r) == lev) {
+                    for (int j = 0; j < (int) b.get(r); j++) {
+                        vi.set(0, c++, r + 1);
+                    }
+                }
+            }
+            Matrix perms = Maths.multisetPerms(vi);
+            List<double[]> next = new ArrayList<double[]>();
+            for (double[] head : acc) {
+                for (int p = 0; p < perms.getNumRows(); p++) {
+                    double[] row = new double[head.length + len];
+                    System.arraycopy(head, 0, row, 0, head.length);
+                    for (int j = 0; j < len; j++) {
+                        row[head.length + j] = perms.get(p, j);
+                    }
+                    next.add(row);
+                }
+            }
+            acc = next;
+        }
+        return new Matrix(acc.toArray(new double[0][]));
+    }
+
+    /**
+     * Natural log of the number of rows priorityCanonicalBuffers returns for b: the product
+     * over priority levels of the multinomial of the counts in that level.
+     */
+    static double priorityCanonicalLogCount(NetworkStruct sn, Matrix b) {
+        int R = b.length();
+        List<Double> levels = new ArrayList<Double>();
+        for (int r = 0; r < R; r++) {
+            if (b.get(r) > 0 && !levels.contains(sn.classprio.get(r))) {
+                levels.add(sn.classprio.get(r));
+            }
+        }
+        double logc = 0;
+        for (double lev : levels) {
+            Matrix bl = new Matrix(1, R);
+            for (int r = 0; r < R; r++) {
+                if (sn.classprio.get(r) == lev) {
+                    bl.set(0, r, b.get(r));
+                }
+            }
+            logc += Maths.multinomialln(bl);
+        }
+        return logc;
+    }
+
+    /**
+     * Rows in the multisetPerms layout of fromMarginal (waiting jobs, then the min(S, |n|)
+     * jobs in service last) for a priority-ordered station: every in-service class mix,
+     * since a non-preemptive server may hold any class, crossed with the canonical buffers
+     * of the remaining jobs. The in-service columns list each class once per job, in
+     * ascending class order, as only their per-class counts are read.
+     */
+    private static Matrix priorityCanonicalPerms(NetworkStruct sn, Matrix n, double S) {
+        int R = n.length();
+        int total = (int) n.elementSum();
+        int ns = (int) Math.min(S, total);
+        List<int[]> splits = new ArrayList<int[]>();
+        enumerateSplits(n, ns, 0, new int[R], splits);
+        List<double[]> rows = new ArrayList<double[]>();
+        for (int[] s : splits) {
+            Matrix b = new Matrix(1, R);
+            for (int r = 0; r < R; r++) {
+                b.set(0, r, n.get(r) - s[r]);
+            }
+            Matrix bufs = priorityCanonicalBuffers(sn, b);
+            int nb = total - ns;
+            int nrows = nb == 0 ? 1 : bufs.getNumRows();
+            for (int p = 0; p < nrows; p++) {
+                double[] row = new double[total];
+                for (int j = 0; j < nb; j++) {
+                    row[j] = bufs.get(p, j);
+                }
+                int c = nb;
+                for (int r = 0; r < R; r++) {
+                    for (int j = 0; j < s[r]; j++) {
+                        row[c++] = r + 1;
+                    }
+                }
+                rows.add(row);
+            }
+        }
+        return new Matrix(rows.toArray(new double[0][]));
+    }
+
+    /** Every vector s with 0 <= s(r) <= n(r) and sum(s) = left, appended to out. */
+    private static void enumerateSplits(Matrix n, int left, int r, int[] cur, List<int[]> out) {
+        int R = n.length();
+        if (r == R - 1) {
+            if (left <= n.get(r)) {
+                cur[r] = left;
+                out.add(cur.clone());
+            }
+            return;
+        }
+        for (int v = 0; v <= Math.min(left, (int) n.get(r)); v++) {
+            cur[r] = v;
+            enumerateSplits(n, left - v, r + 1, cur, out);
+        }
+    }
+
     /**
      * Appends the server-breakdown status column (nvars col 2R) for node ind.
      *
@@ -2167,6 +2322,21 @@ public class FromMarginal implements Serializable {
         return out;
     }
 
+    /**
+     * Appends the round-robin routing-variable columns for node ind to space.
+     * Every exit of fromMarginal must produce rows carrying these columns,
+     * including the empty-station early returns: an empty state emitted
+     * without the pointer column misaligns in fromMarginalBounds and silently
+     * drops the empty configuration from the state space, which inflates the
+     * station QLen by about one job (the chain can then never empty the
+     * station).
+     *
+     * @param sn    network structure
+     * @param ind   node index
+     * @param R     number of classes
+     * @param space the state rows built so far
+     * @return the rows with the routing-variable columns appended
+     */
     private static Matrix appendRouteVars(NetworkStruct sn, int ind, int R, Matrix space) {
         for (int r = 0; r < R; r++) {
             RoutingStrategy routingStrategy = sn.routing.get(sn.nodes.get(ind)).get(sn.jobclasses.get(r));

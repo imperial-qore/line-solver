@@ -80,11 +80,11 @@ std::vector<T> polling_qsys_1limited(const PollingMoments<T>& m) {
         sumDelta2 += m.delta2[i];
         sumRho2 += rho1[i] * rho1[i];
     }
-    if (rho >= one) throw NumericError("polling_qsys_1limited: unstable system, rho >= 1");
+    if (rho >= one) throw NumericError(ErrorKind{"Instability"}, "polling_qsys_1limited: unstable system, rho >= 1");
     if (R == zero) throw InputError("polling_qsys_1limited: zero total switchover time");
 
     const T den2 = (one - rho) * rho + sumRho2;
-    if (den2 == zero) throw NumericError("polling_qsys_1limited: degenerate load configuration");
+    if (den2 == zero) throw NumericError(ErrorKind{"Degenerate"}, "polling_qsys_1limited: degenerate load configuration");
 
     std::vector<T> W(n);
     for (std::size_t i = 0; i < n; ++i) {
@@ -96,11 +96,12 @@ std::vector<T> polling_qsys_1limited(const PollingMoments<T>& m) {
         // reference answers into a failed solve (polling_klimited, whose second
         // class sits exactly on the boundary). An exact field has no infinity, so
         // there the pole is still reported rather than misrepresented as a number.
-        if (den1 == zero) {
+        // PAST the boundary the formula turns negative while the wait diverges, so that side is the pole too.
+        if (den1 <= zero) {
             if constexpr (num_traits<T>::is_exact) {
-                throw NumericError(
-                    "polling_qsys_1limited: queue at the stability boundary, "
-                    "rho + lambda_i R = 1, and the exact field has no infinity");
+                throw NumericError(ErrorKind{"Instability"},
+                    "polling_qsys_1limited: queue at or past the stability boundary, "
+                    "rho + lambda_i R >= 1, and the exact field has no infinity");
             } else {
                 W[i] = num_traits<T>::from_double(std::numeric_limits<double>::infinity());
                 continue;
@@ -143,7 +144,7 @@ std::vector<T> polling_qsys_decrementing(const PollingMoments<T>& m) {
 
     const T denom = two * (one - rho - lam * r * (N - rho));
     if (denom <= zero)
-        throw NumericError(
+        throw NumericError(ErrorKind{"Instability"},
             "polling_qsys_decrementing: unstable system, rho + lambda r (N - rho) >= 1");
 
     const T residualSwitchover = (r > zero) ? d2 / (two * r) : zero;

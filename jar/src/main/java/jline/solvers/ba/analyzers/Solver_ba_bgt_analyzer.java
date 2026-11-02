@@ -4,6 +4,9 @@
  */
 package jline.solvers.ba.analyzers;
 
+import jline.io.LineInputException;
+import jline.io.LineUnsupportedException;
+import jline.io.ErrorId;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -69,7 +72,7 @@ public final class Solver_ba_bgt_analyzer {
         // ---- model gates ----
         for (int r = 0; r < sn.njobs.length(); r++) {
             if (Double.isFinite(sn.njobs.get(r))) {
-                throw new RuntimeException(
+                throw new LineUnsupportedException(ErrorId.unsupported("ClosedClass"), 
                         "Method 'bgt.upper' supports fully open networks only (no closed classes).");
             }
         }
@@ -83,18 +86,18 @@ public final class Solver_ba_bgt_analyzer {
             }
         }
         if (srcList.isEmpty()) {
-            throw new RuntimeException(
+            throw new LineUnsupportedException(ErrorId.unsupported("Structure"), 
                     "Method 'bgt.upper' requires an open network with a Source station.");
         }
         for (int a = 0; a < qstat.size(); a++) {
             int i = qstat.get(a);
             if (sn.sched.get(sn.stations.get(i)) == SchedStrategy.INF) {
-                throw new RuntimeException("Method 'bgt.upper' does not support delay "
+                throw new LineUnsupportedException(ErrorId.unsupported("DelayStation"), "Method 'bgt.upper' does not support delay "
                         + "(infinite-server) stations: the reference's network has one server "
                         + "per station.");
             }
             if (sn.nservers.get(i, 0) > 1) {
-                throw new RuntimeException(
+                throw new LineUnsupportedException(ErrorId.unsupported("MultiServer"), 
                         "Method 'bgt.upper' does not support multi-server stations.");
             }
         }
@@ -133,7 +136,7 @@ public final class Solver_ba_bgt_analyzer {
                 List<Integer> route = new ArrayList<Integer>();
                 while (cur >= 0) {
                     if (used[cur]) {
-                        throw new RuntimeException("Method 'bgt.upper' needs routes that do not "
+                        throw new LineUnsupportedException(ErrorId.unsupported("Routing"), "Method 'bgt.upper' needs routes that do not "
                                 + "merge: station " + (pairStation[cur] + 1) + " class "
                                 + (pairClass[cur] + 1) + " is visited by more than one type. "
                                 + "Give the visits distinct job classes.");
@@ -145,7 +148,7 @@ public final class Solver_ba_bgt_analyzer {
                             + (pairClass[route.get(route.size() - 1)] + 1));
                 }
                 if (route.isEmpty()) {
-                    throw new RuntimeException("Class " + (r0 + 1)
+                    throw new LineInputException(ErrorId.input("Model"), "Class " + (r0 + 1)
                             + " leaves the Source and reaches no station.");
                 }
                 int[] rv = new int[route.size()];
@@ -157,7 +160,7 @@ public final class Solver_ba_bgt_analyzer {
             }
         }
         if (routes.isEmpty()) {
-            throw new RuntimeException("The model carries no open traffic.");
+            throw new LineUnsupportedException(ErrorId.unsupported("Structure"), "The model carries no open traffic.");
         }
 
         final int I = routes.size();
@@ -174,14 +177,14 @@ public final class Solver_ba_bgt_analyzer {
                 int q = route[k];
                 mu[i][k] = sn.rates.get(pairStation[q], pairClass[q]);
                 if (!Double.isFinite(mu[i][k]) || mu[i][k] <= 0) {
-                    throw new RuntimeException("Station " + (pairStation[q] + 1)
+                    throw new LineInputException(ErrorId.input("Model"), "Station " + (pairStation[q] + 1)
                             + " has no service rate for class " + (pairClass[q] + 1)
                             + " but carries its traffic.");
                 }
                 ProcessType pt = sn.procid.get(sn.stations.get(pairStation[q]))
                         .get(sn.jobclasses.get(pairClass[q]));
                 if (pt != ProcessType.EXP) {
-                    throw new RuntimeException("Method 'bgt.upper' requires exponential service: "
+                    throw new LineUnsupportedException(ErrorId.unsupported("NonExponential"), "Method 'bgt.upper' requires exponential service: "
                             + "station " + (pairStation[q] + 1) + " class " + (pairClass[q] + 1)
                             + " is " + pt + ".");
                 }
@@ -268,7 +271,7 @@ public final class Solver_ba_bgt_analyzer {
             return -1;
         }
         if (Math.abs(mass - 1) > tol || Math.abs(best - 1) > tol) {
-            throw new RuntimeException("Method 'bgt.upper' needs deterministic routing: " + who
+            throw new LineUnsupportedException(ErrorId.unsupported("Routing"), "Method 'bgt.upper' needs deterministic routing: " + who
                     + " splits its departures (the largest branch carries " + best + " of them). "
                     + "The reference's network routes each type along a fixed sequence of stages.");
         }

@@ -34,6 +34,10 @@ public final class Pfqn_xzgsbup {
                 R += (L.get(i) - maxL) * Pfqn_qzgbup.pfqn_qzgbup(L, N - 1, Z, i);
             }
         }
-        return 2 * N / (R + FastMath.sqrt(R * R - 4 * Z * maxL * N));
+        double discriminant = R * R - 4 * Z * maxL * N;
+        if (discriminant < 0) {
+            discriminant = 0;
+        }
+        return 2 * N / (R + FastMath.sqrt(discriminant));
     }
 }

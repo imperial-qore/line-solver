@@ -29,17 +29,24 @@ from ..utils.ratemult import (
 )
 from line_solver.api.sn import SchedStrategy
 from ....constants import GlobalConstants
+from line_solver.api.io.errors import LineNumericalError
 from ..utils.closures import (capacity_closure, share_closure, gps_share, lld_scaling,
                               project_rate)
 from ..utils.metrics import fluid_visited_pairs
 
 
 from ..ode.native_lsoda import NativeLSODA, NativeLSODAStiff
+from ..ode import lean_bdf as _lean_bdf
+from line_solver.api.io.errors import LineUnsupportedError, LineUnsupportedValueError
 
 # scipy's compiled integrators, plus the in-tree LSODA of line_solver.lib.lsoda
 # under its own names. NOTHING here changes what is selected by default; the two
 # native entries are reached only through options.odesolver.
-_ODE_CLASSES = {'LSODA': LSODA, 'BDF': BDF, 'RK45': RK45, 'Radau': Radau,
+# 'BDF' is scipy's BDF with its per-step wrappers removed and the same arithmetic,
+# so its trajectories are bit-identical to scipy's (see ode/lean_bdf.py).
+_ODE_CLASSES = {'LSODA': LSODA,
+                'BDF': _lean_bdf.LeanBDF if _lean_bdf.available() else BDF,
+                'RK45': RK45, 'Radau': Radau,
                 'LSODA_NATIVE': NativeLSODA, 'LSODA_NATIVE_STIFF': NativeLSODAStiff}
 
 
@@ -50,8 +57,19 @@ def _ode_class(method):
     return _ODE_CLASSES.get(method, LSODA)
 
 
-class FluidIntegrationFailure(RuntimeError):
-    """The fluid ODE did not integrate over the requested window."""
+class FluidIntegrationFailure(LineNumericalError):
+    """The fluid ODE did not integrate over the requested window.
+
+    ``LINE:numerical:Integration``; still a ``RuntimeError``, as before.
+    """
+    default_kind = 'Integration'
+
+
+# The ufunc reductions behind ndarray.sum/any, called directly: the drift and its
+# projection run millions of times on a fork-join solve, on vectors of a few
+# coordinates, where the method wrappers cost more than the sum (BUG-100).
+_add_reduce = np.add.reduce
+_or_reduce = np.logical_or.reduce
 
 
 def _nonnegative_rhs(fun):
@@ -66,9 +84,9 @@ def _nonnegative_rhs(fun):
     nonnegative process.
     """
     def projected(t, y):
-        yp = np.asarray(fun(t, y), dtype=float).copy()
+        yp = np.array(fun(t, y), dtype=float)
         at_floor = np.asarray(y) <= 0.0
-        if at_floor.any():
+        if _or_reduce(at_floor):
             yp[at_floor] = np.maximum(yp[at_floor], 0.0)
         return yp
     return projected
@@ -189,10 +207,10 @@ def _integrate_nonnegative(fun, t0, y0, t_end, method, rtol, atol, max_step,
         if fixed_point is None:
             return False
         residual_tol, slowest = fixed_point
-        total = float(np.sum(y_at))
+        total = float(_add_reduce(y_at))
         if not (total > 0.0) or not (slowest > 0.0):
             return False
-        resid = float(np.abs(np.asarray(f(t_at, y_at), dtype=float)).sum())
+        resid = float(_add_reduce(np.abs(np.asarray(f(t_at, y_at), dtype=float))))
         return resid / 2.0 / total / slowest < residual_tol
 
     def _constant_to_end(y_at):
@@ -757,7 +775,17 @@ class ClosingMethod:
             sigma2=moment_sigma2, lld=moment_lld, covblk=moment_cov))
 
         # Create ODE function
-        if rt_Mmat is None:
+        fast_factors = self._rate_factors_fn(
+            M, K, enabled, q_indices, Kic, nservers, w, sched,
+            moment_sigma2, moment_lld, moment_cov)
+        if rt_Mmat is None and fast_factors is not None:
+            def ode_func(t, x):
+                return all_jumps @ (fast_factors(x)[eventIdx] * rateBase)
+        elif fast_factors is not None:
+            def ode_func(t, x):
+                return all_jumps @ (fluid_interpcols(rt_tgrid, rt_Mmat, t)
+                                    * (fast_factors(x)[eventIdx] * rateBase))
+        elif rt_Mmat is None:
             def ode_func(t, x):
                 rates = self._ode_rates_closing(
                     x, M, K, enabled, q_indices, Kic, nservers, w, sched, rateBase, eventIdx,
@@ -951,7 +979,7 @@ class ClosingMethod:
                 moved_prev = ratio
                 if np.isfinite(t_end) and T >= t_end:
                     goon = False
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - recorded in ode_status, re-raised as FluidIntegrationFailure
             if self.options.verbose:
                 print(f"ODE solver error: {e}")
             self.ode_status = -1
@@ -1338,6 +1366,127 @@ class ClosingMethod:
             sigma2=sigma2, lld=lld, covblk=covblk)
         return rates[eventIdx] * rateBase
 
+    def _rate_factors_fn(self, M, K, enabled, q_indices, Kic, nservers, w, sched,
+                         sigma2, lld, covblk):
+        """`_ode_rate_factors` with everything that does not depend on x resolved once.
+
+        The station dispatch, the load-dependence rows, the closure variance and
+        the DPS weight vectors are fixed for a whole integration, yet the general
+        function re-derives them on every drift call, and the drift runs millions
+        of times (a fork-join closing solve runs iter_max windows per pass, an LN
+        fluid layer one minnormal solve per iteration). Each branch below performs
+        the arithmetic of its `_ode_rate_factors` twin in the same order, so the
+        two are bit-identical; `_ode_rate_factors` stays the reference and is what
+        the moment-closure metrics and Jacobians call (BUG-100).
+
+        Returns None for a multi-server GPS station or a policy with no drift
+        branch, which keep the general function so that its error is raised where
+        it always was, inside the integration.
+        """
+        sig = np.zeros(M) if sigma2 is None else sigma2
+        gaussian = bool(np.any(np.asarray(sig) > 0))
+        has_lld = lld is not None and len(lld) > 0
+        ops = []
+        for i in range(M):
+            sched_i = sched[i]
+            lldrow = None
+            if has_lld and i < len(lld):
+                row = np.asarray(lld[i], dtype=float).ravel()
+                if row.size > 0 and np.any(np.abs(row - 1.0) > 1e-14):
+                    lldrow = row
+            Ci = covblk[i] if covblk is not None and i < len(covblk) else None
+            lo = q_indices[i, 0]
+            hi = q_indices[i, K - 1] + Kic[i, K - 1] if K > 0 else lo
+            if sched_i == SchedStrategy.INF:
+                if lldrow is not None:
+                    ops.append(('inf', lo, hi, nservers[i], sig[i], lldrow))
+            elif sched_i == SchedStrategy.EXT:
+                for k in range(K):
+                    if enabled[i, k]:
+                        ops.append(('ext', q_indices[i, k], q_indices[i, k] + Kic[i, k]))
+            elif sched_i in (SchedStrategy.PS, SchedStrategy.FCFS):
+                closed = gaussian or lldrow is not None
+                ops.append(('ps', lo, hi, nservers[i], sig[i], lldrow, Ci, closed,
+                            np.ones(hi - lo) if (closed and Ci is not None) else None))
+            elif sched_i == SchedStrategy.DPS:
+                w_i = w[i, :].copy()
+                w_sum = np.sum(w_i)
+                if w_sum > 0:
+                    w_i = w_i / w_sum
+                wv = np.zeros(hi - lo)
+                for k in range(K):
+                    if enabled[i, k]:
+                        a0 = q_indices[i, k] - lo
+                        wv[a0:a0 + Kic[i, k]] = w_i[k]
+                ops.append(('dps', lo, hi, nservers[i], sig[i], lldrow, Ci, wv))
+            elif sched_i == SchedStrategy.GPS:
+                if nservers[i] > 1:
+                    return None
+                blocks = []
+                for k in range(K):
+                    if enabled[i, k]:
+                        a0 = q_indices[i, k]
+                        blocks.append((k, slice(a0, a0 + Kic[i, k]),
+                                       slice(a0 - lo, a0 - lo + Kic[i, k])))
+                ops.append(('gps', lo, hi, lldrow, Ci, blocks, w[i, :]))
+            else:
+                return None
+
+        def factors(x):
+            rates = np.array(x, dtype=float, copy=True)
+            n = len(rates)
+            for op in ops:
+                kind = op[0]
+                if kind == 'ps':
+                    _, lo, hi, c, s2, lldrow, Ci, closed, ones = op
+                    ni = float(_add_reduce(x[lo:hi]))
+                    if closed and ni > 0:
+                        h, dh = capacity_closure(ni, c, s2, lldrow, False)
+                        if Ci is None:
+                            rates[lo:hi] = x[lo:hi] / ni * h
+                        else:
+                            s, cn = share_closure(x[lo:hi], ones, Ci, want_cov=True)
+                            rates[lo:hi] = project_rate(s * h + dh * cn, x[lo:hi],
+                                                        lldrow is None, h)
+                    elif ni > c:
+                        rates[lo:hi] = x[lo:hi] / ni * c
+                elif kind == 'ext':
+                    _, idx_ini, idx_end = op
+                    if idx_ini < n:
+                        rates[idx_ini] = 1.0 - _add_reduce(x[idx_ini + 1:idx_end])
+                elif kind == 'inf':
+                    _, lo, hi, c, s2, lldrow = op
+                    ni = float(_add_reduce(x[lo:hi]))
+                    if ni > 0:
+                        h, _ = capacity_closure(ni, c, s2, lldrow, True)
+                        rates[lo:hi] = x[lo:hi] / ni * h
+                elif kind == 'dps':
+                    _, lo, hi, c, s2, lldrow, Ci, wv = op
+                    xi = float(_add_reduce(x[lo:hi]))
+                    if xi > 0 and float(wv @ x[lo:hi]) > 0:
+                        psi, dpsi = capacity_closure(xi, c, s2, lldrow, False)
+                        s, cn = share_closure(x[lo:hi], wv, Ci, want_cov=True)
+                        rates[lo:hi] = project_rate(s * psi + dpsi * cn, x[lo:hi],
+                                                    lldrow is None, psi)
+                else:  # gps
+                    _, lo, hi, lldrow, Ci, blocks, wrow = op
+                    xk = np.zeros(K)
+                    vk = np.zeros(K)
+                    for k, blk, loc in blocks:
+                        xk[k] = float(_add_reduce(x[blk]))
+                        if Ci is not None:
+                            vk[k] = max(0.0, float(np.sum(np.asarray(Ci)[loc, loc])))
+                    sk = gps_share(xk, wrow, vk)
+                    a = 1.0
+                    if lldrow is not None:
+                        aa, _ = lld_scaling(lldrow, float(_add_reduce(x[lo:hi])))
+                        a = float(aa[0])
+                    for k, blk, _loc in blocks:
+                        if xk[k] > 0:
+                            rates[blk] = x[blk] / xk[k] * sk[k] * a
+            return rates
+        return factors
+
     def _ode_rate_factors(
         self, x: np.ndarray, M: int, K: int, enabled: np.ndarray,
         q_indices: np.ndarray, Kic: np.ndarray, nservers: np.ndarray,
@@ -1466,7 +1615,7 @@ class ClosingMethod:
                 # carries the idle server, so the shares sum to
                 # 1 - P(station empty) by design.
                 if nservers[i] > 1:
-                    raise ValueError('Multi-server GPS stations are not supported yet.')
+                    raise LineUnsupportedValueError('Multi-server GPS stations are not supported yet.', error_id='LINE:unsupported:MultiServer')
                 lo = q_indices[i, 0]
                 hi = q_indices[i, K - 1] + Kic[i, K - 1] if K > 0 else lo
                 xk = np.zeros(K)
@@ -1584,17 +1733,9 @@ class ClosingMethod:
         UNt = {}
         TNt = {}
         if xvec_t is not None and np.ndim(xvec_t) == 2 and xvec_t.shape[0] > 1:
-            nt = xvec_t.shape[0]
-            Qtr = np.zeros((nt, M, K))
-            Utr = np.zeros((nt, M, K))
-            Ttr = np.zeros((nt, M, K))
-            for it in range(nt):
-                xq, xu, _, xt = self._metrics_from_state(
-                    np.maximum(xvec_t[it, :], 0.0), M, K, Mu, Phi, nservers,
-                    sched, schedparam, q_indices, Kic)
-                Qtr[it] = xq
-                Utr[it] = xu
-                Ttr[it] = xt
+            Qtr, Utr, Ttr = self._metrics_from_states(
+                np.maximum(xvec_t, 0.0), M, K, Mu, Phi, nservers,
+                sched, schedparam, q_indices, Kic)
             for i in range(M):
                 for k in range(K):
                     QNt[(i, k)] = Qtr[:, i, k]
@@ -1602,6 +1743,74 @@ class ClosingMethod:
                     TNt[(i, k)] = Ttr[:, i, k]
 
         return QN, UN, RN, TN, QNt, UNt, TNt
+
+    def _metrics_from_states(
+        self, X: np.ndarray, M: int, K: int, Mu: List, Phi: List,
+        nservers: np.ndarray, sched: List, schedparam: np.ndarray,
+        q_indices: np.ndarray, Kic: np.ndarray
+    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """`_metrics_from_state` over every row of X at once: (QNt, UNt, TNt), each (nt, M, K).
+
+        The same branches, taken per (station, class, phase) and vectorized over
+        time. Called once per time point, the scalar map was ~37% of a fork-join
+        closing solve: the fixed point runs iter_max windows per pass and each
+        pass re-evaluates the whole trajectory (BUG-100).
+        """
+        nt, n = X.shape
+        Q = np.zeros((nt, M, K))
+        for i in range(M):
+            for k in range(K):
+                shift = q_indices[i, k]
+                n_phases = Kic[i, k]
+                if n_phases > 0 and shift + n_phases <= n:
+                    Q[:, i, k] = np.sum(X[:, shift:shift + n_phases], axis=1)
+            if sched[i] == SchedStrategy.EXT:
+                Q[:, i, :] = 0.0
+        T = np.zeros((nt, M, K))
+        U = np.zeros((nt, M, K))
+        for i in range(M):
+            delay = sched[i] == SchedStrategy.INF
+            xi = np.sum(Q[:, i, :], axis=1)
+            pos = xi > 0
+            safe_xi = np.where(pos, xi, 1.0)
+            if delay:
+                rf = None
+            elif sched[i] == SchedStrategy.EXT:
+                rf = np.ones(nt)
+            elif sched[i] in (SchedStrategy.PS, SchedStrategy.FCFS, SchedStrategy.SIRO):
+                rf = np.where(pos, np.minimum(xi, nservers[i]) / safe_xi, 0.0)
+            elif sched[i] == SchedStrategy.DPS:
+                w = schedparam[i, :]
+                wxi = Q[:, i, :] @ w
+                okw = pos & (wxi > 0)
+                safe_w = np.where(okw, wxi, 1.0)
+            else:
+                rf = np.zeros(nt)
+            for k in range(K):
+                if Mu[i][k] is None or Phi[i][k] is None:
+                    continue
+                if sched[i] == SchedStrategy.DPS:
+                    rf = np.where(okw, w[k] / safe_w * np.minimum(xi, nservers[i]), 0.0)
+                shift = q_indices[i, k]
+                for f in range(Kic[i, k]):
+                    if f >= len(Mu[i][k]) or f >= len(Phi[i][k]):
+                        continue
+                    idx = shift + f
+                    if idx >= n:
+                        continue
+                    mu_f = Mu[i][k][f]
+                    phi_f = Phi[i][k][f]
+                    x_f = X[:, idx]
+                    if not delay and sched[i] == SchedStrategy.EXT and f == 0:
+                        x_f = 1.0 - np.sum(X[:, shift + 1:shift + Kic[i, k]], axis=1)
+                    xs = x_f * mu_f if delay else x_f * mu_f * rf
+                    T[:, i, k] += xs * phi_f
+                    if mu_f != 0:
+                        U[:, i, k] += np.where(xs > 0, xs / mu_f if mu_f else 0.0, 0.0)
+            if not delay and nservers[i] > 0:
+                U[:, i, :] = U[:, i, :] / nservers[i]
+        U = np.minimum(U, Q)
+        return Q, U, T
 
     def _metrics_from_state(
         self, x_final: np.ndarray, M: int, K: int, Mu: List, Phi: List,

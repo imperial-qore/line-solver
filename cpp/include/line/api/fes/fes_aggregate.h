@@ -216,7 +216,7 @@ FesAggregateResult<T> fes_aggregate(const qn::NetworkStruct<T>& sn,
             if (st.cap > 0.0 && std::isfinite(st.cap))
                 fesModel.set_capacity(nd, static_cast<int>(st.cap));
         } else {
-            throw InputError("aggregateFES: unsupported station type in the complement");
+            throw InputError(ErrorKind{"Argument"}, "aggregateFES: unsupported station type in the complement");
         }
         complementNode[i] = nd;
     }

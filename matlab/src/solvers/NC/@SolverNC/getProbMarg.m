@@ -24,13 +24,8 @@ end
 % Get network structure
 sn = self.getStruct;
 
-if isfield(self.options,'lang') && strcmp(self.options.lang,'cpp')
-    if isa(node, 'Node')
-        istCpp = sn.nodeToStation(node.index);
-    else
-        istCpp = node;
-    end
-    [Pmarg, logPmarg] = CPPLINE.probMarg(self.name, self.model, self.options, istCpp);
+[served, Pmarg, logPmarg] = LineBackend.serve(self, 'ncGetProbMarg', node);
+if served
     return
 end
 
@@ -53,7 +48,7 @@ end
 % Get population and class information
 N = sn.njobs;
 if ~all(isfinite(N))
-    line_error(mfilename, 'getProbMarg not yet implemented for models with open classes.');
+    line_error('LINE:unsupported:OpenClass', mfilename, 'getProbMarg not yet implemented for models with open classes.');
 end
 
 R = sn.nclasses;  % Number of classes

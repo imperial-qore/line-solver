@@ -62,6 +62,17 @@ for r=1:size(self.servt_classes_updmap,1)
         self.tput(aidx) = self.results{end,layerIdx}.TN(nodeidx,classidx);
     end
 
+    % A host layer holding every replica of the task spreads its class evenly
+    % over the host's identical replica stations, and what was read is one of
+    % them: the residence and rate are the sum over all (BUG-110)
+    if aidx > lqn.ashift && lqn.parent(lqn.parent(aidx)) == idx
+        hrep = self.hostAllReplicaTasks(lqn.parent(aidx));
+        if hrep > 1
+            self.residt(aidx) = hrep * self.residt(aidx);
+            self.tput(aidx) = hrep * self.tput(aidx);
+        end
+    end
+
     % see _kb/06-solver-catalog.md (LN section) for rationale
     zt_act = lqn_act_thinktime(lqn, aidx);
     if zt_act > 0
@@ -285,6 +296,7 @@ end
 % see _kb/06-solver-catalog.md (LN section) for rationale
 self.joint = zeros(lqn.nidx,1);
 joint_excess = zeros(lqn.nidx,1);
+joint_tail = zeros(lqn.nidx,1); % straggler time after a quorum join replies
 % PRE_AND marks the branch tails, not the join target, so the joins are the activities
 % whose predecessors carry that mark.
 branchtails = find(lqn.actpretype == ActivityPrecedenceType.PRE_AND)';
@@ -326,6 +338,10 @@ for aidx = joinedacts
     % Branch times are taken as exponential, so the variance is the square of the mean.
     self.joint(aidx) = fj_quorum_moments(branch_times, branch_times.^2, quorum);
     joint_excess(aidx) = self.joint(aidx) - sum(branch_times);
+    if quorum < nbranches
+        % The n-k stragglers still hold the thread until the LAST branch ends: a phase-2 tail.
+        joint_tail(aidx) = max(0, fj_quorum_moments(branch_times, branch_times.^2, nbranches) - self.joint(aidx));
+    end
 end
 
 % then resolve the entry servt summing up these contributions
@@ -357,20 +373,31 @@ for eidx = (lqn.eshift+1):(lqn.eshift+lqn.nentries)
         end
     end
     entry_servt(eidx) = max(entry_servt(eidx), 0);
+    % The quorum tail lengthens the thread's holding time but not the caller's wait
+    % (ln_has_quorum_tail switched hasPhase2 on for it).
+    for aidx = reshape(find(joint_tail > 0), 1, [])
+        if self.servtmatrix(eidx, aidx) > 0
+            entry_servt(eidx) = entry_servt(eidx) + joint_tail(aidx);
+            entry_servt_ph2(eidx) = entry_servt_ph2(eidx) + joint_tail(aidx);
+        end
+    end
 end
 
-% A SetupTask's cold start is charged HERE, to the entry, and with the
-% probability that the thread was actually found powered down. It is not host
+% A SetupTask's cold start is charged HERE, to the entry. It is not host
 % demand, so it does not belong to any activity's residence -- reporting it there
 % put RespT(A2) at 1.29479 against 0.333178 from LDES on lqn_setup, the bare
-% demand. The probability is the same closure method 'srvn.ph' uses (phSetupProb):
-% a thread released at a reply powers off only if its delay-off countdown D
-% expires before the next request, so p = E[I]/(E[I]+d), and admission takes an
-% ACTIVE thread before waking a sleeping one, so the pool that cycles is
-% max(1,b) threads at offered load b. Charging the FULL setup mean every time,
-% which the open QBD decomposition did, ran lqn_setup 12.67% below LDES.
+% demand. The charge is the extra response time of the task's thread pool as an
+% M/M/k with setup and delayed-off servers (lqn_setup_charge), computed ONCE per
+% task from the base service of a request, the sum of its entries' services
+% before any charge, and stored for updateThinkTimes and phSetupProb.
+charge = zeros(lqn.nidx, 1);
+eall = (lqn.eshift+1):(lqn.eshift+lqn.nentries);
+for tidx = reshape(unique(full(lqn.parent(eall))), 1, [])
+    eidxs = eall(full(lqn.parent(eall)) == tidx);
+    charge(tidx) = lqn_setup_charge(self, lqn, tidx, sum(entry_servt(eidxs)));
+end
 for eidx = (lqn.eshift+1):(lqn.eshift+lqn.nentries)
-    entry_servt(eidx) = entry_servt(eidx) + lqn_setup_charge(self, lqn, lqn.parent(eidx));
+    entry_servt(eidx) = entry_servt(eidx) + charge(lqn.parent(eidx));
 end
 
 % see _kb/06-solver-catalog.md (LN section) for rationale
@@ -498,8 +525,14 @@ for r=1:size(self.call_classes_updmap,1)
     end
 end
 
-% see _kb/06-solver-catalog.md (LN section) for rationale
-if self.hasPhase2
+% see _kb/06-solver-catalog.md (LN section) for rationale. Under srvn layering
+% the callee's layer already serves residt (updateLayers), so the response read
+% from it is residt plus the callee's queueing and must stand: overriding it with
+% a residt computed before updatePopulations charges the caller a value the
+% callee no longer serves (BUGS.md BUG-103).
+flatLayering = isfield(self.options.config,'layering') && ...
+    any(strcmpi(self.options.config.layering, {'flat','squashed'}));
+if self.hasPhase2 && (flatLayering || it == 1)
     for cidx = 1:lqn.ncalls
         if lqn.calltype(cidx) ~= CallType.SYNC
             continue;

@@ -739,11 +739,6 @@ public class DaeAnalyzer extends ClosingAndStateDepMethodsAnalyzer {
     }
 
     /**
-     * The largest {@code row x} the population can produce, ignoring the coupling.
-     * An upper bound is what is wanted: too loose only costs a constraint that stays
-     * inactive, while too tight would discard a cap that does bind.
-     */
-    /**
      * The coordinates the immediate reduction folded away, where the reduced drift
      * holds no mass and no event lands.
      *
@@ -765,6 +760,11 @@ public class DaeAnalyzer extends ClosingAndStateDepMethodsAnalyzer {
         return gone;
     }
 
+    /**
+     * The largest {@code row x} the population can produce, ignoring the coupling.
+     * An upper bound is what is wanted: too loose only costs a constraint that stays
+     * inactive, while too tight would discard a cap that does bind.
+     */
     private static double reach(double[] row, int[] coordClass, int[] coordStation,
                                 Matrix njobs, int K, int nstate) {
         double total = 0;
@@ -1986,15 +1986,11 @@ public class DaeAnalyzer extends ClosingAndStateDepMethodsAnalyzer {
         // become equations. Each pass is a complete simultaneous solve, so the
         // loop iterates over WHICH caps bind, not over the closure.
         //
-        // ONE MULTIPLIER PER ACTIVE ROW, not per region. A region's waiting room
-        // used to carry a single drain rate, so two caps of one region were two
-        // equalities against one control and the case was refused by name. A room
-        // gated by several active rows now drains at the harmonic composition of
+        // ONE MULTIPLIER PER ACTIVE ROW, not per region: a single drain rate per
+        // room would make two caps of one region two equalities against one control.
+        // A room gated by several active rows drains at the harmonic composition of
         // their rates and a held cap composes as a product of fractions.
         //
-        // THE SET IS WARM-STARTED FROM THE SEED, not empty. An empty start asks for
-        // the UNCONSTRAINED fixed point first, and there are models where that point
-        // does not exist: an overloaded M/M/1/K has no equilibrium without its cap.
         // THE SET STARTS EMPTY, and the first pass therefore asks for the
         // UNCONSTRAINED fixed point -- which is what makes the answer of a model
         // whose caps bind independent of how far outside the seed happened to land.

@@ -102,7 +102,7 @@ for act=1:A
                     end
                 end
                 if ~isempty(enabled_next_states{act}{isf_p})
-                    if sn.isstatedep(node_a{act},3)
+                    if sn.isstatedep(node_a{act},3) && isa(sync{act}.passive{1}.prob,'function_handle') % per sync, not per node
                         prob_sync_p{act} = sync{act}.passive{1}.prob(cur_state, enabled_next_states{act}); %state-dependent
                     else
                         prob_sync_p{act} = sync{act}.passive{1}.prob;
@@ -126,7 +126,7 @@ for act=1:A
                         % simulate also self-loops as we need to log them
                         %if any(~cellfun(@isequal,new_state{act},cur_state))
                         if node_p{act} < local && ~sn.csmask(class_a{act}, class_p{act}) && sn.nodetype(node_p{act})~=NodeType.Source && (rate_a{act}(ia) * prob_sync_p{act} >0)
-                            line_error(mfilename,sprintf('Error: state-dependent routing at node %d (%s) violates the class switching mask (node %d -> node %d, class %d -> class %d).', node_a{act}, sn.nodenames{node_a{act}}, node_a{act}, node_p{act}, class_a{act}, class_p{act}));
+                            line_error('LINE:input:Model', mfilename,sprintf('Error: state-dependent routing at node %d (%s) violates the class switching mask (node %d -> node %d, class %d -> class %d).', node_a{act}, sn.nodenames{node_a{act}}, node_a{act}, node_p{act}, class_a{act}, class_p{act}));
                         end
                         % derived tags of this arc, weighted like enabled_rates
                         % and written for every action, not only departures

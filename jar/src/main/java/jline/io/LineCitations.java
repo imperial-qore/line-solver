@@ -251,6 +251,30 @@ public final class LineCitations {
         add("m3pp_superpos", "casale2016m3a",
             "G. Casale, A. Sansottera, P. Cremonesi, \"Compact Markov-Modulated Models for Multiclass Trace Fitting\", Eur. J. Oper. Res. 255(3), 2016",
             "superposition of one second-order M3PP per class");
+        add("mixture.order1", "casale2016m3a",
+            "G. Casale, A. Sansottera, P. Cremonesi, \"Compact Markov-Modulated Models for Multiclass Trace Fitting\", Eur. J. Oper. Res. 255(3), 2016",
+            "mmap_compress: mixture of one APH(2) per class fitted to the backward moments");
+        add("mixture.order2", "casale2016m3a",
+            "G. Casale, A. Sansottera, P. Cremonesi, \"Compact Markov-Modulated Models for Multiclass Trace Fitting\", Eur. J. Oper. Res. 255(3), 2016",
+            "mmap_compress: mixture of one APH(2) per class pair fitted to the cross moments, keeping the two-step class transitions");
+        add("mamap2", "sansottera2013mamap",
+            "A. Sansottera, G. Casale, P. Cremonesi, \"Fitting Second-Order Acyclic Marked Markovian Arrival Processes\", Proc. IEEE/IFIP DSN, 2013",
+            "mmap_compress: MAMAP(2,m) fitted to moments, autocorrelation decay, forward and backward moments and class transitions");
+        add("mamap2.fb", "sansottera2013mamap",
+            "A. Sansottera, G. Casale, P. Cremonesi, \"Fitting Second-Order Acyclic Marked Markovian Arrival Processes\", Proc. IEEE/IFIP DSN, 2013",
+            "mmap_compress: MAMAP(2,m) fitted to moments, autocorrelation decay, forward and backward moments");
+        add("m3pp.exact_delta", "casale2016m3a",
+            "G. Casale, A. Sansottera, P. Cremonesi, \"Compact Markov-Modulated Models for Multiclass Trace Fitting\", Eur. J. Oper. Res. 255(3), 2016",
+            "mmap_compress: M3PP(2,m) fitted to the counting process with exact per-class variance differences");
+        add("m3pp.approx_delta", "casale2016m3a",
+            "G. Casale, A. Sansottera, P. Cremonesi, \"Compact Markov-Modulated Models for Multiclass Trace Fitting\", Eur. J. Oper. Res. 255(3), 2016",
+            "mmap_compress: M3PP(2,m) fitted to the counting process, per-class variance differences by least squares");
+        add("m3pp.approx_cov", "casale2016m3a",
+            "G. Casale, A. Sansottera, P. Cremonesi, \"Compact Markov-Modulated Models for Multiclass Trace Fitting\", Eur. J. Oper. Res. 255(3), 2016",
+            "mmap_compress: M3PP(2,2) fitted to the counting process and the class count covariance");
+        add("m3pp.approx_ag", "casale2016m3a",
+            "G. Casale, A. Sansottera, P. Cremonesi, \"Compact Markov-Modulated Models for Multiclass Trace Fitting\", Eur. J. Oper. Res. 255(3), 2016",
+            "mmap_compress: M3PP(2,m) fitted to the counting process and the per-class aggregate count variances");
         add("qna", "Whi83a",
             "W. Whitt, \"The Queueing Network Analyzer\", Bell Syst. Tech. J. 62, 1983",
             "two-moment decomposition of the open network, including the deterministic (round-robin) traffic split");
@@ -409,6 +433,9 @@ public final class LineCitations {
         add("ctmc.passage", "harr.knot02",
                 "P. G. Harrison and W. J. Knottenbelt, \"Passage Time Distributions in Large Markov Chains\", ACM SIGMETRICS Perf. Eval. Review 30(1), 2002",
                 "first passage time into a target state set: the transform of Eqs. 1-2 and the moment recursion of Eq. 3");
+        add("ctmc.passage.taboo", "BaiHHK03",
+                "C. Baier, B. Haverkort, H. Hermanns, J.-P. Katoen, \"Model-checking algorithms for continuous-time Markov chains\", IEEE Trans. Softw. Eng. 29(6), 2003",
+                "first passage into a target state set under a taboo set: the time-bounded until of CSL, by absorbing the target and taboo states and transient analysis of the rest");
         add("smp.passage", "harr.knot02",
                 "P. G. Harrison and W. J. Knottenbelt, \"Passage Time Distributions in Large Markov Chains\", ACM SIGMETRICS Perf. Eval. Review 30(1), 2002",
                 "semi-Markov first passage time: the kernel transform of Eqs. 4-5 and the u_i(r) moment recurrence of Eqs. 7-8");
@@ -644,6 +671,9 @@ public final class LineCitations {
         add("mvac", "CSL89",
             "A. E. Conway, E. de Souza e Silva, S. S. Lavenberg, \"Mean Value Analysis by Chain of Product Form Queueing Networks\", IEEE Trans. Computers 38(3), 1989",
             "exact mean value analysis by chain (SolverMVA method mvac)");
+        add("mvablo", "Aky88",
+            "I. F. Akyildiz, \"Mean Value Analysis for Blocking Queueing Networks\", IEEE Trans. Softw. Eng. 14(4), 1988",
+            "approximate MVA for closed networks with Blocking-After-Service (BAS): blocking time charged upstream of each full station, its own arrival term dropped");
         add("conv", "Sau83",
             "C. H. Sauer, \"Computational Algorithms for State-Dependent Queueing Networks\", ACM TOCS 1(1), 1983",
             "convolution with chain-dependent service rates");
@@ -892,6 +922,15 @@ public final class LineCitations {
         add("mam.setupdelayoff.closed", "Bis01",
             "W. Bischof, \"Analysis of M/G/1-queues with setup times and vacations under six different service disciplines\", Queueing Systems 39(4), 2001",
             "closed setup/delay-off server: the setup-with-close-down discipline in which an arrival during the close-down resumes the server without setup, solved on the FINITE level-dependent chain lambda(n) = (N-n)/Z rather than by a per-instance cold-start race");
+        add("mam.setupdelayoff.mmk", "gand.harc.adan10",
+            "A. Gandhi, M. Harchol-Balter, I. Adan, \"Server farms with setup costs\", Performance Evaluation 67(11), 2010",
+            "multi-server pool with setup and delayed-off servers (M/M/k/setup/delayedoff), solved exactly as a finite CTMC over its reachable states under the SetupTask admission rules: a warm idle server first, then one counting down its delay-off, else queue and wake one off server");
+        add("sync.faster", "German25",
+            "R. German, \"On Synchronous Approximations of Non-Markovian Processes with Dual Bounds\", EPEW, 2025",
+            "synchronized faster M/G/c/K model, every service shortened or kept, solved by its embedded Markov chain (lower bounds)");
+        add("sync.slower", "German25",
+            "R. German, \"On Synchronous Approximations of Non-Markovian Processes with Dual Bounds\", EPEW, 2025",
+            "synchronized slower M/G/c/K model, every service lengthened or kept by preemption or an extra phase, solved by its embedded Markov chain (upper bounds)");
         add("bgchain", "ChaHW75",
             "K. M. Chandy, U. Herzog, L. Woo, \"Parametric Analysis of Queuing Networks\", IBM J. Res. Dev. 19(1), 1975",
             "flow-equivalent aggregation of the untagged closed classes into the second class of the background modulating chain");
@@ -913,6 +952,12 @@ public final class LineCitations {
         add("mapphc", "AsmM01",
             "S. Asmussen, J. R. Moller, \"Calculation of the steady state waiting time distribution in GI/PH/c and MAP/PH/c queues\", Queueing Systems 37(1), 2001",
             "exact MAP/PH/c FCFS queue on the MULTISET configuration space of the busy servers, whose order is binomial(ms+c-1,c) rather than ms^c, and the phase-type waiting time it carries");
+        add("mapmapc", "AsmM01",
+            "S. Asmussen, J. R. Moller, \"Calculation of the steady state waiting time distribution in GI/PH/c and MAP/PH/c queues\", Queueing Systems 37(1), 2001",
+            "exact MAP/MAP/c FCFS queue with a CORRELATED service: the multiset chain over (current, landing) phase pairs, the service phase carried across successive services");
+        add("mmapmap1", "He12",
+            "Q.-M. He, \"Analysis of a continuous time SM[K]/PH[K]/1/FCFS queue: age process, sojourn times, and queue lengths\", J. Syst. Sci. Complex. 25(1), 2012",
+            "exact MMAP[K]/MAP[K]/1 FCFS queue with each class's service phase carried: the landing phase decided at arrival lifts it to MMAP[K']/PH[K']/1");
         add("mmapgk1", "He01",
             "Q.-M. He, \"The versatility of MMAP[K] and the MMAP[K]/G[K]/1 queue\", Queueing Systems 38(4), 2001",
             "per-type actual waiting times of the marked queue with class-dependent GENERAL service: Thm 4.1 workload transform, eq (4.4)-(4.5) and Thm 4.2 for the idle vector, Thm 5.1 for the per-type bias; single customer per arrival, his Special case 3.3");
@@ -1258,12 +1303,19 @@ public final class LineCitations {
         add("spnlp1.lower", "Liu98",
             "Z. Liu, \"Performance Analysis of Stochastic Timed Petri Nets Using Linear Programming Approach\", IEEE Trans. Software Engineering 24(11), 1998",
             "variant dropping the second-moment, covariance and Little's law constraints");
+        add("mlmc", "AndH11", "D. F. Anderson and D. J. Higham, \"Multi-level Monte Carlo for continuous time Markov chains, with applications in biochemical kinetics\", arXiv:1107.2181, 2011", "split-coupled tau-leap reward estimation and the exact terminal correction");
         add("ssa", "Gill77",
             "D. T. Gillespie, \"Exact stochastic simulation of coupled chemical reactions\", J. Phys. Chem. 81(25), 1977",
             "stochastic simulation of the Markov process sample path");
+        add("ssa.pdmp", "Davis84",
+            "M. H. A. Davis, \"Piecewise-deterministic Markov processes: a general class of non-diffusion stochastic models\", J. R. Stat. Soc. B 46(3):353-388, 1984",
+            "the sample path of a fluid stochastic Petri net: levels move deterministically between firings, guard crossings and bound hits are scheduled events, and a level-dependent hazard is integrated along the segment");
         add("firingdep", "AjmCB84",
             "M. Ajmone Marsan, G. Conte, G. Balbo, \"A class of generalized stochastic Petri nets for the performance evaluation of multiprocessor systems\", ACM TOCS 2(2), 1984",
             "marking-dependent transition firing rates (setFiringRateDependence)");
+        add("fluidflowdep", "HorKNT98",
+            "G. Horton, V. G. Kulkarni, D. M. Nicol, K. S. Trivedi, \"Fluid stochastic Petri nets: theory, applications, and solution techniques\", European J. Oper. Res. 105(1):184-201, 1998",
+            "marking-dependent fluid flow rates of a fluid stochastic Petri net (setFluidFlowDependence)");
         add("nrm", "And07",
             "D. F. Anderson, \"A modified next reaction method for simulating chemical systems with time dependent propensities and delays\", J. Chem. Phys. 127, 2007",
             "next-reaction method for the simulation");
@@ -1336,6 +1388,12 @@ public final class LineCitations {
         add("cache.spm.size", "CasG21",
             "G. Casale, N. Gast, \"Performance Analysis Methods for List-Based Caches With Non-Uniform Access\", IEEE/ACM Trans. Networking 29(2), 2021",
             "cost-capped normalizing constant recursion whose size-tilted saddle point the ray expansion approximates, with the shadow price of each per-list cost cap");
+        add("retrieval.fpi", "SalMAC27",
+            "R. Sala, A. Marin, D. Ardagna, G. Casale, \"Exact Analysis of List-Based Caches with Delayed Hits\", ACM SIGMETRICS, 2027",
+            "fixed-point heuristic for delayed-hit cache probabilities and the retrieval latency");
+        add("retrieval.exact", "SalMAC27",
+            "R. Sala, A. Marin, D. Ardagna, G. Casale, \"Exact Analysis of List-Based Caches with Delayed Hits\", ACM SIGMETRICS, 2027",
+            "exact normalizing constant of the cache with delayed hits and its hit/miss/delayed-hit probabilities");
         add("asy", "GastH16",
                 "N. Gast, B. Van Houdt, \"Transient and steady-state regime of a family of list-based cache replacement algorithms\", Queueing Syst. 83, 2016",
                 "leading-order (unrefined) mean-field limit in which each list deterministically holds its m most popular items, solved as a rank-threshold fixed point on the miss probabilities");
@@ -1414,6 +1472,15 @@ public final class LineCitations {
         add("dae.petri.invariants", "BalsamoMS20",
                 "S. Balsamo, A. Marin, I. Stojic, \"Computation of the normalising constant for product-form models of distributed systems with synchronisation\", Future Generation Computer Systems 111:475-490, 2020",
                 "the P-invariants (S-invariants) of the incidence matrix, the conserved quantities the DAE states as constraints; SPN_SINVARIANTS computes the integral basis of the same space");
+        add("dae.petri.fspn", "HorKNT98",
+                "G. Horton, V. G. Kulkarni, D. M. Nicol, K. S. Trivedi, \"Fluid stochastic Petri nets: theory, applications, and solution techniques\", European J. Oper. Res. 105(1):184-201, 1998",
+                "the fluid places, flow rates, guards and impulses a fluid stochastic Petri net adds to the marking: a level moved by the transitions that run and read by the ones that fire");
+        add("dae.petri.hybrid", "Bortolussi11",
+                "L. Bortolussi, \"Hybrid limits of continuous time Markov chains\", Proc. QEST 2011, IEEE, pp. 3-12",
+                "the hybrid mean-field limit of a net with discrete and continuous components, which the fluid levels and the closed token marking are solved as together");
+        add("dae.petri.boundary", "Harrison85",
+                "J. M. Harrison, \"Brownian Motion and Stochastic Flow Systems\", Wiley, 1985",
+                "the stationary law of a Brownian motion reflected on [0, B], which options.config.fluid_boundary='diffusion' reports in place of a level the fixed point pins to a bound");
 
         add("minnormal.network", "PendM17",
             "J. Pender, W. A. Massey, \"Approximating and stabilizing dynamic rate Jackson networks with abandonment\", Prob. Eng. Inf. Sci. 31(1), 2017",
@@ -1494,7 +1561,10 @@ public final class LineCitations {
             "exact series-parallel reduction of an activity graph into one phase-type entry service law");
         add("srvn.ph.setup", "gand.harc.adan10",
             "A. Gandhi, M. Harchol-Balter, I. Adan, \"Server farms with setup costs\", Performance Evaluation 67(11), 2010",
-            "a SetupTask under srvn.ph: the cold start a powered-down thread pays is prefixed to the composed entry law as the phase-type mixture p*(setup THEN entry) + (1-p)*entry, with p the probability the delay-off countdown expired first");
+            "a SetupTask under srvn.ph: the cold start a powered-down thread pays is prefixed to the composed entry law as the phase-type mixture p*(setup THEN entry) + (1-p)*entry, with p the srvn.setup charge over the setup mean");
+        add("srvn.setup", "gand.harc.adan10",
+            "A. Gandhi, M. Harchol-Balter, I. Adan, \"Server farms with setup costs\", Performance Evaluation 67(11), 2010",
+            "a SetupTask under SolverLN: the task's thread pool is the M/M/k with setup and delayed-off servers, and the cold start is charged to the entry as the extra service S'-S at which a plain M/M/k answers in that pool's response time");
         add("flat.ph", "sahn.triv87",
             "R. A. Sahner, K. S. Trivedi, \"Performance and Reliability Analysis Using Directed Acyclic Graphs\", IEEE TSE 13(10), 1987",
             "squashed layering with the composed encoding: the same single submodel as flat.cs, but each activity graph reduced by the exact series-parallel reduction into one phase-type entry service law, so a caller visits a server once per invocation");
@@ -1534,6 +1604,36 @@ public final class LineCitations {
         add("lqn_balance_equations.layers", "RolS95",
             "J. A. Rolia, K. C. Sevcik, \"The Method of Layers\", IEEE TSE 21(8), 1995",
             "the layered decomposition the relations are stated over: which surrogate delay closes a task's cycle, and the utilization the layer above imputes to it");
+        add("lqn_export_nlp", "CasPW15",
+            "G. Casale, J. F. Perez, W. Wang, \"QD-AMVA: Evaluating Systems with Queue-Dependent Service Requirements\", IFIP PERFORMANCE, 2015",
+            "the congestion law the exported program is built on and the arrival-instant queue-length estimate it is stated over: a station served at rate r_i(n) with n jobs present, which carries multiservers and load-dependent rates with no clamp, over an arrival estimate linear in the queue lengths and so bilinear against a service time");
+        add("lqn_export_nlp.layers", "RolS95",
+            "J. A. Rolia, K. C. Sevcik, \"The Method of Layers\", IEEE TSE 21(8), 1995",
+            "the layered decomposition the exported program is stated over: entry service composed of host time plus the response times of the calls it dispatches");
+        add("lqn_export_nlp.fork", "Thomasian14",
+            "A. Thomasian, \"Analysis of Fork/Join and Related Queueing Systems\", ACM Comput. Surv. 47(2), 2014",
+            "the closure export_nlp(fork='exp') prices an AND-fork by: the entry is held for the largest order statistic of its concurrent branches, taken as exponential with the means the program solves for, since E[max] is not a function of the branch means alone and the program carries no branch shape of its own");
+        add("lqn_export_nlp.little", "Little1961",
+            "J. D. C. Little, \"A Proof for the Queuing Formula: L = lambda W\", Operations Research 9(3), 1961",
+            "the bilinear products forming the objective: queue lengths and busy threads as rate times time");
+        add("ln.nlp", "CasPW15",
+            "G. Casale, J. F. Perez, W. Wang, \"QD-AMVA: Evaluating Systems with Queue-Dependent Service Requirements\", IFIP PERFORMANCE, 2015",
+            "the congestion law SolverLN method='nlp' roots and the arrival-instant queue-length estimate it is stated over: no layer decomposition and no fixed point between submodels, but every station served at rate r_i(n) with n jobs present, which carries multiservers and declared load-dependent rates with no clamp, over an arrival estimate taken per calling task");
+        add("ln.nlp.layers", "RolS95",
+            "J. A. Rolia, K. C. Sevcik, \"The Method of Layers\", IEEE TSE 21(8), 1995",
+            "the layered composition method='nlp' writes as linear constraints: entry service as host time plus the response times of the calls it dispatches, and a task's threads as a closed cycle");
+        add("ln.nlp.fork", "Thomasian14",
+            "A. Thomasian, \"Analysis of Fork/Join and Related Queueing Systems\", ACM Comput. Surv. 47(2), 2014",
+            "what config['nlp_fork']='exp' adds to method='nlp': a forking entry composes by E[max] over its concurrent branches instead of by their sum, under an exponential-branch assumption, while the thread-seconds its pool is occupied for stay additive");
+        add("ln.nlp.little", "Little1961",
+            "J. D. C. Little, \"A Proof for the Queuing Formula: L = lambda W\", Operations Research 9(3), 1961",
+            "the bilinear residuals method='nlp' minimises to zero: queue lengths and busy threads as rate times time");
+        add("ln.warmstart.nlp", "CasPW15",
+            "G. Casale, J. F. Perez, W. Wang, \"QD-AMVA: Evaluating Systems with Queue-Dependent Service Requirements\", IFIP PERFORMANCE, 2015",
+            "the starting point config['warmstart']='nlp' writes onto the layered iterate: service, residence, throughput, utilization and the surrogate client delays read off the program's solution instead of off the bare host demands, which starts the fixed point past the plateau iter_min exists to protect and so lifts that floor");
+        add("ln.warmstart.mol", "RolS95",
+            "J. A. Rolia, K. C. Sevcik, \"The Method of Layers\", IEEE TSE 21(8), 1995",
+            "the starting point config['warmstart']='mol' writes onto the layered iterate: lqn_mol's converged service, residence, call and busy-thread state, translated into the surrogate client delays SolverLN maintains, which starts the fixed point past the plateau iter_min exists to protect and so lifts that floor");
         add("ln.dec", "FraAWDD09",
             "G. Franks, T. Al-Omari, M. Woodside, O. Das, S. Derisavi, \"Enhanced Modeling and Solution of Layered Queueing Networks\", IEEE TSE 35(2), 2009",
             "enhanced decomposition of the layers");
@@ -1558,12 +1658,21 @@ public final class LineCitations {
         add("env.meancov", "ko.pend17",
             "Y. M. Ko, J. Pender, \"Diffusion limits for the (MAP_t/Ph_t/inf)^N queueing network\", Oper. Res. Lett. 45(3), 2017",
             "second-moment coupling across environment stages: each stage's exit mean and covariance seed the next stage's mean and covariance ODEs, which are the fluid and diffusion limits this paper derives");
+        add("env.smp", "asan.ea20",
+            "A. Asanjarani, B. Liquet, Y. Nazarathy, \"Estimation of semi-Markov multi-state models: a comparison of the sojourn times and transition intensities approaches\", arXiv:2005.14462, 2020",
+            "exact semi-Markov coupling of the environment: the embedded jump chain and mean holding time of each stage, and the exit metrics resolved by destination, from the cumulative incidence functions of its arcs, read as competing latent clocks (transition intensities) or as a kernel of jump probabilities and conditional sojourn laws");
+        add("infer.smp", "asan.ea20",
+            "A. Asanjarani, B. Liquet, Y. Nazarathy, \"Estimation of semi-Markov multi-state models: a comparison of the sojourn times and transition intensities approaches\", arXiv:2005.14462, 2020",
+            "maximum-likelihood fit of a semi-Markov multi-state model under the sojourn-time and the transition-intensity parameterizations, with proportional-hazards covariates, and the conversions between the two hazard functions");
         add("map2renv", "neut79",
             "M. F. Neuts, \"A Versatile Markovian Point Process\", Journal of Applied Probability 16(4), 1979",
             "the (D0,D1) modulating chain that the environment stages are frozen from");
         add("env.dec", "Cou77",
             "P. J. Courtois, \"Decomposability: Queueing and Computer System Applications\", Academic Press, 1977",
             "quasi-stationary (slow-environment) limit in which each stage is solved in its own steady state");
+        add("env.occupation", "Mey80",
+            "J. F. Meyer, \"On Evaluating the Performability of Degradable Computing Systems\", IEEE Transactions on Computers C-29(8), 1980",
+            "stages solved in steady state and weighted by their expected occupation over a horizon or until absorption");
         add("env.avg", "yin.zhan98",
             "G. G. Yin, Q. Zhang, \"Continuous-Time Markov Chains and Applications: A Singular Perturbation Approach\", Springer, 1998",
             "rate-averaged (fast-environment) limit in which the modulated rates are replaced by their stationary average");
@@ -1695,6 +1804,17 @@ public final class LineCitations {
         add("aoi_lcfss_gim1", "InoMTT19",
             "Y. Inoue, H. Masuyama, T. Takine, T. Tanaka, \"A General Formula for the Stationary Distribution of the Age of Information and Its Application to Single-Server Queues\", IEEE Trans. Inf. Theory 65(12), 2019",
             "mean, peak and transform of the age of information of the non-preemptive LCFS GI/M/1 queue without discarding (Thm. 35(iv), Cor. 36(iv))");
+
+        // Workflow nets (api/wfn)
+        add("wfn_soundness", "Van98",
+            "W. M. P. van der Aalst, \"The Application of Petri Nets to Workflow Management\", J. Circuits Syst. Comput. 8(1), 1998",
+            "WF-net definition and soundness (option to complete, proper completion, no dead transitions) decided on the reachability graph");
+        add("wfn_cycletime", "AjmCB84",
+            "M. Ajmone Marsan, G. Conte, G. Balbo, \"A Class of Generalized Stochastic Petri Nets for the Performance Evaluation of Multiprocessor Systems\", ACM Trans. Comput. Syst. 2(2), 1984",
+            "elimination of vanishing markings that turns the single-case reachability graph into the absorbing CTMC of the cycle time");
+        add("wfn_reduction", "Mur89",
+            "T. Murata, \"Petri Nets: Properties, Analysis and Applications\", Proc. IEEE 77(4), 1989",
+            "series and parallel reduction rules behind the block-structure test, toWorkflow and the fork-join compilation");
     }
 
     /**

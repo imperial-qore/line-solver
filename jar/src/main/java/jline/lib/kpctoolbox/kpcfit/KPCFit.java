@@ -538,8 +538,8 @@ public final class KPCFit {
                 );
                 xparamset.add(result.getPoint());
                 fset.add(result.getValue());
-            } catch (Exception e) {
-                // Skip failed runs
+            } catch (org.apache.commons.math3.exception.MathIllegalStateException e) {
+                // this start hit the simplex evaluation/iteration cap: skip it, the other starts still apply
             }
         }
 
@@ -763,8 +763,8 @@ public final class KPCFit {
                     fBest = result.getValue();
                     xBest = result.getPoint();
                 }
-            } catch (Exception e) {
-                // Skip failed runs
+            } catch (org.apache.commons.math3.exception.MathIllegalStateException e) {
+                // this start hit the simplex evaluation/iteration cap: skip it, the other starts still apply
             }
         }
 

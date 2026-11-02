@@ -58,7 +58,7 @@ namespace mva {
 template <class T>
 MvaSolution<T> solver_rqt(const qn::NetworkStruct<T>& L, const MvaOptions& opt) {
     if constexpr (!num_traits<T>::has_transcendental) {
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_rqt: robust queueing theory needs transcendental arithmetic (real exponents); "
             "rerun with --arith double or --arith real");
     } else {
@@ -70,14 +70,14 @@ MvaSolution<T> solver_rqt(const qn::NetworkStruct<T>& L, const MvaOptions& opt) 
     // the sentence that kept the row off the report.
     {
         const std::string rqt_reason = mva_single_class_open_reason(L, "rqt");
-        if (!rqt_reason.empty()) throw UnsupportedError(rqt_reason);
+        if (!rqt_reason.empty()) throw UnsupportedError(ErrorKind{"Model"}, rqt_reason);
     }
     const std::size_t M = L.nstations;
     for (std::size_t r = 0; r < L.nclasses; ++r)
         if (std::isfinite(L.classes[r].population))
-            throw UnsupportedError("solver_rqt: RQT supports open networks only (no closed classes)");
+            throw UnsupportedError(ErrorKind{"ClosedClass"}, "solver_rqt: RQT supports open networks only (no closed classes)");
     if (L.nof_stateful() != M)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Topology"},
             "solver_rqt: the reference indexes the stateful-indexed sn.rt with station indices, "
             "which is only correct when every stateful node is a station");
 
@@ -106,7 +106,7 @@ MvaSolution<T> solver_rqt(const qn::NetworkStruct<T>& L, const MvaOptions& opt) 
         if (isSource[i] && src == M) src = i;
     }
     if (src == M)
-        throw UnsupportedError("solver_rqt: RQT requires an open network with a Source station");
+        throw UnsupportedError(ErrorKind{"ClosedClass"}, "solver_rqt: RQT requires an open network with a Source station");
     std::vector<std::size_t> qstat;
     for (std::size_t i = 0; i < M; ++i)
         if (!isSource[i]) qstat.push_back(i);

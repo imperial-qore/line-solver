@@ -13,421 +13,271 @@ Key algorithms:
     pfqn_aql: Approximate queue lengths
 """
 
-from .mva import (
-    pfqn_mva,
-    pfqn_mva_ilock,
-    pfqn_mva_single_class,
-    pfqn_bs,
-    pfqn_aql,
-    pfqn_sqni,
-    pfqn_qli,
-    pfqn_fli,
-    pfqn_joint,
-    pfqn_jointmarg,
-)
+import importlib as _importlib
 
-from .cntol import (
-    pfqn_cntol,
-    is_cntol,
-)
-
-from .sens import (
-    pfqn_sens,
-    PfqnSens,
-)
-
-from .sens_mva import (
-    pfqn_sens_mva,
-    PfqnSensMva,
-)
-
-from .sens_mvaldmx import (
-    pfqn_sens_ldmx_ec,
-    pfqn_sens_mvaldmx,
-    PfqnSensMvaldmx,
-)
-
-from .sens_mom import (
-    pfqn_sens_mom,
-    PfqnSensMom,
-)
-
-from .sens_respt import (
-    pfqn_sens_respt,
-    PfqnSensRespt,
-)
-
-from .busyp import (
-    pfqn_busyp,
-)
-
-from .busyp_multiclass import (
-    pfqn_busyp_multiclass,
-)
-
-from .busyp_clw import (
-    pfqn_busyp_clw,
-)
-
-from .respt_ps import (
-    pfqn_respt_ps_moments,
-    PfqnResptPsMoments,
-)
-
-from .sens_linearizer import (
-    pfqn_sens_linearizer,
-    PfqnSensLinearizer,
-)
-
-from .momlin import (
-    pfqn_momlin,
-    PfqnMomlin,
-)
-
-from .qlen_moments import pfqn_qlen_joint_moments
-from .nc import (
-    pfqn_ca,
-    pfqn_is,
-    pfqn_nc,
-    pfqn_nc_resolved_method,
-    pfqn_panacea,
-    pfqn_propfair,
-    pfqn_ls,
-    pfqn_clw,
-    pfqn_clw_lld,
-    pfqn_perm,
-)
-
-from .qdamva import pfqn_qdamva
-from .qsa import (
-    pfqn_qsa,
-)
-
-from .lcp import (
-    pfqn_lcp,
-)
-
-from .chow import (
-    pfqn_chow,
-)
-
-from .pam import (
-    pfqn_pam,
-)
-
-from .clust import (
-    pfqn_clust,
-)
-
-from .dmlin import (
-    pfqn_dmlin,
-)
-
-from .linearizer import (
-    pfqn_linearizer,
-    pfqn_gflinearizer,
-    pfqn_egflinearizer,
-    SchedStrategy,
-)
-
-from .cftp import (
-    pfqn_cftp,
-)
-
-from .mvald import (
-    pfqn_mvald,
-    pfqn_mvams,
-    pfqn_mvams_ilock,
-)
-
-from .mixed import (
-    pfqn_mvamx,
-)
-
-from .bounds import (
-    pfqn_xzabalow,
-    pfqn_xzabaup,
-    pfqn_qzgblow,
-    pfqn_qzgbup,
-    pfqn_xzgsblow,
-    pfqn_xzgsbup,
-    pfqn_mwrbb,
-    pfqn_harel_bounds,
-    pfqn_harel_lb,
-    pfqn_harel_ub,
-)
-
-from .bound_hierarchies import (
-    pfqn_pbh,
-    pfqn_looping,
-    pfqn_pbk,
-    pfqn_bjbk,
-    pfqn_cbh,
-    pfqn_mcub,
-    pfqn_ssd,
-    pfqn_sib,
-    pfqn_ldbcmp,
-    pfqn_scb,
-    pfqn_scbgap,
-    pfqn_usumbound,
-    pfqn_minclasses,
-)
-
-from .explicit import (
-    pfqn_explicit,
-)
-from .explicit_ld import (
-    pfqn_explicit_ld,
-)
-from .rgf import (
-    pfqn_rgf,
-    pfqn_rgfmc,
-)
-
-from .gerasimov import (
-    pfqn_gerasimov,
-)
-
-from .nonintegral import (
-    pfqn_dnc,
-    pfqn_nintmva,
-)
-
-from .interval import (
-    pfqn_mva_interval,
-    PfqnMvaIntervalResult,
-)
-
-from .tay import (
-    pfqn_tay,
-)
-
-from .scat import (
-    pfqn_scat,
-)
-
-from .robustness import (
-    pfqn_hst,
-)
-
-from .sjn import (
-    pfqn_mvasjn,
-    pfqn_amvasjn,
-    SjnOptions,
-)
-from .marie import (
-    pfqn_marie,
-)
-
-from .asymptotic import (
-    pfqn_le,
-    pfqn_lekt,
-    pfqn_lekt_route,
-    pfqn_ble,
-    pfqn_aghq,
-    pfqn_cub,
-    pfqn_mci,
-    pfqn_grnmol,
-    pfqn_le_fpi,
-    pfqn_le_fpiZ,
-    pfqn_le_hessian,
-    pfqn_le_hessianZ,
-)
-
-from .ncld import (
-    pfqn_ncld,
-    pfqn_panaceald,
-    pfqn_ld_is,
-    pfqn_gld,
-    pfqn_gldsingle,
-    pfqn_lldsingle,
-    pfqn_lld,
-    pfqn_xia,
-    pfqn_mushift,
-    pfqn_comomrm_ld,
-    pfqn_fnc,
-    PfqnNcResult,
-    PfqnComomrmLdResult,
-    PfqnFncResult,
-)
-
-from .oi import (
-    pfqn_ncoi,
-    pfqn_ncjd,
-    pfqn_oi_fnc,
-    pfqn_oi_insvc,
-    pfqn_mvaoi,
-    pfqn_mvajd,
-    pfqn_mvaoi_marg,
-)
-
-from .clwjd import (
-    pfqn_clwoi,
-    pfqn_clwjd,
-)
-
-from .pas import (
-    pfqn_pas_is,
-    pfqn_pas_nc,
-    pas_placement,
-    pas_swap2order,
-)
-
-from .ncldmx import (
-    pfqn_ncldmx,
-    PfqnNcldmxResult,
-)
+_LAZY_SUBMODULES = {
+    # mva
+    'pfqn_mva': '.mva',
+    'pfqn_mva_ilock': '.mva',
+    'pfqn_mva_single_class': '.mva',
+    'pfqn_bs': '.mva',
+    'pfqn_aql': '.mva',
+    'pfqn_sqni': '.mva',
+    'pfqn_qli': '.mva',
+    'pfqn_fli': '.mva',
+    'pfqn_joint': '.mva',
+    'pfqn_jointmarg': '.mva',
+    # cntol
+    'pfqn_cntol': '.cntol',
+    'is_cntol': '.cntol',
+    # sens
+    'pfqn_sens': '.sens',
+    'PfqnSens': '.sens',
+    # sens_mva
+    'pfqn_sens_mva': '.sens_mva',
+    'PfqnSensMva': '.sens_mva',
+    # sens_mvaldmx
+    'pfqn_sens_ldmx_ec': '.sens_mvaldmx',
+    'pfqn_sens_mvaldmx': '.sens_mvaldmx',
+    'PfqnSensMvaldmx': '.sens_mvaldmx',
+    # sens_mom
+    'pfqn_sens_mom': '.sens_mom',
+    'PfqnSensMom': '.sens_mom',
+    # sens_respt
+    'pfqn_sens_respt': '.sens_respt',
+    'PfqnSensRespt': '.sens_respt',
+    # busyp
+    'pfqn_busyp': '.busyp',
+    'pfqn_busyp_multiclass': '.busyp_multiclass',
+    'pfqn_busyp_clw': '.busyp_clw',
+    # respt_ps
+    'pfqn_respt_ps_moments': '.respt_ps',
+    'PfqnResptPsMoments': '.respt_ps',
+    # sens_linearizer
+    'pfqn_sens_linearizer': '.sens_linearizer',
+    'PfqnSensLinearizer': '.sens_linearizer',
+    # momlin
+    'pfqn_momlin': '.momlin',
+    'PfqnMomlin': '.momlin',
+    # qlen_moments
+    'pfqn_qlen_joint_moments': '.qlen_moments',
+    # nc
+    'pfqn_ca': '.nc',
+    'pfqn_is': '.nc',
+    'pfqn_nc': '.nc',
+    'pfqn_nc_resolved_method': '.nc',
+    'pfqn_panacea': '.nc',
+    'pfqn_propfair': '.nc',
+    'pfqn_ls': '.nc',
+    'pfqn_clw': '.nc',
+    'pfqn_clw_lld': '.nc',
+    'pfqn_perm': '.nc',
+    # qdamva / qsa / lcp / chow / pam / clust / dmlin
+    'pfqn_qdamva': '.qdamva',
+    'pfqn_qsa': '.qsa',
+    'pfqn_lcp': '.lcp',
+    'pfqn_chow': '.chow',
+    'pfqn_mvablo': '.mvablo',
+    'pfqn_pam': '.pam',
+    'pfqn_clust': '.clust',
+    'pfqn_dmlin': '.dmlin',
+    # linearizer
+    'pfqn_linearizer': '.linearizer',
+    'pfqn_gflinearizer': '.linearizer',
+    'pfqn_egflinearizer': '.linearizer',
+    'SchedStrategy': '.linearizer',
+    # cftp
+    'pfqn_cftp': '.cftp',
+    # mvald
+    'pfqn_mvald': '.mvald',
+    'pfqn_mvams': '.mvald',
+    'pfqn_mvams_ilock': '.mvald',
+    # mixed
+    'pfqn_mvamx': '.mixed',
+    # bounds
+    'pfqn_xzabalow': '.bounds',
+    'pfqn_xzabaup': '.bounds',
+    'pfqn_qzgblow': '.bounds',
+    'pfqn_qzgbup': '.bounds',
+    'pfqn_xzgsblow': '.bounds',
+    'pfqn_xzgsbup': '.bounds',
+    'pfqn_mwrbb': '.bounds',
+    'pfqn_harel_bounds': '.bounds',
+    'pfqn_harel_lb': '.bounds',
+    'pfqn_harel_ub': '.bounds',
+    # bound_hierarchies
+    'pfqn_pbh': '.bound_hierarchies',
+    'pfqn_looping': '.bound_hierarchies',
+    'pfqn_pbk': '.bound_hierarchies',
+    'pfqn_bjbk': '.bound_hierarchies',
+    'pfqn_cbh': '.bound_hierarchies',
+    'pfqn_mcub': '.bound_hierarchies',
+    'pfqn_ssd': '.bound_hierarchies',
+    'pfqn_sib': '.bound_hierarchies',
+    'pfqn_ldbcmp': '.bound_hierarchies',
+    'pfqn_scb': '.bound_hierarchies',
+    'pfqn_scbgap': '.bound_hierarchies',
+    'pfqn_usumbound': '.bound_hierarchies',
+    'pfqn_minclasses': '.bound_hierarchies',
+    # explicit / rgf / gerasimov / nonintegral / interval / tay / scat / robustness / sjn / marie
+    'pfqn_explicit': '.explicit',
+    'pfqn_explicit_ld': '.explicit_ld',
+    'pfqn_rgf': '.rgf',
+    'pfqn_rgfmc': '.rgf',
+    'pfqn_gerasimov': '.gerasimov',
+    'pfqn_dnc': '.nonintegral',
+    'pfqn_nintmva': '.nonintegral',
+    'pfqn_mva_interval': '.interval',
+    'PfqnMvaIntervalResult': '.interval',
+    'pfqn_tay': '.tay',
+    'pfqn_scat': '.scat',
+    'pfqn_hst': '.robustness',
+    'pfqn_mvasjn': '.sjn',
+    'pfqn_amvasjn': '.sjn',
+    'SjnOptions': '.sjn',
+    'pfqn_marie': '.marie',
+    # asymptotic
+    'pfqn_le': '.asymptotic',
+    'pfqn_lekt': '.asymptotic',
+    'pfqn_lekt_route': '.asymptotic',
+    'pfqn_ble': '.asymptotic',
+    'pfqn_aghq': '.asymptotic',
+    'pfqn_cub': '.asymptotic',
+    'pfqn_mci': '.asymptotic',
+    'pfqn_grnmol': '.asymptotic',
+    'pfqn_le_fpi': '.asymptotic',
+    'pfqn_le_fpiZ': '.asymptotic',
+    'pfqn_le_hessian': '.asymptotic',
+    'pfqn_le_hessianZ': '.asymptotic',
+    # ncld
+    'pfqn_ncld': '.ncld',
+    'pfqn_panaceald': '.ncld',
+    'pfqn_ld_is': '.ncld',
+    'pfqn_gld': '.ncld',
+    'pfqn_gldsingle': '.ncld',
+    'pfqn_lldsingle': '.ncld',
+    'pfqn_lld': '.ncld',
+    'pfqn_xia': '.ncld',
+    'pfqn_mushift': '.ncld',
+    'pfqn_comomrm_ld': '.ncld',
+    'pfqn_fnc': '.ncld',
+    'pfqn_divdiff_ld': '.ncld',
+    'PfqnNcResult': '.ncld',
+    'PfqnComomrmLdResult': '.ncld',
+    'PfqnFncResult': '.ncld',
+    # oi / clwjd / pas / ncldmx / conv / manjunath / replicas / sdr / qdlin
+    'pfqn_ncoi': '.oi',
+    'pfqn_ncjd': '.oi',
+    'pfqn_oi_fnc': '.oi',
+    'pfqn_oi_insvc': '.oi',
+    'pfqn_mvaoi': '.oi',
+    'pfqn_mvajd': '.oi',
+    'pfqn_mvaoi_marg': '.oi',
+    'pfqn_clwoi': '.clwjd',
+    'pfqn_clwjd': '.clwjd',
+    'pfqn_pas_is': '.pas',
+    'pfqn_oi_is': '.pas',
+    'pfqn_pas_nc': '.pas',
+    'pas_placement': '.pas',
+    'pas_swap2order': '.pas',
+    'pfqn_ncldmx': '.ncldmx',
+    'PfqnNcldmxResult': '.ncldmx',
+    'pfqn_conv': '.conv',
+    'solver_nc_conv': '.conv',
+    'pfqn_manjunath': '.manjunath',
+    'pfqn_unique': '.replicas',
+    'pfqn_expand': '.replicas',
+    'pfqn_combine_mi': '.replicas',
+    'PfqnUniqueResult': '.replicas',
+    'pfqn_sdrcoeff': '.sdr',
+    'pfqn_sdrprob': '.sdr',
+    'pfqn_sdr': '.sdr',
+    'pfqn_sdrvisits': '.sdr',
+    'pfqn_sdrmva': '.sdr',
+    'pfqn_qdlin': '.qdlin',
+    # utils
+    'pfqn_lldfun': '.utils',
+    'pfqn_mu_ms': '.utils',
+    'pfqn_nc_sanitize': '.utils',
+    'pfqn_cdfun': '.utils',
+    'factln': '.utils',
+    'factln_vec': '.utils',
+    'softmin': '.utils',
+    'oner': '.utils',
+    'multichoose': '.utils',
+    'multichoosecon': '.utils',
+    'matchrow': '.utils',
+    # comom
+    'pfqn_comom': '.comom',
+    'pfqn_comomrm': '.comom',
+    'pfqn_comomrm_orig': '.comom',
+    'pfqn_comomrm_ms': '.comom',
+    'pfqn_procomom': '.comom',
+    'pfqn_procomom2': '.comom',
+    'ComomResult': '.comom',
+    # quadrature
+    'pfqn_mmint2': '.quadrature',
+    'pfqn_mmint2_gausslegendre': '.quadrature',
+    'pfqn_mmint2_gausslaguerre': '.quadrature',
+    'pfqn_mmsample2': '.quadrature',
+    'logsumexp': '.quadrature',
+    # schmidt
+    'pfqn_schmidt': '.schmidt',
+    'pfqn_schmidt_ext': '.schmidt',
+    'SchmidtResult': '.schmidt',
+    'pprod': '.schmidt',
+    'hashpop': '.schmidt',
+    # dac / recal / mvac / mvacld / mvaldmx / linearizerms / linearizermx
+    'pfqn_dac': '.dac',
+    'pfqn_recal': '.recal',
+    'pfqn_mvac': '.mvac',
+    'pfqn_mvacld': '.mvacld',
+    'pfqn_mvaldmx': '.mvaldmx',
+    'pfqn_ldmx_ec': '.mvaldmx',
+    'pfqn_mvaldms': '.mvaldmx',
+    'pfqn_linearizerms': '.linearizerms',
+    'pfqn_conwayms': '.linearizerms',
+    'pfqn_linearizermx': '.linearizermx',
+    # ljd / kt / mcmc / bk / ab_amva / rd / nre / laplace / cyclet / stdf
+    'ljd_linearize': '.ljd',
+    'infradius_h': '.ljd',
+    'infradius_hnorm': '.ljd',
+    'pfqn_kt': '.kt',
+    'pfqn_bkt': '.kt',
+    'pfqn_mcmc': '.mcmc',
+    'PfqnMcmcResult': '.mcmc',
+    'pfqn_bk': '.bk',
+    'pfqn_bkue': '.bk',
+    'pfqn_bklc': '.bk',
+    'pfqn_ab_amva': '.ab_amva',
+    'pfqn_ab_core': '.ab_amva',
+    'AbAmvaResult': '.ab_amva',
+    'pfqn_rd': '.rd',
+    'RdOptions': '.rd',
+    'RdResult': '.rd',
+    'pfqn_nre': '.nre',
+    'pfqn_nre_full': '.nre',
+    'PfqnNreResult': '.nre',
+    'pfqn_nrl': '.laplace',
+    'pfqn_nrp': '.laplace',
+    'pfqn_lap': '.laplace',
+    'laplaceapprox': '.laplace',
+    'num_hess': '.laplace',
+    'pfqn_cyclet_ofree': '.cyclet',
+    'pfqn_stdf': '.stdf',
+    'pfqn_stdf_heur': '.stdf',
+}
 
 
-from .conv import (
-    pfqn_conv,
-    solver_nc_conv,
-)
+def __getattr__(name):
+    submod_name = _LAZY_SUBMODULES.get(name)
+    if submod_name is not None:
+        mod = _importlib.import_module(submod_name, __name__)
+        val = getattr(mod, name)
+        globals()[name] = val
+        return val
+    raise AttributeError(f"module '{__name__}' has no attribute '{name}'")
 
-from .manjunath import pfqn_manjunath
-
-from .replicas import (
-    pfqn_unique,
-    pfqn_expand,
-    pfqn_combine_mi,
-    PfqnUniqueResult,
-)
-
-from .sdr import (
-    pfqn_sdrcoeff,
-    pfqn_sdrprob,
-    pfqn_sdr,
-    pfqn_sdrvisits,
-    pfqn_sdrmva,
-)
-
-from .qdamva import pfqn_qdamva
-from .qdlin import pfqn_qdlin
-from .utils import (
-    pfqn_lldfun,
-    pfqn_mu_ms,
-    pfqn_nc_sanitize,
-    pfqn_cdfun,
-    factln,
-    factln_vec,
-    softmin,
-    oner,
-    multichoose,
-    multichoosecon,
-    matchrow,
-)
-
-from .comom import (
-    pfqn_comom,
-    pfqn_comomrm,
-    pfqn_comomrm_orig,
-    pfqn_comomrm_ms,
-    pfqn_procomom,
-    pfqn_procomom2,
-    ComomResult,
-)
-
-from .quadrature import (
-    pfqn_mmint2,
-    pfqn_mmint2_gausslegendre,
-    pfqn_mmint2_gausslaguerre,
-    pfqn_mmsample2,
-    logsumexp,
-)
-
-from .schmidt import (
-    pfqn_schmidt,
-    pfqn_schmidt_ext,
-    SchmidtResult,
-    pprod,
-    hashpop,
-)
-
-from .dac import (
-    pfqn_dac,
-)
-
-from .recal import (
-    pfqn_recal,
-)
-
-from .mvac import (
-    pfqn_mvac,
-)
-
-from .mvacld import (
-    pfqn_mvacld,
-)
-
-from .mvaldmx import (
-    pfqn_mvaldmx,
-    pfqn_ldmx_ec,
-    pfqn_mvaldms,
-)
-
-from .linearizerms import (
-    pfqn_linearizerms,
-    pfqn_conwayms,
-)
-# pfqn_linearizermx lives in its own module (the MATLAB-faithful version with the
-# QN0 warm-start argument); linearizerms.py no longer defines a second copy.
-from .linearizermx import pfqn_linearizermx
-
-from .ljd import (
-    ljd_linearize,
-    infradius_h,
-    infradius_hnorm,
-)
-
-from .kt import (
-    pfqn_kt,
-    pfqn_bkt,
-)
-
-from .mcmc import (
-    pfqn_mcmc,
-    PfqnMcmcResult,
-)
-from .bk import (
-    pfqn_bk,
-    pfqn_bkue,
-    pfqn_bklc,
-)
-
-from .ab_amva import (
-    pfqn_ab_amva,
-    pfqn_ab_core,
-    AbAmvaResult,
-)
-
-from .rd import (
-    pfqn_rd,
-    RdOptions,
-    RdResult,
-)
-
-from .nre import (
-    pfqn_nre,
-    pfqn_nre_full,
-    PfqnNreResult,
-)
-
-from .laplace import (
-    pfqn_nrl,
-    pfqn_nrp,
-    pfqn_lap,
-    laplaceapprox,
-    num_hess,
-)
-
-from .cyclet import (
-    pfqn_cyclet_ofree,
-)
-
-from .stdf import (
-    pfqn_stdf,
-    pfqn_stdf_heur,
-)
 
 __all__ = [
     # MVA algorithms
@@ -465,6 +315,7 @@ __all__ = [
     'pfqn_qsa',
     'pfqn_lcp',
     'pfqn_chow',
+    'pfqn_mvablo',
     'pfqn_looping',
     'pfqn_pam',
     'pfqn_clust',
@@ -530,6 +381,7 @@ __all__ = [
     'pfqn_minclasses',
     'pfqn_explicit',
     'pfqn_explicit_ld',
+    'pfqn_divdiff_ld',
     'pfqn_rgf',
     'pfqn_rgfmc',
     'pfqn_gerasimov',
@@ -574,6 +426,7 @@ __all__ = [
     'pfqn_oi_fnc',
     'pfqn_oi_insvc',
     'pfqn_pas_is',
+    'pfqn_oi_is',
     'pfqn_pas_nc',
     'pas_placement',
     'pas_swap2order',

@@ -15,7 +15,7 @@ import java.util.concurrent.atomic.AtomicLong;
 /**
  * Centralized random number generator management for reproducible, thread-safe random number generation.
  * 
- * This class ensures that:
+ * Ensures that:
  * - All random number generation uses MersenneTwister
  * - Setting a master seed produces deterministic results across all threads
  * - Each thread gets its own MersenneTwister instance with a deterministic sub-seed

@@ -22,8 +22,9 @@ end
 switch options.lang
     case 'python'
         line_debug(options, 'AUTO: using lang=python, delegating to native line_solver');
-        [QN,UN,RN,TN,AN,WN,runtime] = PYLINE.getAvg('SolverAuto', self.model, options);
-        self.setAvgResults(QN,UN,RN,TN,AN,WN,[],[],runtime,options.method,NaN);
+        res = PythonBackend().getAvg(self, options);
+        LineBackend.store(self, res);
+        runtime = res.runtime;
         return
     case 'cpp'
         % The CHOSEN candidate is what runs under lang='cpp'. line-cli's own
@@ -34,7 +35,7 @@ switch options.lang
         chosenSolver = self.chooseSolver('getAvg');
         CPPLINE.solverToken(chosenSolver.getName()); % refuse a wrapper by name
         if ~chosenSolver.supports(self.model)
-            line_error(mfilename, sprintf(['AUTO chose %s for this model, which does not ' ...
+            line_error('LINE:unsupported:Backend', mfilename, sprintf(['AUTO chose %s for this model, which does not ' ...
                 'support it; lang=''cpp'' delegates the chosen solver rather than trying ' ...
                 'the candidates in turn, so there is no fallback here. Use lang=''matlab''.'], ...
                 chosenSolver.getName()));
@@ -51,27 +52,10 @@ switch options.lang
         return
     case 'java'
         % Use Java SolverAUTO
-        jmodel = LINE2JLINE(self.model);
-        M = jmodel.getNumberOfStations;
-        R = jmodel.getNumberOfClasses;
-        jsolver = JLINE.SolverAuto(jmodel, options);
-        % getAvgTable(true) is the UNFILTERED grid, and the reshape below needs it:
-        % the no-argument getter DROPS every (station,class) cell whose six metrics
-        % are all zero, so on a model with a disabled pair it returns fewer than M*R
-        % entries and reshape(...,R,M) errors out. MATLAB applies its own filter when
-        % the table is PRINTED, so the bridge must carry the whole grid, zeros included.
-        [QN, UN, RN, WN, AN, TN] = JLINE.arrayListToResults(jsolver.getAvgTable(true));
-        runtime = jsolver.result.runtime;
-        CN = [];
-        XN = [];
-        QN = reshape(QN', R, M)';
-        UN = reshape(UN', R, M)';
-        RN = reshape(RN', R, M)';
-        TN = reshape(TN', R, M)';
-        WN = reshape(WN', R, M)';
-        AN = reshape(AN', R, M)';
-        self.setAvgResults(QN, UN, RN, TN, AN, WN, CN, XN, runtime, options.method, NaN);
-        self.result.SelectedSolver = char(jsolver.result.selectedSolver);
+        res = JavaBackend().getAvg(self, options);
+        LineBackend.store(self, res);
+        runtime = res.runtime;
+        self.result.SelectedSolver = char(res.jsolver.result.selectedSolver);
         return
     case 'matlab'
         % Fall through to MATLAB implementation below
@@ -116,11 +100,16 @@ switch class(self.model)
                 if self.options.verbose
                     line_printf('AUTO solver: %s failed with error: %s\n', proposedSolvers{s}.getName(), ME.message);
                 end
+                self.candidateFailed(ME, proposedSolvers{s}.getName());
+                lastError = ME;
             end
         end
         
-        % If we get here, all solvers failed
-        line_error(mfilename, 'All candidate solvers failed to analyze the model.');
+        % If we get here, all solvers failed; the last failure's category is the run's
+        if isempty(proposedSolvers) || isempty(regexp(lastError.identifier, '^LINE:[a-z]+:', 'once'))
+            line_error(mfilename, 'All candidate solvers failed to analyze the model.');
+        end
+        line_error(lastError.identifier, mfilename, 'All candidate solvers failed to analyze the model.');
         
     case 'LayeredNetwork'
         % Similar logic for LayeredNetwork
@@ -155,11 +144,16 @@ switch class(self.model)
                 if self.options.verbose
                     line_printf('AUTO solver: %s failed with error: %s\n', proposedSolvers{s}.getName(), ME.message);
                 end
+                self.candidateFailed(ME, proposedSolvers{s}.getName());
+                lastError = ME;
             end
         end
         
-        % If we get here, all solvers failed
-        line_error(mfilename, 'All candidate solvers failed to analyze the model.');
+        % If we get here, all solvers failed; the last failure's category is the run's
+        if isempty(proposedSolvers) || isempty(regexp(lastError.identifier, '^LINE:[a-z]+:', 'once'))
+            line_error(mfilename, 'All candidate solvers failed to analyze the model.');
+        end
+        line_error(lastError.identifier, mfilename, 'All candidate solvers failed to analyze the model.');
 end
 
 end

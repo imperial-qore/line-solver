@@ -37,20 +37,15 @@
  * a clean refusal. So each divergence below narrows the MATLAB set to what the
  * C++ code actually handles, and carries the C++ refusal site that proves it.
  * The one WIDENING left is MAM's LoadDependence, method-gated as above, which is
- * a false refusal otherwise. MVA's five size-based disciplines were a second
- * widening until they were removed; see mva_feature_set below. Verified by
- * diffing each of the nine narrowed sets against its MATLAB declaration name by
- * name, not by inspection.
+ * a false refusal otherwise.
  *
  * LDES AND LQNS ARE THE EXCEPTIONS TO THAT PARAGRAPH, and only because neither is
  * an engine here: SolverLDES forwards the model document to the SSJ engine, and
  * SolverLQNS on a flat Network writes the JMVA document `qnsolver` reads or
  * converts the model for `lqns`. In both the code that implements a declared
  * feature is the external binary the reference ALSO drives, so `ldes_feature_set`
- * and `lqns_network_feature_set`
- * are the MATLAB declarations transcribed WHOLE; narrowing either would refuse
- * models the reference answers with the very process this port is about to
- * start.
+ * and `lqns_network_feature_set` are the MATLAB declarations transcribed WHOLE;
+ * narrowing either would refuse models the reference answers with that binary.
  *
  * MATLAB FEATURE NAMES WITH NO LINE_QN_FEATURE_LIST ENUMERATOR: none. Every
  * name in all twelve declarations, and in the MVA per-method deltas, has an
@@ -59,6 +54,7 @@
  * enumerator; `lqns_network_feature_set` records why.
  */
 
+#include <cctype>
 #include <string>
 
 #include "line/lang/qn/feature_set.h"
@@ -66,55 +62,6 @@
 namespace line {
 namespace qn {
 
-/**
- * SolverMVA.getFeatureSet, plus getMethodFeatureSet's per-method deltas.
- *
- * SolverMVA.m:189-213 declares 59 names; this set is those 59, name for name.
- * RQNA natively consumes non-renewal MAP/MMPP/RAP processes but is open-network
- * only; QNA is a two-moment open-network method.
- *
- * THE SIZE-BASED NAMES WERE REMOVED ONCE AND ARE BACK, AND THE REFERENCE IS WHY.
- * SchedStrategy_SRPT, _PSJF, _FB, _LRPT and _SETF were dropped on 2026-07-29 on
- * the ground that MATLAB's getFeatureSet declared none of them, making them a
- * WIDENING of the reference envelope rather than a transcription of it.
- *
- * That premise expired. MATLAB's SolverMVA.m now declares all five ("Listed
- * only now that the analyzer runs"), and the JAR and native Python gained
- * solver_mva_qsys_sizebased_analyzer and the same five names on 2026-08-16.
- * Keeping them out made C++ NARROWER than the reference: branch 3 of
- * mva_dispatch.h and the qsys_mg1_srpt/_psjf/_fb/_lrpt/_setf closed forms
- * behind it were reachable code held behind a closed gate, and a size-based
- * model the other three solve was refused here.
- *
- * The lesson is about the shape of the note, not the names: a featset comment
- * that records what the reference declared ON A DATE goes stale silently. When
- * the reference moves, this file has to move with it.
- *
- * Every OTHER declared name was checked against the code that consumes it, not
- * assumed:
- *   Cache, CacheClassSwitcher          mva_dispatch.h:754, :765
- *   CacheRetrieval                     mva_dispatch.h:741 (open); the CLOSED variant
- *                                      is refused by name at :734-740, a shape
- *                                      restriction the boolean cannot express
- *   ReplacementStrategy_LRU, _HLRU     solver_mva_cache.h:144-165
- *   SchedStrategy_OI, _PAS             mva_dispatch.h, branch 1, solver_mva_oi.h
- *   SchedStrategy_POLLING              mva_dispatch.h, branch 5, solver_mva_polling.h
- *   SchedStrategy_SJF                  mva_dispatch.h, branch 0, solver_mva_sjn.h; the
- *                                      OPEN case is refused by name there, a shape
- *                                      restriction the boolean cannot express
- *   SchedStrategy_SRPT, _PSJF, _FB,    mva_dispatch.h, branch 3,
- *   _LRPT, _SETF                       solver_mva_qsys_sizebased
- *   Fork, Forker, Join, Joiner         solver_mva_runner.h:414-426, fj_mmt + fj_fixed_point
- *   LoadDependence                     solver_mva.h:543-561, :655-662, :1486-1487
- *   ClassDependence                    solver_mva.h:553-560, :671-684 (pfqn_cdfun)
- * Pareto, Weibull, Lognormal, Uniform, Det, Replayer, BMAP and MMAP carry no
- * consumer of their own by design: there is no `ProcessType::` reference
- * anywhere under cpp/include/line/solvers/mva/, because MVA is a two-moment
- * method that reads only rates and SCVs. That is exactly how MATLAB's MVA
- * treats them, which is why it declares them. BMAP is the weakest of the eight:
- * the batch structure is dropped to two moments rather than refused, in both
- * codebases.
- */
 /**
  * The method name with any leading "amva." alias stripped.
  *
@@ -197,6 +144,39 @@ inline void mva_unset_non_bcmp_sched(FeatureSet& f) {
     f.unset(Feature::SchedStrategy_PAS);
 }
 
+/**
+ * SolverMVA.getFeatureSet, plus getMethodFeatureSet's per-method deltas.
+ *
+ * SolverMVA.m:189-213 declares 59 names; this set is those 59, name for name.
+ * RQNA natively consumes non-renewal MAP/MMPP/RAP processes but is open-network
+ * only; QNA is a two-moment open-network method.
+ *
+ * When the reference set moves, this one must move with it.
+ *
+ * Each declared name and the code that consumes it:
+ *   Cache, CacheClassSwitcher          mva_dispatch.h:754, :765
+ *   CacheRetrieval                     mva_dispatch.h:741 (open); the CLOSED variant
+ *                                      is refused by name at :734-740, a shape
+ *                                      restriction the boolean cannot express
+ *   ReplacementStrategy_LRU, _HLRU     solver_mva_cache.h:144-165
+ *   SchedStrategy_OI, _PAS             mva_dispatch.h, branch 1, solver_mva_oi.h
+ *   SchedStrategy_POLLING              mva_dispatch.h, branch 5, solver_mva_polling.h
+ *   SchedStrategy_SJF                  mva_dispatch.h, branch 0, solver_mva_sjn.h; the
+ *                                      OPEN case is refused by name there, a shape
+ *                                      restriction the boolean cannot express
+ *   SchedStrategy_SRPT, _PSJF, _FB,    mva_dispatch.h, branch 3,
+ *   _LRPT, _SETF                       solver_mva_qsys_sizebased
+ *   Fork, Forker, Join, Joiner         solver_mva_runner.h:414-426, fj_mmt + fj_fixed_point
+ *   LoadDependence                     solver_mva.h:543-561, :655-662, :1486-1487
+ *   ClassDependence                    solver_mva.h:553-560, :671-684 (pfqn_cdfun)
+ * Pareto, Weibull, Lognormal, Uniform, Det, Replayer, BMAP and MMAP carry no
+ * consumer of their own by design: there is no `ProcessType::` reference
+ * anywhere under cpp/include/line/solvers/mva/, because MVA is a two-moment
+ * method that reads only rates and SCVs. That is exactly how MATLAB's MVA
+ * treats them, which is why it declares them. BMAP is the weakest of the eight:
+ * the batch structure is dropped to two moments rather than refused, in both
+ * codebases.
+ */
 inline FeatureSet mva_feature_set(const std::string& raw_method) {
     const std::string method = mva_base_method(raw_method);
     FeatureSet f;
@@ -270,7 +250,7 @@ inline FeatureSet mva_feature_set(const std::string& raw_method) {
     // and refuses every other name by name.
     {
         static const char* kLdRefused[] = {"sum", "esum", "mvac", "qli", "fli",
-                                           "gflin", "egflin", "qna", "rqna", "rqt"};
+                                           "gflin", "egflin", "qna", "rqna", "rqt", "mvablo"};
         bool ld_refused = mva_is_closed_population_method(method);
         for (const char* n : kLdRefused)
             if (method == n) ld_refused = true;
@@ -299,6 +279,29 @@ inline FeatureSet mva_feature_set(const std::string& raw_method) {
         // (SSFR) and infinite-server centres; solver_mvac refuses the rest by name.
         f.unset(Feature::OpenClass);
         mva_unset_non_bcmp_sched(f);
+    }
+    if (method == "exact") {
+        // The exact cache recursion (cache_mva) is the RR/FIFO one: the cache analyzer refuses LRU and h-LRU by
+        // name and the cache-in-network miss callback runs it whatever the policy (SolverMVA.m, case 'exact').
+        f.unset(Feature::ReplacementStrategy_LRU);
+        f.unset(Feature::ReplacementStrategy_HLRU);
+    } else if (method == "marie") {
+        // solver_mva_marie folds INF stations into the think time and isolates FCFS, PS and LCFS-PR queues from
+        // chain demands and SCVs alone: closed networks, no cache, no fork-join (SolverMVA.m, case 'marie').
+        for (Feature x : {Feature::OpenClass, Feature::Source, Feature::Sink, Feature::Fork, Feature::Forker,
+                          Feature::Join, Feature::Joiner, Feature::JoinPartial, Feature::Cache,
+                          Feature::CacheClassSwitcher, Feature::CacheRetrieval, Feature::SchedStrategy_SIRO})
+            f.unset(x);
+        mva_unset_non_bcmp_sched(f);
+    } else if (method == "sjn.mva" || method == "sjn.amva") {
+        // solver_mva_sjn: a closed model whose SJF station and other single-server BCMP stations enter Kant's
+        // recursion through chain demands and SCVs (SolverMVA.m, case {'sjn.mva','sjn.amva'}); SJF stays.
+        for (Feature x : {Feature::OpenClass, Feature::Source, Feature::Sink, Feature::Fork, Feature::Forker,
+                          Feature::Join, Feature::Joiner, Feature::JoinPartial, Feature::Cache,
+                          Feature::CacheClassSwitcher, Feature::CacheRetrieval})
+            f.unset(x);
+        mva_unset_non_bcmp_sched(f);
+        f.set(Feature::SchedStrategy_SJF);
     }
     if (method == "mapqn") {
         // The horizontal-cut MVA consumes a MAP service natively (a closed delay +
@@ -360,8 +363,15 @@ inline FeatureSet mva_feature_set(const std::string& raw_method) {
         f.unset(Feature::Join);
         f.unset(Feature::Joiner);
         f.unset(Feature::JoinPartial);
+        // Both decompose the network into FCFS queues (GI/G/1 workload for RQNA, the worst-case G/G/k system time
+        // for RQT) and read no discipline, and neither has a cache arm: the cache-in-network branch would hand them
+        // the relabelled network and they would refuse it by class count.
+        for (Feature x : {Feature::SchedStrategy_PS, Feature::SchedStrategy_SIRO, Feature::SchedStrategy_LCFSPR,
+                          Feature::Cache, Feature::CacheClassSwitcher, Feature::CacheRetrieval})
+            f.unset(x);
+        mva_unset_non_bcmp_sched(f);
     }
-    // THE SINGLE-SERVER RECURSIONS, SolverMVA.m:378-382. AQL, QSA and Tay
+    // THE SINGLE-SERVER RECURSIONS, SolverMVA.m:378-382. AQL, QSA, Tay, SQNI
     // (mva_closed_population_reason), MVAC's SSFR chain recursion, RQNA's
     // GI/G/1 workload, Kant's SJN recursion and the single-server closed forms
     // of the queueing-system analyzer, i.e. every M/G/1, G/M/1 and G/G/1 name.
@@ -369,7 +379,7 @@ inline FeatureSet mva_feature_set(const std::string& raw_method) {
     // delta is what makes it nameable. RQT, QNA, M/M/k, G/G/k and the rest of
     // the envelope carry a server count.
     {
-        static const char* kSingleServer[] = {"aql", "qsa", "tay", "mvac", "rqna", "sjn.mva",
+        static const char* kSingleServer[] = {"aql", "qsa", "tay", "sqni", "mvac", "rqna", "sjn.mva",
                                               "sjn.amva", "mm1", "mg1", "mgi1", "gm1", "gim1"};
         bool single = method.compare(0, 4, "gig1") == 0;
         for (const char* n : kSingleServer)
@@ -379,13 +389,13 @@ inline FeatureSet mva_feature_set(const std::string& raw_method) {
     // FINITECAPACITY, SolverMVA.m:384-399, is NOT in the base envelope: the
     // product-form recursions solve a buffer away, which is what
     // `mva_check_finite_capacity` refuses. 'default' and 'sqd' reach solver_sqd,
-    // the one Blocking-After-Service arm. The single-station M/M/1/K with tail
-    // drop is served by the qsys_mg1k_loss_mgs branch of the queueing-system
+    // and 'mvablo' reaches solver_mvablo, the two Blocking-After-Service arms.
+    // The single-station M/M/1/K with tail drop is served by the qsys_mg1k_loss_mgs branch of the queueing-system
     // analyzer, which mva_dispatch reaches under EVERY name on that shape,
     // 'exact' excepted since the branch is exact at scv=1 only; that grant is
     // judged on the MODEL and lives in the overload below, because no name
     // carries it.
-    if (method == "default" || method == "sqd") f.set(Feature::FiniteCapacity);
+    if (method == "default" || method == "sqd" || method == "mvablo") f.set(Feature::FiniteCapacity);
     return f;
 }
 
@@ -620,9 +630,10 @@ inline FeatureSet nc_feature_set(const std::string& method) {
 /**
  * SolverCTMC.getFeatureSet, the reference's 104 MATLAB names in full.
  *
- * Balking and Reneging stay declared and are INERT: they are call parameters
- * of state_events.h rather than struct fields, so used_lang_features cannot
- * emit them and the declaration is unenforced. Breakdown is a struct field
+ * Balking, Reneging and Retrial are modelled: `refresh_sync` emits RENEGE and
+ * RETRY from the station's own patience and orbit, the arrival handler applies
+ * QUEUE_LENGTH balking, and `state_impatience_unsupported` refuses the laws the
+ * chain cannot carry. Breakdown is a struct field
  * (`sn.breakdownparam`) and is modelled since 2026-09-23.
  */
 inline FeatureSet ctmc_feature_set(const std::string& method) {
@@ -652,6 +663,9 @@ inline FeatureSet ctmc_feature_set(const std::string& method) {
     f.set({Feature::SchedStrategy_SIRO, Feature::SchedStrategy_SEPT});
     f.set({Feature::SchedStrategy_LEPT, Feature::SchedStrategy_FCFS});
     f.set({Feature::SchedStrategy_HOL, Feature::SchedStrategy_LCFS});
+    // LCFS with priority groups, SolverCTMC.m:340: buffered like HOL and served by its own arm of
+    // after_event_station_dep, so leaving it out was an under-claim.
+    f.set(Feature::SchedStrategy_LCFSPRIO);
     f.set({Feature::SchedStrategy_LCFSPR, Feature::SchedStrategy_LCFSPRPRIO,
            Feature::SchedStrategy_FCFSPRPRIO});
     // 2026-07-29: the rest of the preempt family, added to SolverCTMC.m:159 in
@@ -666,19 +680,14 @@ inline FeatureSet ctmc_feature_set(const std::string& method) {
            Feature::SchedStrategy_GPSPRIO});
     f.set({Feature::SchedStrategy_LPS, Feature::SchedStrategy_PAS, Feature::SchedStrategy_OI,
            Feature::SchedStrategy_POLLING});
-    // WRROBIN, JSQ and SQ are still refused by NetworkStruct::refresh_routing,
-    // so declaring them cannot let a model through. RROBIN is NOT: the refresh
-    // now expands it uniformly for QNA/MNA, and this port's generator carries no
-    // round-robin pointer (nvars reserves the column, nothing writes it), so a
-    // declared RROBIN would answer a RANDOM-routing model under a round-robin
-    // name. Undeclared until the pointer is resolved in after_event_router.
-    f.set({Feature::RoutingStrategy_WRROBIN, Feature::RoutingStrategy_JSQ,
-           Feature::RoutingStrategy_SQ});
-    // SDR is the ONE state-dependent strategy this generator evaluates for real:
-    // `rt_state` rebuilds the routing at every state from eq. (10) of Krzesinski
-    // (1987), so the chain carries the routing the model declares rather than the
-    // uniform placeholder `refresh_routing` leaves in `sn.rt`.
-    f.set(Feature::RoutingStrategy_SDR);
+    // SDR, JSQ and SQ(d) are evaluated for real: `rt_state` rebuilds their rows at
+    // every state (eq. (10) of Krzesinski (1987) for SDR, `sub_jsq`/`sub_sq` of
+    // refreshRoutingMatrix.m for the dispatchers), so the chain carries the
+    // routing the model declares rather than the uniform placeholder
+    // `refresh_routing` leaves in `sn.rt`. Until 2026-10-18 JSQ and SQ were
+    // declared here on the belief that the refresh refused them; it did not, and
+    // the generator answered them as RAND.
+    f.set({Feature::RoutingStrategy_SDR, Feature::RoutingStrategy_JSQ, Feature::RoutingStrategy_SQ});
     f.set({Feature::RoutingStrategy_PROB, Feature::RoutingStrategy_RAND});
     // ROUND-ROBIN DISPATCH, now that the pointer is a coordinate of the state:
     // `refresh_local_vars` allocates it, `append_local_vars` enumerates it,
@@ -758,6 +767,14 @@ inline FeatureSet ctmc_feature_set(const std::string& method) {
         f.unset(Feature::FiniteCapacity);
         // the pool blocks and the pool order are State constructs, not a level decomposition
         f.unset(Feature::HeteroServers);
+        // A cache's list state and its retrieval bitmap are State constructs too: the decision diagram holds
+        // station marginals only (SolverCTMC.m, method 'mdd').
+        for (Feature x : {Feature::Cache, Feature::CacheClassSwitcher, Feature::CacheRetrieval,
+                          Feature::ReplacementStrategy_RR, Feature::ReplacementStrategy_FIFO,
+                          Feature::ReplacementStrategy_SFIFO, Feature::ReplacementStrategy_LRU,
+                          Feature::ReplacementStrategy_HLRU, Feature::ReplacementStrategy_CLIMB,
+                          Feature::ReplacementStrategy_QLRU})
+            f.unset(x);
     }
     return f;
 }
@@ -791,7 +808,37 @@ inline FeatureSet ctmc_feature_set(const std::string& method) {
  * expands a phase-type process wherever the CTMC generator does -- so a model it
  * refuses is answered by the fallback rather than refused outright.
  */
-inline FeatureSet ssa_feature_set(const std::string& /*method*/) {
+/**
+ * The population-network envelope of SSA method `mlmc`, transcribed from
+ * ssa_mlmc_feature_set.m. Structural checks (multiclass FCFS, a deterministic
+ * initial state) stay in `ssa::ssa_mlmc_problem`, as they do in the reference.
+ */
+inline FeatureSet ssa_mlmc_feature_set() {
+    FeatureSet f;
+    f.set({Feature::Source, Feature::Sink, Feature::JobSink, Feature::Queue, Feature::Delay,
+           Feature::DelayStation, Feature::Exp, Feature::Disabled});
+    f.set({Feature::ClassSwitch, Feature::StatelessClassSwitcher, Feature::Router,
+           Feature::InfiniteServer, Feature::SharedServer, Feature::Server, Feature::Buffer,
+           Feature::Dispatcher, Feature::RandomSource});
+    f.set({Feature::ServiceTunnel, Feature::SchedStrategy_EXT, Feature::SchedStrategy_INF,
+           Feature::SchedStrategy_PS});
+    f.set({Feature::SchedStrategy_FCFS, Feature::RoutingStrategy_PROB,
+           Feature::RoutingStrategy_RAND});
+    f.set({Feature::OpenClass, Feature::ClosedClass, Feature::SelfLoopingClass,
+           Feature::MultiServer});
+    return f;
+}
+
+/** True when `method` names SSA's MLMC estimator, bare or family-qualified, in any case. */
+inline bool ssa_method_is_mlmc(const std::string& method) {
+    std::string m(method);
+    for (auto& ch : m) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    return m == "mlmc" || m == "ssa.mlmc";
+}
+
+inline FeatureSet ssa_feature_set(const std::string& method) {
+    // SolverSSA.getMethodFeatureSet: `mlmc` answers the restricted set, every other method the solver envelope.
+    if (ssa_method_is_mlmc(method)) return ssa_mlmc_feature_set();
     FeatureSet f;
     // Router is INERT here for the same reason as in ctmc_feature_set: nothing
     // emits it. SolverSSA.m:71 declares it all the same, so it stays.
@@ -815,16 +862,15 @@ inline FeatureSet ssa_feature_set(const std::string& /*method*/) {
     // engine: `after_event_station_arv` and `_dep` carry the [class, phase]
     // buffer arm, and `test_ssa_serial.cpp` runs them against the exact CTMC.
     //
-    // DELIBERATELY NOT THE REST OF THE PREEMPT FAMILY (LCFSPI, FCFSPR, FCFSPI,
-    // LCFSPRIO, LCFSPIPRIO, FCFSPIPRIO). The C++ serial engine runs all of them
-    // -- the same test file proves it -- but `SolverSSA.getFeatureSet` does not
-    // declare them in MATLAB, and this set is what AUTO selects on. Declaring
-    // more here would make the C++ AUTO pick SolverSSA for models the MATLAB
-    // AUTO sends elsewhere, which is a cross-codebase divergence introduced by a
-    // DECLARATION rather than by an algorithm. The reference's own list is
-    // arguably short -- its serial engine goes through the same
-    // `State.afterEvent` handlers -- and that question belongs on the MATLAB
-    // side, recorded in `_kb/06-solver-catalog.md`, not settled by diverging.
+    // THE REST OF THE PREEMPT FAMILY AND LCFSPRIO (2026-10-16). SolverSSA.m declares LCFSPI, FCFSPR, FCFSPI,
+    // LCFSPIPRIO, FCFSPIPRIO and LCFSPRIO (since 2026-09-05), and the serial engine runs every one of them
+    // through the same `after_event_station_arv`/`_dep` arms the CTMC generator uses (LCFSPRIO: the
+    // leftmost member of the best-priority group is promoted, `state_events.h`). The NRM has no reaction
+    // form for them (`ssa_check_scheduling`), so `default` falls back to the serial engine, as in MATLAB.
+    f.set({Feature::SchedStrategy_LCFSPI, Feature::SchedStrategy_FCFSPR,
+           Feature::SchedStrategy_FCFSPI});
+    f.set({Feature::SchedStrategy_LCFSPIPRIO, Feature::SchedStrategy_FCFSPIPRIO,
+           Feature::SchedStrategy_LCFSPRIO});
     f.set({Feature::SchedStrategy_LCFSPRPRIO, Feature::SchedStrategy_FCFSPRPRIO});
     f.set({Feature::SchedStrategy_PSPRIO, Feature::SchedStrategy_DPSPRIO,
            Feature::SchedStrategy_GPSPRIO});
@@ -847,6 +893,9 @@ inline FeatureSet ssa_feature_set(const std::string& /*method*/) {
     // the serial engine walks alongside the ordinary ones.
     f.set({Feature::Place, Feature::Transition, Feature::Linkage, Feature::Enabling,
            Feature::Inhibiting, Feature::Timing, Feature::Firing, Feature::Storage});
+    // Fluid places, flows, guards, impulses and level-dependent rates: a PDMP on the NRM Petri runner only
+    // (`ssa_fluid_refusal`, ssa_dispatch.h), which withdraws the serial engine by name.
+    f.set(Feature::FluidPlace);
     f.set({Feature::RoutingStrategy_PROB, Feature::RoutingStrategy_RAND});
     // SDR, through the serial engine: the NRM refuses every state-dependent
     // strategy by name and `default` falls back, and the serial engine reads the
@@ -855,9 +904,8 @@ inline FeatureSet ssa_feature_set(const std::string& /*method*/) {
     // THE DISPATCHERS, both engines. The NRM walks the outgoing arcs itself and
     // keeps its own cursor (`resolve_state_dependent_dest`); the SERIAL engine
     // reads the pointer the state now carries, the same one the CTMC generator
-    // reads. JSQ and SQ are NRM-only in their exact form -- the serial engine
-    // consumes the uniform expansion for them -- which is the reference's own
-    // position: `getRoutingMatrix.m:117` spreads both uniformly.
+    // reads, and re-reads JSQ and SQ(d) rows from `rt_state` at every state, as
+    // the reference's serial engine reads `sn.rtfun`.
     f.set({Feature::RoutingStrategy_RROBIN, Feature::RoutingStrategy_WRROBIN,
            Feature::RoutingStrategy_JSQ, Feature::RoutingStrategy_SQ});
     f.set({Feature::ReplacementStrategy_RR, Feature::ReplacementStrategy_FIFO,
@@ -914,7 +962,13 @@ inline FeatureSet ssa_feature_set(const std::string& /*method*/) {
  * solver ignores silently (Region, Fork/Join, Router, Retrial, Place/Transition,
  * the signals, ClassDependence) is already absent from the MATLAB set.
  */
-inline FeatureSet fluid_feature_set(const std::string& method) {
+/**
+ * The CLASS envelope, `SolverFLD.getFeatureSet()`: what the static `SolverFLD.supports(model)` reads,
+ * and so what SolverAUTO's candidate filter and its unqualified ranking ask. The per-method deltas of
+ * `fluid_feature_set` narrow it (HOL to mfq, GPS to minnormal, LoadDependence to the closing family) and
+ * widen it for dae alone, so 'default' is NOT this set.
+ */
+inline FeatureSet fluid_class_feature_set() {
     FeatureSet f;
     f.set({Feature::ClassSwitch, Feature::Delay, Feature::DelayStation, Feature::Queue});
     f.set({Feature::Cache, Feature::CacheClassSwitcher});
@@ -960,6 +1014,11 @@ inline FeatureSet fluid_feature_set(const std::string& method) {
     // so no per-method delta duplicates it here; the reference withdraws it from
     // no method for exactly that reason.
     f.set(Feature::FiniteCapacity);
+    return f;
+}
+
+inline FeatureSet fluid_feature_set(const std::string& method) {
+    FeatureSet f = fluid_class_feature_set();
 
     // THE CANONICAL NAME, which every test below is on. Stripping only the
     // `fld.` prefix here left two holes: `aoi` is an alias of `mfq`
@@ -1000,6 +1059,12 @@ inline FeatureSet fluid_feature_set(const std::string& method) {
     // and no fluid drift reads the class priorities except the single-queue `mfq`
     // priority branch.
     if (m != "mfq") f.unset(Feature::SchedStrategy_HOL);
+    // DPS is a WEIGHTED share and only the closing family reads the weights: the
+    // matrix drift is the PS aggregate (which the runner refuses by name for
+    // `matrix` and `pnorm`), `rmf` steps that same drift, `kp` shares min(n,c)/n
+    // equally and the diffusion SDE refuses DPS. MATLAB SolverFLD.getMethodFeatureSet.
+    if (m == "matrix" || m == "pnorm" || m == "rmf" || m == "kp" || m == "diffusion")
+        f.unset(Feature::SchedStrategy_DPS);
     // MULTISERVER, SolverFLD.m:387-395: the drifts carry min(n,c) except
     // `fluid_diffusion`, whose SDE is written for one or infinitely many
     // servers, and `solver_mfq`, a single-queue model on the same server counts
@@ -1039,9 +1104,12 @@ inline FeatureSet fluid_feature_set(const std::string& method) {
     // other method including the unresolved default (SolverFLD.m:240), and the
     // Petri route is reached by name or by the runner's own branch, never by a
     // default that has not yet resolved.
+    // Fluid stochastic Petri nets ride the same route, one more coordinate per fluid place in the same
+    // min-normal drift, so FluidPlace is declared for `dae` alone as well.
     if (m == "dae")
         f.set({Feature::Place, Feature::Transition, Feature::Linkage, Feature::Enabling,
-               Feature::Inhibiting, Feature::Timing, Feature::Firing, Feature::Storage});
+               Feature::Inhibiting, Feature::Timing, Feature::Firing, Feature::Storage,
+               Feature::FluidPlace});
     // THE MMT FIXED POINT, and which methods can actually run it. This list used
     // to hold seven names on the argument that the transform hands the inner
     // solve a MIXED network -- the parallelism rides on auxiliary OPEN classes
@@ -1178,12 +1246,10 @@ inline FeatureSet fluid_feature_set(const std::string& method) {
 
 /**
  * SolverMAM.getFeatureSet, the union of its four setTrue calls: 55 MATLAB
- * names, WIDENED for 'default'/'ldqbd' only. SchedStrategy_FCFSPRPRIO was
- * undeclared until 2026-09-24, when solve_fcfs_station gained the ported
- * MMAPPH1PRPR/NPPR priority branch (api/mam/mmapph1prio.h).
+ * names, WIDENED for 'default'/'ldqbd' only. SchedStrategy_FCFSPRPRIO is served
+ * by the MMAPPH1PRPR/NPPR branch of solve_fcfs_station (api/mam/mmapph1prio.h).
  *
- * THE METHOD PARAMETER IS NOW READ, where it used to be discarded. Two
- * consequences of discarding it were both the over-declaration
+ * THE METHOD PARAMETER IS READ, to avoid the over-declaration
  * feature_set.h:30-33 warns against:
  *
  *   +LoadDependence, method in {default, ldqbd} ONLY
@@ -1262,6 +1328,11 @@ inline FeatureSet mam_feature_set(const std::string& method) {
             f.unset(ff);
     // Widening over MATLAB, and only for the methods that actually read it.
     if (method == "default" || method == "ldqbd") f.set(Feature::LoadDependence);
+    // Reneging reaches 'default' and 'retrial' through the MAP/M/s+G analyzer
+    // (solver_mam_reneging.h) and nowhere else, SolverMAM.m getMethodFeatureSet.
+    // The featset cannot see the shape, so check_model_method refuses a declared
+    // reneging outside it rather than letting 2f ignore the patience.
+    if (method == "default" || method == "retrial") f.set(Feature::Reneging);
     // Round-robin dispatching enters as a deterministic traffic split
     // (npfqn_traffic_split_rr), which only solver_mna_open resolves; SolverMAM.m
     // :60 sets it true for this method alone. The closed branch has no
@@ -1273,6 +1344,12 @@ inline FeatureSet mam_feature_set(const std::string& method) {
     // refused structurally by `runner_detail::check_model_method` instead (a
     // closed job blocks, a loss formula does not).
     if (method == "ldqbd" || method == "bgchain") f.unset(Feature::FiniteCapacity);
+    // One M/G/c/K station (SolverMAM.m getMethodFeatureSet); the shape is mam_sync_refusal's.
+    if (method == "sync.faster" || method == "sync.slower")
+        for (Feature ff : {Feature::SetupDelayOff, Feature::SchedStrategy_HOL,
+                           Feature::SchedStrategy_FCFSPRPRIO, Feature::Fork, Feature::Join,
+                           Feature::Forker, Feature::Joiner})
+            f.unset(ff);
     return f;
 }
 
@@ -1298,7 +1375,9 @@ inline FeatureSet ag_feature_set(const std::string& /*method*/) {
            Feature::MAP, Feature::MMPP2});
     f.set({Feature::Det, Feature::Gamma, Feature::Lognormal, Feature::Pareto, Feature::Uniform,
            Feature::Weibull});
-    f.set({Feature::StatelessClassSwitcher, Feature::InfiniteServer});
+    // Class switching is read off `rt` by build_rcat, including a switch INTO a
+    // removal signal (SUS-9).
+    f.set({Feature::ClassSwitch, Feature::StatelessClassSwitcher, Feature::InfiniteServer});
     f.set({Feature::SharedServer, Feature::Buffer, Feature::Dispatcher});
     f.set({Feature::Server, Feature::JobSink, Feature::RandomSource, Feature::ServiceTunnel});
     f.set({Feature::SchedStrategy_INF, Feature::SchedStrategy_PS, Feature::SchedStrategy_FCFS});
@@ -1341,24 +1420,13 @@ inline FeatureSet env_feature_set(const std::string& /*method*/) {
 /**
  * SolverLDES.getFeatureSet, transcribed WHOLE.
  *
- * THE ONE SET IN THIS FILE THAT IS NOT NARROWED, and for a reason that does not
- * generalise: every other function here declares what the C++ code implements,
- * because a feature declared and not implemented yields a wrong number. The
- * LDES client implements NONE of these -- it forwards the model.json document to
- * the SSJ engine byte for byte and reads the result back -- so the code that
- * has to support a feature is the engine, the same engine MATLAB and native
- * Python drive. Narrowing here would refuse models that the reference simulates
- * with the very binary this port is about to run, which is the opposite of the
- * usual danger.
+ * Not narrowed, for the reason in the file header: the client forwards the
+ * model.json document to the engine byte for byte, so the engine is what must
+ * support each feature.
  *
  * SOURCE: `matlab/src/solvers/wrappers/LDES/@@SolverLDES/SolverLDES.m:108-230`,
- * name for name, and every name there has a registry enumerator. `BatchArrival`
- * IS one of them: the note that used to sit here called it a name no solver
- * declares and no recorder sets, and both halves were false -- SolverLDES.m:210
- * declares it and MNetwork.getUsedLangFeatures marks it, as `used_lang_features`
- * has here since the Source arm learned `arrival_batch`. Left undeclared, this
- * set refused every model built with `Source.setArrivalBatch`, which is the one
- * engine that simulates the batch.
+ * name for name; every name there has a registry enumerator, `BatchArrival`
+ * included.
  *
  * WHAT THE GATE STILL CANNOT SEE. The set is consulted against
  * `used_lang_features`, which is built from a PARSED `NetworkStruct`; the LDES
@@ -1493,6 +1561,24 @@ inline FeatureSet ldes_feature_set(const std::string& /*method*/) {
 }
 
 /**
+ * True for the JMVA algorithms that solve a CLOSED product-form network only.
+ *
+ * RECAL, CoMoM, Chow, Bard-Schweitzer (both spellings), AQL, Linearizer and De
+ * Souza-Muntz Linearizer. Measured against JMT 1.2.x: each answers an open or a
+ * mixed model with `jmt.common.exception.UnsupportedModelException: The selected
+ * solver cannot handle open classes, please choose another.` and a
+ * load-dependent one with the same exception naming load-dependent stations,
+ * while the exact MVA engine behind 'jmva' and 'jmva.mva' serves both. The
+ * single-server half of the same restriction is a station COUNT and has no
+ * feature name, so it is refused structurally by `jmt::jmt_method_refusal`.
+ */
+inline bool jmva_is_closed_only(const std::string& method) {
+    return method == "jmva.amva" || method == "jmva.recal" || method == "jmva.comom" ||
+           method == "jmva.chow" || method == "jmva.bs" || method == "jmva.aql" ||
+           method == "jmva.lin" || method == "jmva.dmlin";
+}
+
+/**
  * Port of `SolverJMT.getFeatureSet` (`@@SolverJMT/SolverJMT.m:180-290`).
  *
  * JMT IS THE REFERENCE FCR ENGINE -- every other solver's finite-capacity
@@ -1511,24 +1597,6 @@ inline FeatureSet ldes_feature_set(const std::string& /*method*/) {
  *   SchedStrategy_LPS is declared: the limit is exported as a single-node
  *                     blocking region, not dropped.
  */
-/**
- * True for the JMVA algorithms that solve a CLOSED product-form network only.
- *
- * RECAL, CoMoM, Chow, Bard-Schweitzer (both spellings), AQL, Linearizer and De
- * Souza-Muntz Linearizer. Measured against JMT 1.2.x: each answers an open or a
- * mixed model with `jmt.common.exception.UnsupportedModelException: The selected
- * solver cannot handle open classes, please choose another.` and a
- * load-dependent one with the same exception naming load-dependent stations,
- * while the exact MVA engine behind 'jmva' and 'jmva.mva' serves both. The
- * single-server half of the same restriction is a station COUNT and has no
- * feature name, so it is refused structurally by `jmt::jmt_method_refusal`.
- */
-inline bool jmva_is_closed_only(const std::string& method) {
-    return method == "jmva.amva" || method == "jmva.recal" || method == "jmva.comom" ||
-           method == "jmva.chow" || method == "jmva.bs" || method == "jmva.aql" ||
-           method == "jmva.lin" || method == "jmva.dmlin";
-}
-
 inline FeatureSet jmt_feature_set(const std::string& method) {
     FeatureSet f;
     f.set({Feature::Sink, Feature::Source, Feature::Queue, Feature::Delay, Feature::DelayStation});
@@ -1580,9 +1648,14 @@ inline FeatureSet jmt_feature_set(const std::string& method) {
            Feature::SchedStrategy_LJF});
     f.set({Feature::SchedStrategy_SRPT, Feature::SchedStrategy_SRPTPRIO,
            Feature::SchedStrategy_POLLING, Feature::SchedStrategy_EXT});
+    // JMT 1.2.x EDDStrategy/EDFStrategy are real; the due dates ride in
+    // <classSoftDeadlines>, and a served class without a finite deadline is refused
+    // by name (`io::jmt_deadline_refusal`), as in SolverJMT.m.
+    f.set({Feature::SchedStrategy_EDD, Feature::SchedStrategy_EDF});
     f.set({Feature::RoutingStrategy_PROB, Feature::RoutingStrategy_RAND,
            Feature::RoutingStrategy_RROBIN, Feature::RoutingStrategy_WRROBIN,
-           Feature::RoutingStrategy_JSQ, Feature::RoutingStrategy_SQ});
+           Feature::RoutingStrategy_JSQ});
+    // RoutingStrategy_SQ not declared: JMT's PowerOfK draws d DISTINCT candidates (JSQ once d >= #outputs), LINE's SQ(d) draws with replacement.
     f.set({Feature::OpenClass, Feature::ClosedClass, Feature::SelfLoopingClass});
     f.set({Feature::Cache, Feature::CacheClassSwitcher});
     f.set({Feature::ReplacementStrategy_RR, Feature::ReplacementStrategy_FIFO,
@@ -1656,6 +1729,7 @@ inline FeatureSet jmt_feature_set(const std::string& method) {
               Feature::SchedStrategy_SJF, Feature::SchedStrategy_LJF,
               Feature::SchedStrategy_SRPT, Feature::SchedStrategy_SRPTPRIO,
               Feature::SchedStrategy_LPS, Feature::SchedStrategy_POLLING,
+              Feature::SchedStrategy_EDD, Feature::SchedStrategy_EDF,
               // the document carries MEAN visit counts, which is not what makes a
               // join-the-shortest-queue model behave as it does
               Feature::RoutingStrategy_RROBIN, Feature::RoutingStrategy_WRROBIN,
@@ -1671,45 +1745,6 @@ inline FeatureSet jmt_feature_set(const std::string& method) {
     return f;
 }
 
-/**
- * SolverBA.getFeatureSet, transcribed name for name.
- *
- * WHAT MAKES A DISTRIBUTION ADMISSIBLE HERE IS ITS MEAN, which is why the list
- * of laws is longer than any product-form solver's and shorter than a
- * simulator's. `solver_ba_analyzer` reads `sn.rates` and `sn.visits` and nothing
- * else: every bound in the ABA/BJB/PB/GB/SB/Harel/MW families is a function of
- * the demands D = V./rates and the think time, so any renewal law with a finite
- * mean is admissible whatever its higher moments. `solver_ba_qrf_analyzer` is
- * the one that needs more, and what it needs is the {D0,D1} pair, which the
- * phase-type laws below carry; it refuses the rest through
- * `sn_to_qrf_blocking`'s own message rather than through this set.
- *
- * THE MODULATED PROCESSES (MAP, MMPP2, MMAP, BMAP) ARE DELIBERATELY OUT. Their
- * mean rate exists, so the utilization law still holds, but the bounds are
- * derived for a product-form network in which the correlation between successive
- * services does not exist: bounding such a model would report a bracket for a
- * DIFFERENT system rather than refuse it. The same reasoning keeps Cache,
- * Fork/Join and the Petri-net constructs out, none of which the analyzer
- * represents at all.
- *
- * THE STRUCTURAL NARROWING IS NOT HERE. `ba::list_valid_methods(L)` already
- * drops the reduction bounds off a model that is not a single-class closed
- * network of single servers, and the three open-network families off a closed
- * one; a flat feature set cannot express either, and duplicating the shape test
- * here is how the two drift apart.
- *
- * THE ONE ADDITION TO THE MATLAB LIST IS THE SUB-NODE SECTIONS, and it is not a
- * widening. `MNetwork.getUsedLangFeatures` emits no Buffer, Dispatcher, Server,
- * InfiniteServer, SharedServer, JobSink, RandomSource or ServiceTunnel -- its
- * node loop marks the distribution, the discipline and the routing and stops --
- * while `used_lang_features` here marks all of them for every Queue, Delay,
- * Source and Sink. Transcribing the MATLAB list literally therefore refused
- * EVERY model, an ordinary closed exponential network included, on `Buffer`;
- * `env_feature_set` and `ag_feature_set` carry the same eight names for the same
- * reason. The JAR has MATLAB's list and a JAR-side emitter that behaves like
- * this one, which is why `SolverAUTO.listValidMethods` there offers no 'ba.*'
- * method name on a model whose bounds SolverBA computes: the same defect, unfixed.
- */
 /**
  * The family prefix of a bound method name: everything before the first dot.
  *
@@ -1735,6 +1770,47 @@ inline std::string ba_resolve_method_name(const std::string& method) {
     return method;
 }
 
+/**
+ * SolverBA.getFeatureSet, transcribed name for name.
+ *
+ * WHAT MAKES A DISTRIBUTION ADMISSIBLE HERE IS ITS MEAN, which is why the list
+ * of laws is longer than any product-form solver's and shorter than a
+ * simulator's. `solver_ba_analyzer` reads `sn.rates` and `sn.visits` and nothing
+ * else: every bound in the ABA/BJB/PB/GB/SB/Harel/MW families is a function of
+ * the demands D = V./rates and the think time, so any renewal law with a finite
+ * mean is admissible whatever its higher moments. `solver_ba_qrf_analyzer` is
+ * the one that needs more, and what it needs is the {D0,D1} pair, which the
+ * phase-type laws below carry; it refuses the rest through
+ * `sn_to_qrf_blocking`'s own message rather than through this set.
+ *
+ * THE MODULATED PROCESSES ARE OUT OF EVERY FAMILY THAT READS THE MEAN ALONE.
+ * Their mean rate exists, so the utilization law still holds, but those bounds
+ * are derived for a product-form network in which the correlation between
+ * successive services does not exist: bounding such a model would report a
+ * bracket for a DIFFERENT system rather than refuse it. MAP and MMPP2 are
+ * admitted only by the three families that read the (D0,D1) law ('mapamva',
+ * 'qrf', 'snc'; see the delta below); MMAP and BMAP stay out everywhere. The
+ * same reasoning keeps Cache,
+ * Fork/Join and the Petri-net constructs out, none of which the analyzer
+ * represents at all.
+ *
+ * THE STRUCTURAL NARROWING IS NOT HERE. `ba::list_valid_methods(L)` already
+ * drops the reduction bounds off a model that is not a single-class closed
+ * network of single servers, and the three open-network families off a closed
+ * one; a flat feature set cannot express either, and duplicating the shape test
+ * here is how the two drift apart.
+ *
+ * THE ONE ADDITION TO THE MATLAB LIST IS THE SUB-NODE SECTIONS, and it is not a
+ * widening. `MNetwork.getUsedLangFeatures` emits no Buffer, Dispatcher, Server,
+ * InfiniteServer, SharedServer, JobSink, RandomSource or ServiceTunnel -- its
+ * node loop marks the distribution, the discipline and the routing and stops --
+ * while `used_lang_features` here marks all of them for every Queue, Delay,
+ * Source and Sink. Transcribing the MATLAB list literally therefore refused
+ * EVERY model, an ordinary closed exponential network included, on `Buffer`;
+ * `env_feature_set` and `ag_feature_set` carry the same eight names for the same
+ * reason. The JAR has the same defect unfixed: its `SolverAUTO.listValidMethods`
+ * offers no 'ba.*' method on a model SolverBA can bound.
+ */
 inline FeatureSet ba_feature_set(const std::string& method) {
     FeatureSet f;
     f.set({Feature::ClassSwitch, Feature::Delay, Feature::DelayStation, Feature::Queue,
@@ -1750,11 +1826,7 @@ inline FeatureSet ba_feature_set(const std::string& method) {
     f.set({Feature::Det, Feature::Lognormal, Feature::Pareto, Feature::Uniform,
            Feature::Weibull});
     // MAP and MMPP2 are declared HERE and withdrawn below from every family but
-    // `mapamva`, which is the one bound derived for a CORRELATED arrival stream.
-    // Neither name was in this set at all, so `mapamva.upper`/`.lower` -- both
-    // advertised by `solver_ba_runner` and sieved by `ba::method_refusal` -- were
-    // refused on the only models they exist for, and this port offered no BA
-    // method whatever on a MAP model where the other three offer `mapamva` alone.
+    // the three that read the (D0,D1) law: `mapamva`, `qrf` and `snc`.
     f.set({Feature::MAP, Feature::MMPP2});
     f.set({Feature::SchedStrategy_INF, Feature::SchedStrategy_PS, Feature::SchedStrategy_FCFS,
            Feature::SchedStrategy_LCFSPR});
@@ -1840,8 +1912,13 @@ inline FeatureSet ba_feature_set(const std::string& method) {
         f.unset(Feature::InfiniteServer);
         f.unset(Feature::SchedStrategy_INF);
     }
-    // THE CORRELATED-ARRIVAL BOUND, which is the one family whose premise a
-    // feature name states positively. Every other bound reads the MEAN demand
+    // MODULATED SERVICE, THE ONE DELTA THAT RUNS THE OTHER WAY, as in
+    // SolverBA.m. MAP and MMPP2 stay for the families reading the (D0,D1) law:
+    // 'mapamva', whose LP is written over the pair of its MAP station; 'qrf'
+    // (and its alias qr), whose q is built from D1 and D0 at every station,
+    // the closed MAP queueing network the QRF library is derived for; and 'snc',
+    // which CONSUMES a Markovian Source's law (snc_env_map_fn) and refuses
+    // non-exponential service itself. Every other bound reads the MEAN demand
     // alone, so a MAP or MMPP2 anywhere would be bounded as if it were Poisson --
     // a bracket for a DIFFERENT system, and silent. Written as a delta on the
     // complement rather than as a grant because a feature set can refuse a model
@@ -1853,7 +1930,7 @@ inline FeatureSet ba_feature_set(const std::string& method) {
         f.unset(Feature::Delay);
         f.unset(Feature::DelayStation);
         f.unset(Feature::SchedStrategy_INF);
-    } else {
+    } else if (fam != "qrf" && fam != "snc") {
         f.unset(Feature::MAP);
         f.unset(Feature::MMPP2);
     }
@@ -1881,14 +1958,9 @@ inline FeatureSet ba_feature_set(const std::string& method) {
 /**
  * SolverLQNS.getFeatureSet on a flat Network (its qns methods), transcribed WHOLE.
  *
- * THE SECOND SET IN THIS FILE THAT IS NOT NARROWED, for `ldes_feature_set`'s
- * reason and no other: SolverLQNS implements no numerics. It writes the JMVA
- * document `qnsolver` reads, or converts the model through `qn2lqn` and hands it
- * to `lqns` -- the same two routes, through the same two external binaries, that
- * `solver_qns.m` drives. The code that has to support a declared feature is
- * therefore the binary the reference also runs, so narrowing here would refuse
- * models the reference answers with the very process this port is about to
- * start.
+ * Not narrowed, for the reason in the file header: SolverLQNS implements no
+ * numerics, only the JMVA (`qnsolver`) and `qn2lqn` (`lqns`) routes the
+ * reference also drives.
  *
  * WHERE THE REAL REFUSALS LIVE, all of them at solve time and none expressible
  * as a boolean over feature names:

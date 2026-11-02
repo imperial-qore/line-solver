@@ -38,4 +38,4 @@ result = problem.solve(seed=42, max_iterations=60)
 probs = result.variable_values['Jobs_routing_from_S']
 print(f"Fraction to Fast: {probs[0]:.3f} (theory: 0.743)")
 print(f"Fraction to Slow: {probs[1]:.3f}")
-print(f"System RT       : {result.objective_value:.4f} (theory: 0.4264)")
+print(f"System RT       : {result.objective_value:.4f} (theory: 0.4250)")

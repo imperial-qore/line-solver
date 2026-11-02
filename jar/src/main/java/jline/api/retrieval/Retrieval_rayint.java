@@ -49,6 +49,9 @@
  */
 package jline.api.retrieval;
 
+
+import jline.io.ErrorId;
+import jline.io.LineNumericalException;
 public final class Retrieval_rayint {
     private Retrieval_rayint() {}
 
@@ -324,7 +327,7 @@ public final class Retrieval_rayint {
             int piv = c;
             for (int i = c + 1; i < h; i++) { if (Math.abs(M[i][c]) > Math.abs(M[piv][c])) { piv = i; } }
             if (Math.abs(M[piv][c]) < 1e-300) {
-                throw new RuntimeException("retrieval_rayint: the saddle-point Hessian is singular; the ray map "
+                throw new LineNumericalException(ErrorId.numerical("Singular"), "retrieval_rayint: the saddle-point Hessian is singular; the ray map "
                         + "is degenerate here.");
             }
             double[] tmp = M[c]; M[c] = M[piv]; M[piv] = tmp;

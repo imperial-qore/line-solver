@@ -1,9 +1,13 @@
-function model = gallery_cqn_multiclass(m,r,wantdelay)
+function model = gallery_cqn_multiclass(m,r,wantdelay,seed)
 if nargin == 0
     m = 1;
     r = 2;
     wantdelay = true;
 end
+if nargin < 4
+    seed = 23000;
+end
+rng(seed);
 model = Network('Multi-class CQN');
 %% Block 1: nodes
 for i=1:m

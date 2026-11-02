@@ -28,7 +28,7 @@ classdef SolverCTMC < NetworkSolver
             % so the redirect that used to live in runAnalyzer was unreachable
             % and the user saw "Unrecognized method 'getAvgHandles'" instead.
             if isa(model, 'LayeredNetwork')
-                line_error(mfilename, ['This model is a LayeredNetwork. Use SolverLN ', ...
+                line_error('LINE:unsupported:LayeredNetwork', mfilename, ['This model is a LayeredNetwork. Use SolverLN ', ...
                     '(iterative) or SolverLQNS (external LQNS) instead of SolverCTMC.\n']);
             end
             self@NetworkSolver(model, mfilename);
@@ -59,7 +59,7 @@ classdef SolverCTMC < NetworkSolver
             % P = GETTRANSMAT()
             % Transition matrix of the user-supplied DTMC (chain mode only).
             if ~self.isDiscreteChain()
-                line_error(mfilename,'getTransMat requires a SolverCTMC built from a MarkovChain.');
+                line_error('LINE:unsupported:Structure', mfilename,'getTransMat requires a SolverCTMC built from a MarkovChain.');
             end
             P = self.chainModel.getTransMat();
         end
@@ -69,9 +69,9 @@ classdef SolverCTMC < NetworkSolver
             % Guard that keeps the network-oriented and the chain-oriented
             % method sets from being mixed on the same solver instance.
             if wantChain && ~self.isChainSolver()
-                line_error(mfilename,'%s requires a SolverCTMC built from a MarkovProcess or a MarkovChain.', callerName);
+                line_error('LINE:unsupported:Structure', mfilename,'%s requires a SolverCTMC built from a MarkovProcess or a MarkovChain.', callerName);
             elseif ~wantChain && self.isChainSolver()
-                line_error(mfilename,['%s requires a Network model. This solver was built from a %s, ', ...
+                line_error('LINE:unsupported:Structure', mfilename,['%s requires a Network model. This solver was built from a %s, ', ...
                     'which has no stations or classes: use getProbSys, getGenerator, getStateSpace, ', ...
                     'getTranProbSys or sampleSys instead.'], callerName, class(self.chainModel));
             end
@@ -90,8 +90,8 @@ classdef SolverCTMC < NetworkSolver
         [Pi_t, SSnode] = getTranProb(self, node)
         RD = getCdfRespT(self, R)
         RD = getCdfSysRespT(self)
-        [RD, out] = getCdfFirstPassT(self, A, B)
-        [m, mall] = getFirstPassTMoments(self, A, B, nmax)
+        [RD, out] = getCdfFirstPassT(self, A, B, C, tset)
+        [m, mall, p] = getFirstPassTMoments(self, A, B, nmax, C)
         
         [stateSpace,nodeStateSpace] = getStateSpace(self, options)
         [sn, options, isFJ] = fjAugment(self, sn, options)
@@ -170,31 +170,13 @@ classdef SolverCTMC < NetworkSolver
         function [allMethods] = listValidMethods(self)
             % allMethods = LISTVALIDMETHODS()
             % List valid methods for this solver
+            % The names and their order are this solver's row of the method
+            % registry (doc/line-methods.json, lineMethodRegistry).
             if self.isChainSolver()
-                % Chain mode solves the given generator directly, there is no
-                % state-space generation method to choose.
                 allMethods = {'default'};
                 return
             end
-            sn = self.model.getStruct();
-            % QRF (Quadratic/Linear Reduction) LP-based bounds were moved to
-            % SolverBA (methods qr/lr/qrf.*); SolverCTMC no longer serves them.
-            % 'exact' is an explicit alias for the default state-space path: it
-            % pins the intent at the call site so an example or test cannot be
-            % re-baselined by a later change of what 'default' selects. It must
-            % stay behaviourally identical to 'default' -- neither
-            % solver_ctmc_analyzer nor ctmc_solve branches on the name (in
-            % ctmc_solve it is neither 'gmres' nor 'direct', so it takes the
-            % same path), and that equivalence is the point of the alias.
-            %
-            % 'mdd' holds the reachable set in a decision diagram and solves
-            % K coupled level-CTMCs instead of the |S|-state generator; it is
-            % exact on product-form models and approximate otherwise, and is
-            % restricted to closed single-class networks (solver_ctmc_mdd_analyzer).
-            %
-            % Perfect sampling ('cftp', 'cftp.approx') is a SolverNC method: it
-            % draws from the product-form balance function, never a generator.
-            allMethods = {'default','exact','mdd'};
+            allMethods = lineMethodRegistry('CTMC');
         end
         function featSupported = getMethodFeatureSet(self, method)
             % Per-method feature deltas applied to the base CTMC envelope.
@@ -501,15 +483,12 @@ classdef SolverCTMC < NetworkSolver
         function backend = symbolicBackend(self)
             % BACKEND = SYMBOLICBACKEND(SELF)
             %
-            % Value of options.config.symbolic, or 'auto' when the solver
-            % carries no such option (an older options struct, or none at all).
-            backend = 'auto';
-            try
-                if isprop(self, 'options') && isfield(self.options, 'config') && ...
-                        isfield(self.options.config, 'symbolic')
-                    backend = self.options.config.symbolic;
-                end
-            catch
+            % Value of options.config.symbolic, or the schema default when a hand-built
+            % options struct omits it (SolverOptions always sets it).
+            if isfield(self.options, 'config') && isfield(self.options.config, 'symbolic')
+                backend = self.options.config.symbolic;
+            else
+                backend = lineConfigDefault('symbolic', 'CTMC');
             end
         end
 

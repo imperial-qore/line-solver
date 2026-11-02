@@ -56,7 +56,7 @@ FJResptNosplitResult<T> fj_respt_nosplit(unsigned K, const T& lambda, const T& m
     FJResptNosplitResult<T> out;
     out.rho = lambda / mu;
     if (out.rho >= one)
-        throw NumericError("fj_respt_nosplit: unstable system, rho = lambda/mu >= 1");
+        throw NumericError(ErrorKind{"Instability"}, "fj_respt_nosplit: unstable system, rho = lambda/mu >= 1");
     const T Kt = num_traits<T>::from_int(static_cast<long>(K));
     // M/M/1 response time at the same utilization
     const T Rmm1 = one / (mu - lambda);

@@ -117,7 +117,9 @@ public final class Pfqn_joint {
             Fjoint += Maths.multinomialln(nRow);
 
             for (int r = 0; r < R; r++) {
-                if (n.get(i, r) > 0 && L.get(i, r) > 0) {
+                if (n.get(i, r) > 0) {
+                    // MATLAB: sum(n(i,:).*log(L(i,:))) is -Inf (probability 0) when a
+                    // class with jobs at station i has zero demand there.
                     Fjoint += n.get(i, r) * Math.log(L.get(i, r));
                 }
             }

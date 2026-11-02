@@ -8,7 +8,7 @@
  % @brief Computes the delayed-hit cache normalizing constant E(v,m) by the exact recurrence
  %
  % @details
- % This function recursively computes the normalizing constant E(v,m) of a
+ % Recursively computes the normalizing constant E(v,m) of a
  % list-based cache with delayed hits, whose retrieval system has one IS station
  % (index s=0) and r PS stations (s=1,...,r), using the exact recurrence relation
  %

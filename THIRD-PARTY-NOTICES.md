@@ -85,11 +85,11 @@ the codebases use, not only for the upstream file name.
 | KPC-Toolbox | G. Casale, E. Smirni | BSD-3-Clause, `matlab/lib/kpctoolbox/LICENSE.TXT` | `matlab/lib/kpctoolbox/`, `jar/.../lib/kpctoolbox/`, `python/.../lib/kpctoolbox/` |
 | M3A | A. Sansottera, G. Casale, P. Cremonesi | BSD-3-Clause, `matlab/lib/m3a/LICENSE` | `matlab/lib/m3a/`, `jar/.../lib/m3a/`, `python/.../lib/m3a/` |
 | BuTools 2.0 | BuTools developers (webspn.hit.bme.hu) | Not stated in tree or upstream `ACTION` | `matlab/lib/thirdparty/BUTools/`, `jar/.../lib/butools/`, `python/.../lib/thirdparty/butools/` |
-| SMCSolver (QBD, M/G/1, GI/M/1) | D. A. Bini, B. Meini, S. Steffe, B. Van Houdt | Not stated in tree `ACTION` | `matlab/lib/thirdparty/{smcsolver,QBDfiles,MG1files}/`, `jar/.../lib/smc/`, `python/.../lib/thirdparty/smc/` |
+| SMCSolver (QBD, M/G/1, GI/M/1) | D. A. Bini, B. Meini, S. Steffe, B. Van Houdt | Not stated in tree `ACTION` | `matlab/lib/thirdparty/{QBDfiles,MG1files}/`, `jar/.../lib/smc/`, `python/.../lib/thirdparty/smc/` |
 | Q-MAM | B. Van Houdt, J. F. Perez, J. Van Velthoven | Apache-2.0, `matlab/lib/thirdparty/QMAM/README.md` and upstream | `matlab/lib/thirdparty/QMAM/`, `jar/.../lib/qmam/`, `python/.../lib/thirdparty/qmam/` |
 | MAMSolver (ETAQA) | A. Riska, E. Smirni | Not stated in tree `ACTION` | `matlab/lib/thirdparty/MAMSolver/` |
 | FJ_codes | Z. Qiu, J. F. Perez, P. Harrison | BSD-3-Clause, ©2015 Imperial College London, `python/.../lib/thirdparty/fj/LICENSE.txt` | `matlab/lib/thirdparty/FJ_codes/`, `jar/.../lib/fjcodes/`, `python/.../lib/thirdparty/fj/`, `cpp/include/line/api/fj/` |
-| aoi-fluid toolbox | O. Dogan, N. Akar, E. U. Atay | BSD-2-Clause, source headers | `matlab/lib/aoi/`, `matlab/lib/thirdparty/aoi/`, `python/.../lib/thirdparty/aoi/` |
+| aoi-fluid toolbox | O. Dogan, N. Akar, E. U. Atay | BSD-2-Clause, source headers | `matlab/lib/thirdparty/aoi/`, `python/.../lib/thirdparty/aoi/` |
 | rmf_tool | N. Gast, E. Rodriguez (Inria) | MIT, `python/.../lib/rmf_tool/LICENSE` | `python/.../lib/rmf_tool/`, `jar/.../lib/rmf/` |
 | ILT-CME inverse Laplace coefficients | CME inverse-Laplace project | Not stated `ACTION`; **vendored 2026-07-25 with terms unstated, by explicit user decision** | `matlab/lib/thirdparty/iltcme/`, `python/.../lib/thirdparty/iltcme/`, `cpp/src/api/mam/iltcme_table.cpp` |
 | libQBD | S. Astaf'ev, IAMR Karelian Research Centre RAS | BSD-3-Clause, `matlab/lib/thirdparty/libQBD/LICENSE` | `matlab/lib/thirdparty/libQBD/` |

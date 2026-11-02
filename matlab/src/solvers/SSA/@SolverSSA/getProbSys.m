@@ -14,23 +14,13 @@ end
 function probSys = getProbSys_impl(self)
 % GETPROBSYS_IMPL Implementation of GETPROBSYS; see the wrapper above.
 
-% lang='cpp' answers this from -a prob. See CPPLINE.assertSingleState.
-if isfield(self.options,'lang') && strcmp(self.options.lang,'cpp')
-    CPPLINE.assertSingleState(self.name, 'getProbSys', self.model);
-    probSys = CPPLINE.probAggr(self.name, self.model, self.options).ProbSys;
+% lang='cpp' answers from -a prob and lang='python' from the native solver's
+% measured occupancy.
+[served, probSys] = LineBackend.serve(self, 'ssaGetProbSys');
+if served
     return
 end
 
-% lang='python' answers this from the native solver's own measured occupancy:
-% the fraction of simulated time the run spent in the state. The state crosses
-% WITH THE MODEL (PYLINE.getNetwork sends each station's marginal through
-% initFromMarginal), which is what the native getter matches against, so a state
-% named in the CALL is a different question and stays with the native path
-% below. See PYLINE.stateProb.
-if isfield(self.options,'lang') && strcmp(self.options.lang,'python')
-    probSys = PYLINE.stateProb(self.name, self.model, self.options, 'probSys');
-    return
-end
 
 if GlobalConstants.DummyMode
     probSys = NaN;

@@ -11,9 +11,10 @@ from typing import Optional, List, Dict, Any, Union
 from enum import Enum, IntEnum
 
 from .constants import (SchedStrategy, RoutingStrategy, LayeredNetworkElement,
-                        CallType)
+                        CallType, GlobalConstants)
 from .lang.base import ReplacementStrategy
 from .distributions import Immediate, Exp, Bernoulli, Geometric
+from line_solver.api.io.errors import LineInputError, LineUnsupportedError, LineUnsupportedValueError
 
 
 class PrecedenceType(Enum):
@@ -232,6 +233,14 @@ class ActivityPrecedence:
         return ActivityPrecedence.OrFork(pre_act, post_acts, probs)
 
     @staticmethod
+    def Xor(pre_act: 'Activity', post_acts: List['Activity'],
+            probs: List[float]) -> 'ActivityPrecedence':
+        """Pseudonym for OrFork, as in MATLAB and the JAR."""
+        return ActivityPrecedence.OrFork(pre_act, post_acts, probs)
+
+    xor = Xor
+
+    @staticmethod
     def OrJoin(pre_acts: List['Activity'], post_act: 'Activity') -> 'ActivityPrecedence':
         """
         Create an OR-join precedence (merge).
@@ -262,16 +271,18 @@ class ActivityPrecedence:
         return ActivityPrecedence.OrJoin(pre_acts, post_act)
 
     @staticmethod
-    def Loop(pre_act: 'Activity', loop_acts: List['Activity'],
-             count: float) -> 'ActivityPrecedence':
+    def Loop(pre_act: 'Activity', loop_acts, count, *rest) -> 'ActivityPrecedence':
         """
         Create a loop precedence for repeated execution.
 
         Loop activities execute a specified number of times before continuing.
+        Also accepts MATLAB's four-argument form Loop(pre_act, loop_body,
+        end_act, count), which is Loop(pre_act, [*loop_body, end_act], count).
 
         Args:
             pre_act: Activity that triggers the loop
-            loop_acts: List of Activity objects in the loop body
+            loop_acts: List of Activity objects in the loop body, the last one
+                being the activity run once on exit
             count: Number of loop iterations (can be fractional for geometric mean)
 
         Returns:
@@ -280,6 +291,11 @@ class ActivityPrecedence:
         Example:
             >>> task.add_precedence(ActivityPrecedence.Loop(init, [compute], 5))
         """
+        if rest:
+            if len(rest) != 1:
+                raise TypeError("Loop takes (pre_act, loop_acts, count) or (pre_act, loop_body, end_act, count)")
+            body = list(loop_acts) if isinstance(loop_acts, (list, tuple)) else [loop_acts]
+            loop_acts, count = body + [count], rest[0]
         return ActivityPrecedence(
             prec_type=PrecedenceType.LOOP,
             pre_activities=[pre_act],
@@ -289,10 +305,9 @@ class ActivityPrecedence:
 
     # Python snake_case alias
     @staticmethod
-    def loop(pre_act: 'Activity', loop_acts: List['Activity'],
-             count: float) -> 'ActivityPrecedence':
+    def loop(pre_act: 'Activity', loop_acts, count, *rest) -> 'ActivityPrecedence':
         """Python snake_case alias for Loop()."""
-        return ActivityPrecedence.Loop(pre_act, loop_acts, count)
+        return ActivityPrecedence.Loop(pre_act, loop_acts, count, *rest)
 
     @staticmethod
     def CacheAccess(access_act: 'Activity',
@@ -363,8 +378,9 @@ def _lqnx_host_demand(mean, scv, phase_activity):
     """Host demand of an .lqnx activity from its host-demand-mean and host-demand-cvsq, branch for branch as parseXML.m.
 
     An entry-phase activity takes Det at SCV 0, Exp.fitMean at SCV 1 and an APH fit otherwise; a task activity takes Det,
-    an APH fit below SCV 1, MATLAB's unclamped Exp.fitMeanAndSCV at 1 and a HyperExp fit above. A NaN mean (absent or
-    an LQX variable) passes the `<= 0` test as it does in MATLAB, so it reaches the Exp branch at the default SCV.
+    an APH fit below SCV 1, MATLAB's unclamped Exp.fitMeanAndSCV at 1 and a HyperExp fit above. An absent mean is read
+    as 0 by the callers; a NaN mean (an LQX variable) passes the `<= 0` test as it does in MATLAB, so it reaches the Exp
+    branch at the default SCV.
     """
     from .distributions import Det, APH, HyperExp
     from .constants import GlobalConstants
@@ -540,12 +556,12 @@ def _popularity_params(dist):
         # trap does not arise here, but the WIRE form is the same two values.
         return [float(getattr(dist, 's', getattr(dist, '_s', 1.0))),
                 float(getattr(dist, 'n', getattr(dist, '_n', 1)))]
-    raise RuntimeError(
+    raise LineUnsupportedError(
         "the .lqnx access-popularity encoding carries a DiscreteSampler or a Zipf, "
         "and this ItemEntry uses a '%s'. Writing it as anything else would load as a "
         "different access law, so the export is refused by name. Use model.json "
         "(line_solver.io.save_model), whose distribution encoding is general."
-        % name)
+        % name, error_id='LINE:unsupported:Format')
 
 
 def _popularity_from_params(name, params, cardinality):
@@ -569,23 +585,23 @@ def _popularity_from_params(name, params, cardinality):
             return DiscreteSampler(_np.array(params[:n]), _np.array(params[n:]))
         if n <= 0 and params:
             return DiscreteSampler(_np.array(params))
-        raise RuntimeError(
+        raise LineInputError(
             "access-popularity 'DiscreteSampler' carries %d parameters, which is neither "
             "the cardinality %d (probabilities over the default support) nor twice it "
             "(probabilities followed by an explicit support); the file is malformed."
-            % (len(params), n))
+            % (len(params), n), error_id='LINE:input:Format')
     if name == 'Zipf':
         # Two parameters, s then n. The cardinality split does NOT apply here.
         if len(params) != 2:
-            raise RuntimeError(
+            raise LineInputError(
                 "access-popularity 'Zipf' takes exactly two parameters, the exponent s "
                 "and the support size n, and this one carries %d; the file is malformed."
-                % len(params))
+                % len(params), error_id='LINE:input:Format')
         return Zipf(float(params[0]), int(params[1]))
-    raise RuntimeError(
+    raise LineInputError(
         "access-popularity names the class '%s', which the .lqnx dialect does not carry "
         "(it carries DiscreteSampler and Zipf). Reading it as anything else would load a "
-        "different access law." % name)
+        "different access law." % name, error_id='LINE:input:Format')
 
 
 @dataclass
@@ -751,6 +767,12 @@ class Activity:
 
     def replies_to(self, entry: 'Entry') -> 'Activity':
         """Mark this activity as replying to an entry."""
+        # a reference task is a closed population, nobody waits on its reply; MATLAB and the JAR refuse it here too
+        task = getattr(self, 'task', None)
+        sched = getattr(task, 'sched_strategy', None)
+        if sched is not None and getattr(sched, 'value', sched) == SchedStrategy.REF.value:
+            from .api.io.errors import LineInputError
+            raise LineInputError("Activities in reference tasks cannot reply.", error_id='LINE:input:Model')
         self.reply_entry = entry
         return self
 
@@ -880,6 +902,9 @@ class Activity:
     synchCall = synch_call
     asynchCall = asynch_call
     synchCallRRobin = synch_call_rrobin
+    # the MATLAB/JAR name, and its snake_case spelling the manual uses
+    synchCallRoundRobin = synch_call_rrobin
+    synch_call_round_robin = synch_call_rrobin
     synchCallJSQ = synch_call_jsq
     repliesTo = replies_to
     recordCallGroup = record_call_group
@@ -970,6 +995,10 @@ class Entry:
 
     def add_forwarding(self, target_entry: 'Entry', prob: float = 1.0) -> 'Entry':
         """Add forwarding to another entry (snake_case alias for addForwarding)."""
+        return self.addForwarding(target_entry, prob)
+
+    def forward(self, target_entry: 'Entry', prob: float = 1.0) -> 'Entry':
+        """Entry.forward(dest, prob), the name MATLAB, the JAR and C++ give addForwarding."""
         return self.addForwarding(target_entry, prob)
 
     def addForwarding(self, target_entry: 'Entry', prob: float = 1.0) -> 'Entry':
@@ -1258,8 +1287,8 @@ class RateDependent:
         """Reject servers whose layer station does not admit a rate scaling."""
         sched = getattr(self, 'sched_strategy', None)
         if sched not in (SchedStrategy.PS, SchedStrategy.FCFS):
-            raise ValueError(f"{what}-dependence supported only for processor sharing (PS) and "
-                             f"first-come first-serve (FCFS) servers, but {self.name} is scheduled {sched}.")
+            raise LineUnsupportedValueError(f"{what}-dependence supported only for processor sharing (PS) and "
+                             f"first-come first-serve (FCFS) servers, but {self.name} is scheduled {SchedStrategy(int(sched)).name}.", error_id='LINE:unsupported:Scheduling')
 
     set_load_dependence = setLoadDependence
     set_class_dependence = setClassDependence
@@ -1407,24 +1436,25 @@ class Task(AdmissionConstrained, RateDependent):
         return self
 
     def setSetupTime(self, setup_time) -> 'Task':
-        """Set the setup time (cold start delay) for this task."""
+        """Set the setup time (cold start delay) for this task. A numeric value
+        is a mean, read as an exponential (Immediate at or below FineTol), as in
+        MATLAB Task.setSetupTime; stored raw it was ignored by every consumer."""
+        if isinstance(setup_time, (int, float)):
+            setup_time = _think_from_mean(float(setup_time))
         self.setup_time = setup_time
         return self
 
-    def set_setup_time(self, setup_time) -> 'Task':
-        """Set the setup time (cold start delay) for this task."""
-        self.setup_time = setup_time
-        return self
+    set_setup_time = setSetupTime
 
     def setDelayOffTime(self, delay_off_time) -> 'Task':
-        """Set the delay-off time (teardown delay) for this task."""
+        """Set the delay-off time (teardown delay) for this task. A numeric
+        value is a mean, read as an exponential, as for setSetupTime."""
+        if isinstance(delay_off_time, (int, float)):
+            delay_off_time = _think_from_mean(float(delay_off_time))
         self.delay_off_time = delay_off_time
         return self
 
-    def set_delay_off_time(self, delay_off_time) -> 'Task':
-        """Set the delay-off time (teardown delay) for this task."""
-        self.delay_off_time = delay_off_time
-        return self
+    set_delay_off_time = setDelayOffTime
 
     def add_precedence(self, precedence: Union['ActivityPrecedence', List['ActivityPrecedence']]) -> 'Task':
         """
@@ -1570,10 +1600,12 @@ class Processor(AdmissionConstrained, RateDependent):
 
     Supports two calling conventions:
     1. Processor(name, multiplicity, sched_strategy)
-    2. Processor(model, name, multiplicity, sched_strategy)
+    2. Processor(model, name, multiplicity, sched_strategy[, quantum[, speed_factor]])
+       as in MATLAB and the JAR
     """
 
-    def __init__(self, model_or_name, name_or_mult=None, mult_or_sched=None, sched=None):
+    def __init__(self, model_or_name, name_or_mult=None, mult_or_sched=None, sched=None,
+                 quantum=0.001, speed_factor=1.0):
         """Initialize a Processor with flexible arguments."""
         # Detect calling convention
         if sched is not None:
@@ -1593,8 +1625,9 @@ class Processor(AdmissionConstrained, RateDependent):
             self.sched_strategy = self._convert_sched_strategy(mult_or_sched)
 
         self.tasks = []
-        self._quantum = 0.0  # Time quantum for PS scheduling
-        self._speed_factor = 1.0  # Processor speed factor
+        # PS time quantum, 0.001 as in MATLAB and the JAR: lqsim refuses a PS processor without one
+        self._quantum = quantum
+        self._speed_factor = speed_factor  # Processor speed factor
 
     def _convert_sched_strategy(self, sched):
         """Convert SchedStrategy to SchedStrategy if needed."""
@@ -1874,12 +1907,43 @@ class LayeredNetworkStruct:
     # Fan-out matrix: fanout[source_task_idx, dest_task_idx] = fan-out value
     fanout: np.ndarray = None
 
+    def hostReachMult(self, idx: int) -> float:
+        """Servers of the processor hosting element `idx` that its work can reach.
+
+        The divisor of every LQN Util column (SolverLN, SolverLQNS, SolverLDES):
+        lsn.maxmult capped by the declared multiplicity, and 1.0 at an infinite
+        server, whose stored multiplicity (MaxInt) is finite but meaningless.
+        """
+        types = np.asarray(self.type).ravel()
+        parents = np.asarray(self.parent).ravel()
+        mult = np.asarray(self.mult, dtype=float).ravel()
+        maxmult = None if self.maxmult is None else np.asarray(self.maxmult, dtype=float).ravel()
+        cur = int(idx)
+        for _ in range(int(self.nidx) + 1):
+            if cur < 0 or cur >= int(self.nidx):
+                return 1.0
+            if int(types[cur]) == int(LayeredNetworkElement.PROCESSOR):
+                sched = self.sched.get(cur) if isinstance(self.sched, dict) else None
+                if sched is not None and int(sched) == int(SchedStrategy.INF):
+                    return 1.0
+                m = float(mult[cur])
+                if maxmult is not None and cur < maxmult.size and 0 < maxmult[cur] < m:
+                    m = float(maxmult[cur])
+                return m if (m > 0 and not np.isinf(m) and m < GlobalConstants.MaxInt) else 1.0
+            p = int(parents[cur])
+            if p < 0 or p == cur:
+                return 1.0
+            cur = p
+        return 1.0
+
+    host_reach_mult = hostReachMult
+
 
 class LayeredNetwork:
     """
     Native Python implementation of a Layered Queueing Network.
 
-    This class provides a pure Python way to define and analyze
+    Provides a pure Python way to define and analyze
     layered queueing networks.
 
     Example:
@@ -2168,18 +2232,23 @@ class LayeredNetwork:
         # Topological sort using Kahn's algorithm
         order = self._kahn_topological_sort(ag)
 
+        # Replication of each element (entries and activities: their task's). What
+        # flows is threads totalled over the replicas; what is returned is what one
+        # replica holds (BUG-111, see api/lsn/max_multiplicity.py)
+        r = _lsn_element_replication(lqn, type_arr, n)
+
         # Initially load ref task multiplicity into inflow
         inflow = np.zeros(n)
         for i in range(n):
             if type_arr[i] == LayeredNetworkElement.TASK and isref[i]:
-                inflow[i] = mult[i]
-            # Also account for entries with open arrivals
+                inflow[i] = mult[i] * r[i]
+            # Also account for entries with open arrivals, a stream per task replica
             elif type_arr[i] == LayeredNetworkElement.ENTRY:
                 if hasattr(lqn, 'arrival') and lqn.arrival is not None:
                     if isinstance(lqn.arrival, dict) and i in lqn.arrival:
-                        inflow[i] = 1
+                        inflow[i] = r[i]
                     elif isinstance(lqn.arrival, list) and i < len(lqn.arrival) and lqn.arrival[i] is not None:
-                        inflow[i] = 1
+                        inflow[i] = r[i]
 
         outflow = np.zeros(n)
 
@@ -2194,11 +2263,17 @@ class LayeredNetwork:
             i = order[k]
             if has_setup[i] and inflow[i] > 0:
                 outflow[i] = mult[i]
+                total = mult[i] * r[i]
             else:
                 outflow[i] = min(inflow[i], mult[i])
+                total = min(inflow[i], mult[i] * r[i])
             for j in range(n):
                 if j != i and ag[i, j]:
-                    inflow[j] = inflow[j] + outflow[i]
+                    add = total
+                    if type_arr[j] == LayeredNetworkElement.PROCESSOR and type_arr[i] == LayeredNetworkElement.TASK:
+                        # a processor replica runs r(task)/r(processor) replicas of the task
+                        add = min(total, outflow[i] * max(1.0, np.floor(r[i] / r[j])))
+                    inflow[j] = inflow[j] + add
 
         # For non-ref tasks with INF mult, set outflow = Inf (MATLAB lines 73-77)
         for i in range(n):
@@ -2366,11 +2441,15 @@ class LayeredNetwork:
         """Check if an activity (object or name) is in _act_idx."""
         return self._get_act_idx(act) is not None
 
+    def get_struct(self) -> LayeredNetworkStruct:
+        """Snake-case alias of getStruct, the name the manual and Network use."""
+        return self.getStruct()
+
     def getStruct(self) -> LayeredNetworkStruct:
         """
         Build and return the internal structure representation.
 
-        This method converts the high-level model objects into
+        Converts the high-level model objects into
         numerical arrays and matrices suitable for analysis.
         """
         tshift, eshift, ashift, nidx = self._build_indices()
@@ -2820,6 +2899,16 @@ class LayeredNetwork:
         for act in self.activities:
             act_idx = self._act_idx[act]
             hd = act.host_demand
+            # The host demand is work at speed 1: a processor of speed factor s serves it
+            # s times faster, as lqns reads speed-factor, so every solver of the struct
+            # sees the time it takes there
+            proc = getattr(getattr(act, 'task', None), 'processor', None)
+            speed = proc.getSpeedFactor() if proc is not None and hasattr(proc, 'getSpeedFactor') else 1.0
+            if speed != 1.0 and isinstance(hd, (int, float)):
+                hd = float(hd) / speed
+            elif speed != 1.0 and hd is not None and not isinstance(hd, Immediate):
+                from .distributions import dist_scale_rate
+                hd = dist_scale_rate(hd, speed)
             lqn.hostdem[act_idx] = _get_dist_mean(hd)
             lqn.hostdem_proc[act_idx] = hd if hd is not None else Immediate()
             lqn.hostdem_scv[act_idx] = _get_dist_scv(hd)
@@ -3263,6 +3352,27 @@ class LayeredNetwork:
             if not bound:
                 raise ValueError('An entry does not have any boundTo activity.')
 
+        # Every activity must be reachable from an entry of its task, as lqns requires ("activity X is not
+        # reachable"); an orphan was silently solved as dead weight by LN and LDES. Calls only ever target entries,
+        # so a walk from every entry into activities (binding, then precedence) reaches exactly the ones it can run.
+        reached = np.zeros(nidx, dtype=bool)
+        stack = [eshift + e for e in range(lqn.nentries)]
+        for v in stack:
+            reached[v] = True
+        while stack:
+            v = stack.pop()
+            for w in np.nonzero(lqn.graph[v, :nidx])[0]:
+                # step only into activities: through a task node every activity of the task would look reachable
+                if w >= ashift and not reached[w]:
+                    reached[w] = True
+                    stack.append(int(w))
+        for a in range(lqn.nacts):
+            if not reached[ashift + a]:
+                from .api.io.errors import LineInputError
+                raise LineInputError("Activity '%s' is not reachable from any entry of its task: bind it with "
+                                     "boundTo or link it with a precedence." % lqn.names[ashift + a],
+                                     error_id='LINE:input:Model')
+
         # Validation: Check for non-terminal reply activities
         # An activity that replies to an entry should not have Phase 1 successor activities
         # Phase 2 successors are allowed (post-reply processing)
@@ -3274,28 +3384,44 @@ class LayeredNetwork:
                         if succ >= ashift:  # successor is an activity
                             succ_act_idx = succ - ashift  # activity-local index
                             if 0 <= succ_act_idx < lqn.nacts and lqn.actphase[succ_act_idx] == 1:
-                                raise ValueError(
+                                raise LineUnsupportedValueError(
                                     f"Unsupported replyTo in non-terminal activity: "
                                     f"activity '{lqn.names[aidx]}' has Phase 1 successor"
-                                )
+                                , error_id='LINE:unsupported:ReplyTo')
 
         return lqn
 
-    def write_xml(self, filename: str, use_abstract_names: bool = False) -> None:
+    def write_xml(self, filename: str, use_abstract_names: bool = False,
+                  standard_schema: bool = False) -> None:
         """Write the layered network to LQNX XML (snake_case alias for writeXML)."""
-        return self.writeXML(filename, use_abstract_names)
+        return self.writeXML(filename, use_abstract_names, standard_schema)
 
-    def writeXML(self, filename: str, use_abstract_names: bool = False) -> None:
+    def writeSRVN(self, filename: str, use_abstract_names: bool = False) -> None:
+        """Write the layered network as LQNS SRVN text (``.in``): writeXML, then ``io.srvn_io.lqnx2srvn``.
+
+        What SRVN cannot express (call groups, caches, setup times, names that are not LQNS identifiers) is
+        refused with LINE:unsupported:Format; entry phases read back as activities named <entry>_<phase>.
+        """
+        from .io.srvn_io import srvn_save
+        srvn_save(self, filename, use_abstract_names)
+
+    write_srvn = writeSRVN
+
+    def writeXML(self, filename: str, use_abstract_names: bool = False,
+                 standard_schema: bool = False) -> None:
         """
         Write the layered network to LQNX XML format.
 
-        This method generates an LQNX file compatible with the lqns/lqsim
+        Generates an LQNX file compatible with the lqns/lqsim
         command-line tools, matching the MATLAB writeXML implementation.
 
         Args:
             filename: Path to write the LQNX XML file
             use_abstract_names: If True, use abstract names (P1, T1, E1, A1...)
                               instead of actual element names
+            standard_schema: If True, omit the LINE dialect extensions
+                              (<call-group>), which lqns and lqsim reject; the
+                              member calls stay, so they read the ungrouped twin
 
         Example:
             >>> model = LayeredNetwork('ClientServer')
@@ -3304,6 +3430,19 @@ class LayeredNetwork:
         """
         import xml.etree.ElementTree as ET
         from xml.dom import minidom
+        from .api.io.logging import line_warning
+
+        # The LQN schema has no attribute for a service-rate dependence or a compatibility graph, so neither survives
+        # the file: warn rather than let a reader see a plain homogeneous server. Mirrors MATLAB writeXML.
+        for kind, elems in (('Host', self.processors), ('Task', self.tasks)):
+            for el in elems:
+                if hasattr(el, 'hasServerPools') and el.hasServerPools():
+                    line_warning('writeXML', "%s %s declares heterogeneous server pools with a class-compatibility "
+                                 "graph, which the LQN XML schema cannot represent: they are omitted from %s and the "
+                                 "%s reads back as a homogeneous multiserver." % (kind, el.name, filename, kind.lower()))
+                elif hasattr(el, 'hasRateDependence') and el.hasRateDependence():
+                    line_warning('writeXML', "%s %s declares a service-rate dependence, which the LQN XML schema "
+                                 "cannot represent: it is omitted from %s." % (kind, el.name, filename))
 
         # Build name mapping
         name_map = {}
@@ -3430,12 +3569,12 @@ class LayeredNetwork:
                     mult = 1
                 proc_elem.set('multiplicity', str(int(mult)))
 
-            # only when set: parseXML falls back to 0.001 on an absent quantum,
-            # and writing python's 0.0 default would overwrite that fallback
-            if is_ps_sched(proc.sched_strategy) and proc.getQuantum() > 0:
+            # always for a PS host, as MATLAB writeXML does: lqsim refuses a PS processor with no quantum
+            if is_ps_sched(proc.sched_strategy):
                 proc_elem.set('quantum', str(proc.getQuantum()))
 
-            proc_elem.set('speed-factor', '1')
+            # lqns reads it as the processor's speed, as getStruct applies it
+            proc_elem.set('speed-factor', '%.15g' % proc.getSpeedFactor())
 
             # Write tasks for this processor
             for task in proc.tasks:
@@ -3462,7 +3601,7 @@ class LayeredNetwork:
                 if task.think_time:
                     if is_ref_sched(task.sched_strategy):
                         task_elem.set('think-time', str(get_dist_mean(task.think_time)))
-                    elif get_dist_mean(task.think_time) > 0:
+                    elif get_dist_mean(task.think_time) > GlobalConstants.FineTol:  # FineTol is the Immediate default
                         from .api.io.logging import line_warning
                         line_warning('writeXML',
                                      'Task %s is not a reference task, so its think time (%g) '
@@ -3603,7 +3742,9 @@ class LayeredNetwork:
                     # reader that ignores this element still sees the same
                     # aggregate call means -- which is what lqns and lqsim,
                     # having no dispatcher, should see.
-                    for strategy, group_entries in getattr(act, 'call_groups', []):
+                    # standard_schema omits it: lqns/lqsim reject it as an
+                    # unexpected element rather than ignoring it.
+                    for strategy, group_entries in ([] if standard_schema else getattr(act, 'call_groups', [])):
                         grp_elem = ET.SubElement(act_elem, 'call-group')
                         grp_elem.set('strategy', _callgroup_to_lqnx(strategy))
                         for target_entry in group_entries:
@@ -3800,7 +3941,7 @@ class LayeredNetwork:
         Register a node with the network (compatibility method).
 
         In native mode, nodes are auto-registered when created with the model.
-        This method is provided for API compatibility.
+        Provided for API compatibility.
 
         Args:
             node: The node to register (Processor, Task, Entry, or Activity)
@@ -3845,8 +3986,8 @@ class LayeredNetwork:
         return [n.name for n in self.getNodes()]
 
     def getEnsemble(self):
-        """Get the ensemble (returns self for single-model LQNs)."""
-        return self
+        """The layer Networks SolverLN decomposes the model into, built on first use (MATLAB getEnsemble)."""
+        return self._layer_ensemble()
 
     # Aggregate flat interface (Network-compatible) used by SolverENV.
     # see _kb/04-networkstruct.md (Python native layered.py port notes) for rationale
@@ -4014,10 +4155,7 @@ class LayeredNetwork:
             if 0 <= i < n and 0 <= j < n:
                 G.add_edge(int(i), int(j))
 
-        try:
-            pos = nx.multipartite_layout(G, subset_key='layer')
-        except Exception:
-            pos = nx.spring_layout(G, seed=0)
+        pos = nx.multipartite_layout(G, subset_key='layer')
 
         node_colors = []
         for idx in G.nodes():
@@ -4051,27 +4189,16 @@ class LayeredNetwork:
         return self.getLayers()
 
     def getLayers(self) -> list:
-        """Get layers (returns list of tasks grouped by layer)."""
-        # Build layers based on task call graph depth
-        if not self.tasks:
-            return []
-        # For now, return a simple layering: reference tasks in layer 0, others by depth
-        layers = []
-        ref_tasks = [t for t in self.tasks if t.sched_strategy == SchedStrategy.REF]
-        if ref_tasks:
-            layers.append(ref_tasks)
-        non_ref_tasks = [t for t in self.tasks if t.sched_strategy != SchedStrategy.REF]
-        if non_ref_tasks:
-            layers.append(non_ref_tasks)
-        return layers
+        """The layer Networks, one per submodel, on which jsimg_view/jsimw_view can be called (MATLAB getLayers)."""
+        return self.getEnsemble()
 
     def getNumberOfLayers(self) -> int:
         """Get number of layers."""
         return len(self.getLayers())
 
     def getNumberOfModels(self) -> int:
-        """Get number of models (returns 1 for single LQN)."""
-        return 1
+        """Number of layer Networks in the ensemble (MATLAB getNumberOfModels)."""
+        return len(self.getEnsemble())
 
     # Note: getStruct() is defined earlier in the class with proper implementation
 
@@ -4221,7 +4348,7 @@ class LayeredNetwork:
         """
         Parse an LQNX XML file and create a LayeredNetwork model.
 
-        This method parses layered queueing network XML files in LQNX format
+        Parses layered queueing network XML files in LQNX format
         and constructs the corresponding Python model.
 
         Args:
@@ -4462,7 +4589,7 @@ class LayeredNetwork:
                         phase_activities = []
                         for act_elem in epa_elem.findall('./activity'):
                             act_name = act_elem.get('name', '')
-                            demand_mean = _str2double(act_elem.get('host-demand-mean'))
+                            demand_mean = _str2double(act_elem.get('host-demand-mean', '0'))  # absent is 0, as in the JAR and C++
                             phase = int(act_elem.get('phase', '1'))
 
                             demand = _lqnx_host_demand(demand_mean, _str2double(act_elem.get('host-demand-cvsq')), True)
@@ -4529,7 +4656,8 @@ class LayeredNetwork:
                                 if ph == 1:
                                     last_ph1 = act
                             if last_ph1 is not None:
-                                last_ph1.replies_to(entry)
+                                # set directly, as parseXML.m does: replies_to refuses a REF task's activity
+                                last_ph1.reply_entry = entry
 
                             # Create serial precedence if multiple phases
                             if len(phase_activities) > 1:
@@ -4539,7 +4667,7 @@ class LayeredNetwork:
                 for ta_elem in task_elem.findall('./task-activities'):
                     for act_elem in ta_elem.findall('./activity'):
                         act_name = act_elem.get('name', '')
-                        demand_mean = _str2double(act_elem.get('host-demand-mean'))
+                        demand_mean = _str2double(act_elem.get('host-demand-mean', '0'))  # absent is 0, as in the JAR and C++
                         demand_scv = _str2double(act_elem.get('host-demand-cvsq'))
 
                         demand = _lqnx_host_demand(demand_mean, demand_scv, False)
@@ -4673,7 +4801,7 @@ class LayeredNetwork:
                             for reply_act_elem in reply_elem.findall('./reply-activity'):
                                 reply_act_name = reply_act_elem.get('name', '')
                                 if reply_act_name in activity_map:
-                                    activity_map[reply_act_name].replies_to(reply_entry)
+                                    activity_map[reply_act_name].reply_entry = reply_entry  # as parseXML.m: no REF refusal
 
         for activity in model.activities:
             if hasattr(activity, '_pending_calls'):
@@ -4741,24 +4869,24 @@ class LayeredNetwork:
         for proc_elem in root.iter('processor'):
             proc_name = proc_elem.get('name', '')
             if proc_name in proc_names:
-                line_error('parse_xml', f'Duplicate processor name "{proc_name}".')
+                line_error('parse_xml', f'Duplicate processor name "{proc_name}".', error_id='LINE:input:Model')
             proc_names.append(proc_name)
 
             for task_elem in proc_elem.iter('task'):
                 task_name = task_elem.get('name', '')
                 if task_name in task_names:
-                    line_error('parse_xml', f'Duplicate task name "{task_name}".')
+                    line_error('parse_xml', f'Duplicate task name "{task_name}".', error_id='LINE:input:Model')
                 task_names.append(task_name)
                 is_ref = (task_elem.get('scheduling', '') or '').lower() == 'ref'
                 has_ref_task = has_ref_task or is_ref
 
                 entry_elems = list(task_elem.iter('entry'))
                 if not entry_elems:
-                    line_error('parse_xml', f'Task "{task_name}" has no entries.')
+                    line_error('parse_xml', f'Task "{task_name}" has no entries.', error_id='LINE:input:Model')
                 for entry_elem in entry_elems:
                     entry_name = entry_elem.get('name', '')
                     if entry_name in entry_names:
-                        line_error('parse_xml', f'Duplicate entry name "{entry_name}".')
+                        line_error('parse_xml', f'Duplicate entry name "{entry_name}".', error_id='LINE:input:Model')
                     entry_names.append(entry_name)
                     entry_owner.append(task_name)
                     is_ref_entry.append(is_ref)
@@ -4767,19 +4895,19 @@ class LayeredNetwork:
                     if open_arrival_rate > 0:
                         has_open_arrival = True
                         if is_ref:
-                            line_error('parse_xml', f'Entry "{entry_name}" belongs to reference task "{task_name}" and cannot have open arrivals.')
+                            line_error('parse_xml', f'Entry "{entry_name}" belongs to reference task "{task_name}" and cannot have open arrivals.', error_id='LINE:input:Model')
 
                     fwd_elems = list(entry_elem.iter('forwarding'))
                     if is_ref and fwd_elems:
-                        line_error('parse_xml', f'Entry "{entry_name}" belongs to reference task "{task_name}" and cannot forward requests.')
+                        line_error('parse_xml', f'Entry "{entry_name}" belongs to reference task "{task_name}" and cannot forward requests.', error_id='LINE:input:Model')
                     fwd_total = 0.0
                     for fwd_elem in fwd_elems:
                         prob = num(fwd_elem.get('prob'), 1.0)
                         if prob != prob or prob < 0.0 or prob > 1.0:
-                            line_error('parse_xml', f'Forwarding from entry "{entry_name}" to entry "{fwd_elem.get("dest", "")}" has an invalid probability of {prob:g}.')
+                            line_error('parse_xml', f'Forwarding from entry "{entry_name}" to entry "{fwd_elem.get("dest", "")}" has an invalid probability of {prob:g}.', error_id='LINE:input:Model')
                         fwd_total += prob
                     if fwd_total > 1.0 + tol:
-                        line_error('parse_xml', f'Entry "{entry_name}" has a total forwarding probability of {fwd_total:g}.')
+                        line_error('parse_xml', f'Entry "{entry_name}" has a total forwarding probability of {fwd_total:g}.', error_id='LINE:input:Model')
 
                 # activity names are unique within their task; a name under a pre or post list is a reference, not a declaration
                 act_names = []
@@ -4793,7 +4921,7 @@ class LayeredNetwork:
                         continue
                     act_name = act_elem.get('name', '')
                     if act_name in act_names:
-                        line_error('parse_xml', f'Duplicate activity name "{act_name}" in task "{task_name}".')
+                        line_error('parse_xml', f'Duplicate activity name "{act_name}" in task "{task_name}".', error_id='LINE:input:Model')
                     act_names.append(act_name)
 
                 for call_elem in task_elem.iter('synch-call'):
@@ -4808,10 +4936,10 @@ class LayeredNetwork:
                     for branch_elem in or_elem.iter('activity'):
                         prob = num(branch_elem.get('prob'), 1.0)
                         if prob != prob or prob < 0.0 or prob > 1.0:
-                            line_error('parse_xml', f'Activity "{branch_elem.get("name", "")}" in task "{task_name}" has an invalid branch probability of {prob:g}.')
+                            line_error('parse_xml', f'Activity "{branch_elem.get("name", "")}" in task "{task_name}" has an invalid branch probability of {prob:g}.', error_id='LINE:input:Model')
                         branch_total += prob
                     if abs(branch_total - 1.0) > tol:
-                        line_error('parse_xml', f'Branch probabilities of an OR-fork in task "{task_name}" sum to {branch_total:g} instead of 1.')
+                        line_error('parse_xml', f'Branch probabilities of an OR-fork in task "{task_name}" sum to {branch_total:g} instead of 1.', error_id='LINE:input:Model')
 
                 for reply_elem in task_elem.iter('reply-entry'):
                     reply_entries.append(reply_elem.get('name', ''))
@@ -4820,20 +4948,41 @@ class LayeredNetwork:
             if dest in entry_names:
                 idx = entry_names.index(dest)
                 if is_ref_entry[idx]:
-                    line_error('parse_xml', f'Entry "{entry_names[idx]}" belongs to reference task "{entry_owner[idx]}" and cannot receive requests.')
+                    line_error('parse_xml', f'Entry "{entry_names[idx]}" belongs to reference task "{entry_owner[idx]}" and cannot receive requests.', error_id='LINE:input:Model')
 
         for reply_name in reply_entries:
             if reply_name in entry_names:
                 idx = entry_names.index(reply_name)
                 if is_ref_entry[idx]:
-                    line_error('parse_xml', f'Entry "{entry_names[idx]}" belongs to reference task "{entry_owner[idx]}" and cannot be replied to.')
+                    line_error('parse_xml', f'Entry "{entry_names[idx]}" belongs to reference task "{entry_owner[idx]}" and cannot be replied to.', error_id='LINE:input:Model')
 
         if not has_ref_task and not has_open_arrival:
-            line_error('parse_xml', 'The model has no reference task and no open arrivals.')
+            line_error('parse_xml', 'The model has no reference task and no open arrivals.', error_id='LINE:input:Model')
 
     parseXML = parse_xml
     readXML = parse_xml
-    load = parse_xml
+
+    @classmethod
+    def parse_srvn(cls, filename: str, verbose: bool = False) -> 'LayeredNetwork':
+        """Parse an SRVN text file (the LQNS ``.in`` / ``.lqn`` grammar) into a LayeredNetwork.
+
+        The document is translated to the LQN XML interchange
+        (``line_solver.io.srvn_io.srvn2lqnx``) and read by ``parse_xml``, so the
+        model equals the one ``parse_xml`` builds from ``lqn2xml``'s output.
+        """
+        from .io.srvn_io import srvn_load
+        return srvn_load(filename, verbose)
+
+    parseSRVN = parse_srvn
+
+    @classmethod
+    def load(cls, filename: str, verbose: bool = False) -> 'LayeredNetwork':
+        """Read an LQN file in either interchange: LQN XML, or SRVN text when the file does not open with '<'."""
+        import os
+        from .io.srvn_io import is_srvn_file
+        if os.path.exists(filename) and is_srvn_file(filename):
+            return cls.parse_srvn(filename, verbose)
+        return cls.parse_xml(filename, verbose)
 
     @staticmethod
     def _parse_replacement(name: str) -> ReplacementStrategy:
@@ -4906,6 +5055,8 @@ class FunctionTask(SetupTask):
 
 # Convenience aliases for compatibility
 Processor = Processor
+# MATLAB and the JAR name the hardware server Host too (Processor < Host there); the manual offers both.
+Host = Processor
 Task = Task
 Entry = Entry
 Activity = Activity
@@ -4915,6 +5066,7 @@ LayeredNetwork = LayeredNetwork
 __all__ = [
     'LayeredNetwork',
     'Processor',
+    'Host',
     'Task',
     'Entry',
     'Activity',
@@ -4938,3 +5090,21 @@ __all__ = [
     'CacheTask',
     'ItemEntry',
 ]
+
+
+def _lsn_element_replication(lqn, type_arr, n):
+    """Replication of each of n elements: a processor's or task's own, an entry's or activity's task's."""
+    r = np.ones(n)
+    repl = getattr(lqn, 'repl', None)
+    if repl is None:
+        return r
+    repl = np.asarray(repl, dtype=float).ravel()
+    parent = getattr(lqn, 'parent', None)
+    parent = None if parent is None else np.asarray(parent, dtype=float).ravel()
+    for i in range(n):
+        owner = i
+        if type_arr[i] in (LayeredNetworkElement.ENTRY, LayeredNetworkElement.ACTIVITY) and parent is not None and i < parent.size:
+            owner = int(parent[i])
+        if 0 <= owner < repl.size and np.isfinite(repl[owner]):
+            r[i] = max(1.0, round(float(repl[owner])))
+    return r

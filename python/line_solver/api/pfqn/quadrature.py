@@ -8,7 +8,7 @@ Key functions:
     pfqn_mmint2: McKenna-Mitra integral using scipy.integrate
     pfqn_mmint2_gausslegendre: Gauss-Legendre quadrature
     pfqn_mmint2_gausslaguerre: Gauss-Laguerre quadrature
-    pfqn_mmsample2: Monte Carlo sampling approximation
+    pfqn_mmsample2: Monte Carlo sampling (McKenna-Mitra grid) for repairman models
 
 References:
     McKenna, J., and Mitra, D. "Integral representations and asymptotic
@@ -103,31 +103,69 @@ def pfqn_mmint2(L: np.ndarray, N: np.ndarray, Z: np.ndarray,
     exp1prctile = -np.log(1 - p)
 
     # Perform integration
-    try:
-        result, _ = integrate.quad(f, 0, exp1prctile, limit=500)
-        lG = np.log(max(result, 1e-300)) - np.sum(factln_vec(N))
-    except Exception:
-        # Fallback to simple quadrature
-        result = 0.0
-        n_points = 1000
-        x = np.linspace(0, exp1prctile, n_points)
-        for xi in x:
-            result += f(xi)
-        result *= exp1prctile / n_points
-        lG = np.log(max(result, 1e-300)) - np.sum(factln_vec(N))
+    result, _ = integrate.quad(f, 0, exp1prctile, limit=500)
+    lG = np.log(max(result, 1e-300)) - np.sum(factln_vec(N))
 
     G = np.exp(lG) if lG > -700 else 0.0
 
     return G, lG
 
 
+# The 20000-point Gauss-Legendre rule on [0,1e6] that MATLAB tabulates in
+# gausslegendre-data.mat (gausslegendre-nodes.txt / -weights.txt). Only its
+# first n nodes are ever read, so they are generated on demand and cached.
+_GL_NTOT = 20000
+_gl_cache = {'n': 0, 'nodes': None, 'weights': None}
+
+
+def _gausslegendre_prefix(n: int, ntot: int = _GL_NTOT) -> Tuple[np.ndarray, np.ndarray]:
+    """First n nodes and weights (ascending) of the ntot-point Gauss-Legendre
+    rule mapped to [0, 1e6], i.e. the prefix of MATLAB's tabulated rule.
+
+    The roots of P_ntot nearest x=-1 are found by Newton iteration on the
+    three-term Legendre recurrence from the Tricomi initial guess, and the
+    weights are 2/((1-x^2) P_ntot'(x)^2); this reproduces the table to its
+    printed precision without computing (or storing) all 20000 nodes."""
+    n = int(min(max(n, 0), ntot))
+    if n == 0:
+        return np.zeros(0), np.zeros(0)
+    if _gl_cache['nodes'] is None or _gl_cache['n'] < n:
+        k = np.arange(1, n + 1, dtype=float)
+        # the k-th root counted from x=-1 sits at cos(theta) with theta near pi
+        theta = np.pi * (ntot - k + 1 - 0.25) / (ntot + 0.5)
+        x = (1 - (ntot - 1) / (8.0 * ntot ** 3)
+             - (39 - 28 / np.sin(theta) ** 2) / (384.0 * ntot ** 4)) * np.cos(theta)
+
+        def _legendre_and_deriv(xv):
+            p0 = np.ones_like(xv)
+            p1 = xv.copy()
+            for j in range(2, ntot + 1):
+                p0, p1 = p1, ((2 * j - 1) * xv * p1 - (j - 1) * p0) / j
+            dp = ntot * (xv * p1 - p0) / (xv * xv - 1)
+            return p1, dp
+
+        for _ in range(30):
+            pn, dpn = _legendre_and_deriv(x)
+            dx = pn / dpn
+            x = x - dx
+            if np.max(np.abs(dx)) < 1e-15:
+                break
+        _, dpn = _legendre_and_deriv(x)
+        w = 2.0 / ((1 - x * x) * dpn * dpn)
+        _gl_cache['n'] = n
+        _gl_cache['nodes'] = (x + 1) * 1e6 / 2
+        _gl_cache['weights'] = w * 1e6 / 2
+    return _gl_cache['nodes'][:n], _gl_cache['weights'][:n]
+
+
 def pfqn_mmint2_gausslegendre(L: np.ndarray, N: np.ndarray, Z: np.ndarray,
                                m: int = 1) -> Tuple[float, float]:
     """
-    McKenna-Mitra integral with Gauss-Legendre quadrature.
+    McKenna-Mitra integral with Gauss-Legendre quadrature in [0,1e6].
 
-    Uses Gauss-Legendre quadrature for improved accuracy in computing
-    the McKenna-Mitra integral.
+    As MATLAB pfqn_mmint2_gausslegendre, the integrand is evaluated on the
+    first n = max(300, min(20000, 2*(sum(N)+m-1)-1)) nodes of the tabulated
+    20000-point Gauss-Legendre rule on [0,1e6].
 
     Args:
         L: Service demand vector (R,)
@@ -147,33 +185,21 @@ def pfqn_mmint2_gausslegendre(L: np.ndarray, N: np.ndarray, Z: np.ndarray,
     N = np.asarray(N, dtype=float).flatten()
     Z = np.asarray(Z, dtype=float).flatten()
 
-    # Number of quadrature points (use at least 300)
-    n = max(300, min(500, 2 * int(np.sum(N) + m - 1) - 1))
+    # use at least 300 points
+    n = int(max(300, min(_GL_NTOT, 2 * (np.sum(N) + m - 1) - 1)))
+    nodes, weights = _gausslegendre_prefix(n)
 
-    # Get Gauss-Legendre nodes and weights on [-1, 1]
-    nodes, weights = leggauss(n)
+    with np.errstate(divide='ignore'):
+        # y(i) = N*log(Z+L*node_i)'
+        y = np.log(Z.reshape(1, -1) + L.reshape(1, -1) * nodes.reshape(-1, 1)) @ N
+        # The multiplicity factor u^(m-1) belongs INSIDE the integral, per node.
+        # MATLAB adds (m-1)*sum(log(nodes)) as one constant to lG instead, which
+        # is only equivalent at m=1 (where both vanish); the per-node form is kept.
+        g = np.log(weights) - nodes + y + (m - 1) * np.log(nodes)
 
-    # see _kb/03-api-layer.md for rationale
-    upper_limit = 20 + np.sum(N)  # Adaptive upper limit
-
-    # Transform nodes and weights: x = (u + 1) * upper_limit / 2
-    x = (nodes + 1) * upper_limit / 2
-    w = weights * upper_limit / 2
-
-    # Compute integrand at each node
-    y = np.zeros(n)
-    for i in range(n):
-        terms = Z + L * x[i]
-        terms = np.maximum(terms, 1e-300)
-        y[i] = np.dot(N, np.log(terms))
-
-    # Compute log of integrand
-    g = np.log(w) - x + y + (m - 1) * np.log(np.maximum(x, 1e-300))
-
-    # Compute coefficient
     coeff = -np.sum(factln_vec(N)) - factln(m - 1)
 
-    # Use logsumexp for numerical stability
+    # log(sum(exp(g))) evaluated by the logsumexp trick, MATLAB's fallback
     lG = logsumexp(g) + coeff
 
     G = np.exp(lG) if np.isfinite(lG) and lG > -700 else 0.0
@@ -241,23 +267,25 @@ def pfqn_mmint2_gausslaguerre(L: np.ndarray, N: np.ndarray, Z: np.ndarray,
 
 
 def pfqn_mmsample2(L: np.ndarray, N: np.ndarray, Z: np.ndarray,
-                   m: int = 1, n_samples: int = 10000) -> Tuple[float, float]:
+                   samples: int = 10000) -> Tuple[float, float]:
     """
-    Monte Carlo sampling approximation for normalizing constant.
+    Monte Carlo sampling for the normalizing constant of a repairman model
+    based on the McKenna-Mitra integral form.
 
-    Uses Monte Carlo sampling to approximate the McKenna-Mitra integral.
-    Useful for very large populations where quadrature becomes expensive.
+    As MATLAB pfqn_mmsample2: the demands are scaled so that all coefficients
+    are >= 1, the integration grid mixes uniform draws on [0,1] with a logspace
+    grid on [1,1e5] (sorted), and the integral is a left Riemann sum over the
+    resulting panels, evaluated in the log domain.
 
     Args:
         L: Service demand vector (R,)
         N: Population vector (R,)
         Z: Think time vector (R,)
-        m: Replication factor (default: 1)
-        n_samples: Number of Monte Carlo samples (default: 10000)
+        samples: Number of samples (grid points)
 
     Returns:
         Tuple of (G, lG):
-            - G: Normalizing constant (approximate)
+            - G: Normalizing constant estimate
             - lG: Logarithm of normalizing constant
 
     References:
@@ -266,36 +294,26 @@ def pfqn_mmsample2(L: np.ndarray, N: np.ndarray, Z: np.ndarray,
     L = np.asarray(L, dtype=float).flatten()
     N = np.asarray(N, dtype=float).flatten()
     Z = np.asarray(Z, dtype=float).flatten()
-
-    # Find non-zero classes
-    nonzeroClasses = np.where(N > 0)[0]
-
-    if len(nonzeroClasses) == 0:
-        return 1.0, 0.0
-
-    # Sample from exponential distribution (for importance sampling)
-    # The integral is of the form: int exp(-u) * f(u) du from 0 to inf
-    samples = np.random.exponential(1.0, n_samples)
-
-    # Evaluate log of integrand at each sample
-    log_values = np.zeros(n_samples)
-    for i, u in enumerate(samples):
-        terms = Z[nonzeroClasses] + L[nonzeroClasses] * u
-        terms = np.maximum(terms, 1e-300)
-        log_values[i] = (m - 1) * np.log(max(u, 1e-300)) + np.dot(N[nonzeroClasses], np.log(terms))
-
-    # For importance sampling with exp(-u), the weights are uniform
-    # (since we're already sampling from exp(-u))
-
-    # Compute coefficient
-    coeff = -np.sum(factln_vec(N)) - factln(m - 1)
-
-    # Use logsumexp and subtract log(n_samples) for averaging
-    lG = logsumexp(log_values) - np.log(n_samples) + coeff
-
+    R = len(N)
+    # Scale so that all coefficients are >=1.
+    scaleFactor = 1e-7 + float(np.min(np.concatenate([L, Z])))
+    L = L / scaleFactor
+    Z = Z / scaleFactor
+    c = 0.5
+    # The quadrature nodes must be SORTED: v mixes uniform draws with a logspace
+    # grid, so diff(v) on the raw concatenation is sign-indefinite.
+    v = np.sort(np.concatenate([np.random.rand(int(np.ceil(c * samples))),
+                                np.logspace(0, 5, int(np.ceil(samples * (1 - c))))]))
+    du = np.concatenate([[v[0]], np.diff(v)])  # panel widths, first panel covering [0,v(1)]
+    # McKenna-Mitra: G = 1/prod(N_r!) * int_0^inf exp(-u) prod_r (Z_r + L_r u)^N_r du.
+    with np.errstate(divide='ignore'):
+        ZL = np.log(Z.reshape(1, -1) + L[:R].reshape(1, -1) * v.reshape(-1, 1))
+        lterms = np.log(du) - v + ZL @ N
+    lmax = np.max(lterms)
+    lG = lmax + np.log(np.sum(np.exp(lterms - lmax))) - np.sum(factln_vec(N))
+    lG = lG + np.sum(N) * np.log(scaleFactor)  # rescale
     G = np.exp(lG) if np.isfinite(lG) and lG > -700 else 0.0
-
-    return G, lG
+    return float(G), float(lG)
 
 
 __all__ = [

@@ -45,8 +45,12 @@ for ci = 1:length(caches)
     end
 end
 
-    function missrate = miss_exact(gamma, m, lambda_cache, ~)
+    function missrate = miss_exact(gamma, m, lambda_cache, ch)
         u = size(lambda_cache, 1);
+        % cache_mva is the exact law of RR/FIFO only, as in solver_mva_cache_analyzer
+        if ch.replacestrat ~= ReplacementStrategy.RR && ch.replacestrat ~= ReplacementStrategy.FIFO
+            line_error('LINE:unsupported:Cache', mfilename,'MVA does not support exact solution of the specified cache replacement policy.')
+        end
         [~,~,pij] = cache_mva(gamma, m);
         pij = [abs(1-sum(pij,2)), pij];
         missrate = zeros(1, u);
@@ -55,10 +59,28 @@ end
         end
     end
 
-    function missrate = miss_fpi(gamma, m, lambda_cache, ~)
-        line_debug('Default method: using FPI approximation for cache\n');
-        line_debug('Using FPI approximation, calling cache_miss_fpi');
-        [~, missrate] = cache_miss_fpi(gamma, m, lambda_cache);
+    function missrate = miss_fpi(gamma, m, lambda_cache, ch)
+        % FPI is the RR/FIFO fixed point; LRU and h-LRU take the TTL approximations
+        % of solver_mva_cache_analyzer, any other policy is refused
+        switch ch.replacestrat
+            case {ReplacementStrategy.RR, ReplacementStrategy.FIFO}
+                line_debug('Using FPI approximation, calling cache_miss_fpi');
+                [~, missrate] = cache_miss_fpi(gamma, m, lambda_cache);
+                return
+            case ReplacementStrategy.LRU
+                line_debug('Replacement strategy: LRU, calling cache_ttl_lrua');
+                pij = cache_ttl_lrua(lambda_cache, ch.Rcost, m);
+            case ReplacementStrategy.HLRU
+                line_debug('Replacement strategy: HLRU, calling cache_ttl_hlru');
+                pij = cache_ttl_hlru(lambda_cache, m);
+            otherwise
+                line_error('LINE:unsupported:Cache', mfilename,'MVA does not support approximate solution of the specified cache replacement policy.')
+        end
+        u = size(lambda_cache, 1);
+        missrate = zeros(1, u);
+        for v = 1:u
+            missrate(v) = lambda_cache(v,:,1) * pij(:,1);
+        end
     end
 
     function res = netsolve(snit)

@@ -33,7 +33,8 @@
  %      cache. D0^{(i)} = transient subgenerator, pi_e^{(i)} = entry distribution
  %      (R(outside->s) * PH-initial).
  %   4. Moments via eq. moments -> d_i via Theorem thm:di.
- %   5. Z = sum_i(phi_i + d_i) / sum_i lambda_i(phi_i + pi_{i,0})   (eq. latency tot)
+ %   5. Z = sum_i(phi_i + d_i) / sum_i lambda_i   (eq. latency tot), i.e. Little's law over ALL read
+ %      requests: hits contribute zero wait, so Z is the mean latency per request at the cache.
  %
  % Routing convention: R is (S+1) x (S+1) x n; index 1 = outside (entry on miss /
  % return to cache on completion), indices 2..S+1 = retrieval stations 1..S;
@@ -59,7 +60,7 @@
  % @par Returns:
  % <table>
  % <tr><th>Name<th>Description
- % <tr><td>Z<td>Expected latency of the delayed-hit system
+ % <tr><td>Z<td>Expected latency of the delayed-hit system, averaged over all read requests (hits wait 0)
  % <tr><td>d<td>Mean number of delayed hits awaiting fetch, per item (1 x n)
  % <tr><td>phi<td>Delayed-hit ratio phi_i per item (1 x n)
  % <tr><td>pi0<td>Miss ratio pi_{i,0} per item (1 x n)
@@ -78,7 +79,7 @@ station_type = string(station_type);
 unsupported = ~((station_type == "IS") | (station_type == "PS") | (station_type == "SIRO") | (station_type == "FCFS") | (station_type == "LCFSPR"));
 if any(unsupported)
     bad = strjoin(cellstr(unique(station_type(unsupported))), ', ');
-    line_error(mfilename, sprintf(['retrieval_fpi_latency supports only IS, PS, SIRO, FCFS and ' ...
+    line_error('LINE:unsupported:Scheduling', mfilename, sprintf(['retrieval_fpi_latency supports only IS, PS, SIRO, FCFS and ' ...
         'LCFSPR retrieval stations; unsupported station type(s): %s'], bad));
 end
 for s = find(station_type == "SIRO" | station_type == "FCFS")
@@ -181,5 +182,5 @@ for i = 1:n
 end
 
 % --- step 5: expected latency Z (eq. latency tot) ---
-Z = sum(phi + d) / sum(lambda(:).' .* (phi + pi0));
+Z = sum(phi + d) / sum(lambda);
 end

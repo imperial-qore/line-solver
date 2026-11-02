@@ -98,50 +98,9 @@ classdef SolverNC < NetworkSolver
         function [allMethods] = listValidMethods(self)
             % allMethods = LISTVALIDMETHODS()
             % List valid methods for this solver
-            sn = self.model.getStruct();
-            % 'ms' names the Manjunath-Sikdar transform of the loss-network
-            % analyzer, which is the only place it is admissible; it is listed
-            % because solver_nc_lossn_analyzer branches on the token and would
-            % otherwise be unreachable, unlike 'exact' which the product-form
-            % gate below refuses on a region model.
-            % 'rayint' and 'spm' both name the SPM saddle point on a cache, which
-            % serves cache_spm_size once the items carry storage costs. On a
-            % retrieval model 'rayint' is instead the ray/WKB delayed-hit
-            % expansion, admissible only with an infinite-server fetch system;
-            % solver_nc_retrieval_analyzer branches on the method name and warns and
-            % falls back to 'exact' anywhere else.
-            % 'rec' is the MDD-rec route: on a loss network it is the exact
-            % normalizing constant without the residue transform's integrality
-            % demand, and on a Petri net it is the only admissible method.
-            % 'divdiff' is the divided-difference closed form of Casale
-            % (SIGMETRICS 2017); it needs no think time, since a delay would ask
-            % for the integral form of Cor. 3.4, and pfqn_nc refuses one by name.
-            % Load-dependent rates ARE served: pfqn_ncld substitutes the limited
-            % load-dependent kernel of Casale-Harrison-Ong (Perform. Eval. 2021),
-            % Thm. 1, and reports itself as 'divdiff.ld/...'.
-            allMethods = {'default','exact','divdiff','rayint','spm','ms','erlangfp','mci','imci','ls',...
-                'le','ble','aghq','mmint2','gleint','pana','panald','ca',...
-                'clw','kt','bkt','lekt','bk','bkue','lc','lc.ue','sampling','is',...
-                'mcmc',...
-                'propfair','comom','comomld','cub','rgf','ger',...
-                'rd', 'nrp','nrl','nre','gm','mem','sdr','sdr.mva',...
-                ... % 'morrison' is the heavy-usage asymptotic expansion of the
-                ... % generating function for a closed think+DPS network
-                ... % (npfqn_dps_morrison, solver_nc_dps_analyzer). It is the
-                ... % DEFAULT on that shape and inadmissible anywhere else, where
-                ... % runAnalyzer refuses it: nothing else in NC can see the DPS
-                ... % weights. Non-product-form, so it returns no lG.
-                'morrison',...
-                ... % 'rec' is the MDD-rec route for product-form Petri nets; it is
-                ... % the only method solver_nc_spn_analyzer serves, and the only one
-                ... % admissible on a net (see runAnalyzer).
-                'rec',...
-                ... % 'cftp' draws iid states from the closed single-class product
-                ... % form by monotone coupling from the past (pfqn_cftp, Kijima-Matsui
-                ... % WSC 2005), and 'cftp.approx' runs its rapidly mixing chain M_A
-                ... % for a fixed number of steps instead (solver_nc_cftp). Neither
-                ... % evaluates G(N), so neither returns lG.
-                'cftp','cftp.approx'};
+            % The names and their order are this solver's row of the method
+            % registry (doc/line-methods.json, lineMethodRegistry).
+            allMethods = lineMethodRegistry('NC');
         end
 
         function method = resolveMethod(self, options) %#ok<INUSL>

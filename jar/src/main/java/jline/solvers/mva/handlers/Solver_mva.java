@@ -1,5 +1,7 @@
 package jline.solvers.mva.handlers;
 
+import jline.io.LineUnsupportedException;
+import jline.io.ErrorId;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -50,11 +52,11 @@ public final class Solver_mva {
 
         if (!lcfsStats.isEmpty() && !lcfsprStats.isEmpty()) {
             if (lcfsStats.size() != 1 || lcfsprStats.size() != 1) {
-                throw new RuntimeException("LCFS MVA requires exactly one LCFS and one LCFS-PR station.");
+                throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("Structure"), "LCFS MVA requires exactly one LCFS and one LCFS-PR station.");
             }
             for (int i = 0; i < Nchain.getNumCols(); i++) {
                 if (Utils.isInf(Nchain.get(i))) {
-                    throw new RuntimeException("LCFS MVA requires a closed queueing network.");
+                    throw new LineUnsupportedException(ErrorId.unsupported("OpenClass"), "LCFS MVA requires a closed queueing network.");
                 }
             }
             Matrix rt = sn.rt;
@@ -63,12 +65,12 @@ public final class Solver_mva {
             for (int ist : istArr) {
                 for (int r = 0; r < nclasses; r++) {
                     int idx = ist * nclasses + r;
-                    if (rt.get(idx, idx) > 0) throw new RuntimeException("LCFS MVA does not support self-loops at stations.");
+                    if (rt.get(idx, idx) > 0) throw new LineUnsupportedException(ErrorId.unsupported("Structure"), "LCFS MVA does not support self-loops at stations.");
                 }
             }
             return Solver_mva_lcfsqn.solver_mva_lcfsqn(sn, options, lcfsStats.get(0), lcfsprStats.get(0));
         } else if (!lcfsStats.isEmpty()) {
-            throw new RuntimeException("LCFS scheduling requires a paired LCFS-PR station.");
+            throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("Structure"), "LCFS scheduling requires a paired LCFS-PR station.");
         }
 
         List<Integer> infSET = new ArrayList<Integer>();
@@ -79,7 +81,7 @@ public final class Solver_mva {
         // Only an implicit or 'exact' request is refused.
         if (!SnHasProductForm.snHasProductForm(sn)
                 && !(options != null && "mva".equals(options.method))) {
-            throw new RuntimeException("Unsupported exact MVA analysis, the model does not have a product form");
+            throw new LineUnsupportedException(ErrorId.unsupported("Structure"), "Unsupported exact MVA analysis, the model does not have a product form");
         }
         for (int i = 0; i < M; i++) {
             SchedStrategy s = sn.sched.get(sn.stations.get(i));
@@ -91,7 +93,7 @@ public final class Solver_mva {
                     || s == SchedStrategy.FCFS || s == SchedStrategy.SIRO) {
                 qSET.add(i);
             } else {
-                throw new RuntimeException("Unsupported exact MVA analysis for " + SchedStrategy.toText(s) + " scheduling");
+                throw new LineUnsupportedException(ErrorId.unsupported("SchedStrategy_" + s.name()), "Unsupported exact MVA analysis for " + SchedStrategy.toText(s) + " scheduling");
             }
         }
         Matrix Uchain = new Matrix(M, K);
@@ -310,7 +312,7 @@ public final class Solver_mva {
         }
         for (int i = 0; i < Nchain.getNumCols(); i++) {
             if (Utils.isInf(Nchain.get(i))) {
-                throw new RuntimeException("MVAC supports closed models only; use method 'exact' for open/mixed networks.");
+                throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("OpenClass"), "MVAC supports closed models only; use method 'exact' for open/mixed networks.");
             }
         }
 
@@ -326,7 +328,7 @@ public final class Solver_mva {
                     || s == SchedStrategy.FCFS || s == SchedStrategy.SIRO) {
                 qSET.add(i);
             } else {
-                throw new RuntimeException("MVAC does not support " + SchedStrategy.toText(s) + " scheduling");
+                throw new LineUnsupportedException(ErrorId.unsupported("SchedStrategy_" + s.name()), "MVAC does not support " + SchedStrategy.toText(s) + " scheduling");
             }
         }
 

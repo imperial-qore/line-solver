@@ -87,7 +87,7 @@ Matrix<T> lumped_limiting_matrix(const Matrix<T>& Pl, const std::vector<bool>& i
     for (std::size_t i : rec) PI(i, i) = one;
     if (tr.empty()) return PI;
     if (rec.empty())
-        throw NumericError(
+        throw NumericError(ErrorKind{"Degenerate"},
             "dtmc_solve_reducible: the chain has no recurrent component, so no limiting "
             "distribution exists");
 
@@ -112,7 +112,7 @@ Matrix<T> lumped_limiting_matrix(const Matrix<T>& Pl, const std::vector<bool>& i
             if (k < succ[v].size()) {
                 const std::size_t w = succ[v][k++];
                 if (!isrec[w] && mark[w] == 1)
-                    throw NumericError("dtmc_solve_reducible: the lumped transient chain is not acyclic");
+                    throw NumericError(ErrorKind{"Degenerate"}, "dtmc_solve_reducible: the lumped transient chain is not acyclic");
                 if (!isrec[w] && !mark[w]) {
                     mark[w] = 1;
                     stack.push_back(std::make_pair(w, std::size_t(0)));
@@ -127,7 +127,7 @@ Matrix<T> lumped_limiting_matrix(const Matrix<T>& Pl, const std::vector<bool>& i
     for (std::size_t v : order) {
         const T d = one - Pl(v, v);
         if (!(d > zero))
-            throw NumericError("dtmc_solve_reducible: a transient component reaches no recurrent one");
+            throw NumericError(ErrorKind{"Degenerate"}, "dtmc_solve_reducible: a transient component reaches no recurrent one");
         for (std::size_t c : rec) {
             T acc = zero;
             for (std::size_t w : succ[v]) {

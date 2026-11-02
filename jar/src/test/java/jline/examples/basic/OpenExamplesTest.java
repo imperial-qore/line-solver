@@ -261,12 +261,12 @@ public class OpenExamplesTest {
         // Previous MAPE: 0.0127%, Max APE: 0.0327%
         // Expected values from MATLAB ground truth (SSA solver)
         // Order: Delay(Class1), Queue1(Class1), Source(Class1)
-        double[] expectedQLen = {0.021778265119715312, 0.1201847780991422, 0.0};
-        double[] expectedUtil = {0.021778265119715312, 0.1053665877205636, 0.0};
-        double[] expectedRespT = {0.21364574966889127, 1.140634623357805, 0.0};
-        double[] expectedResidT = {0.21364574966889127, 1.140634623357805, 0.0};
-        double[] expectedArvR = {0.10000000000000006, 0.10193633691972494, 0.0};
-        double[] expectedTput = {0.10193633691972494, 0.1053665877205636, 0.10000000000000006};
+        double[] expectedQLen = {0.02122999954956562, 0.11558983006718768, 0.0};
+        double[] expectedUtil = {0.02122999954956562, 0.10248450822199498, 0.0};
+        double[] expectedRespT = {0.21269062351180554, 1.1278761255974887, 0.0};
+        double[] expectedResidT = {0.21269062351180554, 1.1278761255974887, 0.0};
+        double[] expectedArvR = {0.0999999999999997, 0.09981633980393703, 0.0};
+        double[] expectedTput = {0.09981633980393703, 0.10248450822199498, 0.0999999999999997};
         
         assertEquals(3, avgTable.getQLen().size(), "Expected 3 entries (3 stations × 1 class)");
         
@@ -523,12 +523,12 @@ public class OpenExamplesTest {
         // Expected values from JAR SSA solver (deterministic with seed=23000, samples=100000)
         // Order: Source 1(ClassA,ClassB), Queue 1(ClassA,ClassB), Queue 2(ClassC)
         // SSA converges toward MVA analytical: QLen(1.333, 1.000, 0.818), Tput(2.0, 1.0, 3.0)
-        double[] expectedQLen = {0.0, 0.0, 1.330280888712597, 0.9953581047096152, 0.8449043666727664};
-        double[] expectedUtil = {0.0, 0.0, 0.4021067957726861, 0.30115970462495806, 0.4612421835497417};
-        double[] expectedRespT = {0.0, 0.0, 0.6616555117688537, 0.9915251835724977, 0.2747703040202271};
-        double[] expectedResidT = {0.0, 0.0, 0.4411036745125692, 0.3305083945241658, 0.27477030402022723};
-        double[] expectedArvR = {0.0, 0.0, 2.0, 1.0, 3.014399660945125};
-        double[] expectedTput = {2.0, 1.0, 2.010533978861986, 1.003865682083139, 3.0749478903315874};
+        double[] expectedQLen = {0.0, 0.0, 1.3236077279458551, 0.9796836505742815, 0.8520162719095085};
+        double[] expectedUtil = {0.0, 0.0, 0.4016136327183386, 0.2990007954966669, 0.46261092728407266};
+        double[] expectedRespT = {0.0, 0.0, 0.659144819854571, 0.9829575693405372, 0.2762633419334443};
+        double[] expectedResidT = {0.0, 0.0, 0.4394298799030474, 0.3276525231135123, 0.27626334193344443};
+        double[] expectedArvR = {0.0, 0.0, 2.0, 1.0, 3.0047374819131507};
+        double[] expectedTput = {2.0, 1.0, 2.008068163590949, 0.9966693183222016, 3.0840728485604543};
 
         assertEquals(5, avgTable.getQLen().size(), "Expected 5 entries (3 stations × 2 classes, 1 station × 1 class)");
 

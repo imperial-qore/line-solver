@@ -205,7 +205,7 @@ def _constrained_min(fun, x0, bounds, cons_fun):
                            constraints=[{'type': 'ineq',
                                          'fun': lambda z: -np.asarray(cons_fun(z))}],
                            options={'maxiter': 500, 'ftol': 1e-12})
-        except Exception:
+        except (ValueError, ArithmeticError):  # failed start (LinAlgError is a ValueError); try the next
             continue
         if not np.all(np.isfinite(res.x)):
             continue

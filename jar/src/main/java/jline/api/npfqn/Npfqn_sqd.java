@@ -90,47 +90,20 @@ public final class Npfqn_sqd {
         }
 
         boolean[] isDelay = new boolean[M];
-        int[]     cap     = new int[M];
+        double[]  cap     = new double[M];
         for (int i = 0; i < M; i++) {
             Station st = sn.stations.get(i);
             SchedStrategy sched = sn.sched.get(st);
             isDelay[i] = (sched == SchedStrategy.INF || sched == SchedStrategy.EXT);
             if (isDelay[i]) {
-                cap[i] = Integer.MAX_VALUE;
+                cap[i] = Double.POSITIVE_INFINITY;
             } else {
                 double c = sn.cap.get(i, 0);
-                cap[i] = (Double.isInfinite(c) || c > 1e14) ? Integer.MAX_VALUE : (int) c;
+                cap[i] = (Double.isInfinite(c) || c > 1e14) ? Double.POSITIVE_INFINITY : c;
             }
         }
 
         double[][] pEff = computeEffectiveRouting(sn, M, R, isDelay);
-
-        // see _kb/03-api-layer.md for rationale
-        if (M == 2 && !isDelay[0] && !isDelay[1]
-                && cap[0] < Integer.MAX_VALUE && cap[1] < Integer.MAX_VALUE
-                && pEff[0][1] > 1.0 - 1e-9 && pEff[1][0] > 1.0 - 1e-9) {
-            int C = cap[0] + cap[1] + 2;
-            int Ndual = C - N;
-            if (2 * N > C && Ndual >= 1 && Ndual < N) {
-                Ret.pfqnMVA dual = npfqn_sqd(sn, Ndual, calibrationMode, serverBlockingTime,
-                        neighborMode, v1Policy, initialV1);
-                Matrix XN = new Matrix(M, 1);
-                Matrix QN = new Matrix(M, 1);
-                Matrix UN = new Matrix(M, 1);
-                Matrix WN = new Matrix(M, 1);
-                for (int i = 0; i < M; i++) {
-                    double T_i = dual.X.get(i, 0);
-                    double Q_i = (cap[i] + 1) - dual.Q.get(1 - i, 0);
-                    double U_i = Math.min(1.0, T_i * ST[i]);
-                    double W_i = (T_i > 1e-15) ? Q_i / T_i : 0.0;
-                    XN.set(i, 0, T_i);
-                    QN.set(i, 0, Q_i);
-                    UN.set(i, 0, U_i);
-                    WN.set(i, 0, W_i);
-                }
-                return new Ret.pfqnMVA(XN, QN, UN, WN, Double.NaN);
-            }
-        }
 
         double[] V1     = new double[M];
         double[] v1init = new double[M];
@@ -157,13 +130,13 @@ public final class Npfqn_sqd {
 
                 double pBlockDown;
                 if (neighborMode == NeighborMode.OWNSERVER) {
-                    pBlockDown = (cap[i] < Integer.MAX_VALUE)
+                    pBlockDown = (!Double.isInfinite(cap[i]))
                             ? mm1kBlocking(cap[i], X * V[i] * ST[i])
                             : 0.0;
                 } else {
                     pBlockDown = 0.0;
                     for (int j = 0; j < M; j++) {
-                        if (!isDelay[j] && pEff[i][j] > 0 && cap[j] < Integer.MAX_VALUE) {
+                        if (!isDelay[j] && pEff[i][j] > 0 && !Double.isInfinite(cap[j])) {
                             double rho_j = X * V[j] * ST[j];
                             pBlockDown += pEff[i][j] * mm1kBlocking(cap[j], rho_j);
                         }
@@ -199,7 +172,7 @@ public final class Npfqn_sqd {
                 if (serverBlockingTime) {
                     double bt = 0.0;
                     for (int j = 0; j < M; j++) {
-                        if (!isDelay[j] && pEff[i][j] > 0 && cap[j] < Integer.MAX_VALUE) {
+                        if (!isDelay[j] && pEff[i][j] > 0 && !Double.isInfinite(cap[j])) {
                             double rho_j = X * V[j] * ST[j];
                             double pBj   = mm1kBlocking(cap[j], rho_j);
                             double denom = ST[i] + ST[j];
@@ -230,13 +203,13 @@ public final class Npfqn_sqd {
                     if (isDelay[i]) continue;
                     double pBlock;
                     if (neighborMode == NeighborMode.OWNSERVER) {
-                        pBlock = (cap[i] < Integer.MAX_VALUE)
+                        pBlock = (!Double.isInfinite(cap[i]))
                                 ? mm1kBlocking(cap[i], X * V[i] * ST[i])
                                 : 0.0;
                     } else {
                         pBlock = 0.0;
                         for (int j = 0; j < M; j++) {
-                            if (!isDelay[j] && pEff[i][j] > 0 && cap[j] < Integer.MAX_VALUE) {
+                            if (!isDelay[j] && pEff[i][j] > 0 && !Double.isInfinite(cap[j])) {
                                 double rho_j = X * V[j] * ST[j];
                                 pBlock += pEff[i][j] * mm1kBlocking(cap[j], rho_j);
                             }
@@ -275,13 +248,13 @@ public final class Npfqn_sqd {
      * Calibrate the (beta, gamma) shape parameters of the load-dependent effective
      * service rate from the station capacity K and a downstream blocking probability.
      */
-    static double[] computeBetaGamma(int K, double pBlockDown, int mode) {
-        if (K <= 2 || K == Integer.MAX_VALUE) {
+    static double[] computeBetaGamma(double K, double pBlockDown, int mode) {
+        if (K <= 2 || Double.isInfinite(K)) {
             return new double[]{K, 1.0};
         }
 
         final double a = 2.0;
-        final double b = (double) K;
+        final double b = K;
 
         double Va, Vb;
         switch (mode) {
@@ -352,7 +325,7 @@ public final class Npfqn_sqd {
     }
 
     /** Steady-state blocking probability of an M/M/1/K queue at load rho. */
-    private static double mm1kBlocking(int K, double rho) {
+    private static double mm1kBlocking(double K, double rho) {
         if (rho <= 1e-15) return 0.0;
         if (Math.abs(rho - 1.0) < 1e-9) return 1.0 / (K + 1.0);
         return (1.0 - rho) * Math.pow(rho, K) / (1.0 - Math.pow(rho, K + 1));

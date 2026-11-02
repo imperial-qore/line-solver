@@ -139,7 +139,7 @@ LaplaceResult<T> laplaceapprox(const std::function<T(const std::vector<T>&)>& h,
     const T h0 = h(x0);
     // negative det(-H) rationale: see _kb/03-api-layer.md (cpp port notes: pfqn)
     const T adet = num_abs(detnH);
-    if (adet == num_traits<T>::from_int(0)) throw NumericError("laplaceapprox: singular Hessian");
+    if (adet == num_traits<T>::from_int(0)) throw NumericError(ErrorKind{"Singular"}, "laplaceapprox: singular Hessian");
     r.I = neg ? num_traits<T>::from_int(0)
               : T(h0 * sqrt(T(num_pow_int(twopi, static_cast<unsigned>(d)) / detnH)));
     r.logI = T(log(h0) + T(num_traits<T>::from_rational(static_cast<long>(d), 2) * log(twopi)) -

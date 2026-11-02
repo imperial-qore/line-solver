@@ -92,6 +92,7 @@ classdef SolverFeatureSet < handle
             'Linkage',...
             'Enabling', ...
             'Inhibiting', ...
+            'FluidPlace', ...
             'Timing', ...
             'Firing', ...
             'Storage', ...
@@ -369,6 +370,34 @@ classdef SolverFeatureSet < handle
                     line_warning(mfilename,str);
                 end
             end
+        end
+
+        function errId = refusalId(featSupportedList, featUsedList, reason)
+            % ERRID = REFUSALID(FEATSUPPORTEDLIST, FEATUSEDLIST, REASON)
+            %
+            % The error-vocabulary id of a feature-gate refusal:
+            % 'LINE:unsupported:<first unsupported feature in FIELDS order>', the
+            % same kind the JAR, Python and C++ gates report (_kb/17-error-vocabulary.md).
+            % REASON, when given, is a refusal sentence built by SUPPORTS; its
+            % first named feature is used directly. With no feature to name (a
+            % structural refusal, or no feature set) the kind is 'Structure'.
+            kind = '';
+            if nargin >= 3 && ~isempty(reason)
+                tok = regexp(reason, 'feature: ([A-Za-z][A-Za-z0-9_]*)', 'tokens', 'once');
+                if ~isempty(tok)
+                    kind = tok{1};
+                end
+            end
+            if isempty(kind) && isa(featSupportedList, 'SolverFeatureSet') && isa(featUsedList, 'SolverFeatureSet')
+                [~, ~, unsupported] = SolverFeatureSet.supports(featSupportedList, featUsedList);
+                if ~isempty(unsupported)
+                    kind = unsupported{1};
+                end
+            end
+            if isempty(kind)
+                kind = 'Structure';
+            end
+            errId = ['LINE:unsupported:' kind];
         end
     end
 end

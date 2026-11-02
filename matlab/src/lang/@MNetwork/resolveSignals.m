@@ -1,7 +1,7 @@
 function resolveSignals(self)
 % RESOLVESIGNALS Resolve Signal placeholders to OpenSignal or ClosedSignal
 %
-% This method is called during model finalization (refreshStruct) to
+% Called during model finalization (refreshStruct) to
 % convert Signal placeholder objects to their concrete types (OpenSignal
 % or ClosedSignal) based on the network structure.
 %

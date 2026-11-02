@@ -31,7 +31,8 @@ namespace fluid {
  */
 class FluidNonHyperbolicError : public NumericError {
 public:
-    explicit FluidNonHyperbolicError(const std::string& what) : NumericError(what) {}
+    explicit FluidNonHyperbolicError(const std::string& what)
+        : NumericError(ErrorKind{"FluidNonHyperbolic"}, what) {}
 };
 
 }  // namespace fluid

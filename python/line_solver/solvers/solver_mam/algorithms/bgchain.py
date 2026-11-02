@@ -83,6 +83,7 @@ from ....api.sn.transforms import sn_rt_stations
 from ....api.state import space_closed_single
 from ....constants import GlobalConstants
 from ....lang.base import SchedStrategy
+from line_solver.api.io.errors import LineInputError, LineNumericalError
 
 
 def _sched_name(sn, i):
@@ -164,8 +165,8 @@ def bgchain_ctmc(Nb, STb, Pb, sched_names, nservers, cshare, supp=None, bgstates
         idx = np.where(supp[:, b])[0]
         if idx.size == 0:
             if Nb[b] > 0:
-                raise RuntimeError('Background class %d holds %d jobs but visits no station.'
-                                   % (b + 1, Nb[b]))
+                raise LineInputError('Background class %d holds %d jobs but visits no station.'
+                                   % (b + 1, Nb[b]), error_id='LINE:input:Model')
             idx = np.array([0], dtype=int)
         comp = _block(len(idx), int(Nb[b]))
         exp = np.zeros((comp.shape[0], Mc), dtype=int)
@@ -176,13 +177,13 @@ def bgchain_ctmc(Nb, STb, Pb, sched_names, nservers, cshare, supp=None, bgstates
         nst.append(comp.shape[0])
     nstates = int(np.prod(nst))
     if nstates > bgstates_max:
-        raise RuntimeError(
+        raise LineNumericalError(
             'The background chain of this model has %d states, above the limit of %d. The chain '
             'enumerates the closed-class population vector over the %d stations the closed classes '
             'visit, so its size grows as nchoosek(N+Mc-1,Mc-1) per class, and it carries %d '
             'classes. Lower options.config["bgaggr"] to aggregate more of the closed chains into '
             'fewer classes, raise options.config["bgstates_max"] to solve it anyway, or reduce the '
-            'closed populations.' % (nstates, bgstates_max, Mc, B))
+            'closed populations.' % (nstates, bgstates_max, Mc, B), error_id='LINE:numerical:StateSpace')
 
     # Per-class transition targets: tgt[b][s, i*Mc+j] is the class-b state
     # reached from s when one job moves from station i to station j, or -1.
@@ -1042,14 +1043,14 @@ class BgchainAlgorithm(MAMAlgorithm):
 
                         nphases = Da[0].shape[0] * len(esup) * ms_total
                         if nphases > qbdphases_max:
-                            raise RuntimeError(
+                            raise LineNumericalError(
                                 'The modulated QBD of station %d needs %d phases (%d arrival x %d '
                                 'environment x %d service), above the limit of %d. The environment '
                                 'axis is the closed population held by the station, so it grows '
                                 'with the closed population. Raise options.config["qbdphases_max"], '
                                 'or reduce the closed population or the order of the arrival and '
                                 'service processes.'
-                                % (i, nphases, Da[0].shape[0], len(esup), ms_total, qbdphases_max))
+                                % (i, nphases, Da[0].shape[0], len(esup), ms_total, qbdphases_max), error_id='LINE:numerical:StateSpace')
 
                         gref = cshare[i, np.minimum(esup, ngrid - 1)]
                         svc_work = float(sum(lambda_open[i, k] * S[i, k] for k in kopen))

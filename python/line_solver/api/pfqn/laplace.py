@@ -295,7 +295,7 @@ def pfqn_lap(L: np.ndarray, N: np.ndarray, Z: np.ndarray) -> float:
     Computes the logarithm of the normalizing constant using the
     classical Laplace approximation with root finding.
 
-    This method uses a saddle-point approximation to estimate the
+    Uses a saddle-point approximation to estimate the
     normalizing constant integral representation.
 
     Args:
@@ -373,18 +373,15 @@ def pfqn_lap(L: np.ndarray, N: np.ndarray, Z: np.ndarray) -> float:
                     if f_val != 0 and np.sign(f_val) != init_sign:
                         u0 = x_test
                         break
-    except Exception:
+    except (ValueError, RuntimeError):  # brentq: no sign change or no convergence
         # Grid search fallback
         u0 = 1.0
-        try:
-            init_sign = np.sign(f(0.001)) if f(0.001) != 0 else 1.0
-            for x_test in np.arange(1e-4, 10, 1e-4):
-                f_val = f(x_test)
-                if f_val != 0 and np.sign(f_val) != init_sign:
-                    u0 = x_test
-                    break
-        except Exception:
-            pass
+        init_sign = np.sign(f(0.001)) if f(0.001) != 0 else 1.0
+        for x_test in np.arange(1e-4, 10, 1e-4):
+            f_val = f(x_test)
+            if f_val != 0 and np.sign(f_val) != init_sign:
+                u0 = x_test
+                break
 
     # Check if u0 is valid
     if u0 < 0 or not np.isfinite(u0):

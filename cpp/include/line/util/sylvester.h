@@ -159,7 +159,7 @@ inline Matrix<double> sylvester_schur(const Matrix<double>& A, const Matrix<doub
     (void)A;
     (void)B;
     (void)C;
-    throw UnsupportedError(
+    throw ExternalError(ErrorKind{"LAPACK"},
         "sylvester_schur requires LAPACK: reconfigure with -DLINE_MP_USE_LAPACK=ON and liblapack "
         "available");
 #else
@@ -190,11 +190,11 @@ inline Matrix<double> sylvester_schur(const Matrix<double>& A, const Matrix<doub
             &info);
     if (info < 0) throw InputError("sylvester_schur: LAPACK dtrsyl rejected an argument");
     if (info == 1)
-        throw NumericError(
+        throw NumericError(ErrorKind{"Singular"},
             "sylvester_schur: A and -B have common or very close eigenvalues, so the Sylvester "
             "equation is singular or nearly so and its solution is not determined");
     if (scale == 0.0)
-        throw NumericError("sylvester_schur: LAPACK dtrsyl returned a zero scale factor");
+        throw NumericError(ErrorKind{"Degenerate"}, "sylvester_schur: LAPACK dtrsyl returned a zero scale factor");
 
     Matrix<double> Y(n, m, 0.0);
     for (std::size_t i = 0; i < n; ++i)

@@ -50,46 +50,10 @@ end
 switch options.lang
     case 'java'
         line_debug(options, 'NC: using lang=java, delegating to JLINE');
-        sn = self.getStruct;
-        jmodel = LINE2JLINE(self.model);
-        %M = jmodel.getNumberOfStatefulNodes;
-        M = jmodel.getNumberOfStations;
-        R = jmodel.getNumberOfClasses;
-        jsolver = JLINE.SolverNC(jmodel, options);
-        % getAvgTable(true) is the UNFILTERED grid, and the reshape below needs it:
-        % the no-argument getter DROPS every (station,class) cell whose six metrics
-        % are all zero, so on a model with a disabled pair it returns fewer than M*R
-        % entries and reshape(...,R,M) errors out. MATLAB applies its own filter when
-        % the table is PRINTED, so the bridge must carry the whole grid, zeros included.
-        [QN,UN,RN,WN,AN,TN] = JLINE.arrayListToResults(jsolver.getAvgTable(true));
-        runtime = jsolver.result.runtime;
-        CN = [];
-        XN = [];
-        QN = reshape(QN',R,M)';
-        UN = reshape(UN',R,M)';
-        RN = reshape(RN',R,M)';
-        TN = reshape(TN',R,M)';
-        WN = reshape(WN',R,M)';
-        AN = reshape(AN',R,M)';
-        lG = NaN;
-        lastiter = NaN;
-        for ind = 1:sn.nnodes
-            if sn.nodetype(ind) == NodeType.Cache
-                jnode = jmodel.getNodeByIndex(ind-1);
-                self.model.nodes{ind}.setResultHitProb(JLINE.from_jline_matrix(jnode.getHitRatio()));
-                self.model.nodes{ind}.setResultMissProb(JLINE.from_jline_matrix(jnode.getMissRatio()));
-                % Retrieval-cache extras (delayed-hit ratio, per-list hit ratio
-                % and expected latency) so getAvgCacheTable matches the native path.
-                self.model.nodes{ind}.setResultDelayedHitProb(JLINE.from_jline_matrix(jnode.getDelayedHitRatio()));
-                self.model.nodes{ind}.setResultHitProbList(JLINE.from_jline_matrix(jnode.getHitRatioByList()));
-                self.model.nodes{ind}.setResultItemProb(JLINE.from_jline_matrix(jnode.getItemProb()));
-                self.model.nodes{ind}.setResultResidT(JLINE.from_jline_matrix(jnode.getResidT()));
-            end
-        end
-        %self.model.refreshChains();
-        self.model.refreshStruct(true);
-        self.setAvgResults(QN,UN,RN,TN,AN,WN,CN,XN,runtime,options.method,lastiter);
-        self.result.Prob.logNormConstAggr = lG;
+        res = JavaBackend().getAvg(self, options, 'Cache', 'full', ...
+            'RefreshStruct', true, 'LogNormConst', NaN);
+        LineBackend.store(self, res);
+        runtime = res.runtime;
         return
     case 'matlab'
         line_debug(options, 'NC: using lang=matlab');
@@ -116,12 +80,12 @@ switch options.lang
         if iscftp
             [cftpok, cftpwhy] = solver_nc_cftp_supports(sn, options);
             if ~cftpok
-                line_error(mfilename, cftpwhy);
+                line_error('LINE:unsupported:Structure', mfilename, cftpwhy);
             end
         end
         ncrefusal = nc_method_refusal(sn, options.method, options, false);
         if ~isempty(ncrefusal)
-            line_error(mfilename, ncrefusal);
+            line_error('LINE:unsupported:Structure', mfilename, ncrefusal);
         end
 
         % Kijima-Matsui monotone CFTP draws iid states from the closed
@@ -205,6 +169,7 @@ switch options.lang
             else
                 self.setAvgResults(QN,UN,RN,TN,AN,[],CN,XN,runtime,options.method,iter);
             end
+            self.result.FJ = fjres.FJ; % fork-join section metrics, see getAvgFJ
             self.result.Prob.logNormConstAggr = real(lG);
             if lineTimeoutExceeded(options)
                 self.result.Avg.timedOut = true;
@@ -315,7 +280,7 @@ switch options.lang
                     % SN_HAS_BLOCKING reads its region as blocking; the same
                     % exemption SUPPORTSMODELMETHOD makes, so the run and the
                     % report agree, and the loss-network arm below serves 'exact'
-                    line_error(mfilename,'The %s method requires the model to have a product-form solution. This model does not have one. You can use Network.hasProductFormSolution() to check before running the solver.', options.method);
+                    line_error('LINE:unsupported:Structure', mfilename,'The %s method requires the model to have a product-form solution. This model does not have one. You can use Network.hasProductFormSolution() to check before running the solver.', options.method);
                 elseif strcmp(ncMultiserverPolicy,'seidmann') && any(sn.nservers(isfinite(sn.nservers)) > 1)
                     % config.multiserver='seidmann' asks for Seidmann's
                     % approximation on this arm too, so the conversion below is
@@ -354,7 +319,7 @@ switch options.lang
         if hasRetrieval % delayed-hit (retrieval-system) cache
             if any(sn.nodetype == NodeType.Source)
                 line_debug(options, 'Open delayed-hit retrieval cache, routing to nc_retrieval_analyzer');
-                [QN,UN,RN,TN,CN,XN,lG,hitprob,missprob,delayedprob,hitproblist,itemprob,latency,runtime,actualmethod] = solver_nc_retrieval_analyzer(sn, options);
+                [QN,UN,RN,TN,CN,XN,lG,hitprob,missprob,delayedprob,hitproblist,itemprob,latency,runtime,actualmethod,ANret] = solver_nc_retrieval_analyzer(sn, options);
             else
                 line_debug(options, 'Closed integrated delayed-hit retrieval cache, routing to nc_cacheqn_retrieval_analyzer');
                 [QN,UN,RN,TN,CN,XN,lG,hitprob,missprob,delayedprob,hitproblist,itemprob,latency,runtime,actualmethod] = solver_nc_cacheqn_retrieval_analyzer(sn, options);
@@ -371,6 +336,7 @@ switch options.lang
                 end
             end
             self.model.refreshStruct(true);
+            sn = self.model.sn;  % the arrival rates below read the cache's actual hit/miss/delayed-hit probabilities
         elseif sn.nclosedjobs == 0 && length(sn.nodetype)==3 && all(sort(sn.nodetype)' == sort([NodeType.Source,NodeType.Cache,NodeType.Sink])) % is a non-rentrant cache
             line_debug(options, 'Non-reentrant cache (Source-Cache-Sink), routing to nc_cache_analyzer');
             % random initialization
@@ -485,7 +451,7 @@ switch options.lang
                             return
                         else
                             % WAITQ (blocking) not supported - error and stop
-                            line_error(mfilename, 'SolverNC does not support finite capacity regions with WAITQ (blocking) policy. Use DROP policy instead.');
+                            line_error('LINE:unsupported:Region', mfilename, 'SolverNC does not support finite capacity regions with WAITQ (blocking) policy. Use DROP policy instead.');
                         end
                     end
                 end
@@ -530,6 +496,12 @@ switch options.lang
         end % stochastic Petri net / queueing network
         % Compute average arrival rate at steady-state
         AN = sn_get_arvr_from_tput(sn, TN, self.getAvgTputHandles());
+        % the open retrieval analyzer books its fetches to the read class, which sn.rt does not route from the
+        % Cache, so it supplies the fetch stations' arrival rates itself (NaN elsewhere)
+        if exist('ANret','var') && isequal(size(ANret), size(AN))
+            setA = ~isnan(ANret);
+            AN(setA) = ANret(setA);
+        end
 end
 if strcmp(origmethod,'default') && exist('actualmethod','var') && ~strcmp(actualmethod,'default')
     self.setAvgResults(QN,UN,RN,TN,AN,[],CN,XN,runtime,['default/' actualmethod],iter);

@@ -9,6 +9,7 @@ from typing import Optional
 import numpy as np
 
 from .rgf import pfqn_rgf
+from line_solver.api.io.errors import LineUnsupportedError, LineUnsupportedValueError
 
 __all__ = ['pfqn_hst']
 
@@ -52,7 +53,7 @@ def pfqn_hst(L, N, Z: float = 0.0, ist: Optional[int] = None) -> dict:
     M = L.size
     N = np.asarray(N, dtype=float).ravel()
     if N.size > 1:
-        raise ValueError('pfqn_hst is a single-class method.')
+        raise LineUnsupportedValueError('pfqn_hst is a single-class method.', error_id='LINE:unsupported:MultiClass')
     n = float(N[0])
     if n < 1 or abs(n - round(n)) > 0:
         raise ValueError('pfqn_hst requires an integer population of at least one job.')

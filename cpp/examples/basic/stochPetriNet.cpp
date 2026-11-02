@@ -1183,6 +1183,152 @@ void spn_fluid_dae() {
 }
 
 // ---------------------------------------------------------------------------
+// spn_fluid_onoff
+// ---------------------------------------------------------------------------
+
+/**
+ * The classical on-off buffer: a single token toggles between Off and On, switching on at rate a and off at
+ * rate b. While Off the fluid place Buf drains at c; while On it fills at r - c. Buf is bounded at 2.
+ */
+Net spn_fluid_onoff_model(double a, double b, double r, double c) {
+    Net m("spn_fluid_onoff");
+    Place poff(m, "Off");
+    Place pon(m, "On");
+    Place buf(m, "Buf");
+    buf.set_fluid(true);
+    buf.set_fluid_capacity(2.0);
+    Transition ton(m, "Ton");
+    Transition toff(m, "Toff");
+    ClosedClass jc(m, "Source", 1.0, poff, 0);
+
+    const std::size_t m1 = ton.add_mode("switchOn");
+    ton.set_distribution(m1, Exp(a));
+    ton.set_enabling_conditions(m1, jc, poff, 1);
+    ton.set_firing_outcome(m1, jc, pon, 1);
+    ton.set_fluid_rate(m1, buf, -c);  // runs while Off: the buffer drains
+
+    const std::size_t m2 = toff.add_mode("switchOff");
+    toff.set_distribution(m2, Exp(b));
+    toff.set_enabling_conditions(m2, jc, pon, 1);
+    toff.set_firing_outcome(m2, jc, poff, 1);
+    toff.set_fluid_rate(m2, buf, r - c);  // runs while On: the buffer fills
+
+    Routing R;
+    R.set(jc, jc, poff, ton, 1.0);
+    R.set(jc, jc, ton, pon, 1.0);
+    R.set(jc, jc, pon, toff, 1.0);
+    R.set(jc, jc, toff, poff, 1.0);
+    m.link(R);
+    poff.set_initial_marking({1.0});
+    pon.set_initial_marking({0.0});
+    return m;
+}
+
+/**
+ * A level guard and an impulse: the source may switch on only while the buffer holds at most 1, each
+ * switch-off dumps 0.2 into it, and it drains at 0.5 while Off, so the guard binds and the level settles at the
+ * threshold. The buffer holds 5 and starts at 3.
+ */
+Net spn_fluid_guard_model() {
+    Net m("spn_fluid_guard");
+    Place goff(m, "Off");
+    Place gon(m, "On");
+    Place gbuf(m, "Buf");
+    gbuf.set_fluid(true);
+    gbuf.set_fluid_capacity(5.0);
+    gbuf.set_fluid_level(3.0);
+    Transition gt1(m, "Ton");
+    Transition gt2(m, "Toff");
+    ClosedClass gc(m, "Source", 1.0, goff, 0);
+
+    const std::size_t g1 = gt1.add_mode("switchOn");
+    gt1.set_distribution(g1, Exp(1.0));
+    gt1.set_enabling_conditions(g1, gc, goff, 1);
+    gt1.set_firing_outcome(g1, gc, gon, 1);
+    gt1.set_fluid_guard(g1, gbuf, "<=", 1.0);
+    const std::size_t g0 = gt1.add_mode("idle");  // carries the drain, unguarded
+    gt1.set_distribution(g0, Exp(1.0));
+    gt1.set_enabling_conditions(g0, gc, goff, 1);
+    gt1.set_firing_outcome(g0, gc, goff, 1);
+    gt1.set_fluid_rate(g0, gbuf, -0.5);
+
+    const std::size_t g2 = gt2.add_mode("switchOff");
+    gt2.set_distribution(g2, Exp(2.0));
+    gt2.set_enabling_conditions(g2, gc, gon, 1);
+    gt2.set_firing_outcome(g2, gc, goff, 1);
+    gt2.set_fluid_rate(g2, gbuf, 2.5);
+    gt2.set_fluid_impulse(g2, gbuf, 0.2);
+
+    Routing R;
+    R.set(gc, gc, goff, gt1, 1.0);
+    R.set(gc, gc, gt1, gon, 1.0);
+    R.set(gc, gc, gt1, goff, 1.0);
+    R.set(gc, gc, gon, gt2, 1.0);
+    R.set(gc, gc, gt2, goff, 1.0);
+    m.link(R);
+    goff.set_initial_marking({1.0});
+    gon.set_initial_marking({0.0});
+    return m;
+}
+
+/**
+ * A fluid stochastic Petri net: an on-off source feeding a fluid buffer.
+ *
+ * A FLUID place holds one real level instead of tokens (`Place::set_fluid`). A FLOW moves it continuously while
+ * its mode runs (`set_fluid_rate`, per running server), an IMPULSE jumps it when the mode fires, a GUARD
+ * enables a mode only while the level is on one side of a threshold, and a level-dependent multiplier re-times
+ * an exponential mode. The level stays in [0, B]. SolverFLD 'dae' solves the level as one more coordinate of
+ * the mean-field drift, reporting a level pinned to a bound there ('reflect') or as the mean of a reflected
+ * Brownian motion ('diffusion'); SolverSSA simulates the piecewise-deterministic sample path on its NRM Petri
+ * runner.
+ */
+void spn_fluid_onoff() {
+    const double a = 1.0, b = 2.0, r = 3.0, c = 1.5;
+    note("-- the classical on-off buffer, against its exact solution --");
+    Net model = spn_fluid_onoff_model(a, b, r, c);
+    const Sn& sn = model.get_struct();
+    fluid::FluidOptions fopt;
+    fopt.method = "dae";
+    section("FLD dae, fluid_boundary = reflect");
+    print_avg_sim(sn, fluid::solver_fluid_run_analyzer(sn, fopt));
+    fopt.fluid_boundary = "diffusion";
+    section("FLD dae, fluid_boundary = diffusion");
+    print_avg_sim(sn, fluid::solver_fluid_run_analyzer(sn, fopt));
+    SolverOpts sopt;
+    sopt.samples = 200000;
+    sopt.seed = 23000;
+    print_avg(solve_avg("SSA", model, sopt), "SSA");
+
+    // The exact mean level (Anick-Mitra-Sondhi, one source): F(x) = c0*pi + k*v*e^(z*x) on [0, B), with z the
+    // nonzero root of det(Q - z*Rd) = 0, no On mass at 0 and no Off mass at B.
+    const double B = 2.0;
+    const double pi0[2] = {b / (a + b), a / (a + b)};
+    const double z = a / c - b / (r - c);
+    // left null vector of Q - z*Rd = [-a+z*c, a; b, -b-z*(r-c)], normalized to sum one
+    double v[2] = {b, a - z * c};
+    const double vs = v[0] + v[1];
+    v[0] /= vs;
+    v[1] /= vs;
+    // [pi0(2) v(2); pi0(1) v(1)*e^(zB)] * sol = [0; pi0(1)], by Cramer's rule
+    const double A11 = pi0[1], A12 = v[1], A21 = pi0[0], A22 = v[0] * std::exp(z * B);
+    const double det = A11 * A22 - A12 * A21;
+    const double sol0 = -A12 * pi0[0] / det;
+    const double sol1 = A11 * pi0[0] / det;
+    const double exact_level = B - (sol0 * B + sol1 * (v[0] + v[1]) * (std::exp(z * B) - 1.0) / z);
+    std::printf("exact mean buffer level: %.6f\n", exact_level);
+
+    note("\n-- a level guard and an impulse --");
+    Net gmodel = spn_fluid_guard_model();
+    const Sn& gsn = gmodel.get_struct();
+    fluid::FluidOptions gopt;
+    gopt.method = "dae";
+    section("FLD dae");
+    print_avg_sim(gsn, fluid::solver_fluid_run_analyzer(gsn, gopt));
+    print_avg(solve_avg("SSA", gmodel, sopt), "SSA");
+    // The reference's transient arm (getTranAvg over [0, 10]) is not ported: C++ has no transient Petri DAE.
+}
+
+// ---------------------------------------------------------------------------
 // spn_lpbounds
 // ---------------------------------------------------------------------------
 
@@ -1416,6 +1562,7 @@ LINE_EXAMPLE("basic/stochPetriNet", spn_closed_fourplaces);
 LINE_EXAMPLE("basic/stochPetriNet", spn_closed_twoplaces);
 LINE_EXAMPLE("basic/stochPetriNet", spn_colored_gspn);
 LINE_EXAMPLE("basic/stochPetriNet", spn_fluid_dae);
+LINE_EXAMPLE("basic/stochPetriNet", spn_fluid_onoff);
 LINE_EXAMPLE("basic/stochPetriNet", spn_fourmodes);
 LINE_EXAMPLE("basic/stochPetriNet", spn_inhibiting);
 LINE_EXAMPLE("basic/stochPetriNet", spn_lpbounds);

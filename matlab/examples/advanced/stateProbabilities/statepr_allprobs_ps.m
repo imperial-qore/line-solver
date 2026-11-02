@@ -66,7 +66,9 @@ Pr = solver.getProbAggr(node{M});
 fprintf(1,'Station %d is in state %s with probability %d\n',i,mat2str(state{i}),Pr);
 Pmarga_nc = Pr
 
-solver = SSA(model,options);
+% one SSA solver answers all four SSA queries below from a single simulated path
+ssasolver = SSA(model,options);
+solver = ssasolver;
 Pr = solver.getProbAggr(node{M});
 fprintf(1,'Station %d is in state %s with probability %d\n',i,mat2str(state{i}),Pr);
 Pmarga_ssa = Pr
@@ -88,7 +90,7 @@ Pmarg_ctmc = Pr
 % Pr = solver.getProb(node{M});
 % Pmarg_nc = Pr
 
-solver = SSA(model,options);
+solver = ssasolver;
 Pr = solver.getProb(node{M});
 fprintf(1,'Station %d is in state %s with probability %d\n',i,mat2str(state{i}),Pr);
 Pmarg_ssa = Pr
@@ -104,7 +106,7 @@ solver = NC(model,options);
 Pr = solver.getProbSysAggr();
 Pjointa_nc = Pr
 
-solver = SSA(model,options);
+solver = ssasolver;
 Pr = solver.getProbSysAggr();
 Pjointa_ssa = Pr
 
@@ -123,7 +125,7 @@ Pjoint_ctmc = Pr
 % Pr = solver.getProbSys();
 % Pjoint_nc = Pr
 
-solver = SSA(model,options);
+solver = ssasolver;
 Pr = solver.getProbSys();
 Pjoint_ssa = Pr
 

@@ -65,7 +65,7 @@ switch options.method
                 pij = [abs(1-sum(pij,2)),pij];
                 pijlist = pij(:, 2:end);
             otherwise
-                line_error(mfilename,'MVA does not support exact solution of the specified cache replacement policy.')
+                line_error('LINE:unsupported:Cache', mfilename,'MVA does not support exact solution of the specified cache replacement policy.')
         end
     otherwise
         line_debug('Default method: using approximate cache method\n');
@@ -114,7 +114,7 @@ switch options.method
                 line_debug('Replacement strategy: HLRU, calling cache_ttl_hlru');
                 pij = cache_ttl_hlru(lambda, m);
             otherwise
-                line_error(mfilename,'MVA does not support approximate solution of the specified cache replacement policy.')
+                line_error('LINE:unsupported:Cache', mfilename,'MVA does not support approximate solution of the specified cache replacement policy.')
         end
 end
 missRate = zeros(1,u);

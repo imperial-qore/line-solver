@@ -5,7 +5,7 @@
 
     <groupId>org.qore</groupId>
     <artifactId>jline</artifactId>
-    <version>3.0.8</version>
+    <version>3.0.9</version>
     <properties>
         <!-- Skip tests by default (mvn package skips tests, mvn test -DskipTests=false runs them) -->
         <skipTests>true</skipTests>
@@ -129,8 +129,9 @@
                             </execution>
                         </executions>
                         <configuration>
-                            <source>${maven.compiler.source}</source>
-                            <target>${maven.compiler.target}</target>
+                            <!-- release 8 links against the Java 8 API, so List.of or String.isBlank fail HERE, not inside
+                                 MATLAB; source/target 1.8 alone accept any newer JDK API. -->
+                            <release>8</release>
                             <useIncrementalCompilation>true</useIncrementalCompilation>
                             <compilerArgs>
                                 <arg>-Xlint:unchecked</arg>
@@ -230,11 +231,19 @@
                                 <id>build-ldes-common</id>
                                 <phase>package</phase>
                                 <configuration>
-                                    <target>
-                                        <exec executable="bash" failonerror="false">
+                                    <!-- A failure stays non-fatal but is reported at ERROR level,
+                                         which `mvn -q` still prints, naming the stale common/ldes.jar:
+                                         the script's own output is INFO and -q hides it. -->
+                                    <target xmlns:if="ant:if">
+                                        <exec executable="bash" failonerror="false" resultproperty="ldes.rc">
                                             <arg value="-c"/>
                                             <arg value="script='${project.basedir}/../build-ldes-common.sh'; [ -f &quot;$script&quot; ] || exit 0; bash &quot;$script&quot; jar"/>
                                         </exec>
+                                        <condition property="ldes.failed">
+                                            <not><equals arg1="${ldes.rc}" arg2="0"/></not>
+                                        </condition>
+                                        <echo level="error" if:set="ldes.failed"
+                                              message="build-ldes-common.sh failed (exit ${ldes.rc}): common/ldes.jar was NOT updated; rerun it without -q to see why"/>
                                     </target>
                                 </configuration>
                                 <goals>
@@ -313,8 +322,9 @@
                             </execution>
                         </executions>
                         <configuration>
-                            <source>${maven.compiler.source}</source>
-                            <target>${maven.compiler.target}</target>
+                            <!-- release 8 links against the Java 8 API, so List.of or String.isBlank fail HERE, not inside
+                                 MATLAB; source/target 1.8 alone accept any newer JDK API. -->
+                            <release>8</release>
                             <useIncrementalCompilation>true</useIncrementalCompilation>
                             <compilerArgs>
                                 <arg>-Xlint:unchecked</arg>
@@ -501,8 +511,9 @@
                             </execution>
                         </executions>
                         <configuration>
-                            <source>${maven.compiler.source}</source>
-                            <target>${maven.compiler.target}</target>
+                            <!-- release 8 links against the Java 8 API, so List.of or String.isBlank fail HERE, not inside
+                                 MATLAB; source/target 1.8 alone accept any newer JDK API. -->
+                            <release>8</release>
                             <useIncrementalCompilation>true</useIncrementalCompilation>
                             <compilerArgs>
                                 <arg>-Xlint:unchecked</arg>

@@ -66,12 +66,12 @@ for i=1:length(node_name)
         case 'Join'
             forkMap=find(cellfun(@any,strfind(cellfun(@class,model.nodes,'UniformOutput',false),'Fork')));
             if length(forkMap)>1
-                line_error(mfilename,'JSIM2LINE supports at most a single fork-join pair.');
+                line_error('LINE:unsupported:Fork', mfilename,'JSIM2LINE supports at most a single fork-join pair.');
             end
             % node{[]} expands to NO argument, so an empty forkMap used to build
             % an unbound two-argument Join rather than failing here.
             if isempty(forkMap)
-                line_error(mfilename, sprintf(['JSIM2LINE: Join ''%s'' has no Fork to ' ...
+                line_error('LINE:input:Format', mfilename, sprintf(['JSIM2LINE: Join ''%s'' has no Fork to ' ...
                     'close in this document.'], node_name{i}));
             end
             node{i} = Join(model, node_name{i}, node{forkMap});
@@ -769,7 +769,7 @@ catch
         end
     end
     if ~isempty(over)
-        line_error(mfilename, sprintf(['Import failed: the preload of this model lies outside the state space it declares:%s\n' ...
+        line_error('LINE:input:Format', mfilename, sprintf(['Import failed: the preload of this model lies outside the state space it declares:%s\n' ...
             'Raise the capacity or lower the preload so the two agree.'], over));
     end
     line_warning(mfilename,'Import failed to automatically initialize the model.\n');

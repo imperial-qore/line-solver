@@ -219,7 +219,7 @@ n = 1;
 while n <= samples
     [dt, kfire] = min(tau);
     kfires(n) = kfire; % record reaction that fired
-    if isinf(dt), line_error(mfilename,'Deadlock. Quitting nrm method.'); end
+    if isinf(dt), line_error('LINE:numerical:Deadlock', mfilename,'Deadlock. Quitting nrm method.'); end
 
     t  = t + dt;
     % update aggregate state

@@ -8,7 +8,7 @@
  % @brief Computes average arrival rates at stations from throughputs
  %
  % @details
- % This function calculates the average arrival rate at each station
+ % Calculates the average arrival rate at each station
  % in steady-state from the station throughputs and routing matrix.
  %
  % @par Syntax:
@@ -69,6 +69,22 @@ if ~isempty(TH) && ~isempty(TN)
                     continue;
                 end
 
+                % Only the READ classes drive the hit/miss split. A retrieval class
+                % carries missclass = the read class's miss class (its return completes
+                % the miss) but no probability of its own, so letting it through rewrote
+                % the miss-class flow with 0. A released delayed hit leaves in the hit
+                % class, so the hit-class flow is (hit + delayed-hit) times the read rate.
+                if isfield(sn.nodeparam{ind}, 'retrievalClassIndices')
+                    rcIdx = sn.nodeparam{ind}.retrievalClassIndices(:)';
+                else
+                    rcIdx = [];
+                end
+                actualDlyProb = zeros(1, R);
+                if isfield(sn.nodeparam{ind}, 'actualdelayedhitprob') && ~isempty(sn.nodeparam{ind}.actualdelayedhitprob)
+                    dl = sn.nodeparam{ind}.actualdelayedhitprob(:)';
+                    dl(isnan(dl)) = 0;
+                    actualDlyProb(1:numel(dl)) = dl;
+                end
                 % Find the chain and reference station for this cache
                 for c = 1:sn.nchains
                     inchain = sn.inchain{c};
@@ -77,8 +93,11 @@ if ~isempty(TH) && ~isempty(TN)
 
                     % Set throughput for hit/miss classes
                     for origClass = 1:length(hitclass)
+                        if any(rcIdx == origClass) || ~any(inchain == origClass)
+                            continue
+                        end
                         if hitclass(origClass) > 0 && hitclass(origClass) <= R
-                            TN_stateful(sf, hitclass(origClass)) = totalTput * actualHitProb(origClass);
+                            TN_stateful(sf, hitclass(origClass)) = totalTput * (actualHitProb(origClass) + actualDlyProb(origClass));
                         end
                         if missclass(origClass) > 0 && missclass(origClass) <= R
                             TN_stateful(sf, missclass(origClass)) = totalTput * actualMissProb(origClass);
@@ -89,6 +108,22 @@ if ~isempty(TH) && ~isempty(TN)
         end
     end
 
+    % A fetch leaves the Cache at the rate it returns to it, so each retrieval class's (Cache, class) column is an
+    % UNKNOWN of the flow balance below, fed by whatever routes it back (fetch stations, or a Router between them and
+    % the Cache). The open analyzers book the fetch flow to the READ class instead, which rt does not route from the
+    % Cache; they supply the fetch stations' ArvR themselves (solver_{mva,nc}_retrieval_analyzer).
+    ucache = [];   % rt column positions (sf-1)*R+k of the Cache retrieval-class flows
+    for sf = 1:nStateful
+        ind = statefulNodes(sf);
+        if sn.nodetype(ind) ~= NodeType.Cache || ~isfield(sn.nodeparam{ind}, 'retrievalClassIndices') ...
+                || ~isfield(sn.nodeparam{ind}, 'actualhitprob') || isempty(sn.nodeparam{ind}.actualhitprob)
+            continue
+        end
+        rcIdx = sn.nodeparam{ind}.retrievalClassIndices(:)';
+        rcIdx = unique(rcIdx(rcIdx >= 1 & rcIdx <= R));
+        ucache = [ucache, (sf-1)*R + rcIdx]; %#ok<AGROW>
+    end
+
     % Non-station, non-Cache stateful nodes (e.g., Router) have no throughput of their own. Solve the flow balance
     % x_u = x_k*P_ku + x_u*P_uu exactly: a sweep in node order left a Router fed by a later-declared Router at zero.
     isunk = false(nStateful,1);
@@ -96,13 +131,16 @@ if ~isempty(TH) && ~isempty(TN)
         ind = statefulNodes(sf);
         isunk(sf) = ~(sn.nodeToStation(ind) > 0) && sn.nodetype(ind) ~= NodeType.Cache;
     end
-    if any(isunk)
-        ucols = reshape(((find(isunk)-1)*R + (1:R))', 1, []); % (sf,r) positions in rt, class-minor
+    if any(isunk) || ~isempty(ucache)
+        ucols = [reshape(((find(isunk)-1)*R + (1:R))', 1, []), ucache]; % (sf,r) positions in rt, class-minor
         kcols = setdiff(1:nStateful*R, ucols);
         TNflat = reshape(TN_stateful', 1, []);
         rt = full(sn.rt);
+        % a Cache's read-class rows carry NaN (state-dependent hit/miss switch); they are not flows of rt here
+        rt(isnan(rt)) = 0;
         xu = (TNflat(kcols) * rt(kcols, ucols)) / (eye(numel(ucols)) - rt(ucols, ucols));
-        TN_stateful(isunk, :) = reshape(xu, R, [])';
+        TNflat(ucols) = xu;
+        TN_stateful = reshape(TNflat, R, [])';
     end
 
     % Compute arrival rates using stateful node throughputs and rt matrix

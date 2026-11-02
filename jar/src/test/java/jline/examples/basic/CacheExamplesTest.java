@@ -1,5 +1,6 @@
 package jline.examples.basic;
 
+import jline.io.LineUnsupportedException;
 import jline.GlobalConstants;
 import jline.VerboseLevel;
 import jline.examples.java.basic.CacheModel;
@@ -78,6 +79,7 @@ public class CacheExamplesTest {
         Network model = CacheModel.cache_replc_rr();
         
         SolverSSA solver = new SolverSSA(model, "samples", 10000, "verbose", VerboseLevel.SILENT, "method", "serial", "seed", 23000);
+        solver.getOptions().config.warmupfrac = 0.0; // pin: expected values predate the open-model warmup default
         NetworkAvgNodeTable avgTable = solver.getAvgNodeTable();
         
         // Check if results are computed
@@ -311,30 +313,9 @@ public class CacheExamplesTest {
         Network model = CacheModel.cache_replc_fifo();
         
         SolverJMT solver = new SolverJMT(model, "seed", 23000, "verbose", VerboseLevel.SILENT, "samples", 100000);
-        NetworkAvgNodeTable avgTable = solver.getAvgNodeTable();
-        
-        // Check if results are computed
-        assertNotNull(avgTable);
-        
-        // Verify the executed method
-        assertNotNull(solver.result, "Solver result should not be null");
-        assertEquals("default", solver.result.method, 
-            "JMT solver should use default method");
-        
-        // Expected values based on MATLAB JMT output (with tolerance for stochastic variation)
-        double[] expectedQLen = {1, 0, 0, 0, 0, 0, 0, 0, 0};
-        double[] expectedUtil = {1, 0, 0, 0, 0, 0, 0, 0, 0};
-        double[] expectedRespT = {1, 0, 0, 0, 0, 0, 0, 0, 0};
-        double[] expectedResidT = {1, 0, 0, 0, 0, 0, 0, 0, 0};
-        double[] expectedArvR = {1, 0, 0, 1, 0, 0, 0, 0.4, 0.6};
-        double[] expectedTput = {1, 0, 0, 0, 0.4, 0.6, 1, 0, 0};
-
-        // Verify table size
-        assertEquals(9, avgTable.getQLen().size(), "Expected 9 entries (3 nodes × 3 classes)");
-
-        // Check all metrics against expected values (using 10% tolerance for simulation results)
-        assertTableMetrics(avgTable, expectedQLen, expectedUtil, expectedRespT,
-                          expectedResidT, expectedArvR, expectedTput, 0.10);
+        // JMT re-appends a hit item in its list (LRU order), so FIFO on a list longer than one is refused, as in MATLAB
+        LineUnsupportedException e = assertThrows(LineUnsupportedException.class, solver::getAvgNodeTable);
+        assertEquals("LINE:unsupported:Cache", e.getIdentifier());
     }
 
 
@@ -421,8 +402,8 @@ public class CacheExamplesTest {
         
         // Verify the executed method
         assertNotNull(solver.result, "Solver result should not be null");
-        assertEquals("default/fpi", solver.result.method, 
-            "MVA solver should use default/fpi method for cache models");
+        assertEquals("default/ttl", solver.result.method, 
+            "MVA solver should use default/ttl method for cache models");
         
         // Expected values from MATLAB MVA solver (dev/ directory output)
         double[] expectedQLen = {1, 0, 0, 0, 0, 0, 0, 0, 0};
@@ -615,81 +596,9 @@ public class CacheExamplesTest {
         Network model = CacheModel.cache_replc_routing();
 
         SolverJMT solver = new SolverJMT(model, "seed", 23000, "verbose", VerboseLevel.SILENT, "samples", 100000);
-        NetworkAvgNodeTable avgTable = solver.getAvgNodeTable();
-
-        // Check if results are computed
-        assertNotNull(avgTable);
-
-        // Verify the executed method
-        assertNotNull(solver.result, "Solver result should not be null");
-        assertEquals("default", solver.result.method,
-            "JMT solver should use default method");
-
-        // Expected values based on Java JMT solver output (seed=23000, samples=100000)
-        // Note: This model has 6 nodes × 3 classes = 18 entries
-        // Indices: Node0(0-2), Node1(3-5), Node2(6-8), Node3(9-11), Node4(12-14), Node5(15-17)
-        // Classes: InitClass(0), HitClass(1), MissClass(2)
-        double[] expectedQLen = new double[18];
-        double[] expectedUtil = new double[18];
-        double[] expectedRespT = new double[18];
-        double[] expectedResidT = new double[18];
-        double[] expectedArvR = new double[18];
-        double[] expectedTput = new double[18];
-
-        // Source (node 0): InitClass throughput = 2
-        expectedTput[0] = 2;
-
-        // Cache (node 1): InitClass arrival = 2, HitClass/MissClass throughput
-        expectedArvR[3] = 2;   // Cache/InitClass arrival
-        expectedTput[4] = 0.8; // Cache/HitClass throughput (hit prob ~0.4)
-        expectedTput[5] = 1.2; // Cache/MissClass throughput (miss prob ~0.6)
-
-        // Router (node 2): HitClass/MissClass pass through
-        expectedArvR[7] = 0.8;  // Router/HitClass arrival
-        expectedTput[7] = 0.8;  // Router/HitClass throughput
-        expectedArvR[8] = 1.2;  // Router/MissClass arrival
-        expectedTput[8] = 1.2;  // Router/MissClass throughput
-
-        // Delay1 (node 3): HitClass and MissClass with random routing (50%)
-        // Expected values based on Java JMT solver output (seed=23000, samples=100000)
-        expectedQLen[10] = 0.04;    // Delay1/HitClass queue length
-        expectedUtil[10] = 0.04;    // Delay1/HitClass utilization
-        expectedRespT[10] = 0.1;    // Delay1/HitClass response time
-        expectedResidT[10] = 0.0201; // Delay1/HitClass residence time
-        expectedArvR[10] = 0.4;     // Delay1/HitClass arrival (0.8 * 0.5)
-        expectedTput[10] = 0.4;     // Delay1/HitClass throughput
-        expectedQLen[11] = 0.6;     // Delay1/MissClass queue length
-        expectedUtil[11] = 0.6;     // Delay1/MissClass utilization
-        expectedRespT[11] = 1.0;    // Delay1/MissClass response time
-        expectedResidT[11] = 0.298; // Delay1/MissClass residence time
-        expectedArvR[11] = 0.6;     // Delay1/MissClass arrival (1.2 * 0.5)
-        expectedTput[11] = 0.6;     // Delay1/MissClass throughput
-
-        // Delay2 (node 4): HitClass and MissClass with random routing (50%)
-        // Expected values based on Java JMT solver output (seed=23000, samples=100000)
-        expectedQLen[13] = 0.02;    // Delay2/HitClass queue length
-        expectedUtil[13] = 0.02;    // Delay2/HitClass utilization
-        expectedRespT[13] = 0.05;   // Delay2/HitClass response time
-        expectedResidT[13] = 0.01;  // Delay2/HitClass residence time
-        expectedArvR[13] = 0.4;     // Delay2/HitClass arrival
-        expectedTput[13] = 0.4;     // Delay2/HitClass throughput
-        expectedQLen[14] = 0.3;     // Delay2/MissClass queue length
-        expectedUtil[14] = 0.3;     // Delay2/MissClass utilization
-        expectedRespT[14] = 0.5;    // Delay2/MissClass response time
-        expectedResidT[14] = 0.149; // Delay2/MissClass residence time
-        expectedArvR[14] = 0.6;     // Delay2/MissClass arrival
-        expectedTput[14] = 0.6;     // Delay2/MissClass throughput
-
-        // Sink (node 5): Arrivals only
-        expectedArvR[16] = 0.8;  // Sink/HitClass arrival
-        expectedArvR[17] = 1.2;  // Sink/MissClass arrival
-
-        // Verify table size
-        assertEquals(18, avgTable.getQLen().size(), "Expected 18 entries (6 nodes × 3 classes)");
-
-        // Check all metrics against expected values (using 10% tolerance for simulation results)
-        assertTableMetrics(avgTable, expectedQLen, expectedUtil, expectedRespT,
-                          expectedResidT, expectedArvR, expectedTput, 0.10);
+        // JMT re-appends a hit item in its list (LRU order), so FIFO on a list longer than one is refused, as in MATLAB
+        LineUnsupportedException e = assertThrows(LineUnsupportedException.class, solver::getAvgNodeTable);
+        assertEquals("LINE:unsupported:Cache", e.getIdentifier());
     }
     
     

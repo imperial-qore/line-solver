@@ -35,6 +35,7 @@ import subprocess
 import sys
 import urllib.error
 import urllib.request
+from line_solver.api.io.errors import LineExternalError
 
 DOCKER_IMAGES = ("imperialqore/line-sage-rest:latest", "imperialqore/line-sage-rest")
 URL_ENV = "LINE_SAGE_URL"
@@ -68,11 +69,15 @@ _started_container = None
 _usable = {}
 
 
-class SageError(RuntimeError):
-    """Error reported by the service, carrying its machine-readable code."""
+class SageError(LineExternalError):
+    """Error reported by the service, carrying its machine-readable code.
+
+    ``LINE:external:Sage``; still a ``RuntimeError``, as before.
+    """
+    default_kind = 'Sage'
 
     def __init__(self, code, message):
-        RuntimeError.__init__(self, "line-sage-rest [%s]: %s" % (code, message))
+        LineExternalError.__init__(self, "line-sage-rest [%s]: %s" % (code, message))
         self.code = code
         self.message = message
 
@@ -294,11 +299,36 @@ class SageRestEngine:
         r = self._request("/api/v1/eval", payload)
         return r["values"], r["exact"]
 
-    def fluid_odes(self, rhs, variables, want=("jacobian", "latex")):
-        """Jacobian, LaTeX form and equilibria of a fluid drift."""
+    def fluid_odes(self, rhs, variables, want=("jacobian", "latex"),
+                   constraints=None, domain=None):
+        """Jacobian, LaTeX form and equilibria of a fluid drift.
+
+        Args:
+            rhs: drift expression strings, one per variable
+            variables: state variable names
+            want: any of "jacobian", "latex", "equilibria"
+            constraints: expressions g(x) that the equilibria must also zero,
+                e.g. "x1 + x2 - 3" for a closed chain of 3 jobs
+            domain: "nonnegative" to keep only equilibria with x >= 0
+
+        A service older than 1.1.0 ignores constraints, and a closed model's
+        equilibria then form a continuum that it never finishes solving, so it
+        is refused by name rather than left to time out.
+        """
         payload = {"rhs": [_as_expr(e) for e in rhs],
                    "vars": [str(v) for v in variables],
                    "want": list(want)}
+        if constraints:
+            if "equilibria" in want and \
+                    "fluid_odes_constraints" not in (self.info().get("features") or []):
+                raise SageError(
+                    "version",
+                    "the line-sage-rest service at %s predates constrained fluid "
+                    "equilibria (needs image 1.1.0 or newer, built from io/sage); "
+                    "rebuild or update the image" % self.base_url)
+            payload["constraints"] = [_as_expr(e) for e in constraints]
+        if domain:
+            payload["domain"] = str(domain)
         return self._request("/api/v1/fluid/odes", payload)
 
 
@@ -388,7 +418,7 @@ def resolve(requested=None):
     """Resolve an engine, starting a container if necessary.
 
     Args:
-        requested: "" or "auto" to search, a URL, "none" to disable, or an
+        requested: "" or "auto" to search, a URL, "none"/"native" to disable, or an
             image name to run
 
     Returns:
@@ -397,7 +427,7 @@ def resolve(requested=None):
     global _resolved, _started_container
     req = (requested if requested is not None else backend_mode())
     req = "auto" if req is None else str(req).strip()
-    if req.lower() in ("none", "off", "sympy"):
+    if req.lower() in ("none", "off", "sympy", "native"):  # 'native' is a documented value, not an image name
         return None
     if req.startswith("http://") or req.startswith("https://"):
         engine = SageRestEngine(req)
@@ -557,13 +587,56 @@ def stop_container():
         _resolved = None
 
 
+def resolve_fluid_equilibria():
+    """The service for a constrained fluid-equilibria request, or why not.
+
+    Used when no backend was named: the service is tried first (it is what
+    solves those systems at any pstar), and the caller falls back to sympy
+    only when this returns no engine, warning with the reason given.
+
+    Returns:
+        (engine, None) for a usable service of version 1.1.0 or newer, else
+        (None, reason) with reason one clause naming what was missing
+    """
+    engine = resolve("auto")
+    if engine is not None:
+        try:
+            info = engine.info()
+        except (urllib.error.URLError, OSError, ValueError, SageError):
+            return None, "the Sage service at %s stopped answering" % engine.base_url
+        if "fluid_odes_constraints" not in (info.get("features") or []):
+            return None, ("the Sage service at %s is version %s, older than the 1.1.0 "
+                          "that constrained equilibria need"
+                          % (engine.base_url, info.get("version", "unknown")))
+        return engine, None
+    # resolve() found nothing it could use: say which step failed
+    urls = []
+    env = os.environ.get(URL_ENV, "").strip()
+    if env:
+        urls.append(env)
+    urls += ["http://localhost:%d" % p for p in PROBE_PORTS]
+    for url in urls:
+        probe = SageRestEngine(url)
+        if not probe.is_available() or not _is_sage_service(probe):
+            continue
+        if not _serves_required_routes(probe):
+            return None, "the Sage service at %s is older than this client" % url
+        if not probe.is_usable():
+            return None, ("the Sage service at %s failed its usability canary "
+                          "(this CPU likely lacks BMI2/ADX)" % url)
+    if _find_image() is None:
+        return None, ("no Sage service is reachable%s and no line-sage-rest image is "
+                      "present locally" % ((" at %s" % env) if env else ""))
+    return None, "no Sage service is reachable and the local line-sage-rest image did not start"
+
+
 def require(requested=None):
     """Resolve a backend or raise with how to get one."""
     engine = resolve(requested)
     if engine is None:
-        raise RuntimeError(
+        raise LineExternalError(
             "No symbolic backend is available. Start one with\n"
             "  docker run -d -p 8080:8080 %s\n"
             "point %s at a running service, or pass its URL to set_backend()."
-            % (DOCKER_IMAGES[0], URL_ENV))
+            % (DOCKER_IMAGES[0], URL_ENV), error_id='LINE:external:Sage')
     return engine

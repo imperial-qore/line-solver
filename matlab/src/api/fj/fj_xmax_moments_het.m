@@ -70,7 +70,7 @@ if n < 1 || n ~= round(n)
     line_error(mfilename, 'Moment order n must be a positive integer. Got n=%g.', n);
 end
 if K > 22
-    line_error(mfilename, 'The recurrence enumerates 2^K sub-collections; K=%d is too large.', K);
+    line_error('LINE:numerical:StateSpace', mfilename, 'The recurrence enumerates 2^K sub-collections; K=%d is too large.', K);
 end
 
 nmask = 2^K;

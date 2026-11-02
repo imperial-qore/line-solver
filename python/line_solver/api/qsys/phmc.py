@@ -12,6 +12,7 @@ Returns time-average performance metrics.
 """
 from typing import Dict
 import numpy as np
+from line_solver.api.io.errors import LineNumericalError, LineNumericalValueError
 
 
 def qsys_phmc(alpha, T, mu: float, c: int, max_iter: int = 50000, tol: float = 1e-14) -> Dict:
@@ -48,7 +49,7 @@ def qsys_phmc(alpha, T, mu: float, c: int, max_iter: int = 50000, tol: float = 1
     try:
         mean_ia = float(alpha_row @ np.linalg.solve(-Tm, ones_k))
     except np.linalg.LinAlgError as e:
-        raise ValueError(f"PH sub-generator T is singular: {e}")
+        raise LineNumericalValueError(f"PH sub-generator T is singular: {e}", error_id='LINE:numerical:Singular')
     if mean_ia <= 0:
         raise ValueError(f"Non-positive mean inter-arrival: {mean_ia}")
     lam = 1.0 / mean_ia
@@ -109,7 +110,7 @@ def qsys_phmc(alpha, T, mu: float, c: int, max_iter: int = 50000, tol: float = 1
     try:
         sum_geom = np.linalg.solve(IR, ones_k)
     except np.linalg.LinAlgError as e:
-        raise ValueError(f"I - R is singular (rho={rho}): {e}")
+        raise LineNumericalValueError(f"I - R is singular (rho={rho}): {e}", error_id='LINE:numerical:Singular')
     norm_row = np.zeros(n_var)
     for n in range(c):
         for i in range(k):

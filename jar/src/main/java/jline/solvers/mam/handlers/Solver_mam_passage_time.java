@@ -1,5 +1,7 @@
 package jline.solvers.mam.handlers;
 
+import jline.io.LineUnsupportedException;
+import jline.io.ErrorId;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
@@ -131,7 +133,8 @@ public final class Solver_mam_passage_time {
                     idx_q = i;
                     is_ps = true;
                 } else {
-                    throw new RuntimeException("Unsupported scheduling strategy");
+                    throw new LineUnsupportedException(ErrorId.unsupported("SchedStrategy_" + schedI.name()),
+                            "Unsupported scheduling strategy");
                 }
             }
 
@@ -143,7 +146,7 @@ public final class Solver_mam_passage_time {
             boolean prioDiscipline = schedQ == SchedStrategy.HOL || schedQ == SchedStrategy.FCFSPRIO
                     || schedQ == SchedStrategy.FCFSPRPRIO;
             if (!priorityAnalysis.isSupported && !priorityAnalysis.isAllDistinct) {
-                throw new RuntimeException(priorityAnalysis.message);
+                throw new LineUnsupportedException(ErrorId.unsupported("Priority"), priorityAnalysis.message);
             } else if (priorityAnalysis.isAllDistinct && prioDiscipline) {
                 // BUTools convention: D1=lowest .. DK=highest priority; LINE's
                 // is lower value = higher priority, so the class order flips on

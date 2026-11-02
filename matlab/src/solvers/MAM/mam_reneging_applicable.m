@@ -94,7 +94,15 @@ if ~isfield(sn, 'patienceProc') || isempty(sn.patienceProc)
     return;
 end
 if isempty(sn.patienceProc{queueIdx, info.classIdx})
-    info.errorMsg = 'No patience distribution for this class.';
+    % patienceProc carries a Markovian (D0,D1) pair only; a declared law that is
+    % not Markovian is named, so the refusal says what to change
+    if isfield(sn, 'impatienceMu') && sn.impatienceMu(queueIdx, info.classIdx) > 0
+        info.errorMsg = sprintf(['The patience of this class is %s, not a Markovian law ' ...
+            '(the patience must be a Markovian law: Exp, Erlang, HyperExp, Coxian, APH or PH).'], ...
+            ProcessType.toText(sn.impatienceType(queueIdx, info.classIdx)));
+    else
+        info.errorMsg = 'No patience distribution for this class.';
+    end
     return;
 end
 

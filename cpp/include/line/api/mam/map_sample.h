@@ -305,7 +305,7 @@ std::vector<T> rap_sample(const Map<T>& m, std::size_t n, pfqn::McRng& rng,
             tot += c[j];
         }
         if (!(num_traits<T>::to_double(tot) > 0.0))
-            throw NumericError("rap_sample: the entry law lost all its mass");
+            throw NumericError(ErrorKind{"Degenerate"}, "rap_sample: the entry law lost all its mass");
         for (std::size_t j = 0; j < K; ++j) a[j] = T(c[j] / tot);
     }
     (void)one;

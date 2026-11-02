@@ -27,26 +27,13 @@ public final class Mmap_mixture_fit_trace {
     public static Ret.mamMMAPMixtureFit mmap_mixture_fit_trace(double[] T, int[] A) {
         // Compute two-step transition probabilities
         double[][][] sigma = jline.api.trace.Mtrace_sigma2.mtrace_sigma2(T, A);
-        // Flatten 3D sigma to 2D matrix using marginal i->j (sum over h)
-        int C = sigma.length;
-        Matrix P2 = new Matrix(C, C);
-        for (int i = 0; i < C; i++) {
-            for (int j = 0; j < C; j++) {
-                double s = 0.0;
-                for (int h = 0; h < C; h++) {
-                    s += sigma[i][j][h];
-                }
-                P2.set(i, j, s);
-            }
-        }
-
         // Compute cross moments of order 1, 2 and 3
         Matrix M1 = jline.api.trace.Mtrace_cross_moment.mtrace_cross_moment(T, A, 1);
         Matrix M2 = jline.api.trace.Mtrace_cross_moment.mtrace_cross_moment(T, A, 2);
         Matrix M3 = jline.api.trace.Mtrace_cross_moment.mtrace_cross_moment(T, A, 3);
 
         // Apply fitting algorithm
-        return Mmap_mixture_fit.mmap_mixture_fit(P2, M1, M2, M3);
+        return Mmap_mixture_fit.mmap_mixture_fit(sigma, M1, M2, M3);
     }
 
     /**

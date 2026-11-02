@@ -1,9 +1,16 @@
 % Finds the response times along each path leading out of start until
 % endNode taking into account class swithces
-function ri = findPathsCS(sn, P, curNode, endNode, curClass, toMerge, QN, TN, currentTime, fjclassmap, fjforkmap, nonfjmodel, visited)
+%
+% The optional second output INNER lists the fork-join pairs NESTED on those
+% paths, one row [forkNode, class, d0] per nested fork visited, where d0 is the
+% order-statistic sojourn of the nested section, i.e. the time the path is
+% charged for crossing it. fjFixedPoint reads it to report FJRespT of an inner
+% pair.
+function [ri, inner] = findPathsCS(sn, P, curNode, endNode, curClass, toMerge, QN, TN, currentTime, fjclassmap, fjforkmap, nonfjmodel, visited)
     if nargin < 13
         visited = [];
     end
+    inner = zeros(0,3);
     if curNode == endNode
         % Add the current response time of the parallel branch to the list, but subtract the synchronisation time
         qLen = sum(QN(sn.nodeToStation(curNode), toMerge));
@@ -12,8 +19,9 @@ function ri = findPathsCS(sn, P, curNode, endNode, curClass, toMerge, QN, TN, cu
         return
     end
     ri = [];
-    nfjsn = nonfjmodel.getStruct(false);
-    orignodes = length(nfjsn.rtorig{1,1});
+    % P is the linked routing matrix, one M x M block per class pair, so M follows from its size. getStruct here
+    % rebuilt the whole struct on every step, since the setService below invalidates it (_kb/11 gotchas)
+    orignodes = size(P,1) / numel(nonfjmodel.classes);
     here = (curClass-1)*orignodes+curNode;
     % a path that returns to a (node,class) it already holds is a routing loop,
     % such as the .Aux self-loop of a call with mean above 1, not a new branch
@@ -35,7 +43,7 @@ function ri = findPathsCS(sn, P, curNode, endNode, curClass, toMerge, QN, TN, cu
         if sn.nodetype(nextNode) == NodeType.Fork
             joinIdx = find(sn.fj(nextNode,:));
             s = find(fjforkmap == nextNode & fjclassmap == nextClass);
-            paths = ModelAdapter.findPathsCS(sn, P, nextNode, joinIdx, nextClass, [curMerge,s], QN, TN, 0, fjclassmap, fjforkmap, nonfjmodel, visited);
+            [paths, innerSub] = ModelAdapter.findPathsCS(sn, P, nextNode, joinIdx, nextClass, [curMerge,s], QN, TN, 0, fjclassmap, fjforkmap, nonfjmodel, visited);
             % The inner join fires on the k-th branch completion, k = the branch
             % count on a standard join and the declared quorum on a PARTIAL one.
             kreq = sn_join_quorum(sn, joinIdx, nextClass, length(paths));
@@ -43,9 +51,14 @@ function ri = findPathsCS(sn, P, curNode, endNode, curClass, toMerge, QN, TN, cu
             for cls=[curMerge,s]
                 nonfjmodel.nodes{joinIdx}.setService(nonfjmodel.classes{cls}, Exp.fitMean(max(d0 - mean(paths), 0)));
             end
-            ri = [ri, ModelAdapter.findPathsCS(sn, P, joinIdx, endNode, nextClass, curMerge, QN, TN, currentTime + d0, fjclassmap, fjforkmap, nonfjmodel, visited)];
+            inner = [inner; innerSub; nextNode, nextClass, d0]; %#ok<AGROW>
+            [riSub, innerSub] = ModelAdapter.findPathsCS(sn, P, joinIdx, endNode, nextClass, curMerge, QN, TN, currentTime + d0, fjclassmap, fjforkmap, nonfjmodel, visited);
+            ri = [ri, riSub]; %#ok<AGROW>
+            inner = [inner; innerSub]; %#ok<AGROW>
         else
-            ri = [ri, ModelAdapter.findPathsCS(sn, P, nextNode, endNode, nextClass, curMerge, QN, TN, currentTime + qLen/tput, fjclassmap, fjforkmap, nonfjmodel, visited)];
+            [riSub, innerSub] = ModelAdapter.findPathsCS(sn, P, nextNode, endNode, nextClass, curMerge, QN, TN, currentTime + qLen/tput, fjclassmap, fjforkmap, nonfjmodel, visited);
+            ri = [ri, riSub]; %#ok<AGROW>
+            inner = [inner; innerSub]; %#ok<AGROW>
         end
     end
 end

@@ -105,7 +105,7 @@ NcResult<T> pfqn_lldsingle(const Matrix<T>& L, int N, const Matrix<T>& mu) {
     for (std::size_t m = 0; m < M; ++m)
         for (std::size_t t = 0; t < Nu; ++t)
             if (mu(m, t) == zero)
-                throw NumericError(
+                throw NumericError(ErrorKind{"Degenerate"},
                     "pfqn_lldsingle: a load-dependent rate is zero, the station cannot serve "
                     "and the normalizing constant diverges");
 

@@ -39,7 +39,7 @@ T pfqn_qzgblow(const std::vector<T>& L, const T& N, const T& Z, std::size_t i) {
     }
     const T yi = N * L[i] / (Z + Ltot + Lmax * N);
     const T one = num_traits<T>::from_int(1);
-    if (yi == one) throw NumericError("pfqn_qzgblow: degenerate geometric ratio y = 1");
+    if (yi == one) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_qzgblow: degenerate geometric ratio y = 1");
     // N enters as an integer exponent, so this stays in the field.
     const long Nl = static_cast<long>(num_traits<T>::to_double(N));
     return yi / (one - yi) - num_pow_int(yi, static_cast<unsigned>(Nl + 1)) / (one - yi);

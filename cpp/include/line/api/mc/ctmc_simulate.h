@@ -175,7 +175,7 @@ CtmcPath<T> ctmc_simulate(const Matrix<T>& Q, const std::vector<T>& pi0, std::si
             p0[i] = pfqn::mc_uniform<T>(rng);
             tot += p0[i];
         }
-        if (tot == zero) throw NumericError("ctmc_simulate: degenerate random initial distribution");
+        if (tot == zero) throw NumericError(ErrorKind{"Degenerate"}, "ctmc_simulate: degenerate random initial distribution");
         for (std::size_t i = 0; i < m; ++i) p0[i] /= tot;
     } else {
         if (pi0.size() != m)
@@ -203,7 +203,7 @@ CtmcPath<T> ctmc_simulate(const Matrix<T>& Q, const std::vector<T>& pi0, std::si
             F(i, j) = run;
         }
         if (run == zero)
-            throw NumericError(
+            throw NumericError(ErrorKind{"Degenerate"},
                 "ctmc_simulate: state " + std::to_string(i) +
                 " is absorbing (no outgoing rate), so the sample path cannot be continued; "
                 "the reference silently jumps to state 1 here with an infinite holding time");
@@ -232,7 +232,7 @@ CtmcPath<T> ctmc_simulate(const Matrix<T>& Q, const std::vector<T>& pi0, std::si
         path.states.push_back(st);
         const T rate = -Q(st, st);
         if (!(rate > zero))
-            throw NumericError("ctmc_simulate: state " + std::to_string(st) +
+            throw NumericError(ErrorKind{"Degenerate"}, "ctmc_simulate: state " + std::to_string(st) +
                                " has a non-negative diagonal, the holding time is undefined");
         // Exponential of mean 1/rate by inverse transform. u is drawn on
         // [0,1), so 1-u is in (0,1] and the logarithm is always finite.

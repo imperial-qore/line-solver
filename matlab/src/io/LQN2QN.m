@@ -134,7 +134,7 @@ if nargin < 2 || isempty(replication)
     replication = 'auto';
 end
 if ~any(strcmp(replication, {'auto', 'materialize', 'pool'}))
-    line_error(mfilename, 'replication must be ''auto'', ''materialize'' or ''pool''.');
+    line_error('LINE:input:Option', mfilename, 'replication must be ''auto'', ''materialize'' or ''pool''.');
 end
 
 lsn = lqn.getStruct();
@@ -155,7 +155,7 @@ if isfield(lsn, 'arrival') && ~isempty(lsn.arrival)
 end
 
 if isempty(refTaskIndices) && isempty(openEntries)
-    line_error(mfilename, 'LQN must have at least one reference task or open arrival.');
+    line_error('LINE:input:Model', mfilename, 'LQN must have at least one reference task or open arrival.');
 end
 
 MAXCALLSTAGES = 20;   % guard against unrolling a huge call multiplicity
@@ -1047,7 +1047,7 @@ end
                 js = joinOf{joinAidx};
                 % A Join closes one fork, so every branch tail must arrive with that fork innermost
                 if isempty(forkOwnerStack) || forkOwnerStack(end) ~= js(3)
-                    line_error(mfilename, sprintf(['AND-join at %s merges branches of different ' ...
+                    line_error('LINE:unsupported:Fork', mfilename, sprintf(['AND-join at %s merges branches of different ' ...
                         'AND-forks: the fork-join structure is not nested, so it has no Fork/Join ' ...
                         'representation.'], lsn.names{joinAidx}));
                 end

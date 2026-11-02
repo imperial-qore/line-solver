@@ -7,6 +7,7 @@
  */
 package jline.solvers.ctmc.analyzers;
 
+import jline.io.ErrorId;
 import jline.api.mam.Map_mean;
 import jline.api.mapqn.Mapqn_parameters;
 import jline.api.mapqn.Mapqn_qr_bounds_bas;
@@ -45,12 +46,12 @@ public final class Solver_ctmc_qrf_analyzer {
         Matrix S = sn.nservers;
 
         if (K != 1) {
-            InputOutput.line_error("Solver_ctmc_qrf_analyzer",
+            InputOutput.line_error(ErrorId.unsupported("MultiClass"), "Solver_ctmc_qrf_analyzer",
                     String.format("QRF methods only support single-class networks (found %d classes).", K));
         }
         for (int r = 0; r < K; r++) {
             if (Double.isInfinite(sn.njobs.get(0, r))) {
-                InputOutput.line_error("Solver_ctmc_qrf_analyzer", "QRF methods only support closed networks.");
+                InputOutput.line_error(ErrorId.unsupported("OpenClass"), "Solver_ctmc_qrf_analyzer", "QRF methods only support closed networks.");
             }
         }
         // THE LOAD-DEPENDENT ARMS SERVE DELAY, MULTISERVER AND LOAD-DEPENDENT
@@ -72,7 +73,7 @@ public final class Solver_ctmc_qrf_analyzer {
         SnToQrfAlpha.Result alphaRes = SnToQrfAlpha.snToQrfAlpha(sn);
         boolean methodIsLd = "qrf.mmi.ld".equals(methodRaw) || "qrf.mmi.linear".equals(methodRaw);
         if (alphaRes.ld && !methodIsLd) {
-            InputOutput.line_error("Solver_ctmc_qrf_analyzer", String.format(
+            InputOutput.line_error(ErrorId.unsupported("MultiServer"), "Solver_ctmc_qrf_analyzer", String.format(
                     "the '%s' method models every station as a single server: its transition "
                             + "rates carry no population index, so it has nowhere to put the rate "
                             + "of a delay, a multiserver or a load-dependent station. Use "
@@ -267,10 +268,9 @@ public final class Solver_ctmc_qrf_analyzer {
         // number of jobs actually in service: E[min(n,c)] at a c-server station,
         // E[n] at a delay, P(n >= 1) at a single server. That is what the
         // departure rate is proportional to, so T_i = BN_i / stime_i holds
-        // exactly at the relaxed point and XN = T_i / V_i. The single-server
-        // case is the former UN_qrf[i]*S/(V*stime) unchanged, S being 1 and BN
-        // being UN_qrf there; a delay no longer needs the refstat fallback,
-        // since alpha = n makes BN = E[n] = QN, which is what it computed.
+        // exactly at the relaxed point and XN = T_i / V_i. At a single server
+        // BN is UN_qrf; at a delay alpha = n makes BN = E[n] = QN, so a delay
+        // needs no refstat fallback.
         for (int i = 0; i < M; i++) {
             if (stimes[i] > 0 && V.get(i, 0) > 0 && BN_qrf[i] > 0) {
                 XN.set(0, 0, BN_qrf[i] / (V.get(i, 0) * stimes[i]));
@@ -495,9 +495,9 @@ public final class Solver_ctmc_qrf_analyzer {
         // The relaxation contains the true joint distribution, so the max
         // direction is the one that yields an upper bound; the libraries
         // default to 'U1min' instead, whose vertex has U = 0 at the objective
-        // station and reads out as zero throughput. Solving per station and
-        // averaging the two senses, as this method used to, returns a point
-        // that is neither bound and that no other codebase produces.
+        // station and reads out as zero throughput. Do not solve per station
+        // and average the two senses: that returns a point that is neither
+        // bound and that no other codebase produces.
         Mapqn_solution sol;
         if (params instanceof Mapqn_qr_bounds_bas_parameters) {
             sol = jline.api.mapqn.Mapqn_qr_bounds_bas.solve((Mapqn_qr_bounds_bas_parameters) params, 1, "max");

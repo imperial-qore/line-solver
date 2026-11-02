@@ -87,7 +87,7 @@ classdef MarkovProcess < Process
 
         function plot(self)
             if issym(self.infGen)
-                line_error(mfilename,'CTMC.plot does not support symbolic CTMCs.');
+                line_error('LINE:unsupported:Analysis', mfilename,'CTMC.plot does not support symbolic CTMCs.');
             end
             G = digraph(self.infGen-diag(diag(self.infGen)));
             nodeLbl = {};
@@ -180,6 +180,9 @@ classdef MarkovProcess < Process
             if nargin<2 || isempty(pi0)
                 pi0 = ones(1,length(self.infGen))/length(self.infGen);
             end
+            if nargin<3 || isempty(t)
+                t = 1;
+            end
             if nargin<4 || isempty(method)
                 method = 'unif';
             end
@@ -247,6 +250,9 @@ classdef MarkovProcess < Process
             % 'transient' is a Java keyword.
             if nargin<2
                 pi0 = [];
+            end
+            if nargin<3
+                t = [];
             end
             [pi_t, kmax] = self.transient(pi0, t);
         end

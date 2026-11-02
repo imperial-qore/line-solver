@@ -5,6 +5,8 @@
  */
 package jline.util;
 
+import jline.io.ErrorId;
+import jline.io.LineNumericalException;
 import org.apache.commons.math3.complex.Complex;
 
 /**
@@ -62,7 +64,7 @@ public final class ComplexOps {
                 x[col] = tb;
             }
             if (a[col][col].abs() == 0.0) {
-                throw new ArithmeticException("ComplexOps.solve: singular matrix");
+                throw new LineNumericalException(ErrorId.numerical("Singular"), "ComplexOps.solve: singular matrix");
             }
             for (int r = col + 1; r < n; r++) {
                 final Complex f = a[r][col].divide(a[col][col]);

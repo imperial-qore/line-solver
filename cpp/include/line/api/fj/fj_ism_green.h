@@ -116,7 +116,7 @@ FJIsmGreenResult<T> fj_ism_green(const T& lambda, const T& mu, unsigned s,
 
     out.rho = lambda * out.EB;
     if (out.rho >= one)
-        throw NumericError("fj_ism_green: unstable system, rho = lambda*E[B] >= 1");
+        throw NumericError(ErrorKind{"Instability"}, "fj_ism_green: unstable system, rho = lambda*E[B] >= 1");
 
     // Embedded chain over the busy-server count, absorbed when an arrival needs
     // more servers than are free
@@ -146,7 +146,7 @@ FJIsmGreenResult<T> fj_ism_green(const T& lambda, const T& mu, unsigned s,
             if (a > b) piv = r;
         }
         if (G[piv][col] == zero)
-            throw NumericError("fj_ism_green: the embedded chain is singular");
+            throw NumericError(ErrorKind{"Singular"}, "fj_ism_green: the embedded chain is singular");
         G[col].swap(G[piv]);
         for (std::size_t r = 0; r < n; ++r) {
             if (r == col) continue;
@@ -174,7 +174,7 @@ FJIsmGreenResult<T> fj_ism_green(const T& lambda, const T& mu, unsigned s,
         for (std::size_t j = free + 1; j <= s; ++j) out.pd += out.q[i] * c[j - 1];
     }
     if (!(out.pd > zero))
-        throw NumericError("fj_ism_green: no arrival can ever be delayed; the model is M/M/s");
+        throw NumericError(ErrorKind{"Degenerate"}, "fj_ism_green: no arrival can ever be delayed; the model is M/M/s");
 
     // Initial delay D: i busy, the customer needs k = j-(s-i) more to free
     out.ED = zero;

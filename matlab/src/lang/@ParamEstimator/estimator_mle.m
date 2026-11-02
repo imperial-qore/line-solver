@@ -46,6 +46,8 @@ catch me
     switch me.identifier
         case 'MATLAB:catenate:dimensionMismatch'
             error('Sampled metrics have different number of samples, use interpolate() before starting this estimation algorithm.');
+        otherwise
+            rethrow(me);
     end
 end
 
@@ -56,12 +58,12 @@ else
     solverType = @SolverAuto;
 end
 
-[estVal, fObjFun] = mle_data(avgU, avgR, avgA, node.getNumberOfServers(), self.options.iter_max, self.model, node, solverType);
+[estVal, fObjFun] = mle_data(avgU, avgR, avgA, node.getNumberOfServers(), self.options.iter_max, self.model, node, solverType, self.getEvalStruct(node));
 estVal = estVal(:)';
 end
 
 % MLE procedure using LINE solver for predicted measurements
-function [demEst,fObjFun] = mle_data(cpuUtil, rAvgTimes, avgArvR, numServers, ITERMAX, model, node, solverType)
+function [demEst,fObjFun] = mle_data(cpuUtil, rAvgTimes, avgArvR, numServers, ITERMAX, model, node, solverType, sn)
 a = isnan(cpuUtil);
 if sum(a) > 0
     disp('NaN values found for CPU Utilization. Removing NaN values.');
@@ -81,8 +83,7 @@ end
 %% number of classes
 R = size(rAvgTimes,2);
 
-%% Initialize solver: get sn struct and solver options once
-sn = model.getStruct();
+%% Initialize solver options once; sn arrives from getEvalStruct, which keeps the visits of Exp(NaN) placeholders
 stIdx = node.stationIndex;
 
 solver = solverType(model);

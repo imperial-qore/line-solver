@@ -134,7 +134,7 @@ std::vector<T> rayint_solve(const Matrix<T>& a, const std::vector<T>& b) {
         for (std::size_t i = c + 1; i < h; ++i)
             if (abs(m(i, c)) > abs(m(piv, c))) piv = i;
         if (num_traits<T>::to_double(abs(m(piv, c))) == 0.0)
-            throw NumericError("retrieval_rayint: the saddle-point Hessian is singular; the ray map "
+            throw NumericError(ErrorKind{"Singular"}, "retrieval_rayint: the saddle-point Hessian is singular; the ray map "
                                "is degenerate here");
         if (piv != c)
             for (std::size_t j = 0; j <= h; ++j) {
@@ -172,7 +172,7 @@ T rayint_logdet(const Matrix<T>& a) {
             for (std::size_t k = 0; k < j; ++k) s -= l(i, k) * l(j, k);
             if (i == j) {
                 if (num_traits<T>::to_double(s) <= 0.0)
-                    throw NumericError("retrieval_rayint: the saddle-point Hessian is not positive "
+                    throw NumericError(ErrorKind{"Singular"}, "retrieval_rayint: the saddle-point Hessian is not positive "
                                        "definite; the ray map is singular here");
                 l(i, j) = sqrt(s);
                 ld += two * log(l(i, j));

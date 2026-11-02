@@ -66,6 +66,7 @@
 #include "line/solvers/tr/transform_solve.h"
 #include "line/util/error.h"
 #include "line/util/matrix.h"
+#include "line/solvers/method_registry.h"
 
 namespace line {
 namespace ctmc {
@@ -138,6 +139,11 @@ struct CtmcOptions {
      * real cost here -- every phase multiplies the state space.
      */
     std::size_t nonmkv_order = 20;
+    /**
+     * `options.config.nonmkv`: 'bernstein' (default) runs `sn_nonmarkov_toph`,
+     * 'none' skips it; any other name is refused (`api::nonmkv_enabled`).
+     */
+    std::string nonmkv = "bernstein";
     /**
      * `options.timestep`: the FIXED OUTPUT STEP of a transient analysis.
      *
@@ -279,7 +285,8 @@ struct CtmcSolution {
  * SolverNC method (`nc/solver_nc_cftp.h`) and is an unknown name here.
  */
 inline std::vector<std::string> list_valid_methods() {
-    return {"default", "exact", "mdd"};
+    // the names and their order are this solver's row of the method registry (doc/line-methods.json)
+    return ::line::method_registry::methods("CTMC");
 }
 
 /** True for a method whose analyzer is not the explicit-generator one. */
@@ -297,11 +304,16 @@ inline bool is_stateless_method(const std::string& method) {
  */
 inline void check_method(const std::string& method) {
     const std::vector<std::string> valid = list_valid_methods();
+    // `unsupportedMethodReason` (SolverCTMC.m): the QRF reduction bounds are SolverBA's now.
+    if (method.compare(0, 3, "qrf") == 0)
+        throw UnsupportedError(ErrorKind{"Method"}, "SolverCTMC: the QRF reduction bounds (method '" +
+                               method + "') moved to SolverBA. Use SolverBA with method '" + method +
+                               "' (or the 'qr'/'lr' aliases).");
     if (std::find(valid.begin(), valid.end(), method) == valid.end())
-        throw UnsupportedError("SolverCTMC: the '" + method +
+        throw UnsupportedError(ErrorKind{"Method"}, "SolverCTMC: the '" + method +
                                "' method is unsupported by this solver");
     if (is_stateless_method(method))
-        throw UnsupportedError("SolverCTMC: the '" + method +
+        throw UnsupportedError(ErrorKind{"Method"}, "SolverCTMC: the '" + method +
                                "' method does not enumerate a state space and is served by its "
                                "own analyzer, not by solver_ctmc_analyzer");
 }
@@ -323,7 +335,46 @@ inline void check_method(const std::string& method) {
  * open model, and every region rule but DROP and WAITQ).
  */
 template <class T>
+void ctmc_refuse_nonmarkov(const NetworkStruct<T>& sn) {
+    // config.nonmkv='none' leaves a Gamma, Weibull, Det, ... as the refresh built
+    // it, with no phase-type matrices; the generator reads D0/D1 and would index an
+    // empty matrix, so the law is refused by its FeatureSet name instead.
+    for (std::size_t ist = 0; ist < sn.nstations; ++ist)
+        for (std::size_t r = 0; r < sn.nclasses; ++r) {
+            if (ist < sn.disabled.size() && r < sn.disabled[ist].size() && sn.disabled[ist][r])
+                continue;
+            const lang::Distrib<T>& d = sn.service[ist][r];
+            if (d.disabled || d.is_prior() || d.has_map()) continue;
+            if (api::detail::nonmkv_is_markovian(d.type) || api::detail::nonmkv_is_scheduled(d.type))
+                continue;
+            const std::string nm = qn::feature_name(qn::feature_of_process(d.type));
+            throw UnsupportedError(ErrorKind{nm},
+                "SolverCTMC: config.nonmkv='none' leaves the " + nm + " service of class '" +
+                sn.classes[r].name + "' at station '" + sn.stations[ist].name +
+                "' without a phase-type representation, which a CTMC cannot carry; use "
+                "nonmkv='bernstein' or declare a phase-type law");
+        }
+    for (typename std::map<std::size_t, qn::TransitionParam<T>>::const_iterator it =
+             sn.transparam.begin();
+         it != sn.transparam.end(); ++it)
+        for (std::size_t m = 0; m < it->second.firingproc.size(); ++m) {
+            if (api::detail::nonmkv_firing_ready(it->second, m)) continue;
+            const lang::Distrib<T>& d = it->second.firingproc[m];
+            if (d.disabled || d.is_prior()) continue;
+            if (api::detail::nonmkv_is_markovian(d.type) || api::detail::nonmkv_is_scheduled(d.type))
+                continue;
+            const std::string nm = qn::feature_name(qn::feature_of_process(d.type));
+            throw UnsupportedError(ErrorKind{nm},
+                "SolverCTMC: config.nonmkv='none' leaves the " + nm + " firing law of mode " +
+                std::to_string(m + 1) + " of a transition without a phase-type representation, "
+                "which a CTMC cannot carry; use nonmkv='bernstein' or declare a phase-type law");
+        }
+}
+
+template <class T>
 void ctmc_check_support(const NetworkStruct<T>& sn) {
+    const std::string impatience = qn::state_impatience_unsupported(sn, "SolverCTMC");
+    if (!impatience.empty()) throw UnsupportedError(ErrorKind{"Impatience"}, impatience);
     // Server breakdowns are MODELLED (2026-09-23): `refresh_local_vars` reserves
     // the trailing status column, `append_local_vars` enumerates it, and
     // `after_event_station` fires FAILURE and REPAIR against it and suspends or
@@ -534,11 +585,13 @@ bool annihilate_signal_capacity(const NetworkStruct<T>& sn, NetworkStruct<T>& ou
  * `phi` and `d1` are ordinary state rewards of the same two blocks and give the
  * per-item DelayedHitQLen columns.
  *
- * `latency` is Little's law over the retrieval sub-system,
+ * `latency` is the paper's eq. (latency tot), the mean wait over ALL read requests,
  *
- *     Z_k = (sum_i phi_{i,k} + sum_i d_{i,k}) / (miss_k + delayed_k)
+ *     Z_k = (sum_i phi_{i,k} + sum_i d_{i,k}) / (hit_k + delayed_k + miss_k)
  *
- * the requests the sub-system holds over the rate at which they enter it. The
+ * the requests the retrieval sub-system holds over the TOTAL read rate of class k
+ * at the cache (a hit waits zero), i.e. the hit-class plus miss-class departure
+ * rate, since delayed hits depart in the hit class. The
  * numerator is the primary request of every in-flight fetch, counted as the network
  * population of that read class's retrieval classes (block A is indexed by item alone
  * and cannot be split when two read classes share a cache, whereas the retrieval
@@ -703,9 +756,8 @@ solvers::CacheMetrics<T> cache_metrics(const NetworkStruct<T>& sn, const CtmcRes
             if (retr && cp.retrieval_queues.find(k) != cp.retrieval_queues.end() &&
                 !cp.retrieval_queues.find(k)->second.empty()) {
                 if (m.latency.empty()) m.latency.assign(K, num_traits<T>::from_double(dnan));
-                const double enter = d + tn[mi - 1];
-                if (enter > GlobalConstants::Zero)
-                    m.latency[k] = num_traits<T>::from_double((inflight[k] + dclass[k]) / enter);
+                // all reads of class k: the hit class carries the true and the delayed hits
+                m.latency[k] = num_traits<T>::from_double((inflight[k] + dclass[k]) / denom);
             }
         }
     }
@@ -894,9 +946,15 @@ bool default_init_state(const NetworkStruct<T>& sn, NetState<T>& init) {
                 // with P3 pinned at the cutoff. `state_initial_occupancy` is the
                 // same accessor `space_capacity_c` sizes the lattice with, so the
                 // two agree on what the model declared.
+                // A DECLARED marking REPLACES the population a closed class puts at its
+                // reference Place, as `Place.setState` overrides `initDefault` in the
+                // reference and as `solver_ssa_nrm_spn` reads it. Taking the larger of the
+                // two put all N tokens of a net that spreads them over its places at the
+                // reference Place AS WELL, so the walk explored a different net.
+                const bool declared = sn.initmarking.find(ind) != sn.initmarking.end();
                 for (std::size_t r = 0; r < R; ++r) {
                     const std::size_t m0 = qn::state_initial_occupancy(sn, ind, r);
-                    if (m0 > nmarg[r]) nmarg[r] = m0;
+                    if (declared || m0 > nmarg[r]) nmarg[r] = m0;
                 }
             }
         }
@@ -1140,7 +1198,7 @@ CtmcSolution<T> solve_struct(const NetworkStruct<T>& sn_arg, const CtmcOptions& 
         const double log_nstates = mc::ctmc_state_space_logsize(sn, szopt);
         const mc::CtmcGateResult gate =
             mc::ctmc_memory_gate(log_nstates, opt.force, opt.memory_safety_fraction);
-        if (!gate.ok) throw UnsupportedError(gate.message + " Stopping SolverCTMC.");
+        if (!gate.ok) throw UnsupportedError(ErrorKind{"StateSpace"}, gate.message + " Stopping SolverCTMC.");
     }
 
     const std::vector<Sync<T>> sync = refresh_sync(sn);
@@ -1164,7 +1222,7 @@ CtmcSolution<T> solve_struct(const NetworkStruct<T>& sn_arg, const CtmcOptions& 
     if (!gsync.empty() || !fjsync.empty()) {
         NetState<T> init;
         if (!analyzer_detail::default_init_state(sn, init))
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Model"},
                 "SolverCTMC: the model's initial marking admits no state; check the Place "
                 "populations against the class reference stations");
         // THE CUTOFF TRAVELS WITH THE WALK, or an open model never terminates:
@@ -1176,7 +1234,7 @@ CtmcSolution<T> solve_struct(const NetworkStruct<T>& sn_arg, const CtmcOptions& 
         space = space_generator(sn, out.cutoff, opt.state_max, opt.cutoff_mat);
     }
     if (space.empty())
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Model"},
             "SolverCTMC: the state space is empty; no state satisfies the model's capacities");
     // A DROP region censors the chain: the states it forbids are simply never
     // occupied, so removing them and letting `make_infgen` re-close the rows IS
@@ -1288,7 +1346,7 @@ CtmcSolution<T> solver_ctmc_analyzer(const NetworkStruct<T>& sn_in, const CtmcOp
     NetworkStruct<T> converted;
     const NetworkStruct<T>* snp = &sn_in;
     if constexpr (num_traits<T>::has_transcendental) {
-        if (api::sn_has_nonmarkov(sn_in, false)) {
+        if (api::nonmkv_enabled(opt.nonmkv) && api::sn_has_nonmarkov(sn_in, false)) {
             converted = sn_in;
             api::NonmarkovOptions no;
             no.order = opt.nonmkv_order;
@@ -1297,6 +1355,7 @@ CtmcSolution<T> solver_ctmc_analyzer(const NetworkStruct<T>& sn_in, const CtmcOp
             snp = &converted;
         }
     }
+    if (!api::nonmkv_enabled(opt.nonmkv)) ctmc_refuse_nonmarkov(*snp);
     const NetworkStruct<T>& sn = *snp;
 
     ctmc_check_support(sn);

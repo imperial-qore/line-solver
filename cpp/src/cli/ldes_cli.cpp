@@ -28,10 +28,17 @@
  * `--slotlength` silently ran a continuous-time simulation under a slotted
  * model's name. A refusal is visible; a silent default is not.
  *
+ * A LAYEREDNETWORK document (`modelType: LayeredNetwork`) is dispatched to the
+ * native LN engine, `ldes_ln_engine_solve`, and answered with the layered
+ * document of `LDESResultIO.saveLN` (see `ln_result_json`). Flags that engine
+ * has no counterpart for (transient, histograms, busy periods, warm starts,
+ * slotted time, replications) are refused by name.
+ *
  * WHAT IS NOT HERE. `--rest`/server mode belongs to `line_cli` and is refused
  * with the reason rather than accepted and dropped.
  */
 
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <ctime>
@@ -42,8 +49,10 @@
 #include <string>
 #include <vector>
 
+#include "line/io/lqn_json_reader.h"
 #include "line/io/network_reader.h"
 #include "line/solvers/ldes/ldes_engine.h"
+#include "line/solvers/ldes/ldes_ln_engine.h"
 #include "line/solvers/wrappers/ldes/ldes_options.h"
 #include "line/util/error.h"
 
@@ -83,6 +92,9 @@ void print_help() {
         << "      --busyperiod K       busy-period orders 1..K\n"
         << "      --busyperiod-subnet i,j,...   an extra busy-period target\n"
         << "      --initsol V          initial state, station-major, comma separated\n"
+        << "      --initjobs J         job-level initial state, one row per job, rows ';'\n"
+        << "                           separated: station,class,remaining,elapsed,qage,sage,order[,id]\n"
+        << "      --trackjobs          export the final job-level state and tagged departures\n"
         << "      --export-histogram   fill the state histogram block\n"
         << "      --trajectory         fill the state trajectory block\n"
         << "      --respt-samples      record every per-visit response time\n"
@@ -291,6 +303,14 @@ std::string result_json(const LdesResult& r, const LdesOptions& o, double runtim
         s += "]},\n";
     }
 
+    // The job-level end state, in the --initjobs layout, so a run can be continued from it.
+    if (o.track_jobs || o.init_jobs.rows() > 0) {
+        s += "  \"jobState\": {\"finalJobs\": " +
+             mat_json(r.finalJobs, r.finalJobs.rows(), r.finalJobs.cols());
+        s += ", \"jobDepartures\": " +
+             mat_json(r.jobDepartures, r.jobDepartures.rows(), r.jobDepartures.cols()) + "},\n";
+    }
+
     if (!r.cache_metrics.empty()) {
         s += "  \"cacheMetrics\": {";
         bool first = true;
@@ -325,6 +345,21 @@ std::string result_json(const LdesResult& r, const LdesOptions& o, double runtim
         s += ", \"WeightNfcr\": " + mat_json(r.WeightNfcr, G, C);
         s += ", \"MemOccNfcr\": " + mat_json(r.MemOccNfcr, G, C);
         s += ", \"DropRateNfcr\": " + mat_json(r.DropRateNfcr, G, C);
+        s += "},\n";
+    }
+
+    // Fork-join section metrics (getAvgFJ), TOP-LEVEL as the Java engine writes them: one row per Fork/Join pair,
+    // named by "forks"/"joins", in fork-then-join node order. Steady state only, and only on a model with a pair.
+    if (r.t.empty() && !r.fj_forks.empty() && r.FJTput.rows() == r.fj_forks.size()) {
+        const std::size_t P = r.fj_forks.size();
+        s += "  \"forkJoin\": {\"forks\": [";
+        for (std::size_t p = 0; p < P; ++p) s += (p ? ", " : "") + str_json(r.fj_forks[p]);
+        s += "], \"joins\": [";
+        for (std::size_t p = 0; p < P; ++p) s += (p ? ", " : "") + str_json(r.fj_joins[p]);
+        s += "]";
+        s += ", \"FJQLen\": " + mat_json(r.FJQLen, P, C);
+        s += ", \"FJRespT\": " + mat_json(r.FJRespT, P, C);
+        s += ", \"FJTput\": " + mat_json(r.FJTput, P, C);
         s += "},\n";
     }
 
@@ -402,6 +437,91 @@ std::string result_json(const LdesResult& r, const LdesOptions& o, double runtim
     return s;
 }
 
+/** A 1-based (nidx+1) x 1 element column as the 1 x nidx row `LDESResultIO.saveLN` emits. */
+std::string ln_row_json(const line::Matrix<double>& m, std::size_t nidx) {
+    std::string s = "[[";
+    for (std::size_t k = 1; k <= nidx; ++k) {
+        if (k > 1) s += ", ";
+        s += num(k < m.rows() ? m(k, 0) : 0.0);
+    }
+    return s + "]]";
+}
+
+/**
+ * The LAYERED `ldes-result` document, key for key with `LDESResultIO.saveLN`, in the JAR's
+ * 0-based element index space (C++ element k is entry k-1 of every row and of `cacheMetrics`).
+ *
+ * UCallLN, TCallLN and UEntryClassLN ARE NOT EMITTED: the native LN engine does not measure the
+ * per-call and per-entry-stream thread occupancy, and no subprocess client reads them (they back
+ * the JAR-only getLNAvgCallUtil/CallTput/EntryClassUtil). The CI block is all null, as the
+ * JAR's layered engine leaves it.
+ */
+std::string ln_result_json(const line::lqn::LqnStruct<double>& lsn,
+                           const line::ldes::engine::LnResult& r, const LdesOptions& o,
+                           double runtime, bool respt) {
+    const std::size_t n = lsn.nidx;
+    // THE DOCUMENT CARRIES THE JAR ENGINE'S RAW CONVENTIONS, which differ from the LnResult table:
+    // ULN is MEAN BUSY SERVERS, undivided, because every client divides it by hostReachMult itself
+    // (Python getLNAvgTable); emitting the per-server figure would divide twice. QLN at a processor
+    // and RLN at a task are 0, as Solver_ssj_ln writes them; the native engine measures both, and
+    // LnResult keeps them for an in-process caller.
+    line::Matrix<double> QLN = r.QLN, ULN = r.ULN, RLN = r.RLN;
+    for (std::size_t k = 1; k <= n; ++k) {
+        ULN(k, 0) *= lsn.host_reach_mult(k);
+        if (k > lsn.hshift && k <= lsn.hshift + lsn.nhosts) QLN(k, 0) = 0.0;
+        if (k > lsn.tshift && k <= lsn.tshift + lsn.ntasks) RLN(k, 0) = 0.0;
+    }
+    std::string s = "{\"format\": \"ldes-result\", \"version\": \"1.0\", "
+                    "\"modelType\": \"LayeredNetwork\", \"solver\": \"LDES\", ";
+    s += "\"method\": " + str_json(o.method) + ", \"runtime\": " + num(runtime) + ", ";
+    s += "\"dimensions\": {\"nidx\": " + std::to_string(n) +
+         ", \"nhosts\": " + std::to_string(lsn.nhosts) +
+         ", \"ntasks\": " + std::to_string(lsn.ntasks) +
+         ", \"nentries\": " + std::to_string(lsn.nentries) +
+         ", \"nacts\": " + std::to_string(lsn.nacts) +
+         ", \"ncalls\": " + std::to_string(lsn.ncalls) +
+         ", \"tshift\": " + std::to_string(lsn.tshift) +
+         ", \"eshift\": " + std::to_string(lsn.eshift) +
+         ", \"ashift\": " + std::to_string(lsn.ashift) + ", \"names\": [";
+    for (std::size_t k = 1; k <= n; ++k) {
+        if (k > 1) s += ", ";
+        s += str_json(k < lsn.names.size() ? lsn.names[k] : "Element" + std::to_string(k - 1));
+    }
+    s += "]}, \"metrics\": {";
+    s += "\"QLN\": " + ln_row_json(QLN, n) + ", \"ULN\": " + ln_row_json(ULN, n);
+    s += ", \"RLN\": " + ln_row_json(RLN, n) + ", \"WLN\": " + ln_row_json(r.WLN, n);
+    s += ", \"TLN\": " + ln_row_json(r.TLN, n) + ", \"ALN\": " + ln_row_json(r.ALN, n);
+    s += ", \"ZLN\": " + ln_row_json(r.ZLN, n) + "}, ";
+    s += "\"confidenceIntervals\": {\"QLNCI\": null, \"ULNCI\": null, \"RLNCI\": null, "
+         "\"TLNCI\": null}";
+    if (!r.cache_task.empty()) {
+        s += ", \"cacheMetrics\": [";
+        for (std::size_t i = 0; i < r.cache_task.size(); ++i) {
+            if (i) s += ", ";
+            s += "{\"cacheTaskIdx\": " + std::to_string(r.cache_task[i] - 1) +
+                 ", \"itemEntryIdx\": " + std::to_string(r.cache_entry[i] - 1) +
+                 ", \"hitProb\": " + num(r.cache_hit[i]) + ", \"missProb\": " +
+                 num(r.cache_miss[i]) + ", \"delayedProb\": " + num(r.cache_delayed[i]) +
+                 ", \"readRate\": " + num(r.cache_read_rate[i]) + "}";
+        }
+        s += "]";
+    }
+    if (respt) {
+        s += ", \"entryRespTimeSamples\": [";
+        for (std::size_t e = 0; e < r.entry_resp_samples.size(); ++e) {
+            if (e) s += ", ";
+            s += "[";
+            for (std::size_t j = 0; j < r.entry_resp_samples[e].size(); ++j) {
+                if (j) s += ", ";
+                s += num(r.entry_resp_samples[e][j]);
+            }
+            s += "]";
+        }
+        s += "]";
+    }
+    return s + "}\n";
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -424,9 +544,11 @@ int main(int argc, char** argv) {
     std::string output_path;
     LdesOptions o;
     bool have_samples = false, have_events = false;
+    std::vector<std::string> given;  // every flag passed, for the layered path's refusals
 
     for (int i = 3; i < argc; ++i) {
         const std::string a = argv[i];
+        given.push_back(a);
         if (a == "-o") {
             output_path = need_value(argc, argv, i, a);
         } else if (a == "-s" || a == "--samples") {
@@ -489,6 +611,23 @@ int main(int argc, char** argv) {
             o.busy_period_subnets.push_back(parse_indices(need_value(argc, argv, i, a)));
         } else if (a == "--initsol") {
             o.init_sol = parse_doubles(need_value(argc, argv, i, a));
+        } else if (a == "--initjobs") {
+            const std::string v = need_value(argc, argv, i, a);
+            std::vector<std::vector<double>> rows;
+            std::size_t at = 0;
+            while (at <= v.size()) {
+                const std::size_t semi = std::min(v.find(';', at), v.size());
+                if (semi > at) rows.push_back(parse_doubles(v.substr(at, semi - at)));
+                at = semi + 1;
+            }
+            const std::size_t ncols = rows.empty() ? 0 : rows[0].size();
+            for (std::size_t r = 0; r < rows.size(); ++r)
+                if (rows[r].size() != ncols) fail("--initjobs rows must have the same length.");
+            o.init_jobs = line::Matrix<double>(rows.size(), ncols, 0.0);
+            for (std::size_t r = 0; r < rows.size(); ++r)
+                for (std::size_t c = 0; c < ncols; ++c) o.init_jobs(r, c) = rows[r][c];
+        } else if (a == "--trackjobs") {
+            o.track_jobs = true;
         } else if (a == "--export-histogram") {
             o.export_histogram = true;
         } else if (a == "--trajectory") {
@@ -507,12 +646,50 @@ int main(int argc, char** argv) {
     if (have_events && !have_samples) o.samples = o.events;
 
     try {
+        // A LayeredNetwork takes the native LN engine (the twin of Solver_ssj_ln) and the layered
+        // document, as LdesCLI routes it to its own. That engine reads --samples/--maxevents and
+        // --seed; the flags that change WHAT is simulated or reported are refused by name, the
+        // estimation and budget knobs are ignored exactly as the JAR's layered engine ignores them.
+        if (line::io::is_layered_json(model_path)) {
+            static const char* const network_only[] = {
+                "--timespan", "--tranobs", "--trajectory", "--export-histogram", "--busyperiod",
+                "--busyperiod-subnet", "--initsol", "--initjobs", "--trackjobs", "--slotted",
+                "--slotlength", "--replications"};
+            for (const std::string& g : given)
+                for (const char* f : network_only)
+                    if (g == f)
+                        fail(g + " is a Network-path option; the layered engine reports the steady "
+                                 "state of one replication only.");
+            if (o.method != "default")
+                fail("method '" + o.method + "' is not a layered LDES method; use 'default'.");
+            const line::lqn::LqnStruct<double> lsn =
+                line::io::read_layered_model<double>(model_path);
+            const std::chrono::steady_clock::time_point t0 = std::chrono::steady_clock::now();
+            const line::ldes::engine::LnResult r = line::ldes::ldes_ln_engine_solve(lsn, o);
+            const double runtime =
+                std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+            const std::string doc = ln_result_json(lsn, r, o, runtime, o.export_respt);
+            if (output_path.empty()) {
+                std::cout << doc;
+            } else {
+                std::ofstream out(output_path.c_str());
+                if (!out) fail("cannot write '" + output_path + "'.");
+                out << doc;
+            }
+            std::cerr << "LDES analysis [method: default; type: approximate, randomized; lang: cpp; "
+                         "native LN engine] completed in " << runtime << "s. Iterations: "
+                      << r.events << ".\n";
+            return 0;
+        }
         line::qn::Network<double> model = line::io::read_network_json<double>(model_path);
         const line::qn::NetworkStruct<double>& sn = model.get_struct();
 
-        const std::clock_t t_start = std::clock();
+        // WALL time, not std::clock(): the replications run on a thread pool, and CPU time summed over the
+        // threads would report the serial cost of a run that took a fraction of it.
+        const std::chrono::steady_clock::time_point t_start = std::chrono::steady_clock::now();
         const LdesResult r = line::ldes::ldes_engine_solve(sn, o);
-        const double runtime = static_cast<double>(std::clock() - t_start) / CLOCKS_PER_SEC;
+        const double runtime =
+            std::chrono::duration<double>(std::chrono::steady_clock::now() - t_start).count();
 
         const std::string doc = result_json(r, o, runtime, o.samples);
         if (output_path.empty()) {
@@ -527,8 +704,12 @@ int main(int argc, char** argv) {
                   << "s. Iterations: " << o.samples << ".\n";
         return 0;
     } catch (const line::UnsupportedError& e) {
-        std::cerr << "Error: " << e.what() << "\n";
+        std::cerr << "Error: [" << e.id() << "] " << e.what() << "\n";
         return 2;
+    } catch (const line::Error& e) {
+        // Same exit status as before; only the vocabulary id is added to the line.
+        std::cerr << "Error: [" << e.id() << "] " << e.what() << "\n";
+        return 1;
     } catch (const std::exception& e) {
         std::cerr << "Error: " << e.what() << "\n";
         return 1;

@@ -10,12 +10,13 @@
  % @brief Solves traffic equations to compute visit ratios
  %
  % @details
- % This function solves the traffic equations to compute the average number
+ % Solves the traffic equations to compute the average number
  % of visits to nodes and stations for each chain in the network.
  %
  % @par Syntax:
  % @code
  % [visits, nodevisits, sn] = sn_refresh_visits(sn, chains, rt, rtnodes)
+ % [visits, nodevisits, sn] = sn_refresh_visits(sn, chains, rt, rtnodes, retrieval)
  % @endcode
  %
  % @par Parameters:
@@ -25,6 +26,8 @@
  % <tr><td>chains<td>Chain definitions
  % <tr><td>rt<td>Station routing matrix
  % <tr><td>rtnodes<td>Node routing matrix
+ % <tr><td>retrieval<td>(optional) cell of per-node cache retrieval maps, items x classes, 1-based out class, 0 or -1 none;
+ %   defaults to sn.nodeparam{ind}.retrievalClasses, which a model refresh builds only after the visits
  % </table>
  %
  % @par Returns:
@@ -35,7 +38,10 @@
  % <tr><td>sn<td>Updated network structure with visit fields populated
  % </table>
 %}
-function [visits, nodevisits, sn] = sn_refresh_visits(sn, chains, rt, rtnodes)
+function [visits, nodevisits, sn] = sn_refresh_visits(sn, chains, rt, rtnodes, retrieval)
+if nargin < 5
+    retrieval = {};
+end
 
 I = sn.nnodes;
 M = sn.nstateful;
@@ -104,6 +110,9 @@ for c=1:nchains
     Pchain(:,~served) = 0;
 
     visited = full(sum(Pchain,2) > 0); % full: a sparse logical mask breaks alpha(visited)=...
+    % keep only states a chain job can reach: an unreachable pass-through row whose successor is dropped
+    % turns absorbing and steals mass from the real chain (cache hit/miss classes at the delay)
+    visited = visited & chainReachable(Pchain, chainSeeds(sn, inchain{c}, refstat(inchain{c}(1)), sn.stationToStateful(refstat(inchain{c}(1)))), retrievalEdges(sn, inchain{c}, retrieval, true));
 
     % Normalize routing matrix for Fork-containing models
     % Fork nodes have row sums > 1 (sending to all branches with prob 1 each)
@@ -225,6 +234,7 @@ for c=1:nchains
     nodes_Pchain(:,~nodes_served) = 0;
 
     nodes_visited = full(sum(nodes_Pchain,2) > 0); % full: see the station-visit mask above
+    nodes_visited = nodes_visited & chainReachable(nodes_Pchain, chainSeeds(sn, inchain{c}, refstat(inchain{c}(1)), sn.stationToNode(refstat(inchain{c}(1)))), retrievalEdges(sn, inchain{c}, retrieval, false));
 
     % Normalize routing matrix for Fork-containing models
     % Record original row sums to correct visit ratios after DTMC solve.
@@ -278,7 +288,7 @@ for c=1:nchains
             nodevisits{c}(ind,inchain{c}(k)) = nodes_alpha((ind-1)*length(inchain{c})+k);
         end
     end
-    nodeNormSum = sum(nodevisits{c}(sn.statefulToNode(refstat(inchain{c}(1))),inchain{c}));
+    nodeNormSum = sum(nodevisits{c}(sn.stationToNode(refstat(inchain{c}(1))),inchain{c})); % refstat is a STATION index
     if nodeNormSum > GlobalConstants.FineTol
         nodevisits{c} = nodevisits{c} / nodeNormSum;
     end
@@ -293,6 +303,87 @@ end
 sn.visits = visits;
 sn.nodevisits = nodevisits;
 sn.inchain = inchain;
+end
+
+function seeds = chainSeeds(sn, inchain, refst, refpos)
+% Positions (refpos-1)*nIC+k of the chain classes that hold jobs at the reference: a populated closed
+% class, or an open class with a finite positive arrival rate at its source
+nIC = length(inchain);
+seeds = [];
+for k=1:nIC
+    r = inchain(k);
+    if isfinite(sn.njobs(r))
+        held = sn.njobs(r) > 0;
+    else
+        held = isfinite(sn.rates(refst,r)) && sn.rates(refst,r) > 0;
+    end
+    if held
+        seeds(end+1) = (refpos-1)*nIC + k; %#ok<AGROW>
+    end
+end
+end
+
+function edges = retrievalEdges(sn, inchain, retrieval, stateful)
+% Extra reachability edges [from to] between chain-local positions. A retrieval cache switches a read class
+% into a per-item retrieval class inside the node, and rt does not carry that switch, so without these edges
+% the retrieval classes look unreachable. Positions are (statefulIdx-1)*nIC+k when stateful is true,
+% (nodeIdx-1)*nIC+k otherwise.
+nIC = length(inchain);
+edges = zeros(0,2);
+for ind = find(sn.nodetype(:)' == NodeType.Cache)
+    rc = [];
+    if numel(retrieval) >= ind && ~isempty(retrieval{ind})
+        rc = retrieval{ind};
+    elseif isfield(sn, 'nodeparam') && numel(sn.nodeparam) >= ind && isstruct(sn.nodeparam{ind}) ...
+            && isfield(sn.nodeparam{ind}, 'retrievalClasses')
+        rc = sn.nodeparam{ind}.retrievalClasses;
+    end
+    if isempty(rc)
+        continue
+    end
+    if stateful
+        pos = sn.nodeToStateful(ind);
+    else
+        pos = ind;
+    end
+    if isnan(pos) || pos <= 0
+        continue
+    end
+    for k = 1:nIC
+        r = inchain(k);
+        if r > size(rc,2)
+            continue
+        end
+        for out = unique(rc(rc(:,r) > 0, r))'
+            kk = find(inchain == out, 1);
+            if ~isempty(kk)
+                edges(end+1,:) = [(pos-1)*nIC + k, (pos-1)*nIC + kk]; %#ok<AGROW>
+            end
+        end
+    end
+end
+end
+
+function reach = chainReachable(P, seeds, edges)
+% States reachable from the seeds along nonzero routing entries and the extra edges; all states when
+% there is no seed
+n = size(P,1);
+if isempty(seeds)
+    reach = true(n,1);
+    return
+end
+if ~isempty(edges)
+    P = P + sparse(edges(:,1), edges(:,2), 1, n, n);
+end
+reach = false(n,1);
+frontier = seeds(:);
+reach(frontier) = true;
+while ~isempty(frontier)
+    nxt = find(any(P(frontier,:) ~= 0, 1));
+    nxt = nxt(~reach(nxt));
+    reach(nxt) = true;
+    frontier = nxt(:);
+end
 end
 
 function tf = hasServerTypes(sn, ist)

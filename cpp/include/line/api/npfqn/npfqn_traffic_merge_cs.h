@@ -94,7 +94,7 @@ mam::Mmap<T> npfqn_traffic_merge_cs(const std::vector<mam::Mmap<T>>& flows, cons
         case Merge::Super:
             break;
         default:
-            throw UnsupportedError("npfqn_traffic_merge_cs: only the 'default' and 'super' merge "
+            throw UnsupportedError(ErrorKind{"Method"}, "npfqn_traffic_merge_cs: only the 'default' and 'super' merge "
                                    "rules are defined for the class-switching merge");
     }
 

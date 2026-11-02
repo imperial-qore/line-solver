@@ -53,7 +53,7 @@ end
 data = self.solveCli(self.getOptions, args);
 
 if ~isstruct(data) || ~isfield(data, 'busyPeriods') || isempty(data.busyPeriods)
-    line_error(mfilename, 'The LDES engine returned no busy period measurement.');
+    line_error('LINE:external:LDES', mfilename, 'The LDES engine returned no busy period measurement.');
 end
 targets = data.busyPeriods.targets;
 if ~iscell(targets)
@@ -91,7 +91,7 @@ for t = 1:numel(targets)
         return
     end
 end
-line_error(mfilename, 'No busy period target matches the requested stations and class.');
+line_error('LINE:input:Argument', mfilename, 'No busy period target matches the requested stations and class.');
 end
 
 function v = local_vec(x)

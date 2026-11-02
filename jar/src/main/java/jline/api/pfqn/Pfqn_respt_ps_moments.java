@@ -12,6 +12,8 @@ import org.ejml.data.DMatrixSparseCSC;
 import org.ejml.data.DMatrixSparseTriplet;
 import org.ejml.ops.DConvertMatrixStruct;
 
+import jline.io.ErrorId;
+import jline.io.LineUnsupportedException;
 /**
  * Sojourn-time moments at the processor-sharing station of the closed
  * terminal-driven system of Mitra and Morrison (1983): a bank of terminals in
@@ -179,7 +181,7 @@ public class Pfqn_respt_ps_moments {
             }
             if (alpha <= 0) {
                 if (mth.equals("asymptotic")) {
-                    throw new RuntimeException(String.format(
+                    throw new LineUnsupportedException(ErrorId.unsupported("NormalUsage"), String.format(
                             "pfqn_respt_ps_moments: the asymptotic expansion needs normal usage alpha > 0, "
                                     + "but class %d gives alpha = %.6f", J, alpha));
                 }

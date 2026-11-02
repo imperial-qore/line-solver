@@ -46,6 +46,12 @@ public final class Q_DT_MAP_MAP_1 {
      */
     public static DTQueueResult qDtMapMap1(Matrix C0, Matrix C1, Matrix D0, Matrix D1,
                                            MAPMAP1Options options) {
+        return qDtMapMap1(C0, C1, D0, D1, options, true);
+    }
+
+    /** As above; {@code parse=false} skips Q_DT_MAP_ParsePara for Q_DT_PH_PH_1, which validates its PH laws instead. */
+    static DTQueueResult qDtMapMap1(Matrix C0, Matrix C1, Matrix D0, Matrix D1,
+                                    MAPMAP1Options options, boolean parse) {
         if (options == null) {
             options = new MAPMAP1Options();
         }
@@ -58,6 +64,10 @@ public final class Q_DT_MAP_MAP_1 {
         }
         if (D0.getNumCols() != ms || D1.getNumRows() != ms || D1.getNumCols() != ms) {
             throw new IllegalArgumentException("Service process matrices must be ms x ms");
+        }
+        if (parse) {
+            Q_ParsePara.dtMap(C0, "C0", C1, "C1");
+            Q_ParsePara.dtMap(D0, "D0", D1, "D1");
         }
 
         // Per-slot event rates of the two DMAPs, from the phase chain D0+D1

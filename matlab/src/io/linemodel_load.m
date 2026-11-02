@@ -74,7 +74,7 @@ if isfield(data, 'nodes')
             nd_name = nd('name');
             nd_type = nd('type');
         end
-        node = create_node(model, nd, nd_name, nd_type);
+        node = linemodel.NodeCodec.create(model, nd, nd_name, nd_type);
         nodeList{end+1} = node; %#ok<AGROW>
     end
 end
@@ -94,54 +94,9 @@ if isfield(data, 'nodes')
         nd2 = nds2{i};
         nd_name2 = nd2.name;
         node2 = node_map{nd_name2};
-        % Join: link to paired Fork. Deferred because a Join may be written
-        % before the Fork it closes; refused when absent because the pairing is
-        % a declaration and the routing does not determine it.
-        if isa(node2, 'Join')
-            if ~isfield(nd2, 'forkNode')
-                line_error(mfilename, sprintf(['Join ''%s'' names no ''forkNode'': ' ...
-                    'the document declares no Fork for it to close.'], nd_name2));
-            end
-            if ~isKey(node_map, nd2.forkNode)
-                line_error(mfilename, sprintf(['Join ''%s'' names forkNode ''%s'', ' ...
-                    'which is not a node of this document.'], nd_name2, nd2.forkNode));
-            end
-            node2.joinOf = node_map{nd2.forkNode};
-        end
-        % Fork: set tasksPerLink and the variable-forking-level overrides.
-        % They are restored onto the output section directly rather than through
-        % the setters, because the setters take class and node OBJECTS and the
-        % classes do not exist yet at this point in the load.
-        if isfield(nd2, 'tasksPerLink') && isa(node2, 'Fork')
-            node2.setTasksPerLink(nd2.tasksPerLink);
-        end
-        if isa(node2, 'Fork')
-            if isfield(nd2, 'fanOutByDest')
-                ovs = nd2.fanOutByDest;
-                if isstruct(ovs), ovs = num2cell(ovs); end
-                for e = 1:length(ovs)
-                    node2.output.tasksPerLinkByDest(end+1) = struct( ...
-                        'dest', ovs{e}.dest, 'class', ovs{e}.class, 'value', ovs{e}.value);
-                end
-            end
-            if isfield(nd2, 'fanOutDist')
-                ovs = nd2.fanOutDist;
-                if isstruct(ovs), ovs = num2cell(ovs); end
-                for e = 1:length(ovs)
-                    node2.output.tasksPerLinkDist(end+1) = struct( ...
-                        'dest', ovs{e}.dest, 'class', ovs{e}.class, ...
-                        'dist', DiscreteSampler(ovs{e}.p, ovs{e}.x));
-                end
-            end
-            if isfield(nd2, 'fanOutProb')
-                ovs = nd2.fanOutProb;
-                if isstruct(ovs), ovs = num2cell(ovs); end
-                for e = 1:length(ovs)
-                    node2.output.branchProb(end+1) = struct( ...
-                        'dest', ovs{e}.dest, 'class', ovs{e}.class, 'value', ovs{e}.value);
-                end
-            end
-        end
+        % References to other nodes (a Join's fork, a Fork's fan-out overrides),
+        % restored by the node's codec before any class exists; see linemodel.NodeCodec
+        linemodel.NodeCodec.link(node2, nd2, struct('model', model, 'node_map', node_map));
     end
 end
 
@@ -203,7 +158,7 @@ if isfield(data, 'classes')
                 end
                 % Removal distribution
                 if isfield(cd, 'removalDistribution')
-                    remDist = json2dist(cd.removalDistribution);
+                    remDist = linemodel.DistCodec.decode(cd.removalDistribution);
                     if ~isempty(remDist)
                         jc.setRemovalDistribution(remDist);
                     end
@@ -233,7 +188,7 @@ if isfield(data, 'classes')
         % Class-level (global) patience. A node-scoped 'patience' entry, restored
         % later, overrides this for the station it names.
         if isfield(cd, 'patience') && ~isempty(cd.patience)
-            patDist = json2dist(cd.patience);
+            patDist = linemodel.DistCodec.decode(cd.patience);
             if ~isempty(patDist) && ~isa(patDist, 'Disabled')
                 if isfield(cd, 'impatienceType')
                     jc.setPatience(str_to_impatience(cd.impatienceType), patDist);
@@ -296,7 +251,7 @@ if isfield(data, 'nodes')
                     continue;
                 end
                 jc = class_map{cname};
-                dist = json2dist(distJson);
+                dist = linemodel.DistCodec.decode(distJson);
                 if ~isempty(dist)
                     if isa(node, 'Source')
                         node.setArrival(jc, dist);
@@ -327,7 +282,7 @@ if isfield(data, 'nodes')
                 if ~isKey(class_map, cname)
                     continue;
                 end
-                bdist = json2dist(nd.arrivalBatch.(cname));
+                bdist = linemodel.DistCodec.decode(nd.arrivalBatch.(cname));
                 if ~isempty(bdist)
                     node.setArrivalBatch(class_map{cname}, bdist);
                 end
@@ -354,47 +309,6 @@ if isfield(data, 'nodes')
                     node.setMarkedArrival(firstDist, markedList);
                 end
             end
-        end
-
-        % ClassSwitch matrix (dict format: classSwitchMatrix)
-        if isfield(nd, 'classSwitchMatrix') && isa(node, 'ClassSwitch')
-            csm_data = nd.classSwitchMatrix;
-            classes = model.getClasses();
-            K = length(classes);
-            mat = zeros(K);
-            class_idx = configureDictionary('string','double');
-            for ci = 1:K
-                class_idx(classes{ci}.name) = ci;
-            end
-            % the from/to keys arrive as jsondecode field names, so reach each class by that spelling too
-            for ci = 1:K
-                vn = matlab.lang.makeValidName(classes{ci}.name);
-                if ~isKey(class_idx, vn) && isKey(class_map, vn) && strcmp(class_map{vn}.name, classes{ci}.name)
-                    class_idx(vn) = ci;
-                end
-            end
-            fromFields = fieldnames(csm_data);
-            for fi = 1:length(fromFields)
-                fromName = fromFields{fi};
-                if ~isKey(class_idx, fromName), continue; end
-                ri = class_idx(fromName);
-                toStruct = csm_data.(fromName);
-                toFields = fieldnames(toStruct);
-                for ti = 1:length(toFields)
-                    toName = toFields{ti};
-                    if ~isKey(class_idx, toName), continue; end
-                    ci = class_idx(toName);
-                    mat(ri, ci) = toStruct.(toName);
-                end
-            end
-            node.server = node.server.updateClassSwitch(mat);
-        % Legacy 2D array format: csMatrix (from older JAR saves)
-        elseif isfield(nd, 'csMatrix') && isa(node, 'ClassSwitch')
-            mat = nd.csMatrix;
-            if iscell(mat)
-                mat = cell2mat(mat);
-            end
-            node.server = node.server.updateClassSwitch(mat);
         end
 
         % DPS scheduling parameters (weights already passed via setService above)
@@ -456,7 +370,7 @@ if isfield(data, 'nodes')
                 (node.schedStrategy == SchedStrategy.PAS || node.schedStrategy == SchedStrategy.OI)
             % OI queues keep a fixed zero swap graph (setSwapGraph rejects them).
             if isfield(nd, 'swapGraph') && node.schedStrategy == SchedStrategy.PAS
-                node.setSwapGraph(json2mat(nd.swapGraph));
+                node.setSwapGraph(linemodel.json2mat(nd.swapGraph));
             end
             if isfield(nd, 'oiCutoffs')
                 oicut = round(double(oi_cutoffs_vec(nd.oiCutoffs)));
@@ -526,170 +440,11 @@ if isfield(data, 'nodes')
             end
         end
 
-        % Join strategy and quorum
-        if isa(node, 'Join')
-            if isfield(nd, 'joinStrategy')
-                jsStr = nd.joinStrategy;
-                classes = model.getClasses();
-                for ci = 1:length(classes)
-                    switch jsStr
-                        case 'STD'
-                            node.input.setStrategy(classes{ci}, JoinStrategy.STD);
-                        case {'PARTIAL', 'QUORUM', 'Quorum'}
-                            node.input.setStrategy(classes{ci}, JoinStrategy.PARTIAL);
-                    end
-                end
-            end
-            if isfield(nd, 'joinQuorum')
-                jq = nd.joinQuorum;
-                classes = model.getClasses();
-                for ci = 1:length(classes)
-                    node.input.setRequired(classes{ci}, jq);
-                end
-            end
-        end
+        % Fields of the node's own type (join strategy and quorum, cache
+        % configuration, class-switch matrix); its codec, see linemodel.NodeCodec
+        linemodel.NodeCodec.configure(node, nd, struct('model', model, ...
+            'node_map', node_map, 'class_map', class_map));
 
-        % Cache hit/miss/popularity: accept both nested MATLAB (nd.cache.*) and flat JAR/Python schema
-        if isa(node, 'Cache')
-            if isfield(nd, 'cache')
-                cc = nd.cache;
-            else
-                cc = struct();
-                if isfield(nd, 'hitClass'), cc.hitClass = nd.hitClass; end
-                if isfield(nd, 'missClass'), cc.missClass = nd.missClass; end
-                if isfield(nd, 'popularity'), cc.popularity = nd.popularity; end
-                if isfield(nd, 'accessGraph'), cc.accessGraph = nd.accessGraph; end
-                if isfield(nd, 'accessProb'), cc.accessProb = nd.accessProb; end
-                if isfield(nd, 'initialState'), cc.initialState = nd.initialState; end
-            end
-            % Prefer the nested copy, fall back to flat, so any of the three bridges' output loads the same way
-            if ~isfield(cc, 'admissionProb') && isfield(nd, 'admissionProb')
-                cc.admissionProb = nd.admissionProb;
-            end
-            if ~isfield(cc, 'retrievalSystem') && isfield(nd, 'retrievalSystem')
-                cc.retrievalSystem = nd.retrievalSystem;
-            end
-            if ~isfield(cc, 'itemSizes') && isfield(nd, 'itemSizes')
-                cc.itemSizes = nd.itemSizes;
-            end
-            if ~isfield(cc, 'costCaps') && isfield(nd, 'costCaps')
-                cc.costCaps = nd.costCaps;
-            end
-            % q-LRU admission probability on a miss
-            if isfield(cc, 'admissionProb')
-                node.setAdmissionProb(cc.admissionProb);
-            end
-            % per-item storage costs and per-list cost caps (ton21cache Sec. IX)
-            if isfield(cc, 'itemSizes') && ~isempty(cc.itemSizes)
-                node.setItemSizes(double(cc.itemSizes(:)'));
-            end
-            if isfield(cc, 'costCaps') && ~isempty(cc.costCaps)
-                node.setCostCaps(double(cc.costCaps(:)'));
-            end
-            % Restores cache-internal bookkeeping only; classes/routing/service are rebuilt elsewhere -- see _kb/09-ldes-and-cache.md
-            if isfield(cc, 'retrievalSystem') && ~isempty(cc.retrievalSystem)
-                rs = cc.retrievalSystem;
-                if isfield(rs, 'capacity')
-                    node.retrievalSystemCapacity = double(rs.capacity);
-                end
-                if isfield(rs, 'byClass')
-                    bcNames = fieldnames(rs.byClass);
-                    for bci = 1:length(bcNames)
-                        inName = bcNames{bci};
-                        if ~isKey(class_map, inName), continue; end
-                        jobin = class_map{inName};
-                        entry = rs.byClass.(inName);
-                        if isfield(entry, 'queues')
-                            qNames = cellify_string_array(entry.queues);
-                            qIdx = [];
-                            for qi = 1:numel(qNames)
-                                if isKey(node_map, qNames{qi})
-                                    qIdx(end+1) = node_map{qNames{qi}}.index; %#ok<AGROW>
-                                end
-                            end
-                            node.retrievalSystemQueueIndices{int32(jobin.index - 1)} = qIdx;
-                        end
-                        if isfield(entry, 'items')
-                            % jsondecode prefixes the 0-based item keys with 'x'
-                            itNames = fieldnames(entry.items);
-                            for iti = 1:length(itNames)
-                                rcName = entry.items.(itNames{iti});
-                                if ~isKey(class_map, rcName), continue; end
-                                item0 = str2double(strrep(itNames{iti}, 'x', ''));
-                                rcIdx = class_map{rcName}.index;
-                                node.setRetrievalClass(jobin, class_map{rcName}, item0 + 1);
-                                if ~any(node.retrievalClassIndices == rcIdx)
-                                    node.retrievalClassIndices(end+1) = rcIdx;
-                                end
-                            end
-                        end
-                    end
-                end
-            end
-            % Hit class mapping
-            if isfield(cc, 'hitClass')
-                hcData = cc.hitClass;
-                hcFields = fieldnames(hcData);
-                for hci = 1:length(hcFields)
-                    inName = hcFields{hci};
-                    outName = hcData.(inName);
-                    if isKey(class_map, inName) && isKey(class_map, outName)
-                        node.setHitClass(class_map{inName}, class_map{outName});
-                    end
-                end
-            end
-            % Miss class mapping
-            if isfield(cc, 'missClass')
-                mcData = cc.missClass;
-                mcFields = fieldnames(mcData);
-                for mci = 1:length(mcFields)
-                    inName = mcFields{mci};
-                    outName = mcData.(inName);
-                    if isKey(class_map, inName) && isKey(class_map, outName)
-                        node.setMissClass(class_map{inName}, class_map{outName});
-                    end
-                end
-            end
-            % Popularity distributions (setRead)
-            if isfield(cc, 'popularity')
-                popData = cc.popularity;
-                popFields = fieldnames(popData);
-                for pfi = 1:length(popFields)
-                    cname = popFields{pfi};
-                    if isKey(class_map, cname)
-                        popDist = json2dist(popData.(cname));
-                        if ~isempty(popDist) && ~isa(popDist, 'Disabled')
-                            node.setRead(class_map{cname}, popDist);
-                        end
-                    end
-                end
-            end
-            % Access-cost (list-move) structure: per-item graph shared by all
-            % classes, or full per-class accessProb matrices
-            if isfield(cc, 'accessGraph')
-                node.graph = json2matcell(cc.accessGraph);
-            elseif isfield(cc, 'accessProb')
-                apData = cc.accessProb;
-                if ~iscell(apData)
-                    % jsondecode collapsed the uniform [class][item][r][c]
-                    % nesting into a 4D numeric array; re-split per class
-                    apData = arrayfun(@(k1) squeeze(apData(k1, :, :, :)), ...
-                        1:size(apData, 1), 'UniformOutput', false);
-                end
-                Kap = numel(apData);
-                rows = cellfun(@json2matcell, apData, 'UniformOutput', false);
-                Nap = max(cellfun(@numel, rows));
-                R = cell(Kap, Nap);
-                for k1 = 1:Kap
-                    R(k1, 1:numel(rows{k1})) = rows{k1};
-                end
-                node.setAccessProb(R);
-            end
-            % Initial cache state [class counts | contents | retrieval bitmap]
-            if isfield(cc, 'initialState')
-                node.setState(cc.initialState(:)');
-            end
-        end
         % Heterogeneous server types
         if isa(node, 'Queue') && isfield(nd, 'serverTypes')
             stArr = nd.serverTypes;
@@ -718,7 +473,7 @@ if isfield(data, 'nodes')
                         cname = svcFields{fi};
                         if isKey(class_map, cname)
                             jc = class_map{cname};
-                            dist = json2dist(svcData.(cname));
+                            dist = linemodel.DistCodec.decode(svcData.(cname));
                             if ~isempty(dist)
                                 node.setHeteroService(jc, st, dist);
                             end
@@ -774,7 +529,7 @@ if isfield(data, 'nodes')
             for fi = 1:length(orbNames)
                 cname = orbNames{fi};
                 if ~isKey(class_map, cname), continue; end
-                orbDist = json2dist(orbData.(cname));
+                orbDist = linemodel.DistCodec.decode(orbData.(cname));
                 if ~isempty(orbDist) && ~isa(orbDist, 'Disabled')
                     node.setOrbitImpatience(class_map{cname}, orbDist);
                 end
@@ -838,12 +593,25 @@ if isfield(data, 'nodes')
                 if ~isKey(class_map, className), continue; end
                 jc = class_map{className};
                 rjc = retData.(className);
-                delayDist = json2dist(rjc.delay);
+                delayDist = linemodel.DistCodec.decode(rjc.delay);
                 maxAttempts = -1;
                 if isfield(rjc, 'maxAttempts')
                     maxAttempts = rjc.maxAttempts;
                 end
-                node.setRetrial(jc, delayDist, maxAttempts);
+                if isfield(rjc, 'policy') || isfield(rjc, 'maxOrbit')
+                    % a setOrbit declaration: it carries no attempt cap
+                    policy = RetrialPolicy.LINEAR;
+                    if isfield(rjc, 'policy')
+                        policy = RetrialPolicy.fromText(char(rjc.policy));
+                    end
+                    maxOrbit = -1;
+                    if isfield(rjc, 'maxOrbit')
+                        maxOrbit = rjc.maxOrbit;
+                    end
+                    node.setOrbit(jc, delayDist, policy, maxOrbit);
+                else
+                    node.setRetrial(jc, delayDist, maxAttempts);
+                end
             end
         end
         % Patience
@@ -855,7 +623,7 @@ if isfield(data, 'nodes')
                 if ~isKey(class_map, className), continue; end
                 jc = class_map{className};
                 pjc = patData.(className);
-                patDist = json2dist(pjc.distribution);
+                patDist = linemodel.DistCodec.decode(pjc.distribution);
                 if isfield(pjc, 'impatienceType')
                     impType = str_to_impatience(pjc.impatienceType);
                 else
@@ -867,101 +635,16 @@ if isfield(data, 'nodes')
     end
 end
 
-% --- Configure Transition modes ---
+% --- Node-type configuration that needs every node configured first ---
+% (a Transition's modes, which name places and classes); see linemodel.NodeCodec
 if isfield(data, 'nodes')
     nds3 = data.nodes;
     if isstruct(nds3)
         nds3 = num2cell(nds3);
     end
+    nodeCtx = struct('model', model, 'node_map', node_map, 'class_map', class_map);
     for i = 1:length(nds3)
-        nd3 = nds3{i};
-        if ~isfield(nd3, 'modes'), continue; end
-        if ~strcmp(nd3.type, 'Transition'), continue; end
-        tnode = node_map{nd3.name};
-        modesData = nd3.modes;
-        if isstruct(modesData)
-            modesData = num2cell(modesData);
-        end
-        for mi = 1:length(modesData)
-            md = modesData{mi};
-            modeName = 'Mode';
-            if isfield(md, 'name'), modeName = md.name; end
-            mode = tnode.addMode(modeName);
-            % Distribution
-            if isfield(md, 'distribution') && ~isempty(md.distribution)
-                dist = json2dist(md.distribution);
-                if ~isempty(dist)
-                    tnode.setDistribution(mode, dist);
-                end
-            end
-            % Timing strategy
-            if isfield(md, 'timingStrategy')
-                if strcmp(md.timingStrategy, 'IMMEDIATE')
-                    tnode.setTimingStrategy(mode, TimingStrategy.IMMEDIATE);
-                else
-                    tnode.setTimingStrategy(mode, TimingStrategy.TIMED);
-                end
-            end
-            % Number of servers
-            if isfield(md, 'numServers')
-                nsVal = md.numServers;
-                if ischar(nsVal) || isstring(nsVal)
-                    if strcmpi(nsVal, 'Infinity'), nsVal = Inf; else, nsVal = str2double(nsVal); end
-                end
-                if nsVal > 1
-                    tnode.setNumberOfServers(mode, nsVal);
-                end
-            end
-            % Firing priority
-            if isfield(md, 'firingPriority')
-                tnode.setFiringPriorities(mode, md.firingPriority);
-            end
-            % Firing weight
-            if isfield(md, 'firingWeight')
-                tnode.setFiringWeights(mode, md.firingWeight);
-            end
-            % Enabling conditions
-            if isfield(md, 'enablingConditions')
-                ecList = md.enablingConditions;
-                if isstruct(ecList), ecList = num2cell(ecList); end
-                for ei = 1:length(ecList)
-                    ec = ecList{ei};
-                    if isKey(node_map, ec.node) && isKey(class_map, ec.class)
-                        tnode.setEnablingConditions(mode, class_map{ec.class}, node_map{ec.node}, ec.count);
-                    end
-                end
-            end
-            % Inhibiting conditions
-            if isfield(md, 'inhibitingConditions')
-                icList = md.inhibitingConditions;
-                if isstruct(icList), icList = num2cell(icList); end
-                for ii = 1:length(icList)
-                    ic = icList{ii};
-                    if isKey(node_map, ic.node) && isKey(class_map, ic.class)
-                        tnode.setInhibitingConditions(mode, class_map{ic.class}, node_map{ic.node}, ic.count);
-                    end
-                end
-            end
-            % Firing outcomes
-            if isfield(md, 'firingOutcomes')
-                foList = md.firingOutcomes;
-                if isstruct(foList), foList = num2cell(foList); end
-                for fi = 1:length(foList)
-                    fo = foList{fi};
-                    if isKey(node_map, fo.node) && isKey(class_map, fo.class)
-                        tnode.setFiringOutcome(mode, class_map{fo.class}, node_map{fo.node}, fo.count);
-                    end
-                end
-            end
-            % Marking-dependent firing-rate multiplier (after enabling/timing/
-            % distribution are set so the setter guard sees the final mode state).
-            if isfield(md, 'firingRateDependence') && ~isempty(md.firingRateDependence)
-                g = firingdep_table_to_handle(md.firingRateDependence, node_map, class_map);
-                if ~isempty(g)
-                    tnode.setFiringRateDependence(mode, g);
-                end
-            end
-        end
+        linemodel.NodeCodec.finish(node_map{nds3{i}.name}, nds3{i}, nodeCtx);
     end
 end
 
@@ -1196,8 +879,8 @@ for ni = 1:length(ndsSo)
             if ~isKey(class_map, cname) || ~isfield(nd.delayOffTime, cname)
                 continue;
             end
-            suDist = json2dist(nd.setupTime.(cname));
-            doffDist = json2dist(nd.delayOffTime.(cname));
+            suDist = linemodel.DistCodec.decode(nd.setupTime.(cname));
+            doffDist = linemodel.DistCodec.decode(nd.delayOffTime.(cname));
             if ~isempty(suDist) && ~isempty(doffDist)
                 nodeObj.setDelayOff(class_map{cname}, suDist, doffDist);
             end
@@ -1210,11 +893,11 @@ for ni = 1:length(ndsSo)
         nodeObj = node_map{nd.name};
         bd = nd.breakdown;
         if ~isfield(bd, 'failure') || ~isfield(bd, 'repair')
-            line_error(mfilename, sprintf(['Node "%s": "breakdown" requires both a ' ...
+            line_error('LINE:input:Format', mfilename, sprintf(['Node "%s": "breakdown" requires both a ' ...
                 '"failure" and a "repair" distribution.'], nd.name));
         end
-        failDist = json2dist(bd.failure);
-        repairDist = json2dist(bd.repair);
+        failDist = linemodel.DistCodec.decode(bd.failure);
+        repairDist = linemodel.DistCodec.decode(bd.repair);
         downList = {};
         if isfield(bd, 'downService') && ~isempty(bd.downService)
             downList = cell(1, length(classesList));
@@ -1223,7 +906,7 @@ for ni = 1:length(ndsSo)
                 cname = dsNames{fi};
                 for ci = 1:length(classesList)
                     if strcmp(classesList{ci}.name, cname)
-                        downList{ci} = json2dist(bd.downService.(cname));
+                        downList{ci} = linemodel.DistCodec.decode(bd.downService.(cname));
                         break;
                     end
                 end
@@ -1261,7 +944,7 @@ for ni = 1:length(ndsSo)
                 continue;
             end
             fromCls = class_map{so.from};
-            dist = json2dist(so.distribution);
+            dist = linemodel.DistCodec.decode(so.distribution);
             if isempty(dist)
                 continue;
             end
@@ -1320,90 +1003,87 @@ if isfield(data, 'finiteCapacityRegions')
             maxJobs = rj.globalMaxJobs;
         end
         if ~isempty(regNodes)
-            try
-                region = model.addRegion(regNodes);
-                if isfield(rj, 'name') && ~isempty(rj.name)
-                    region.setName(rj.name);
-                end
-                if maxJobs ~= FiniteCapacityRegion.UNBOUNDED
-                    region.setGlobalMaxJobs(maxJobs);
-                end
-                % globalMaxMemory
-                if isfield(rj, 'globalMaxMemory')
-                    region.globalMaxMemory = rj.globalMaxMemory;
-                end
-                % classMaxJobs
-                if isfield(rj, 'classMaxJobs')
-                    cmj = rj.classMaxJobs;
-                    cmjFields = fieldnames(cmj);
-                    for ci = 1:length(cmjFields)
-                        cname = cmjFields{ci};
-                        if isKey(class_map, cname)
-                            jc = class_map{cname};
-                            region.classMaxJobs(jc.index) = cmj.(cname);
-                        end
+            region = model.addRegion(regNodes);
+            if isfield(rj, 'name') && ~isempty(rj.name)
+                region.setName(rj.name);
+            end
+            if maxJobs ~= FiniteCapacityRegion.UNBOUNDED
+                region.setGlobalMaxJobs(maxJobs);
+            end
+            % globalMaxMemory
+            if isfield(rj, 'globalMaxMemory')
+                region.globalMaxMemory = rj.globalMaxMemory;
+            end
+            % classMaxJobs
+            if isfield(rj, 'classMaxJobs')
+                cmj = rj.classMaxJobs;
+                cmjFields = fieldnames(cmj);
+                for ci = 1:length(cmjFields)
+                    cname = cmjFields{ci};
+                    if isKey(class_map, cname)
+                        jc = class_map{cname};
+                        region.classMaxJobs(jc.index) = cmj.(cname);
                     end
                 end
-                % dropRule
-                if isfield(rj, 'dropRule')
-                    drData = rj.dropRule;
-                    drFields = fieldnames(drData);
-                    for di = 1:length(drFields)
-                        cname = drFields{di};
-                        if isKey(class_map, cname)
-                            jc = class_map{cname};
-                            region.dropRule(jc.index) = str_to_droprule(drData.(cname));
-                        end
+            end
+            % dropRule
+            if isfield(rj, 'dropRule')
+                drData = rj.dropRule;
+                drFields = fieldnames(drData);
+                for di = 1:length(drFields)
+                    cname = drFields{di};
+                    if isKey(class_map, cname)
+                        jc = class_map{cname};
+                        region.dropRule(jc.index) = str_to_droprule(drData.(cname));
                     end
                 end
-                % Per-station classWeight and classSize from stations array
-                if isfield(rj, 'stations')
-                    stArr2 = rj.stations;
-                    if ~iscell(stArr2), stArr2 = {stArr2}; end
-                    for si = 1:length(stArr2)
-                        sj2 = stArr2{si};
-                        if isfield(sj2, 'classWeight')
-                            cwData = sj2.classWeight;
-                            cwFields = fieldnames(cwData);
-                            for ci = 1:length(cwFields)
-                                cname = cwFields{ci};
-                                if isKey(class_map, cname)
-                                    jc = class_map{cname};
-                                    region.classWeight(jc.index) = cwData.(cname);
-                                end
-                            end
-                        end
-                        if isfield(sj2, 'classSize')
-                            csData = sj2.classSize;
-                            csFields = fieldnames(csData);
-                            for ci = 1:length(csFields)
-                                cname = csFields{ci};
-                                if isKey(class_map, cname)
-                                    jc = class_map{cname};
-                                    region.classSize(jc.index) = csData.(cname);
-                                end
+            end
+            % Per-station classWeight and classSize from stations array
+            if isfield(rj, 'stations')
+                stArr2 = rj.stations;
+                if ~iscell(stArr2), stArr2 = {stArr2}; end
+                for si = 1:length(stArr2)
+                    sj2 = stArr2{si};
+                    if isfield(sj2, 'classWeight')
+                        cwData = sj2.classWeight;
+                        cwFields = fieldnames(cwData);
+                        for ci = 1:length(cwFields)
+                            cname = cwFields{ci};
+                            if isKey(class_map, cname)
+                                jc = class_map{cname};
+                                region.classWeight(jc.index) = cwData.(cname);
                             end
                         end
                     end
-                end
-                % Linear constraints A * x <= b
-                if isfield(rj, 'constraintA') && isfield(rj, 'constraintB')
-                    Adata = rj.constraintA;
-                    bdata = rj.constraintB;
-                    if iscell(Adata)
-                        nrows = length(Adata);
-                        K = length(region.classes);
-                        A = zeros(nrows, K);
-                        for ar = 1:nrows
-                            row = Adata{ar};
-                            A(ar, 1:length(row)) = row(:)';
+                    if isfield(sj2, 'classSize')
+                        csData = sj2.classSize;
+                        csFields = fieldnames(csData);
+                        for ci = 1:length(csFields)
+                            cname = csFields{ci};
+                            if isKey(class_map, cname)
+                                jc = class_map{cname};
+                                region.classSize(jc.index) = csData.(cname);
+                            end
                         end
-                    else
-                        A = Adata;
                     end
-                    region.setConstraint(A, bdata(:));
                 end
-            catch
+            end
+            % Linear constraints A * x <= b
+            if isfield(rj, 'constraintA') && isfield(rj, 'constraintB')
+                Adata = rj.constraintA;
+                bdata = rj.constraintB;
+                if iscell(Adata)
+                    nrows = length(Adata);
+                    K = length(region.classes);
+                    A = zeros(nrows, K);
+                    for ar = 1:nrows
+                        row = Adata{ar};
+                        A(ar, 1:length(row)) = row(:)';
+                    end
+                else
+                    A = Adata;
+                end
+                region.setConstraint(A, bdata(:));
             end
         end
     end
@@ -1466,109 +1146,6 @@ if isfield(s, fieldName)
     v = s.(fieldName);
 else
     v = defaultValue;
-end
-end
-
-
-function node = create_node(model, nd, name, ntype)
-% Create a node from JSON data.
-switch ntype
-    case 'Source'
-        node = Source(model, name);
-    case 'Sink'
-        node = Sink(model, name);
-    case 'Delay'
-        node = Delay(model, name);
-    case 'Queue'
-        schedStr = 'FCFS';
-        if isfield(nd, 'scheduling')
-            schedStr = nd.scheduling;
-        end
-        schedId = str_to_sched_id(schedStr);
-        node = Queue(model, name, schedId);
-        if isfield(nd, 'servers')
-            ns = servers_from_json(nd.servers);
-            if isinf(ns) || ns > 1
-                node.setNumberOfServers(ns);
-            end
-        end
-        if isfield(nd, 'buffer') && isfinite(nd.buffer)
-            node.cap = nd.buffer;
-        end
-    case 'Fork'
-        node = Fork(model, name);
-    case 'Join'
-        node = Join(model, name);
-    case 'Router'
-        node = Router(model, name);
-    case 'ClassSwitch'
-        node = ClassSwitch(model, name);
-    case 'Cache'
-        % Accept both nested MATLAB (nd.cache.items/capacity/replacement) and flat JAR/Python (nd.numItems/...) schema
-        cc = struct();
-        if isfield(nd, 'cache')
-            cc = nd.cache;
-        end
-        nitems = 10;
-        if isfield(cc, 'items'), nitems = cc.items;
-        elseif isfield(nd, 'numItems'), nitems = nd.numItems; end
-        cap = 1;
-        if isfield(cc, 'capacity'), cap = cc.capacity;
-        elseif isfield(nd, 'itemLevelCap'), cap = nd.itemLevelCap(:)'; end
-        replStr = 'LRU';
-        if isfield(cc, 'replacement'), replStr = cc.replacement;
-        elseif isfield(nd, 'replacementStrategy'), replStr = nd.replacementStrategy; end
-        replId = str_to_repl_id(replStr);
-        node = Cache(model, name, nitems, cap, replId);
-    case 'Place'
-        % Scheduling strategy supplied to the ctor: installQueueServer (first setService) picks the server section from it
-        if isfield(nd, 'scheduling')
-            node = Place(model, name, str_to_sched_id(nd.scheduling));
-        else
-            node = Place(model, name);
-        end
-        if isfield(nd, 'servers')
-            node.numberOfServers = servers_from_json(nd.servers);
-        end
-        if isfield(nd, 'buffer') && isfinite(nd.buffer)
-            node.cap = nd.buffer;
-        end
-    case 'Transition'
-        node = Transition(model, name);
-    case 'Logger'
-        % The Logger constructor needs the log DIRECTORY to have been set on
-        % the model, and the wire carries only the base file name; default it
-        % to the working directory so a round-trip does not error on a model
-        % that saved cleanly.
-        if isempty(model.getLogPath)
-            model.setLogPath(pwd);
-        end
-        fileName = 'default.csv';
-        if isfield(nd, 'fileName') && ~isempty(nd.fileName)
-            fileName = nd.fileName;
-        end
-        node = Logger(model, name, fileName);
-    otherwise
-        % No silent default: a node type this loader does not know became an
-        % FCFS Queue, which adds a station and a service process the model
-        % never declared and shifts every station index after it.
-        line_error(mfilename, sprintf(['Node "%s" is declared with type "%s", which this ' ...
-            'loader does not build.'], name, ntype));
-end
-end
-
-
-function ns = servers_from_json(v)
-% Decode a server count. Inf crosses the wire as the string "Infinity" (the form
-% Place numServers already used); a numeric value is taken verbatim.
-if ischar(v) || isstring(v)
-    if strcmpi(v, 'Infinity')
-        ns = Inf;
-    else
-        ns = str2double(v);
-    end
-else
-    ns = double(v);
 end
 end
 
@@ -1683,7 +1260,7 @@ if ~isempty(procs)
         if isfield(pd, 'multiplicity'), mult = mult_from_json(pd.multiplicity); end
         schedStr = 'INF';
         if isfield(pd, 'scheduling'), schedStr = pd.scheduling; end
-        schedId = str_to_sched_id(schedStr);
+        schedId = linemodel.str_to_sched_id(schedStr);
         quantum = 0.001;
         if isfield(pd, 'quantum'), quantum = pd.quantum; end
         sf = 1.0;
@@ -1696,6 +1273,9 @@ if ~isempty(procs)
         % before the tasks they reference exist; getStruct resolves them.
         if isfield(pd, 'admissionConstraints')
             apply_lincon(proc, pd.admissionConstraints);
+        end
+        if isfield(pd, 'serverTypes')
+            apply_pools(proc, pd.serverTypes);
         end
         proc_map{pname} = proc;
     end
@@ -1713,7 +1293,7 @@ if isfield(data, 'tasks')
         if isfield(td, 'multiplicity'), mult = mult_from_json(td.multiplicity); end
         schedStr = 'INF';
         if isfield(td, 'scheduling'), schedStr = td.scheduling; end
-        schedId = str_to_sched_id(schedStr);
+        schedId = linemodel.str_to_sched_id(schedStr);
         taskType = 'Task';
         if isfield(td, 'taskType'), taskType = td.taskType; end
         if strcmp(taskType, 'SetupTask') || strcmp(taskType, 'FunctionTask')
@@ -1748,7 +1328,7 @@ if isfield(data, 'tasks')
         end
         % Think time (Python schema: "thinkTime" as dist, JAR schema: "thinkTimeMean"/"thinkTimeSCV")
         if isfield(td, 'thinkTime')
-            dist = json2dist(td.thinkTime);
+            dist = linemodel.DistCodec.decode(td.thinkTime);
             if ~isempty(dist)
                 task.setThinkTime(dist);
             end
@@ -1757,7 +1337,7 @@ if isfield(data, 'tasks')
         end
         % Setup time
         if isfield(td, 'setupTime')
-            dist = json2dist(td.setupTime);
+            dist = linemodel.DistCodec.decode(td.setupTime);
             if ~isempty(dist)
                 task.setSetupTime(dist);
             end
@@ -1766,7 +1346,7 @@ if isfield(data, 'tasks')
         end
         % Delay-off time
         if isfield(td, 'delayOffTime')
-            dist = json2dist(td.delayOffTime);
+            dist = linemodel.DistCodec.decode(td.delayOffTime);
             if ~isempty(dist)
                 task.setDelayOffTime(dist);
             end
@@ -1796,6 +1376,9 @@ if isfield(data, 'tasks')
         if isfield(td, 'admissionConstraints')
             apply_lincon(task, td.admissionConstraints);
         end
+        if isfield(td, 'serverTypes')
+            apply_pools(task, td.serverTypes);
+        end
         task_map{tname} = task;
     end
 end
@@ -1817,7 +1400,7 @@ if isfield(data, 'entries')
             if isfield(ed, 'accessProb')
                 ap = ed.accessProb;
                 if isstruct(ap)
-                    accessProb = json2dist(ap);
+                    accessProb = linemodel.DistCodec.decode(ap);
                 elseif isnumeric(ap)
                     accessProb = DiscreteSampler(ap);
                 end
@@ -1835,7 +1418,7 @@ if isfield(data, 'entries')
         end
         % Entry arrival distribution
         if isfield(ed, 'arrival')
-            dist = json2dist(ed.arrival);
+            dist = linemodel.DistCodec.decode(ed.arrival);
             if ~isempty(dist)
                 entry.setArrival(dist);
             end
@@ -1870,7 +1453,7 @@ if isfield(data, 'activities')
         % Host demand
         hd = GlobalConstants.FineTol;
         if isfield(ad, 'hostDemand')
-            hdDist = json2dist(ad.hostDemand);
+            hdDist = linemodel.DistCodec.decode(ad.hostDemand);
             if ~isempty(hdDist)
                 hd = hdDist;
             end
@@ -1894,6 +1477,14 @@ if isfield(data, 'activities')
         % Replies to entry
         if isfield(ad, 'repliesTo') && isKey(entry_map, ad.repliesTo)
             act.repliesTo(entry_map{ad.repliesTo});
+        end
+
+        % Activity think time (an off-processor delay before the calls)
+        if isfield(ad, 'thinkTime') && ~isempty(ad.thinkTime)
+            act.setThinkTime(linemodel.DistCodec.decode(ad.thinkTime));
+        end
+        if isfield(ad, 'phase') && ~isempty(ad.phase)
+            act.setPhase(ad.phase);
         end
 
         % Synch calls (Python schema: "entry", JAR schema: "dest")
@@ -1929,6 +1520,31 @@ if isfield(data, 'activities')
                 if isKey(entry_map, ename)
                     act.asynchCall(entry_map{ename}, meanCalls);
                 end
+            end
+        end
+
+        % Routed call groups: the member calls are the synchCalls read above, so only the grouping is recorded
+        if isfield(ad, 'callGroups') && ~isempty(ad.callGroups)
+            cgs = ad.callGroups;
+            if isstruct(cgs), cgs = num2cell(cgs); end
+            for j = 1:numel(cgs)
+                cg = cgs{j};
+                switch upper(strtrim(char(cg.strategy)))
+                    case 'RROBIN', cgStrategy = RoutingStrategy.RROBIN;
+                    case 'JSQ',    cgStrategy = RoutingStrategy.JSQ;
+                    otherwise
+                        line_error('LINE:input:Format', mfilename, sprintf(['Activity "%s" declares a call ' ...
+                            'group with an unrecognized strategy "%s"; call groups carry RROBIN or JSQ.'], ...
+                            aname, char(cg.strategy)));
+                end
+                cgDests = cellstr(cg.dests);
+                for d = 1:numel(cgDests)
+                    if ~isKey(entry_map, cgDests{d})
+                        line_error('LINE:input:Format', mfilename, sprintf(['Activity "%s" dispatches a call ' ...
+                            'group to unknown entry "%s".'], aname, cgDests{d}));
+                    end
+                end
+                act.recordCallGroup(cgStrategy, reshape(cgDests, 1, []));
             end
         end
 
@@ -2145,7 +1761,7 @@ if isfield(data, 'activities')
         ad = acts{i};
         actName = ad.name;
         if isfield(ad, 'hostDemand') && ~isempty(ad.hostDemand)
-            dist = json2dist(ad.hostDemand);
+            dist = linemodel.DistCodec.decode(ad.hostDemand);
             model.addActivity(actName, dist);
         else
             model.addActivity(actName, 1.0);
@@ -2162,14 +1778,14 @@ if isfield(data, 'precedences')
 
         % preActs
         if isfield(pd, 'preActs')
-            preActs = cellify_string_array(pd.preActs);
+            preActs = linemodel.cellify_string_array(pd.preActs);
         else
             preActs = {};
         end
 
         % postActs
         if isfield(pd, 'postActs')
-            postActs = cellify_string_array(pd.postActs);
+            postActs = linemodel.cellify_string_array(pd.postActs);
         else
             postActs = {};
         end
@@ -2245,7 +1861,7 @@ end
 macroMode = ~isempty(nfArr);
 for k = 1:length(nfArr)
     if ~isfield(nfArr{k}, 'node')
-        line_error(mfilename, 'A "nodeFailures" entry is missing the required "node" field.');
+        line_error('LINE:input:Format', mfilename, 'A "nodeFailures" entry is missing the required "node" field.');
     end
     if any(strcmp(declaredNames, sprintf('DOWN_%s', nfArr{k}.node)))
         macroMode = false;
@@ -2255,15 +1871,15 @@ end
 
 if macroMode
     if length(stages) ~= 1
-        line_error(mfilename, ['"nodeFailures" expands the base model into the UP and DOWN_<node> stages, ' ...
+        line_error('LINE:input:Format', mfilename, ['"nodeFailures" expands the base model into the UP and DOWN_<node> stages, ' ...
             'so "stages" must declare exactly one stage, holding the base (UP) model.']);
     end
     if isfield(data, 'transitions') && ~isempty(data.transitions)
-        line_error(mfilename, ['"nodeFailures" implies the breakdown and repair transitions; "transitions" ' ...
+        line_error('LINE:input:Format', mfilename, ['"nodeFailures" implies the breakdown and repair transitions; "transitions" ' ...
             'must not be declared alongside it.']);
     end
     if ~isfield(stages{1}, 'model') || isempty(stages{1}.model)
-        line_error(mfilename, '"nodeFailures" requires the base stage to carry a "model".');
+        line_error('LINE:input:Format', mfilename, '"nodeFailures" requires the base stage to carry a "model".');
     end
     baseModel = json2network(stages{1}.model, rawJson);
     for k = 1:length(nfArr)
@@ -2308,11 +1924,16 @@ else
             fromIdx = td.from + 1;  % Convert from 0-indexed (JAR) to 1-indexed (MATLAB)
             toIdx = td.to + 1;      % Convert from 0-indexed (JAR) to 1-indexed (MATLAB)
             if isfield(td, 'distribution') && ~isempty(td.distribution)
-                dist = json2dist(td.distribution);
+                dist = linemodel.DistCodec.decode(td.distribution);
                 if ~isempty(dist) && ~isa(dist, 'Disabled')
                     % Use stage names for MATLAB Environment API
                     if fromIdx <= length(stageNames) && toIdx <= length(stageNames)
-                        model.addTransition(stageNames{fromIdx}, stageNames{toIdx}, dist);
+                        if isfield(td, 'probability') && ~isempty(td.probability)
+                            % a kernel arc: drawn with this probability on entry
+                            model.addKernelTransition(stageNames{fromIdx}, stageNames{toIdx}, td.probability, dist);
+                        else
+                            model.addTransition(stageNames{fromIdx}, stageNames{toIdx}, dist);
+                        end
                     end
                 end
             end
@@ -2336,16 +1957,16 @@ function [breakdownDist, repairDist, downServiceDist, resetB, resetR] = nodefail
 % Decode the distributions and reset policies of one "nodeFailures" entry.
 % Note that breakdownRate/repairRate carry full distributions, not scalar rates.
 if ~isfield(nf, 'breakdownRate') || isempty(nf.breakdownRate)
-    line_error(mfilename, sprintf('Node failure on "%s" is missing the required "breakdownRate" field.', nf.node));
+    line_error('LINE:input:Format', mfilename, sprintf('Node failure on "%s" is missing the required "breakdownRate" field.', nf.node));
 end
 if ~isfield(nf, 'downService') || isempty(nf.downService)
-    line_error(mfilename, sprintf('Node failure on "%s" is missing the required "downService" field.', nf.node));
+    line_error('LINE:input:Format', mfilename, sprintf('Node failure on "%s" is missing the required "downService" field.', nf.node));
 end
-breakdownDist = json2dist(nf.breakdownRate);
-downServiceDist = json2dist(nf.downService);
+breakdownDist = linemodel.DistCodec.decode(nf.breakdownRate);
+downServiceDist = linemodel.DistCodec.decode(nf.downService);
 repairDist = [];
 if isfield(nf, 'repairRate') && ~isempty(nf.repairRate)
-    repairDist = json2dist(nf.repairRate);
+    repairDist = linemodel.DistCodec.decode(nf.repairRate);
 end
 resetB = 'keep';
 if isfield(nf, 'breakdownResetPolicy') && ~isempty(nf.breakdownResetPolicy)
@@ -2362,441 +1983,9 @@ end
 %  Distribution deserialization
 % =========================================================================
 
-function dist = json2dist(d)
-% Convert a JSON distribution struct to a MATLAB Distribution object.
-if isempty(d)
-    dist = [];
-    return;
-end
-
-dtype = d.type;
-
-switch dtype
-    case 'Disabled'
-        dist = Disabled.getInstance();
-        return;
-    case 'Immediate'
-        dist = Immediate.getInstance();
-        return;
-    case 'Expolynomial'
-        % Nested object (the density is an expolynomial expression string); "Inf" carries
-        % an unbounded latest firing time.
-        ep = d.expolynomial;
-        if ischar(ep.lft) || isstring(ep.lft)
-            lft = Inf;
-        else
-            lft = double(ep.lft);
-        end
-        dist = Expolynomial(ep.density, double(ep.eft), lft);
-        return;
-end
-
-% Direct params
-if isfield(d, 'params') && ~isempty(d.params)
-    p = d.params;
-    switch dtype
-        case 'Exp'
-            % 'lambda' is canonical; 'rate' is accepted as a read-side alias
-            % (the manual's published LQN example uses it, and Python honours it).
-            if isfield(p, 'lambda')
-                lam = p.lambda;
-            elseif isfield(p, 'rate')
-                lam = p.rate;
-            else
-                line_error(mfilename, 'Exp distribution has neither "lambda" nor "rate".');
-            end
-            dist = Exp(lam);
-            return;
-        case 'Det'
-            dist = Det(p.value);
-            return;
-        case 'Erlang'
-            dist = Erlang(p.lambda, p.k);
-            return;
-        case 'HyperExp'
-            % Two wire forms: 2-phase (scalar p) and n-phase (vector p,lambda) -- see _kb/09-ldes-and-cache.md
-            pv = p.p(:)';
-            lv = p.lambda(:)';
-            if isscalar(pv)
-                dist = HyperExp(pv, lv(1), lv(2));
-            elseif numel(pv) == 2 && numel(lv) == 2
-                dist = HyperExp(pv(1), lv(1), lv(2));
-            else
-                if numel(pv) ~= numel(lv)
-                    line_error(mfilename, sprintf(...
-                        'HyperExp has %d probabilities but %d rates.', numel(pv), numel(lv)));
-                end
-                dist = HyperExp(pv, lv);
-            end
-            return;
-        case 'Gamma'
-            dist = Gamma(p.alpha, p.beta);
-            return;
-        case 'Lognormal'
-            dist = Lognormal(p.mu, p.sigma);
-            return;
-        case 'Uniform'
-            dist = Uniform(p.a, p.b);
-            return;
-        case 'Zipf'
-            dist = Zipf(p.s, p.n);
-            return;
-        case 'Pareto'
-            dist = Pareto(p.alpha, p.scale);
-            return;
-        case 'Weibull'
-            % JSON: alpha = scale (getParam(1)), beta = shape (getParam(2))
-            % Constructor: Weibull(shape, scale)
-            dist = Weibull(p.beta, p.alpha);
-            return;
-        case 'Normal'
-            dist = Normal(p.mu, p.sigma);
-            return;
-        case 'Geometric'
-            dist = Geometric(p.p);
-            return;
-        case 'Binomial'
-            dist = Binomial(p.n, p.p);
-            return;
-        case 'Poisson'
-            dist = Poisson(p.lambda);
-            return;
-        case 'Bernoulli'
-            dist = Bernoulli(p.p);
-            return;
-        case 'DiscreteUniform'
-            dist = DiscreteUniform(p.min, p.max);
-            return;
-        case 'DiscreteSampler'
-            pv = p.p(:)';
-            xv = p.x(:)';
-            dist = DiscreteSampler(pv, xv);
-            return;
-        case 'Coxian'
-            mu = p.mu(:)';
-            phi = p.phi(:)';
-            dist = Coxian(mu, phi);
-            return;
-        case 'MMPP2'
-            dist = MMPP2(p.lambda0, p.lambda1, p.sigma0, p.sigma1);
-            return;
-        case 'MMDP2'
-            dist = MMDP2(p.r0, p.r1, p.sigma0, p.sigma1);
-            return;
-        case 'NHPP'
-            % Absent 'cyclic' means cyclic, matching the constructor default.
-            if isfield(p, 'cyclic')
-                cyc = logical(p.cyclic);
-            else
-                cyc = true;
-            end
-            dist = NHPP(p.breakpoints(:)', p.rates(:)', cyc);
-            return;
-        case 'BMMAPt'
-            % Absent 'cyclic' means cyclic, matching the constructor default.
-            if isfield(p, 'cyclic')
-                cyc = logical(p.cyclic);
-            else
-                cyc = true;
-            end
-            % Mark-major, then batch, then segment. Only the blocks are on the
-            % wire; the per-mark and aggregate schedules are DERIVED by the
-            % constructor, so a document cannot carry a sum that contradicts its
-            % own parts.
-            blocks = json2markbatchcellseq(p.D1kb);
-            dist = BMMAPt(p.breakpoints(:)', json2matcellseq(p.D0), blocks, cyc);
-            return;
-        case {'MMAPt','MPHt'}
-            % Absent 'cyclic' means cyclic, matching the constructor default.
-            if isfield(p, 'cyclic')
-                cyc = logical(p.cyclic);
-            else
-                cyc = true;
-            end
-            % Mark-major nesting: the outer level is the mark, the inner the
-            % segment, so each mark's segments go through the same per-segment
-            % read the unmarked schedules use.
-            if strcmp(dtype, 'MMAPt')
-                blocks = json2markcellseq(p.D1k);
-                dist = MMAPt(p.breakpoints(:)', json2matcellseq(p.D0), blocks, cyc);
-            else
-                segA = json2matcellseq(p.alpha);
-                for zz = 1:numel(segA)
-                    segA{zz} = segA{zz}(:)';
-                end
-                blocks = json2markcellseq(p.exit);
-                for km = 1:numel(blocks)
-                    for zz = 1:numel(blocks{km})
-                        blocks{km}{zz} = blocks{km}{zz}(:);
-                    end
-                end
-                dist = MPHt(p.breakpoints(:)', segA, json2matcellseq(p.S), blocks, cyc);
-            end
-            return;
-        case {'MAPt','PHt'}
-            % Absent 'cyclic' means cyclic, matching the constructor default.
-            if isfield(p, 'cyclic')
-                cyc = logical(p.cyclic);
-            else
-                cyc = true;
-            end
-            if strcmp(dtype, 'MAPt')
-                segA = json2matcellseq(p.D0);
-                segB = json2matcellseq(p.D1);
-                dist = MAPt(p.breakpoints(:)', segA, segB, cyc);
-            else
-                segA = json2matcellseq(p.alpha);
-                for zz = 1:numel(segA)
-                    segA{zz} = segA{zz}(:)';
-                end
-                segB = json2matcellseq(p.S);
-                dist = PHt(p.breakpoints(:)', segA, segB, cyc);
-            end
-            return;
-        case 'ME'
-            dist = ME(p.alpha(:)', json2mat(p.A));
-            return;
-        case 'RAP'
-            dist = RAP(json2mat(p.H0), json2mat(p.H1));
-            return;
-        case 'DMAP'
-            dist = DMAP(json2mat(p.D0), json2mat(p.D1));
-            return;
-        case 'BMAP'
-            % D = {D0, D1, ..., Dk}, Dk driving batches of size k
-            dist = BMAP(json2matcell(p.D));
-            return;
-        case 'MarkedMMPP'
-            % D = {D0, D11, ..., D1K}; the ctor rebuilds the aggregate D1 from
-            % the K == length(D)-1 form
-            Dcell = json2matcell(p.D);
-            if isfield(p, 'K')
-                Kmarks = p.K;
-            else
-                Kmarks = numel(Dcell) - 1;
-            end
-            dist = MarkedMMPP(Dcell, Kmarks);
-            return;
-        case 'EmpiricalCDF'
-            dist = EmpiricalCDF(p.x(:), p.F(:));
-            return;
-        case 'Replayer'
-            % Try to load from file first
-            if isfield(p, 'fileName') && exist(p.fileName, 'file') == 2
-                dist = Replayer(p.fileName);
-                return;
-            end
-            % Fallback to APH if available
-            if isfield(d, 'ph') && ~isempty(d.ph)
-                ph = d.ph;
-                alpha = ph.alpha;
-                T = ph.T;
-                if ~isvector(alpha), alpha = alpha(:)'; end
-                dist = PH(alpha, T);
-                return;
-            end
-            % Fallback to Exp with stored mean
-            m = 1.0;
-            if isfield(p, 'mean'), m = p.mean; end
-            dist = Exp(1.0 / m);
-            return;
-    end
-end
-
-% Prior distribution (mixture of alternatives with prior probabilities)
-if strcmp(dtype, 'Prior')
-    kind = 'discrete';
-    if isfield(d, 'kind') && ~isempty(d.kind)
-        kind = char(d.kind);
-    end
-    if strcmp(kind, 'continuous')
-        if ~isfield(d, 'paramDist') || ~isfield(d, 'factory')
-            line_error(mfilename, ['A continuous Prior carries "paramDist" and "factory" ' ...
-                '(a template distribution plus the parameter slots it fills)']);
-        end
-        paramDist = json2dist(d.paramDist);
-        fac = d.factory;
-        if ~isfield(fac, 'template') || ~isfield(fac, 'slots')
-            line_error(mfilename, 'A continuous Prior factory carries "template" and "slots"');
-        end
-        tmpl = fac.template;
-        slots = fac.slots;
-        if ~iscell(slots)
-            slots = cellstr(slots);
-        end
-        dist = Prior(paramDist, @(theta) json2dist(prior_slot_subst(tmpl, slots, theta)));
-        return;
-    end
-    if isfield(d, 'distributions') && isfield(d, 'probabilities')
-        altJsons = d.distributions;
-        probs = d.probabilities;
-        if ~iscell(altJsons)
-            % jsondecode may return struct array instead of cell
-            altJsons = num2cell(altJsons);
-        end
-        alts = cell(1, length(altJsons));
-        for ai = 1:length(altJsons)
-            alts{ai} = json2dist(altJsons{ai});
-        end
-        probs = probs(:)';
-        dist = Prior(alts, probs);
-        return;
-    end
-end
-
-% PH/APH representation
-if isfield(d, 'ph') && ~isempty(d.ph)
-    ph = d.ph;
-    alpha = ph.alpha;
-    T = ph.T;
-    alpha = alpha(:)';  % Ensure row vector (jsondecode returns column vectors)
-    if strcmp(dtype, 'APH')
-        dist = APH(alpha, T);
-    else
-        dist = PH(alpha, T);
-    end
-    return;
-end
-
-% MAP representation
-if isfield(d, 'map') && ~isempty(d.map)
-    mapSpec = d.map;
-    D0 = mapSpec.D0;
-    D1 = mapSpec.D1;
-    dist = MAP(D0, D1);
-    return;
-end
-
-% Marked PH representation: (alpha, S, exits). The lowering to the M3A cell is
-% the constructor's job, so a round trip returns an MPH and not the MMAP it
-% lowers to.
-if isfield(d, 'mph') && ~isempty(d.mph)
-    mphSpec = d.mph;
-    mphAlpha = json2mat(mphSpec.alpha);
-    mphS = json2mat(mphSpec.S);
-    exitsRaw = mphSpec.exit;
-    if isnumeric(exitsRaw)
-        % jsondecode collapses equally-sized vectors into a (K x h) array
-        Kmarks = size(exitsRaw, 1);
-        exits = cell(1, Kmarks);
-        for km = 1:Kmarks
-            exits{km} = reshape(exitsRaw(km, :), [], 1);
-        end
-    else
-        if ~iscell(exitsRaw), exitsRaw = num2cell(exitsRaw); end
-        exits = cell(1, numel(exitsRaw));
-        for km = 1:numel(exitsRaw)
-            exits{km} = reshape(json2mat(exitsRaw{km}), [], 1);
-        end
-    end
-    dist = MPH(mphAlpha(:)', mphS, exits);
-    return;
-end
-
-% Marked MAP representation: {D0, per-mark D1k}; the aggregate D1 is
-% rebuilt by the MarkedMAP constructor (K == length(D)-1 form)
-if isfield(d, 'mmap') && ~isempty(d.mmap)
-    mmapSpec = d.mmap;
-    D0 = mmapSpec.D0;
-    d1k = mmapSpec.D1k;
-    if isnumeric(d1k)
-        % jsondecode collapses equally-sized matrices into an ND array:
-        % (K x n x n) with marks along the first dimension
-        Kmarks = size(d1k, 1);
-        Dcell = cell(1, 1 + Kmarks);
-        Dcell{1} = D0;
-        for km = 1:Kmarks
-            Dcell{1+km} = squeeze(d1k(km, :, :));
-        end
-    else
-        if ~iscell(d1k), d1k = num2cell(d1k); end
-        Dcell = [{D0}, d1k(:)'];
-    end
-    dist = MarkedMAP(Dcell, numel(Dcell)-1);
-    return;
-end
-
-% Fit specification
-if isfield(d, 'fit') && ~isempty(d.fit)
-    fit = d.fit;
-    method = fit.method;
-    switch method
-        case 'fitMean'
-            m = fit.mean;
-            switch dtype
-                case 'Exp'
-                    dist = Exp(1.0 / m);
-                case 'Det'
-                    dist = Det(m);
-                otherwise
-                    dist = Exp(1.0 / m);
-            end
-            return;
-        case 'fitMeanAndSCV'
-            m = fit.mean;
-            scv = fit.scv;
-            switch dtype
-                case 'Erlang'
-                    dist = Erlang.fitMeanAndSCV(m, scv);
-                case 'HyperExp'
-                    dist = HyperExp.fitMeanAndSCV(m, scv);
-                otherwise
-                    dist = Exp(1.0 / m);
-            end
-            return;
-        case 'fitMeanAndOrder'
-            m = fit.mean;
-            order = fit.order;
-            switch dtype
-                case 'Erlang'
-                    dist = Erlang.fitMeanAndOrder(m, order);
-                otherwise
-                    dist = Exp(1.0 / m);
-            end
-            return;
-    end
-end
-
-% Unrecognized type: rebuild an APH matching the writer's fallback mean/SCV, warn -- see _kb/09-ldes-and-cache.md
-if isfield(d, 'params') && isfield(d.params, 'mean') && isfield(d.params, 'scv')
-    line_warning(mfilename, sprintf(['Distribution type "%s" is not supported on load; ' ...
-        'reconstructing an APH fitted to its mean and SCV.\n'], dtype));
-    dist = APH.fitMeanAndSCV(d.params.mean, d.params.scv);
-    return;
-end
-if isfield(d, 'params') && isfield(d.params, 'mean')
-    line_warning(mfilename, sprintf(['Distribution type "%s" is not supported on load and ' ...
-        'carries no SCV; reconstructing an Exp with its mean.\n'], dtype));
-    dist = Exp(1.0 / d.params.mean);
-    return;
-end
-line_error(mfilename, sprintf(['Distribution type "%s" is not supported on load and carries ' ...
-    'no moments to fit.'], dtype));
-end
-
-
 % =========================================================================
 %  Routing parser (handles comma keys in JSON)
 % =========================================================================
-
-function tmpl = prior_slot_subst(tmpl, slots, theta)
-% Place the Prior parameter into the slots of a factory template distribution.
-%
-% The twin of prior_factory2json in linemodel_save: the template carries the
-% constant parameters as probed and each named slot is overwritten with theta,
-% so json2dist rebuilds the alternative the MATLAB factory handle would return.
-if ~isfield(tmpl, 'params')
-    line_error(mfilename, 'A continuous Prior factory template carries a "params" object');
-end
-for i = 1:numel(slots)
-    slot = slots{i};
-    if ~isfield(tmpl.params, slot)
-        line_error(mfilename, sprintf(['A continuous Prior factory names "%s" as a parameter ' ...
-            'slot, but the template has no such parameter'], slot));
-    end
-    tmpl.params.(slot) = theta;
-end
-end
 
 function entries = parse_routing_keys(rawJson, class_map, node_map)
 % Parse routing matrix from raw JSON text to handle keys with commas.
@@ -2932,6 +2121,33 @@ end
 %  Helper functions
 % =========================================================================
 
+function apply_pools(elem, pools)
+% APPLY_POOLS(ELEM, POOLS) replays the serverTypes of a Task or Host from the
+% wire. Operands are names, resolved by getStruct, so they need not exist yet.
+if isempty(pools)
+    return
+end
+if isstruct(pools)
+    pools = num2cell(pools);
+elseif ~iscell(pools)
+    pools = {pools};
+end
+for k = 1:length(pools)
+    pj = pools{k};
+    ops = pj.operands;
+    if ischar(ops)
+        ops = {ops};
+    elseif isstring(ops)
+        ops = cellstr(ops);
+    end
+    rate = 1;
+    if isfield(pj, 'rate')
+        rate = pj.rate;
+    end
+    elem.addServerType(ServerType(pj.name, pj.count, ops(:)', rate));
+end
+end
+
 function apply_lincon(elem, rows)
 % APPLY_LINCON(ELEM, ROWS) replays admission constraint rows from the wire onto
 % a Task or Host. Rows name their operands, so no column order is assumed and
@@ -2956,28 +2172,6 @@ for r = 1:length(rows)
 end
 end
 
-function id = str_to_sched_id(str)
-% Map a wire scheduling enum name to a SchedStrategy numeric ID.
-%
-% SchedStrategy.fromText case-folds and resolves the FCFSPRIO/HOL, LAS/FB and
-% SET/SETF aliases, and errors on an unknown name. Do not reintroduce a
-% hand-rolled whitelist here: the previous one covered 23 of 40 strategies,
-% silently degraded the rest to FCFS, and lacked the PAS/OI cases that
-% linemodel_save itself emits.
-if iscell(str)
-    str = str{1};
-end
-switch upper(str)
-    case 'RAND'
-        % Legacy alias kept for files written before SIRO was named: JMT calls
-        % the same discipline "RAND". Not a SchedStrategy.fromText case.
-        id = SchedStrategy.SIRO;
-    otherwise
-        id = SchedStrategy.fromText(lower(char(str)));
-end
-end
-
-
 function id = str_to_depdisc(str)
 % Map a departure discipline name to a DepartureDiscipline numeric ID. Matched
 % case-insensitively, as the JAR reader does.
@@ -2985,7 +2179,7 @@ switch lower(char(str))
     case 'normal', id = DepartureDiscipline.NORMAL;
     case 'fifo',   id = DepartureDiscipline.FIFO;
     otherwise
-        line_error(mfilename, sprintf('Unrecognized departure discipline "%s".', str));
+        line_error('LINE:input:Format', mfilename, sprintf('Unrecognized departure discipline "%s".', str));
 end
 end
 
@@ -2997,23 +2191,7 @@ switch lower(char(str))
     case 'balking',  id = ImpatienceType.BALKING;
     case 'retrial',  id = ImpatienceType.RETRIAL;
     otherwise
-        line_error(mfilename, sprintf('Unrecognized impatience type "%s".', str));
-end
-end
-
-
-function id = str_to_repl_id(str)
-% Map replacement strategy string to ReplacementStrategy numeric ID.
-switch upper(str)
-    case 'LRU',   id = ReplacementStrategy.LRU;
-    case 'FIFO',  id = ReplacementStrategy.FIFO;
-    case 'RR',    id = ReplacementStrategy.RR;
-    case 'SFIFO', id = ReplacementStrategy.SFIFO;
-    case 'HLRU',  id = ReplacementStrategy.HLRU;
-    case 'CLIMB', id = ReplacementStrategy.CLIMB;
-    case 'QLRU',  id = ReplacementStrategy.QLRU;
-    otherwise
-        line_error(mfilename, sprintf('Unrecognized replacement strategy "%s".', str));
+        line_error('LINE:input:Format', mfilename, sprintf('Unrecognized impatience type "%s".', str));
 end
 end
 
@@ -3047,59 +2225,6 @@ end
 end
 
 
-function m = json2mat(arr)
-% Convert a JSON 2D array to a numeric matrix. jsondecode returns a numeric
-% matrix for a rectangular array of numbers, but a cell array of row vectors
-% when the rows differ in length or when the array was written through a cell
-% wrapper.
-if iscell(arr)
-    m = cell2mat(cellfun(@(r) double(r(:)'), arr(:), 'UniformOutput', false));
-else
-    m = double(arr);
-end
-end
-
-function c = json2matcell(arr)
-% Convert a JSON array of 2D matrices (which jsondecode returns as a cell
-% array of matrices, or collapses into a 3D numeric array when all matrices
-% have equal size) into a cell array of 2D matrices.
-if iscell(arr)
-    c = cell(1, numel(arr));
-    for ci = 1:numel(arr)
-        m = arr{ci};
-        if iscell(m) % array of row arrays (ragged rows)
-            c{ci} = cell2mat(cellfun(@(r) r(:)', m(:), 'UniformOutput', false));
-        else
-            c{ci} = m;
-        end
-    end
-elseif ndims(arr) == 3
-    c = cell(1, size(arr, 1));
-    for ci = 1:size(arr, 1)
-        c{ci} = squeeze(arr(ci, :, :));
-    end
-elseif ismatrix(arr)
-    c = {arr}; % single matrix
-else
-    c = {};
-end
-end
-
-function c = cellify_string_array(arr)
-% Convert a JSON string array (which may be decoded as a char, cell, or
-% struct array) into a cell array of character vectors.
-if ischar(arr)
-    c = {arr};
-elseif isstring(arr)
-    c = cellstr(arr);
-elseif iscell(arr)
-    c = arr;
-else
-    % jsondecode can return a struct array or char matrix for string arrays
-    c = cellstr(arr);
-end
-end
-
 function v = oi_cutoffs_vec(c)
 % Decode the oiCutoffs array. The writer wraps it in a cell so that a
 % single-class model still encodes as a JSON array rather than a bare scalar.
@@ -3129,7 +2254,7 @@ for i = 1:numel(fn)
     if K == 0
         K = numel(n);
     end
-    map(cd_state_key(n)) = double(tblStruct.(nm));
+    map(linemodel.cd_state_key(n)) = double(tblStruct.(nm));
 end
 muFun = @(c) oi_table_eval(c, map, cutoffs, K);
 end
@@ -3151,7 +2276,7 @@ if sum(cnt) == 0
     rate = 0;   % the empty state is omitted from the table: an idle queue
     return;
 end
-k = cd_state_key(cnt);
+k = linemodel.cd_state_key(cnt);
 if isKey(map, k)
     rate = map(k);
 else
@@ -3173,7 +2298,7 @@ for i = 1:numel(fn)
     parts = strsplit(nm(2:end), '_');   % drop the 'x' prefix jsondecode prepends
     n = cellfun(@str2double, parts);
     v = double(tblStruct.(nm));
-    map{cd_state_key(n)} = v(:)';
+    map{linemodel.cd_state_key(n)} = v(:)';
 end
 beta = @(ni) cd_table_eval(ni, map, cutoffs);
 end
@@ -3202,7 +2327,7 @@ end
 
 cuts = zeros(1,P);
 if isfield(gdep, 'cutoffs')
-    cv = double(cell2mat_or_vec(gdep.cutoffs));
+    cv = double(linemodel.cell2mat_or_vec(gdep.cutoffs));
     cuts = round(cv(:)');
 end
 if isfield(gdep, 'cutoff') && ~isempty(gdep.cutoff)
@@ -3215,16 +2340,16 @@ for i = 1:numel(fn)
     nm = fn{i};
     parts = strsplit(nm(2:end), '_');   % drop the 'x' prefix jsondecode prepends
     c = cellfun(@str2double, parts);
-    v = double(cell2mat_or_vec(gdep.scaling.(nm)));
+    v = double(linemodel.cell2mat_or_vec(gdep.scaling.(nm)));
     if P == 0
         map{'0'} = v(:)';
     else
-        map{cd_state_key(c)} = v(:)';
+        map{linemodel.cd_state_key(c)} = v(:)';
     end
 end
 
 if isfield(gdep, 'peak') && ~isempty(gdep.peak)
-    pv = double(cell2mat_or_vec(gdep.peak));
+    pv = double(linemodel.cell2mat_or_vec(gdep.peak));
     peak = reshape(pv(:), K, M)';
 else
     peak = ones(M,K);
@@ -3244,75 +2369,12 @@ else
     end
     c(c < 0) = 0;
     c = min(c, cuts);
-    key = cd_state_key(c);
+    key = linemodel.cd_state_key(c);
 end
 if isKey(map, key)
     v = reshape(map{key}(:), K, M)';
 else
     v = ones(M,K);
-end
-end
-
-function k = cd_state_key(n)
-k = strjoin(arrayfun(@(x) sprintf('%d', x), n(:)', 'UniformOutput', false), ',');
-end
-
-function g = firingdep_table_to_handle(frm, node_map, class_map)
-% Rebuild the firing-rate dependence handle g(M) from the materialized lattice
-% written by FIRINGMOD_SCALING_TABLE (linemodel_save). M is the node-indexed
-% marking matrix; the enabling (place,class) slots are read off, clamped to the
-% cutoffs, and the tabulated multiplier is looked up (default 1 outside range).
-g = [];
-if ~isfield(frm, 'slots') || ~isfield(frm, 'scaling'), return; end
-slotsData = frm.slots;
-if isstruct(slotsData), slotsData = num2cell(slotsData); end
-slotIdx = zeros(numel(slotsData), 2);
-for s = 1:numel(slotsData)
-    sm = slotsData{s};
-    if ~isKey(node_map, sm.node) || ~isKey(class_map, sm.class), return; end
-    slotIdx(s,:) = [node_map{sm.node}.index, class_map{sm.class}.index];
-end
-cutoffs = [];
-if isfield(frm, 'cutoffs')
-    cutoffs = double(cell2mat_or_vec(frm.cutoffs));
-end
-map = configureDictionary('string','cell');
-fn = fieldnames(frm.scaling);
-for i = 1:numel(fn)
-    nm = fn{i};
-    parts = strsplit(nm(2:end), '_');   % drop the 'x' prefix jsondecode prepends
-    c = cellfun(@str2double, parts);
-    map{cd_state_key(c)} = double(frm.scaling.(nm));
-end
-g = @(M) firingdep_table_eval(M, slotIdx, map, cutoffs);
-end
-
-function v = firingdep_table_eval(M, slotIdx, map, cutoffs)
-P = size(slotIdx, 1);
-c = zeros(1, P);
-for s = 1:P
-    c(s) = round(M(slotIdx(s,1), slotIdx(s,2)));
-end
-c(c < 0) = 0;
-if ~isempty(cutoffs)
-    m = min(numel(c), numel(cutoffs));
-    c(1:m) = min(c(1:m), cutoffs(1:m));
-end
-k = cd_state_key(c);
-if isKey(map, k)
-    v = map{k};
-else
-    v = 1;   % a marking absent from the table is neutral (no dependence)
-end
-end
-
-function v = cell2mat_or_vec(x)
-% jsondecode yields a numeric column for a homogeneous array but a cell when the
-% writer emitted num2cell; normalize both to a row vector.
-if iscell(x)
-    v = cell2mat(x(:)');
-else
-    v = double(x(:)');
 end
 end
 
@@ -3323,7 +2385,7 @@ if ~isempty(cutoffs)
     m = min(numel(n), numel(cutoffs));
     n(1:m) = min(n(1:m), cutoffs(1:m));
 end
-k = cd_state_key(n);
+k = linemodel.cd_state_key(n);
 if isKey(map, k)
     v = map{k};
 else
@@ -3331,113 +2393,6 @@ else
 end
 end
 
-
-function blocks = json2markbatchcellseq(raw)
-% BLOCKS = JSON2MARKBATCHCELLSEQ(RAW)
-% The MARK-MAJOR, then BATCH, then SEGMENT nesting of a batch marked schedule.
-% Only the OUTER mark level is peeled here: what remains under one mark is an
-% array over BATCH SIZES of an array over SEGMENTS, which is structurally the
-% same shape json2markcellseq already reads, so the four collapsed layouts
-% jsondecode can produce are handled there once rather than twice.
-% Returns a 1-by-K cell of 1-by-B cells of 1-by-n cells.
-%
-% reshape, never squeeze, to peel the mark: with one batch size or one segment
-% squeeze would drop that axis too and the blocks would come back a level short.
-if iscell(raw)
-    blocks = cell(1, numel(raw));
-    for c = 1:numel(raw)
-        blocks{c} = json2markcellseq(raw{c});
-    end
-elseif isnumeric(raw) && ndims(raw) == 5
-    % (K x B x n x h x h)
-    blocks = cell(1, size(raw,1));
-    for c = 1:size(raw,1)
-        blocks{c} = json2markcellseq(reshape(raw(c,:,:,:,:), size(raw,2), size(raw,3), size(raw,4), size(raw,5)));
-    end
-elseif isnumeric(raw) && ndims(raw) == 4
-    % (K x B x n x h): one-row segments
-    blocks = cell(1, size(raw,1));
-    for c = 1:size(raw,1)
-        blocks{c} = json2markcellseq(reshape(raw(c,:,:,:), size(raw,2), size(raw,3), size(raw,4)));
-    end
-elseif isnumeric(raw) && ndims(raw) == 3
-    % (K x B x n) of SCALARS: a one-phase schedule arrives fully flattened.
-    blocks = cell(1, size(raw,1));
-    for c = 1:size(raw,1)
-        blocks{c} = json2markcellseq(reshape(raw(c,:,:), size(raw,2), size(raw,3)));
-    end
-else
-    line_error(mfilename, 'json2markbatchcellseq: unrecognised batch marked segment array layout');
-end
-end
-
-function marks = json2markcellseq(raw)
-% MARKS = JSON2MARKCELLSEQ(RAW)
-% The MARK-MAJOR nesting of a marked schedule: an array over MARKS of an array
-% over SEGMENTS. Each mark's inner array goes through json2matcellseq, so the
-% collapsed layouts jsondecode produces for equally-shaped segments are handled
-% there once rather than twice. Returns a 1-by-K cell of 1-by-n cells.
-if iscell(raw)
-    marks = cell(1, numel(raw));
-    for c = 1:numel(raw)
-        marks{c} = json2matcellseq(raw{c});
-    end
-elseif isnumeric(raw) && ndims(raw) == 4
-    % (K x n x h x h): marks outermost, then segments
-    marks = cell(1, size(raw,1));
-    for c = 1:size(raw,1)
-        marks{c} = json2matcellseq(squeeze(raw(c,:,:,:)));
-    end
-elseif isnumeric(raw) && ndims(raw) == 3
-    % (K x n x h): one-row segments, e.g. the exit vectors of an MPHt
-    marks = cell(1, size(raw,1));
-    for c = 1:size(raw,1)
-        marks{c} = json2matcellseq(squeeze(raw(c,:,:)));
-    end
-elseif isnumeric(raw) && ismatrix(raw)
-    % (K x n) of SCALARS: jsondecode collapses a 1-by-1 segment matrix to a bare
-    % number, so a one-phase marked schedule arrives fully flattened. The outer
-    % dimension is always the mark count, so row c holds mark c's n segments and
-    % each entry is a 1-by-1 matrix. json2matcellseq cannot be reused here: given
-    % a row it would read the whole row as ONE segment.
-    marks = cell(1, size(raw,1));
-    for c = 1:size(raw,1)
-        segs = cell(1, size(raw,2));
-        for k = 1:size(raw,2)
-            segs{k} = raw(c,k);
-        end
-        marks{c} = segs;
-    end
-else
-    line_error(mfilename, 'json2markcellseq: unrecognised marked segment array layout');
-end
-end
-
-
-function segs = json2matcellseq(raw)
-% SEGS = JSON2MATCELLSEQ(RAW)
-% A JSON array of matrices decodes either as a cell of rows or, when every
-% segment has the same shape, as one numeric array with the segment on the first
-% dimension. Normalise both to a 1-by-n cell of matrices.
-if iscell(raw)
-    segs = cell(1, numel(raw));
-    for k = 1:numel(raw)
-        segs{k} = json2mat(raw{k});
-    end
-elseif isnumeric(raw) && ndims(raw) == 3
-    segs = cell(1, size(raw,1));
-    for k = 1:size(raw,1)
-        segs{k} = squeeze(raw(k,:,:));
-    end
-elseif isnumeric(raw)
-    segs = cell(1, size(raw,1));
-    for k = 1:size(raw,1)
-        segs{k} = raw(k,:);
-    end
-else
-    line_error(mfilename, 'json2matcellseq: unrecognised segment array layout');
-end
-end
 
 function quorum = andjoin_quorum(pd)
 % QUORUM = ANDJOIN_QUORUM(PD) AND-join quorum from a precedence's preParams: a one-element array, else none ([])

@@ -23,7 +23,7 @@ function RD = getCdfRespTLN(self)
 % All rights reserved.
 
 if ~isa(self.model, 'LayeredNetwork')
-    line_error(mfilename, ['getCdfRespTLN requires a LayeredNetwork; this solver holds a ' ...
+    line_error('LINE:unsupported:Structure', mfilename, ['getCdfRespTLN requires a LayeredNetwork; this solver holds a ' ...
         'Network, whose response times are indexed by (station, class). Use getCdfRespT.']);
 end
 

@@ -22,7 +22,7 @@ function [T,Q,U,B] = pfqn_lcfsqn_mva(alpha, beta, N)
 % [T,Q,U,B] = PFQN_LCFSQN_MVA(ALPHA, BETA, N)
 % Mean Value Analysis for multiclass LCFS queueing networks
 %
-% This function computes performance metrics for a 2-station closed
+% Computes performance metrics for a 2-station closed
 % queueing network with:
 %   - Station 1: LCFS (Last-Come-First-Served, non-preemptive)
 %   - Station 2: LCFS-PR (LCFS with Preemption-Resume)

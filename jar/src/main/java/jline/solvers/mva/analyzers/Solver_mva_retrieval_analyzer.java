@@ -19,7 +19,8 @@ import jline.util.matrix.Matrix;
 /**
  * Approximate analysis of a delayed-hit (retrieval-system) cache via the FPI
  * algorithms Retrieval_fpi (hit/miss/delayed-hit) and Retrieval_fpi_latency
- * (expected latency Z). Port of matlab/src/solvers/MVA/solver_mva_retrieval_analyzer.m.
+ * (expected latency Z, averaged over all read requests, hits waiting 0). Port of
+ * matlab/src/solvers/MVA/solver_mva_retrieval_analyzer.m.
  */
 public final class Solver_mva_retrieval_analyzer {
     private Solver_mva_retrieval_analyzer() {}
@@ -98,7 +99,7 @@ public final class Solver_mva_retrieval_analyzer {
         int sourceStation = sourceNode >= 0 ? (int) sn.nodeToStation.get(sourceNode) : -1;
         if (sourceStation >= 0) for (int k = 0; k < K; k++) { double rt = sn.rates.get(sourceStation, k); if (!Double.isNaN(rt)) TN.set(sourceStation, k, rt); }
 
-        Solver_nc_retrieval_analyzer.setStationMetrics(sn, in, mm.pdh, mm.pmiss, QN, UN, RN, TN);
+        Solver_nc_retrieval_analyzer.setStationMetrics(sn, in, mm.pdh, mm.pmiss, QN, UN, RN, TN, AN);
 
         res.QN = QN; res.UN = UN; res.RN = RN; res.TN = TN; res.CN = CN; res.XN = XN; res.AN = AN; res.WN = WN;
         res.method = "fpi";

@@ -101,7 +101,7 @@ classdef Queue < ServiceStation
                         case SchedStrategy.POLLING
                             self.server = PollingServer(classes);
                         otherwise
-                            line_error(mfilename,sprintf('The specified scheduling strategy (%s) is unsupported.',schedStrategy));
+                            line_error('LINE:unsupported:Scheduling', mfilename,sprintf('The specified scheduling strategy (%s) is unsupported.',schedStrategy));
                     end
                     % schedPolicy is NOT decided here: SchedStrategyType.getTypeId owns the
                     % classification and this switch owns only the server. They were two
@@ -195,10 +195,10 @@ classdef Queue < ServiceStation
                 % OI is PAS with an all-zero swap graph; a zero graph is a
                 % consistent no-op, only a nonzero graph is rejected.
                 if any(graph(:) ~= 0)
-                    line_error(mfilename, 'setSwapGraph is not applicable to OI (order-independent) queues; their swap graph is always zero. Use SchedStrategy.PAS to configure a non-trivial swap graph.');
+                    line_error('LINE:input:Argument', mfilename, 'setSwapGraph is not applicable to OI (order-independent) queues; their swap graph is always zero. Use SchedStrategy.PAS to configure a non-trivial swap graph.');
                 end
             elseif SchedStrategy.toId(self.schedStrategy) ~= SchedStrategy.PAS
-                line_error(mfilename, 'setSwapGraph is only applicable to PAS (pass-and-swap) queues.');
+                line_error('LINE:input:Argument', mfilename, 'setSwapGraph is only applicable to PAS (pass-and-swap) queues.');
             end
             K = length(self.model.getClasses());
             if size(graph,1) ~= K || size(graph,2) ~= K
@@ -230,13 +230,13 @@ classdef Queue < ServiceStation
             % and does not support per-class service distributions.
 
             if SchedStrategy.toId(self.schedStrategy) ~= SchedStrategy.PAS && SchedStrategy.toId(self.schedStrategy) ~= SchedStrategy.OI
-                line_error(mfilename, 'setServiceRateFunction is only applicable to PAS (pass-and-swap) and OI (order-independent) queues.');
+                line_error('LINE:input:Argument', mfilename, 'setServiceRateFunction is only applicable to PAS (pass-and-swap) and OI (order-independent) queues.');
             end
             if ~isa(muFun, 'function_handle')
-                line_error(mfilename, 'PAS queues require a service rate function handle mu(c); per-class service distributions are not supported. Use setService(@(c) ...).');
+                line_error('LINE:input:Argument', mfilename, 'PAS queues require a service rate function handle mu(c); per-class service distributions are not supported. Use setService(@(c) ...).');
             end
             if ~isempty(self.obj)
-                line_error(mfilename, 'PAS scheduling is currently supported only in the MATLAB-native codebase.');
+                line_error('LINE:unsupported:SchedStrategy_PAS', mfilename, 'PAS scheduling is currently supported only in the MATLAB-native codebase.');
             end
             self.svcRateFun = muFun;
             % Derive a representative per-class rate mu([r]) (single class-r job)
@@ -504,7 +504,7 @@ classdef Queue < ServiceStation
                 case {SchedStrategy.PS, SchedStrategy.FCFS, SchedStrategy.DPS}
                     setLimitedLoadDependence(self, alpha);
                 otherwise
-                    line_error(mfilename,'Load-dependence supported only for processor sharing (PS), discriminatory processor sharing (DPS) and first-come first-serve (FCFS) stations.');
+                    line_error('LINE:unsupported:LoadDependence', mfilename,'Load-dependence supported only for processor sharing (PS), discriminatory processor sharing (DPS) and first-come first-serve (FCFS) stations.');
             end
         end
 
@@ -520,7 +520,7 @@ classdef Queue < ServiceStation
                 case {SchedStrategy.PS, SchedStrategy.FCFS}
                     setLimitedClassDependence(self, beta, peakRatePerClass);
                 otherwise
-                    line_error(mfilename,'Class-dependence supported only for processor sharing (PS) and first-come first-serve (FCFS) stations.');
+                    line_error('LINE:unsupported:ClassDependence', mfilename,'Class-dependence supported only for processor sharing (PS) and first-come first-serve (FCFS) stations.');
             end
         end
 
@@ -540,7 +540,7 @@ classdef Queue < ServiceStation
                 case {SchedStrategy.PS, SchedStrategy.FCFS}
                     setLimitedJointDependence(self, eta, peakRatePerClass);
                 otherwise
-                    line_error(mfilename,'Joint-dependence supported only for processor sharing (PS) and first-come first-serve (FCFS) stations.');
+                    line_error('LINE:unsupported:JointDependence', mfilename,'Joint-dependence supported only for processor sharing (PS) and first-come first-serve (FCFS) stations.');
             end
         end
 
@@ -682,10 +682,13 @@ classdef Queue < ServiceStation
                 self.serviceProcess{c} = distribution;
                 % Update cached procid if struct exists to avoid stale values
                 % This is needed because we don't invalidate hasStruct for performance
-                if self.model.hasStruct && ~isempty(self.model.sn)
+                % hasStruct implies a built sn, and reading the whole sn property costs ~1 ms on a large model (its
+                % sn.sync Event objects are copied out), so it is not read here (_kb/11 gotchas)
+                if self.model.hasStruct
                     ist = self.model.getStationIndex(self);
                     procTypeId = ProcessType.toId(ProcessType.fromText(builtin('class', distribution)));
                     self.model.sn.procid(ist, c) = procTypeId;
+                    self.model.ratesDirty = true;
                 end
             else
                 self.obj.setService(class.obj, distribution.obj, weight);
@@ -822,7 +825,7 @@ classdef Queue < ServiceStation
             if isa(distribution, 'BMAP') || isa(distribution, 'MAP') || isa(distribution, 'DMAP') || isa(distribution, 'MMPP2') ...
                     || isa(distribution, 'MAPt') || isa(distribution, 'PHt') ...
                     || isa(distribution, 'MMAPt') || isa(distribution, 'MPHt') || isa(distribution, 'BMMAPt')
-                line_error(mfilename, ['Modulated processes (BMAP, MAP, DMAP, MMPP2) and schedule-bearing ones ' ...
+                line_error('LINE:unsupported:Reneging', mfilename, ['Modulated processes (BMAP, MAP, DMAP, MMPP2) and schedule-bearing ones ' ...
                     '(MAPt, PHt, MMAPt, MPHt, BMMAPt) are not supported for patience distributions.']);
             end
 
@@ -834,6 +837,10 @@ classdef Queue < ServiceStation
             % Only RENEGING is currently supported
             if impatienceType == ImpatienceType.BALKING
                 line_error(mfilename, 'BALKING impatience type is not yet supported. Use ImpatienceType.RENEGING.');
+            end
+
+            if impatienceType == ImpatienceType.RENEGING && isa(class, 'ClosedClass')
+                closedRenegingRefusal(class.name, sprintf(' at queue "%s"', self.name));
             end
 
             if distribution.isImmediate()
@@ -890,7 +897,7 @@ classdef Queue < ServiceStation
             if isempty(self.obj)
                 % MATLAB native implementation - store as a scheduling parameter
                 if SchedStrategy.toId(self.schedStrategy) ~= SchedStrategy.LPS
-                    line_warning(mfilename, 'setLimit is only applicable to LPS (Least Progress Scheduling) queues.');
+                    line_warning(mfilename, 'setLimit is only applicable to LPS (Limited Processor Sharing) queues.');
                     return;
                 end
                 % Store limit in schedStrategyPar (use index 0 for queue-level parameter)
@@ -901,7 +908,7 @@ classdef Queue < ServiceStation
             else
                 % JavaNative implementation
                 if SchedStrategy.toId(self.schedStrategy) ~= SchedStrategy.LPS
-                    line_warning(mfilename, 'setLimit is only applicable to LPS (Least Progress Scheduling) queues.');
+                    line_warning(mfilename, 'setLimit is only applicable to LPS (Limited Processor Sharing) queues.');
                     return;
                 end
                 self.obj.setLimit(limit);
@@ -1103,7 +1110,7 @@ classdef Queue < ServiceStation
             if isa(delayDistribution, 'BMAP') || isa(delayDistribution, 'MAP') || isa(delayDistribution, 'DMAP') || isa(delayDistribution, 'MMPP2') ...
                     || isa(delayDistribution, 'MAPt') || isa(delayDistribution, 'PHt') ...
                     || isa(delayDistribution, 'MMAPt') || isa(delayDistribution, 'MPHt') || isa(delayDistribution, 'BMMAPt')
-                line_error(mfilename, ['Modulated processes (BMAP, MAP, DMAP, MMPP2) and schedule-bearing ones ' ...
+                line_error('LINE:unsupported:Retrial', mfilename, ['Modulated processes (BMAP, MAP, DMAP, MMPP2) and schedule-bearing ones ' ...
                     '(MAPt, PHt, MMAPt, MPHt, BMMAPt) are not supported for retrial delay distributions.']);
             end
 
@@ -1202,7 +1209,7 @@ classdef Queue < ServiceStation
                 end
                 self.orbitMaxJobs(c) = maxOrbit;
             elseif policy ~= RetrialPolicy.LINEAR || maxOrbit ~= -1
-                line_error(mfilename, 'Retrial policies and finite orbits are not supported over the JLINE bridge.');
+                line_error('LINE:unsupported:Backend', mfilename, 'Retrial policies and finite orbits are not supported over the JLINE bridge.');
             end
         end
 
@@ -1269,7 +1276,7 @@ classdef Queue < ServiceStation
                 line_error(mfilename, 'setBreakdown requires a failure and a repair Distribution.');
             end
             if ~isa(failureDistribution, 'Exp') || ~isa(repairDistribution, 'Exp')
-                line_error(mfilename, sprintf(['Station ''%s'': only exponential failure and repair distributions are ' ...
+                line_error('LINE:unsupported:Breakdown', mfilename, sprintf(['Station ''%s'': only exponential failure and repair distributions are ' ...
                     'supported by setBreakdown. A non-exponential failure or repair process needs its own phase in the ' ...
                     'joint chain, which is not implemented; use an Environment ensemble for that case.'], self.getName()));
             end
@@ -1291,7 +1298,7 @@ classdef Queue < ServiceStation
                 if isempty(downServiceDistribution)
                     self.obj.setBreakdown(failureDistribution.obj, repairDistribution.obj);
                 elseif iscell(downServiceDistribution)
-                    line_error(mfilename, 'Per-class down-service distributions are not supported over the JLINE bridge.');
+                    line_error('LINE:unsupported:Backend', mfilename, 'Per-class down-service distributions are not supported over the JLINE bridge.');
                 else
                     self.obj.setBreakdown(failureDistribution.obj, repairDistribution.obj, downServiceDistribution.obj);
                 end
@@ -1373,7 +1380,7 @@ classdef Queue < ServiceStation
             if isa(distribution, 'BMAP') || isa(distribution, 'MAP') || isa(distribution, 'DMAP') || isa(distribution, 'MMPP2') ...
                     || isa(distribution, 'MAPt') || isa(distribution, 'PHt') ...
                     || isa(distribution, 'MMAPt') || isa(distribution, 'MPHt') || isa(distribution, 'BMMAPt')
-                line_error(mfilename, ['Modulated processes (BMAP, MAP, DMAP, MMPP2) and schedule-bearing ones ' ...
+                line_error('LINE:unsupported:Retrial', mfilename, ['Modulated processes (BMAP, MAP, DMAP, MMPP2) and schedule-bearing ones ' ...
                     '(MAPt, PHt, MMAPt, MPHt, BMMAPt) are not supported for orbit impatience distributions.']);
             end
 
@@ -1670,8 +1677,6 @@ classdef Queue < ServiceStation
             % service time distribution for a specific job class when served
             % by a specific server type.
             %
-            % @param jobClass The JobClass object
-            % @param serverType The ServerType object
             % @param distribution The service time Distribution
 
             if isempty(jobClass)
@@ -1759,8 +1764,6 @@ classdef Queue < ServiceStation
             % distribution = GETHETEROSERVICE(jobClass, serverType) returns the
             % service time distribution for a specific job class and server type.
             %
-            % @param jobClass The JobClass object
-            % @param serverType The ServerType object
             % @return distribution The service time Distribution, or [] if not set
 
             if isempty(self.obj)

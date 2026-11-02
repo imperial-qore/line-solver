@@ -12,6 +12,7 @@ from scipy import linalg
 
 from .base import ContinuousDistribution, Markovian
 from ..api.io.logging import line_warning
+from line_solver.api.io.errors import LineInputError
 
 # see _kb/01-model-classes.md (ME/RAP section) for rationale
 _ME_CHECK_PREC = 1e-14
@@ -207,6 +208,16 @@ def _dominant_eigenvalue(A):
     """Return the eigenvalue of A with the largest (least negative) real part."""
     ev = linalg.eigvals(np.asarray(A, dtype=float))
     return float(np.max(np.real(ev)))
+
+
+def _sub_tolerance_exp(mean):
+    """The fitters' answer to a mean at or below GlobalConstants.FineTol: an exponential of rate 1/mean, or
+    1/Zero for a non-positive mean. A finite rate, as MATLAB APH.m/PH.m and the JAR (see _kb/04-networkstruct.md,
+    APH.m/PH.m sub-tolerance mean handling)."""
+    from ..constants import GlobalConstants  # local: avoids an import cycle
+    from .continuous import Exp
+    mean = float(mean)
+    return Exp(1.0 / (mean if mean > 0 else GlobalConstants.Zero))
 
 
 class PH(ContinuousDistribution, Markovian):
@@ -506,7 +517,7 @@ class APH(PH):
                 e3 = -(2.0 * e1 ** 3 - 3.0 * e1 * e2 - float(skew) * (e2 - e1 ** 2) ** 1.5)
                 alpha, T = APHFrom3Moments([e1, e2, e3])
                 return np.asarray(alpha, dtype=float).ravel(), np.asarray(T, dtype=float)
-            except Exception:
+            except Exception:  # noqa: BLE001, S110 - butools APHFrom3Moments signals infeasible moments with a bare Exception
                 pass  # infeasible moments -> fall back to 2-moment matching
 
         if scv <= 0:
@@ -696,7 +707,9 @@ class APH(PH):
         """
         mean, scv = float(mean), float(scv)
         from ..constants import GlobalConstants  # local: avoids an import cycle
-        if mean > GlobalConstants.FineTol and scv > 0 and scv != 1.0:
+        if mean <= GlobalConstants.FineTol:
+            return _sub_tolerance_exp(mean)
+        if scv > 0 and scv != 1.0:
             # BuTools APHFrom2Moments as the MATLAB copy spells it, operation for operation, so the rates agree to the bit
             e2 = (1.0 + scv) * mean ** 2
             cv2 = e2 / mean ** 2 - 1.0
@@ -733,6 +746,9 @@ class APH(PH):
         Returns:
             APH distribution with given moments.
         """
+        from ..constants import GlobalConstants  # local: avoids an import cycle
+        if float(mean) <= GlobalConstants.FineTol:
+            return _sub_tolerance_exp(mean)
         if skew is None:
             return cls(mean, scv)
         # see _kb/01-model-classes.md (ME/RAP section) for rationale
@@ -743,7 +759,7 @@ class APH(PH):
             e3 = -(2.0 * e1 ** 3 - 3.0 * e1 * e2 - float(skew) * (e2 - e1 ** 2) ** 1.5)
             alpha, T = APHFrom3Moments([e1, e2, e3])
             return cls(np.asarray(alpha, dtype=float).ravel(), np.asarray(T, dtype=float))
-        except Exception:
+        except Exception:  # noqa: BLE001 - butools APHFrom3Moments signals infeasible moments with a bare Exception
             return cls(mean, scv, skew)
 
     # CamelCase alias
@@ -765,11 +781,14 @@ class APH(PH):
         References:
             MATLAB: matlab/src/lang/processes/APH.m (fitRawMoments)
         """
+        from ..constants import GlobalConstants  # local: avoids an import cycle
+        if float(m1) <= GlobalConstants.FineTol:
+            return _sub_tolerance_exp(m1)
         try:
             from ..lib.thirdparty.butools.ph.canonical import APHFrom3Moments
             alpha, T = APHFrom3Moments([float(m1), float(m2), float(m3)])
             return cls(np.asarray(alpha, dtype=float).ravel(), np.asarray(T, dtype=float))
-        except Exception:
+        except Exception:  # noqa: BLE001 - butools APHFrom3Moments signals infeasible moments with a bare Exception
             mean = float(m1)
             var = float(m2) - mean ** 2
             scv = var / (mean ** 2) if mean != 0 else 0.0
@@ -799,7 +818,12 @@ class Coxian(PH):
     """
 
     def __init__(self, means_or_rates: Union[list, np.ndarray],
-                 probs: Optional[Union[list, np.ndarray]] = None):
+                 probs: Optional[Union[list, np.ndarray]] = None, phi1: Optional[float] = None):
+        # Coxian(mu1, mu2, phi1): the two-phase form of MATLAB Coxian.m and Table 3.4
+        if phi1 is not None:
+            if np.size(means_or_rates) != 1 or np.size(probs) != 1:
+                raise ValueError("Coxian(mu1, mu2, phi1) takes three scalars")
+            means_or_rates, probs = [float(np.ravel(means_or_rates)[0]), float(np.ravel(probs)[0])], [float(phi1), 1.0]
         # Flatten 2D column vectors to 1D
         rates = np.array(means_or_rates, dtype=float).flatten()
         n = len(rates)
@@ -1064,18 +1088,35 @@ class MAP(ContinuousDistribution, Markovian):
         """snake_case alias for :meth:`getACF`."""
         return self.getACF(lags)
 
-    def getIDC(self) -> float:
-        """Return the asymptotic index of dispersion for counts (IDC).
+    def getIDC(self, t=None) -> float:
+        """Index of dispersion for counts: asymptotic, or Var[N(t)]/E[N(t)] over a timescale t (MAP.getIDC).
 
         References:
-            api/mam/map_analysis.py (map_idc)
+            api/mam/map_analysis.py (map_idc, map_count_var, map_count_mean)
         """
-        from ..api.mam import map_idc
-        return map_idc(self._D0, self._D1)
+        if t is None:
+            from ..api.mam import map_idc
+            return map_idc(self._D0, self._D1)
+        from ..api.mam.map_analysis import map_count_mean, map_count_var
+        tt = np.atleast_1d(np.asarray(t, dtype=float))
+        idc = np.asarray(map_count_var(self._D0, self._D1, tt), dtype=float).ravel() / \
+            np.asarray(map_count_mean(self._D0, self._D1, tt), dtype=float).ravel()
+        return float(idc[0]) if np.ndim(t) == 0 else idc
 
-    def get_idc(self) -> float:
+    def get_idc(self, t=None) -> float:
         """snake_case alias for :meth:`getIDC`."""
-        return self.getIDC()
+        return self.getIDC(t)
+
+    def getACFDecay(self, interpolated: bool = False):
+        """Asymptotic decay rate of the autocorrelation function (map_gamma2); with interpolated=True the pair
+        (asymptotic, interpolated) as MATLAB [gamma2, gamma] = getACFDecay()."""
+        from ..api.mam.map_analysis import map_gamma, map_gamma2
+        g2 = map_gamma2(self._D0, self._D1)
+        return (g2, map_gamma(self._D0, self._D1)) if interpolated else g2
+
+    def get_acf_decay(self, interpolated: bool = False):
+        """snake_case alias for :meth:`getACFDecay`."""
+        return self.getACFDecay(interpolated)
 
     def getMean(self) -> float:
         """Get the mean inter-arrival time."""
@@ -1410,9 +1451,12 @@ class Cox2(Coxian):
         phi1 = 1.0 - mu21 * e1 + mu21 / mu11
         phi2 = 1.0 - mu22 * e1 + mu22 / mu12
 
-        if 0 <= phi1 <= 1 and mu11 >= 0 and mu21 >= 0:
+        # Rates must be strictly positive: at SCV 1 a branch degenerates to an
+        # exponential with an unreachable zero-rate phase 2 (phi = 1), which
+        # matches no third moment and which the constructor rejects.
+        if 0 <= phi1 <= 1 and mu11 > 0 and mu21 > 0:
             return cls(mu11, mu21, phi1)
-        elif 0 <= phi2 <= 1 and mu12 >= 0 and mu22 >= 0:
+        elif 0 <= phi2 <= 1 and mu12 > 0 and mu22 > 0:
             return cls(mu12, mu22, phi2)
         else:
             line_warning('Cox2.fitCentral',
@@ -1581,14 +1625,14 @@ class MMPP2(MAP):
         if mean <= 0:
             raise ValueError("MMPP2.fit_mean_scv_acf: mean must be positive")
         if scv < 1 - 1e-8:
-            raise ValueError(
+            raise LineInputError(
                 "MMPP2.fit_mean_scv_acf: scv=%g is infeasible, the "
                 "inter-arrival times of an MMPP(2) are over-dispersed "
-                "(scv>=1)." % scv)
+                "(scv>=1)." % scv, error_id='LINE:input:Argument')
         if not (0 <= acf_decay < 1):
-            raise ValueError(
+            raise LineInputError(
                 "MMPP2.fit_mean_scv_acf: acf_decay=%g is infeasible, the "
-                "decay rate of an MMPP(2) lies in [0,1)." % acf_decay)
+                "decay rate of an MMPP(2) lies in [0,1)." % acf_decay, error_id='LINE:input:Argument')
         if abs(scv - 1) <= 1e-8:
             # Poisson boundary: no autocorrelation is representable
             rate = 1.0 / mean
@@ -1875,10 +1919,10 @@ class ME(ContinuousDistribution, Markovian):
         # and the JAR reject.
         alpha_row = self._alpha.reshape(1, n)
         if not _check_me_representation(alpha_row, self._A):
-            raise ValueError(
+            raise LineInputError(
                 "Invalid ME representation: Check that A is square, alpha and A "
                 "have compatible dimensions, all eigenvalues of A have negative "
-                "real parts, and the dominant eigenvalue is real.")
+                "real parts, and the dominant eigenvalue is real.", error_id='LINE:input:Argument')
 
         # see _kb/01-model-classes.md (ME/RAP section) for rationale
         if checkDensity and _butools_settings().checkInput:
@@ -2295,7 +2339,7 @@ class ME(ContinuousDistribution, Markovian):
             A_arr = np.asarray(A)
             return ME(alpha_arr, A_arr)
         except Exception as e:
-            raise ValueError(f"Could not fit ME to moments: {e}")
+            raise ValueError(f"Could not fit ME to moments: {e}") from e
 
     # CamelCase aliases for API compatibility
     fromExp = from_exp
@@ -2488,6 +2532,16 @@ class CME(ME):
         return _cme_representation(order)[2]
 
     @staticmethod
+    def get_supported_orders() -> list:
+        """snake_case alias for :meth:`getSupportedOrders`."""
+        return CME.getSupportedOrders()
+
+    @staticmethod
+    def get_min_scv(order: int) -> float:
+        """snake_case alias for :meth:`getMinSCV`."""
+        return CME.getMinSCV(order)
+
+    @staticmethod
     def fitMeanAndSCV(mean: float, scv: float) -> 'CME':
         """Create the lowest-order CME with the given mean and SCV at most scv.
 
@@ -2539,15 +2593,29 @@ class MarkedMAP(ContinuousDistribution, Markovian):
     - Dk (k >= 1): transitions with arrivals of type k
 
     Args:
-        process: List or array of matrices [D0, D1, D2, ..., Dk].
+        process: List or array of matrices, either the bare form [D0, D11, ..., D1K] or the M3A form
+            [D0, D1, D11, ..., D1K] whose D1 is the aggregate sum_k D1k.
+        K: number of marks, which tells the two forms apart as in MATLAB MarkedMAP(D, K). When omitted the
+            bare form is assumed, and the M3A form is recognised only when the bare reading is not a generator.
     """
 
-    def __init__(self, process: Union[list, np.ndarray]):
+    def __init__(self, process: Union[list, np.ndarray], K: Optional[int] = None):
         super().__init__()
         self._name = 'MarkedMAP'
 
         # Convert to list of numpy arrays
-        self._process = [np.atleast_2d(np.array(m, dtype=float)) for m in process]
+        mats = [np.atleast_2d(np.array(m, dtype=float)) for m in process]
+        if K is not None:
+            K = int(K)
+            if K == len(mats) - 2:
+                mats = [mats[0]] + mats[2:]
+            elif K != len(mats) - 1:
+                raise ValueError("Inconsistency between the number of classes and the number of supplied D matrices.")
+        elif (len(mats) >= 3 and all(m.shape == mats[0].shape for m in mats)
+              and not np.allclose(sum(mats).sum(axis=1), 0, atol=1e-6)
+              and np.allclose(mats[1], sum(mats[2:]), atol=1e-9)):
+            mats = [mats[0]] + mats[2:]
+        self._process = mats
 
         if len(self._process) < 2:
             raise ValueError("MarkedMAP requires at least D0 and D1")
@@ -2860,10 +2928,29 @@ class BMAP(MarkedMAP):
         super().__init__(process)
         self._name = 'BMAP'
 
+    @staticmethod
+    def rand(order: int = 2, maxBatchSize: int = 3, seed: int = None) -> 'BMAP':
+        """A random BMAP with `order` phases and batch sizes 1..maxBatchSize (BMAP.rand).
+
+        The arrival rates of a random MAP of that order are split over the batch sizes with random weights,
+        as MATLAB reads a random MarkedMAP's marks as batch sizes.
+        """
+        if seed is not None:
+            np.random.seed(seed)
+        base = MAP.rand(int(order))
+        D0, D1 = np.asarray(base._D0, dtype=float), np.asarray(base._D1, dtype=float)
+        W = np.random.rand(int(maxBatchSize), *D1.shape)
+        W /= W.sum(axis=0, keepdims=True)
+        return BMAP([D0] + [D1 * W[k] for k in range(int(maxBatchSize))])
+
     @property
     def max_batch_size(self) -> int:
         """Get the maximum batch size."""
         return len(self._process) - 1
+
+    def getMaxBatchSize(self) -> int:
+        """Get the maximum batch size, as the method its siblings getMeanBatchSize/getBatchRates are."""
+        return self.max_batch_size
 
     def getMeanBatchSize(self) -> float:
         """Get the mean batch size."""
@@ -2947,11 +3034,11 @@ class RAP(ContinuousDistribution, Markovian):
         # shapes, so representations whose H0+H1 has nonzero row sums, or whose
         # dominant eigenvalue of H0 is complex, were accepted in Python only.
         if not _check_rap_representation(self._H0, self._H1):
-            raise ValueError(
+            raise LineInputError(
                 "Invalid RAP representation: Check that H0 and H1 are square "
                 "matrices of the same size, H0 + H1 forms a valid infinitesimal "
                 "generator (row sums = 0), all eigenvalues of H0 have negative "
-                "real parts, and the dominant eigenvalue of H0 is real.")
+                "real parts, and the dominant eigenvalue of H0 is real.", error_id='LINE:input:Argument')
 
         # Compute stationary distribution
         self._pi = self._compute_stationary()

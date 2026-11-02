@@ -21,9 +21,7 @@ import jline.util.matrix.Matrix;
  * conservative another grows to match. In MATLAB {@code odeset('NonNegative')}
  * projects the ACCEPTED step, so the excursion is CLAMPED rather than reported --
  * which injects mass, collapses the step size, and leaves the window never
- * returning. One MATLAB suite run sat in {@code test_CQN_Cox_CS_9} for 3h16m and
- * the 2026-08-27 run was killed after {@code test11_interlock_lqnx} had held it
- * for 100 minutes.</p>
+ * returning.</p>
  *
  * <p>THIS PORT CANNOT HANG THE SAME WAY, and the difference is worth stating
  * rather than papering over: the JAR never projects the clamp back into the
@@ -38,7 +36,7 @@ import jline.util.matrix.Matrix;
  * The drift conserves the population of every CLOSED CHAIN exactly, so any
  * deviation is a divergence and nothing else. The tolerance is a generous
  * fraction of that population rather than a numerical tolerance: the
- * integrator's own error is ~1e-4 relative, while the documented excursion
+ * integrator's own error is ~1e-4 relative, while an excursion can
  * reaches 5.2e4 against a true population of 0.05. A closed model whose
  * population has moved by TOL is no longer solving the model, whatever it is
  * converging to.</p>
@@ -47,11 +45,9 @@ import jline.util.matrix.Matrix;
  * whole correctness of this check. {@code sn.njobs(k)} is the population class
  * k STARTS with; class switching then moves jobs between the classes of one
  * chain, so only the chain total is invariant. Watching classes instead
- * condemns every class-switching model out of hand -- measured on
- * {@code cqn_twoclass_hyperl} (313 of 447 accepted states), on
- * {@code init_state_ps} (286 of 310) and on every one of the 162 fluid layers
+ * condemns every class-switching model out of hand, including every fluid layer
  * an LQN builds under the {@code srvn.cs} encoding, where the chain sum never
- * moved at all. A cache model is the same story with the hit/miss classes.</p>
+ * moves at all. A cache model is the same story with the hit/miss classes.</p>
  *
  * <p>A wall-clock budget would have caught the same thing and was rejected: it
  * makes the answer depend on how busy the host is, so the same model would fall

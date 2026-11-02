@@ -23,12 +23,6 @@ public class Mapqn_solution {
     }
 
     /**
-     * Get utilization for queue i, phase k (1-based indices).
-     * Reads the {@code U_i_k} variable populated by the linear-reduction
-     * (LR) bound model, with an {@code e_i_k} fallback for solvers that
-     * use that naming convention.
-     */
-    /**
      * Get utilization for queue i (1-based), aggregated over phases, as written
      * by the QR bound models. The phase-indexed overload below is the LR form.
      */
@@ -36,6 +30,12 @@ public class Mapqn_solution {
         return getVariable("U_" + i);
     }
 
+    /**
+     * Get utilization for queue i, phase k (1-based indices).
+     * Reads the {@code U_i_k} variable populated by the linear-reduction
+     * (LR) bound model, with an {@code e_i_k} fallback for solvers that
+     * use that naming convention.
+     */
     public double getUtilization(int i, int k) {
         double uVar = getVariable("U_" + i + "_" + k);
         if (uVar != 0.0) return uVar;

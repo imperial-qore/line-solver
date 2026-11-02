@@ -139,7 +139,7 @@ inline std::size_t fj_vectmatch(const std::vector<double>& row, const Matrix<dou
             }
         if (hit) return i;
     }
-    throw NumericError("fj_vectmatch: the target phase is not in the phase table, so the "
+    throw NumericError(ErrorKind{"StateSpace"}, "fj_vectmatch: the target phase is not in the phase table, so the "
                        "fork-join state space is not closed under its own transitions");
 }
 

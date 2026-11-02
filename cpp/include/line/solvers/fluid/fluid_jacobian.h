@@ -68,7 +68,8 @@ struct FluidJacobian {
     std::vector<std::string> rhs;              ///< the drift, one expression per variable
     std::vector<std::vector<std::string> > J;  ///< J[i][j] = d f_i / d x_j
     /**
-     * Solutions of f(x) = 0, each a variable -> expression map.
+     * Nonnegative solutions of f(x) = 0 together with the conserved invariants
+     * (`fluid_conservation_constraints`), each a variable -> expression map.
      *
      * EMPTY IS NOT AN ASSERTION THAT NONE EXIST. The backend returns what it
      * solves in closed form, and a system beyond it answers with nothing; that
@@ -132,7 +133,15 @@ inline FluidJacobian fluid_jacobian(const FluidSymSystem& sys,
     std::vector<std::string> want;
     want.push_back("jacobian");
     if (opt.equilibria) want.push_back("equilibria");
-    const sym::FluidODEs odes = engine->fluidODEs(d.rhs, d.vars, want);
+    // Each closed chain's population (and each Source's mass) is conserved by the
+    // drift but invisible to f(x) = 0: without these equations a closed model's
+    // equilibria are a continuum, which the engine returns as a free-parameter
+    // family or, on p-norm radicals, never finishes. A fluid state is a mass, so
+    // only nonnegative roots are asked for.
+    const std::vector<std::string> constraints =
+        opt.equilibria ? fluid_conservation_constraints(sys) : std::vector<std::string>();
+    const sym::FluidODEs odes =
+        engine->fluidODEs(d.rhs, d.vars, want, constraints, std::string("nonnegative"));
 
     if (!odes.hasJacobian)
         throw sym::SymEngineError("fluid_jacobian: backend '" + engine->name() +

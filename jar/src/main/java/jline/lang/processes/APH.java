@@ -45,11 +45,19 @@ public class APH extends Markovian {
         return (Matrix) this.getParam(3).getValue();
     }
 
+    /**
+     * The answer to a sub-tolerance mean: an exponential of rate 1/mean, or 1/Zero for a non-positive mean.
+     * A finite rate, since an infinite one puts -Inf in any generator built from it
+     * (see _kb/04-networkstruct.md, APH.m/PH.m sub-tolerance mean handling).
+     */
+    private static APH subToleranceExp(double mean) {
+        double m = mean > 0 ? mean : GlobalConstants.Zero;
+        return new APH(Matrix.singleton(1.0), Matrix.singleton(-1.0 / m));
+    }
+
     public static APH fit(double mean, double scv, double skew) {
         if (mean <= GlobalConstants.FineTol) {
-            Matrix alpha = new Matrix(1, 1, 1);
-            alpha.set(0, 0, 1.0);
-            return new APH(alpha, Matrix.singleton(Inf));
+            return subToleranceExp(mean);
         } else {
             double e1 = mean;
             double e2 = (1.0 + scv) * e1 * e1;
@@ -62,8 +70,7 @@ public class APH extends Markovian {
         // Fit the distribution from first three central moments (mean, variance, skewness)
         APH ex;
         if (mean <= GlobalConstants.FineTol) {
-            Exp myexp = new Exp(Inf);
-            ex = APH.fit(mean, myexp.getSCV(), myexp.getSkewness());
+            ex = subToleranceExp(mean);
         } else {
             ex = APH.fit(mean, var / mean / mean, skew);
             ex.immediate = false;
@@ -74,10 +81,7 @@ public class APH extends Markovian {
     public static APH fitMeanAndSCV(double mean, double scv) {
         APH ex;
         if (mean <= GlobalConstants.FineTol) {
-            Matrix T = new Matrix(1, 1);
-            T.set(0, 0, -1.0 / mean);
-            Matrix alpha = Matrix.singleton(1.0);
-            ex = new APH(alpha, T);
+            ex = subToleranceExp(mean);
         } else if (Math.abs(scv - 1.0) < GlobalConstants.FineTol) {
             // SCV = 1.0 is exactly an exponential distribution (1 phase)
             double lambda = 1.0 / mean;
@@ -118,10 +122,7 @@ public class APH extends Markovian {
      */
     public static APH fitRawMoments(double m1, double m2, double m3) {
         if (m1 <= GlobalConstants.FineTol) {
-            // Return APH with very high rate (essentially immediate)
-            Matrix alpha = Matrix.singleton(1.0);
-            Matrix T = Matrix.singleton(-Inf);
-            return new APH(alpha, T);
+            return subToleranceExp(m1);
         }
         return APHFrom3Moments(new double[]{m1, m2, m3}, 100, GlobalConstants.Zero);
     }

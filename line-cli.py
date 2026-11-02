@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Any, Tuple
 
-__version__ = "3.0.8"
+__version__ = "3.0.9"
 
 # =============================================================================
 # Data Models
@@ -1253,7 +1253,7 @@ def display_results(result: SolveResult, show_avg: bool = True, show_sys: bool =
         printed = True
 
     if show_sys and result.sys_table:
-        headers = ["Station", "Class", "Metric", "Value", "Unit"]
+        headers = ["Chain", "Class", "Metric", "Value", "Unit"]  # system rows are per chain, not per station
         rows = []
         for row in result.sys_table:
             value_str = f"{row.value:.6g}" if isinstance(row.value, float) else str(row.value)
@@ -1350,9 +1350,54 @@ def validate_analysis_params(analysis_types: List[str], node_idx: Optional[int],
             raise ValueError("Analysis type 'reward-value' requires --reward-name parameter.")
 
 
+def cmd_find_solver(args: argparse.Namespace, config: Config) -> int:
+    """`solve --find-solver [measure]`: the JAR's own report, printed as it comes.
+
+    It solves nothing, so none of the solve options apply; -o accepts readable
+    (the default, printed as the JAR's table) or json.
+    """
+    show_all = args.find_solver_all is not None
+    metric = args.find_solver_all if show_all else args.find_solver
+    fmt = args.output_format or "readable"
+    if fmt not in ("readable", "table", "json"):
+        print(f"Error: unknown -o '{fmt}'; --find-solver reports as: table, json", file=sys.stderr)
+        return 1
+    runner = JarRunner(jar_path=config.jar_path, java_path=config.java_path)
+    try:
+        runner._validate_jar()
+        runner._validate_java()
+    except JarRunnerError as e:
+        print(f"Error: {e}", file=sys.stderr)
+        return 1
+    cmd = [runner.java_path, "-jar", str(runner.jar_path)]
+    stdin_text = None
+    if args.model_file is not None:
+        cmd += ["-f", str(args.model_file)]
+    else:
+        if sys.stdin.isatty() or args.input_format is None:
+            print("Error: --find-solver needs a model file, or stdin with -i/--input-format",
+                  file=sys.stderr)
+            return 1
+        stdin_text = sys.stdin.read()
+    if args.input_format is not None:
+        cmd += ["-i", args.input_format]
+    cmd += ["--find-solver-all" if show_all else "--find-solver"] + ([metric] if metric else [])
+    cmd += ["-o", "json" if fmt == "json" else "readable"]
+    result = subprocess.run(cmd, input=stdin_text, capture_output=True, text=True, timeout=300)
+    if result.returncode != 0:
+        print(f"Error: {extract_error_message(result.stdout, result.stderr) or 'find-solver failed'}",
+              file=sys.stderr)
+        return 1
+    print(result.stdout.rstrip())
+    return 0
+
+
 def cmd_solve(args: argparse.Namespace) -> int:
     """Execute the solve command."""
     config = load_config()
+
+    if args.find_solver is not None or args.find_solver_all is not None:
+        return cmd_find_solver(args, config)
 
     # Resolve solver alias
     solver = resolve_solver(args.solver)
@@ -1984,6 +2029,15 @@ def main() -> int:
         help="Finite-difference scheme of -a sens")
     solve_parser.add_argument("--sens-step", type=float,
         help="Finite-difference step of -a sens")
+    solve_parser.add_argument(
+        "--find-solver", "--find-method", dest="find_solver", nargs="?", const="",
+        default=None, metavar="MEASURE",
+        help="Report which solvers and methods can analyze the model, optionally narrowed "
+             "to a measure (e.g. cdf); solves nothing")
+    solve_parser.add_argument(
+        "--find-solver-all", "--find-method-all", dest="find_solver_all", nargs="?",
+        const="", default=None, metavar="MEASURE",
+        help="As --find-solver, also listing the refused pairs with the reason")
     solve_parser.add_argument(
         "-q", "--quiet",
         action="store_true",

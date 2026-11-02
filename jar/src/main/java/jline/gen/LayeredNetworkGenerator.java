@@ -18,7 +18,6 @@ import jline.lang.processes.Immediate;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Random;
 
 /**
  * A generator object that generates layered queueing network models
@@ -47,8 +46,6 @@ public class LayeredNetworkGenerator {
     private int[] numTasksPerLevel;
     private int[] numTasksPerProcessor;
 
-    private Random random = new Random();
-
     /**
      * Constructor with default settings
      */
@@ -58,13 +55,13 @@ public class LayeredNetworkGenerator {
     }
 
     /**
-     * Reseeds this generator's internal random source for reproducible generation.
+     * Reseeds the shared {@link MatlabRandom} stream, as MATLAB {@code rng(seed)}, from which
+     * every draw comes, so the model matches the one MATLAB builds after {@code rng(seed)}.
      *
-     * @param seed the seed value
      * @return this generator (for chaining)
      */
     public LayeredNetworkGenerator setSeed(long seed) {
-        this.random = new Random(seed);
+        MatlabRandom.rng(seed);
         return this;
     }
 
@@ -369,7 +366,7 @@ public class LayeredNetworkGenerator {
     public int sampleIntegerValue(double[] range) {
         int lower = (int) Math.ceil(range[0]);
         int upper = (int) Math.floor(range[1]);
-        return lower + random.nextInt(upper - lower + 1);
+        return MatlabRandom.randi(lower, upper);
     }
 
     /**
@@ -379,7 +376,7 @@ public class LayeredNetworkGenerator {
      * @return a real value in [range[0], range[1]]
      */
     public double sampleRealValue(double[] range) {
-        return range[0] + (range[1] - range[0]) * random.nextDouble();
+        return range[0] + (range[1] - range[0]) * MatlabRandom.rand();
     }
 
     /**
@@ -389,7 +386,7 @@ public class LayeredNetworkGenerator {
      * @return true with the given probability
      */
     public boolean chooseBooleanValue(double probability) {
-        return random.nextDouble() < probability;
+        return MatlabRandom.rand() < probability;
     }
 
     /**
@@ -405,7 +402,7 @@ public class LayeredNetworkGenerator {
             vector[i] = 1;
         }
         for (int s = 0; s < sum - length; s++) {
-            vector[random.nextInt(length)]++;
+            vector[MatlabRandom.randi(1, length) - 1]++;
         }
         return vector;
     }

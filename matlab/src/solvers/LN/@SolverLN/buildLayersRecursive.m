@@ -250,8 +250,14 @@ for tidx_caller = callers
     % here -- it is the one that honours the thread pool, which is where the
     % requests actually queue -- so the stream is dropped and the chain is closed
     % on the known arrival rate instead, exactly as a forwarding target is.
-    openArrivalOnly = hasOpenArrival && ~hasDirectCallers && ~isForwardingTarget ...
-        && ~isLayerClient && ~lqn.isref(tidx_caller);
+    % A TASK-LEVEL test, updateThinkTimes's own, and not one of this layer's
+    % flags: those are set only where the host serves the caller, and the old
+    % predicate also exempted a task that calls into this layer. Either way a
+    % calling task kept its stream in its callees' layers while updateThinkTimes
+    % closed its chain on the same rate, so the callee was loaded twice -- t3 at
+    % 0.618 against 0.575 from lqns behind an open entry with a phase-2 call
+    % (BUG-103).
+    openArrivalOnly = arrivalOnlyTask(tidx_caller);
     if (hostIsServer(tidx_caller) && (hasDirectCallers || hasOpenArrival || isForwardingTarget)) | isLayerClient %#ok<OR2> % if it is only an asynch caller the closed classes are not needed
         if self.njobs(tidx_caller,idx) == 0
             % for each entry of the calling task
@@ -264,6 +270,11 @@ for tidx_caller = callers
                 njobs = mult(tidx_caller);
             else
                 njobs = mult(tidx_caller)*lqn.repl(tidx_caller);
+                if ishostlayer && lqn.repl(tidx_caller) > 1
+                    % the class holds every replica, so the client row read
+                    % here is already their total (BUG-110)
+                    self.hostAllReplicaTasks(tidx_caller) = nreplicas;
+                end
             end
             if isinf(njobs)
                 callers_of_tidx_caller = find(lqn.taskgraph(:,tidx_caller));
@@ -512,7 +523,7 @@ end
 % The fork-join transform mints its own Source/Sink pair, detaching the open
 % stream already routed through this one: see _kb/06-solver-catalog.md (LN section)
 if hasSource && hasfork
-    line_error(mfilename, ['SolverLN: layer ''%s'' carries both an AND fork and an ' ...
+    line_error('LINE:unsupported:Fork', mfilename, ['SolverLN: layer ''%s'' carries both an AND fork and an ' ...
         'open stream (an async call or an entry arrival); the fork-join transform ' ...
         'needs a Source of its own'], model.getName());
 end
@@ -968,16 +979,16 @@ self.ensemble{idx} = model;
                                         f = find(nextaidx == nextaidxs(isPostAndAct(nextaidxs)));
                                         forkClassStack(end+1) = curClass.index;
                                         P{curClass, curClass}(forkNode, forkOutputRouter{f}) = 1.0;
-                                        P{curClass, aidxClass{nextaidx}}(forkOutputRouter{f}, hstn{m}) = 1.0;
+                                        P{curClass, aidxClass{nextaidx}}(forkOutputRouter{f}, hstn{m}) = 1.0 / length(hstn);
                                     else
                                         if isPreAndAct(aidx)
                                             % before entering the job we go back to the entry class at the last fork
                                             forkClass = model.classes{forkClassStack(end)};
                                             forkClassStack(end) = [];
                                             P{curClass, forkClass}(clientDelay,joinNode) = 1.0;
-                                            P{forkClass, aidxClass{nextaidx}}(joinNode,hstn{m}) = 1.0;
+                                            P{forkClass, aidxClass{nextaidx}}(joinNode,hstn{m}) = 1.0 / length(hstn);
                                         else
-                                            P{curClass, aidxClass{nextaidx}}(clientDelay,hstn{m}) = full(lqn.graph(aidx,nextaidx));
+                                            P{curClass, aidxClass{nextaidx}}(clientDelay,hstn{m}) = full(lqn.graph(aidx,nextaidx)) / length(hstn);
                                         end
                                     end
                                     hstn{m}.setService(aidxClass{nextaidx}, lqn.hostdem{nextaidx});
@@ -1063,7 +1074,7 @@ self.ensemble{idx} = model;
                                         f = find(nextaidx == nextaidxs(isPostAndAct(nextaidxs)));
                                         forkClassStack(end+1) = curClass.index;
                                         P{curClass, curClass}(forkNode, forkOutputRouter{f}) = 1.0;
-                                        P{curClass, aidxClass{nextaidx}}(forkOutputRouter{f}, hstn{m}) = 1.0;
+                                        P{curClass, aidxClass{nextaidx}}(forkOutputRouter{f}, hstn{m}) = 1.0 / length(hstn);
                                     else
                                         if isPreAndAct(aidx)
                                             % before entering the job we go back to the entry class at the last fork
@@ -1071,9 +1082,9 @@ self.ensemble{idx} = model;
                                             forkClassStack(end) = [];
 
                                             P{curClass, forkClass}(cacheNode,joinNode) = 1.0;
-                                            P{forkClass, aidxClass{nextaidx}}(joinNode,hstn{m}) = 1.0;
+                                            P{forkClass, aidxClass{nextaidx}}(joinNode,hstn{m}) = 1.0 / length(hstn);
                                         else
-                                            P{curClass, aidxClass{nextaidx}}(cacheNode,hstn{m}) = full(lqn.graph(aidx,nextaidx));
+                                            P{curClass, aidxClass{nextaidx}}(cacheNode,hstn{m}) = full(lqn.graph(aidx,nextaidx)) / length(hstn);
                                         end
                                     end
                                     hstn{m}.setService(aidxClass{nextaidx}, lqn.hostdem{nextaidx});
@@ -1088,16 +1099,22 @@ self.ensemble{idx} = model;
                                         f = find(nextaidx == nextaidxs(isPostAndAct(nextaidxs)));
                                         forkClassStack(end+1) = curClass.index;
                                         P{curClass, curClass}(forkNode, forkOutputRouter{f}) = 1.0;
-                                        P{curClass, aidxClass{nextaidx}}(forkOutputRouter{f}, hstn{m}) = 1.0;
+                                        P{curClass, aidxClass{nextaidx}}(forkOutputRouter{f}, hstn{m}) = 1.0 / length(hstn);
                                     else
                                         if isPreAndAct(aidx)
                                             % before entering the job we go back to the entry class at the last fork
                                             forkClass = model.classes{forkClassStack(end)};
                                             forkClassStack(end) = [];
                                             P{curClass, forkClass}(fromStn,joinNode) = 1.0;
-                                            P{forkClass, aidxClass{nextaidx}}(joinNode,hstn{m}) = 1.0;
+                                            P{forkClass, aidxClass{nextaidx}}(joinNode,hstn{m}) = 1.0 / length(hstn);
                                         else
-                                            P{curClass, aidxClass{nextaidx}}(fromStn,hstn{m}) = full(lqn.graph(aidx,nextaidx));
+                                            % replica m stays on replica m; a job arriving from
+                                            % one station spreads over the replicas (BUG-110)
+                                            if numel(curStations) == length(hstn)
+                                                P{curClass, aidxClass{nextaidx}}(fromStn,hstn{m}) = full(lqn.graph(aidx,nextaidx));
+                                            else
+                                                P{curClass, aidxClass{nextaidx}}(fromStn,hstn{m}) = full(lqn.graph(aidx,nextaidx)) / length(hstn);
+                                            end
                                         end
                                     end
                                     hstn{m}.setService(aidxClass{nextaidx}, lqn.hostdem{nextaidx});
@@ -1354,6 +1371,30 @@ self.ensemble{idx} = model;
         e = [];
         for s_ = idxSet(:)'
             e = [e, lqn.entriesof{s_}]; %#ok<AGROW>
+        end
+    end
+
+    function tf = arrivalOnlyTask(tidx_)
+        % True when an entry arrival is the only way into task TIDX_: no caller,
+        % no forwarding source, not a reference task (updateThinkTimes's predicate)
+        tf = false;
+        if lqn.isref(tidx_) || ~isfield(lqn, 'arrival') || ~iscell(lqn.arrival)
+            return
+        end
+        ents_ = lqn.entriesof{tidx_};
+        if any(any(full(lqn.issynccaller(:, ents_)))) || any(any(full(lqn.isasynccaller(:, ents_))))
+            return
+        end
+        for c_ = 1:lqn.ncalls
+            if full(lqn.calltype(c_)) == CallType.FWD && any(full(lqn.callpair(c_,2)) == ents_)
+                return
+            end
+        end
+        for e_ = ents_
+            if e_ <= numel(lqn.arrival) && ~isempty(lqn.arrival{e_})
+                tf = true;
+                return
+            end
         end
     end
 

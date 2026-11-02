@@ -82,15 +82,15 @@ MvaSolution<T> solver_mvac_analyzer(const qn::NetworkStruct<T>& L, const MvaOpti
     // runs and the refusal reads the same either way.
     {
         const std::string mvac_reason = mva_mvac_reason(L, "mvac");
-        if (!mvac_reason.empty()) throw UnsupportedError(mvac_reason);
+        if (!mvac_reason.empty()) throw UnsupportedError(ErrorKind{"Model"}, mvac_reason);
     }
     for (std::size_t c = 0; c < K; ++c) {
         if (!std::isfinite(d.Nchain[c]))
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"OpenClass"},
                 "solver_mvac_analyzer: MVAC supports closed models only; use method 'exact' for "
                 "open or mixed networks");
         if (d.Nchain[c] != std::floor(d.Nchain[c]))
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Population"},
                 "solver_mvac_analyzer: the MVAC recursion removes customers one at a time and has "
                 "no fractional-population form");
     }
@@ -105,7 +105,7 @@ MvaSolution<T> solver_mvac_analyzer(const qn::NetworkStruct<T>& L, const MvaOpti
             case SchedStrategy::FCFS:
             case SchedStrategy::SIRO: qSET.push_back(i); break;
             default:
-                throw UnsupportedError(std::string("solver_mvac_analyzer: MVAC does not support ") +
+                throw UnsupportedError(ErrorKind{"SchedStrategy"}, std::string("solver_mvac_analyzer: MVAC does not support ") +
                                        lang::sched_to_text(L.stations[i].sched) + " scheduling");
         }
     }

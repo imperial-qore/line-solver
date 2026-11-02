@@ -20,10 +20,10 @@ Vnodes = cellsum(sn.nodevisits);
 for f=forkIndexes
     j = find(sn.fj(f,:));
     if isempty(j)
-        line_error(mfilename,'Fork nodes without a matched Join are not supported by the native CTMC/SSA fork-join implementation.');
+        line_error('LINE:unsupported:Fork', mfilename,'Fork nodes without a matched Join are not supported by the native CTMC/SSA fork-join implementation.');
     end
     if length(j)>1
-        line_error(mfilename,'Multiple Join nodes per Fork are not supported by the native CTMC/SSA fork-join implementation.');
+        line_error('LINE:unsupported:Fork', mfilename,'Multiple Join nodes per Fork are not supported by the native CTMC/SSA fork-join implementation.');
     end
     % TASKS PER LINK. The tag-augmented construction carries an integer weight
     % per branch, so a link whose count is an integer is served exactly, whether
@@ -32,16 +32,16 @@ for f=forkIndexes
     % the auxiliary class capacity would have to be its support's maximum with a
     % different tag occupancy per draw.
     if isfield(sn.nodeparam{f},'fanOutDist') && ~all(cellfun(@isempty, sn.nodeparam{f}.fanOutDist(:)))
-        line_error(mfilename,'A random tasks-per-link distribution (Fork.setTasksPerLinkDistribution) is not supported by the native CTMC/SSA fork-join implementation; use SolverJMT or SolverLDES, which draw the degree at the fork epoch.');
+        line_error('LINE:unsupported:Fork', mfilename,'A random tasks-per-link distribution (Fork.setTasksPerLinkDistribution) is not supported by the native CTMC/SSA fork-join implementation; use SolverJMT or SolverLDES, which draw the degree at the fork epoch.');
     end
     if isfield(sn.nodeparam{f},'fanOutLink') && ~isempty(sn.nodeparam{f}.fanOutLink)
         taken = sn.nodeparam{f}.fanOutProb > 0;
         vals = sn.nodeparam{f}.fanOutLink(taken);
         if any(vals ~= round(vals))
-            line_error(mfilename,'Non-integer tasksPerLink is not supported by the native CTMC/SSA fork-join implementation.');
+            line_error('LINE:unsupported:Fork', mfilename,'Non-integer tasksPerLink is not supported by the native CTMC/SSA fork-join implementation.');
         end
     elseif isfield(sn.nodeparam{f},'fanOut') && any(sn.nodeparam{f}.fanOut ~= round(sn.nodeparam{f}.fanOut))
-        line_error(mfilename,'Non-integer tasksPerLink is not supported by the native CTMC/SSA fork-join implementation.');
+        line_error('LINE:unsupported:Fork', mfilename,'Non-integer tasksPerLink is not supported by the native CTMC/SSA fork-join implementation.');
     end
 
     % BRANCH PROBABILITIES. A branch that may decline makes the SET of siblings
@@ -55,20 +55,20 @@ for f=forkIndexes
         pb = sn.nodeparam{f}.fanOutProb;
         taken = pb > 0;
         if any(pb(taken) < 1)
-            line_error(mfilename,'A branch activation probability below one (Fork.setBranchProbability) is not supported by the native CTMC/SSA fork-join implementation: the sibling SET would be random and the tag construction fixes it when the state space is built. Use SolverJMT or SolverLDES, which draw the activation at the fork epoch, or SolverMVA, whose MMT transform sees the expected degree.');
+            line_error('LINE:unsupported:Fork', mfilename,'A branch activation probability below one (Fork.setBranchProbability) is not supported by the native CTMC/SSA fork-join implementation: the sibling SET would be random and the tag construction fixes it when the state space is built. Use SolverJMT or SolverLDES, which draw the activation at the fork epoch, or SolverMVA, whose MMT transform sees the expected degree.');
         end
     end
     for r=find(Vnodes(f,:)>0)
         c = find(sn.chains(:,r), 1);
         if isinf(sn.njobs(r)) || (~isempty(c) && any(isinf(sn.njobs(sn.chains(c,:)))))
-            line_error(mfilename,'Open classes routed through a Fork are not supported by the native CTMC/SSA fork-join implementation.');
+            line_error('LINE:unsupported:Fork', mfilename,'Open classes routed through a Fork are not supported by the native CTMC/SSA fork-join implementation.');
         end
     end
 end
 
 for j=joinIndexes
     if ~any(sn.fj(:,j))
-        line_error(mfilename,'Join nodes without a matched Fork are not supported by the native CTMC/SSA fork-join implementation.');
+        line_error('LINE:unsupported:Fork', mfilename,'Join nodes without a matched Fork are not supported by the native CTMC/SSA fork-join implementation.');
     end
     % JOIN STRATEGY. PARTIAL is served: `fjsn.nodeparam{j}.fj.required{r}` is a
     % per-branch count, so a quorum is that count lowered rather than a

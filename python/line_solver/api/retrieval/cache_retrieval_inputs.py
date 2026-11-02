@@ -9,6 +9,7 @@ import numpy as np
 
 from ..sn import NodeType, SchedStrategy
 from ..cache.rrm import cache_gamma_lp
+from line_solver.api.io.errors import LineUnsupportedError
 
 
 def _proc_to_ph(proc_entry, rate):
@@ -39,21 +40,25 @@ def _ph_mean(al, T):
     return float(al @ z)
 
 
-def cache_retrieval_inputs(sn):
+def cache_retrieval_inputs(sn, lambda_override=None):
     """Return a dict with keys m, lambda, gamma, eta, alpha, T, R, station_type,
-    jobin_class, queue_node, queue_station, source_rate."""
+    jobin_class, queue_node, queue_station, source_rate.
+
+    ``lambda_override`` (MATLAB lambdaOverride): read-class arrival rate used in
+    place of the Source throughput, so the inputs can be built for a CLOSED
+    integrated cache-queueing sublayer where the read rate comes from the
+    network solution. All other inputs (gamma, eta, alpha, T, R) are unchanged.
+    """
     K = sn.nclasses
 
-    cache_idx = -1
-    for i, nt in enumerate(sn.nodetype):
-        if nt == NodeType.CACHE or int(nt) == int(NodeType.CACHE):
-            cache_idx = i
-            break
-    if cache_idx < 0:
-        raise RuntimeError("Retrieval analysis requires a Cache node.")
+    cache_nodes = [i for i, nt in enumerate(sn.nodetype)
+                   if nt == NodeType.CACHE or int(nt) == int(NodeType.CACHE)]
+    if len(cache_nodes) != 1:
+        raise LineUnsupportedError("Retrieval analysis requires exactly one Cache node.", error_id='LINE:unsupported:Structure')
+    cache_idx = cache_nodes[0]
     ch = sn.nodeparam[cache_idx]
     if int(getattr(ch, 'retrieval_system_capacity', 0)) <= 0:
-        raise RuntimeError("The Cache node has no retrieval system.")
+        raise LineUnsupportedError("The Cache node has no retrieval system.", error_id='LINE:unsupported:Structure')
 
     m = np.atleast_1d(np.asarray(ch.itemcap, dtype=float)).ravel()
     h = len(m)
@@ -61,19 +66,30 @@ def cache_retrieval_inputs(sn):
 
     qidx = ch.retrieval_system_queue_indices
     if len(qidx) != 1:
-        raise RuntimeError("Retrieval analysis supports a single read class.")
+        raise LineUnsupportedError("Retrieval analysis supports a single read class.", error_id='LINE:unsupported:Structure')
     jobin_class = next(iter(qidx.keys()))
     queue_node = list(qidx[jobin_class])
     S = len(queue_node)
+    if S == 0:
+        raise LineUnsupportedError("The retrieval system has no stations.", error_id='LINE:unsupported:Structure')
     queue_station = [int(sn.nodeToStation[q]) for q in queue_node]
 
-    source_node = -1
-    for i, nt in enumerate(sn.nodetype):
-        if nt == NodeType.SOURCE or int(nt) == int(NodeType.SOURCE):
-            source_node = i
-            break
-    source_ist = int(sn.nodeToStation[source_node])
-    source_rate = float(sn.rates[source_ist, jobin_class])
+    # readRate is the Source throughput for an open model, or the caller-supplied
+    # closed read-class arrival rate (from the network solution) when overridden.
+    if lambda_override is not None:
+        source_rate = float(lambda_override)
+    else:
+        source_node = -1
+        for i, nt in enumerate(sn.nodetype):
+            if nt == NodeType.SOURCE or int(nt) == int(NodeType.SOURCE):
+                source_node = i
+                break
+        if source_node < 0:
+            raise LineUnsupportedError("Retrieval analysis of a closed model requires an explicit read "
+                               "rate (call cache_retrieval_inputs(sn, lambda_override)); "
+                               "no Source node found.", error_id='LINE:unsupported:Structure')
+        source_ist = int(sn.nodeToStation[source_node])
+        source_rate = float(sn.rates[source_ist, jobin_class])
     if np.isnan(source_rate):
         source_rate = 0.0
     pread = np.asarray(ch.pread[jobin_class], dtype=float).ravel()
@@ -107,7 +123,7 @@ def cache_retrieval_inputs(sn):
                 int(SchedStrategy.SIRO): "SIRO", int(SchedStrategy.FCFS): "FCFS",
                 int(SchedStrategy.LCFSPR): "LCFSPR"}.get(int(sdv))
         if name is None:
-            raise RuntimeError("Retrieval analysis supports only IS, PS, SIRO, FCFS, LCFSPR stations; node %d" % queue_node[s])
+            raise LineUnsupportedError("Retrieval analysis supports only IS, PS, SIRO, FCFS, LCFSPR stations; node %d" % queue_node[s], error_id='LINE:unsupported:Scheduling')
         station_type.append(name)
 
     # per-item PH service (alpha, T) and routing R
@@ -131,11 +147,11 @@ def cache_retrieval_inputs(sn):
     for s in range(S):
         if station_type[s] in ("SIRO", "FCFS"):
             if fsz[s] > 1:
-                raise RuntimeError("SIRO/FCFS retrieval stations require exponential (single-phase) service; node %d" % queue_node[s])
-            tau0 = _ph_mean(alpha[s][0], T[s][0])
-            for i in range(1, n):
-                if abs(_ph_mean(alpha[s][i], T[s][i]) - tau0) > 1e-9 * max(tau0, 1e-300):
-                    raise RuntimeError("SIRO/FCFS retrieval stations require identical per-class rates; node %d" % queue_node[s])
+                raise LineUnsupportedError("SIRO/FCFS retrieval stations require exponential (single-phase) service; node %d" % queue_node[s], error_id='LINE:unsupported:NonExponential')
+            # MATLAB: max(taus) - min(taus) > 1e-9 * max(taus)
+            taus = np.array([_ph_mean(alpha[s][i], T[s][i]) for i in range(n)])
+            if np.max(taus) - np.min(taus) > 1e-9 * np.max(taus):
+                raise LineUnsupportedError("SIRO/FCFS retrieval stations require identical per-class rates; node %d" % queue_node[s], error_id='LINE:unsupported:Structure')
 
     is_is = [station_type[s] == "IS" for s in range(S)]
     ps_idx = [s for s in range(S) if not is_is[s]]

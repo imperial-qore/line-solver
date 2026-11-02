@@ -36,7 +36,7 @@ if status > 0
     cmdRetry = [javaCmd,' --illegal-access=permit -cp "',jmtGetPath,filesep,'JMT.jar" jmt.commandline.Jmt jsimg "',filename,'"'];
     [status, cmdout] = system(cmdRetry); %#ok<ASGLU>
     if status > 0
-        line_error(mfilename, sprintf(['JSIMgraph could not be started (exit code %d).\n', ...
+        line_error('LINE:external:JMT', mfilename, sprintf(['JSIMgraph could not be started (exit code %d).\n', ...
             'Command: %s\nOutput: %s'], status, cmd, strtrim(firstOut)));
     end
 end

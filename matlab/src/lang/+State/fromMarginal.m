@@ -8,7 +8,7 @@ function space = fromMarginal(sn, ind, n, options)
 % @param options Optional structure with configuration parameters
 % @return space Generated state space satisfying marginal constraints
 %
-% This function generates all possible network states where the specified
+% Generates all possible network states where the specified
 % node (ind) has exactly n(r) jobs of class r, for all classes. It is
 % essential for state space analysis and marginal probability computations.
 %
@@ -101,7 +101,7 @@ end
 
 if sn.isstation(ind) && any(sn.procid(ist,:)==ProcessType.MAP | sn.procid(sn.nodeToStation(ind),:)==ProcessType.MMPP2)
     if sn.sched(ist) ~= SchedStrategy.FCFS && sn.nodetype(ind) ~= NodeType.Source
-        line_error(mfilename,'Non-FCFS MAP stations are not supported.')
+        line_error('LINE:unsupported:MAP', mfilename,'Non-FCFS MAP stations are not supported.')
     end
 end
 
@@ -369,8 +369,14 @@ switch sn.nodetype(ind)
                     end
                 end
 
-                % gen permutation of their positions in the waiting buffer
-                mi = multiset_perms(vi);
+                % gen permutation of their positions in the waiting buffer;
+                % LCFSPRIO keeps only the priority-canonical buffers (the order
+                % across levels is never read), HOL and FCFSPRIO the full sequence
+                if sn.sched(ist) == SchedStrategy.LCFSPRIO
+                    mi = State.priorityCanonicalPerms(sn, n, S(ist));
+                else
+                    mi = multiset_perms(vi);
+                end
                 % now generate server states
                 if isempty(mi)
                     mi_buf = zeros(1,max(0,sum(n)-S(ist)));

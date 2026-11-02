@@ -249,21 +249,30 @@ FluidRtLikelihood infer_fluid_ps_rt_likelihood(const qn::NetworkStruct<T>& sn, s
 }
 
 /**
- * FMLPS: the fluid analogue of MLPS.
+ * FMLPS: the fluid analogue of MLPS, the reference's infer_fmlps(model, node,
+ * rt, class, ql, W).
  *
  * Same objective as `infer_mlps` -- the negative log-likelihood of the observed
  * response times -- with the exact phase-type density replaced by the fluid
  * passage-time density above. The initial fluid state of each observation is
- * the per-class queue length it found, spread over the phases of each block.
+ * the reference's: the per-class queue length it found at the reference (the
+ * last non-delay) station, and the remaining W - sum(ql) jobs at the delay
+ * (INF) station split across classes in proportion to the delay's first-phase
+ * rates, so that arrivals during the tagged sojourn are modelled; each class's
+ * mass is placed at the first phase of its block, as the reference's
+ * y0(q_indices(i,k)) = y0_levels(i,k) does. The box is [min(rt)/W, max(rt)]
+ * per class and a class with no observation starts at its lower bound. The
+ * optimizer is a bounded Nelder-Mead in place of fmincon's interior point.
  *
  * @param sn      a template network whose station `ist` carries the demands
  *                being estimated; only its service RATES are varied
  * @param ist     1-based PS station
  * @param samples the observations
+ * @param W       the reference's W: the number of jobs in the closed network
  */
 template <class T>
 std::vector<double> infer_fmlps(const qn::NetworkStruct<T>& sn, std::size_t ist,
-                                const std::vector<MlpsSample>& samples) {
+                                const std::vector<MlpsSample>& samples, double W) {
     const std::size_t M = sn.nstations, K = sn.nclasses;
     if (ist == 0 || ist > M) throw InputError("infer_fmlps: station out of range");
     if (samples.empty()) throw InputError("infer_fmlps: no observations");
@@ -276,16 +285,20 @@ std::vector<double> infer_fmlps(const qn::NetworkStruct<T>& sn, std::size_t ist,
             throw InputError("infer_fmlps: a response time must be positive");
     }
 
-    // The reference's starting point and box, as in MLPS.
-    double meanQL = 0.0, rtmax = 0.0;
+    if (!(W > 0.0)) throw InputError("infer_fmlps: W must be positive");
+
+    // The reference's starting point and box: xLB = min(rt)/W, xUB = max(rt).
+    double meanQL = 0.0, rtmax = 0.0, rtmin = std::numeric_limits<double>::infinity();
     for (std::size_t s = 0; s < samples.size(); ++s) {
         for (std::size_t r = 0; r < K; ++r) meanQL += samples[s].ql[r];
         rtmax = std::max(rtmax, samples[s].rt);
+        rtmin = std::min(rtmin, samples[s].rt);
     }
     meanQL /= static_cast<double>(samples.size());
+    const double xLB = rtmin / W;
     const double nCores = sn.stations[ist - 1].nservers;
     const double Vtilde = std::min(meanQL, std::isinf(nCores) ? meanQL : nCores);
-    std::vector<double> x0(K, 1e-3);
+    std::vector<double> x0(K, xLB);
     for (std::size_t r = 0; r < K; ++r) {
         double sum = 0.0;
         std::size_t cnt = 0;
@@ -296,6 +309,30 @@ std::vector<double> infer_fmlps(const qn::NetworkStruct<T>& sn, std::size_t ist,
             }
         if (cnt > 0 && meanQL > 0.0) x0[r] = Vtilde * (sum / static_cast<double>(cnt)) / meanQL;
     }
+
+    // delayIdx: the last INF station; refIdx: the last other station (the
+    // reference's loop keeps the last of each).
+    std::size_t delayIdx = 0, refIdx = 0;
+    for (std::size_t i = 1; i <= M; ++i) {
+        if (sn.stations[i - 1].sched == lang::SchedStrategy::INF)
+            delayIdx = i;
+        else
+            refIdx = i;
+    }
+    if (refIdx == 0) refIdx = ist;
+    // delayRates(k) = sn.mu{delayIdx}{k}(1), the first-phase rate of the delay's class k law
+    std::vector<double> delayRates(K, 0.0);
+    double delaySum = 0.0;
+    if (delayIdx > 0)
+        for (std::size_t r = 0; r < K; ++r) {
+            const lang::Distrib<T>& d = sn.service[delayIdx - 1][r];
+            if (d.disabled) continue;
+            const mam::Map<T> rep = lang::dist_to_map(d);
+            if (rep.D0.rows() == 0) continue;
+            delayRates[r] = -num_traits<T>::to_double(rep.D0(0, 0));
+            if (std::isfinite(delayRates[r])) delaySum += delayRates[r];
+            else delayRates[r] = 0.0;
+        }
 
     const double TOL = 1e-6;
     auto objective = [&](const std::vector<double>& x) {
@@ -311,18 +348,26 @@ std::vector<double> infer_fmlps(const qn::NetworkStruct<T>& sn, std::size_t ist,
         const fluid::FluidOdeSystem sysx = fluid::fluid_ode_system(mod);
         double f = 0.0;
         for (std::size_t s = 0; s < samples.size(); ++s) {
-            // The observed queue length, spread over each block's phases.
+            // y0_levels(refIdx,:) = aQueue and y0_levels(delayIdx,:) =
+            // (W - sum(aQueue)) delayRates / sum(delayRates), each class at the
+            // first phase of its block (the reference's q_indices(i,k)).
             std::vector<double> lev(sysx.layout.nstates, 0.0);
+            double qsum = 0.0;
+            for (std::size_t r = 0; r < K; ++r) qsum += samples[s].ql[r];
             for (std::size_t r = 0; r < K; ++r) {
-                const std::size_t P = sysx.layout.kic[ist - 1][r];
-                if (P == 0) continue;
-                for (std::size_t k = 0; k < P; ++k)
-                    lev[sysx.layout.qidx[ist - 1][r] + k] =
-                        samples[s].ql[r] / static_cast<double>(P);
+                if (sysx.layout.kic[refIdx - 1][r] == 0) continue;
+                lev[sysx.layout.qidx[refIdx - 1][r]] = samples[s].ql[r];
             }
+            if (delayIdx > 0 && delaySum > 0.0)
+                for (std::size_t r = 0; r < K; ++r) {
+                    if (sysx.layout.kic[delayIdx - 1][r] == 0) continue;
+                    lev[sysx.layout.qidx[delayIdx - 1][r]] =
+                        (W - qsum) * delayRates[r] / delaySum;
+                }
             double like = 0.0;
             try {
-                like = infer_fluid_ps_rt_likelihood(mod, ist, samples[s].cls, lev, samples[s].rt)
+                like = infer_fluid_ps_rt_likelihood(mod, refIdx, samples[s].cls, lev,
+                                                    samples[s].rt)
                            .like;
             } catch (const Error&) {
                 // An observation the model cannot host contributes the floor
@@ -338,10 +383,21 @@ std::vector<double> infer_fmlps(const qn::NetworkStruct<T>& sn, std::size_t ist,
     for (std::size_t r = 0; r < K; ++r) {
         bounds[r].has_lo = true;
         bounds[r].has_hi = true;
-        bounds[r].lo = 0.0;
+        bounds[r].lo = xLB;
         bounds[r].hi = rtmax;
     }
     return nelder_mead_box(objective, x0, bounds).x;
+}
+
+/**
+ * infer_fmlps with W taken as the closed population of `sn`
+ * (sn.nclosedjobs()), which is what the reference's W stands for when the
+ * network is the closed equivalent the estimator builds.
+ */
+template <class T>
+std::vector<double> infer_fmlps(const qn::NetworkStruct<T>& sn, std::size_t ist,
+                                const std::vector<MlpsSample>& samples) {
+    return infer_fmlps(sn, ist, samples, sn.nclosedjobs());
 }
 
 }  // namespace api

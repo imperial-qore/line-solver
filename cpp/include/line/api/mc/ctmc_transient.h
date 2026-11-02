@@ -155,7 +155,7 @@ void ode23(F f, const T& t0, const T& t1, const std::vector<T>& y0, double rtol,
 
             if (!(err > rtolT)) break;
             if (h <= hmin)
-                throw NumericError("ode23: step size underflow, the system is too stiff for ode23");
+                throw NumericError(ErrorKind{"Overflow"}, "ode23: step size underflow, the system is too stiff for ode23");
             T fac = num_traits<T>::from_rational(4, 5) * pow(T(rtolT / err), third);
             if (fac < num_traits<T>::from_rational(1, 2)) fac = num_traits<T>::from_rational(1, 2);
             h *= fac;

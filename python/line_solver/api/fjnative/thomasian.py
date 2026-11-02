@@ -14,8 +14,8 @@ import math
 from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
-from scipy.optimize import linprog
 from scipy.special import erfcinv
+from line_solver.api.io.errors import LineNumericalError, LineUnsupportedError, LineUnsupportedValueError, LineNumericalValueError
 
 
 def fj_harmonic(K: int) -> float:
@@ -384,7 +384,7 @@ def fj_char_max_discrete(K: int, dist_type: str, param: float) -> Tuple[float, i
         MK = mK * (1 - K * float(tail[mK])) + K * theta * tail_prev
         exact = float(np.sum(1.0 - cdf ** K))
         return MK, mK, exact
-    raise ValueError(f'Unsupported discrete distribution "{dist_type}". Use geometric or poisson.')
+    raise LineUnsupportedValueError(f'Unsupported discrete distribution "{dist_type}". Use geometric or poisson.', error_id='LINE:unsupported:Distribution')
 
 
 def fj_char_max_blom(K: int, Finv: Optional[Callable[[float], float]] = None,
@@ -654,7 +654,7 @@ def fj_respt_nosplit(K: int, lam: float, mu: float) -> Tuple[float, float]:
         raise ValueError(f"The service rate must be positive. Got mu={mu}.")
     rho = lam / mu
     if rho >= 1:
-        raise ValueError(f"System is unstable: rho = lambda/mu = {rho:.4f} >= 1.")
+        raise LineNumericalValueError(f"System is unstable: rho = lambda/mu = {rho:.4f} >= 1.", error_id='LINE:numerical:Instability')
     return (K - (K - 1) * rho / 2) / (mu - lam), rho
 
 
@@ -676,7 +676,7 @@ def fj_respt_bulk(K: int, lam: float, mu: float, c: int,
         raise ValueError(f"lambda and mu must be positive. Got lambda={lam}, mu={mu}.")
     rho = lam * K / (c * mu)
     if rho >= 1:
-        raise ValueError(f"System is unstable: rho = lambda*K/(c*mu) = {rho:.4f} >= 1.")
+        raise LineNumericalValueError(f"System is unstable: rho = lambda*K/(c*mu) = {rho:.4f} >= 1.", error_id='LINE:numerical:Instability')
     if nmax is None:
         nmax = int(max(200, math.ceil(K + 40 * c / (1 - rho))))
     ns = nmax + 1
@@ -748,7 +748,7 @@ def fj_ism_green(lam: float, mu: float, s: int,
 
     rho = lam * EB
     if rho >= 1:
-        raise ValueError(f"System is unstable: rho = lambda*E[B] = {rho:.4f} >= 1.")
+        raise LineNumericalValueError(f"System is unstable: rho = lambda*E[B] = {rho:.4f} >= 1.", error_id='LINE:numerical:Instability')
 
     n = s + 1
     T = np.zeros((n, n))
@@ -821,6 +821,126 @@ def _tsm_states(r: np.ndarray, s: int) -> List[List[int]]:
     return out
 
 
+def fj_simplex(A, b, c) -> Tuple[np.ndarray, int, float]:
+    """
+    Two-phase dense simplex for small equality-form linear programs.
+
+    Solves min c'z subject to A z = b and z >= 0 with a dense two-phase simplex
+    using Bland's rule, which terminates without cycling at the cost of a slower
+    pivot sequence. Phase one drives a full set of artificial variables out of
+    the basis; if their sum cannot be driven to zero the program is infeasible.
+    Phase two then optimises the true objective on the remaining basis.
+
+    Port of matlab/src/api/fj/fj_simplex.m.
+
+    Args:
+        A: equality constraint matrix, m by n
+        b: right hand side, m
+        c: cost row, n, minimised
+
+    Returns:
+        (z, status, obj): optimal point (length n), status 0 optimal, 1 infeasible,
+        2 unbounded, 3 iteration limit, and the optimal objective value
+        (-inf when unbounded, nan when infeasible or at the iteration limit).
+    """
+    A = np.array(A, dtype=float, ndmin=2).copy()
+    b = np.asarray(b, dtype=float).ravel().copy()
+    c = np.asarray(c, dtype=float).ravel()
+    m, n = A.shape
+
+    tol = 1e-10
+    maxit = 200 * (m + n) + 1000
+
+    # Normalise the right hand side to be non-negative
+    for i in range(m):
+        if b[i] < 0:
+            A[i, :] = -A[i, :]
+            b[i] = -b[i]
+
+    # Phase one tableau: original columns, artificials, right hand side
+    T = np.hstack([A, np.eye(m), b.reshape(-1, 1)])
+    basis = [n + i for i in range(m)]
+    # Reduced costs of minimising the sum of the artificials
+    obj1 = np.concatenate([-np.sum(A, axis=0), np.zeros(m), [-np.sum(b)]])
+
+    T, basis, obj1, flag = _fj_simplex_pivot_loop(T, basis, obj1, maxit, tol)
+    if flag == 2:
+        return np.zeros(n), 2, -math.inf
+    if -obj1[-1] > 1e-7 * max(1.0, float(np.sum(np.abs(b)))):
+        return np.zeros(n), 1, math.nan
+
+    # Drive any remaining artificial out of the basis, dropping redundant rows
+    row = 0
+    while row < T.shape[0]:
+        if basis[row] >= n:
+            cand = np.nonzero(np.abs(T[row, :n]) > tol)[0]
+            if cand.size == 0:
+                T = np.delete(T, row, axis=0)
+                del basis[row]
+                continue
+            piv = int(cand[0])
+            T = _fj_simplex_do_pivot(T, row, piv)
+            basis[row] = piv
+        row += 1
+
+    # Phase two on the original columns only
+    T = np.hstack([T[:, :n], T[:, n + m:n + m + 1]])
+    m2 = T.shape[0]
+    obj2 = np.concatenate([c, [0.0]])
+    for i in range(m2):
+        obj2 = obj2 - obj2[basis[i]] * T[i, :]
+
+    T, basis, obj2, flag = _fj_simplex_pivot_loop(T, basis, obj2, maxit, tol)
+    if flag == 2:
+        return np.zeros(n), 2, -math.inf
+    if flag == 3:
+        return np.zeros(n), 3, math.nan
+
+    z = np.zeros(n)
+    for i in range(len(basis)):
+        z[basis[i]] = T[i, -1]
+    obj = -obj2[-1]
+    return z, 0, float(obj)
+
+
+def _fj_simplex_pivot_loop(T, basis, obj, maxit, tol):
+    """Bland's rule: smallest index with a negative reduced cost enters."""
+    flag = 0
+    ncol = T.shape[1] - 1
+    for _ in range(maxit):
+        enter = -1
+        for j in range(ncol):
+            if obj[j] < -tol:
+                enter = j
+                break
+        if enter < 0:
+            return T, basis, obj, flag
+        leave = -1
+        best = math.inf
+        for i in range(T.shape[0]):
+            if T[i, enter] > tol:
+                ratio = T[i, -1] / T[i, enter]
+                if ratio < best - tol or (abs(ratio - best) <= tol and (leave < 0 or basis[i] < basis[leave])):
+                    best = ratio
+                    leave = i
+        if leave < 0:
+            flag = 2
+            return T, basis, obj, flag
+        T = _fj_simplex_do_pivot(T, leave, enter)
+        obj = obj - obj[enter] * T[leave, :]
+        basis[leave] = enter
+    flag = 3
+    return T, basis, obj, flag
+
+
+def _fj_simplex_do_pivot(T, row, col):
+    T[row, :] = T[row, :] / T[row, col]
+    for i in range(T.shape[0]):
+        if i != row and T[i, col] != 0:
+            T[i, :] = T[i, :] - T[i, col] * T[row, :]
+    return T
+
+
 def fj_tsm_capacity(s: int, f: Sequence[float], r: Sequence[int],
                     x: Sequence[float]) -> Tuple[float, float, float, Dict[str, object]]:
     """
@@ -872,10 +992,10 @@ def fj_tsm_capacity(s: int, f: Sequence[float], r: Sequence[int],
 
     cost = np.zeros(ns + 1)
     cost[ns] = -1.0
-    res = linprog(cost, A_eq=Aeq, b_eq=beq, bounds=[(0, None)] * (ns + 1), method="highs")
-    if not res.success:
-        raise ValueError(f"The capacity linear program did not solve: {res.message}")
-    Llp = float(res.x[ns])
+    sol, status, _ = fj_simplex(Aeq, beq, cost)
+    if status != 0:
+        raise ValueError(f"The capacity linear program did not solve (status {status}).")
+    Llp = float(sol[ns])
 
     Lfcfs = math.nan
     if s == 2 and K == 2 and sorted(r.tolist()) == [1, 2]:
@@ -885,7 +1005,7 @@ def fj_tsm_capacity(s: int, f: Sequence[float], r: Sequence[int],
         mu1, mu2 = 1 / float(x[a]), 1 / float(x[b])
         Lfcfs = 2 * mu1 * mu2 / (f1 ** 2 * mu2 + 2 * f2 ** 2 * mu1 + 2 * f1 * f2 * (mu1 + mu2))
 
-    return Lmax, Llp, Lfcfs, {"states": states, "prob": res.x[:ns]}
+    return Lmax, Llp, Lfcfs, {"states": states, "prob": sol[:ns]}
 
 
 def fj_serialization(Rs: Sequence[float], R0: float, M: int,

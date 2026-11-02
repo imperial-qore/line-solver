@@ -8,7 +8,7 @@
  % @brief Checks if the network uses LPS scheduling
  %
  % @details
- % Returns true if any station in the network uses Least Progress Scheduling.
+ % Returns true if any station in the network uses Limited Processor Sharing.
  %
  % @par Syntax:
  % @code

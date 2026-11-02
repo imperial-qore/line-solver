@@ -77,7 +77,7 @@ MmckResult<T> qsys_mmck(const T& lambda, const T& mu, unsigned c, unsigned K) {
 
     T S = zero;
     for (const T& v : p) S += v;
-    if (S <= zero) throw NumericError("qsys_mmck: stationary distribution failed to normalize");
+    if (S <= zero) throw NumericError(ErrorKind{"Degenerate"}, "qsys_mmck: stationary distribution failed to normalize");
     for (T& v : p) v /= S;
 
     MmckResult<T> r;

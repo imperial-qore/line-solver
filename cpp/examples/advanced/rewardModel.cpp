@@ -183,11 +183,10 @@ void rewardModel_mm1k() {
         std::printf("%-24s E[r(X(0))] = %12.6f  E[r(X(T))] = %12.6f\n", tnames[i].c_str(),
                     Rt[i].front(), Rt[i].back());
 
-    // The analytical comparison of the reference, at ITS K: the script fixes
-    // K = 10 here while the model's capacity is 3, and that is reproduced.
+    // The analytical comparison, at the model's own capacity K = 3.
     section("M/M/1/K analytical");
     const double rho = 2.0 / 3.0;
-    const std::size_t Kbuf = 10;
+    const std::size_t Kbuf = 3;
     const std::vector<double> pi = mm1k_pi(rho, Kbuf);
     double L = 0.0, cost = 0.0;
     for (std::size_t n = 0; n <= Kbuf; ++n) {

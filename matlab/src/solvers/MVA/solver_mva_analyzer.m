@@ -14,32 +14,41 @@ method = regexprep(method, '^amva\.', '');
 
 line_debug(options, 'MVA analyzer starting: method=%s, nclasses=%d, njobs=%s, nchains=%d', method, sn.nclasses, mat2str(sn.njobs), sn.nchains);
 
-switch method
-    case {'exact','mva'}
+% Each registry method names the analyzer arm that serves it (doc/line-methods.json,
+% "handler"), so the arms list no method names; a name with no row falls to
+% OTHERWISE under its own name.
+switch lineMethodRegistry('MVA', 'handler', method)
+    case 'exact'
         line_debug(options, 'Using exact MVA method, calling solver_mva');
         [Q,U,R,T,C,X,lG] = solver_mva(sn, options);
-    case {'mvac'}
+    case 'mvac'
         line_debug(options, 'Using exact MVAC method, calling solver_mvac');
         [Q,U,R,T,C,X,lG] = solver_mvac(sn, options);
-    case {'sqd'}
+    case 'sqd'
         line_debug(options, 'Using BAS method, calling solver_sqd');
         [Q,U,R,T,C,X,lG,iter] = solver_sqd(sn, options);
-    case {'qna'}
+    case 'mvablo'
+        line_debug(options, 'Using MVABLO method, calling solver_mvablo');
+        % solver_mvablo warns itself on a non-converged population; iter counts
+        % passes over ALL populations, so the count-vs-budget test must not apply
+        [Q,U,R,T,C,X,lG,iter] = solver_mvablo(sn, options);
+        converged = true;
+    case 'qna'
         line_debug(options, 'Using QNA method, calling solver_qna');
         [Q,U,R,T,C,X] = solver_qna(sn, options);
         lG = NaN;
-    case {'sum','esum'}
+    case 'sum'
         line_debug(options, 'Using summation method, calling solver_mva_sum');
         [Q,U,R,T,C,X,lG,iter] = solver_mva_sum(sn, options);
-    case {'rqna'}
+    case 'rqna'
         line_debug(options, 'Using RQNA method, calling solver_rqna');
         [Q,U,R,T,C,X] = solver_rqna(sn, options);
         lG = NaN;
-    case {'rqt'}
+    case 'rqt'
         line_debug(options, 'Using RQT method, calling solver_rqt');
         [Q,U,R,T,C,X] = solver_rqt(sn, options);
         lG = NaN;
-    case {'default'}
+    case 'default'
         % for non-exponential open queueing networks, use qna
         % (commented as not ready yet, it fails on example_cacheModel_3.m)
         %if all(isinf(sn.njobs)) && any(any(sn.scv ~= 1.0))
@@ -111,8 +120,7 @@ switch method
             [Q,U,R,T,C,X,lG,iter,method,converged] = solver_amva(sn, options);
         end
         %end
-    case {'amva','bs','qd','qli','fli','lin','qdlin','sqni','egflin','gflin','ab','schmidt','schmidt-ext','tay','scat','aql','qsa', ...
-            'lcp','chow','pamb','pami','pamt','clust','dmlin','priomva'}
+    case 'amva'
         line_debug(options, 'Using approximate MVA method: %s, calling solver_amva', method);
         [Q,U,R,T,C,X,lG,iter,~,converged] = solver_amva(sn, options);
     otherwise
@@ -120,10 +128,8 @@ switch method
         % caller index into [] with an opaque message). 'qdaql' is NOT dispatched:
         % solver_amvald_forward has no aql arm, so the name would silently compute
         % qd (the trap documented at solver_amva.m:54 for amva.tay).
-        line_error(mfilename, sprintf(['The ''%s'' method is not dispatched by ' ...
-            'solver_mva_analyzer. Supported: default, exact, mva, mvac, amva, aql, qsa, bs, qd, qli, fli, ' ...
-            'lin, qdlin, sqni, egflin, gflin, ab, schmidt, schmidt-ext, tay, scat, ' ...
-            'lcp, chow, pamb, pami, pamt, clust, dmlin, priomva.'], method));
+        line_error('LINE:unsupported:Method', mfilename, sprintf(['The ''%s'' method is not dispatched by ' ...
+            'solver_mva_analyzer. Supported: %s.'], method, strjoin(lineMethodRegistry('MVA', 'handled'), ', ')));
 end
 runtime = toc(Tstart);
 

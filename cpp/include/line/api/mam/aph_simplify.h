@@ -162,7 +162,7 @@ AphPair<T> aph_simplify(const AphPair<T>& d1, const AphPair<T>& d2, const T& p1,
     // The reference's fourth arm is commented out in aph_simplify.m and returns
     // nothing at all, so a caller asking for it in MATLAB gets an undefined
     // output rather than a loop composition. Refusing is the same statement.
-    throw UnsupportedError(
+    throw UnsupportedError(ErrorKind{"Method"},
         "aph_simplify: the loop pattern is not implemented in the reference either "
         "(aph_simplify.m leaves its fourth arm commented out)");
 }

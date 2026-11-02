@@ -18,7 +18,7 @@ import java.util.List;
 /**
  * Table for displaying network performance metrics organized by station and job class.
  * <p>
- * This class provides a structured way to access and display steady-state performance
+ * Provides a structured way to access and display steady-state performance
  * metrics including queue lengths, utilizations, response times, throughputs, and
  * arrival rates. The table is organized with rows representing station-class pairs
  * and columns representing different performance metrics.
@@ -41,6 +41,13 @@ public class NetworkAvgTable extends AvgTable {
      * Number of decimal digits to display
      */
     int nDigits = 5;
+
+    /**
+     * Metric this table is a per-metric view of ("QLen", "Util", "RespT" or
+     * "Tput"), or null for the full table. A view keeps every column and row of
+     * the table it was cut from and only prints Station, JobClass and that metric.
+     */
+    String metricColumn;
 
     /**
      * Creates a new NetworkAvgTable with the specified performance metric values.
@@ -87,8 +94,8 @@ public class NetworkAvgTable extends AvgTable {
      * The message for a tget name that matches no station and no class.
      *
      * <p>A name that matches nothing is a typo, not an empty result, and the
-     * two have to be told apart: a filter returning no rows used to print a
-     * bare header and say nothing, so {@code tget("Qeuue")} looked exactly like
+     * two have to be told apart: a filter returning no rows would print a
+     * bare header and say nothing, so {@code tget("Qeuue")} would look exactly like
      * a station that legitimately had no rows. Listing what IS there turns the
      * mistake into a one-line fix.</p>
      *
@@ -246,8 +253,72 @@ public class NetworkAvgTable extends AvgTable {
         this.print(this.options);
     }
 
+    /**
+     * The per-metric view of this table that getAvgQLenTable, getAvgUtilTable,
+     * getAvgRespTTable and getAvgTputTable return: same rows, printed as
+     * Station, JobClass and the named metric, as MATLAB's QT/UT/RT/TT tables.
+     *
+     * @param metric one of "QLen", "Util", "RespT", "Tput"
+     * @return a view sharing this table's data
+     */
+    public NetworkAvgTable metricView(String metric) {
+        if (metricIndex(metric) < 0) {
+            throw new IllegalArgumentException("Unknown metric '" + metric + "'; expected QLen, Util, RespT or Tput.");
+        }
+        NetworkAvgTable view = new NetworkAvgTable(this.T);
+        view.stationNames = this.stationNames;
+        view.classNames = this.classNames;
+        view.options = this.options;
+        view.nDigits = this.nDigits;
+        view.metricColumn = metric;
+        return view;
+    }
+
+    private NetworkAvgTable(jline.util.matrix.Matrix data) {
+        super(data);
+    }
+
+    /**
+     * The metric this table is a per-metric view of, or null for the full table.
+     *
+     * @return the metric name or null
+     */
+    public String getMetric() {
+        return metricColumn;
+    }
+
+    /**
+     * The values of the metric of a per-metric view, one per row.
+     *
+     * @return the metric column
+     * @throws IllegalStateException on a full table, which has no single metric
+     */
+    public List<Double> getValues() {
+        if (metricColumn == null) {
+            throw new IllegalStateException("getValues() is defined on a per-metric table only.");
+        }
+        return this.get(metricIndex(metricColumn));
+    }
+
+    private static int metricIndex(String metric) {
+        if ("QLen".equals(metric)) return 0;
+        if ("Util".equals(metric)) return 1;
+        if ("RespT".equals(metric)) return 2;
+        if ("Tput".equals(metric)) return 5;
+        return -1;
+    }
+
     public void print(SolverOptions options) {
-        if (options.verbose != VerboseLevel.SILENT) {
+        if (options.verbose != VerboseLevel.SILENT && metricColumn != null) {
+            int col = metricIndex(metricColumn);
+            List<String[]> rows = new ArrayList<>();
+            for (int i = 0; i < stationNames.size(); i++) {
+                if (isShownRow(i)) {
+                    rows.add(new String[]{stationNames.get(i), classNames.get(i), fmtValue(get(col).get(i), nDigits)});
+                }
+            }
+            printFormattedTable(new String[]{"Station", "JobClass", metricColumn}, rows);
+        } else if (options.verbose != VerboseLevel.SILENT) {
             String[] headers = {"Station", "JobClass", "QLen", "Util", "RespT", "ResidT", "ArvR", "Tput"};
             List<String[]> rows = new ArrayList<>();
             for (int i = 0; i < stationNames.size(); i++) {
@@ -270,6 +341,12 @@ public class NetworkAvgTable extends AvgTable {
             }
             printFormattedTable(headers, rows);
         }
+    }
+
+    private boolean isShownRow(int i) {
+        return getQLen().get(i) > GlobalConstants.Zero || getUtil().get(i) > GlobalConstants.Zero
+                || getRespT().get(i) > GlobalConstants.Zero || getResidT().get(i) > GlobalConstants.Zero
+                || getArvR().get(i) > GlobalConstants.Zero || getTput().get(i) > GlobalConstants.Zero;
     }
 
     public void printTable() {

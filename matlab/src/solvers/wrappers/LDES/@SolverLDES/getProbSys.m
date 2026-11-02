@@ -44,7 +44,7 @@ for ind = 1:sn.nnodes
     end
     isf = sn.nodeToStateful(ind);
     if ~iscell(sn.state) || numel(sn.state) < isf || isempty(sn.state{isf})
-        line_error(mfilename, sprintf('SolverLDES.getProbSys: the model carries no current state for station %s.', sn.nodenames{ind}));
+        line_error('LINE:input:Argument', mfilename, sprintf('SolverLDES.getProbSys: the model carries no current state for station %s.', sn.nodenames{ind}));
     end
     [~, nir] = State.toMarginal(sn, ind, sn.state{isf});
     stations(end+1) = ist; %#ok<AGROW>

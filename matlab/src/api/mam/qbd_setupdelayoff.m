@@ -8,7 +8,7 @@
  % @brief Analyzes queue length for system with setup and turn-off phases
  %
  % @details
- % This function performs queue-length analysis for a queueing system with
+ % Performs queue-length analysis for a queueing system with
  % setup delay and turn-off periods using QBD methods.
  %
  % @par Syntax:

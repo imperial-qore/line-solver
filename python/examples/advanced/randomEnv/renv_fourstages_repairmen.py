@@ -74,7 +74,7 @@ for e in range(E):
 print("The metasolver considers an environment with 4 stages and a queueing network with 3 stations.")
 print("Every time the stage changes, the queueing network will modify the service rates of the stations.")
 
-envModel.getStageTable()
+print(envModel.getStageTable())
 
 # Create environment solver using lambda factory pattern.
 # Options mirror renv_fourstages_repairmen.m: without them the fixed point runs

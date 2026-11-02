@@ -50,7 +50,7 @@ rho = lambda * d;
 
 % Check stability (rho < 1 is still required for meaningful analysis)
 if rho >= 1
-    line_error(mfilename, 'System unstable: rho = lambda*d = %.4f >= 1', rho);
+    line_error('LINE:numerical:Instability', mfilename, 'System unstable: rho = lambda*d = %.4f >= 1', rho);
 end
 
 % Mean AoI for preemptive LCFS: the delivery rate is lambda*exp(-lambda*d)

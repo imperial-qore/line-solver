@@ -56,7 +56,7 @@ if nsjn == 0
     return
 end
 if umax >= 1
-    line_error(caller,'the utilization cap must be strictly below one, the response time equation is singular at one');
+    line_error('LINE:input:Argument', caller,'the utilization cap must be strictly below one, the response time equation is singular at one');
 end
 for sweep = 1:20
     viol = false;

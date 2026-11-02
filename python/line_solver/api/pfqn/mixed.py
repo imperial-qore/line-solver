@@ -92,7 +92,7 @@ def pfqn_mvamx(
         Z_closed = Z[closed_classes]
 
         # Compute closed class metrics using standard MVA
-        XNc, CNc, QNc, UNc, RNc, TNc, ANc = pfqn_mva(Dc, N_closed, Z_closed, mi)
+        XNc, CNc, QNc, UNc, RNc, TNc, ANc, _ = pfqn_mva(Dc, N_closed, Z_closed, mi)
 
         # Copy results back
         XN[0, closed_classes] = XNc.ravel()

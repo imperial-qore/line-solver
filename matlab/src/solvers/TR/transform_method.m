@@ -43,7 +43,7 @@ if nargin < 1 || isempty(method)
     return
 end
 if ~ischar(method) && ~isstring(method)
-    line_error(mfilename, 'options.config.transform must be a character token.');
+    line_error('LINE:input:Option', mfilename, 'options.config.transform must be a character token.');
 end
 switch lower(char(method))
     case {'none','off',''}
@@ -56,7 +56,7 @@ switch lower(char(method))
         token = 'lc';
         strategy = @solver_tr_lc_analyzer;
     otherwise
-        line_error(mfilename, sprintf(['options.config.transform=''%s'' is not a known model ' ...
+        line_error('LINE:unsupported:Method', mfilename, sprintf(['options.config.transform=''%s'' is not a known model ' ...
             'transformation. Use ''none'', ''chains'' or ''lc''.'], char(method)));
 end
 end

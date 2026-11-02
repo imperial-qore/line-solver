@@ -32,6 +32,7 @@ from math import lgamma
 import numpy as np
 
 from .busyp import pfqn_busyp, _lse
+from line_solver.api.io.errors import LineNumericalError, LineNumericalValueError
 
 
 def _factln(k):
@@ -263,9 +264,9 @@ def pfqn_busyp_multiclass(alpha, mu, P, N, subnet, n, gamma=None, phi=None, tol=
         prev = cur
         trunc *= 2
         if trunc > 4096:
-            raise ValueError(
+            raise LineNumericalValueError(
                 'The mixed busy period did not converge: the truncated open dimension '
-                'keeps growing, so some station of the subnetwork is nearly saturated.')
+                'keeps growing, so some station of the subnetwork is nearly saturated.', error_id='LINE:numerical:NonConvergence')
 
 
 def _lattice_busyp(L, phi, subnet, compl, Nint, nvec, A, jobclass, open_chains, n):

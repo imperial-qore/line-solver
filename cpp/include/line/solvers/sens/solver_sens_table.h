@@ -172,10 +172,10 @@ SensTable<T> solver_sensitivity_table(qn::NetworkStruct<T>& sn, const SensOption
     bool use_exact;
     if (opt.method == "exact") {
         if (!exact_available)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Analysis"},
                 "getSensitivityTable: exact analytic sensitivities differentiate a product-form "
                 "recursion and are available on the MVA and NC engines only; use 'fd'");
-        if (!in_scope) throw UnsupportedError("getSensitivityTable: " + why);
+        if (!in_scope) throw UnsupportedError(ErrorKind{"Model"}, "getSensitivityTable: " + why);
         use_exact = true;
     } else if (opt.method == "fd") {
         use_exact = false;
@@ -222,7 +222,8 @@ SensTable<T> solver_sensitivity_table(qn::NetworkStruct<T>& sn, const SensOption
                 for (std::size_t i = 0; i < Mq; ++i) Dc(i, c) = T(Dc(i, c) + p.D(i, r));
                 for (std::size_t z = 0; z < p.Z.rows(); ++z) Zc[c] = T(Zc[c] + p.Z(z, r));
                 if (std::isfinite(p.N[r])) nsum += p.N[r];
-                lambdac[c] = T(lambdac[c] + p.lambda[r]);
+                // a class reached only by class switching has no source rate (NaN): it adds no external arrivals
+                if (!std::isnan(num_traits<T>::to_double(p.lambda[r]))) lambdac[c] = T(lambdac[c] + p.lambda[r]);
             }
             Nc[c] = static_cast<int>(nsum + 0.5);
         }

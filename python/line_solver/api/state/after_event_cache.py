@@ -524,6 +524,20 @@ def _handle_hit_nonterminal(m, h, k, p, ac, job_class, repl_name, i_list, j_pos,
     for inew in range(i_list, h):
         varp = var.copy()
 
+        if inew == i_list:
+            # A hit that stays in list i is a leaf hit (Gast-Van Houdt, QUESTA 2016): LRU moves the item
+            # to the head of list i, FIFO/SFIFO/RR change nothing.
+            if repl_name == 'LRU' and j_pos > 0:
+                head_i = _cpos(m, i_list, 0)
+                varp[head_i + 1:head_i + j_pos + 1] = var[head_i:head_i + j_pos]
+                varp[head_i] = k + 1
+            if repl_name not in ('FIFO', 'RR', 'LRU', 'SFIFO'):
+                continue
+            out_srv_list.append(space_srv_e.copy())
+            out_var_list.append(varp)
+            out_rate_list.append(_get_ac(ac, job_class, k, 1 + i_list, 1 + inew) * p[k] * Immediate)
+            continue
+
         if repl_name == 'FIFO':
             # Replace position (i, j) with evicted item from target list tail
             varp[_cpos(m, i_list, j_pos)] = var[_cpos(m, inew, int(m[inew]) - 1)]

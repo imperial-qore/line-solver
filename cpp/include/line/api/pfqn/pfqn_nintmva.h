@@ -95,7 +95,7 @@ NintMvaResult<T> pfqn_nintmva(const std::vector<T>& L, const T& N, const T& Z) {
             sumR += res.R[i];
         }
         const T den = T(Z + sumR);
-        if (den == zero) throw NumericError("pfqn_nintmva: the network has zero total demand");
+        if (den == zero) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_nintmva: the network has zero total demand");
         res.X = T(n / den);
         for (std::size_t i = 0; i < M; ++i) res.Q[i] = T(res.X * res.R[i]);
         n += one;

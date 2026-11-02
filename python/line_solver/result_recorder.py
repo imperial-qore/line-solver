@@ -148,6 +148,7 @@ VIEW_LABELS = {
     'regionloss': ('Region', 'JobClass'),
     'region': ('Region', 'JobClass'),
     'orbit': ('Station', 'JobClass'),
+    'fj': ('Fork', 'Join', 'JobClass'),
 }
 
 # Columns that are never metrics. Anything else numeric in a recorded table is
@@ -155,7 +156,7 @@ VIEW_LABELS = {
 # rather than dropped -- the comparator iterates the GOLDEN, so an extra column
 # costs nothing and a missing one cannot be recovered later.
 LABEL_COLUMNS = ('Station', 'Node', 'JobClass', 'Chain', 'Item', 'Cache',
-                 'Region', 'Class', 'Name', 'NodeType', 'Type')
+                 'Region', 'Class', 'Name', 'NodeType', 'Type', 'Fork', 'Join')
 
 
 class Record(object):
@@ -312,10 +313,7 @@ def _member_solver(solver_obj):
     """
     probe = getattr(solver_obj, 'probe_layer_solver_name', None)
     if callable(probe):
-        try:
-            name = probe()
-        except Exception:
-            name = None
+        name = probe()
         if name:
             # The probe answers with the class name on one path ('SolverNC') and
             # with the bare label on another ('NC'), so both spellings resolve.
@@ -524,6 +522,7 @@ _VIEW_BY_METHOD = {
     'regionloss': ('getAvgRegionLossTable', 'avg_region_loss_table',
                    'get_avg_region_loss_table'),
     'orbit': ('getAvgOrbitTable', 'avg_orbit_table', 'get_avg_orbit_table'),
+    'fj': ('getAvgFJTable', 'avg_fj_table', 'get_avg_fj_table'),
     # Single-metric views. They are recorded like any other: they merge into the
     # same solver's table under the same keys, so an example that asks only for
     # throughputs still contributes the column it asked for instead of nothing.
@@ -677,6 +676,26 @@ def _wrap(fn, view):
     return wrapper
 
 
+def _import_lazy_solvers():
+    """Import every solver module that `line_solver.solvers` exports lazily.
+
+    The package resolves `SolverMVA` and its siblings on first attribute access
+    (PEP 562), so at `install()` time none of them is a subclass yet and a script
+    that then names one would solve unrecorded. Recording is a test-only path, so
+    it restores the eager imports the package had before those exports went lazy.
+    """
+    import importlib
+    try:
+        from line_solver.solvers import _LAZY_SOLVER_EXPORTS
+    except ImportError:
+        return
+    for submod in sorted(set(target[0] for target in _LAZY_SOLVER_EXPORTS.values())):
+        try:
+            importlib.import_module(submod, 'line_solver.solvers')
+        except ImportError:
+            pass
+
+
 def install():
     """Wrap every result-table getter on every imported Solver class.
 
@@ -691,6 +710,7 @@ def install():
     """
     global _installed
     _installed = True
+    _import_lazy_solvers()
     classes = solver_classes()
     wrapped = {}
     for klass in classes:

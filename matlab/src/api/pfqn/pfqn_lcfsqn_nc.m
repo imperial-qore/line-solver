@@ -18,7 +18,7 @@ function [G,Ax] = pfqn_lcfsqn_nc(alpha,beta,N)
 % [G,AX] = PFQN_LCFSQN_NC(ALPHA, BETA, N)
 % Normalizing constant for multiclass LCFS queueing networks
 %
-% This function computes the normalizing constant for a 2-station closed
+% Computes the normalizing constant for a 2-station closed
 % queueing network with:
 %   - Station 1: LCFS (Last-Come-First-Served, non-preemptive)
 %   - Station 2: LCFS-PR (LCFS with Preemption-Resume)

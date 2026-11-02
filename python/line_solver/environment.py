@@ -14,8 +14,10 @@ import warnings
 
 import numpy as np
 from typing import Optional, List, Dict, Any, Union, Callable, Tuple
-from .constants import VerboseLevel
+from .constants import VerboseLevel, GlobalConstants
+from .constants import default_verbose as _default_verbose  # the GLOBAL level, as every solver defaults to
 import pandas as pd
+from line_solver.api.io.errors import LineUnsupportedError, error_id_of, make_line_error, LineUnsupportedValueError
 
 
 def _snake_camel_getattr(self, name):
@@ -221,6 +223,45 @@ def _mmap_count_lambda(mmap: List[np.ndarray]) -> np.ndarray:
     return lk
 
 
+class _HoldTimeCell:
+    """A stage's holding-time MMAP in the stage table, printed compactly the way MATLAB displays the cell
+    ({1x4 cell}) so the table does not wrap on nested matrices. cell[k] and cell.mmap reach holdTime[e] itself.
+    No __len__/__iter__ on purpose: pandas renders any sized iterable element by element, ignoring __repr__."""
+
+    def __init__(self, mmap):
+        self.mmap = mmap
+
+    def __getitem__(self, k):
+        return self.mmap[k]
+
+    def __repr__(self):
+        try:
+            from .api.mam.map_analysis import map_mean
+            D0 = np.asarray(self.mmap[0], dtype=float)
+            D1 = np.asarray(self.mmap[1], dtype=float)
+            return 'MMAP(order %d, mean %.4g)' % (D0.shape[0], float(map_mean(D0, D1)))
+        except (ValueError, IndexError, np.linalg.LinAlgError):
+            return 'MMAP(%d blocks)' % len(self.mmap)
+
+    __str__ = __repr__
+
+
+class _SemiMarkovHoldTime:
+    """The holding-time law of a SEMI-MARKOV stage, which has no MAP form: the stage's arcs as smp_stage_cif takes
+    them (arcs[h] the law of e->h or None, probs None for competing arcs or the kernel probabilities) and its mean.
+    Environment.hold_time_cdf and hold_time_mean read it as they read a MAP (MATLAB holdTime{e} struct)."""
+
+    def __init__(self, arcs, probs, mean):
+        self.arcs = arcs
+        self.probs = probs
+        self.mean = float(mean)
+
+    def __repr__(self):
+        return 'SMP(%s, mean %.4g)' % ('kernel' if self.probs is not None else 'competing', self.mean)
+
+    __str__ = __repr__
+
+
 def _eval_cdf(dist, t) -> np.ndarray:
     """Evaluate CDF of distribution at time points t."""
     t = np.atleast_1d(t)
@@ -316,6 +357,24 @@ def _interpolate_for_cdf(t_vals, q_metric, u_tran_ir, t_tran_ir, dist,
 
     t_fine = _cdf_refine_grid(t_vals, mean_sojourn, n_interp)
     return _resample_on(t_fine, t_vals, q_metric, u_tran_ir, t_tran_ir)
+
+
+def _interpolate_for_cdf_hold(t_vals, q_metric, u_tran_ir, t_tran_ir, hold, n_interp=5000):
+    """_interpolate_for_cdf_map for any holding-time law HOLD = holdTime[e]: a MAP, or a semi-Markov stage's
+    _SemiMarkovHoldTime, whose mean sets the refinement scale the same way."""
+    if not isinstance(hold, _SemiMarkovHoldTime):
+        return _interpolate_for_cdf_map(t_vals, q_metric, u_tran_ir, t_tran_ir,
+                                        np.asarray(hold[0], dtype=float), np.asarray(hold[1], dtype=float), n_interp)
+    mean_sojourn = hold.mean
+    if not (mean_sojourn > 0) or not np.isfinite(mean_sojourn):
+        mean_sojourn = (t_vals[-1] - t_vals[0]) / 10.0
+    t_fine = _cdf_refine_grid(t_vals, mean_sojourn, n_interp)
+    return _resample_on(t_fine, t_vals, q_metric, u_tran_ir, t_tran_ir)
+
+
+def _hold_cdf(hold, t):
+    """CDF of holdTime[e] on the instants t (Environment.hold_time_cdf)."""
+    return Environment.hold_time_cdf(hold, t)
 
 
 def _interpolate_for_cdf_map(t_vals, q_metric, u_tran_ir, t_tran_ir, D0, D1,
@@ -498,7 +557,7 @@ class Environment:
     and each stage has its own network model with potentially different
     parameters.
 
-    This class mirrors MATLAB's Environment class with full parity.
+    Mirrors MATLAB's Environment class with full parity.
     """
 
     __getattr__ = _snake_camel_getattr
@@ -590,8 +649,10 @@ class Environment:
         self.probEnv: Optional[np.ndarray] = None  # steady-state probs
         self.probOrig: Optional[np.ndarray] = None  # transition origin probs
 
-        # Hold time distributions
+        # Hold time distributions: a MAP for a Markovian stage, a _SemiMarkovHoldTime for a semi-Markov one
         self.holdTime: List[Any] = []  # hold time distribution for each stage
+        self.probEmb: Optional[np.ndarray] = None  # embedded jump chain of the environment
+        self.holdMean: Optional[np.ndarray] = None  # mean holding time of each stage
         self.proc: List[List[Any]] = []  # proc[e][h] = distribution from e to h
 
         # Reset functions - resetFun[e][h] transforms queue lengths from e to h
@@ -612,6 +673,11 @@ class Environment:
         self.env = [[None for _ in range(E)] for _ in range(E)]
         self.proc = [[None for _ in range(E)] for _ in range(E)]
         self.resetFun = [[lambda q: q for _ in range(E)] for _ in range(E)]
+        # MATLAB resetEnvRatesFun / resetStateFun; None means the identity (read by 'statedep' and 'statevec')
+        self.resetEnvRatesFun = [[None for _ in range(E)] for _ in range(E)]
+        self.resetStateFun = [[None for _ in range(E)] for _ in range(E)]
+        # kernelProb[e][h]: probability of a kernel arc (add_kernel_transition), NaN for a competing arc or none
+        self.kernelProb = np.full((E, E), np.nan)
 
     def add_stage(self, index, name=None, stage_type: str = None, model: Any = None) -> None:
         """
@@ -622,8 +688,9 @@ class Environment:
         - ``add_stage(index, name, type, model)`` places the stage at a 0-based
           index, overwriting whatever was there.
         - ``add_stage(name, type, model)`` APPENDS, as MATLAB's
-          ``Environment.addStage(name, type, model)`` does. Selected when the
-          first argument is a string.
+          ``Environment.addStage(name, type, model)`` does, filling first any
+          empty slot left by ``Environment(name, num_stages)``. Selected when
+          the first argument is a string.
 
         Args:
             index: Stage index (0-based), or the stage NAME in the append form
@@ -632,7 +699,19 @@ class Environment:
             model: Network model for this stage
         """
         if isinstance(index, str):
-            index, name, stage_type, model = len(self._stages), index, name, stage_type
+            # the slots Environment(name, n) pre-sizes are empty, not stages: fill the first before appending
+            free = [i for i, m in enumerate(self._models) if m is None and not self._stage_names[i]]
+            slot = free[0] if free else len(self._stages)
+            index, name, stage_type, model = slot, index, name, stage_type
+        first = next((m for i, m in enumerate(self._models) if m is not None and i != index), None)
+        if type(first).__name__ == 'LayeredNetwork' and type(model).__name__ == 'LayeredNetwork':
+            # compare LQN elements, not layers: a zero-capacity stage drops the layers only its trapped
+            # reference tasks reach (SolverLN, ln_zero_capacity)
+            lsn1, lsn = first.getStruct(), model.getStruct()
+            if int(lsn1.nidx) != int(lsn.nidx) or int(lsn1.tshift) != int(lsn.tshift):
+                from .api.io.errors import LineInputError
+                raise LineInputError('Unsupported feature. Random environment stages must map to layered networks '
+                                     'with the same hosts, tasks, entries and activities.', error_id='LINE:input:Model')
         # Expand arrays if needed
         while len(self._stages) <= index:
             self._stages.append({})
@@ -662,9 +741,16 @@ class Environment:
         return int(stage)
 
     def add_transition(self, from_stage, to_stage, distribution: Any,
-                       reset_rule: Optional[Callable[[np.ndarray], np.ndarray]] = None) -> None:
+                       reset_rule: Optional[Callable[[np.ndarray], np.ndarray]] = None,
+                       reset_env_rates_fun: Optional[Callable] = None,
+                       reset_state_fun: Optional[Callable] = None) -> None:
         """
-        Add a transition between stages with an optional reset rule.
+        Add a COMPETING transition between stages with an optional reset rule.
+
+        The distribution is a latent clock started on entry to the stage, and the
+        first of the stage's clocks to ring picks the destination. Any law is
+        accepted; a non-Markovian one makes the environment semi-Markov, which only
+        SolverENV method 'smp' solves.
 
         Either endpoint may be given as a stage NAME instead of an index, as in
         MATLAB's ``Environment.addTransition(fromName, toName, dist)``; an
@@ -675,6 +761,10 @@ class Environment:
             to_stage: Destination stage index, or its name
             distribution: Distribution for the transition time (e.g., Exp(rate))
             reset_rule: Optional function that transforms queue lengths when transition occurs.
+            reset_env_rates_fun: Optional f(dist, QExit, UExit, TExit) returning the transition's new
+                distribution from the metrics at exit; read under options.method='statedep' (MATLAB resetEnvRatesFun).
+            reset_state_fun: Optional map of the exit state-probability vector onto the entry one, read
+                under options.method='statevec' (MATLAB resetStateFun).
         """
         from_stage = self._stage_index(from_stage)
         to_stage = self._stage_index(to_stage)
@@ -686,6 +776,7 @@ class Environment:
         self._transitions[(from_stage, to_stage)] = distribution
         self.env[from_stage][to_stage] = distribution
         self.proc[from_stage][to_stage] = distribution
+        self.kernelProb[from_stage, to_stage] = np.nan
 
         if reset_rule is not None:
             self._reset_rules[(from_stage, to_stage)] = reset_rule
@@ -693,12 +784,127 @@ class Environment:
         else:
             self._reset_rules[(from_stage, to_stage)] = lambda q: q
             self.resetFun[from_stage][to_stage] = lambda q: q
+        self.resetEnvRatesFun[from_stage][to_stage] = reset_env_rates_fun
+        self.resetStateFun[from_stage][to_stage] = reset_state_fun
+
+    def add_kernel_transition(self, from_stage, to_stage, prob, distribution: Any,
+                              reset_rule: Optional[Callable[[np.ndarray], np.ndarray]] = None,
+                              reset_env_rates_fun: Optional[Callable] = None,
+                              reset_state_fun: Optional[Callable] = None) -> None:
+        """
+        Add a KERNEL arc of the semi-Markov kernel Q(e,h,t) = prob * F(t).
+
+        On entry to from_stage the next stage is to_stage with probability prob,
+        and the sojourn is then distributed as distribution. This is the
+        sojourn-time parameterization (Approach I of Asanjarani et al.), beside
+        add_transition's competing clocks (Approach II). A stage's arcs must be
+        all kernel or all competing, and the probabilities of a kernel stage must
+        sum to one. Only SolverENV method 'smp' solves an environment with kernel
+        arcs. The optional reset functions are those of add_transition.
+        """
+        if isinstance(prob, (bool, np.bool_)) or not np.isscalar(prob) or not (0 < float(prob) <= 1):
+            raise make_line_error('Environment: the probability of a kernel transition must be a scalar in (0,1].',
+                                  'LINE:input:Argument')
+        self.add_transition(from_stage, to_stage, distribution, reset_rule, reset_env_rates_fun, reset_state_fun)
+        self.kernelProb[self._stage_index(from_stage), self._stage_index(to_stage)] = float(prob)
+
+    addKernelTransition = add_kernel_transition
+
+    def is_kernel_stage(self, e: int) -> bool:
+        """True if stage e's arcs are kernel arcs (0-based e)."""
+        kp = self.kernelProb
+        return kp is not None and e < kp.shape[0] and bool(np.any(~np.isnan(kp[e, :])))
+
+    isKernelStage = is_kernel_stage
+
+    @staticmethod
+    def _is_live_arc(arc) -> bool:
+        from .distributions.continuous import Disabled
+        return arc is not None and not isinstance(arc, Disabled)
+
+    def is_semi_markov_stage(self, e: int) -> bool:
+        """True if stage e's holding time has no Markovian (MAP) form: it has kernel arcs, or a competing arc whose
+        law is not Markovian."""
+        from .distributions.base import Markovian
+        if self.is_kernel_stage(e):
+            return True
+        row = self.env[e] if e < len(self.env) else []
+        return any(self._is_live_arc(arc) and not isinstance(arc, Markovian) for arc in row)
+
+    isSemiMarkovStage = is_semi_markov_stage
+
+    def is_absorbing_stage(self, e: int) -> bool:
+        """True if stage e has no outgoing transition: once entered, the environment stays there, with infinite
+        holding time (0-based e)."""
+        if self.is_kernel_stage(e):
+            return False
+        row = self.env[e] if e < len(self.env) else []
+        return not any(self._is_live_arc(arc) for h, arc in enumerate(row) if h != e)
+
+    isAbsorbingStage = is_absorbing_stage
+
+    def is_semi_markov(self) -> bool:
+        """True if any stage is semi-Markov."""
+        return any(self.is_semi_markov_stage(e) for e in range(len(self.env)))
+
+    isSemiMarkov = is_semi_markov
+
+    def get_stage_arcs(self, e: int):
+        """The transitions out of stage e in the form smp_stage_cif takes: arcs[h] the law of e->h or None where
+        there is none, and probs None for competing arcs or the kernel probabilities (0-based e)."""
+        E = len(self.env)
+        arcs = [None] * E
+        for h in range(E):
+            arc = self.env[e][h]
+            if h != e and self._is_live_arc(arc):
+                arcs[h] = arc
+        probs = None
+        if self.is_kernel_stage(e):
+            probs = np.zeros(E)
+            for h in range(E):
+                kp = self.kernelProb[e, h]
+                if arcs[h] is not None:
+                    if np.isnan(kp):
+                        raise make_line_error(
+                            'Environment: stage %d mixes kernel and competing transitions (the one to stage %d was '
+                            'added by addTransition). Declare all of a stage\'s transitions with '
+                            'addKernelTransition, or none.' % (e + 1, h + 1), 'LINE:input:Model')
+                    probs[h] = kp
+                elif not np.isnan(kp):
+                    raise make_line_error('Environment: the kernel transition %d->%d has no law.' % (e + 1, h + 1),
+                                          'LINE:input:Model')
+            if abs(float(np.sum(probs)) - 1.0) > 1e-8:
+                raise make_line_error('Environment: the kernel probabilities out of stage %d sum to %.12g, not 1.'
+                                      % (e + 1, float(np.sum(probs))), 'LINE:input:Model')
+        return arcs, probs
+
+    getStageArcs = get_stage_arcs
+
+    @staticmethod
+    def hold_time_cdf(H, t) -> np.ndarray:
+        """CDF of the holding-time law H = holdTime[e] at the instants t, a 1-D array. H is a MAP for a Markovian
+        stage and a _SemiMarkovHoldTime carrying the stage's arcs for a semi-Markov one (Environment.init)."""
+        if isinstance(H, _SemiMarkovHoldTime):
+            from .api.mc.smp_stage import smp_stage_cif
+            return smp_stage_cif(H.arcs, H.probs, np.atleast_1d(np.asarray(t, dtype=float)))[1]
+        return _map_eval_cdf(np.asarray(H[0], dtype=float), np.asarray(H[1], dtype=float), t)
+
+    holdTimeCdf = hold_time_cdf
+
+    @staticmethod
+    def hold_time_mean(H) -> float:
+        """Mean of the holding-time law H = holdTime[e]."""
+        if isinstance(H, _SemiMarkovHoldTime):
+            return H.mean
+        return _map_mean(np.asarray(H[0], dtype=float), np.asarray(H[1], dtype=float))
+
+    holdTimeMean = hold_time_mean
 
     def init(self):
         """
         Initialize environment probabilities and hold time distributions.
 
-        This method uses MMAP (Marked MAP) representation with Kronecker products
+        Uses MMAP (Marked MAP) representation with Kronecker products
         to properly handle competing phase-type transitions, matching MATLAB's
         implementation for full parity.
 
@@ -712,14 +918,21 @@ class Environment:
             return
 
         Pemb = np.zeros((E, E))  # Embedded DTMC transition matrix
+        if self.kernelProb is None or self.kernelProb.shape[0] < E or self.kernelProb.shape[1] < E:
+            kp = np.full((E, E), np.nan)
+            if self.kernelProb is not None:
+                kp[:self.kernelProb.shape[0], :self.kernelProb.shape[1]] = self.kernelProb
+            self.kernelProb = kp
 
         # Build MMAP representations for each transition
         # emmap[e][h] is the MMAP representation for transition from e to h
         emmap = [[None for _ in range(E)] for _ in range(E)]
 
         for e in range(E):
+            # no MAP form (semi-Markov: the row is read by smp_stage_quad below) or no exit (absorbing)
+            smp_row = self.is_semi_markov_stage(e) or self.is_absorbing_stage(e)
             for h in range(E):
-                if self.env[e][h] is not None:
+                if self.env[e][h] is not None and not smp_row:
                     D0, D1 = _get_map_representation(self.env[e][h])
                     # Create MMAP with E+2 elements: [D0, D1, D1_class0, ..., D1_classE-1]
                     mmap_eh = [D0, D1]
@@ -735,7 +948,22 @@ class Environment:
 
         # Compute hold time MMAP for each stage by combining competing transitions
         self.holdTime = []
+        self.holdMean = np.zeros(E)
         for e in range(E):
+            if self.is_absorbing_stage(e):
+                # No exit: the stage is never left, so it has no jump law and an infinite mean holding time
+                # (lam[e] = 0 below), and its embedded row stays zero.
+                self.holdTime.append([np.zeros((1, 1)), np.zeros((1, 1))])
+                self.holdMean[e] = np.inf
+                continue
+            if self.is_semi_markov_stage(e):
+                # No MAP form: the embedded jump probabilities and the mean holding time come from quadrature on the
+                # arc CDFs, and holdTime[e] keeps the arcs so hold_time_cdf can evaluate the law.
+                from .api.mc.smp_stage import smp_stage_quad
+                arcs, probs = self.get_stage_arcs(e)
+                Pemb[e, :], self.holdMean[e], _ = smp_stage_quad(arcs, probs)
+                self.holdTime.append(_SemiMarkovHoldTime(arcs, probs, self.holdMean[e]))
+                continue
             # SEEDED WITH THE SELF TRANSITION, then every other destination folded
             # in, exactly as Environment.init does. Skipping e -> e made the stage
             # sojourn the time to LEAVE rather than the time to SWITCH: on
@@ -774,13 +1002,13 @@ class Environment:
                 Pemb[e, :] = count_lambda / total_lambda
             else:
                 Pemb[e, e] = 1.0  # Self-loop if no outgoing transitions
+            self.holdMean[e] = _map_mean(hold_mmap[0], hold_mmap[1])
+        self.probEmb = Pemb
 
-        # Compute holding rates lambda[e] = 1/map_mean(holdTime[e])
+        # Compute holding rates lambda[e] = 1/holdMean[e]
         lam = np.zeros(E)
         for e in range(E):
-            D0 = self.holdTime[e][0]
-            D1 = self.holdTime[e][1]
-            mean_hold = _map_mean(D0, D1)
+            mean_hold = self.holdMean[e]
             lam[e] = 1.0 / mean_hold if mean_hold > 0 and np.isfinite(mean_hold) else 0.0
 
         # Build infinitesimal generator A[e,h] = -lambda[e] * (I[e,h] - Pemb[e,h])
@@ -791,11 +1019,13 @@ class Environment:
                 A[e, h] = -lam[e] * (I[e, h] - Pemb[e, h])
 
         # Compute steady-state probabilities
-        if np.all(lam > 0):
-            self.probEnv = self._solve_ctmc(A)
-        else:
-            # Fall back to uniform if some stages have no outgoing transitions
-            self.probEnv = np.ones(E) / E
+        if not np.all(lam > 0):
+            # An absorbing environment has no single steady state: its limit depends on the initial stage, so it is
+            # left to the solver (SolverENV method 'occupation').
+            self.probEnv = np.zeros(0)
+            self.probOrig = np.zeros((0, 0))
+            return
+        self.probEnv = self._solve_ctmc(A)
 
         # Compute transition origin probabilities probOrig[h,e]
         self.probOrig = np.zeros((E, E))
@@ -872,7 +1102,14 @@ class Environment:
         return self._models
 
     def stage_table(self) -> pd.DataFrame:
-        """Get a table summarizing the environment stages."""
+        """Get a table summarizing the environment stages.
+
+        Columns as MATLAB getStageTable: Stage, Name, Type, Prob (the stationary probability of the stage, probEnv)
+        and HoldT (the stage's holding-time process, holdTime[e], a [D0, D1] MAP), then Model. The environment is
+        initialised first if it has not been. Returned, not printed: the caller prints it, once.
+        """
+        if self.probEnv is None and len(self._stages) > 0:
+            self.init()
         data = []
         for i in range(len(self._stages)):
             model_name = 'None'
@@ -883,17 +1120,24 @@ class Environment:
                 'Stage': i,
                 'Name': self._stage_names[i] if i < len(self._stage_names) else '',
                 'Type': self._stage_types[i] if i < len(self._stage_types) else '',
+                'Prob': float(self.probEnv[i]) if self.probEnv is not None and i < len(self.probEnv) else float('nan'),
+                'HoldT': (self.holdTime[i] if isinstance(self.holdTime[i], _SemiMarkovHoldTime)
+                          else _HoldTimeCell(self.holdTime[i])) if i < len(self.holdTime) else None,
                 'Model': model_name
             }
             data.append(row)
 
-        df = pd.DataFrame(data)
-        print(df.to_string(index=False))
-        return df
+        return pd.DataFrame(data)
 
     def getStageTable(self):
         """Alias for stage_table (MATLAB compatibility)."""
         return self.stage_table()
+
+    def getStageT(self):
+        """Short alias for getStageTable, as in MATLAB."""
+        return self.stage_table()
+
+    get_stage_t = getStageT
 
     def get_reliability_table(self):
         """Compute system-wide reliability metrics for a breakdown/repair
@@ -944,6 +1188,9 @@ class Environment:
             raise ValueError("No breakdown transitions found (UP -> DOWN_*).")
         lambda_total = sum(breakdown_rates)
         mttf = 1.0 / lambda_total
+        if self.is_semi_markov_stage(up_idx):
+            # no rates to add: the time to failure is the UP holding time
+            mttf = float(self.holdMean[up_idx])
 
         # Repair rates (DOWN_* -> UP), weighted by steady-state DOWN probabilities
         repair_rates = []
@@ -951,7 +1198,10 @@ class Environment:
         for e in down_idx:
             dist = self.env[e][up_idx]
             if _is_active(dist):
-                repair_rates.append(1.0 / dist.getMean())
+                mu_e = 1.0 / dist.getMean()
+                if self.is_semi_markov_stage(e):
+                    mu_e = 1.0 / float(self.holdMean[e])
+                repair_rates.append(mu_e)
                 down_probs.append(float(self.probEnv[e]))
         if not repair_rates:
             raise ValueError("No repair transitions found (DOWN_* -> UP).")
@@ -986,10 +1236,13 @@ class Environment:
         return self.add_stage(index, name, stage_type, model)
 
     def addTransition(self, from_stage, to_stage, distribution: Any,
-                      reset_rule: Optional[Callable[[np.ndarray], np.ndarray]] = None) -> None:
+                      reset_rule: Optional[Callable[[np.ndarray], np.ndarray]] = None,
+                      reset_env_rates_fun: Optional[Callable] = None,
+                      reset_state_fun: Optional[Callable] = None) -> None:
         """Alias for add_transition (MATLAB compatibility); either endpoint may
         be a stage name."""
-        return self.add_transition(from_stage, to_stage, distribution, reset_rule)
+        return self.add_transition(from_stage, to_stage, distribution, reset_rule,
+                                   reset_env_rates_fun, reset_state_fun)
 
     def print_stage_table(self) -> None:
         """Print detailed stage table with transition information."""
@@ -1024,7 +1277,11 @@ class Environment:
                 from_name = self._stage_names[from_idx] if from_idx < len(self._stage_names) else f'Stage{from_idx}'
                 to_name = self._stage_names[to_idx] if to_idx < len(self._stage_names) else f'Stage{to_idx}'
                 rate = _get_rate(dist)
-                print(f"  {from_name} -> {to_name}: rate = {rate:.4f}")
+                if self.is_kernel_stage(from_idx):
+                    print(f"  {from_name} -> {to_name}: prob = {self.kernelProb[from_idx, to_idx]:.4f}, "
+                          f"sojourn {type(dist).__name__}, mean = {1.0 / rate:.4f}")
+                else:
+                    print(f"  {from_name} -> {to_name}: rate = {rate:.4f}")
 
     @property
     def ensemble(self) -> List[Any]:
@@ -1381,6 +1638,31 @@ def _mf_hit_by_list(xbar, lam, k):
     return hbl
 
 
+def _expm_squared(A):
+    """exp(A) by scaling and squaring done here, scipy's expm called only on a matrix it does not square.
+
+    scipy.linalg.expm (seen on 1.17.1) recomputes the diagonal and first superdiagonal of a TRIANGULAR input after
+    every squaring (Al-Mohy and Higham, Code Fragment 2.1), and on an acyclic environment generator, which is
+    triangular with repeated diagonal entries, that gave rows of exp(A*T) summing to 1.027-1.083 instead of 1: an
+    occupation that exceeded the horizon. Scaling A until expm needs no squaring skips that branch."""
+    from scipy.linalg import expm
+    A = np.asarray(A, dtype=float)
+    nrm = np.linalg.norm(A, 1) if A.size else 0.0
+    s = max(0, int(np.ceil(np.log2(nrm / 0.5)))) if nrm > 0.5 else 0
+    X = expm(A / (2.0 ** s))
+    for _ in range(s):
+        X = X @ X
+    return X
+
+
+def _absent_zero(A):
+    """A NaN or Inf cell is an ABSENT metric (no such station or class in a stage), not a number, and must not
+    propagate into the occupation-weighted sum."""
+    A = np.array(A, dtype=float)
+    A[~np.isfinite(A)] = 0.0
+    return A
+
+
 class SolverENV:
     """
     Environment solver for random environment models.
@@ -1393,17 +1675,26 @@ class SolverENV:
 
     __getattr__ = _snake_camel_getattr
 
-    def __init__(self, env_model: Environment, solvers: Union[List, Callable], options=None):
+    def __init__(self, env_model: Environment, solvers: Union[List, Callable], options=None, **kwargs):
         """
         Create an environment solver.
 
         Args:
             env_model: Environment model to analyze
             solvers: Either a list of solvers (one per stage) or a factory function
-            options: Solver options
+            options: Solver options, a dict or an options object
+            **kwargs: option overrides, as every other solver takes them, e.g. ENV(env, f, method='statevec')
         """
         self.env_model = env_model
         self.options = self._normalize_options(options)
+        if kwargs:
+            unknown = sorted(set(kwargs) - set(self.options))
+            if unknown:
+                from .api.io.errors import LineInputError
+                raise LineInputError("SolverENV: unknown option(s) %s; ENV takes %s."
+                                     % (', '.join(unknown), ', '.join(sorted(self.options))),
+                                     error_id='LINE:input:Option')
+            self.options.update(kwargs)
 
         # Handle solvers as list or factory function
         if callable(solvers):
@@ -1415,6 +1706,12 @@ class SolverENV:
                     self._solvers.append(None)
         else:
             self._solvers = list(solvers)
+        # a stage solver prints a completion line per transient solve, dozens per ENV run: keep them for DEBUG
+        v = self.options.get('verbose', False)
+        if not (v == VerboseLevel.DEBUG or (not isinstance(v, VerboseLevel) and v == 2)):
+            for s in self._solvers:
+                if s is not None and getattr(s, 'options', None) is not None:
+                    s.options.verbose = False
 
         # Ensemble state (mirrors MATLAB)
         self.ensemble = env_model.ensemble
@@ -1432,6 +1729,7 @@ class SolverENV:
         self.newMethod = False
         self.compression = False
         self.compressionResult = None
+        self._uncompressed = None  # (env_model, ensemble, solvers) restored by init before compressing again
         self.MS = None
         self.Ecompress = None
         self.E0 = None
@@ -1451,8 +1749,10 @@ class SolverENV:
                 'iter_max': 100,
                 'iter_tol': 1e-4,
                 # STD like every other solver; see default_options
-                'verbose': VerboseLevel.STD,
+                'verbose': _default_verbose(),
+                'sojourn': None,
                 'config': None,
+                'timespan': None,
                 'lang': _os.environ.get('LINE_SOLVER_LANG', 'python'),
                 'arith': None
             }
@@ -1462,9 +1762,10 @@ class SolverENV:
                 'method': options.get('method', 'default'),
                 'iter_max': options.get('iter_max', 100),
                 'iter_tol': options.get('iter_tol', 1e-4),
-                'verbose': options.get('verbose', VerboseLevel.STD),
+                'verbose': options.get('verbose', _default_verbose()),
                 'sojourn': options.get('sojourn', None),
                 'config': options.get('config', None),
+                'timespan': options.get('timespan', None),
                 'lang': options.get('lang', _os.environ.get('LINE_SOLVER_LANG', 'python')),
                 'arith': options.get('arith', None)
             }
@@ -1475,9 +1776,10 @@ class SolverENV:
             'method': getattr(options, 'method', 'default'),
             'iter_max': getattr(options, 'iter_max', 100),
             'iter_tol': getattr(options, 'iter_tol', 1e-4),
-            'verbose': getattr(options, 'verbose', VerboseLevel.STD),
+            'verbose': getattr(options, 'verbose', _default_verbose()),
             'sojourn': getattr(options, 'sojourn', None),
             'config': getattr(options, 'config', None),
+            'timespan': getattr(options, 'timespan', None),
             'lang': getattr(options, 'lang', _os.environ.get('LINE_SOLVER_LANG', 'python')),
             'arith': getattr(options, 'arith', None)
         }
@@ -1567,7 +1869,7 @@ class SolverENV:
                 if dist is not None:
                     try:
                         E0[e, h] = float(dist.getRate())
-                    except Exception:
+                    except (AttributeError, NotImplementedError):
                         m = float(dist.getMean())
                         E0[e, h] = 1.0 / m if m > 0 else 0.0
         self.E0 = E0
@@ -1646,6 +1948,48 @@ class SolverENV:
         self.Ecompress = len(bestMS)
         return bestMS
 
+    def beamSearchPartition(self, E=None):
+        """Beam search (width 3) over pairwise block merges for environments with E > 10,
+        scored by eps - epsMax + alpha*depth (options.config.env_alpha, default 0.01).
+        Mirrors MATLAB SolverENV.beamSearchPartition."""
+        if self.Eutil is None:
+            self._env_generator()
+        if E is None:
+            E = self.env_model.num_stages
+        config = self.options.get('config') if isinstance(self.options, dict) else None
+        alpha = 0.01
+        if isinstance(config, dict) and config.get('env_alpha') is not None:
+            alpha = float(config['env_alpha'])
+        best_seen = [[i] for i in range(E)]
+        _, best_eps, _, _ = self.ctmc_decompose(self.Eutil, best_seen)
+        beam = [best_seen]
+        for depth in range(1, E):
+            candidates = []
+            for ms in beam:
+                n = len(ms)
+                for i in range(n):
+                    for j in range(i + 1, n):
+                        trial = []
+                        for k in range(n):
+                            if k == i:
+                                trial.append(list(ms[i]) + list(ms[j]))
+                            elif k != j:
+                                trial.append(ms[k])
+                        _, ceps, cmax, _ = self.ctmc_decompose(self.Eutil, trial)
+                        if ceps is not None and not np.isnan(ceps) and ceps > 0:
+                            cost = ceps - cmax + alpha * depth
+                            candidates.append((cost, trial))
+                            if cost < best_eps:
+                                best_eps = cost
+                                best_seen = trial
+            if not candidates:
+                break
+            candidates.sort(key=lambda c: c[0])
+            beam = [c[1] for c in candidates[:3]]
+        self.MS = best_seen
+        self.Ecompress = len(best_seen)
+        return best_seen
+
     def applyCompression(self):
         """Compute the Courtois/NCD compression of the environment process,
         storing macro/micro stationary probabilities and the partition in
@@ -1664,7 +2008,7 @@ class SolverENV:
         """
         E = self.env_model.num_stages
         self._env_generator()
-        MS = self.findBestPartition(E)
+        MS = self.findBestPartition(E) if E <= 10 else self.beamSearchPartition(E)
         p, eps, epsMax, q = self.ctmc_decompose(self.Eutil, MS)
         p = np.asarray(p, dtype=float).ravel()
         Ecomp = len(MS)
@@ -1716,9 +2060,6 @@ class SolverENV:
                     new_embweight[k, e] = (pMacro[k]
                                            * self._computeMacroRate(MS, pmicro, k, e)
                                            / denom)
-        self.env_model.probEnv = pMacro
-        self.env_model.probOrig = new_embweight
-
         macro_ensemble, macro_solvers, macro_sn = [], [], []
         for i in range(Ecomp):
             block = np.asarray(MS[i]).ravel().astype(int)
@@ -1742,6 +2083,29 @@ class SolverENV:
             macro_sn.append(model_i.get_struct())
             macro_solvers.append(self._rebuild_stage_solver(first, model_i))
 
+        # A genuinely compressed environment, as C++ env_compress builds: the analyzer integrates the
+        # macro transients against the macro arcs and holding times, not the stale micro ones.
+        full = self.env_model
+        env_c = Environment(full.name + '-compressed', Ecomp)
+        names = []
+        for i in range(Ecomp):
+            first = int(np.asarray(MS[i]).ravel()[0])
+            names.append(str(full._stage_names[first]) + '+')
+            env_c.add_stage(i, names[i], full._stage_types[first], macro_ensemble[i])
+        for i in range(Ecomp):
+            fi = int(np.asarray(MS[i]).ravel()[0])
+            for j in range(Ecomp):
+                rate = self._computeMacroRate(MS, pmicro, i, j)
+                if i != j and rate > 0:
+                    fj = int(np.asarray(MS[j]).ravel()[0])
+                    env_c.add_transition(i, j, Exp(rate), full.resetFun[fi][fj],
+                                         full.resetEnvRatesFun[fi][fj], full.resetStateFun[fi][fj])
+        env_c.init()
+        env_c.probEnv = np.asarray(pMacro, dtype=float)
+        env_c.probOrig = new_embweight
+
+        self._uncompressed = (full, self.ensemble, self._solvers)
+        self.env_model = env_c
         self.ensemble = macro_ensemble
         self._solvers = macro_solvers
         self.sn = macro_sn
@@ -1755,7 +2119,7 @@ class SolverENV:
             return SolverFLD(model)
         try:
             return type(proto)(model, options=getattr(proto, 'options', None))
-        except Exception:
+        except TypeError:  # constructor without an options keyword
             return type(proto)(model)
 
     def getSamplePathTable(self, sample_path):
@@ -1859,6 +2223,11 @@ class SolverENV:
         - Sets ODE max step for sub-solvers to ensure accurate integration
         - Builds E0 (infgen from rates) for embweight computation
         """
+        # The refusal's own sentence before Environment.init reads an arc it cannot (MATLAB SolverENV.init).
+        self._raise_method_refusal(self.options.get('method', 'default'))
+        if self._uncompressed is not None:
+            self.env_model, self.ensemble, self._solvers = self._uncompressed
+            self._uncompressed = None
         self.env_model.init()
         self.results = {}
 
@@ -1884,97 +2253,110 @@ class SolverENV:
                         opts.odemaxstep = ts[1] / 100.0
                         opts._ode_maxstep_set = True
 
+        # SMPMethod (method 'smp') or newMethod: the semi-Markov stage probabilities, which Environment.init has
+        # already computed: the embedded jump chain P(k,e) = CIF_ke(Inf) and the mean holding times, exactly from the
+        # MAP for a Markovian stage and by smp_stage_quad for a semi-Markov one. probEnv = pie(k) hold(k) normalized
+        # and probOrig(h,e) = pie(h) P(h,e) normalized over h are the semi-Markov ones. Before 2026-10-19 this
+        # recomputed P by its own quadrature and rebuilt probOrig from the arc rates 1/E[arc] (the CTMC entry rule),
+        # which is wrong for any arc that is not exponential.
         if self.SMPMethod or self.newMethod:
-            self._smp_stage_probabilities()
+            self.dtmcP = np.asarray(self.env_model.probEmb, dtype=float)
+            self.holdTimeMatrix = np.asarray(self.env_model.holdMean, dtype=float)
 
-    @staticmethod
-    def _arc_cdf_grid(dist, t0, step, n):
-        """F(t0 + i*step), i = 0..n-1, of one environment arc; zeros for a disabled arc.
+        # MATLAB SolverENV.init: compression replaces the ensemble by its macro-state aggregate
+        if self.compression:
+            if self.env_model.is_semi_markov():
+                raise LineUnsupportedError(
+                    'SolverENV: compression aggregates the environment through its transition RATES, which a '
+                    'semi-Markov environment (a non-Markovian or kernel transition) does not have.',
+                    error_id='LINE:unsupported:Structure')
+            self.applyCompression()
 
-        Read off the (D0, D1) form Environment.init uses, F(t) = 1 - pie expm(D0 t) e, which is
-        evalCDF for every Markovian law, stepping the row vector by expm(D0*step)."""
-        from scipy.linalg import expm
-        if dist is None:
-            return np.zeros(n)
-        D0, D1 = _get_map_representation(dist)
-        D0 = np.asarray(D0, dtype=float)
-        v = _map_pie(D0, np.asarray(D1, dtype=float)) @ expm(D0 * t0)
-        Pstep = expm(D0 * step)
-        out = np.empty(n)
-        for i in range(n):
-            out[i] = 1.0 - float(v.sum())
-            v = v @ Pstep
-        return out
+    def method_refusal(self, method):
+        """(ok, reason): whether METHOD can run on this environment's arcs (MATLAB SolverENV.methodRefusal, rule 1).
 
-    def _smp_stage_probabilities(self):
-        """Semi-Markov stage probabilities for method 'smp' (JAR SolverENV.init, MATLAB init).
-
-        P(k,e) = int dF_ke(t) prod_{h!=k,e} (1 - F_kh(t)) is the embedded jump chain, integrated on
-        N = max(1000, 100T) intervals with the survival at the midpoint, T doubling from 1 until
-        F_ke(T) >= 1 - 1e-8. The mean holding time integrates the sojourn survival
-        prod_{h!=k} (1 - F_kh(t)) by composite Simpson (N = 10000) over [0, U], U doubling from 10
-        until the survival is <= 1e-8. Then probEnv(k) is proportional to pie_dtmc(k) * hold(k),
-        and probOrig(k,e) = probEnv(k) E0(k,e) / sum_{h!=e} probEnv(h) E0(h,e)."""
-        from .api.mc.dtmc import dtmc_solve
-        E = self.env_model.num_stages
-        env = self.env_model.env
-        arc = lambda k, h: env[k][h] if k < len(env) and h < len(env[k]) else None
-        self._env_generator()
-        eps = 1e-8
-        dtmcP = np.zeros((E, E))
-        for k in range(E):
+        Every arc is Markovian and competing, except under 'smp'. The other couplings read each stage's holding
+        time as a (D0,D1) race of its transitions; a Det, Gamma or Weibull arc, or a kernel arc, has no such form.
+        'smp' solves the semi-Markov environment from the arc CDFs (Environment.init, smp_stage_quad), except under
+        the all-fluid cache fixed point, which integrates the holding time as a phase process."""
+        from .distributions.base import Markovian
+        method = str(method if method is not None else 'default').lower()
+        env = self.env_model
+        E = len(env.env)
+        if method == 'occupation':
+            return self._occupation_refusal()
+        for e in range(1, len(self.ensemble)):
+            if type(self.ensemble[0]).__name__ == 'LayeredNetwork' \
+                    and type(self.ensemble[e]).__name__ == 'LayeredNetwork' \
+                    and self.ensemble[e].get_number_of_stateful_nodes() \
+                    != self.ensemble[0].get_number_of_stateful_nodes():
+                return False, ("Stages 1 and %d are layered networks whose layers differ (a zero-capacity element "
+                               "removes the layers only a trapped reference task reaches), and method '%s' couples "
+                               "the stages layer by layer. Use method 'occupation'." % (e + 1, method))
+        if method != 'smp':
             for e in range(E):
-                if k == e or arc(k, e) is None:
-                    continue
-                T = 1.0
-                while self._arc_cdf_grid(arc(k, e), T, 0.0, 1)[0] < 1.0 - eps:
-                    T *= 2.0
-                    if T > 1e6:
-                        break
-                N = max(1000, int(round(T * 100)))
-                dt = T / N
-                F = self._arc_cdf_grid(arc(k, e), 0.0, dt, N + 1)
-                surv = np.ones(N)
+                if env.is_kernel_stage(e):
+                    return False, ("Stage %d has kernel transitions (addKernelTransition), which only method 'smp' "
+                                   "of %s solves: the other couplings read each stage's holding time as a Markovian "
+                                   "(D0,D1) race of its transitions." % (e + 1, self.getName()))
                 for h in range(E):
-                    if h != k and h != e and arc(k, h) is not None:
-                        surv *= 1.0 - self._arc_cdf_grid(arc(k, h), dt / 2.0, dt, N)
-                dtmcP[k, e] = float(np.sum(np.diff(F) * surv))
-        self.dtmcP = dtmcP
-        pie = np.asarray(dtmc_solve(dtmcP), dtype=float).ravel()
+                    arc = env.env[e][h]
+                    if not env._is_live_arc(arc) or isinstance(arc, Markovian):
+                        continue
+                    return False, ("The distribution of the environment transition from stage %d to %d is a %s, "
+                                   "which is not Markovian: method '%s' reads every arc as a (D0,D1) process to "
+                                   "build the holding-time laws. Use method 'smp', which solves the semi-Markov "
+                                   "environment, or fit the arc to a phase-type law, e.g. APH.fitMeanAndSCV."
+                                   % (e + 1, h + 1, type(arc).__name__, method))
+        elif env.is_semi_markov() and len(self.ensemble) > 0 \
+                and type(self.ensemble[0]).__name__ != 'LayeredNetwork':
+            from .api.sn.network_struct import NodeType
+            sn0 = self._stage_struct(0)
+            nodetype = getattr(sn0, 'nodetype', None) if sn0 is not None else None
+            has_cache = nodetype is not None and any(nt == NodeType.CACHE for nt in nodetype)
+            all_fluid = all(s is not None and type(s).__name__ in ('SolverFLD', 'SolverFluid', 'FLD')
+                            for s in self._solvers)
+            if has_cache and all_fluid:
+                return False, ("The mean-field cache fixed point integrates each stage's holding time as a phase "
+                               "process inside the cache drift, which a semi-Markov stage (a non-Markovian or "
+                               "kernel transition) does not have. Fit the transitions to phase-type laws, or use a "
+                               "non-fluid stage solver.")
+        return True, ''
 
-        hold = np.zeros(E)
-        Nh = 10000
-        for k in range(E):
-            others = [h for h in range(E) if h != k and arc(k, h) is not None]
+    methodRefusal = method_refusal
 
-            def sojourn_surv(t0, step, n):
-                s = np.ones(n)
-                for h in others:
-                    s *= 1.0 - self._arc_cdf_grid(arc(k, h), t0, step, n)
-                return s
+    def _occupation_refusal(self):
+        """(ok, reason): method 'occupation' rules (MATLAB SolverENV.occupationRefusal_).
 
-            U = 10.0
-            while sojourn_surv(U, 0.0, 1)[0] > eps:
-                U *= 2.0
-                if U > 1e6:
-                    break
-            s = sojourn_surv(0.0, U / (2 * Nh), 2 * Nh + 1)
-            hold[k] = float((s[0:-1:2] + 4.0 * s[1::2] + s[2::2]).sum() * (U / Nh) / 6.0)
-        self.holdTimeMatrix = hold
+        A finite horizon integrates exp(A*t), which only an environment of exponential arcs has; T = Inf reads the
+        embedded chain and mean holding times, which any semi-Markov stage has. The initial stage law must be a
+        distribution over the stages."""
+        from .distributions import Exp
+        env = self.env_model
+        E = len(env.env)
+        if np.isfinite(self._env_horizon()):
+            for e in range(E):
+                if env.is_kernel_stage(e):
+                    return False, ("Stage %d has kernel transitions, but method 'occupation' over a finite timespan "
+                                   "needs exponential transitions to integrate the stage law. Use timespan[1] = "
+                                   "inf." % (e + 1))
+                for h in range(E):
+                    arc = env.env[e][h]
+                    if h == e or not env._is_live_arc(arc) or isinstance(arc, Exp):
+                        continue
+                    return False, ("The environment transition from stage %d to %d is a %s: method 'occupation' "
+                                   "over a finite timespan needs exponential transitions. Expand it into "
+                                   "exponential stages, or use timespan[1] = inf." % (e + 1, h + 1, type(arc).__name__))
+        pi0 = self._env_init_prob()
+        if pi0.size != E or np.any(pi0 < 0) or abs(float(np.sum(pi0)) - 1.0) > GlobalConstants.CoarseTol:
+            return False, ("options.config['env_init'] must be a probability vector over the %d stages of the "
+                           "environment." % E)
+        return True, ''
 
-        pi = pie * hold
-        pi = pi / pi.sum()
-        self.env_model.probEnv = pi
-        E0 = self.E0
-        emb = np.zeros((E, E))
-        for e in range(E):
-            denom = sum(pi[h] * E0[h, e] for h in range(E) if h != e)
-            if denom > 0:
-                for k in range(E):
-                    if k != e:
-                        emb[k, e] = pi[k] * E0[k, e] / denom
-        self.env_model.probOrig = emb
-
+    def _raise_method_refusal(self, method):
+        ok, reason = self.method_refusal(method)
+        if not ok:
+            raise LineUnsupportedError('SolverENV: ' + reason, error_id='LINE:unsupported:Structure')
 
     def _solve_env_limit(self, method: str):
         """Closed-form fast/slow random-environment limits (method 'avg'/'dec').
@@ -2159,6 +2541,127 @@ class SolverENV:
         self._cache_records = cache_records
         self.result = {'Avg': {'Q': Qval, 'U': Uval, 'T': Tval, 'Cache': cache_records}}
 
+    def _solve_env_occupation(self):
+        """Stages weighted by their expected occupation (method 'occupation').
+
+        Method 'occupation' solves each stage in steady state, as 'dec' does, but weights it by the time the
+        environment is expected to spend there from the initial stage law options.config['env_init'] (default:
+        stage 1), so the environment may be ABSORBING:
+
+        - timespan [0,T], T finite: occupation int_0^T pi0*exp(A*t) dt and weights occupation/T, the time-averaged
+          stage law over the horizon (A the environment generator, exponential arcs).
+        - T = inf, absorbing stages: occupation pi0_t*(-A_tt)^-1 of the transient stages, and the weights are the
+          absorption probabilities, i.e. the limit of the stage law.
+        - T = inf, no absorbing stage: weights probEnv, as 'dec'.
+
+        The T = inf cases read the embedded chain and mean holding times only, so they hold for a semi-Markov
+        environment too. Stages that share one model object are solved once; LayeredNetwork stages are read over
+        their LQN elements (SolverLN.getAvg), which a zero-capacity stage shares with the others while its layers do
+        not. Mirrors MATLAB SolverENV.solveEnvOccupation.
+        """
+        self.init()
+        E = self.getNumberOfModels()
+        occ, w = self._stage_occupation()
+        Qval = Uval = Tval = None
+        done = [-1] * E  # stage whose solve stage e reuses, -1 if none
+        stage_avg = [None] * E
+        for e in range(E):
+            if w[e] == 0:
+                continue
+            for f in range(E):
+                if done[f] >= 0 and self.ensemble[f] is self.ensemble[e]:
+                    done[e] = f
+                    break
+            if done[e] >= 0:
+                stage_avg[e] = stage_avg[done[e]]
+            else:
+                done[e] = e
+                se = self.getSolver(e)
+                if hasattr(se, 'reset'):
+                    se.reset()
+                out = se.getAvg()  # a LayeredNetwork answers over its own elements
+                Qe, Ue, Te = out[0], out[1], out[3]
+                stage_avg[e] = tuple(np.asarray(x, dtype=float) for x in (Qe, Ue, Te))
+            if Qval is None:
+                Qval = np.zeros(stage_avg[e][0].shape)
+                Uval = np.zeros(stage_avg[e][0].shape)
+                Tval = np.zeros(stage_avg[e][0].shape)
+            Qval = Qval + w[e] * _absent_zero(stage_avg[e][0])
+            Uval = Uval + w[e] * _absent_zero(stage_avg[e][1])
+            Tval = Tval + w[e] * _absent_zero(stage_avg[e][2])
+        self.result = {'Avg': {'Q': Qval, 'U': Uval, 'T': Tval},
+                       'Occupation': occ, 'OccupationWeight': w}
+
+    def getStageOccupation(self):
+        """(occ, w) of method 'occupation': occ[e] is the expected time spent in stage e over the horizon (inf for a
+        stage the environment ends in when T = inf) and w[e] the weight of stage e in getAvg."""
+        if str(self.options.get('method', 'default')).lower() != 'occupation':
+            from .api.io.errors import LineInputError
+            raise LineInputError("getStageOccupation is defined for SolverENV method 'occupation'.",
+                                 error_id='LINE:input:Method')
+        if not isinstance(self.result, dict) or 'Occupation' not in self.result:
+            self.getAvg()
+        return self.result['Occupation'], self.result['OccupationWeight']
+
+    get_stage_occupation = getStageOccupation
+
+    def _stage_occupation(self):
+        """(occ, w): see _solve_env_occupation (MATLAB SolverENV.stageOccupation_)."""
+        E = self.getNumberOfModels()
+        pi0 = self._env_init_prob()
+        T = self._env_horizon()
+        if np.isfinite(T):
+            Eutil = self._env_generator()
+            G = np.zeros((2 * E, 2 * E))
+            G[:E, :E] = Eutil
+            G[:E, E:] = np.eye(E)
+            Z = _expm_squared(G * T)
+            occ = pi0 @ Z[:E, E:]
+            w = occ / T
+            return occ, w
+        hold = np.asarray(self.env_model.holdMean, dtype=float).ravel()
+        lam = 1.0 / hold
+        absorb = lam == 0
+        if not np.any(absorb):
+            w = np.asarray(self.env_model.probEnv, dtype=float).ravel()
+            occ = np.full(E, np.inf)
+            occ[w == 0] = 0.0
+            return occ, w
+        tr = ~absorb
+        A = np.diag(lam) @ (np.asarray(self.env_model.probEmb, dtype=float) - np.eye(E))  # mean-equivalent generator
+        N = -A[np.ix_(tr, tr)]
+        if N.size > 0 and 1.0 / np.linalg.cond(N, 1) < GlobalConstants.FineTol:
+            raise LineUnsupportedError(
+                "SolverENV: method 'occupation' with timespan[1] = inf needs every non-absorbing stage to reach an "
+                "absorbing one: some stages form a closed class. Set a finite horizon, timespan [0,T].",
+                error_id='LINE:unsupported:Structure')
+        occ = np.zeros(E)
+        occ[tr] = np.linalg.solve(N.T, pi0[tr])
+        w = np.zeros(E)
+        w[absorb] = pi0[absorb] + occ[tr] @ A[np.ix_(tr, absorb)]
+        occ[absorb & (w > 0)] = np.inf
+        return occ, w
+
+    def _env_init_prob(self):
+        """Initial stage law, options.config['env_init'] (default: stage 1)."""
+        E = self.getNumberOfModels()
+        pi0 = np.zeros(E)
+        pi0[0] = 1.0
+        cfg = self.options.get('config')
+        v = cfg.get('env_init') if isinstance(cfg, dict) else getattr(cfg, 'env_init', None)
+        if v is not None and np.size(v) > 0:
+            pi0 = np.asarray(v, dtype=float).ravel()
+        return pi0
+
+    def _env_horizon(self):
+        """Length of options.timespan, inf when unbounded."""
+        ts = self.options.get('timespan')
+        if ts is not None and np.size(ts) >= 2:
+            ts = np.asarray(ts, dtype=float).ravel()
+            if np.isfinite(ts[0]) and np.isfinite(ts[1]):
+                return float(ts[1] - ts[0])
+        return np.inf
+
     def _build_rate_averaged_model(self, prob_env):
         """Fast-environment model: every stage-varying station rate replaced by
         its probEnv-weighted average, as an exponential. Non-modulated parameters
@@ -2206,62 +2709,63 @@ class SolverENV:
                 solver = self.getSolver(e)
                 model = self.ensemble[e] if e < len(self.ensemble) else None
                 if solver is not None and model is not None:
-                    try:
-                        # Check solver timespan to decide steady-state vs transient
-                        timespan_inf = True
-                        if hasattr(solver, 'options') and hasattr(solver.options, 'timespan'):
-                            ts = solver.options.timespan
-                            if ts is not None and len(ts) > 1 and np.isfinite(ts[1]):
+                    _sname = type(solver).__name__
+                    if 'Fluid' not in _sname and 'FLD' not in _sname \
+                            and type(model).__name__ != 'LayeredNetwork':
+                        self._round_stage_state(e)
+                    # Check solver timespan to decide steady-state vs transient
+                    timespan_inf = True
+                    if hasattr(solver, 'options') and hasattr(solver.options, 'timespan'):
+                        ts = solver.options.timespan
+                        if ts is not None and len(ts) > 1 and np.isfinite(ts[1]):
+                            timespan_inf = False
+                    elif hasattr(solver, '_native_solver') and hasattr(solver._native_solver, 'options'):
+                        opts = solver._native_solver.options
+                        if hasattr(opts, 'timespan') and opts.timespan is not None:
+                            ts = opts.timespan
+                            if len(ts) > 1 and np.isfinite(ts[1]):
                                 timespan_inf = False
-                        elif hasattr(solver, '_native_solver') and hasattr(solver._native_solver, 'options'):
-                            opts = solver._native_solver.options
-                            if hasattr(opts, 'timespan') and opts.timespan is not None:
-                                ts = opts.timespan
-                                if len(ts) > 1 and np.isfinite(ts[1]):
-                                    timespan_inf = False
 
-                        if timespan_inf:
-                            # Steady-state: get QN from getAvg()
-                            result = solver.getAvg()
-                            if result is not None and result[0] is not None:
-                                QN = np.atleast_2d(result[0])
-                            else:
-                                continue
+                    if timespan_inf:
+                        # Steady-state: get QN from getAvg()
+                        result = solver.getAvg()
+                        if result is not None and result[0] is not None:
+                            QN = np.atleast_2d(result[0])
                         else:
-                            # Transient: get QN from transient analysis final values
-                            QNt, UNt, TNt = solver.getTranAvg()
-                            if QNt is not None:
-                                M = len(QNt)
-                                K = len(QNt[0]) if M > 0 else 0
-                                QN = np.zeros((M, K))
-                                for i in range(M):
-                                    for k in range(K):
-                                        t_vals, metric_vals = _get_tran_data(QNt[i][k])
-                                        if metric_vals is not None and len(metric_vals) > 0:
-                                            QN[i, k] = metric_vals[-1]
-                            else:
-                                continue
+                            continue
+                    else:
+                        # Transient: get QN from transient analysis final values
+                        QNt, UNt, TNt = solver.getTranAvg()
+                        if QNt is not None:
+                            M = len(QNt)
+                            K = len(QNt[0]) if M > 0 else 0
+                            QN = np.zeros((M, K))
+                            for i in range(M):
+                                for k in range(K):
+                                    t_vals, metric_vals = _get_tran_data(QNt[i][k])
+                                    if metric_vals is not None and len(metric_vals) > 0:
+                                        QN[i, k] = metric_vals[-1]
+                        else:
+                            continue
 
-                        # see _kb/06-solver-catalog.md (ENV: Python environment.py additional notes) for rationale
-                        solver_name = type(solver).__name__
-                        is_lqn = type(model).__name__ == 'LayeredNetwork'
-                        if 'Fluid' not in solver_name and 'FLD' not in solver_name and not is_lqn:
-                            QN = self._round_marginal_for_discrete_solver(QN, e)
+                    # see _kb/06-solver-catalog.md (ENV: Python environment.py additional notes) for rationale
+                    solver_name = type(solver).__name__
+                    is_lqn = type(model).__name__ == 'LayeredNetwork'
+                    if 'Fluid' not in solver_name and 'FLD' not in solver_name and not is_lqn:
+                        QN = self._round_marginal_for_discrete_solver(QN, e)
 
-                        # Initialize model state from queue lengths (MATLAB: self.ensemble{e}.initFromMarginal(QN))
-                        if hasattr(model, 'initFromMarginal'):
-                            model.initFromMarginal(QN)
-                        elif hasattr(model, 'init_from_marginal'):
-                            model.init_from_marginal(QN)
+                    # Initialize model state from queue lengths (MATLAB: self.ensemble{e}.initFromMarginal(QN))
+                    if hasattr(model, 'initFromMarginal'):
+                        model.initFromMarginal(QN)
+                    elif hasattr(model, 'init_from_marginal'):
+                        model.init_from_marginal(QN)
 
-                        # The model state alone does not reach a fluid stage;
-                        # see the same call in post(). Without it the FIRST
-                        # sweep integrates from the empty state instead of the
-                        # seed just computed.
-                        if hasattr(solver, 'setInitialState'):
-                            solver.setInitialState(np.asarray(QN, dtype=float))
-                    except Exception:
-                        pass
+                    # The model state alone does not reach a fluid stage;
+                    # see the same call in post(). Without it the FIRST
+                    # sweep integrates from the empty state instead of the
+                    # seed just computed.
+                    if hasattr(solver, 'setInitialState'):
+                        solver.setInitialState(np.asarray(QN, dtype=float))
 
     def _stage_steady(self, e: int, M: int, K: int):
         """The stage's own STEADY-STATE tables, the exit value of any metric for
@@ -2299,18 +2803,12 @@ class SolverENV:
         # stages satisfy. getBlockAvg is the steady table in the RIGHT space.
         model = self.ensemble[e] if e < len(self.ensemble) else None
         if type(model).__name__ == 'LayeredNetwork' and hasattr(solver, 'getBlockAvg'):
-            try:
-                Qb, Ub, Tb = solver.getBlockAvg()
-            except Exception:
-                return Qs, Us, Ts
+            Qb, Ub, Tb = solver.getBlockAvg()
             _finite_block(Qb, Qs)
             _finite_block(Ub, Us)
             _finite_block(Tb, Ts)
             return Qs, Us, Ts
-        try:
-            res = solver.getAvg()
-        except Exception:
-            return Qs, Us, Ts
+        res = solver.getAvg()
         if res is None or len(res) < 4:
             return Qs, Us, Ts
         _finite_block(res[0], Qs)
@@ -2424,9 +2922,10 @@ class SolverENV:
             # from a stage solver that cannot run the transient to one that can.
             if ts_saved is not None:
                 self._set_stage_timespan(e, ts_saved)
-            raise RuntimeError(
+            # The stage's own vocabulary id rides along, so AUTO decides on the cause, not on this wrapper.
+            raise make_line_error(
                 "SolverENV: stage %d could not be analyzed by %s: %s"
-                % (e, type(solver).__name__, ex)) from ex
+                % (e, type(solver).__name__, ex), error_id_of(ex)) from ex
 
         if ts_saved is not None:
             self._set_stage_timespan(e, ts_saved)
@@ -2497,9 +2996,7 @@ class SolverENV:
             # competing exponentials leave the exit time independent of the
             # destination, so the weight is holdTime[e] for every h and does not
             # depend on h. see _kb/06-solver-catalog.md (ENV meanfield)
-            hold_mmap = self.env_model.holdTime[e]
-            D0_e = np.asarray(hold_mmap[0], dtype=float)
-            D1_e = np.asarray(hold_mmap[1], dtype=float)
+            hold_e = self.env_model.holdTime[e]
 
             # ONE PASS FOR EVERY DESTINATION: the weight below reads
             # holdTime[e] and the (i, r) trajectory, so the exit averages are
@@ -2524,12 +3021,12 @@ class SolverENV:
                     # Interpolate transient data onto a finer grid for
                     # accurate CDF weighting
                     t_fine, q_fine, u_fine, t_fine_data = \
-                        _interpolate_for_cdf_map(
+                        _interpolate_for_cdf_hold(
                             t_vals, metric_vals,
-                            U_tran[i][r], T_tran[i][r], D0_e, D1_e)
+                            U_tran[i][r], T_tran[i][r], hold_e)
 
-                    # Use MAP CDF for weighting (matching JAR)
-                    cdf_vals = _map_eval_cdf(D0_e, D1_e, t_fine)
+                    # Use the holding-time CDF for weighting (matching JAR)
+                    cdf_vals = _hold_cdf(hold_e, t_fine)
                     w = np.zeros(len(t_fine))
                     w[1:] = cdf_vals[1:] - cdf_vals[:-1]
 
@@ -2557,6 +3054,9 @@ class SolverENV:
                 Qexit[(e, h)] = Q_ex.copy()
                 Uexit[(e, h)] = U_ex.copy()
                 Texit[(e, h)] = T_ex.copy()
+            if self._dest_resolved(e):
+                self._exit_by_destination(e, Q_tran, U_tran, T_tran, isExtStation, Q_st, U_st, T_st,
+                                          Qexit, Uexit, Texit)
 
         # Store exit metrics for convergence check
         self._Qexit = Qexit
@@ -2677,6 +3177,82 @@ class SolverENV:
                                       np.asarray(Qentry, dtype=float))
                     _set_stage_config(solver, 'init_qcov', Centry)
 
+        # 'statedep': each transition with a resetEnvRatesFun takes its new law from the metrics at exit, and the
+        # environment is re-initialised on the updated rates (MATLAB solver_env_meanfield_analyzer)
+        if (str(self.options.get('method', 'default')).lower() == 'statedep'
+                or str(self.stateDepMethod or '').lower() == 'statedep'):
+            rates = getattr(self.env_model, 'resetEnvRatesFun', None)
+            changed = False
+            for e in range(E):
+                for h in range(E):
+                    fn = rates[e][h] if rates is not None and e < len(rates) and h < len(rates[e]) else None
+                    dist = self.env_model.env[e][h]
+                    if fn is None or dist is None or (e, h) not in Qexit:
+                        continue
+                    new_dist = fn(dist, Qexit[(e, h)], Uexit[(e, h)], Texit[(e, h)])
+                    self.env_model.env[e][h] = new_dist
+                    self.env_model.proc[e][h] = new_dist
+                    self.env_model._transitions[(e, h)] = new_dist
+                    changed = True
+            if changed:
+                self.env_model.init()
+
+    def _dest_resolved(self, e):
+        """Whether stage e's exit has to be averaged per destination. Only under 'smp', and only where the exit
+        time depends on the destination: a stage with two or more successors whose transitions are not all
+        competing exponentials. With competing exponentials the race leaves the exit time independent of where the
+        switch goes, and the destination-free average is exact (MATLAB destResolved_)."""
+        from .distributions.continuous import Exp
+        if not self.SMPMethod:
+            return False
+        if int(np.count_nonzero(np.asarray(self.env_model.probEmb)[e, :] > 0)) < 2:
+            return False
+        if self.env_model.is_kernel_stage(e):
+            return True
+        arcs, _ = self.env_model.get_stage_arcs(e)
+        return any(a is not None and not isinstance(a, Exp) for a in arcs)
+
+    def _exit_by_destination(self, e, Q_tran, U_tran, T_tran, isExtStation, Q_st, U_st, T_st, Qexit, Uexit, Texit):
+        """Exit metrics of stage e for each destination h, averaged over the cumulative incidence CIF_eh of
+        smp_stage_cif rather than over the holding-time CDF: in a semi-Markov stage a switch to h happens at the
+        times the e->h transition wins, so the state it hands over is the transient read at those times. The weights
+        of all destinations add up to the holding-time weight. A destination with no trajectory or no weight keeps
+        the stage's steady state (MATLAB exitByDestination_)."""
+        from .api.mc.smp_stage import smp_stage_cif
+        arcs, probs = self.env_model.get_stage_arcs(e)
+        hold_e = self.env_model.holdTime[e]
+        dests = [h for h in range(len(arcs)) if self.env_model.probEmb[e, h] > 0]
+        Qx = {h: Q_st.copy() for h in dests}
+        Ux = {h: U_st.copy() for h in dests}
+        Tx = {h: T_st.copy() for h in dests}
+        M = len(Q_tran)
+        K = len(Q_tran[0]) if M > 0 else 0
+        for i in range(M):
+            if i < len(isExtStation) and isExtStation[i]:
+                continue
+            for r in range(K):
+                t_vals, metric_vals = _get_tran_data(Q_tran[i][r])
+                if t_vals is None or len(t_vals) < 2:
+                    continue
+                t_fine, q_fine, u_fine, t_fine_data = _interpolate_for_cdf_hold(
+                    t_vals, metric_vals, U_tran[i][r], T_tran[i][r], hold_e)
+                C, _ = smp_stage_cif(arcs, probs, t_fine)
+                for h in dests:
+                    w = np.zeros(len(t_fine))
+                    w[1:] = np.diff(C[h, :])
+                    w_sum = float(np.sum(w))
+                    if np.any(np.isnan(w)) or not (w_sum > 0):
+                        continue
+                    Qx[h][i, r] = np.dot(q_fine, w) / w_sum
+                    if u_fine is not None:
+                        Ux[h][i, r] = np.dot(u_fine, w) / w_sum
+                    if t_fine_data is not None:
+                        Tx[h][i, r] = np.dot(t_fine_data, w) / w_sum
+        for h in dests:
+            Qexit[(e, h)] = Qx[h]
+            Uexit[(e, h)] = Ux[h]
+            Texit[(e, h)] = Tx[h]
+
     def _is_meancov(self):
         """Whether this run carries a COVARIANCE beside the mean across a switch.
 
@@ -2708,9 +3284,7 @@ class SolverENV:
         if res is None or res['Tran']['Avg']['Q'] is None:
             return C
         Q_tran = res['Tran']['Avg']['Q']
-        hold_mmap = self.env_model.holdTime[e]
-        D0 = np.asarray(hold_mmap[0], dtype=float)
-        D1 = np.asarray(hold_mmap[1], dtype=float)
+        hold_e = self.env_model.holdTime[e]
 
         # ONE grid for the whole stage. The exit moment multiplies station-class
         # means by one another, so they have to be read at the same instants; the
@@ -2725,12 +3299,11 @@ class SolverENV:
                     t_base = np.asarray(tv, dtype=float)
         if t_base is None or t_base.size < 2:
             return C
-        alpha = _map_prob(D0, D1)
-        total_rate = float(alpha @ D1 @ np.ones(D0.shape[0]))
-        mean_sojourn = 1.0 / total_rate if total_rate > 0 \
-            else (t_base[-1] - t_base[0]) / 10.0
+        mean_sojourn = Environment.hold_time_mean(hold_e)
+        if not (mean_sojourn > 0) or not np.isfinite(mean_sojourn):
+            mean_sojourn = (t_base[-1] - t_base[0]) / 10.0
         t_fine = _cdf_refine_grid(t_base, mean_sojourn, 5000)
-        cdf_vals = _map_eval_cdf(D0, D1, t_fine)
+        cdf_vals = _hold_cdf(hold_e, t_fine)
         w = np.zeros(len(t_fine))
         w[1:] = cdf_vals[1:] - cdf_vals[:-1]
         w_sum = float(np.sum(w))
@@ -2753,6 +3326,35 @@ class SolverENV:
             S = S + (Ctraj @ w) / w_sum
         C = S - np.outer(mexit, mexit)
         return 0.5 * (C + C.T)
+
+    def _round_stage_state(self, e):
+        """Round a stage state left fractional by an earlier mean-field run.
+
+        A stage model is shared by every solver built over the Environment, so an
+        ENV run over FLD leaves the fractional entry marginals it handed to
+        init_from_marginal in the stages; a discrete stage solver then starts from
+        a state no integer chain contains. The marginal is rounded preserving the
+        closed populations, as every later handoff already does (MATLAB
+        solver_env_meanfield_analyzer roundStageState_).
+        """
+        from .api.state.marginal import toMarginal
+        model = self.ensemble[e]
+        sn = model.get_struct()
+        M, K = int(sn.nstations), int(sn.nclasses)
+        Q0 = np.zeros((M, K))
+        fractional = False
+        for i in range(M):
+            isf = int(sn.stationToStateful[i])
+            st = np.asarray(sn.state[isf], dtype=float)
+            if np.any(np.abs(st - np.round(st)) > GlobalConstants.FineTol):
+                fractional = True
+            nir = toMarginal(sn, int(sn.stationToNode[i]), st)[1]
+            Q0[i, :] = np.atleast_2d(nir)[0, :K]
+        if fractional:
+            model.init_from_marginal(self._round_marginal_for_discrete_solver(Q0, e))
+            solver = self.getSolver(e)
+            if solver is not None and hasattr(solver, 'reset'):
+                solver.reset()
 
     def _round_marginal_for_discrete_solver(self, Q, stage_idx):
         """Round fractional queue lengths to integers using the largest remainder method,
@@ -2860,17 +3462,16 @@ class SolverENV:
                     Qir = Q_tran[i][r]
                     t_vals, metric_vals = _get_tran_data(Qir)
                     if t_vals is not None:
-                        # Use hold time MAP for weighting
-                        hold_mmap = self.env_model.holdTime[e]
-                        D0, D1 = hold_mmap[0], hold_mmap[1]
+                        # Use the holding-time law for weighting
+                        hold_e = self.env_model.holdTime[e]
 
                         # Interpolate onto finer grid for accurate CDF weighting
                         t_fine, q_fine, u_fine, t_fine_data = \
-                            _interpolate_for_cdf_map(
+                            _interpolate_for_cdf_hold(
                                 t_vals, metric_vals,
-                                U_tran[i][r], T_tran[i][r], D0, D1)
+                                U_tran[i][r], T_tran[i][r], hold_e)
 
-                        cdf_vals = _map_eval_cdf(D0, D1, t_fine)
+                        cdf_vals = _hold_cdf(hold_e, t_fine)
                         w = np.zeros(len(t_fine))
                         w[1:] = cdf_vals[1:] - cdf_vals[:-1]
 
@@ -3136,8 +3737,7 @@ class SolverENV:
                                   accost=accost, strat=getattr(ch, 'replacestrat', None)))
             stage_info.append(infos)
 
-            hd = self.env_model.holdTime[e]
-            mean_e = _map_mean(hd[0], hd[1])
+            mean_e = Environment.hold_time_mean(self.env_model.holdTime[e])
             ts = None
             solv = self.getSolver(e)
             opt = getattr(solv, 'options', None)
@@ -3158,10 +3758,10 @@ class SolverENV:
         for e in range(E):
             for cc, si in enumerate(stage_info[e]):
                 if si['strat'] not in tran_fn:
-                    raise RuntimeError(
+                    raise LineUnsupportedError(
                         "Transient cache analysis is only available for RANDOM(m)/FIFO(m) "
                         "and strict FIFO(m) replacement via a drift-based mean field; "
-                        "cache %d uses a strategy without one." % (cc + 1))
+                        "cache %d uses a strategy without one." % (cc + 1), error_id='LINE:unsupported:ReplacementStrategy')
 
         ncaches = len(caches)
         entry = [[None] * ncaches for _ in range(E)]
@@ -3298,7 +3898,11 @@ class SolverENV:
 
         method = str(self.options.get('method', 'default')).lower()
         if method in ('avg', 'dec'):
+            self._raise_method_refusal(method)
             self._solve_env_limit(method)
+            return
+        if method == 'occupation':
+            self._solve_env_occupation()
             return
 
         self.init()
@@ -3318,11 +3922,11 @@ class SolverENV:
             # see _kb/06-solver-catalog.md (ENV: Python environment.py additional notes) for rationale
             for e in range(len(self.ensemble)):
                 if type(self.ensemble[e]).__name__ == 'LayeredNetwork':
-                    raise RuntimeError(
+                    raise LineUnsupportedError(
                         "The state-vector (statevec) analyzer does not support "
                         "LayeredNetwork stages (stage %d): an LQN has no single "
                         "stage generator. Use the default mean-field analyzer "
-                        "(omit method='statevec')." % e)
+                        "(omit method='statevec')." % e, error_id='LINE:unsupported:LayeredNetwork')
             from .solvers.solver_env.statevec import solver_env_statevec
             QN, UN, RN, TN, cache_records = solver_env_statevec(
                 self.env_model, self._solvers, self.options)
@@ -3332,6 +3936,26 @@ class SolverENV:
             return
 
         E = self.getNumberOfModels()
+
+        # The mean-field coupling integrates each stage over its sojourn, so its
+        # stage solver must produce transient averages; one that does not was
+        # caught only deep in pre(), where an unstable stage's infinite MVA
+        # queue length died in an OverflowError. Refused up front, as MATLAB
+        # SolverENV does.
+        for e in range(E):
+            solver = self.getSolver(e)
+            model_e = self.ensemble[e] if e < len(self.ensemble) else None
+            if solver is None or type(model_e).__name__ == 'LayeredNetwork' \
+                    or type(solver).__name__ in ('SolverLN', 'LN'):
+                continue
+            sta = getattr(solver, 'supportsTransientAnalysis', None)
+            if sta is not None and not sta():
+                raise LineUnsupportedError(
+                    "The mean-field environment coupling integrates each stage over its sojourn, so "
+                    "it needs transient averages from the stage solver, which %s (stage %d) does not "
+                    "produce. Use a SolverFLD, SolverCTMC, SolverLDES or SolverJMT stage solver, or "
+                    "method='dec' or 'avg'." % (type(solver).__name__, e),
+                    error_id='LINE:unsupported:Analysis')
 
         while not self.converged(it) and it < iter_max:
             it += 1
@@ -3347,37 +3971,22 @@ class SolverENV:
 
             self.post(it)
 
-            # If max iterations reached without convergence, average last 10%
-            # (matching JAR SolverENV.blending() lines 1822-1832)
-            if it == iter_max:
-                it_last = int(round(iter_max * 0.9))
-                for e in range(E):
-                    result_curr = self.results.get((it, e))
-                    if result_curr is None or result_curr['Tran']['Avg']['Q'] is None:
-                        continue
-                    Q_tran = result_curr['Tran']['Avg']['Q']
-                    M = len(Q_tran)
-                    K = len(Q_tran[0]) if M > 0 else 0
-                    # Average Q values at t=0 across last 10% of iterations
-                    QN_avg = np.zeros((M, K))
-                    count = 0
-                    for it_tmp in range(it_last, it + 1):
-                        res_tmp = self.results.get((it_tmp, e))
-                        if res_tmp is not None and res_tmp['Tran']['Avg']['Q'] is not None:
-                            Q_tmp = res_tmp['Tran']['Avg']['Q']
-                            for i in range(M):
-                                for k in range(K):
-                                    _, m_vals = _get_tran_data(Q_tmp[i][k])
-                                    if m_vals is not None and len(m_vals) > 0:
-                                        QN_avg[i, k] += m_vals[0]
-                            count += 1
-                    if count > 0:
-                        QN_avg /= count
-
+        # Exiting on iter_max is a NON-convergence and is reported as one, as in
+        # MATLAB's EnsembleSolver.iterate; the returned solution is the last iterate.
+        if not self.converged(it):
+            from .api.io.logging import line_warning
+            line_warning('SolverENV',
+                         'The SolverENV ensemble fixed point did not converge in options.iter_max=%d '
+                         'iterations; the returned solution is the last iterate and may be far from the '
+                         'fixed point. Raise options.iter_max, or loosen options.iter_tol only if the '
+                         'residual is already small.' % iter_max)
         self.finish()
 
         if verbose:
-            print(f"ENV solver converged after {it} iterations")
+            if self.converged(it):
+                print(f"ENV solver converged after {it} iterations")
+            else:
+                print(f"ENV solver stopped at iter_max={it} without converging")
 
     def runAnalyzer(self):
         """Run the environment solver (MATLAB compatibility)."""
@@ -3390,7 +3999,7 @@ class SolverENV:
         Returns the combined infinitesimal generator for the random environment
         and the individual stage generators.
 
-        This method requires all sub-solvers to be CTMC solvers (SolverCTMC).
+        Requires all sub-solvers to be CTMC solvers (SolverCTMC).
 
         Returns:
             Tuple of (renvInfGen, stageInfGen) where:
@@ -3711,9 +4320,9 @@ class SolverENV:
             hold = self.env_model.holdTime[e]
         except (AttributeError, IndexError, TypeError):
             return None
-        if hold is None or len(hold) < 2:
+        if hold is None or (not isinstance(hold, _SemiMarkovHoldTime) and len(hold) < 2):
             return None
-        mean_sojourn = _map_mean(np.asarray(hold[0]), np.asarray(hold[1]))
+        mean_sojourn = Environment.hold_time_mean(hold)
         if not (mean_sojourn > 0) or not np.isfinite(mean_sojourn):
             mean_sojourn = (float(ts[1]) - float(ts[0])) / 10.0
         return _cdf_refine_grid(np.array([float(ts[0]), float(ts[1])]), mean_sojourn, 5000)
@@ -3727,10 +4336,7 @@ class SolverENV:
         for name in ('getStruct', 'get_struct'):
             fn = getattr(model, name, None)
             if fn is not None:
-                try:
-                    return fn()
-                except Exception:
-                    return None
+                return fn()
         return None
 
     def _assert_stages_delegable(self, lang):
@@ -3757,11 +4363,16 @@ class SolverENV:
             return
         if names and all('CTMC' in n for n in names):
             return
-        raise ValueError(
+        # line-cli also runs MVA and NC stages (`--stage-solver mva|nc`), which
+        # serve the 'avg'/'dec' limits and are refused by its mean-field
+        # coupling exactly as here. The JAR CLI takes no such stage solver.
+        if lang == 'cpp' and len(names) == 1 and names[0] in ('SolverMVA', 'MVA', 'SolverNC', 'NC'):
+            return
+        raise LineUnsupportedValueError(
             "SolverENV does not support lang='%s' with %s stages: the %s ENV engine "
             "solves every stage by the fluid transient. Use lang='python' or "
             "lang='matlab' for an ensemble built on another stage solver."
-            % (lang, ', '.join(names) or 'these', 'C++' if lang == 'cpp' else 'JAR'))
+            % (lang, ', '.join(names) or 'these', 'C++' if lang == 'cpp' else 'JAR'), error_id='LINE:unsupported:Lang')
 
     def _print_banner(self, runtime, iterations):
         """The completion line for an environment solve.
@@ -3778,10 +4389,11 @@ class SolverENV:
             return
         method = str(opts.get('method', 'default') or 'default')
         lang = str(opts.get('lang', 'python') or 'python')
+        import sys as _sys
         from line_solver.solvers.base import print_solver_banner
         print_solver_banner("ENV analysis [method: %s; type: approximate, deterministic; lang: %s; "
-              "env: python] completed in %fs. Iterations: %d."
-              % (method, lang, runtime, iterations))
+              "env: %d.%d.%d] completed in %fs. Iterations: %d."
+              % ((method, lang) + tuple(_sys.version_info[:3]) + (runtime, iterations)))
 
     def avg(self) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
         """
@@ -3816,6 +4428,13 @@ class SolverENV:
                     iters = max(iters, int(key[0]))
             self._print_banner(_time.time() - _t0, iters)
 
+    def _store_delegated_occupation(self):
+        """Keep the (occupation, weight) a delegated 'occupation' solve returned, for getStageOccupation."""
+        occ = getattr(self, '_delegated_occupation', None)
+        if occ is not None:
+            self.result['Occupation'], self.result['OccupationWeight'] = occ
+            self._delegated_occupation = None
+
     def _avg(self) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
         # lang='cpp' delegates the whole environment solve to line-cli's -s env
         # arm. It is checked before iterate() because answering natively would
@@ -3825,6 +4444,7 @@ class SolverENV:
             from .solvers.cpp_dispatch import env_avg_via_cpp
             Q, U, T = env_avg_via_cpp(self)
             self.result = {'Avg': {'Q': Q, 'U': U, 'T': T}}
+            self._store_delegated_occupation()
             self._result = (Q, U, T)
             return Q, U, T
 
@@ -3839,6 +4459,7 @@ class SolverENV:
             from .solvers.jar_dispatch import env_avg_via_jar
             Q, U, T = env_avg_via_jar(self)
             self.result = {'Avg': {'Q': Q, 'U': U, 'T': T}}
+            self._store_delegated_occupation()
             self._result = (Q, U, T)
             return Q, U, T
 
@@ -3888,6 +4509,20 @@ class SolverENV:
         """
         self.getAvgQLenCov()
         return self.result['Avg']['QVar']
+
+    get_avg_qlen_cov = getAvgQLenCov
+    get_avg_qlen_var = getAvgQLenVar
+
+    def computeSojournCdf(self, e: int, t):
+        """CDF of the sojourn in stage e at time(s) t: the holding-time law Environment.init built, a MAP for a
+        Markovian stage and the arc race or kernel mixture for a semi-Markov one (MATLAB computeSojournCdf)."""
+        if not self.env_model.holdTime:
+            self.env_model.init()
+        t_arr = np.atleast_1d(np.asarray(t, dtype=float))
+        cdf = np.asarray(_hold_cdf(self.env_model.holdTime[e], t_arr), dtype=float).ravel()
+        return float(cdf[0]) if np.isscalar(t) else cdf
+
+    compute_sojourn_cdf = computeSojournCdf
 
     def getAvg(self):
         """Get average metrics (MATLAB compatibility).
@@ -4021,14 +4656,15 @@ class SolverENV:
 
     @staticmethod
     def default_options():
-        """Get default solver options."""
-        return {
+        """Get default solver options (a dict that also takes options.method, as MATLAB's struct does)."""
+        from .solvers._solver_base import OptionsDict
+        return OptionsDict({
             'method': 'default',
             'iter_max': 100,
             'iter_tol': 1e-4,
             'verbose': VerboseLevel.STD  # STD like every other solver; pass
             # VerboseLevel.SILENT for a quiet run (see api/io/console.py)
-        }
+        })
 
     @staticmethod
     def defaultOptions():
@@ -4091,8 +4727,10 @@ class SolverENV:
         reaches the state-vector analyzer and the numbers it returns move: ask
         for 'statevec' by name to carry the joint distribution.
         """
-        return ['default', 'meanfield', 'mean', 'meancov', 'blend', 'blending', 'smp', 'statedep',
-                'statevec', 'avg', 'dec']
+        # the names and their order are this solver's row of the method registry
+        # (doc/line-methods.json, line_solver.solvers.method_registry)
+        from line_solver.solvers import method_registry
+        return method_registry.methods('ENV')
 
     def getStruct(self) -> List:
         """Return network structures for all stages.

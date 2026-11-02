@@ -165,7 +165,7 @@ while (isfinite(timespan(2)) && T < timespan(2)) || (goon && iter < iter_max)
     % ladder in @SolverFLD/runAnalyzer.m already catches, so the model is
     % answered by 'dae' and then by 'matrix'/'closing' instead of hanging here.
     if closureActive && ~isempty(t_iter) && t_iter(end) < trange(end) - 1e-9*max(1,abs(trange(end)))
-        throw(MException('LINE:FluidNonHyperbolic', ...
+        throw(MException('LINE:numerical:FluidNonHyperbolic', ...
             ['[%s.m] The moment-closure drift left the model: a closed chain '...
              'lost more than 10%% of its population inside the window ending at '...
              't = %g, which the drift conserves exactly, so the excursion is the '...
@@ -228,12 +228,10 @@ while (isfinite(timespan(2)) && T < timespan(2)) || (goon && iter < iter_max)
         % a non-contracting iteration has no tail to sum: it is not converging
         %
         % THE 1e-6 GATE IS NOT AN OVERSIGHT, EVEN THOUGH IT SITS BELOW THE
-        % INTEGRATOR'S OWN tol. Relaxing it to "the moved mass reached the
-        % integrator floor, so trust the drift residual alone" was TRIED and
-        % REVERTED: it stops the M/M/1 rho = 0.9 minnormal solve at 7.018088
-        % against the 7.021524680 all four codebases agree on
-        % (MinNormalTest.testOpenMm1), and it ends the statedep trajectory of
-        % test_exampleCdfRespT2StatedepMethod at t = 60 instead of its 2000.
+        % INTEGRATOR'S OWN tol. Do not relax it to "the moved mass reached the
+        % integrator floor, so trust the drift residual alone": that stops the
+        % minnormal solve of MinNormalTest.testOpenMm1 early and ends the
+        % statedep trajectory of test_exampleCdfRespT2StatedepMethod at t = 60.
         % The accuracy of this loop comes from running the windows, so the
         % stop has to stay conservative. It is also not what makes a solve
         % hang: see _kb/06-solver-catalog.md, where the minnormal closure
@@ -414,7 +412,7 @@ function [t_iter, y_iter] = local_settle_tail(t_iter, y_iter, trange, ode_h, fpR
 % AN OUTPUTFCN HALT IS AMBIGUOUS and this is what disambiguates it. Two guards
 % share the slot, and both report the same way: a final time short of the
 % window's end. SOLVER_FLUID_ITERATION reads that as the CONSERVATION guard and
-% raises 'LINE:FluidNonHyperbolic' so the fallback ladder answers the model. So
+% raises 'LINE:numerical:FluidNonHyperbolic' so the fallback ladder answers the model. So
 % the residual is re-tested at the returned end state, at the threshold the
 % fixed-point guard used: below it the halt was a settled window and the rest of
 % the span is x(t) = x*, which is emitted; at or above it the halt was the

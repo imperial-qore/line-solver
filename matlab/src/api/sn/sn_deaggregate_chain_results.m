@@ -8,7 +8,7 @@
  % @brief Deaggregates chain-level performance metrics to class-level metrics
  %
  % @details
- % This function converts chain-level performance metrics (queue lengths,
+ % Converts chain-level performance metrics (queue lengths,
  % utilizations, response times, throughputs) to class-level metrics using
  % aggregation factors.
  %
@@ -83,12 +83,19 @@ for c=1:sn.nchains
                 if isinf(S(i))
                     U(i,k) = ST(i,k) * (Xchain(c) * Vchain(i,c) / Vchain(sn.refstat(k),c)) * alpha(i,k);
                 else
-                    U(i,k) = Uchain(i,c) * alpha(i,k);
+                    % busy time splits by the class's share of the chain DEMAND,
+                    % alpha*ST/STchain, an identity (U = T*S/c); alpha alone held
+                    % only when every class of the chain had the same service time
+                    U(i,k) = Uchain(i,c) * demandShare(alpha(i,k), ST(i,k), STchain(i,c));
                 end
             end
             if Lchain(i,c) > 0
                 if ~isempty(Qchain)
-                    Q(i,k) = Qchain(i,c) * alpha(i,k);
+                    % within a product-form chain the classes at a station split
+                    % the chain's jobs in proportion to their demand, not their
+                    % visits: a 3-class re-entrant chain with service times 3:1.5:1
+                    % came back as three equal thirds
+                    Q(i,k) = Qchain(i,c) * demandShare(alpha(i,k), ST(i,k), STchain(i,c));
                 else
                     Q(i,k) = Rchain(i,c) * ST(i,k) / STchain(i,c) * Xchain(c) * Vchain(i,c) / Vchain(sn.refstat(k),c) * alpha(i,k);
                 end
@@ -118,4 +125,14 @@ R(~isfinite(R))=0;
 X(~isfinite(X))=0;
 C(~isfinite(C))=0;
 
+end
+
+function share = demandShare(alpha_ik, ST_ik, STchain_ic)
+% Class k's share of chain c's demand at a station: alpha*ST over the chain's
+% aggregate service time; falls back to alpha when the chain has no time there.
+if STchain_ic > 0 && isfinite(ST_ik)
+    share = alpha_ik * ST_ik / STchain_ic;
+else
+    share = alpha_ik;
+end
 end

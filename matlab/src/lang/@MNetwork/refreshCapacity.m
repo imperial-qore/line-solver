@@ -1,4 +1,16 @@
 function [capacity, classcap, droprule] = refreshCapacity(self)
+
+% Called by the user after setCapacity/setChainCapacity, the struct has been
+% invalidated (self.sn emptied) and is rebuilt here, which runs this function
+% again from refreshChains with the chains in place. Reading self.sn.nchains
+% directly failed with "Unrecognized field name" on the manual's own example.
+if ~isstruct(self.sn) || ~isfield(self.sn, 'nchains') || isempty(self.sn.nchains)
+    sn = self.getStruct();
+    capacity = sn.cap;
+    classcap = sn.classcap;
+    droprule = sn.droprule;
+    return
+end
 % [CAPACITY, CLASSCAP, DROPRULE] = REFRESHCAPACITY()
 
 % Copyright (c) 2012-2026, Imperial College London
@@ -117,7 +129,7 @@ for c = 1:C
                     && ~isinf(station.cap) && station.cap < intmax;
                 if isUserRuleNode && ~isempty(stationDropRule) && stationDropRule == DropStrategy.WAITQ ...
                         && isinf(njobs(r)) && (stationCapIsFinite || classCapIsFinite)
-                    line_error(mfilename, sprintf(['Station ''%s'' declares setDropRule(WAITQ) for the open class ''%s'' at a finite capacity. ' ...
+                    line_error('LINE:unsupported:FiniteCapacity', mfilename, sprintf(['Station ''%s'' declares setDropRule(WAITQ) for the open class ''%s'' at a finite capacity. ' ...
                         'LINE does not implement waiting-room blocking for an open arrival at a plain finite buffer: no solver honours this combination ' ...
                         '(SolverCTMC drops the arrival, SolverJMT blocks at the Source and ignores the capacity). ' ...
                         'Use setDropRule(DropStrategy.DROP) for a loss station (M/M/1/K), or one of the blocking policies LINE implements ' ...

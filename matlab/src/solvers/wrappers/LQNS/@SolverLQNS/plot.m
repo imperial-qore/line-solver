@@ -9,7 +9,7 @@ rawname = tempname(workspaceDir);
 [parentdir, filename] = fileparts(rawname);
 fname = fullfile(parentdir, ['tmp_', filename]);
 xmlFile = [fname, '.lqnx'];
-model.writeXML(xmlFile, false);
+model.writeXML(xmlFile, false, true);  % lqn2ps rejects the LINE dialect <call-group>
 
 system(sprintf('lqn2ps %s', xmlFile));
 line_printf('Postscript file saved in: %s\n', [fname, '.ps']);

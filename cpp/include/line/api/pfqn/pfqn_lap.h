@@ -106,7 +106,7 @@ T pfqn_lap(const std::vector<T>& L, const std::vector<T>& N, const std::vector<T
         // sign change either and u0 stays at the left edge.
         return finish_lap(L, N, Z, Ntot, lo);
     }
-    if (!bracketed) throw NumericError("pfqn_lap: no saddle point on (0, 2^200]");
+    if (!bracketed) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_lap: no saddle point on (0, 2^200]");
     for (int it = 0; it < 400; ++it) {
         const T mid = T(T(lo + hi) / num_traits<T>::from_int(2));
         if (f(mid) < zero)
@@ -127,7 +127,7 @@ T finish_lap(const std::vector<T>& L, const std::vector<T>& N, const std::vector
     using std::log;
     const std::size_t R = L.size();
     const T zero = num_traits<T>::from_int(0);
-    if (u0 < zero) throw NumericError("pfqn_lap: negative saddle point, no admissible expansion");
+    if (u0 < zero) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_lap: negative saddle point, no admissible expansion");
     const T twopi = num_traits<T>::from_double(6.283185307179586476925286766559);
 
     T logI = T(log(Ntot));
@@ -140,7 +140,7 @@ T finish_lap(const std::vector<T>& L, const std::vector<T>& N, const std::vector
         const T d = T(T(Z[r] / T(Ntot * L[r])) + u0);
         f2 += T(T(N[r] / Ntot) / T(d * d));
     }
-    if (f2 <= zero) throw NumericError("pfqn_lap: non-positive curvature at the saddle point");
+    if (f2 <= zero) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_lap: non-positive curvature at the saddle point");
     logI += T(num_traits<T>::from_rational(1, 2) * log(twopi));
     logI -= T(num_traits<T>::from_rational(1, 2) * log(f2));
     logI -= T(num_traits<T>::from_rational(1, 2) * log(Ntot));

@@ -55,7 +55,7 @@ if numel(FES) == 2 && isnumeric(FES{1}) && isnumeric(FES{2})
 end
 
 if numel(FES) < n
-    line_error(mfilename, sprintf('The flow-equivalent server is defined for %d levels but %d are required.', numel(FES), n));
+    line_error('LINE:input:Argument', mfilename, sprintf('The flow-equivalent server is defined for %d levels but %d are required.', numel(FES), n));
 end
 
 FESlev = cell(1,n);

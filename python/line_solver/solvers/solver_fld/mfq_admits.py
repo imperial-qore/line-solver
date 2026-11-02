@@ -27,11 +27,9 @@ Three arms, tried in the analyzer's own order:
 Closed classes are refused by the feature set (``SolverFLD.getMethodFeatureSet``)
 rather than here: the plain branch skips them and reports zeros.
 
-NOTE FOR THE PRIORITY ARM. MATLAB and C++ carry a priority solver behind it
-(``solver_mfq_prio``, ``fluid_mfq_prio.h``); this port does not, so a model the
-priority arm admits is answered by the plain branch. That is what this port did
-before the predicate existed too, so the arm is kept faithful to the reference
-rather than narrowed here; see ``_kb/07-cross-language-parity.md``.
+The priority arm admits what ``methods/mfq_prio.py`` (port of ``solver_mfq_prio.m``)
+solves; a model it admits but that solver still declines (e.g. no Kronecker
+modulation) is warned about and answered by 'matrix', as in the reference.
 """
 
 from typing import Any, Dict, Tuple

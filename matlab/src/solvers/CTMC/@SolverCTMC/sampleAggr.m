@@ -3,7 +3,7 @@ function sampleAggr = sampleAggr(self, node, numEvents)
 %
 % @brief Generates a discrete-event sample path showing job counts per class at a node
 %
-% This method produces a sample path similar to sample(), but with states aggregated
+% Produces a sample path similar to sample(), but with states aggregated
 % over the phases of service distributions. The result shows only the number of jobs
 % of each class at the station, without distinguishing internal phase information.
 %
@@ -53,8 +53,8 @@ function sampleAggr = sampleAggr(self, node, numEvents)
 % @endcode
 
 
-if isfield(self.options,'lang') && strcmp(self.options.lang,'cpp')
-    sampleAggr = CPPLINE.nodeSamplePath(self.name, self.model, self.options, node, numEvents, true);
+[served, sampleAggr] = LineBackend.serve(self, 'sampleAggr', node, numEvents);
+if served
     return
 end
 
@@ -66,15 +66,19 @@ if isempty(self.result) || ~isfield(self.result,'infGen')
     runAnalyzer(self);
 end
 [infGen, eventFilt] = getGenerator(self);
-stateSpace = getStateSpace(self);
+[stateSpace, localStateSpace] = getStateSpace(self);
 
-% sn is used from here on; it was assigned SIXTEEN LINES BELOW its first use,
-% so every call threw "Unrecognized function or variable 'sn'" and this
-% accessor had never run for anyone.
 sn = self.getStruct;
 initState = sn.state;
-nst = cumsum([1,cellfun(@length,initState)']);
-s0 = cell2mat(initState(:)');
+% Pad each local state to its state-space width, as sampleSys does; see _kb/11-conventions-and-gotchas.md (CTMC state-vector padding)
+spaceWidths = zeros(1,length(initState));
+s0 = [];
+for jsf=1:length(initState)
+    w = size(localStateSpace{jsf},2);
+    spaceWidths(jsf) = w;
+    s0 = [s0, zeros(1,w-length(initState{jsf})), initState{jsf}];
+end
+nst = cumsum([1,spaceWidths]);
 
 % set initial state
 pi0 = zeros(1,size(stateSpace,1));

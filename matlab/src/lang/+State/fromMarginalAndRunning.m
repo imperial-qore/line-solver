@@ -68,7 +68,7 @@ switch sn.nodetype(ind)
                     state = State.cartesian(state,init);
                 end
                 space = State.cartesian(space,state);
-            case {SchedStrategy.SIRO, SchedStrategy.LEPT, SchedStrategy.SEPT, SchedStrategy.SRPT, SchedStrategy.SRPTPRIO}
+            case {SchedStrategy.SIRO, SchedStrategy.LEPT, SchedStrategy.SEPT, SchedStrategy.SRPT, SchedStrategy.SRPTPRIO, SchedStrategy.SETF, SchedStrategy.FSP}
                 % Unordered buffer -- see _kb/04-networkstruct.md
                 % build list of job classes in the node, with repetition
                 if sum(n) <= S(ist)
@@ -92,7 +92,7 @@ switch sn.nodetype(ind)
                         space = [space; state];
                     end
                 end
-            case {SchedStrategy.FCFS, SchedStrategy.HOL, SchedStrategy.LCFS}
+            case {SchedStrategy.FCFS, SchedStrategy.HOL, SchedStrategy.FCFSPRIO, SchedStrategy.LCFS, SchedStrategy.LCFSPRIO, SchedStrategy.EDD}
                 sizeEstimator = multinomialln(n-s);
                 sizeEstimator = round(sizeEstimator/log(10));
                 if sizeEstimator > 2
@@ -115,39 +115,40 @@ switch sn.nodetype(ind)
                 end
                 
                 % gen permutation of their positions in the fcfs buffer
-                mi = multiset_perms(inbuf); %unique(perms(vi),'rows) is notoriously slow
-                if isempty(mi)
-                    mi_buf = zeros(1,max(0,sum(n)-S(ist)));
-                    state = zeros(1,R);
-                    state = State.cartesian(state,[mi_buf,state]);
+                if sn.sched(ist) == SchedStrategy.LCFSPRIO
+                    % only the priority-canonical buffers (State.priorityCanonicalBuffers)
+                    mi = State.priorityCanonicalBuffers(sn, n - s);
                 else
-                    % mi_buf: class of job in buffer position i (0=empty)
-                    if sum(n)>sum(s)
-                        mi_buf = mi(:,1:(sum(n)-sum(s)));
-                    else % set an empty buffer
-                        mi_buf = 0;
-                    end
-                    % si: number of class r jobs that are running
-                    si = s;
-                    %si = unique(si,'rows');
-                    for b=1:size(mi_buf,1)
-                        for k=1:size(si,1)
-                            % determine number of classs r jobs running in phase
-                            % j in server state mi_srv(kjs,:) and build
-                            % state
-                            kstate=[];
-                            for r=1:R
-                                % kstate = State.cartesian(kstate,State.spaceClosedSingle(K(r),si(k,r)));
-                                init = State.spaceClosedSingle(K(r),si(k,r));
-                                kstate = State.cartesian(kstate,init);
-                            end
-                            state = [state; repmat(mi_buf(b,:),size(kstate,1),1), kstate];
+                    mi = multiset_perms(inbuf); %unique(perms(vi),'rows) is notoriously slow
+                end
+                % n == s leaves mi empty: every job present is running, so the buffer is the
+                % single empty slot of the sum(n)==sum(s) arm below (State.fromMarginalAndStarted)
+                % mi_buf: class of job in buffer position i (0=empty)
+                if sum(n)>sum(s)
+                    mi_buf = mi(:,1:(sum(n)-sum(s)));
+                else % set an empty buffer
+                    mi_buf = 0;
+                end
+                % si: number of class r jobs that are running
+                si = s;
+                %si = unique(si,'rows');
+                for b=1:size(mi_buf,1)
+                    for k=1:size(si,1)
+                        % determine number of classs r jobs running in phase
+                        % j in server state mi_srv(kjs,:) and build
+                        % state
+                        kstate=[];
+                        for r=1:R
+                            % kstate = State.cartesian(kstate,State.spaceClosedSingle(K(r),si(k,r)));
+                            init = State.spaceClosedSingle(K(r),si(k,r));
+                            kstate = State.cartesian(kstate,init);
                         end
+                        state = [state; repmat(mi_buf(b,:),size(kstate,1),1), kstate];
                     end
                 end
                 space = state;
-            case SchedStrategy.LCFSPR
-                %% TODO
+            case {SchedStrategy.FCFSPR, SchedStrategy.FCFSPI, SchedStrategy.FCFSPRPRIO, SchedStrategy.FCFSPIPRIO, SchedStrategy.LCFSPR, SchedStrategy.LCFSPI, SchedStrategy.LCFSPRPRIO, SchedStrategy.LCFSPIPRIO, SchedStrategy.EDF}
+                % Preempt family: buffer of (class,phase) pairs, as in fromMarginalAndStarted
                 sizeEstimator = multinomialln(n-s);
                 sizeEstimator = round(sizeEstimator/log(10));
                 if sizeEstimator > 2
@@ -156,7 +157,7 @@ switch sn.nodetype(ind)
                     end
                 end
                 if sum(n) == 0
-                    space = zeros(1,1+sum(K));
+                    space = zeros(1,2+sum(K)); % even-width empty (class,phase) buffer -- see _kb/04-networkstruct.md
                     return
                 end
                 % Ordered buffer -- see _kb/04-networkstruct.md
@@ -171,47 +172,43 @@ switch sn.nodetype(ind)
                 
                 % gen permutation of their positions in the fcfs buffer
                 mi = multiset_perms(inbuf); %unique(perms(vi),'rows) is notoriously slow
-                if isempty(mi)
-                    mi_buf = zeros(1,max(0,sum(n)-S(ist)));
-                    state = zeros(1,R);
-                    state = State.cartesian(state,[mi_buf,state]);
-                else
-                    % mi_buf: class of job in buffer position i (0=empty)
-                    if sum(n)>sum(s)
-                        mi_buf = mi(:,1:(sum(n)-sum(s)));
-                    else % set an empty buffer
-                        mi_buf = 0;
-                    end
-                    % si: number of class r jobs that are running
-                    si = s;
-                    %si = unique(si,'rows');
-                    for b=1:size(mi_buf,1)
-                        for k=1:size(si,1)
-                            % determine number of classs r jobs running in phase
-                            % j in server state mi_srv(kjs,:) and build
-                            % state
-                            kstate=[];
-                            for r=1:R
-                                % kstate = State.cartesian(kstate,State.spaceClosedSingle(K(r),si(k,r)));
-                                init = State.spaceClosedSingle(K(r),si(k,r));
-                                kstate = State.cartesian(kstate,init);
-                            end
-                            bkstate = [];
-                            for j=mi_buf(b,:) % for each job in the buffer
-                                if j>0
-                                    bkstate = State.cartesian(bkstate,[1:K(j)]');
-                                else
-                                    bkstate = 0;
-                                end
-                            end
-                            bufstate_tmp = State.cartesian(mi_buf(b,:), bkstate);
-                            % here interleave positions of class and phases in
-                            % buf
-                            bufstate = zeros(size(bufstate_tmp));
-                            bufstate(:,1:2:end)=bufstate_tmp(:,1:size(mi_buf,2));
-                            bufstate(:,2:2:end)=bufstate_tmp(:,(size(mi_buf,2)+1):end);
-                            state = [state; State.cartesian(bufstate, kstate)];
+                % n == s leaves mi empty: every job present is running, so the buffer is the
+                % single empty slot of the sum(n)==sum(s) arm below (State.fromMarginalAndStarted)
+                % mi_buf: class of job in buffer position i (0=empty)
+                if sum(n)>sum(s)
+                    mi_buf = mi(:,1:(sum(n)-sum(s)));
+                else % set an empty buffer
+                    mi_buf = 0;
+                end
+                % si: number of class r jobs that are running
+                si = s;
+                %si = unique(si,'rows');
+                for b=1:size(mi_buf,1)
+                    for k=1:size(si,1)
+                        % determine number of classs r jobs running in phase
+                        % j in server state mi_srv(kjs,:) and build
+                        % state
+                        kstate=[];
+                        for r=1:R
+                            % kstate = State.cartesian(kstate,State.spaceClosedSingle(K(r),si(k,r)));
+                            init = State.spaceClosedSingle(K(r),si(k,r));
+                            kstate = State.cartesian(kstate,init);
                         end
+                        bkstate = [];
+                        for j=mi_buf(b,:) % for each job in the buffer
+                            if j>0
+                                bkstate = State.cartesian(bkstate,[1:K(j)]');
+                            else
+                                bkstate = 0;
+                            end
+                        end
+                        bufstate_tmp = State.cartesian(mi_buf(b,:), bkstate);
+                        % here interleave positions of class and phases in
+                        % buf
+                        bufstate = zeros(size(bufstate_tmp));
+                        bufstate(:,1:2:end)=bufstate_tmp(:,1:size(mi_buf,2));
+                        bufstate(:,2:2:end)=bufstate_tmp(:,(size(mi_buf,2)+1):end);
+                        state = [state; State.cartesian(bufstate, kstate)];
                     end
                 end
                 space = state;

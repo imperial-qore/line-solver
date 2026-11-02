@@ -5,6 +5,16 @@ classdef SolverSSA < NetworkSolver
     %
     % Copyright (c) 2012-2026, Imperial College London
     % All rights reserved.
+    properties (Hidden)
+        % Last serial trajectory and the key it was simulated under, shared by
+        % getProb*, sampleSys and sampleSysAggr; see trajectory.m.
+        trajCache = [];
+    end
+
+    methods (Hidden)
+        [tranSysState, tranSync, startTag, preemptTag] = trajectory(self, options);
+    end
+
     methods
         function self = SolverSSA(model,varargin)
             % SOLVERSSA Create an SSA solver instance
@@ -37,7 +47,14 @@ classdef SolverSSA < NetworkSolver
             sn = self.model.getStruct(true);
         end
         
-        [runtime, tranSysState, tranSync] = run(self, options);        
+        function reset(self)
+            % RESET()
+            % Dispose previously stored results and the cached trajectory
+            reset@NetworkSolver(self);
+            self.trajCache = [];
+        end
+
+        [runtime, tranSysState, tranSync] = run(self, options);
         Prob = getProb(self, node, state);
         ProbAggr = getProbAggr(self, node, state);
         ProbSys = getProbSys(self);
@@ -50,9 +67,9 @@ classdef SolverSSA < NetworkSolver
         function [allMethods] = listValidMethods(self)
             % allMethods = LISTVALIDMETHODS()
             % List valid methods for this solver
-            
-            %sn = self.model.getStruct();
-            allMethods = {'default','ssa','serial', 'para','pana','parallel','nrm'};
+            % The names and their order are this solver's row of the method
+            % registry (doc/line-methods.json, lineMethodRegistry).
+            allMethods = lineMethodRegistry('SSA');
         end
 
         function bool = isStochasticMethod(self, method) %#ok<INUSD>
@@ -75,6 +92,9 @@ classdef SolverSSA < NetworkSolver
                 return;
             end
             featSupported = SolverSSA.getFeatureSet();
+            if any(strcmpi(method, {'mlmc','ssa.mlmc'}))
+                featSupported=ssa_mlmc_feature_set();
+            end
         end
 
         function [bool, reason] = supportsModelMethod(self, method)
@@ -92,6 +112,15 @@ classdef SolverSSA < NetworkSolver
             % Without it the report offered every ssa.* row on a fork-join model
             % whose Join names no fork, and each one then errored; SolverCTMC
             % gates on the same predicate for the same reason.
+            if any(strcmpi(method, {'mlmc','ssa.mlmc'}))
+                try
+                    ssa_mlmc_problem(self.model);
+                    bool=true; reason='';
+                catch ME
+                    bool=false; reason=ME.message;
+                end
+                return
+            end
             [bool, reason] = supportsModelMethod@NetworkSolver(self, method);
             if bool && isa(self.model, 'Network')
                 [bool, reason] = sn_fj_supports(self.model.getStruct());
@@ -102,20 +131,22 @@ classdef SolverSSA < NetworkSolver
             if bool && isa(self.model, 'Network')
                 [bool, reason] = solver_ctmc_state_supports(self.model.getStruct(), 'SolverSSA');
             end
-            % A marking-dependent firing rate is refused by every SSA method
-            % (SSA_FIRINGDEP_REFUSAL, which the analyzer raises with).
-            if bool && isa(self.model, 'Network')
-                [bool, reason] = ssa_firingdep_refusal(self.model.getStruct());
-            end
             % The NRM engine is the one SSA method with a model class of its
             % own, and the test for it already existed: SOLVER_SSA_ANALYZER
             % consulted it to PREFER the NRM but nothing consulted it to decide
             % whether 'nrm' could be OFFERED, so the report listed ssa.nrm
             % Runnable on every model and an explicit request then raised
             % UnsupportedPolicy from SOLVER_SSA_ANALYZER_NRM. SSA_NRM_ELIGIBLE
-            % is now that one predicate with two callers.
+            % is now that one predicate with two callers. A marking-dependent
+            % firing rate is refused there too (SSA_FIRINGDEP_REFUSAL): only the
+            % serial engine applies it, so every other ssa.* row stays offered.
             if bool && isa(self.model, 'Network') && any(strcmpi(method, {'nrm','ssa.nrm'}))
                 [bool, reason] = ssa_nrm_refusal(self.model.getStruct());
+            end
+            % A fluid Petri net has one engine, the NRM Petri runner, so 'serial'
+            % is withdrawn and every other method is bound by that runner's reach.
+            if bool && isa(self.model, 'Network')
+                [bool, reason] = ssa_fluid_refusal(self.model.getStruct(), regexprep(lower(method), '^ssa\.', ''));
             end
         end
     end
@@ -177,6 +208,9 @@ classdef SolverSSA < NetworkSolver
                 ... % a random count or a branch probability is not (sn_fj_validate).
                 'ForkFanoutVector',...
                 'Place', 'Transition', 'Linkage', 'Enabling', 'Inhibiting', 'Timing', 'Firing', 'Storage',...
+                ... % Fluid places, flows, guards, impulses and level-dependent rates:
+                ... % a PDMP on the NRM Petri runner only (SSA_FLUID_REFUSAL).
+                'FluidPlace',...
                 'Balking','Reneging','Retrial',...
                 'LoadDependence','ClassDependence','JointDependence','GlobalDependence',...
                 ... % c-server stations and binding buffers: the serial engine

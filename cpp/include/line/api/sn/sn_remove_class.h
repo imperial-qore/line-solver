@@ -138,61 +138,61 @@ void remove_class_check(const qn::NetworkStruct<T>& sn) {
     // The reference's own refusal, with its own wording: the cache item state
     // is indexed by class and lives in the model state, not in the node.
     if (!sn.nodeparam.empty())
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Cache"},
             "sn_remove_class: cannot dynamically remove classes in models with caches. You need "
             "to re-instantiate the model.");
     if (sn.has_fork() || !sn.fj.empty() || !sn.forkparam.empty() || !sn.joindecl.empty())
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Fork"},
             "sn_remove_class: a Fork carries per-class branch probabilities and forking levels, "
             "and a Join a per-class quorum, none of which is a plain per-class vector; rebuild "
             "the model without the class instead");
     if (!sn.transparam.empty() || !sn.initmarking.empty() || !sn.statespace.empty() ||
         !sn.stateprior.empty())
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Place"},
             "sn_remove_class: a Petri-net Place or Transition indexes its modes, its arc "
             "multiplicities and its initial marking by token class; rebuild the model without "
             "the class instead");
     if (!sn.regions.empty())
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Region"},
             "sn_remove_class: a finite-capacity region carries a per-class capacity row and "
             "per-class weights; rebuild the model without the class instead");
     if (!sn.retrialparam.empty())
-        throw UnsupportedError("sn_remove_class: a retrial orbit is parameterized per class");
+        throw UnsupportedError(ErrorKind{"Retrial"}, "sn_remove_class: a retrial orbit is parameterized per class");
     if (!sn.pollingparam.empty())
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"SchedStrategy_POLLING"},
             "sn_remove_class: a polling station serves one buffer per class and carries a "
             "per-class switchover schedule");
     if (!sn.pasparam.empty())
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"SchedStrategy_PAS"},
             "sn_remove_class: a pass-and-swap station is parameterized by the ordered microstate "
             "of class indices, which no slice can rewrite");
     if (!sn.setupparam.empty())
-        throw UnsupportedError("sn_remove_class: a setup / delayoff schedule is per class");
+        throw UnsupportedError(ErrorKind{"SetupDelayOff"}, "sn_remove_class: a setup / delayoff schedule is per class");
     if (!sn.reward.empty())
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Reward"},
             "sn_remove_class: a reward function names its classes and would be silently "
             "re-pointed by the shift");
     for (std::size_t r = 0; r < sn.issignal.size(); ++r)
         if (sn.issignal[r])
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Signal"},
                 "sn_remove_class: a G-network signal names a TARGET class, which the shift would "
                 "re-point at a different class");
     for (std::size_t r = 0; r < sn.syncreply.size(); ++r)
         if (sn.syncreply[r] != 0)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"SyncCall"},
                 "sn_remove_class: a synchronous reply names its reply class, which the shift "
                 "would re-point at a different class");
     if (sn.gdscaling)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"GlobalDependence"},
             "sn_remove_class: a global-dependence function takes a population vector of width "
             "nclasses and cannot be narrowed");
     for (std::size_t i = 0; i < sn.stations.size(); ++i) {
         if (sn.stations[i].cdscaling || sn.stations[i].jdscaling)
-            throw UnsupportedError("sn_remove_class: station '" + sn.stations[i].name +
+            throw UnsupportedError(ErrorKind{"ClassDependence"}, "sn_remove_class: station '" + sn.stations[i].name +
                                    "' carries a class- or joint-dependent scaling function, "
                                    "whose argument is a population vector of width nclasses");
         if (sn.stations[i].svc_rate_fun)
-            throw UnsupportedError("sn_remove_class: station '" + sn.stations[i].name +
+            throw UnsupportedError(ErrorKind{"SchedStrategy_OI"}, "sn_remove_class: station '" + sn.stations[i].name +
                                    "' carries a service-rate function of the ordered microstate "
                                    "of class indices, which no slice can rewrite");
     }

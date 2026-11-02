@@ -28,6 +28,7 @@ public final class Q_CT_MAP_D_C {
         }
         if (s <= 1e-14) throw new IllegalArgumentException("Service time s must be strictly positive");
         if (c < 1) throw new IllegalArgumentException("Number of servers c must be at least 1");
+        Q_ParsePara.ctMap(D0, "D0", D1, "D1");
 
         double lambda = maxDiagonal(D0);
         Matrix P0 = D0.scale(1.0 / lambda).add(Matrix.eye(m));
@@ -39,7 +40,7 @@ public final class Q_CT_MAP_D_C {
 
         double load = lambdaA * s / c;
         if (load >= 1 - epsilon) {
-            throw new IllegalArgumentException("The load " + load + " of the system exceeds one");
+            throw new jline.io.LineNumericalException(jline.io.ErrorId.numerical("Instability"), "The load " + load + " of the system exceeds one");
         }
 
         Matrix P0s = matrixExpm(D0.scale(s));

@@ -155,7 +155,7 @@ G = qbd_rap_g(A0, A1, A2, blockScale);
 % Steps 2 and 3: U and R.
 U = A1 + A0*G;
 if rcond(-U) < eps
-    line_error(mfilename, 'The matrix U = A1 + A0*G is singular, R = A0*inv(-U) does not exist.');
+    line_error('LINE:numerical:Singular', mfilename, 'The matrix U = A1 + A0*G is singular, R = A0*inv(-U) does not exist.');
 end
 R = A0/(-U);
 
@@ -166,7 +166,7 @@ spr = max(abs(eig(R)));
 % three codebases must agree on rejecting it. Any model within 1e-12 of the
 % boundary has an unbounded queue regardless.
 if spr >= 1 - 1e-12
-    line_error(mfilename, sprintf(['The process is not positive recurrent: ' ...
+    line_error('LINE:numerical:Instability', mfilename, sprintf(['The process is not positive recurrent: ' ...
         'Sp(R) = %.15g >= 1 (Corollary 8 of Bean and Nielsen, 2010).'], spr));
 end
 
@@ -179,7 +179,7 @@ V = B1 + R*A2;
 sv = diag(Sv);
 nullTol = 1e-8*max(sv(1),1);
 if sv(end) > nullTol
-    line_error(mfilename, sprintf(['The boundary equation x*(B1 + R*A2) = 0 has no ' ...
+    line_error('LINE:numerical:Instability', mfilename, sprintf(['The boundary equation x*(B1 + R*A2) = 0 has no ' ...
         'nontrivial solution (smallest singular value %g against tolerance %g), so ' ...
         'the process is not positive recurrent (Corollary 8(ii) of Bean and ' ...
         'Nielsen, 2010).'], sv(end), nullTol));
@@ -251,7 +251,7 @@ end
 % gives a warm start; it is the standard Markovian iteration but has no
 % convergence guarantee for blocks that are not nonnegative.
 if rcond(-A1) < eps
-    line_error(mfilename, 'The local block A1 is singular, the iteration for G cannot be started.');
+    line_error('LINE:numerical:Singular', mfilename, 'The local block A1 is singular, the iteration for G cannot be started.');
 end
 G = zeros(m);
 for it = 1:200
@@ -294,7 +294,7 @@ if all(isfinite(G(:)))
     res = norm(A0*G*G + A1*G + A2, 'fro');
 end
 if ~(res <= resTol) || norm(G*e - e, inf) > 1e-8
-    line_error(mfilename, sprintf(['Could not compute the matrix G for this QBD with ' ...
+    line_error('LINE:numerical:NonConvergence', mfilename, sprintf(['Could not compute the matrix G for this QBD with ' ...
         'RAP components: residual ||A0*G^2 + A1*G + A2||_F = %g against a tolerance ' ...
         'of %g, and ||G*e-e||_inf = %g. The blocks are not nonnegative, so neither ' ...
         'the functional iteration nor Newton''s method is guaranteed to converge, and ' ...

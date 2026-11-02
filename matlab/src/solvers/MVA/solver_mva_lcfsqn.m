@@ -2,7 +2,7 @@ function [Q,U,R,T,C,X,lG] = solver_mva_lcfsqn(sn, options, lcfsStat, lcfsprStat)
 % [Q,U,R,T,C,X,LG] = SOLVER_MVA_LCFSQN(SN, OPTIONS, LCFSSTAT, LCFSPRSTAT)
 % Specialized MVA solver for LCFS + LCFS-PR 2-station networks
 %
-% This function wraps the pfqn_lcfsqn algorithm and maps LINE's data
+% Wraps the pfqn_lcfsqn algorithm and maps LINE's data
 % structures to/from the algorithm's expected format.
 %
 % Parameters:
@@ -41,10 +41,10 @@ for r = 1:nclasses
         mu_lcfspr = rates(lcfsprStat, r);
 
         if mu_lcfs <= 0 || ~isfinite(mu_lcfs)
-            line_error(mfilename, sprintf('Invalid service rate at LCFS station for class %d.', r));
+            line_error('LINE:input:Model', mfilename, sprintf('Invalid service rate at LCFS station for class %d.', r));
         end
         if mu_lcfspr <= 0 || ~isfinite(mu_lcfspr)
-            line_error(mfilename, sprintf('Invalid service rate at LCFS-PR station for class %d.', r));
+            line_error('LINE:input:Model', mfilename, sprintf('Invalid service rate at LCFS-PR station for class %d.', r));
         end
 
         alpha(r) = 1 / mu_lcfs;

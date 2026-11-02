@@ -64,11 +64,9 @@
  * `listValidMethods` answers about the method names the caller may ask for, not about
  * the ones the ranking would pick.
  *
- * THERE IS NO `list_all_methods` TWIN. In the reference the model-independent
- * list exists so that a method-NAME check can reject an unknown method name with the
- * family's own explanation rather than a flat "unsupported"; `auto_resolve_token`
- * here performs no such check -- it splits the method name and lets the family refuse
- * the submethod by name -- so a second list would have no caller.
+ * The model-independent twin, `listAllMethods`, is `SolverAUTO::list_all_methods`
+ * (solver.h): the intents, 'auto', and every instantiable family with its
+ * registry row (method_registry.h) in qualified form.
  */
 
 #include <algorithm>
@@ -192,6 +190,10 @@ bool capacity_admits(const std::string& family, const qn::NetworkStruct<T>& sn,
                      const std::string& method) {
     if (family != "mva" && family != "nc" && family != "fld" && family != "lqns") return true;
     if (!qn::has_binding_capacity(sn)) return true;
+    // FLD's 'dae' carries the buffer as an algebraic constraint on the drift, which
+    // is why 'default' resolves to it on a capped model (fluid_resolve_method); its
+    // own applicability is the runner's `fluid_dae_applicable`, not this gate.
+    if (family == "fld" && fluid::detail::fluid_unqualify(method) == "dae") return true;
     if (family == "nc" && method == "mem") {
         const nc::MemSupport ms = nc::solver_nc_mem_supports(sn);
         return ms.supported && ms.blocking;
@@ -254,6 +256,55 @@ std::vector<std::string> auto_family_methods(const std::string& family,
 }
 
 /**
+ * `familyDeclaringMethod`: the first family, in `familyNames` order, whose method list on this model
+ * names `name` (case-insensitively), or "" when none does. A family with no engine on this machine
+ * (ldes, lqns) is skipped, as the reference skips a family whose probe solver cannot be built; ln,
+ * env and uq take another model class and are never asked.
+ */
+template <class T>
+std::string auto_family_declaring_method(const qn::NetworkStruct<T>& sn, const std::string& name) {
+    const auto lower = [](std::string s) {
+        std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) { return std::tolower(c); });
+        return s;
+    };
+    const std::string want = lower(name);
+    for (const std::string& fam : auto_network_family_names()) {
+        if (fam == "ldes" && !ldes::ldes_is_available()) continue;
+        if (fam == "lqns" && !lqns::qnsolver_is_available()) continue;
+        for (const std::string& m : auto_family_methods(fam, sn))
+            if (lower(m) == want) return fam;
+    }
+    return std::string();
+}
+
+/**
+ * `resolveMethodToken` with its third arm: an intent, a `family[.submethod]`, or else a BARE method
+ * name, which resolves to the family that declares it (`auto_family_declaring_method`) with the whole
+ * name as the submethod, so `comom` reaches SolverNC as `nc.comom` does. A name no family declares is
+ * refused as `LINE:unsupported:Method`, the id and wording of `resolveMethodToken.m`.
+ */
+template <class T>
+AutoToken auto_resolve_token(const std::string& raw, const qn::NetworkStruct<T>& sn) {
+    try {
+        return auto_resolve_token(raw);
+    } catch (const InputError&) {
+        // neither an intent nor a family: fall through to the bare-name arm
+    }
+    const std::string fam = auto_family_declaring_method(sn, raw);
+    if (!fam.empty()) {
+        AutoToken t;
+        t.is_intent = false;
+        t.family = fam;
+        t.submethod = raw;
+        return t;
+    }
+    throw UnsupportedError(ErrorKind{"Method"},
+        "SolverAUTO: Unrecognized method '" + raw + "'. Valid tokens are a selection intent (default, "
+        "heur, sim, exact, fast, accurate, bound), a method family (mva, nc, ctmc, fld, mam, ag, ba, ssa, "
+        "ldes, jmt, ln, env, lqns, uq), or a qualified method name such as 'nc.comom'.");
+}
+
+/**
  * `Solver.supportsModelMethod` for a family method name: may THIS model run THIS
  * method of THIS family?
  *
@@ -273,6 +324,25 @@ std::string auto_family_refusal(const std::string& family, const qn::NetworkStru
     if (family == "nc" && (method == "cftp" || method == "cftp.approx")) {
         const std::string why = nc::solver_nc_cftp_supports(sn);
         if (!why.empty()) return why;
+    }
+    // A non-Markovian reneging patience is refused by name for every MVA and FLD method, ahead of the
+    // feature set (which would only say "Reneging"); it is never replaced by an exponential of the same mean.
+    if (family == "mva" || family == "fld") {
+        const std::string why = api::sn_patience_refusal(sn);
+        if (!why.empty()) return (family == "mva" ? "SolverMVA: " : "SolverFLD: ") + why;
+    }
+    if (family == "mva") {
+        // 'default' on a reneging station is not the base envelope: the run resolves it to 'erlanga' or
+        // 'mgisrgi' (resolve_method), so the gate answers for THAT method, offering 'default' where it
+        // applies and refusing with its reason otherwise (MATLAB SolverMVA.supportsModelMethod).
+        if (method == "default") {
+            const std::string resolved = mva::resolve_method(sn, method);
+            if (resolved == "erlanga" || resolved == "mgisrgi") return auto_family_refusal(family, sn, resolved);
+        }
+        if (method == "erlanga") {
+            const std::string why = mva::mva_erlanga_patience_reason(sn);
+            if (!why.empty()) return "SolverMVA: " + why;
+        }
     }
     if (!detail::capacity_admits(family, sn, method))
         return "SolverAUTO: this method ignores the finite station capacity this model sets "
@@ -376,6 +446,12 @@ std::string auto_family_refusal(const std::string& family, const qn::NetworkStru
         const std::string why = ssa::detail::ssa_nrm_supports(sn);
         if (!why.empty()) return why;
     }
+    // A fluid Petri net has one engine, the NRM Petri runner, so `serial` is withdrawn and every other SSA
+    // method is bound by that runner's reach (`ssa_fluid_refusal`, as `SolverSSA.supportsModelMethod`).
+    if (family == "ssa") {
+        const api::SnFluidVerdict fv = ssa::detail::ssa_fluid_refusal(sn, method);
+        if (!fv.ok) return fv.reason;
+    }
     if (family == "fld") {
         // The horizon is an OPTION, not a model feature, so it cannot be a
         // feature-set delta. A probe carries the defaults, under which the
@@ -417,6 +493,70 @@ bool auto_family_supports(const std::string& family, const qn::NetworkStruct<T>&
     return auto_family_refusal(family, sn, method).empty();
 }
 
+/**
+ * `resolveMethod` for a family method name: the concrete method METHOD runs as on
+ * THIS model, i.e. what the run dispatches when asked for it.
+ *
+ * Each family's rule is its own function, asked rather than restated; the ones
+ * MATLAB overrides `resolveMethod` for are the ones that resolve:
+ *   - mva  `mva::resolve_method`: `default` to `rqna` on a bursty single-class
+ *          open model, to `erlanga`/`mgisrgi` on a reneging single queue;
+ *   - fld  `default` to `fluid_resolve_default_method`'s choice (`dae` on a
+ *          Petri net, then `fluid_resolve_method`), `mfq`/`aoi` to `matrix` off
+ *          the single-queue shape, `rmf`/`refined` by the presence of a Cache;
+ *   - ba   `ba::resolve_model_method`: the aliases, then `qrf.bas` on a blocked
+ *          model of the right shape;
+ *   - jmt  `default` to `jsim`;
+ *   - nc   the identity (`nc::resolve_method`), as every other family.
+ * A name that does not resolve is returned as GIVEN, never canonicalized, so the
+ * report says "runs as" only where the method that answers is a different one.
+ */
+template <class T>
+std::string auto_family_resolve_method(const std::string& family, const qn::NetworkStruct<T>& sn,
+                                       const std::string& method) {
+    if (family == "mva") return mva::resolve_method(sn, method);
+    if (family == "nc") return nc::resolve_method(sn, method);
+    if (family == "ba") return ba::resolve_model_method(sn, method);
+    if (family == "jmt") {
+        std::string low;
+        for (char ch : method) low += static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        return low == "default" ? std::string("jsim") : method;
+    }
+    if (family == "fld") {
+        const std::string m = fluid::detail::fluid_unqualify(method);
+        // fluid_resolve_default_method.m asks the Petri question first; the C++
+        // runner branches on it before resolving, so the resolution states it here.
+        if (m == "default" && fluid::detail::fluid_is_petri_net(sn)) return "dae";
+        if (m != "default" && m != "mfq" && m != "rmf" && m != "refined") return method;
+        const std::string r = fluid::detail::fluid_resolve_method(sn, method);
+        return r == m ? method : r;
+    }
+    return method;
+}
+
+/** `NetworkSolver.supportsResolvedMethod`'s answer: the gate on the resolved name. */
+struct ResolvedVerdict {
+    bool ok = true;      ///< the model passes the gate of the method that runs
+    std::string reason;  ///< why it does not, "" when it does
+    std::string method;  ///< the method METHOD runs as on this model
+};
+
+/**
+ * `NetworkSolver.supportsResolvedMethod` for a family method name: resolve first,
+ * then gate the RESOLVED name, which is what the run does. findSolver asks this of
+ * every declared name, so a row it calls runnable is a run the gate admits.
+ */
+template <class T>
+ResolvedVerdict auto_family_supports_resolved(const std::string& family,
+                                              const qn::NetworkStruct<T>& sn,
+                                              const std::string& method) {
+    ResolvedVerdict v;
+    v.method = auto_family_resolve_method(family, sn, method);
+    v.reason = auto_family_refusal(family, sn, v.method);
+    v.ok = v.reason.empty();
+    return v;
+}
+
 // ---------------------------------------------------------------------------
 // findSolver: which solvers and methods can analyze this model
 // Port of @SolverAUTO/findSolver.m and its native python and JAR twins.
@@ -437,7 +577,8 @@ struct SolverCandidate {
     bool runnable = false;     ///< the model passes this method's own support gate
     std::string method_class;  ///< "exact", "approx", "bound" or "simulation"
     std::string metrics;       ///< the measure groups the family answers, comma-joined
-    std::string reason;        ///< why a refused pair was refused, "" when runnable
+    std::string reason;        ///< why a refused pair was refused, prefixed by "'x' runs as 'y' on
+                               ///< this model." when the name resolves; "" for a runnable unresolved one
 };
 
 /**
@@ -752,6 +893,8 @@ std::vector<SolverCandidate> auto_find_solver(const qn::NetworkStruct<T>& sn,
         }
         const std::vector<std::string> declared = auto_family_methods(family, sn);
         for (const std::string& name : declared) {
+            // Dedicated reward estimates are outside AUTO's metric catalog.
+            if (family == "ssa" && name == "mlmc") continue;
             if (detail::starts_with(name, family + ".")) {
                 // A spelling already qualified with its own family. The fluid
                 // registry declares both "dae" and "fld.dae" so that its own
@@ -768,8 +911,16 @@ std::vector<SolverCandidate> auto_find_solver(const qn::NetworkStruct<T>& sn,
                 // mva rows of a report. The plain spelling is the one kept.
                 continue;
             }
-            const std::string reason = auto_family_refusal(family, sn, name);
-            const bool ok = reason.empty();
+            // Gated as the method the name RUNS AS, which is what the run gates:
+            // `default` refused for "(feature: Join)" reads as nonsense until the
+            // row says it ran as rqna, and a runnable `mfq` on a tandem is honest
+            // only if the row says it runs as matrix.
+            const ResolvedVerdict v = auto_family_supports_resolved(family, sn, name);
+            const bool ok = v.ok;
+            std::string reason = ok ? std::string() : v.reason;
+            if (v.method != name)
+                reason = "'" + name + "' runs as '" + v.method + "' on this model." +
+                         (reason.empty() ? std::string() : " " + reason);
             if (!ok && !show_all) continue;
             SolverCandidate row;
             row.solver = family;
@@ -779,7 +930,7 @@ std::vector<SolverCandidate> auto_find_solver(const qn::NetworkStruct<T>& sn,
                 family, name, auto_is_stochastic_method(family, name), is_product_form,
                 is_qbd_shape, has_cache);
             row.metrics = metric_list;
-            row.reason = ok ? std::string() : reason;
+            row.reason = reason;
             rows.push_back(row);
         }
     }

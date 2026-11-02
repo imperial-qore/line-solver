@@ -4,6 +4,8 @@
  */
 package jline.solvers.fluid;
 
+import jline.io.LineUnsupportedException;
+import jline.io.ErrorId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -92,7 +94,7 @@ public class FluidODEsExporter {
         } else if (method.equals("closing") || method.equals("statedep") || method.equals("softmin")) {
             form = "J";
         } else {
-            throw new RuntimeException("Symbolic ODE export is unsupported for method '" + method
+            throw new LineUnsupportedException(ErrorId.unsupported("Method"), "Symbolic ODE export is unsupported for method '" + method
                     + "'. Supported methods: default, matrix, pnorm, closing, statedep, softmin.");
         }
 
@@ -332,7 +334,7 @@ public class FluidODEsExporter {
         if (weighted) {
             for (int i = 0; i < M; i++) {
                 if (sys.sched[i] == SchedStrategy.EXT) {
-                    throw new RuntimeException("The '" + method + "' ODE method does not support open models, "
+                    throw new LineUnsupportedException(ErrorId.unsupported("OpenClass"), "The '" + method + "' ODE method does not support open models, "
                             + "so their ODE system cannot be exported. Use the 'matrix' or 'closing' method instead.");
                 }
             }
@@ -1218,6 +1220,78 @@ public class FluidODEsExporter {
     }
 
     /**
+     * Linear invariants of the exported drift, as expressions g(x) meaning g(x) = 0.
+     *
+     * <p>The drift conserves the population of every closed chain and the mass
+     * held at each (Source, class), but f(x) = 0 cannot see either: on its own
+     * it is solved by one point per population, a continuum that the computer
+     * algebra engine returns as a free-parameter family or, on p-norm radicals,
+     * never finishes. These are the equations that pin the equilibrium down,
+     * sent as the constraints of the fluid/odes request. The Source mass is the
+     * unit phase mass of the J form and zero in the W form, where the Source
+     * state carries no flow. Mirrors {@code conservation_constraints} in the
+     * native Python {@code symodes.py}.</p>
+     *
+     * @param sys the ODE system
+     * @param sn  the NetworkStruct the system was built from
+     * @return one expression per invariant
+     */
+    public static List<String> conservationConstraints(SymODEs sys, NetworkStruct sn) {
+        List<String> vars = stateVariables(sys);
+        List<String> cons = new ArrayList<String>();
+        for (int c = 0; c < sn.nchains; c++) {
+            List<Integer> classes = new ArrayList<Integer>();
+            boolean closed = true;
+            double pop = 0;
+            for (int r = 0; r < sn.nclasses; r++) {
+                if (sn.chains.get(c, r) > 0) {
+                    classes.add(r);
+                    double nr = sn.njobs.get(r);
+                    if (Double.isInfinite(nr) || Double.isNaN(nr)) {
+                        closed = false;
+                    } else {
+                        pop += nr;
+                    }
+                }
+            }
+            if (classes.isEmpty() || !closed) {
+                continue;
+            }
+            List<String> parts = new ArrayList<String>();
+            for (int s = 0; s < sys.nstates; s++) {
+                if (!isSourceState(sys, s) && classes.contains(sys.stateClass[s])) {
+                    parts.add(vars.get(s));
+                }
+            }
+            if (!parts.isEmpty()) {
+                cons.add(join(parts, " + ") + " - " + num(pop));
+            }
+        }
+        java.util.TreeMap<Long, List<String>> groups = new java.util.TreeMap<Long, List<String>>();
+        for (int s = 0; s < sys.nstates; s++) {
+            if (isSourceState(sys, s)) {
+                long key = (long) sys.stateStation[s] * Math.max(1, sn.nclasses) + sys.stateClass[s];
+                List<String> g = groups.get(key);
+                if (g == null) {
+                    g = new ArrayList<String>();
+                    groups.put(key, g);
+                }
+                g.add(vars.get(s));
+            }
+        }
+        String mass = "J".equals(sys.form) ? "1" : "0";
+        for (List<String> g : groups.values()) {
+            cons.add(join(g, " + ") + " - " + mass);
+        }
+        return cons;
+    }
+
+    /** Source test valid in both forms; the J form leaves {@code sys.isSource} unset. */
+    private static boolean isSourceState(SymODEs sys, int s) {
+        return sys.sched[sys.stateStation[s]] == SchedStrategy.EXT;
+    }
+
+    /**
      * Right-hand side of the ODE system as expression strings, one per state
      * variable, in the format the symbolic backend parses.
      *
@@ -1269,7 +1343,9 @@ public class FluidODEsExporter {
             String ni = stationSum(sys, i, vars, eps0);
             double S = sys.S[i];
             double p = sys.pstar[i];
-            if (S <= 0 || p <= 0) {
+            // An INF station has no min() to smooth: theta is linear there, as in
+            // MatrixMethodODE's p-norm factor and in the rendered system.
+            if (S <= 0 || p <= 0 || (sys.isInfStation != null && sys.isInfStation[i])) {
                 theta[s] = vars.get(s);
             } else {
                 theta[s] = vars.get(s) + "/(1 + (" + ni + "/" + num(S) + ")^" + num(p)

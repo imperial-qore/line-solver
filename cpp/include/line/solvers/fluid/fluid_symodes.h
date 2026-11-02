@@ -52,7 +52,9 @@
 #include <cstddef>
 #include <cstdio>
 #include <limits>
+#include <map>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "line/lang/qn/network_struct.h"
@@ -100,6 +102,10 @@ struct FluidSymSystem {
     Matrix<double> dpsw;
     std::vector<double> fcfs_phase_w;
     double alpha = 0.0;  ///< softmin sharpness, set only for that method
+
+    // both forms: the linear invariants the drift conserves, sum_{s in inv_states[g]} x_s = inv_mass[g]
+    std::vector<std::vector<std::size_t>> inv_states;  ///< 0-based states of each conserved group
+    std::vector<double> inv_mass;                      ///< the mass that group holds
 };
 
 namespace detail {
@@ -159,6 +165,70 @@ inline bool sym_handled_sched(lang::SchedStrategy s) {
 
 }  // namespace detail
 
+namespace detail {
+
+/**
+ * The linear invariants of the exported drift: one per closed chain, and one per
+ * (Source, class) phase group.
+ *
+ * Port of `conservation_constraints` (Python, P238). The drift conserves each
+ * closed chain's population and the mass held at each Source, but f(x) = 0 cannot
+ * see either: alone it is solved by one point per population, a continuum that a
+ * computer-algebra engine returns as a free-parameter family or, on p-norm
+ * radicals, never finishes. These are the equations that pin the equilibrium down.
+ * A chain with an open class conserves nothing and is skipped. The Source mass is
+ * the exported x0 there, which is 0 in form W (the Source is out of the dynamics)
+ * and the unit job pool in form J when no initial state was supplied.
+ */
+template <class T>
+void sym_conservation(FluidSymSystem& sys, const qn::NetworkStruct<T>& sn) {
+    sys.inv_states.clear();
+    sys.inv_mass.clear();
+    const bool have_x0 = sys.x0.size() == sys.nstates;
+    for (std::size_t c = 0; c < sn.chains.size(); ++c) {
+        bool closed = true, any = false;
+        double pop = 0.0;
+        for (std::size_t r = 0; r < sn.chains[c].size(); ++r) {
+            if (!sn.chains[c][r]) continue;
+            any = true;
+            if (!std::isfinite(sn.classes[r].population)) {
+                closed = false;
+                break;
+            }
+            pop += sn.classes[r].population;
+        }
+        if (!any || !closed) continue;
+        std::vector<std::size_t> states;
+        for (std::size_t s = 0; s < sys.nstates; ++s) {
+            const std::size_t i = sys.state_station[s] - 1, r = sys.state_class[s] - 1;
+            if (sys.sched[i] != lang::SchedStrategy::EXT && r < sn.chains[c].size() &&
+                sn.chains[c][r])
+                states.push_back(s);
+        }
+        if (states.empty()) continue;
+        sys.inv_states.push_back(states);
+        sys.inv_mass.push_back(pop);
+    }
+    // (station, class) -> its Source states, in (station, class) order as the reference sorts them
+    std::map<std::pair<std::size_t, std::size_t>, std::vector<std::size_t>> groups;
+    for (std::size_t s = 0; s < sys.nstates; ++s)
+        if (sys.sched[sys.state_station[s] - 1] == lang::SchedStrategy::EXT)
+            groups[std::make_pair(sys.state_station[s], sys.state_class[s])].push_back(s);
+    for (std::map<std::pair<std::size_t, std::size_t>, std::vector<std::size_t>>::const_iterator
+             it = groups.begin();
+         it != groups.end(); ++it) {
+        double mass = 0.0;
+        if (have_x0)
+            for (std::size_t k = 0; k < it->second.size(); ++k) mass += sys.x0[it->second[k]];
+        else
+            mass = (sys.form == "J") ? 1.0 : 0.0;
+        sys.inv_states.push_back(it->second);
+        sys.inv_mass.push_back(mass);
+    }
+}
+
+}  // namespace detail
+
 /**
  * Build the symbolic system of `sn` under `opt.method`.
  *
@@ -180,7 +250,7 @@ FluidSymSystem fluid_symodes(const qn::NetworkStruct<T>& sn, const std::string& 
         sys.form = "J";
         sys.method = method;
     } else {
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Method"},
             "fluid_symodes: the symbolic ODE export is unsupported for method '" + method_in +
             "'; supported are default, matrix, pnorm, closing, statedep and softmin");
     }
@@ -234,7 +304,8 @@ FluidSymSystem fluid_symodes(const qn::NetworkStruct<T>& sn, const std::string& 
                 }
             }
         if (sys.state_station.size() != sys.nstates)
-            throw NumericError("fluid_symodes: the W-form state metadata does not match the drift");
+            throw NumericError(ErrorKind{"Degenerate"}, "fluid_symodes: the W-form state metadata does not match the drift");
+        detail::sym_conservation(sys, sn);
         return sys;
     }
 
@@ -243,7 +314,7 @@ FluidSymSystem fluid_symodes(const qn::NetworkStruct<T>& sn, const std::string& 
     if (sd)
         for (std::size_t i = 0; i < M; ++i)
             if (sn.stations[i].sched == lang::SchedStrategy::EXT)
-                throw UnsupportedError("fluid_symodes: the '" + method +
+                throw UnsupportedError(ErrorKind{"OpenClass"}, "fluid_symodes: the '" + method +
                                        "' method does not support open models, so their ODE "
                                        "system cannot be exported; use 'matrix' or 'closing'");
 
@@ -372,6 +443,7 @@ FluidSymSystem fluid_symodes(const qn::NetworkStruct<T>& sn, const std::string& 
         for (std::size_t s = 0; s < L.nstates; ++s) sys.J(s, e) = cols[e][s];
     if (method == "softmin") sys.alpha = 20.0;
     sys.x0 = init_sol;  // the caller supplies the default; see fluid_export_odes
+    detail::sym_conservation(sys, sn);
     return sys;
 }
 
@@ -453,6 +525,26 @@ inline std::string sym_softmin_expr(const std::string& x, const std::string& y, 
 }  // namespace detail
 
 /**
+ * The invariants of `sys` as expressions g(x) = 0 over the drift's `x1 ... xn`.
+ *
+ * Each reads `xa + xb + ... - m`, one per entry of `inv_states`, and is what the
+ * `/api/v1/fluid/odes` request carries as `constraints` when equilibria are asked
+ * for (Python `conservation_constraints`).
+ */
+inline std::vector<std::string> fluid_conservation_constraints(const FluidSymSystem& sys) {
+    std::vector<std::string> out;
+    for (std::size_t g = 0; g < sys.inv_states.size(); ++g) {
+        std::string e;
+        for (std::size_t k = 0; k < sys.inv_states[g].size(); ++k) {
+            if (k > 0) e += " + ";
+            e += "x" + detail::sym_state_index(sys.inv_states[g][k] + 1);
+        }
+        out.push_back(e + " - " + detail::sym_plain_num(sys.inv_mass[g]));
+    }
+    return out;
+}
+
+/**
  * Port of `@@SolverFLD/getSymbolicDrift`: the right-hand side of the mean-field ODE
  * system as expression strings, one per state variable.
  *
@@ -483,7 +575,7 @@ inline FluidSymbolicDrift fluid_symbolic_drift(const FluidSymSystem& sys) {
         // dx/dt = W' theta(x) + Alambda, with the p-norm smoothing:
         //   theta_s = x_s / (1 + (n_i/S_i)^p_i)^(1/p_i),  theta_s = 0 at a Source.
         if (sys.smoothing != "pnorm")
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Symbolic"},
                 "fluid_symbolic_drift: the drift of this method scales rates by min(n_i, S_i), "
                 "which is not differentiable at n_i = S_i, so it has no Jacobian there. Set pstar "
                 "to use the p-norm smoothing, or use the 'softmin' method");
@@ -526,7 +618,7 @@ inline FluidSymbolicDrift fluid_symbolic_drift(const FluidSymSystem& sys) {
         return out;
     }
     if (sys.form != "J")
-        throw UnsupportedError("fluid_symbolic_drift: unsupported ODE form '" + sys.form + "'");
+        throw UnsupportedError(ErrorKind{"Symbolic"}, "fluid_symbolic_drift: unsupported ODE form '" + sys.form + "'");
 
     // dx/dt = J r(x), with r_e = coeff(e) * factor_e(x). Only the smooth factor
     // types are exportable: 'min' (PS/FCFS under closing and statedep), 'fcfsw'
@@ -559,7 +651,7 @@ inline FluidSymbolicDrift fluid_symbolic_drift(const FluidSymSystem& sys) {
                                               sys.alpha) +
                      ")/(" + nhat + ")";
         } else {
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Symbolic"},
                 "fluid_symbolic_drift: event " + detail::sym_state_index(e + 1) +
                 " scales its rate by the non-smooth factor '" + f.type +
                 "', which has no derivative where the regime switches, so the system has no "
@@ -717,7 +809,7 @@ inline FluidSymbolicJacobian fluid_symbolic_jacobian(const FluidSymSystem& sys) 
         return out;
     }
     if (sys.form != "J")
-        throw UnsupportedError("fluid_symbolic_jacobian: unsupported ODE form '" + sys.form + "'");
+        throw UnsupportedError(ErrorKind{"Symbolic"}, "fluid_symbolic_jacobian: unsupported ODE form '" + sys.form + "'");
 
     // d rate_e / d x_m = coeff_e * d factor_e / d x_m, one row per factor type.
     std::vector<std::vector<std::string> > drate(sys.nevents, std::vector<std::string>(n, "0"));
@@ -756,7 +848,7 @@ inline FluidSymbolicJacobian fluid_symbolic_jacobian(const FluidSymSystem& sys) 
                 drate[e][m] = body == "0" ? std::string("0") : detail::sym_mul(cf, body);
             }
         } else {
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Symbolic"},
                 "fluid_symbolic_jacobian: event " + detail::sym_state_index(e + 1) +
                 " scales its rate by the non-smooth factor '" + f.type +
                 "', which has no derivative where the regime switches, so the system has no "

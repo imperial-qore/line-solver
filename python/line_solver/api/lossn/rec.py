@@ -66,11 +66,11 @@ def lossn_rec(nu, A, C) -> Tuple[np.ndarray, np.ndarray, float, int]:
     C = np.ravel(np.asarray(C, dtype=float))
     K = nu.size
     if A.shape[1] != K:
-        line_error('lossn_rec', 'A has %d columns but there are %d classes' % (A.shape[1], K))
+        line_error('lossn_rec', 'A has %d columns but there are %d classes' % (A.shape[1], K), error_id='LINE:input:Argument')
     if A.shape[0] != C.size:
-        line_error('lossn_rec', 'A has %d rows but C has %d entries' % (A.shape[0], C.size))
+        line_error('lossn_rec', 'A has %d rows but C has %d entries' % (A.shape[0], C.size), error_id='LINE:input:Argument')
     if np.any(A < 0):
-        line_error('lossn_rec', 'the resource matrix A must be non-negative')
+        line_error('lossn_rec', 'the resource matrix A must be non-negative', error_id='LINE:input:Argument')
 
     # ---- per-class bound: the most calls the tightest constraint alone admits
     bound = np.zeros(K, dtype=int)
@@ -79,7 +79,7 @@ def lossn_rec(nu, A, C) -> Tuple[np.ndarray, np.ndarray, float, int]:
         if j.size == 0:
             line_error('lossn_rec',
                        'class %d consumes no resource, so the admissible set is unbounded in '
-                       'that coordinate and its normalising constant diverges' % (r + 1))
+                       'that coordinate and its normalising constant diverges' % (r + 1), error_id='LINE:input:Model')
         bound[r] = max(0, int(np.floor(np.min(C[j] / A[j, r]))))
 
     g: List[np.ndarray] = []
@@ -89,7 +89,7 @@ def lossn_rec(nu, A, C) -> Tuple[np.ndarray, np.ndarray, float, int]:
 
     lG = _log_g(A, C, bound, g)
     if not np.isfinite(lG):
-        line_error('lossn_rec', 'the admissible set is empty: no call of any class fits within C')
+        line_error('lossn_rec', 'the admissible set is empty: no call of any class fits within C', error_id='LINE:input:Model')
 
     # ---- carried load per class, from the marginals of the same diagram
     mdds = _diagram(A, C, bound)

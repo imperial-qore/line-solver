@@ -498,7 +498,7 @@ inline SaddlepointResult<T> ctmc_saddlepoint(const Matrix<T>& D0, const Matrix<T
             res.worst_k = ki;
         }
         if (!(K2 > zero))
-            throw NumericError("ctmc_saddlepoint: the cumulant generating function is not "
+            throw NumericError(ErrorKind{"Degenerate"}, "ctmc_saddlepoint: the cumulant generating function is not "
                                "strictly convex at the saddle; D0+D1 is probably reducible");
         const T kiT = num_traits<T>::from_double(double(ki));
         const T base = ti * s.eta - kiT * th -

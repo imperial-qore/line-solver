@@ -74,7 +74,7 @@ end
 
 rho = lambda * K / (c * mu);
 if rho >= 1
-    line_error(mfilename, 'System is unstable: rho = lambda*K/(c*mu) = %.4f >= 1.', rho);
+    line_error('LINE:numerical:Instability', mfilename, 'System is unstable: rho = lambda*K/(c*mu) = %.4f >= 1.', rho);
 end
 
 if nargin < 5 || isempty(nmax)

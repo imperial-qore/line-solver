@@ -67,7 +67,7 @@ classdef SAGE
                 requested = 'auto';
             end
             requested = strtrim(requested);
-            if any(strcmpi(requested, {'none', 'off'}))
+            if any(strcmpi(requested, {'none', 'off', 'native'})) % 'native' is a documented value, not an image name
                 url = '';
                 return
             end
@@ -364,6 +364,21 @@ classdef SAGE
             end
         end
 
+        function bool = hasFeature(url, feature)
+            % HASFEATURE  True if /api/v1/info lists FEATURE under "features"
+            % (line-sage-rest 1.1.0 and newer); false for an older service.
+            bool = false;
+            opts = weboptions('Timeout', 5, 'ContentType', 'json');
+            r = webread([SAGE.trimUrl(url), '/api/v1/info'], opts);
+            if isfield(r, 'features') && ~isempty(r.features)
+                f = r.features;
+                if ~iscell(f)
+                    f = cellstr(f);
+                end
+                bool = any(strcmp(f(:)', feature));
+            end
+        end
+
         function bool = servesRequiredRoutes(url)
             % SERVESREQUIREDROUTES  True if the service is new enough to use.
             %
@@ -644,8 +659,15 @@ classdef SAGE
             exact = SAGE.asCellstr(r.exact);
         end
 
-        function [jacobian, latexForm, equilibria] = fluidODEs(rhs, vars, want, url, timeout)
+        function [jacobian, latexForm, equilibria] = fluidODEs(rhs, vars, want, url, timeout, constraints, domain)
             % FLUIDODES  Jacobian, LaTeX form and equilibria of a fluid drift.
+            %
+            % CONSTRAINTS are expressions g(x) the equilibria must also zero,
+            % e.g. 'x1 + x2 - 3' for a closed chain of 3 jobs; DOMAIN
+            % 'nonnegative' keeps only equilibria with x >= 0. A service older
+            % than 1.1.0 ignores constraints, and a closed model's equilibria
+            % then form a continuum it never finishes solving, so such a
+            % service is refused by name rather than left to time out.
             if nargin < 3 || isempty(want)
                 want = {'jacobian', 'latex'};
             end
@@ -655,9 +677,26 @@ classdef SAGE
             if nargin < 5
                 timeout = SAGE.DEFAULT_TIMEOUT;
             end
+            if nargin < 6
+                constraints = {};
+            end
+            if nargin < 7
+                domain = '';
+            end
             payload = struct('rhs', {SAGE.toExpressionList(rhs)}, ...
                 'vars', {SAGE.toExpressionList(vars)}, ...
                 'want', {want(:)'}, 'timeout_s', timeout);
+            if ~isempty(constraints)
+                if any(strcmp(want, 'equilibria')) && ~SAGE.hasFeature(url, 'fluid_odes_constraints')
+                    line_error('LINE:external:Sage', mfilename, sprintf(['The line-sage-rest service at %s ', ...
+                        'predates constrained fluid equilibria (needs image 1.1.0 or newer, built from ', ...
+                        'io/sage); rebuild or update the image.'], SAGE.trimUrl(url)));
+                end
+                payload.constraints = SAGE.toExpressionList(constraints);
+            end
+            if ~isempty(domain)
+                payload.domain = domain;
+            end
             r = SAGE.post(url, '/api/v1/fluid/odes', payload, timeout);
             jacobian = {};
             latexForm = {};
@@ -681,7 +720,7 @@ classdef SAGE
             % REQUIRE  Resolve a backend or error with how to get one.
             url = SAGE.resolve('auto');
             if isempty(url)
-                line_error(mfilename, sprintf(['No symbolic backend is available. Start one with\n', ...
+                line_error('LINE:external:Sage', mfilename, sprintf(['No symbolic backend is available. Start one with\n', ...
                     '  docker run -d -p 8080:8080 %s\n', ...
                     'point the LINE_SAGE_URL environment variable at a running service, or\n', ...
                     'set options.config.symbolic to its URL.'], SAGE.DOCKER_IMAGES{1}));
@@ -705,7 +744,7 @@ classdef SAGE
                 if isfield(r, 'message')
                     msg = r.message;
                 end
-                line_error(mfilename, sprintf('line-sage-rest %s failed [%s]: %s', ...
+                line_error('LINE:external:Sage', mfilename, sprintf('line-sage-rest %s failed [%s]: %s', ...
                     endpoint, code, msg));
             end
         end

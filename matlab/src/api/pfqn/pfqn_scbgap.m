@@ -59,7 +59,7 @@ if r == 1
 end
 if undominated
     if r > K
-        line_error(mfilename,'The undominated (Theorem 5) form is defined for r <= K only (r=%d, K=%d); beyond it the expression exceeds the general bound and the 50%% cap.', r, K);
+        line_error('LINE:input:Argument', mfilename,'The undominated (Theorem 5) form is defined for r <= K only (r=%d, K=%d); beyond it the expression exceeds the general bound and the 50%% cap.', r, K);
     end
     e = r*(r-1) / (min(N,K) * (2*r-1));     % Theorem 5, comment (3)
 else

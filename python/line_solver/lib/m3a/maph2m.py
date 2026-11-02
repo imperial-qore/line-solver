@@ -97,7 +97,7 @@ def maph2m_fit_multiclass(aph: Sequence[np.ndarray], p: Sequence[float],
             H[c, c] = 2.0 / B[c] ** 2 * w[c]
             h[c] = -2.0 / B[c] * w[c]
 
-        fB = solve_qp(H, h, A, b, Aeq, beq, lb=1e-6, ub=1e6, x0=B.copy())
+        fB = solve_qp(H, h, A, b, Aeq, beq, lb=1e-6, ub=1e6)
         for c in range(k):
             for j in range(2):
                 q[j, c] = fB[c] * q_b[j, c] + q_0[j, c]
@@ -135,18 +135,16 @@ def maph2m_fit(M1: float, M2: float, M3: float, P: Sequence[float],
     if not aphs:
         raise ValueError('Fitting MAPH(2,m): feasibility could not be restored')
 
-    best, best_err = None, np.inf
+    # as maph2m_fit.m: every candidate must mark (an order-1 fallback raises), and
+    # the first one of least error wins, as MATLAB's min does (NaN never wins)
+    maphs, errors = [], []
     for aph in aphs:
-        try:
-            maph, fB = maph2m_fit_multiclass(aph, P, B)
-        except (ValueError, RuntimeError):
-            continue
-        err = float(np.sum((fB / B - 1) ** 2))
-        if err < best_err:
-            best, best_err = maph, err
-    if best is None:
-        raise ValueError('Fitting MAPH(2,m): no feasible marking of the APH(2) forms')
-    return best
+        maph, fB = maph2m_fit_multiclass(aph, P, B)
+        maphs.append(maph)
+        errors.append(float(np.sum((fB / B - 1) ** 2)))
+    errors = np.asarray(errors)
+    best = int(np.nanargmin(errors)) if not np.all(np.isnan(errors)) else 0
+    return maphs[best]
 
 
 def maph2m_fit_mmap(mmap: Sequence[np.ndarray]) -> List[np.ndarray]:

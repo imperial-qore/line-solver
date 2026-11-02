@@ -131,7 +131,7 @@ AmvaResult<T> pfqn_bs(const Matrix<T>& L, const std::vector<T>& N, const std::ve
                 }
                 ctot += CN(i, cls);
             }
-            if (ctot == zero) throw NumericError("pfqn_bs: zero total residence time");
+            if (ctot == zero) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_bs: zero total residence time");
             r.XN[cls] = N[cls] / ctot;
         }
         for (std::size_t cls = 0; cls < R; ++cls)

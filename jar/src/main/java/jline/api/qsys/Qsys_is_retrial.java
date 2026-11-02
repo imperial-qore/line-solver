@@ -94,6 +94,37 @@ public final class Qsys_is_retrial {
             return retInfo;
         }
 
+        // The BMAP/PH/N/N analysis of Dudin et al. takes an EXPONENTIAL retrial
+        // delay and orbit abandonment (one rate each) and an unlimited number of
+        // attempts; anything else is a different model, not an approximation of
+        // it. Mirrors MATLAB qsys_is_retrial.
+        jline.lang.nodes.Station rst = sn.stations.get(retrialStation);
+        jline.lang.JobClass rjc = sn.jobclasses.get(0);
+        if (sn.retrialProc != null && sn.retrialProc.get(rst) != null
+                && sn.retrialProc.get(rst).get(rjc) != null) {
+            if (sn.retrialType != null && sn.retrialType.get(rst) != null
+                    && sn.retrialType.get(rst).get(rjc) != null
+                    && sn.retrialType.get(rst).get(rjc) != jline.lang.constant.ProcessType.EXP) {
+                retInfo.setErrorMsg("BMAP/PH/N/N retrial solver requires an exponential retrial delay; "
+                        + "use SolverLDES for a non-exponential one.");
+                return retInfo;
+            }
+            if (sn.retrialMaxAttempts != null && sn.retrialMaxAttempts.get(rst) != null
+                    && sn.retrialMaxAttempts.get(rst).get(rjc) != null
+                    && sn.retrialMaxAttempts.get(rst).get(rjc) >= 0) {
+                retInfo.setErrorMsg("BMAP/PH/N/N retrial solver supports only unlimited retrial attempts "
+                        + "(maxAttempts=-1); use SolverLDES for a finite cap.");
+                return retInfo;
+            }
+        }
+        if (sn.orbitImpatience != null && sn.orbitImpatience.get(rst) != null
+                && sn.orbitImpatience.get(rst).get(rjc) != null
+                && sn.orbitImpatience.get(rst).get(rjc).get(0).getNumElements() > 1) {
+            retInfo.setErrorMsg("BMAP/PH/N/N retrial solver requires an exponential orbit impatience; "
+                    + "use SolverLDES for a non-exponential one.");
+            return retInfo;
+        }
+
         retInfo.setStationIdx(retrialStation);
         retInfo.setNodeIdx((int) sn.stationToNode.get(retrialStation));
         retInfo.setN((int) sn.nservers.get(retrialStation));

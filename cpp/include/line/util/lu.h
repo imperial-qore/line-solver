@@ -60,7 +60,7 @@ std::vector<std::size_t> lu_factor(Matrix<T>& A) {
                 p = i;
             }
         }
-        if (amax == num_traits<Mag>::from_int(0)) throw NumericError("lu_factor: singular matrix");
+        if (amax == num_traits<Mag>::from_int(0)) throw NumericError(ErrorKind{"Singular"}, "lu_factor: singular matrix");
         piv[k] = p;
         if (p != k) {
             for (std::size_t j = 0; j < n; ++j) std::swap(A(k, j), A(p, j));

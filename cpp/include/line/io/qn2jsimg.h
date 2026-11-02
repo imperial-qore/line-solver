@@ -49,10 +49,10 @@ std::string qn2jsimg(const qn::NetworkStruct<T>& sn, const std::string& path = s
     if (o.log_path.empty()) o.log_path = sn.log_path;
     const std::string text = jmt_write_jsim(sn, o);
     std::ofstream f(out.c_str(), std::ios::binary);
-    if (!f) throw InputError("QN2JSIMG: cannot open '" + out + "' for writing");
+    if (!f) throw InputError(ErrorKind{"File"}, "QN2JSIMG: cannot open '" + out + "' for writing");
     f.write(text.data(), static_cast<std::streamsize>(text.size()));
     f.close();
-    if (!f) throw InputError("QN2JSIMG: failed to write '" + out + "'");
+    if (!f) throw InputError(ErrorKind{"File"}, "QN2JSIMG: failed to write '" + out + "'");
     return out;
 }
 

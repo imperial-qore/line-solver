@@ -10,6 +10,7 @@ from typing import NamedTuple
 import numpy as np
 
 from .mva import pfqn_mva
+from line_solver.api.io.errors import LineUnsupportedError, LineUnsupportedValueError
 
 __all__ = ['pfqn_mva_interval', 'PfqnMvaIntervalResult']
 
@@ -28,7 +29,7 @@ class PfqnMvaIntervalResult(NamedTuple):
 
 def _mva(L, n, z):
     """Ordinary single-class MVA at one corner: returns (X, Q, R)."""
-    XN, _, QN, _, RN, _, _ = pfqn_mva(np.asarray(L, dtype=float).reshape(-1, 1),
+    XN, _, QN, _, RN, _, _, _ = pfqn_mva(np.asarray(L, dtype=float).reshape(-1, 1),
                                       np.array([n], dtype=float),
                                       np.array([z], dtype=float))
     return float(np.ravel(XN)[0]), np.ravel(QN).astype(float), np.ravel(RN).astype(float)
@@ -90,8 +91,8 @@ def pfqn_mva_interval(L, N, Z=0.0):
     elif L.shape[1] == 1:
         L = np.column_stack([L[:, 0], L[:, 0]])
     elif L.shape[1] != 2:
-        raise ValueError('pfqn_mva_interval is a single-class method: L must be M x 2, '
-                         'one [lower upper] demand interval per station.')
+        raise LineUnsupportedValueError('pfqn_mva_interval is a single-class method: L must be M x 2, '
+                         'one [lower upper] demand interval per station.', error_id='LINE:unsupported:MultiClass')
 
     nlo, nup = _endpoints(N, 'population')
     zlo, zup = _endpoints(Z, 'think time')

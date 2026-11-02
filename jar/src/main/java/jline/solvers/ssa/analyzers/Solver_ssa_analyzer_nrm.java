@@ -1,5 +1,7 @@
 package jline.solvers.ssa.analyzers;
 
+import jline.io.LineUnsupportedException;
+import jline.io.ErrorId;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Map;
@@ -32,12 +34,12 @@ public final class Solver_ssa_analyzer_nrm {
         for (int i = 0; i < sn.nstations; i++) {
             SchedStrategy schedPolicy = sn.sched.get(sn.stations.get(i));
             if (!allowedSched.contains(schedPolicy)) {
-                throw new RuntimeException("solver_ssa_analyzer_nrm:UnsupportedPolicy - the NRM method does not support the scheduling policy: " + schedPolicy);
+                throw new LineUnsupportedException(ErrorId.unsupported("SchedStrategy_" + schedPolicy.name()), "solver_ssa_analyzer_nrm:UnsupportedPolicy - the NRM method does not support the scheduling policy: " + schedPolicy);
             }
         }
         // see _kb/06-solver-catalog.md for rationale
         if (!Solver_ssa_analyzer.phaseNrmOK(sn)) {
-            throw new RuntimeException("solver_ssa_analyzer_nrm:UnsupportedPhaseService - the NRM expands phase-type service only at INF/PS and non-preemptive buffered stations; use method='serial' for phase-type service at LCFSPR or POLLING stations and for MAP/MMPP2 service at FCFS stations.");
+            throw new LineUnsupportedException(ErrorId.unsupported("PhaseService"), "solver_ssa_analyzer_nrm:UnsupportedPhaseService - the NRM expands phase-type service only at INF/PS and non-preemptive buffered stations; use method='serial' for phase-type service at LCFSPR or POLLING stations and for MAP/MMPP2 service at FCFS stations.");
         }
 
         // Check state space generation configuration
@@ -48,7 +50,10 @@ public final class Solver_ssa_analyzer_nrm {
 
         if ("full".equals(stateSpaceGen)) {
             // Use the explicit state space generation version
-            return Solver_ssa_analyzer_nrm_space.solver_ssa_analyzer_nrm_space(sn, options);
+            SSAResult spaceResult = Solver_ssa_analyzer_nrm_space.solver_ssa_analyzer_nrm_space(sn, options);
+            // TN at Immediate stations from flow balance, see Solver_ssa_analyzer.immTputBalance
+            Solver_ssa_analyzer.immTputBalance(sn, spaceResult);
+            return spaceResult;
         } else {
             // Use the default direct metric computation version
             SolverSSAResultNRM result = Solver_ssa_nrm.solver_ssa_nrm(sn, options);
@@ -58,6 +63,8 @@ public final class Solver_ssa_analyzer_nrm {
             // not depend on which back-end the dispatch picks
             ssaResult.startRate = result.StartN;
             ssaResult.preemptRate = result.PreemptN;
+            // TN at Immediate stations from flow balance, see Solver_ssa_analyzer.immTputBalance
+            Solver_ssa_analyzer.immTputBalance(sn, ssaResult);
             return ssaResult;
         }
     }

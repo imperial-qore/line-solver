@@ -8,7 +8,7 @@
  % @brief Constructs QBD blocks for batch arrival/service queue
  %
  % @details
- % This function computes the QBD (Quasi-Birth-Death) transition blocks
+ % Computes the QBD (Quasi-Birth-Death) transition blocks
  % for a BMAP/BMAP/1 queue with batch arrivals and batch service.
  %
  % @par Syntax:

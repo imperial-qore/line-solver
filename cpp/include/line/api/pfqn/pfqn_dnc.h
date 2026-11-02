@@ -159,7 +159,7 @@ DncResult<T> pfqn_dnc(const std::vector<T>& L, const T& N) {
             for (std::size_t l = 0; l < Gd; ++l) {
                 if (l == g) continue;
                 const T den = T(u[g] - u[l]);
-                if (den == zero) throw NumericError("pfqn_dnc: coincident loads in the simple branch");
+                if (den == zero) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_dnc: coincident loads in the simple branch");
                 prod *= T(u[g] / den);
             }
             A[g] = prod;

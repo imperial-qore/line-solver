@@ -272,7 +272,7 @@ CtmcTransient<T> solver_ctmc_transient_analyzer(const NetworkStruct<T>& sn_arg,
     // steady-state aggregate (`sn_fj_foldback` recomputes response time by
     // Little's law), and Little's law does not hold pointwise in time.
     if (tr::has_fork_join(sn_arg))
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Analysis"},
             "SolverCTMC: transient analysis of a fork-join model is not supported. The chain is "
             "the tag-augmented one, and folding the sibling classes back onto the original ones "
             "is a steady-state aggregate; use the stationary solve, or SolverLDES for transients");
@@ -299,7 +299,7 @@ CtmcTransient<T> solver_ctmc_transient_analyzer(const NetworkStruct<T>& sn_arg,
     std::vector<std::vector<std::vector<T>>> mscale;
     if (!opt.rate_sched.empty()) {
         if (opt.transient_method != "ode")
-            throw InputError(
+            throw InputError(ErrorKind{"Argument"},
                 "solver_ctmc_transient_analyzer: options.config.transient_method is not "
                 "available together with a rate schedule");
         detail::TimeVaryingTransient<T> tv = detail::ctmc_timevarying_transient(

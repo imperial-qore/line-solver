@@ -320,7 +320,7 @@ inline WeeksParams laplace_weeks_scaling(const LaplaceFn& F, std::size_t p0 = 20
         if (w.sigma > 0.2) {
             w.b += 4.0;
             if (w.b > 10.0)
-                throw NumericError(
+                throw NumericError(ErrorKind{"NonConvergence"},
                     "laplace_weeks_scaling: no suitable scaling parameters were found for the "
                     "Laguerre inversion: the transform's density is not smooth enough for a "
                     "Laguerre series. Use the euler method instead.");

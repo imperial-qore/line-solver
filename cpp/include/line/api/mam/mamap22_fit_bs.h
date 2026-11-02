@@ -303,7 +303,7 @@ Mamap22FitResult<T> mamap22_fit_bs_multiclass(const Map<T>& map, const std::vect
                     hi = std::min(hi, std::max(a, b));
                 }
                 if (!(lo <= hi))
-                    throw NumericError(
+                    throw NumericError(ErrorKind{"Infeasible"},
                         "mamap22_fit_bs_multiclass: the degenerate backward fit has an empty "
                         "feasible interval for this (p, B)");
                 double x = dv(B[0]);
@@ -360,7 +360,7 @@ Mamap22FitResult<T> mamap22_fit_bs_multiclass(const Map<T>& map, const std::vect
         finish(q1, q2, q3);
         return out;
     }
-    throw UnsupportedError(
+    throw UnsupportedError(ErrorKind{"Infeasible"},
         "mamap22_fit_bs_multiclass: the closed-form backward-plus-sigma inverse is infeasible for "
         "these targets, and the reference's repair solves a NONCONVEX bilinear program with "
         "YALMIP's bmibnb, a spatial branch-and-bound returning a GLOBAL optimum. That solver is "
@@ -422,7 +422,7 @@ Mmap<T> mamap22_fit_gamma_bs(const T& M1, const T& M2, const T& M3, const T& GAM
         }
     }
     if (!have)
-        throw NumericError(
+        throw NumericError(ErrorKind{"Infeasible"},
             "mamap22_fit_gamma_bs: no AMAP(2) form admits a feasible backward-plus-sigma "
             "marking for these targets");
     return best;

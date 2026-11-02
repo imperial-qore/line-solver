@@ -69,6 +69,11 @@ struct AgOptions {
      * replacing a non-Markovian service law. The reference default is 20.
      */
     std::size_t nonmkv_order = 20;
+    /**
+     * `options.config.nonmkv`: 'bernstein' (default) runs `sn_nonmarkov_toph`,
+     * 'none' skips it; any other name is refused (`api::nonmkv_enabled`).
+     */
+    std::string nonmkv = "bernstein";
 
     /** One of exec_serial(), exec_parallel() (or exec_para()), exec_cluster(). */
     std::string exec = "serial";

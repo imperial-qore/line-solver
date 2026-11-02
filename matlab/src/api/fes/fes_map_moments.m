@@ -87,7 +87,7 @@ switch lower(options.method)
         dt = options.step_safety/max(abs(diag(T0)));
         solve = @(v) fes_map_euler(v, T0, dt, options.tol, options.iter_max);
     otherwise
-        line_error(mfilename, sprintf('Unknown method %s, use ssolve or euler.', options.method));
+        line_error('LINE:unsupported:Method', mfilename, sprintf('Unknown method %s, use ssolve or euler.', options.method));
 end
 
 v1 = solve(pie);      e1 = v1*e;

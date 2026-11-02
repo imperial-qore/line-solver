@@ -1,4 +1,4 @@
-function [ql,wait_alpha,Smat]=Q_CT_MAP_M_C(D0,D1,mu,c,varargin)
+function [ql,wait_alpha,Smat,meanQ]=Q_CT_MAP_M_C(D0,D1,mu,c,varargin)
 %   [ql,wait_alpha,Smat]=Q_CT_MAP_M_C(D0,D1,mu,c) computes the Queuelength 
 %   and waiting time distribution of a MAP/M/c/FCFS queue 
 %   
@@ -15,6 +15,9 @@ function [ql,wait_alpha,Smat]=Q_CT_MAP_M_C(D0,D1,mu,c,varargin)
 %
 %   * Waiting time distribution, 
 %     is PH characterized by (wait_alpha,Smat)
+%
+%   * meanQ.L, meanQ.Lq: mean number in system and in queue in closed form
+%     from the level-(c-1) vector and R, free of the MaxNumComp truncation of ql
 %
 %   USES: USES: QBD Solver from SMCSolver and Q_Sylvest
 %
@@ -222,6 +225,13 @@ end
 qlC = sum(piC1,2);
 piC1=reshape(piC1',1,[]);
 piT = [piGJL(1:(c-1)*m) piC1];
+
+% Mean number in system and in queue, summed in closed form over the geometric tail
+piCm1 = piGJL((c-1)*m+1:c*m);
+ImRi = inv(eye(m)-R);
+meanQ.L = sum((0:c-2).*arrayfun(@(i) sum(piGJL((i-1)*m+1:i*m)),1:c-1)) + ...
+    piCm1*((c-1)*ImRi + R*ImRi*ImRi)*ones(m,1);
+meanQ.Lq = piCm1*R*R*ImRi*ImRi*ones(m,1);
 
 % Queue length distribution
 ql = zeros(1,c-1);

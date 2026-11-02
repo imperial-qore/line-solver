@@ -112,7 +112,7 @@ constexpr int kToolTimeout = 600;
  */
 inline std::string compile_pdf(const std::string& tex, const util::TempDir& dir) {
     if (util::capture({"pdflatex", "--version"}, 60, true).exitCode != 0)
-        throw Error("pdflatex is not available. Please install TeX Live or MiKTeX.");
+        throw ExternalError(ErrorKind{"PdfLatex"}, "pdflatex is not available. Please install TeX Live or MiKTeX.");
     const std::string texfile = dir.file("network.tex");
     const std::string pdffile = dir.file("network.pdf");
     write_text(texfile, tex);
@@ -120,9 +120,9 @@ inline std::string compile_pdf(const std::string& tex, const util::TempDir& dir)
         {"pdflatex", "-interaction=nonstopmode", "-output-directory=" + dir.path(), texfile},
         kToolTimeout, true);
     if (r.timedOut)
-        throw Error("pdflatex did not finish within " + std::to_string(kToolTimeout) + " s");
+        throw ExternalError(ErrorKind{"PdfLatex"}, "pdflatex did not finish within " + std::to_string(kToolTimeout) + " s");
     if (r.exitCode != 0 || !file_exists(pdffile))
-        throw Error("pdflatex compilation failed:\n" + r.out);
+        throw ExternalError(ErrorKind{"PdfLatex"}, "pdflatex compilation failed:\n" + r.out);
     return pdffile;
 }
 
@@ -248,8 +248,8 @@ std::string tikz_export_png(M& model, const std::string& path, int dpi = 150,
                        png.substr(0, png.size() - 4)},
                       tikz_detail::kToolTimeout, true);
     if (r.timedOut)
-        throw Error("pdftoppm did not finish within " + std::to_string(tikz_detail::kToolTimeout) + " s");
-    if (r.exitCode != 0) throw Error("pdftoppm conversion failed:\n" + r.out);
+        throw ExternalError(ErrorKind{"Pdftoppm"}, "pdftoppm did not finish within " + std::to_string(tikz_detail::kToolTimeout) + " s");
+    if (r.exitCode != 0) throw ExternalError(ErrorKind{"Pdftoppm"}, "pdftoppm conversion failed:\n" + r.out);
     return png;
 }
 

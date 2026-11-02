@@ -10,6 +10,7 @@ import jline.lang.Model;
 import jline.lang.Network;
 import jline.lang.FeatureSet;
 import jline.VerboseLevel;
+import jline.io.ErrorId;
 import jline.util.Maths;
 import jline.util.RandomManager;
 import jline.util.matrix.Matrix;
@@ -24,7 +25,7 @@ import static jline.io.InputOutput.mfilename;
 /**
  * Abstract base class for model solution algorithms and analysis tools.
  * <p>
- * This class provides the fundamental infrastructure for solving queueing models
+ * Provides the fundamental infrastructure for solving queueing models
  * using various analytical and simulation algorithms. It manages solver configuration,
  * result storage, random number generation, and validation of solver options.
  * <p>
@@ -196,11 +197,11 @@ public abstract class Solver {
             if (varargin[i] instanceof String) {
                 String key = (String) varargin[i];
 
-                if (isOptionKey(key)) {
+                if (isOptionKey(key) || optionField(options, key) != null) {
                     if (i + 1 >= varargin.length) {
-                        // A dangling option name used to be dropped in silence,
-                        // leaving the solver on the default for that option.
-                        line_error(mfilename(new Object() {
+                        // Never drop a dangling option name in silence: that
+                        // would leave the solver on the default for that option.
+                        line_error(ErrorId.input("Option"), mfilename(new Object() {
                         }), String.format("Option '%s' was given without a value.", key));
                     }
                     parseOptionPair(options, key, varargin[i + 1]);
@@ -209,10 +210,9 @@ public abstract class Solver {
                 }
 
                 // An unrecognized name followed by a non-string is still a
-                // key-value pair whose key parseOptionPair does not implement
-                // (e.g. "warmup", 1e4): consume both and let it fall through
-                // there, as before. Reading such a key as a method instead would
-                // break every caller that passes one.
+                // key-value pair (e.g. "warmup", 1e4): consume both and let
+                // parseOptionPair set it or refuse it. Reading such a key as a
+                // method instead would break every caller that passes one.
                 if (i + 1 < varargin.length && !(varargin[i + 1] instanceof String)) {
                     parseOptionPair(options, key, varargin[i + 1]);
                     i++;
@@ -301,7 +301,7 @@ public abstract class Solver {
                     // A silently dropped cutoff leaves the solver on its default
                     // scalar cutoff, which changes the truncated state space and
                     // hence the results, so refuse the value instead.
-                    line_error(mfilename(new Object() {
+                    line_error(ErrorId.input("Option"), mfilename(new Object() {
                     }), String.format("Unsupported type for option 'cutoff': %s.",
                             value == null ? "null" : value.getClass().getName()));
                 }
@@ -426,7 +426,7 @@ public abstract class Solver {
                 } else if (value instanceof String) {
                     options.config.warmup = Double.parseDouble((String) value);
                 } else {
-                    line_error(mfilename(new Object() {
+                    line_error(ErrorId.input("Option"), mfilename(new Object() {
                     }), String.format("Unsupported type for option 'warmup': %s.",
                             value == null ? "null" : value.getClass().getName()));
                 }
@@ -455,8 +455,80 @@ public abstract class Solver {
                 }
                 break;
             default:
-                // Ignore unknown options (consistent with MATLAB behavior)
+                // A typo ("sample" for "samples") used to be ignored here, so the run went ahead on the
+                // default. A public field of the options class (e.g. LDESOptions.tranfilter) is set
+                // reflectively; a field of options.config (e.g. "space_max") is read as "config.<key>",
+                // as MATLAB does for fork_join; anything else is refused.
+                java.lang.reflect.Field f = optionField(options, key);
+                if (f == null && configField(key) != null) {
+                    parseConfigOption(options, configField(key), value);
+                    break;
+                }
+                if (f == null) {
+                    line_error(ErrorId.input("Option"), mfilename(new Object() {
+                    }), String.format("Unknown solver option '%s'. Valid options are: %s, the public fields of %s, "
+                            + "and any 'config.<key>' listed in doc/line-config.schema.json.",
+                            key, String.join(", ", new TreeSet<String>(OPTION_KEYS)), options.getClass().getSimpleName()));
+                }
+                setOptionField(options, f, value);
                 break;
+        }
+    }
+
+    /** The name of the public field of {@link SolverOptions.Config} matching {@code key}, or null. */
+    private static String configField(String key) {
+        for (java.lang.reflect.Field f : SolverOptions.Config.class.getFields()) {
+            if (f.getName().equalsIgnoreCase(key) && !java.lang.reflect.Modifier.isStatic(f.getModifiers())) {
+                return f.getName();
+            }
+        }
+        return null;
+    }
+
+    /** The public, non-static, non-final field of the options object named {@code key}, or null. */
+    private static java.lang.reflect.Field optionField(SolverOptions options, String key) {
+        if (options == null || key == null) {
+            return null;
+        }
+        for (java.lang.reflect.Field f : options.getClass().getFields()) {
+            int mod = f.getModifiers();
+            if (f.getName().equalsIgnoreCase(key) && !java.lang.reflect.Modifier.isStatic(mod)
+                    && !java.lang.reflect.Modifier.isFinal(mod)) {
+                return f;
+            }
+        }
+        return null;
+    }
+
+    /** Sets a scalar options field, converting a Number or String value to its declared type. */
+    private static void setOptionField(SolverOptions options, java.lang.reflect.Field f, Object value) {
+        Class<?> t = f.getType();
+        Object v;
+        try {
+            if (t == int.class || t == Integer.class) {
+                v = value instanceof Number ? (Object) ((Number) value).intValue() : (Object) Integer.parseInt(String.valueOf(value));
+            } else if (t == long.class || t == Long.class) {
+                v = value instanceof Number ? (Object) ((Number) value).longValue() : (Object) Long.parseLong(String.valueOf(value));
+            } else if (t == double.class || t == Double.class) {
+                v = value instanceof Number ? (Object) ((Number) value).doubleValue() : (Object) Double.parseDouble(String.valueOf(value));
+            } else if (t == boolean.class || t == Boolean.class) {
+                v = value instanceof Boolean ? value : (Object) Boolean.parseBoolean(String.valueOf(value));
+            } else if (t == String.class) {
+                v = String.valueOf(value);
+            } else if (value != null && t.isInstance(value)) {
+                v = value;
+            } else {
+                line_error(ErrorId.input("Option"), mfilename(new Object() {
+                }), String.format("Unsupported type for option '%s': %s (expected %s).", f.getName(),
+                        value == null ? "null" : value.getClass().getName(), t.getSimpleName()));
+                return;
+            }
+            f.set(options, v);
+        } catch (NumberFormatException e) {
+            line_error(ErrorId.input("Option"), mfilename(new Object() {
+            }), String.format("Option '%s' expects a %s, got '%s'.", f.getName(), t.getSimpleName(), value));
+        } catch (IllegalAccessException e) {
+            throw new IllegalStateException(e);
         }
     }
     
@@ -471,108 +543,27 @@ public abstract class Solver {
         if (options.config == null) {
             options.config = new SolverOptions.Config();
         }
-        
-        switch (configKey.toLowerCase()) {
-            case "highvar":
-                if (value instanceof String) {
-                    options.config.highvar = (String) value;
-                }
-                break;
-            case "multiserver":
-                if (value instanceof String) {
-                    options.config.multiserver = (String) value;
-                }
-                break;
-            case "np_priority":
-                if (value instanceof String) {
-                    options.config.np_priority = (String) value;
-                }
-                break;
-            case "fork_join":
-                if (value instanceof String) {
-                    options.config.fork_join = (String) value;
-                }
-                break;
-            case "merge":
-                if (value instanceof String) {
-                    options.config.merge = (String) value;
-                }
-                break;
-            case "compress":
-                if (value instanceof String) {
-                    options.config.compress = (String) value;
-                }
-                break;
+
+        // Only conversions the generic setter would refuse stay here: these two truncate a
+        // non-integral number. Every other key goes through ConfigValidator, which checks it
+        // against doc/line-config.schema.json and refuses an unknown or unsupported one.
+        switch (configKey) {
             case "space_max":
-                if (value instanceof Integer) {
-                    options.config.space_max = (Integer) value;
-                } else if (value instanceof Double) {
+                if (value instanceof Double) {
                     options.config.space_max = ((Double) value).intValue();
-                } else if (value instanceof String) {
-                    options.config.space_max = Integer.parseInt((String) value);
+                } else {
+                    ConfigValidator.apply(options, configKey, value);
                 }
                 break;
             case "replications":
-                if (value instanceof Integer) {
-                    options.config.replications = (Integer) value;
-                } else if (value instanceof Double) {
+                if (value instanceof Double) {
                     options.config.replications = ((Double) value).intValue();
-                } else if (value instanceof String) {
-                    options.config.replications = Integer.parseInt((String) value);
-                }
-                break;
-            case "interlocking":
-                if (value instanceof Boolean) {
-                    options.config.interlocking = (Boolean) value;
-                }
-                break;
-            case "interlock_method":
-                if (value instanceof String) {
-                    options.config.interlock_method = (String) value;
-                }
-                break;
-            case "interlock_maxpaths":
-                if (value instanceof Number) {
-                    options.config.interlock_maxpaths = ((Number) value).doubleValue();
-                } else if (value instanceof String) {
-                    options.config.interlock_maxpaths = Double.parseDouble((String) value);
-                }
-                break;
-            case "interlock_refpath_scope":
-                if (value instanceof String) {
-                    options.config.interlock_refpath_scope = (String) value;
-                }
-                break;
-            case "eventcache":
-                if (value instanceof Boolean) {
-                    options.config.eventcache = (Boolean) value;
-                }
-                break;
-            case "hide_immediate":
-                if (value instanceof Boolean) {
-                    options.config.hide_immediate = (Boolean) value;
-                }
-                break;
-            case "state_space_gen":
-                if (value instanceof String) {
-                    options.config.state_space_gen = (String) value;
-                }
-                break;
-            case "pstar":
-                if (value instanceof List) {
-                    @SuppressWarnings("unchecked")
-                    List<Double> pstarList = (List<Double>) value;
-                    options.config.pstar = pstarList;
-                } else if (value instanceof double[]) {
-                    double[] arr = (double[]) value;
-                    options.config.pstar = new ArrayList<>();
-                    for (double d : arr) {
-                        options.config.pstar.add(d);
-                    }
+                } else {
+                    ConfigValidator.apply(options, configKey, value);
                 }
                 break;
             default:
-                // Ignore unknown config options
+                ConfigValidator.apply(options, configKey, value);
                 break;
         }
     }
@@ -601,6 +592,8 @@ public abstract class Solver {
      * @param options the new solver options to set
      */
     public void setOptions(SolverOptions options) {
+        // A field written directly is vetted as the ("config.x", v) setter vets it (MATLAB lineConfigValidate)
+        ConfigValidator.validate(options);
         this.options = options;
     }
 
@@ -619,11 +612,8 @@ public abstract class Solver {
      * @return true if results are available, false otherwise
      */
     public boolean hasResults() {
-        if (result != null && result.QN == null) {
-            return false;
-        } else {
-            return !result.QN.isEmpty();
-        }
+        // an ensemble (SolverLN, SolverENV) holds no result until it has iterated
+        return result != null && result.QN != null && !result.QN.isEmpty();
     }
 
     /**
@@ -743,7 +733,7 @@ public abstract class Solver {
         }
         List<String> allMethods = listValidOptions().get("allMethods");
         if (options != null && !allMethods.contains(options.method)) {
-            line_error(mfilename(new Object() {
+            line_error(ErrorId.unsupported("Method"), mfilename(new Object() {
             }), "The " + options.method + " method is unsupported by this solver.");
             return;
         }
@@ -751,14 +741,97 @@ public abstract class Solver {
         // (for options.method='default' this may map to a specific method) and
         // gate against that method's per-method feature set rather than the
         // solver-level union.
-        String method = resolveMethod(options);
-        String reason = supportsModelMethod(method);
-        if (!reason.isEmpty()) {
+        ResolvedVerdict verdict = supportsResolvedMethod(options);
+        String method = verdict.method;
+        String reason = verdict.reason;
+        if (!verdict.ok) {
             String prefix = (options != null && method.equals(options.method))
                     ? "This model contains features not supported by the solver. "
                     : "This model contains features not supported by the solver's '" + method + "' method. ";
-            line_error(mfilename(new Object() {
+            line_error(unsupportedRefusalId(method, reason), mfilename(new Object() {
             }), prefix + reason);
+        }
+    }
+
+    /**
+     * The answer of {@link #supportsResolvedMethod}: whether the model passes the
+     * gate of the method that runs, why not, and which method that is.
+     */
+    public static final class ResolvedVerdict {
+        /** True when the model passes the gate of the resolved method. */
+        public final boolean ok;
+        /** Why it does not, or "" when it does. */
+        public final String reason;
+        /** The concrete method the requested name runs as on this model. */
+        public final String method;
+
+        public ResolvedVerdict(boolean ok, String reason, String method) {
+            this.ok = ok;
+            this.reason = reason == null ? "" : reason;
+            this.method = method;
+        }
+    }
+
+    /**
+     * The gate {@link #runAnalyzerChecks} applies, as one call: METHOD is the
+     * concrete method options.method runs as ({@link #resolveMethod} turns
+     * "default" into "rqna" on a bursty open model in SolverMVA, into "jsim" in
+     * SolverJMT, into the fluid method the model selects in SolverFluid), and the
+     * verdict is {@link #supportsModelMethod} asked about THAT name.
+     *
+     * <p>ONE PREDICATE, TWO CALLERS: SolverAUTO.findSolver asks this of every
+     * declared name, so a row it calls runnable is a run this gate admits and a
+     * row it refuses is a run this gate refuses. Mirrors MATLAB
+     * {@code NetworkSolver.supportsResolvedMethod}.
+     *
+     * @param options the solver options, whose method is the requested name
+     * @return the verdict on the resolved method
+     */
+    public ResolvedVerdict supportsResolvedMethod(SolverOptions options) {
+        String method = resolveMethod(options);
+        String reason = supportsModelMethod(method);
+        return new ResolvedVerdict(reason == null || reason.isEmpty(), reason, method);
+    }
+
+    /**
+     * The id the feature gate throws when the model is refused for METHOD:
+     * {@code LINE:unsupported:<first unsupported feature>} in FeatureSet
+     * declaration order, or {@code LINE:unsupported:Structure} for a structural
+     * refusal that names no feature (see {@link FeatureSet#refusalId}).
+     *
+     * @param method the concrete method name
+     * @param reason the gate's refusal sentence, or null
+     * @return the refusal id
+     */
+    public ErrorId unsupportedRefusalId(String method, String reason) {
+        FeatureSet supported = getMethodFeatureSet(method);
+        FeatureSet used = null;
+        if (this.model instanceof Network) {
+            used = ((Network) this.model).getUsedLangFeatures();
+            if (supported == null) {
+                supported = declaredFeatureSet(this);
+            }
+        }
+        return FeatureSet.refusalId(supported, used, reason);
+    }
+
+    /**
+     * The solver's flat feature set, reached by reflection since getFeatureSet is
+     * static and declared by no shared supertype; null when it has none.
+     */
+    static FeatureSet declaredFeatureSet(Object solver) {
+        try {
+            Object fs = solver.getClass().getMethod("getFeatureSet").invoke(null);
+            return fs instanceof FeatureSet ? (FeatureSet) fs : null;
+        } catch (NoSuchMethodException | IllegalAccessException e) {
+            // the solver publishes no feature set
+            return null;
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            Throwable c = e.getCause();
+            if (c instanceof Error) {
+                throw (Error) c;
+            }
+            throw (c instanceof RuntimeException) ? (RuntimeException) c : new RuntimeException(c);
         }
     }
 

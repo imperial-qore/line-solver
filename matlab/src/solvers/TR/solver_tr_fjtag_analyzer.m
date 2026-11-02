@@ -41,7 +41,7 @@ switch phase
         [varargout{1}, varargout{2}, varargout{3}, varargout{4}, ...
          varargout{5}, varargout{6}, varargout{7}] = lift_(self, varargin{:});
     otherwise
-        line_error(mfilename, sprintf('Unknown fjtag-transformation phase: %s', phase));
+        line_error('LINE:internal:Invariant', mfilename, sprintf('Unknown fjtag-transformation phase: %s', phase));
 end
 end
 

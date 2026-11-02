@@ -88,7 +88,7 @@ std::size_t bgt_single_successor(const Matrix<T>& rtst, std::size_t row,
     const T dm = T(mass - one), db = T(best - one);
     const bool ok = (dm < tol && T(zero - dm) < tol) && (db < tol && T(zero - db) < tol);
     if (!ok)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"RoutingStrategy"},
             "solver_ba_bgt: method 'bgt.upper' needs deterministic routing: " + who +
             " splits its departures. The reference's network routes each type along a fixed "
             "sequence of stages");
@@ -118,7 +118,7 @@ void solver_ba_bgt(const qn::NetworkStruct<T>& L, Solution& out) {
     // ---- model gates ----
     for (std::size_t r = 0; r < K; ++r)
         if (std::isfinite(L.classes[r].population))
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"ClosedClass"},
                 "solver_ba_bgt: method 'bgt.upper' supports fully open networks only "
                 "(no closed classes)");
     std::vector<std::size_t> srcList, qstat;
@@ -129,17 +129,17 @@ void solver_ba_bgt(const qn::NetworkStruct<T>& L, Solution& out) {
             qstat.push_back(i);
     }
     if (srcList.empty())
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"ClosedClass"},
             "solver_ba_bgt: method 'bgt.upper' requires an open network with a Source station");
     for (std::size_t a = 0; a < qstat.size(); ++a) {
         const std::size_t i = qstat[a];
         if (L.stations[i].sched == lang::SchedStrategy::INF)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"DelayStation"},
                 "solver_ba_bgt: method 'bgt.upper' does not support delay (infinite-server) "
                 "stations: the reference's network has one server per station");
         const double ns = num_traits<T>::to_double(L.stations[i].nservers);
         if (std::isfinite(ns) && ns > 1)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"MultiServer"},
                 "solver_ba_bgt: method 'bgt.upper' does not support multi-server stations");
     }
 
@@ -171,7 +171,7 @@ void solver_ba_bgt(const qn::NetworkStruct<T>& L, Solution& out) {
             std::vector<std::size_t> route;
             while (cur < np) {
                 if (used[cur])
-                    throw UnsupportedError(
+                    throw UnsupportedError(ErrorKind{"RoutingStrategy"},
                         "solver_ba_bgt: method 'bgt.upper' needs routes that do not merge: "
                         "station " +
                         std::to_string(pairStation[cur] + 1) + " class " +
@@ -185,13 +185,13 @@ void solver_ba_bgt(const qn::NetworkStruct<T>& L, Solution& out) {
                         std::to_string(pairClass[route.back()] + 1));
             }
             if (route.empty())
-                throw UnsupportedError("solver_ba_bgt: class " + std::to_string(r0 + 1) +
+                throw UnsupportedError(ErrorKind{"Topology"}, "solver_ba_bgt: class " + std::to_string(r0 + 1) +
                                        " leaves the Source and reaches no station");
             routes.push_back(route);
             lambda.push_back(arr);
         }
     }
-    if (routes.empty()) throw UnsupportedError("solver_ba_bgt: the model carries no open traffic");
+    if (routes.empty()) throw UnsupportedError(ErrorKind{"ClosedClass"}, "solver_ba_bgt: the model carries no open traffic");
 
     const std::size_t I = routes.size();
     std::vector<std::vector<T> > mu(I);
@@ -203,13 +203,13 @@ void solver_ba_bgt(const qn::NetworkStruct<T>& L, Solution& out) {
             const T m = L.rates(pairStation[q], pairClass[q]);
             const double md = num_traits<T>::to_double(m);
             if (!std::isfinite(md) || !(m > zero))
-                throw UnsupportedError("solver_ba_bgt: station " +
+                throw UnsupportedError(ErrorKind{"Model"}, "solver_ba_bgt: station " +
                                        std::to_string(pairStation[q] + 1) +
                                        " has no service rate for class " +
                                        std::to_string(pairClass[q] + 1) +
                                        " but carries its traffic");
             if (L.procid(pairStation[q] + 1, pairClass[q] + 1) != lang::ProcessType::EXP)
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"NonExponential"},
                     "solver_ba_bgt: method 'bgt.upper' requires exponential service: station " +
                     std::to_string(pairStation[q] + 1) + " class " +
                     std::to_string(pairClass[q] + 1) + " is not exponential");

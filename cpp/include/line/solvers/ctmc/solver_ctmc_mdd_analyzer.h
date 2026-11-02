@@ -176,11 +176,14 @@ CtmcMddSolution<T> spn_route(const NetworkStruct<T>& sn, const CtmcOptions& opt,
     sol.avg.StartN = Matrix<T>(M, R, zero);
     sol.avg.PreemptN = Matrix<T>(M, R, zero);
 
-    for (std::size_t pp = 0; pp < net.info.places.size(); ++pp) {
+    // place levels are place-major, l = pp * R + k (spn_mdd)
+    const std::size_t Rl = net.info.nclasses > 0 ? net.info.nclasses : 1;
+    for (std::size_t l = 0; l < L; ++l) {
+        const std::size_t pp = l / Rl, k = l % Rl;
         const std::size_t ist = sn.nodes[net.info.places[pp] - 1].station;
         if (ist < 1) continue;
-        sol.avg.QN(ist - 1, 0) = out.QLen[pp];
-        sol.avg.UN(ist - 1, 0) = out.QLen[pp];   // a Place is an INF station: U = Q
+        sol.avg.QN(ist - 1, k) = out.QLen[l];
+        sol.avg.UN(ist - 1, k) = out.QLen[l];   // a Place is an INF station: U = Q
     }
 
     // P(level l = v) from the converged level chains; mdd_mcd works in the
@@ -230,13 +233,14 @@ CtmcMddSolution<T> spn_route(const NetworkStruct<T>& sn, const CtmcOptions& opt,
         const T x = T(mde.D1(0, 0) * nsrv);
         for (std::size_t l = 0; l < L; ++l) {
             if (mde.enab[l] <= 0) continue;
-            const std::size_t ist = sn.nodes[net.info.places[l] - 1].station;
-            if (ist >= 1) sol.avg.TN(ist - 1, 0) = T(sol.avg.TN(ist - 1, 0) + x);
+            const std::size_t ist = sn.nodes[net.info.places[l / Rl] - 1].station;
+            if (ist >= 1) sol.avg.TN(ist - 1, l % Rl) = T(sol.avg.TN(ist - 1, l % Rl) + x);
         }
     }
     for (std::size_t i = 0; i < M; ++i)
-        if (sol.avg.TN(i, 0) > zero)
-            sol.avg.RN(i, 0) = T(sol.avg.QN(i, 0) / sol.avg.TN(i, 0));
+        for (std::size_t k = 0; k < R; ++k)
+            if (sol.avg.TN(i, k) > zero)
+                sol.avg.RN(i, k) = T(sol.avg.QN(i, k) / sol.avg.TN(i, k));
 
     const std::size_t ref = sn.classes.empty() ? 0 : sn.classes[0].refstat;
     if (ref >= 1 && ref <= M) sol.avg.XN[0] = sol.avg.TN(ref - 1, 0);
@@ -340,7 +344,7 @@ CtmcMddSolution<T> solver_ctmc_mdd_analyzer(const NetworkStruct<T>& sn, const Ct
     // All three come back as one exception type now; the population case used to
     // be an InputError, and no catch site anywhere distinguishes the two.
     const std::string shape_reason = solver_ctmc_mdd_supports(sn);
-    if (!shape_reason.empty()) throw UnsupportedError(shape_reason);
+    if (!shape_reason.empty()) throw UnsupportedError(ErrorKind{"Model"}, shape_reason);
 
     // A net holding Places takes the SPN translation instead of mdd_descriptor:
     // the levels are places, the measures come back per place, and the same Eq. 5
@@ -396,7 +400,7 @@ CtmcMddSolution<T> solver_ctmc_mdd_analyzer(const NetworkStruct<T>& sn, const Ct
             }
             if (!all_np_at_ph) {
                 if (bad == M) bad = first_ph;
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"SchedStrategy"},
                     "SolverCTMC(mdd): station " + std::to_string(bad + 1) +
                     " combines a phase-type service law with a discipline that neither local "
                     "encoding represents: the count-plus-phase encoding is non-preemptive, and "

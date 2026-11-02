@@ -43,6 +43,11 @@ public final class Da_fpi {
         double eval(T xnew, T xref);
     }
 
+    /** Damped update {@code (1 - omega) * xref + omega * xnew} (MATLAB config.da_damping). */
+    public interface Blend<T> {
+        T blend(double omega, T xref, T xnew);
+    }
+
     /** Final iterate, sweeps executed, and convergence flag. */
     public static final class Result<T> {
         public final T x;
@@ -66,6 +71,10 @@ public final class Da_fpi {
         public final Norm<T> norm;
         public boolean nanstop = false;
         public int miniter = 1;
+        /** Damping factor omega (MATLAB config.da_damping); 1 = plain successive substitution. */
+        public double damping = 1.0;
+        /** How to blend iterates when damping != 1; required for damping to take effect. */
+        public Blend<T> blend = null;
 
         public Options(int iterMax, double iterTol, Norm<T> norm) {
             this.iterMax = iterMax;
@@ -81,8 +90,15 @@ public final class Da_fpi {
         boolean converged = false;
         for (it = 1; it <= options.iterMax; it++) {
             SweepResult<T> r = sweep.sweep(x, it);
-            double delta = options.norm.eval(r.xnew, r.xref);
-            x = r.xnew;
+            T xnew = r.xnew;
+            if (options.damping != 1.0) {
+                if (options.blend == null) {
+                    throw new IllegalArgumentException("Da_fpi: damping != 1 requires Options.blend");
+                }
+                xnew = options.blend.blend(options.damping, r.xref, xnew);
+            }
+            double delta = options.norm.eval(xnew, r.xref);
+            x = xnew;
             if (it >= options.miniter) {
                 if (delta < options.iterTol) {
                     converged = true;
@@ -96,6 +112,20 @@ public final class Da_fpi {
             it = options.iterMax;
         }
         return new Result<T>(x, it, converged);
+    }
+
+    /** Damped blend {@code (1 - omega) * xref + omega * xnew} for double[] iterates. */
+    public static Blend<double[]> linearBlend() {
+        return new Blend<double[]>() {
+            @Override
+            public double[] blend(double omega, double[] xref, double[] xnew) {
+                double[] out = new double[xnew.length];
+                for (int i = 0; i < xnew.length; i++) {
+                    out[i] = (1.0 - omega) * xref[i] + omega * xnew[i];
+                }
+                return out;
+            }
+        };
     }
 
     /** Max absolute elementwise difference norm for double[] iterates. */

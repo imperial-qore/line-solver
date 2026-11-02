@@ -39,8 +39,8 @@ public class ClusterExamples {
     }
 
     /** Solves a four-PS-server open cluster with random dispatching. */
-    public static void ex1_basic() {
-        System.out.println("\n--- ex1_basic: 4 PS servers, random dispatching ---");
+    public static void cl_basic() {
+        System.out.println("\n--- cl_basic: 4 PS servers, random dispatching ---");
         Network model = ClusterModel.cl_basic();
         new MVA(model).getAvgTable().print();
     }
@@ -50,8 +50,8 @@ public class ClusterExamples {
      *
      * <p>MVA handles RAND routing only, since that is the one dispatching rule
      * leaving the network in product form. A non-product-form policy needs a
-     * discrete-event simulator, and a low sample budget keeps the comparison
-     * quick.</p>
+     * discrete-event simulator, with a sample budget large enough to tell the
+     * two policies apart.</p>
      */
     public static void cl_compare() {
         System.out.println("\n--- cl_compare: RAND vs RROBIN ---");
@@ -59,7 +59,7 @@ public class ClusterExamples {
         cluster.setScheduling(SchedStrategy.PS);
 
         Map<RoutingStrategy, NetworkAvgTable> results = cluster.compareDispatching(
-                m -> new SolverSSA(m, "seed", 23000, "samples", 2000).getAvgTable(),
+                m -> new SolverSSA(m, "seed", 23000, "samples", 20000).getAvgTable(),
                 RoutingStrategy.RAND, RoutingStrategy.RROBIN);
         for (Map.Entry<RoutingStrategy, NetworkAvgTable> e : results.entrySet()) {
             System.out.printf("%n=== Dispatching: %s ===%n", e.getKey());
@@ -68,8 +68,8 @@ public class ClusterExamples {
     }
 
     /** Three FCFS servers with non-uniform service rates dispatched JSQ. */
-    public static void ex3_heterogeneous() {
-        System.out.println("\n--- ex3_heterogeneous: fast/medium/slow servers ---");
+    public static void cl_heterogeneous() {
+        System.out.println("\n--- cl_heterogeneous: fast/medium/slow servers ---");
         Network model = ClusterModel.cl_heterogeneous();
         // JSQ routing is state-dependent and outside the MVA feature set;
         // the LDES simulator supports it
@@ -77,22 +77,22 @@ public class ClusterExamples {
     }
 
     /** Closed-network variant: 8 jobs cycling between Think and 3 PS servers. */
-    public static void ex4_closed() {
-        System.out.println("\n--- ex4_closed: 8-job closed cluster ---");
+    public static void cl_closed() {
+        System.out.println("\n--- cl_closed: 8-job closed cluster ---");
         Network model = ClusterModel.cl_closed();
         new MVA(model).getAvgTable().print();
     }
 
     /** Two-class open cluster (interactive + batch) on two PS servers. */
-    public static void ex5_multiclass() {
-        System.out.println("\n--- ex5_multiclass: two classes ---");
+    public static void cl_multiclass() {
+        System.out.println("\n--- cl_multiclass: two classes ---");
         Network model = ClusterModel.cl_multiclass();
         new MVA(model).getAvgTable().print();
     }
 
     /** Mixed variant: an open class and a closed class share the same two servers. */
-    public static void ex7_mixed() {
-        System.out.println("\n--- ex7_mixed: open + closed classes on shared servers ---");
+    public static void cl_mixed() {
+        System.out.println("\n--- cl_mixed: open + closed classes on shared servers ---");
         Network model = ClusterModel.cl_mixed();
         new MVA(model).getAvgTable().print();
     }
@@ -181,17 +181,17 @@ public class ClusterExamples {
     }
 
     public static void main(String[] args) {
-        ex1_basic();
+        cl_basic();
         pauseForUser();
         cl_compare();
         pauseForUser();
-        ex3_heterogeneous();
+        cl_heterogeneous();
         pauseForUser();
-        ex4_closed();
+        cl_closed();
         pauseForUser();
-        ex5_multiclass();
+        cl_multiclass();
         pauseForUser();
-        ex7_mixed();
+        cl_mixed();
         pauseForUser();
         cl_sweep();
         pauseForUser();

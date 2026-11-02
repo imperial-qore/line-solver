@@ -43,13 +43,15 @@ from scipy.linalg import orth, solve_sylvester
 
 from line_solver.api.sn import SchedStrategy
 from line_solver.constants import GlobalConstants
+from line_solver.api.io.errors import LineNumericalError
 from ..options import SolverFLDOptions, FLDResult
 from .closing import ClosingMethod, FluidIntegrationFailure
 from ..utils.closures import capacity_closure, share_closure, gps_share, lld_scaling
 from ..utils.metrics import fluid_visited_pairs
+from line_solver.api.io.errors import LineUnsupportedError, LineUnsupportedValueError
 
 
-class FluidNonHyperbolicError(ValueError):
+class FluidNonHyperbolicError(LineNumericalError, ValueError):
     """The fluid fixed point has no stationary linear noise approximation.
 
     Typed so the caller can tell it apart from any other failure:
@@ -57,8 +59,10 @@ class FluidNonHyperbolicError(ValueError):
     advance (it exists only once the mean is solved), so SolverFLD switches a
     RESOLVED 'minnormal' to the first-order method on this class alone. An
     explicit method='minnormal' still propagates. MATLAB twin: the
-    'LINE:FluidNonHyperbolic' identifier raised by fluid_lyapunov.m.
+    'LINE:numerical:FluidNonHyperbolic' identifier raised by fluid_lyapunov.m.
+    Still a ValueError, as before.
     """
+    default_kind = 'FluidNonHyperbolic'
 
 
 class FluidIntegrationError(FluidIntegrationFailure):
@@ -216,6 +220,57 @@ def fluid_refine_meanfield(x, sigma2, Sigma, drift_fcn, jac_fcn, D, covblk=None,
     info = {'rank': int(lam.size), 'stepsize': step,
             'residual': float(np.linalg.norm(A @ V + b)), 'condition': cond_ar}
     return V, info
+
+
+def fluid_refine_observable(h_fcn, h0, x, V, sigma2, Sigma, covblk=None, epsrel=1e-4):
+    """Refined estimate of E[h(X)] to the same O(1/N) order as the refined mean.
+
+    ``h(x* + V)`` is NOT the refined expectation of a nonlinear h: with h the event
+    rates it breaks flow balance (C1 read 1.80 at Q1 against 1.41 at the delay). The
+    expansion is ``h0 + Dh*V + (1/2) sum_jk Sigma_jk d2h/dx_j dx_k``, with h0 = h at
+    the mean-field point and the derivatives of the Gaussian-closed h, the same
+    mixture fluid_refine_meanfield solves V with. For h the rates, D*h0 = 0 and D
+    times the two terms is A*V + b = 0, so the event rates balance by construction.
+    Port of ``fluid_refine_observable.m``.
+
+    Args:
+        h_fcn: h(z, sigma2, covblk) -> vector
+        h0: h at the mean-field point under the first-order closure
+        x: the mean-field fixed point
+        V: the correction from fluid_refine_meanfield
+        sigma2, Sigma, covblk, epsrel: as in fluid_refine_meanfield
+
+    Returns:
+        The refined estimate of E[h(X)], clipped at zero.
+    """
+    sigma2 = np.asarray(sigma2, dtype=float).ravel()
+    x = np.asarray(x, dtype=float).ravel()
+    V = np.asarray(V, dtype=float).ravel()
+
+    def H(z):
+        return np.asarray(h_fcn(z, sigma2, covblk), dtype=float).ravel()
+
+    Sigma = (np.asarray(Sigma, dtype=float) + np.asarray(Sigma, dtype=float).T) / 2
+    lam, Vec = np.linalg.eigh(Sigma)
+    if lam.size == 0 or float(np.max(lam)) <= 0:
+        keep = np.zeros(lam.shape, dtype=bool)
+    else:
+        keep = (lam > float(np.max(lam)) * np.sqrt(np.finfo(float).eps)) & (lam > 0)
+    Vec = Vec[:, keep]
+    lam = lam[keep]
+
+    step = epsrel * max(1.0, float(np.linalg.norm(x)))
+    H0 = H(x)
+    est = np.asarray(h0, dtype=float).ravel().copy()
+    if np.any(V != 0):
+        est += (H(x + step * V) - H(x - step * V)) / (2.0 * step)
+    second = np.zeros_like(H0)
+    for m in range(lam.size):
+        d = Vec[:, m]
+        second += lam[m] * (H(x + step * d) - 2.0 * H0 + H(x - step * d)) / step ** 2
+    est += 0.5 * second
+    est[est < 0] = 0.0
+    return est
 
 
 
@@ -559,7 +614,8 @@ class MinNormalSolver(ClosingMethod):
 
         # the covariance is a dense nstate-by-nstate object and the Lyapunov
         # solve is cubic in it, so refuse rather than silently crawl
-        maxstate = getattr(self.options, 'moment_maxstate', None) or 200
+        from ..minnormal_applicable import moment_maxstate
+        maxstate = moment_maxstate(self.options)
         if nstate > maxstate:
             raise ValueError(
                 "The moment-closure method solves a %dx%d Lyapunov equation, above the limit "
@@ -766,6 +822,12 @@ class MinNormalSolver(ClosingMethod):
             else:
                 refinement, _info = fluid_refine_meanfield(
                     xmf, sigma2drift, Sigma, drift, jac, D, covdrift)
+            # the rates and factors are refined to the same order as the mean,
+            # since reading them at x* + V breaks flow balance; see the helper
+            r_ref = fluid_refine_observable(rates, rates(xmf, sigma2mf, covmf),
+                                            xmf, refinement, sigma2drift, Sigma, covdrift)
+            g_ref = fluid_refine_observable(factors, factors(xmf, sigma2mf, covmf),
+                                            xmf, refinement, sigma2drift, Sigma, covdrift)
             x = xmf + refinement
             x[x < 0] = 0.0
             # the corrected point is a correction OF the mean-field fixed point,
@@ -778,8 +840,11 @@ class MinNormalSolver(ClosingMethod):
                 if blk.size:
                     sigma2[i] = max(0.0, float(np.sum(Sigma[np.ix_(blk, blk)])))
 
-        r = rates(x, sigma2drift, covdrift)
-        gfac = factors(x, sigma2drift, covdrift)
+        if refinement is not None:
+            r, gfac = r_ref, g_ref
+        else:
+            r = rates(x, sigma2drift, covdrift)
+            gfac = factors(x, sigma2drift, covdrift)
 
         # a load-dependent station clears alpha(n) times the nominal work, so
         # its utilization normalises by the peak scaling (T*S/peak, as in CTMC)
@@ -1049,7 +1114,7 @@ class MinNormalSolver(ClosingMethod):
                 # as fluid_drift_jacobian.m, FluidRateFactors and fluid_moments.h
                 # do: the Jacobian is the second entry to this closure.
                 if nservers[i] > 1:
-                    raise ValueError('Multi-server GPS stations are not supported yet.')
+                    raise LineUnsupportedValueError('Multi-server GPS stations are not supported yet.', error_id='LINE:unsupported:MultiServer')
                 xk = np.zeros(K); vk = np.zeros(K); bk = [None] * K
                 for k in range(K):
                     if enabled[i, k]:

@@ -284,7 +284,7 @@ inline Drift mg1_drift(const Blocks& A) {
  */
 inline std::complex<double> max_eig(const Matrix<double>& M) {
     const std::vector<std::complex<double>> ev = eig_values(M);
-    if (ev.empty()) throw NumericError("smc: empty spectrum");
+    if (ev.empty()) throw NumericError(ErrorKind{"Degenerate"}, "smc: empty spectrum");
     std::complex<double> best = ev[0];
     for (const std::complex<double>& z : ev) {
         const double mz = std::abs(z), mb = std::abs(best);
@@ -673,7 +673,7 @@ inline Matrix<double> mg1_cr(const Blocks& Ain, const Mg1CrOptions& opts = Mg1Cr
     if (Ain.empty()) throw InputError("MG1_CR: empty block sequence");
     const std::size_t m = Ain[0].rows();
     if (opts.mode != "ShiftPWCR" && opts.mode != "PWCR")
-        throw UnsupportedError("MG1_CR: Mode '" + opts.mode +
+        throw UnsupportedError(ErrorKind{"Method"}, "MG1_CR: Mode '" + opts.mode +
                                "' is not supported; the reference offers 'PWCR' and 'ShiftPWCR'");
 
     bool eg_found = false;
@@ -880,7 +880,7 @@ inline Matrix<double> mg1_fi(const Blocks& Ain, const Mg1FiOptions& opts = Mg1Fi
     const bool traditional = opts.mode.find("Traditional") != std::string::npos;
     const bool ubased = opts.mode.find("U-Based") != std::string::npos;
     if (!natural && !traditional && !ubased)
-        throw UnsupportedError("MG1_FI: Mode '" + opts.mode + "' is not supported");
+        throw UnsupportedError(ErrorKind{"Method"}, "MG1_FI: Mode '" + opts.mode + "' is not supported");
 
     Matrix<double> G(m, m, 0.0);
     double check = 1.0;
@@ -1585,7 +1585,7 @@ inline Matrix<double> mg1_is(const Blocks& D, const Mg1IsOptions& opts = Mg1IsOp
         for (double s : sv.s)
             if (s > tol) ++r;
         if (r != m)
-            throw NumericError("MG1_IS: the sign iteration left an invariant subspace of dimension " +
+            throw NumericError(ErrorKind{"Degenerate"}, "MG1_IS: the sign iteration left an invariant subspace of dimension " +
                                std::to_string(r) + ", not m = " + std::to_string(m));
         T = sub(sv.U, 0, mf, 0, m);
     } else {
@@ -1670,7 +1670,7 @@ inline Matrix<double> gim1_r(const Blocks& Ain, const std::string& dual,
     } else if (algor == "IS") {
         G = mg1_is(A);
     } else {
-        throw InputError("GIM1_R: Algorithm '" + algor + "' is not supported");
+        throw InputError(ErrorKind{"Argument"}, "GIM1_R: Algorithm '" + algor + "' is not supported");
     }
 
     Matrix<double> R(m, m, 0.0);

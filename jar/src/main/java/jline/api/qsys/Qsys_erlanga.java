@@ -4,6 +4,9 @@
  */
 package jline.api.qsys;
 
+
+import jline.io.ErrorId;
+import jline.io.LineNumericalException;
 /**
  * Exact analysis of the Erlang A model M/M/s/r+M.
  *
@@ -73,7 +76,7 @@ public final class Qsys_erlanga {
     public static QsysAbandonResult qsys_erlanga(double lambda, double mu, double theta, int s,
                                                  double r, double[] wPoints) {
         if (theta <= 0 && Double.isInfinite(r) && lambda >= s * mu) {
-            throw new RuntimeException("qsys_erlanga: without abandonment (theta = 0) and with an "
+            throw new LineNumericalException(ErrorId.numerical("Instability"), "qsys_erlanga: without abandonment (theta = 0) and with an "
                     + "infinite waiting room the queue is unstable at lambda >= s*mu; give a "
                     + "finite r or a positive theta");
         }

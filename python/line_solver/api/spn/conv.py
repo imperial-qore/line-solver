@@ -87,21 +87,21 @@ def spn_conv(S, V=None, g: Sequence[Sequence[float]] = None) -> float:
     if isinstance(S, dict):                 # spn_conv(inv, g) off the invariant basis
         S, V, g = S['S'], S['V'], V
     if g is None:
-        line_error('spn_conv', 'the per-level product-form factors g are required')
+        line_error('spn_conv', 'the per-level product-form factors g are required', error_id='LINE:input:Argument')
     if len(S) == 0:
-        line_error('spn_conv', 'the net has no S-invariant to convolve over')
+        line_error('spn_conv', 'the net has no S-invariant to convolve over', error_id='LINE:unsupported:Unbounded')
     if len(S) != len(V):
-        line_error('spn_conv', 'one load-vector entry per invariant is required')
+        line_error('spn_conv', 'one load-vector entry per invariant is required', error_id='LINE:input:Argument')
     n = len(g)
     for r in range(len(S)):
         if len(S[r]) != n:
             line_error('spn_conv',
-                       'the invariant matrix and g must agree on the place-level count')
+                       'the invariant matrix and g must agree on the place-level count', error_id='LINE:input:Argument')
         for p in range(n):
             if S[r][p] < 0:
                 line_error('spn_conv',
                            'an S-invariant has a negative weight, so the residual recursion has '
-                           'no monotone bound on the marking')
+                           'no monotone bound on the marking', error_id='LINE:unsupported:Unbounded')
     gl = [np.asarray(g[p], dtype=float).ravel().tolist() for p in range(n)]
     Sl = [[int(S[r][p]) for p in range(n)] for r in range(len(S))]
     memo: Dict = {}

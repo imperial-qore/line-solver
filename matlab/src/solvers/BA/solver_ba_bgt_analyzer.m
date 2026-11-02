@@ -56,10 +56,10 @@ C = zeros(1,K); X = zeros(1,K); lG = NaN;
 % rule included); the checks below and in the walk are its guards.
 reason = ba_open_refusal(sn, 'bgt.upper');
 if ~isempty(reason)
-    line_error(mfilename, '%s', reason);
+    line_error('LINE:unsupported:Structure', mfilename, '%s', reason);
 end
 if any(isfinite(sn.njobs))
-    line_error(mfilename, ...
+    line_error('LINE:unsupported:ClosedClass', mfilename, ...
         'Method ''bgt.upper'' supports fully open networks only (no closed classes).');
 end
 isSource = false(M,1);
@@ -67,15 +67,15 @@ for i = 1:M
     isSource(i) = (sn.nodetype(sn.stationToNode(i)) == NodeType.Source);
 end
 if ~any(isSource)
-    line_error(mfilename, 'Method ''bgt.upper'' requires an open network with a Source station.');
+    line_error('LINE:unsupported:ClosedClass', mfilename, 'Method ''bgt.upper'' requires an open network with a Source station.');
 end
 qstat = find(~isSource);
 if any(sn.sched(qstat) == SchedStrategy.INF)
-    line_error(mfilename, ...
+    line_error('LINE:unsupported:Delay', mfilename, ...
         'Method ''bgt.upper'' does not support delay (infinite-server) stations: the reference''s network has one server per station.');
 end
 if any(sn.nservers(qstat) > 1)
-    line_error(mfilename, 'Method ''bgt.upper'' does not support multi-server stations.');
+    line_error('LINE:unsupported:MultiServer', mfilename, 'Method ''bgt.upper'' does not support multi-server stations.');
 end
 
 rtst = sn_rt_stations(sn);
@@ -111,7 +111,7 @@ for si = 1:numel(srcList)
         route = [];
         while cur > 0
             if used(cur)
-                line_error(mfilename, ...
+                line_error('LINE:unsupported:Structure', mfilename, ...
                     ['Method ''bgt.upper'' needs routes that do not merge: station %d class %d ' ...
                      'is visited by more than one type. Give the visits distinct job classes.'], ...
                     pairStation(cur), pairClass(cur));
@@ -123,7 +123,7 @@ for si = 1:numel(srcList)
                 sprintf('station %d class %d', pairStation(route(end)), pairClass(route(end))));
         end
         if isempty(route)
-            line_error(mfilename, 'Class %d leaves the Source and reaches no station.', r0);
+            line_error('LINE:input:Model', mfilename, 'Class %d leaves the Source and reaches no station.', r0);
         end
         lambda(end+1,1) = arr; %#ok<AGROW>
         srcClass(end+1,1) = r0; %#ok<AGROW>
@@ -134,12 +134,12 @@ for si = 1:numel(srcList)
             muv(k) = sn.rates(pairStation(p), pairClass(p));
             stv(k) = pairStation(p);
             if ~isfinite(muv(k)) || muv(k) <= 0
-                line_error(mfilename, ...
+                line_error('LINE:input:Model', mfilename, ...
                     'Station %d has no service rate for class %d but carries its traffic.', ...
                     pairStation(p), pairClass(p));
             end
             if sn.procid(pairStation(p), pairClass(p)) ~= ProcessType.EXP
-                line_error(mfilename, ...
+                line_error('LINE:unsupported:Distribution', mfilename, ...
                     'Method ''bgt.upper'' requires exponential service: station %d class %d is %s.', ...
                     pairStation(p), pairClass(p), ...
                     ProcessType.toText(sn.procid(pairStation(p), pairClass(p))));
@@ -150,7 +150,7 @@ for si = 1:numel(srcList)
     end
 end
 if isempty(lambda)
-    line_error(mfilename, 'The model carries no open traffic.');
+    line_error('LINE:input:Model', mfilename, 'The model carries no open traffic.');
 end
 
 % Dense station index space for the LP.
@@ -226,7 +226,7 @@ if mass <= tol
     return
 end
 if abs(mass - 1) > tol || abs(best - 1) > tol
-    line_error('solver_ba_bgt_analyzer', ...
+    line_error('LINE:unsupported:Routing', 'solver_ba_bgt_analyzer', ...
         ['Method ''bgt.upper'' needs deterministic routing: %s splits its departures ' ...
          '(the largest branch carries %.6g of them). The reference''s network routes ' ...
          'each type along a fixed sequence of stages.'], who, best);

@@ -47,7 +47,9 @@ public final class Mmpp2_fitc {
         double w;
         try {
             w = solver.solve(10000, function, -1.0, 10.0, 1.0);
-        } catch (Exception e) {
+        } catch (org.apache.commons.math3.exception.MathIllegalArgumentException
+                 | org.apache.commons.math3.exception.MathIllegalStateException e) {
+            // no bracketed root or evaluation cap: closed-form approximation of the Lambert W branch
             if (z > -1 / Math.E) {
                 w = -1 + Math.sqrt(2 * (1 + Math.E * z));
             } else {

@@ -20,18 +20,20 @@ if GlobalConstants.DummyMode
     return
 end
 
-if isfield(self.options,'lang') && strcmp(self.options.lang,'cpp')
-    p = CPPLINE.probAggr(self.name, self.model, self.options);
-    if isempty(p.ProbSys)
-        CPPLINE.cppUnsupported(self.name, 'getProbSys', ...
-            'line-cli''s -a prob answer for this solver carries no ProbSys value');
-    end
-    Pn = p.ProbSys;
+[served, Pn] = LineBackend.serve(self, 'ncGetProbSys');
+if served
     return
+end
+% Normalizing constants are defined on CLOSED populations: an open class carried its infinite
+% population into the recursion and failed with 'NaN and Inf not allowed', naming no requirement.
+if any(isinf(self.model.getNumberOfJobs()))
+    line_error('LINE:unsupported:OpenClass', mfilename, 'getProbSys in SolverNC is defined on a CLOSED network; this model has an open class. Use SolverCTMC, SolverSSA or SolverLDES for state probabilities with open classes.');
 end
 
 T0 = tic;
-sn = self.getStruct;
+% getStruct(true) syncs the node states into sn.state, as getProb does: the cached struct of a
+% model never given an initial state carried empty blocks and failed in toMarginal.
+sn = self.model.getStruct(true);
 % now compute marginal probability
 options = self.getOptions;
 Solver.resetRandomGeneratorSeed(options.seed);

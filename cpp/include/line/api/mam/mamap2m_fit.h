@@ -155,7 +155,7 @@ void fix_split(std::vector<std::vector<T>>& q, std::size_t k) {
             s += q[j][c];
         }
         if (!(num_traits<T>::to_double(s) > 0.0))
-            throw NumericError("mamap2m_fit: a flow split lost all its mass");
+            throw NumericError(ErrorKind{"Degenerate"}, "mamap2m_fit: a flow split lost all its mass");
         for (std::size_t c = 0; c < k; ++c) q[j][c] = T(q[j][c] / s);
     }
 }
@@ -447,7 +447,7 @@ Mmap<T> mamap2m_fit_gamma_fb(const T& M1, const T& M2, const T& M3, const T& GAM
         }
     }
     if (!have)
-        throw NumericError(
+        throw NumericError(ErrorKind{"Infeasible"},
             "mamap2m_fit_gamma_fb: no AMAP(2) form admits a valid class split for the requested "
             "class probabilities and forward/backward moments");
     return best;
@@ -563,7 +563,7 @@ Mmap<T> mamap2m_fit(const T& M1, const T& M2, const T& M3, const T& GAMMA,
         }
     }
     if (!have)
-        throw NumericError(
+        throw NumericError(ErrorKind{"Infeasible"},
             "mamap2m_fit: no AMAP(2) form admits a valid class split for the requested "
             "descriptors");
     return best;

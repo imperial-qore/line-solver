@@ -43,7 +43,7 @@ elseif isa(chain,'MarkovProcess')
         end
     end
 else
-    line_error(mfilename,'solver_ctmc_chain requires a MarkovProcess or a MarkovChain.');
+    line_error('LINE:unsupported:Structure', mfilename,'solver_ctmc_chain requires a MarkovProcess or a MarkovChain.');
 end
 
 pi = reshape(pi, 1, n);

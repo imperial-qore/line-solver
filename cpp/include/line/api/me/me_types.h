@@ -111,7 +111,7 @@ std::vector<T> linear_solve(Matrix<T> A, std::vector<T> b) {
                 p = i;
             }
         }
-        if (amax == zero) throw NumericError("me: singular flow balance equations");
+        if (amax == zero) throw NumericError(ErrorKind{"Singular"}, "me: singular flow balance equations");
         if (p != k) {
             for (std::size_t j = 0; j < n; ++j) std::swap(A(k, j), A(p, j));
             std::swap(b[k], b[p]);

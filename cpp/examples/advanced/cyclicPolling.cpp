@@ -12,7 +12,8 @@
  * `solver_mva_polling_analyzer` reads the per-class arrival rate, the two
  * service moments and the switchover moments off exactly this shape.
  *
- * JMT is refused by name: this port does not carry it.
+ * JMT refuses EXHAUSTIVE and K-limited polling by name, so those examples
+ * cross-check against LDES; gated polling keeps the JMT cross-check.
  */
 
 #include <cstdio>
@@ -69,10 +70,16 @@ void polling_mva(Net& m) {
     }
 }
 
-/** The JMT cross-check every one of these examples ends on. */
+/** The JMT cross-check of gated polling, the one discipline here JMT simulates. */
 void polling_jmt(Net& m, std::size_t samples) {
     section("JMT");
     print_avg(m.get_struct(), jmt_avg(m, sim_opts(23000, samples)));
+}
+
+/** The LDES cross-check of the disciplines JMT refuses (EXHAUSTIVE and K-limited). */
+void polling_ldes(Net& m, std::size_t samples) {
+    section("LDES");
+    print_avg(m.get_struct(), ldes_avg(m, sim_opts(23000, samples)));
 }
 
 }  // namespace
@@ -84,7 +91,7 @@ void polling_exhaustive_exp() {
                           Exp(0.1), Exp(1.5), queue, c1, c2);
     m.set_polling_type(queue, lang::PollingType::EXHAUSTIVE);
     polling_mva(m);
-    polling_jmt(m, 0);
+    polling_ldes(m, 100000);
 }
 
 /** `polling_exhaustive_det.py`: the same, with deterministic times and immediate walks. */
@@ -96,7 +103,7 @@ void polling_exhaustive_det() {
     m.set_switchover(queue, c1, Immediate());
     m.set_switchover(queue, c2, Immediate());
     polling_mva(m);
-    polling_jmt(m, 100000);
+    polling_ldes(m, 100000);
 }
 
 /** `polling_gated.py`: gated service with exponential switchover times. */
@@ -120,7 +127,7 @@ void polling_klimited() {
     m.set_switchover(queue, c1, Exp(1.0));
     m.set_switchover(queue, c2, Immediate());
     polling_mva(m);
-    polling_jmt(m, 100000);
+    polling_ldes(m, 100000);
 }
 
 LINE_EXAMPLE("advanced/cyclicPolling", polling_exhaustive_exp);

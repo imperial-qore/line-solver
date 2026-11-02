@@ -86,6 +86,7 @@ public final class iltcme {
                         try {
                             reader.close();
                         } catch (IOException ignored) {
+                            // the resource was fully read above; a close failure cannot affect the parameters
                         }
                     }
                     String json = sb.toString();
@@ -98,15 +99,6 @@ public final class iltcme {
         return params;
     }
 
-    /**
-     * Compute the inverse Laplace transform of fun at time points T.
-     *
-     * @param fun         Laplace transform function F(s), operating on Complex
-     * @param T           array of time points (must be positive)
-     * @param maxFnEvals  maximum number of function evaluations allowed
-     * @param method      "cme" (default), "euler", or "gaver"
-     * @return array of f(t) values
-     */
     /**
      * The evaluation budget used when a caller does not name one.
      *
@@ -130,6 +122,15 @@ public final class iltcme {
         return ilt(fun, T, DEFAULT_MAX_FN_EVALS, method);
     }
 
+    /**
+     * Compute the inverse Laplace transform of fun at time points T.
+     *
+     * @param fun         Laplace transform function F(s), operating on Complex
+     * @param T           array of time points (must be positive)
+     * @param maxFnEvals  maximum number of function evaluations allowed
+     * @param method      "cme" (default), "euler", or "gaver"
+     * @return array of f(t) values
+     */
     public static double[] ilt(UnaryOperator<Complex> fun, double[] T, int maxFnEvals, String method) {
         Complex[][] weights = abateWhittWeights(maxFnEvals, method);
         Complex[] eta = weights[0];

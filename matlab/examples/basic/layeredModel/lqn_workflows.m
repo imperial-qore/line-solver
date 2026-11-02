@@ -10,11 +10,11 @@ T{1}.setThinkTime(Immediate());
 E{1} = Entry(model, 'Entry').on(T{1});
 %%
 P{2} = Processor(model, 'P2', Inf, SchedStrategy.INF);
-T{2} = Task(model, 'T2', 1, SchedStrategy.INF).on(P{2}).setThinkTime(Immediate());
+T{2} = Task(model, 'T2', Inf, SchedStrategy.INF).on(P{2}).setThinkTime(Immediate());
 E{2} = Entry(model, 'E2').on(T{2});
 %%
 P{3} = Processor(model, 'P3', 5, SchedStrategy.PS);
-T{3} = Task(model, 'T3', 20, SchedStrategy.INF).on(P{3});
+T{3} = Task(model, 'T3', Inf, SchedStrategy.INF).on(P{3});
 T{3}.setThinkTime(Exp.fitMean(10));
 E{3} = Entry(model, 'E1').on(T{3});
 %%
@@ -42,10 +42,18 @@ T{2}.addPrecedence(ActivityPrecedence.AndJoin({B{2}, B{3}, B{5}}, B{6}));
 T{3}.addPrecedence(ActivityPrecedence.OrFork(C{1},{C{2}, C{3}, C{4}},[0.3,0.3,0.4]));
 T{3}.addPrecedence(ActivityPrecedence.OrJoin({C{2}, C{3}, C{4}}, C{5}));
 %%
-solver{1} = LQNS(model);
-AvgTable{1} = solver{1}.getAvgTable();
-fprintf(1, '\nLQNS Results:\n');
-disp(AvgTable{1});
+% T3 is not a reference task yet has a think time, which lqns cannot express: LQNS refuses the model
+try
+    solver{1} = LQNS(model);
+    AvgTable{1} = solver{1}.getAvgTable();
+    fprintf(1, '\nLQNS Results:\n');
+    disp(AvgTable{1});
+catch ME
+    if ~strcmp(ME.identifier, 'LINE:unsupported:Structure')
+        rethrow(ME);
+    end
+    fprintf(1, '\nLQNS Results: not available. %s\n', ME.message);
+end
 
 solver{2} = LN(model,'verbose',false);
 AvgTable{2} = solver{2}.getAvgTable();

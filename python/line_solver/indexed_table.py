@@ -49,30 +49,29 @@ def _matlab_format_float(x, precision=5):
     - Uses scientific notation for very small (<1e-4) or very large (>=1e5) values
     - Removes trailing zeros
     """
+    if isinstance(x, (float, np.floating)):
+        if x != x:
+            return 'NaN'
+        if x == 0.0:
+            return '0'
+        if x == float('inf') or x == float('-inf'):
+            return 'Inf' if x > 0 else '-Inf'
+        abs_x = abs(x)
+        if 1e-4 <= abs_x < 1e5:
+            return f'{x:.{precision}g}'
+        return f'{x:.{precision-1}e}'
+
+    if isinstance(x, (int, np.integer)) and not isinstance(x, bool):
+        if x == 0:
+            return '0'
+        abs_x = abs(x)
+        if 1e-4 <= abs_x < 1e5:
+            return f'{x:.{precision}g}'
+        return f'{x:.{precision-1}e}'
+
     if pd.isna(x):
         return 'NaN'
-    if not isinstance(x, (int, float, np.integer, np.floating)):
-        return str(x)
-
-    # Handle special cases
-    if x == 0:
-        return '0'
-    if np.isinf(x):
-        return 'Inf' if x > 0 else '-Inf'
-
-    abs_x = abs(x)
-
-    # MATLAB uses scientific notation for very small or very large values
-    # Use fixed-point if 1e-4 <= |x| < 1e5, otherwise scientific
-    if abs_x >= 1e-4 and abs_x < 1e5:
-        # Use fixed-point, try to show up to 'precision' significant figures
-        # Format with enough decimal places, then strip trailing zeros
-        formatted = f'{x:.{precision}g}'
-    else:
-        # Use scientific notation
-        formatted = f'{x:.{precision-1}e}'
-
-    return formatted
+    return str(x)
 
 
 class IndexedTable:
@@ -87,19 +86,20 @@ class IndexedTable:
         data (pd.DataFrame): The underlying pandas DataFrame
     """
 
-    def __init__(self, dataframe):
+    def __init__(self, dataframe, copy: bool = True):
         """
         Initialize IndexedTable wrapper.
 
         Args:
             dataframe: A pandas DataFrame (typically from solver.avgTable(), etc.)
+            copy: Whether to copy the input DataFrame (default True).
 
         Raises:
             TypeError: If input is not a pandas DataFrame
         """
         if not isinstance(dataframe, pd.DataFrame):
             raise TypeError('IndexedTable requires a pandas DataFrame as input')
-        self.data = dataframe.copy()
+        self.data = dataframe.copy() if copy else dataframe
 
     def __getattr__(self, name):
         """
@@ -177,15 +177,14 @@ class IndexedTable:
         elif len(args) == 2:
             # Two object arguments
             arg1, arg2 = args[0], args[1]
-            result = self.data.copy()
 
             # Determine order and filter accordingly
             if self._is_station_or_node(arg1) and self._is_class_or_chain(arg2):
-                result = self._filter_by_first_dimension_internal(result, arg1)
-                result = self._filter_by_second_dimension_internal(result, arg2)
+                result = self._filter_by_first_dimension_internal(self.data, arg1, copy=False)
+                result = self._filter_by_second_dimension_internal(result, arg2, copy=True)
             elif self._is_class_or_chain(arg1) and self._is_station_or_node(arg2):
-                result = self._filter_by_first_dimension_internal(result, arg2)
-                result = self._filter_by_second_dimension_internal(result, arg1)
+                result = self._filter_by_first_dimension_internal(self.data, arg2, copy=False)
+                result = self._filter_by_second_dimension_internal(result, arg1, copy=True)
             else:
                 raise ValueError(
                     'Expected one Station/Node and one JobClass/Chain object.'
@@ -247,7 +246,7 @@ class IndexedTable:
         # For duck typing support (mocks, etc.), check if object name matches first dimension columns
         if hasattr(obj, 'getName') or hasattr(obj, 'name'):
             obj_name = self._get_object_name(obj)
-            columns = self.data.columns.tolist()
+            columns = self.data.columns
             if 'Station' in columns and obj_name in self.data['Station'].tolist():
                 return True
             if 'Node' in columns and obj_name in self.data['Node'].tolist():
@@ -263,7 +262,7 @@ class IndexedTable:
         # For duck typing support (mocks, etc.), check if object name matches second dimension columns
         if hasattr(obj, 'getName') or hasattr(obj, 'name'):
             obj_name = self._get_object_name(obj)
-            columns = self.data.columns.tolist()
+            columns = self.data.columns
             if 'JobClass' in columns and obj_name in self.data['JobClass'].tolist():
                 return True
             if 'Chain' in columns and obj_name in self.data['Chain'].tolist():
@@ -272,37 +271,41 @@ class IndexedTable:
 
     def _filter_by_first_dimension(self, obj):
         """Filter by first dimension object (Station or Node)."""
-        return self._filter_by_first_dimension_internal(self.data, obj)
+        return self._filter_by_first_dimension_internal(self.data, obj, copy=True)
 
-    def _filter_by_first_dimension_internal(self, df, obj):
+    def _filter_by_first_dimension_internal(self, df, obj, copy=True):
         """Internal method for filtering by first dimension."""
         obj_name = self._get_object_name(obj)
-        columns = df.columns.tolist()
+        columns = df.columns
 
         # Try Station first, then Node
         if 'Station' in columns:
-            return df[df['Station'] == obj_name].copy()
+            sub = df[df['Station'] == obj_name]
+            return sub.copy() if copy else sub
         elif 'Node' in columns:
-            return df[df['Node'] == obj_name].copy()
+            sub = df[df['Node'] == obj_name]
+            return sub.copy() if copy else sub
         else:
-            return df.copy()
+            return df.copy() if copy else df
 
     def _filter_by_second_dimension(self, obj):
         """Filter by second dimension object (JobClass or Chain)."""
-        return self._filter_by_second_dimension_internal(self.data, obj)
+        return self._filter_by_second_dimension_internal(self.data, obj, copy=True)
 
-    def _filter_by_second_dimension_internal(self, df, obj):
+    def _filter_by_second_dimension_internal(self, df, obj, copy=True):
         """Internal method for filtering by second dimension."""
         obj_name = self._get_object_name(obj)
-        columns = df.columns.tolist()
+        columns = df.columns
 
         # Try JobClass first, then Chain
         if 'JobClass' in columns:
-            return df[df['JobClass'] == obj_name].copy()
+            sub = df[df['JobClass'] == obj_name]
+            return sub.copy() if copy else sub
         elif 'Chain' in columns:
-            return df[df['Chain'] == obj_name].copy()
+            sub = df[df['Chain'] == obj_name]
+            return sub.copy() if copy else sub
         else:
-            return df.copy()
+            return df.copy() if copy else df
 
     def _get_object_name(self, obj):
         """Extract name from object, handling both Python and Java objects."""
@@ -366,16 +369,21 @@ class IndexedTable:
         on single lines. Name columns are left-aligned and numeric columns
         right-aligned with a two-space gap and no row index, matching the
         MATLAB and JAR table displays."""
-        numeric_cols = set(self.data.select_dtypes(include=[np.number]).columns)
+        numeric_cols = {
+            col for col, dt in self.data.dtypes.items()
+            if getattr(dt, 'kind', '') in ('f', 'i', 'u', 'c')
+        }
 
         columns = list(self.data.columns)
+        get_arr = getattr(self.data, '_get_column_array', None)
         cells = {}
         widths = {}
-        for col in columns:
+        for i, col in enumerate(columns):
+            col_iter = get_arr(i) if get_arr is not None else self.data[col]
             if col in numeric_cols:
-                vals = [_matlab_format_float(v) for v in self.data[col]]
+                vals = [_matlab_format_float(v) for v in col_iter]
             else:
-                vals = [str(v) for v in self.data[col]]
+                vals = [str(v) for v in col_iter]
             cells[col] = vals
             widths[col] = max([len(str(col))] + [len(v) for v in vals])
 

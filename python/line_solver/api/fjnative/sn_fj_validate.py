@@ -6,6 +6,7 @@ Port of matlab/src/api/fj/sn_fj_validate.m.
 
 import numpy as np
 from ...lang.base import NodeType, JoinStrategy
+from line_solver.api.io.errors import LineInputError, LineUnsupportedError
 
 
 def _nt_val(nt):
@@ -38,9 +39,9 @@ def sn_fj_validate(sn):
     for f in forkIndexes:
         j = np.where(sn.fj[f, :])[0]
         if j.size == 0:
-            raise RuntimeError('Fork nodes without a matched Join are not supported by the native CTMC/SSA fork-join implementation.')
+            raise LineUnsupportedError('Fork nodes without a matched Join are not supported by the native CTMC/SSA fork-join implementation.', error_id='LINE:unsupported:Fork')
         if j.size > 1:
-            raise RuntimeError('Multiple Join nodes per Fork are not supported by the native CTMC/SSA fork-join implementation.')
+            raise LineUnsupportedError('Multiple Join nodes per Fork are not supported by the native CTMC/SSA fork-join implementation.', error_id='LINE:unsupported:Join')
         # TASKS PER LINK. The tag-augmented construction carries an integer
         # weight per branch, so a link whose count is an integer is served
         # exactly, whether or not it differs from its siblings'. What it cannot
@@ -50,20 +51,20 @@ def sn_fj_validate(sn):
         fp = fp if isinstance(fp, dict) else None
         if fp is not None and fp.get('fanOutDist', None) is not None:
             if any(d is not None for row in fp['fanOutDist'] for d in row):
-                raise RuntimeError(
+                raise LineUnsupportedError(
                     'A random tasks-per-link distribution '
                     '(Fork.setTasksPerLinkDistribution) is not supported by the native '
                     'CTMC/SSA fork-join implementation; use SolverJMT or SolverLDES, '
-                    'which draw the degree at the fork epoch.')
+                    'which draw the degree at the fork epoch.', error_id='LINE:unsupported:ForkFanoutRandom')
         if fp is not None and fp.get('fanOutLink', None) is not None:
             taken = fp['fanOutProb'] > 0
             vals = fp['fanOutLink'][taken]
             if np.any(vals != np.round(vals)):
-                raise RuntimeError('Non-integer tasksPerLink is not supported by the native CTMC/SSA fork-join implementation.')
+                raise LineUnsupportedError('Non-integer tasksPerLink is not supported by the native CTMC/SSA fork-join implementation.', error_id='LINE:unsupported:Fork')
         else:
             fanOut = _get_fanout(sn, f)
             if fanOut is not None and np.any(np.asarray(fanOut) != np.round(np.asarray(fanOut))):
-                raise RuntimeError('Non-integer tasksPerLink is not supported by the native CTMC/SSA fork-join implementation.')
+                raise LineUnsupportedError('Non-integer tasksPerLink is not supported by the native CTMC/SSA fork-join implementation.', error_id='LINE:unsupported:Fork')
 
         # BRANCH PROBABILITIES. A branch that may decline makes the SET of
         # siblings random, so the firing has 2^B outcomes and the Join's
@@ -76,22 +77,22 @@ def sn_fj_validate(sn):
             pb = fp['fanOutProb']
             taken = pb > 0
             if np.any(pb[taken] < 1.0):
-                raise RuntimeError(
+                raise LineUnsupportedError(
                     'A branch activation probability below one '
                     '(Fork.setBranchProbability) is not supported by the native CTMC/SSA '
                     'fork-join implementation: the sibling SET would be random and the tag '
                     'construction fixes it when the state space is built. Use SolverJMT or '
                     'SolverLDES, which draw the activation at the fork epoch, or SolverMVA, '
-                    'whose MMT transform sees the expected degree.')
+                    'whose MMT transform sees the expected degree.', error_id='LINE:unsupported:ForkBranchProbability')
         for r in np.where(Vnodes[f, :] > 0)[0]:
             c = _find_chain(chains, r)
             classes_in_chain = np.where(chains[c, :])[0] if c is not None else np.array([r])
             if not np.isfinite(njobs[r]) or np.any(~np.isfinite(njobs[classes_in_chain])):
-                raise RuntimeError('Open classes routed through a Fork are not supported by the native CTMC/SSA fork-join implementation.')
+                raise LineUnsupportedError('Open classes routed through a Fork are not supported by the native CTMC/SSA fork-join implementation.', error_id='LINE:unsupported:OpenClass')
 
     for j in joinIndexes:
         if not np.any(sn.fj[:, j]):
-            raise RuntimeError('Join nodes without a matched Fork are not supported by the native CTMC/SSA fork-join implementation.')
+            raise LineUnsupportedError('Join nodes without a matched Fork are not supported by the native CTMC/SSA fork-join implementation.', error_id='LINE:unsupported:Join')
         js = _get_join_strategy(sn, j)
         if js is not None:
             for r in range(K):
@@ -99,7 +100,27 @@ def sn_fj_validate(sn):
                 # count lowered, not a different mechanism.
                 if r in js and js[r] is not None and _js_val(js[r]) not in (
                         int(JoinStrategy.STD), int(JoinStrategy.PARTIAL)):
-                    raise RuntimeError('Only JoinStrategy.STD and JoinStrategy.PARTIAL are supported by the native CTMC/SSA fork-join implementation.')
+                    raise LineUnsupportedError('Only JoinStrategy.STD and JoinStrategy.PARTIAL are supported by the native CTMC/SSA fork-join implementation.', error_id='LINE:unsupported:Join')
+                # What PARTIAL needs is a quorum that is reachable: a quorum
+                # above the siblings the fork is certain to emit would never
+                # fire (MATLAB: fq > emitted).
+                st = _js_entry(js, r)
+                if st is not None and _js_val(st) == int(JoinStrategy.PARTIAL):
+                    fan_in = _get_nodeparam_field(sn, j, 'fanIn')
+                    fin = _js_entry(fan_in, r) if fan_in is not None else None
+                    if fin is not None:
+                        fq = float(np.sum(np.asarray(fin, dtype=float)))
+                        fsrc = np.where(sn.fj[:, j])[0]
+                        if fsrc.size > 0:
+                            fsrc = int(fsrc[0])
+                            fol = _get_nodeparam_field(sn, fsrc, 'fanOutLink')
+                            fop = _get_nodeparam_field(sn, fsrc, 'fanOutProb')
+                            if fol is not None and fop is not None and np.size(fol) > 0:
+                                fol = np.asarray(fol, dtype=float)
+                                fop = np.asarray(fop, dtype=float)
+                                emitted = float(np.sum(fol[:, r] * (fop[:, r] == 1)))
+                                if fq > emitted:
+                                    raise LineInputError('A partial Join asks for more siblings than its Fork is certain to emit, so it could never fire.', error_id='LINE:input:Model')
 
 
 def _get_fanout(sn, f):
@@ -122,6 +143,27 @@ def _get_join_strategy(sn, j):
 
 def _js_val(js):
     return int(js.value) if hasattr(js, 'value') else int(js)
+
+
+def _js_entry(container, r):
+    """Entry r of a per-class list/dict, or None when absent (MATLAB isempty)."""
+    if container is None:
+        return None
+    if isinstance(container, dict):
+        return container.get(r, None)
+    try:
+        return container[r] if r < len(container) else None
+    except (TypeError, IndexError):
+        return None
+
+
+def _get_nodeparam_field(sn, idx, name):
+    if sn.nodeparam is not None and idx in sn.nodeparam:
+        p = sn.nodeparam[idx]
+        if isinstance(p, dict):
+            return p.get(name, None)
+        return getattr(p, name, None)
+    return None
 
 
 def _find_chain(chains, r):
@@ -167,6 +209,6 @@ def sn_fj_supports(sn):
         return True, ''
     try:
         sn_fj_validate(sn)
-    except Exception as err:      # the validator's own refusal, turned into an answer
+    except RuntimeError as err:      # the validator's own refusal, turned into an answer
         return False, str(err)
     return True, ''

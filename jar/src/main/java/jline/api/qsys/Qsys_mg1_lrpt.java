@@ -11,6 +11,8 @@ package jline.api.qsys;
 import jline.io.Ret;
 import jline.util.matrix.Matrix;
 
+import jline.io.ErrorId;
+import jline.io.LineNumericalException;
 public final class Qsys_mg1_lrpt {
     private Qsys_mg1_lrpt() {}
 
@@ -43,7 +45,7 @@ public final class Qsys_mg1_lrpt {
         }
 
         if (!(rhoTotal < 1.0)) {
-            throw new IllegalStateException("System is unstable: utilization rho = " + rhoTotal + " >= 1");
+            throw new LineNumericalException(ErrorId.numerical("Instability"), "System is unstable: utilization rho = " + rhoTotal + " >= 1");
         }
 
         // Compute overall second moment of service time

@@ -48,7 +48,11 @@
  * the double range.
  */
 
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
+#include <limits>
+#include <string>
 #include <vector>
 
 #include "line/api/pfqn/pfqn_ca.h"
@@ -153,6 +157,43 @@ NcResult<T> pfqn_conv(const Matrix<T>& L, const std::vector<int>& N, const Matri
                     Xm[idx] = fac * (L(ist, r) / beta) * Xm[idx - prods[r]];
                 } else {
                     Xm[idx] = zero;  // a nonpositive scaling kills the state
+                }
+                more = next_pop(n, N);
+            }
+        }
+        // The recursion walks each vector along its FIRST busy class; that is the station's product-form factor
+        // only if every other class gives the same value (Kolmogorov's criterion). A joint scaling such as
+        // eta(n) = min(n_A, c) is zero whenever no class-A job is present, and class B alone was then never served
+        // (QLen 0 with Tput 2). Refuse instead, as pfqn_conv.m does.
+        {
+            std::vector<int> n(R, 0);
+            bool more = next_pop(n, N);
+            while (more) {
+                const std::size_t idx = pop_index(n, prods);
+                std::vector<T> row(R);
+                int tot = 0;
+                for (std::size_t s = 0; s < R; ++s) { row[s] = num_traits<T>::from_int(n[s]); tot += n[s]; }
+                const std::vector<T> bval = cdscaling[ist](row);
+                for (std::size_t r = 0; r < R; ++r) {
+                    if (n[r] <= 0 || !(L(ist, r) > zero)) continue;
+                    const T beta = bval.size() > 1 ? bval.at(r) : bval[0];
+                    std::string pop = "[";
+                    for (std::size_t s = 0; s < R; ++s) pop += (s ? ", " : "") + std::to_string(n[s]);
+                    pop += "]";
+                    if (!(beta > zero))
+                        throw UnsupportedError(ErrorKind{"ClassDependence"},
+                            "The class/joint dependence at station " + std::to_string(ist + 1) + " stops class " +
+                            std::to_string(r + 1) + " in the population " + pop + " (zero rate): the network has no "
+                            "product form, so the normalizing constant does not apply. Use SolverCTMC, SolverSSA or "
+                            "SolverLDES.");
+                    const T fac = num_traits<T>::from_int(tot) / num_traits<T>::from_int(n[r]);
+                    const double cand = num_traits<T>::to_double(T(fac * (L(ist, r) / beta) * Xm[idx - prods[r]]));
+                    const double ref = num_traits<T>::to_double(Xm[idx]);
+                    if (std::fabs(cand - ref) > 1e-8 * std::max(std::fabs(ref), std::numeric_limits<double>::min()))
+                        throw UnsupportedError(ErrorKind{"ClassDependence"},
+                            "The class/joint dependence at station " + std::to_string(ist + 1) + " does not satisfy "
+                            "Kolmogorov's criterion (population " + pop + "): the network has no product form, so the "
+                            "normalizing constant does not apply. Use SolverCTMC, SolverSSA or SolverLDES.");
                 }
                 more = next_pop(n, N);
             }

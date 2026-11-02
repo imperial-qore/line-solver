@@ -524,11 +524,10 @@ def pfqn_looping(L, N, Z=None, tol: float = 1e-6, maxiter: int = 1000
     with R_jk >= D_jk and U_j any UPPER bound on R_j(N - 1_c): the level-0 PBH
     bound B_j, or the pessimistic R_j(N) of the current iterate, whichever is
     smaller, since response time is nondecreasing in the population. The
-    refinement is then monotone and every iterate is a bound. It previously
-    used the convolution identity of Zahorjan (1980) with one class-level
-    ratio at every station, which is not a per-station under-estimate; the
-    queue lengths stopped being lower bounds, the heaps clamped to zero, and
-    R^(opt) collapsed onto R^(pess). The level-0 multiple-class PBH bounds on
+    refinement is then monotone and every iterate is a bound. Do not refine
+    through Zahorjan's (1980) convolution identity with one class-level ratio
+    at every station: that is not a per-station under-estimate, so the bounds
+    are lost. The level-0 multiple-class PBH bounds on
     the mean response time are
 
         J_j(n) = sum_k D_jk,  B_j(n) = sum_k D_jk + (sum(n) - 1) max_k D_jk,

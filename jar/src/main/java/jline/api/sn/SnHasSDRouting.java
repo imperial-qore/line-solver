@@ -24,7 +24,8 @@ public final class SnHasSDRouting {
      *
      * <p>Product-form requires state-independent (Markovian) routing.
      * PROB and RAND are product-form compatible.
-     * RROBIN, WRROBIN, JSQ, SQ are state-dependent and violate product-form.
+     * RROBIN, WRROBIN, JSQ, SQ, SDR are state-dependent and violate product-form
+     * (SDR keeps a product form of its own, evaluated by pfqn_sdr).
      *
      * @param sn NetworkStruct object for the queueing network model
      * @return true if the network has state-dependent routing, false otherwise
@@ -42,7 +43,8 @@ public final class SnHasSDRouting {
                     if (strategy == RoutingStrategy.RROBIN ||
                             strategy == RoutingStrategy.WRROBIN ||
                             strategy == RoutingStrategy.JSQ ||
-                            strategy == RoutingStrategy.SQ) {
+                            strategy == RoutingStrategy.SQ ||
+                            strategy == RoutingStrategy.SDR) {
                         return true;
                     }
                 }

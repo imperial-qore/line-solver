@@ -21,11 +21,7 @@ function [pi, num, den, stateSpace] = getSymbolicSolution(self)
 % All rights reserved.
 
 
-% lang='cpp' cannot serve this getter; the reason is named, not blanket.
-if isfield(self.options,'lang') && strcmp(self.options.lang,'cpp')
-    CPPLINE.cppUnsupported(self.name, 'getSymbolicSolution', ...
-        ['the C++ port has no symbolic arithmetic backend; --arith exact is rational and not symbolic']);
-end
+LineBackend.serve(self, 'ctmcGetSymbolicSolution');
 
 backend = SolverCTMC.symbolicBackend(self);
 timeout = 300;

@@ -51,10 +51,10 @@ if isfield(cfg, 'exec') && ~isempty(cfg.exec)
         % 'threads' was this backend's name until 2026-08-19. Name the rename
         % rather than reporting a backend that still exists as unknown.
         if strcmp(mode, 'threads')
-            line_error(mfilename, ['The ''threads'' execution backend was renamed to ' ...
+            line_error('LINE:input:Option', mfilename, ['The ''threads'' execution backend was renamed to ' ...
                 '''parallel'' (alias ''para'').']);
         end
-        line_error(mfilename, ['Unknown AG execution backend ''%s''. Use ''serial'', ' ...
+        line_error('LINE:input:Option', mfilename, ['Unknown AG execution backend ''%s''. Use ''serial'', ' ...
             '''parallel'' (alias ''para'') or ''cluster''.'], mode);
     end
     exec.mode = mode;
@@ -70,7 +70,7 @@ if isfield(cfg, 'worker_timeout') && ~isempty(cfg.worker_timeout)
 end
 
 if strcmp(exec.mode, 'cluster') && isempty(exec.endpoints)
-    line_error(mfilename, ['The ''cluster'' execution backend needs worker endpoints: set ' ...
+    line_error('LINE:input:Option', mfilename, ['The ''cluster'' execution backend needs worker endpoints: set ' ...
         'options.config.endpoints to a cell array of ''host:port'' strings, each one an ' ...
         'ag-worker started with ''java -cp jline.jar jline.cli.AgWorker -p <port>''.']);
 end
@@ -81,7 +81,7 @@ if strcmp(exec.mode, 'parallel')
     % backend it did not use. Opening it here also keeps the cost out of the
     % sweep, which would otherwise pay it on the first iteration.
     if isempty(ver('parallel'))
-        line_error(mfilename, ['The ''parallel'' execution backend needs the Parallel ' ...
+        line_error('LINE:external:ParallelToolbox', mfilename, ['The ''parallel'' execution backend needs the Parallel ' ...
             'Computing Toolbox. Use ''serial'', or ''cluster'' with ag-worker processes.']);
     end
     pool = gcp('nocreate');

@@ -1,5 +1,5 @@
-function [ok, reason] = ln_method_refusal(lqn, method, layering)
-% [OK, REASON] = LN_METHOD_REFUSAL(LQN, METHOD, LAYERING)
+function [ok, reason] = ln_method_refusal(lqn, method, layering, nlpFork)
+% [OK, REASON] = LN_METHOD_REFUSAL(LQN, METHOD, LAYERING, NLPFORK)
 % Whether a layered method can encode this model, asked as a predicate.
 %
 % ONE PREDICATE, TWO CALLERS. SolverLN.supportsModelMethod asks it, so a report
@@ -30,6 +30,11 @@ function [ok, reason] = ln_method_refusal(lqn, method, layering)
 % model property this predicate states.
 %
 % REASON is empty exactly when OK is true, and is the builder's own wording.
+%
+% METHOD 'nlp' builds no layers, so none of the rules below apply to it: it is
+% gated by the scope check of LQN_EXPORT_NLP instead, under NLPFORK
+% (options.config.nlp_fork, 'refuse' when omitted), and REASON is that
+% refusal's own message.
 
 ok = true;
 reason = '';
@@ -43,6 +48,21 @@ if isempty(lqn) || ~isstruct(lqn)
     return
 end
 requested = lqn_ln_method(char(method));
+if strcmp(requested, 'nlp')
+    if nargin < 4 || isempty(nlpFork)
+        nlpFork = 'refuse';
+    end
+    try
+        lqn_export_nlp(lqn, 'fork', nlpFork);
+    catch ME
+        if ~strcmp(ME.identifier, 'LINE:unsupported:NlpExport')
+            rethrow(ME);
+        end
+        ok = false;
+        reason = ME.message;
+    end
+    return
+end
 layering = lower(char(layering));
 if any(strcmp(requested, {'flat.cs','flat.ph'}))
     layering = 'flat'; % the method names the layering, so it sets it

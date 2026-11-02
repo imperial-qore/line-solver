@@ -98,9 +98,9 @@ LINE_DIST_CTOR(Coxian) {
     static lang::Distrib<double> fit_mean_and_scv(double m, double scv) {
         return lang::coxian_fit_mean_scv<double>(m, scv);
     }
-    /** `Coxian.fitCentral(mean, scv, skew)`. */
-    static lang::Distrib<double> fit_central(double m, double scv, double skew) {
-        return lang::coxian_fit_central<double>(m, scv, skew);
+    /** `Coxian.fitCentral(mean, var, skew)`: the SECOND argument is the variance, not the SCV. */
+    static lang::Distrib<double> fit_central(double m, double var, double skew) {
+        return lang::coxian_fit_central<double>(m, var, skew);
     }
 };
 
@@ -109,9 +109,13 @@ LINE_DIST_CTOR(Cox2) {
     Cox2(double mu1, double mu2, double phi1) {
         static_cast<lang::Distrib<double>&>(*this) = lang::Distrib<double>::cox2(mu1, mu2, phi1);
     }
-    /** `Cox2.fitCentral(mean, scv, skew)`. */
-    static lang::Distrib<double> fit_central(double m, double scv, double skew) {
-        return lang::cox2_fit_central<double>(m, scv, skew);
+    /** `Cox2.fitMeanAndSCV(mean, scv)`: the Coxian two-moment fit, two phases for SCV >= 1/2. */
+    static lang::Distrib<double> fit_mean_and_scv(double m, double scv) {
+        return lang::coxian_fit_mean_scv<double>(m, scv);
+    }
+    /** `Cox2.fitCentral(mean, var, skew)`: the SECOND argument is the variance, not the SCV. */
+    static lang::Distrib<double> fit_central(double m, double var, double skew) {
+        return lang::cox2_fit_central<double>(m, var, skew);
     }
 };
 
@@ -131,9 +135,9 @@ LINE_DIST_CTOR(APH) {
     static lang::Distrib<double> fit_mean_and_scv(double m, double scv) {
         return lang::aph_fit_mean_scv<double>(m, scv);
     }
-    /** `APH.fitCentral(mean, scv, skew)`. */
-    static lang::Distrib<double> fit_central(double m, double scv, double skew) {
-        return lang::aph_fit_central<double>(m, scv, skew);
+    /** `APH.fitCentral(mean, var, skew)`: the SECOND argument is the variance, not the SCV. */
+    static lang::Distrib<double> fit_central(double m, double var, double skew) {
+        return lang::aph_fit_central<double>(m, var, skew);
     }
 };
 

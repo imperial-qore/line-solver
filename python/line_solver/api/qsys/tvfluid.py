@@ -23,7 +23,7 @@ def _grid_eval(f, t: np.ndarray) -> np.ndarray:
             return y
         if y.size == 1:
             return np.full(t.shape, float(y))
-    except Exception:
+    except (TypeError, ValueError):  # a scalar-only handle: evaluate point by point
         pass
     return np.array([float(f(float(ti))) for ti in t])
 

@@ -424,7 +424,21 @@ def firquest(y, p: float, alpha: float = 0.05,
     Raises:
         ValueError: If the arguments are out of range or the paths are too short.
     """
-    paths = np.asarray(y, dtype=float)
+    if isinstance(y, np.ndarray):
+        paths = np.asarray(y, dtype=float)
+    else:
+        # A sequence of R replicate paths (MATLAB's cell input): stack them as
+        # the COLUMNS of the (n, R) matrix
+        seq = list(y)
+        if len(seq) == 0:
+            raise ValueError("The replicate paths must be nonempty and of equal length")
+        if all(np.ndim(v) >= 1 for v in seq):
+            lens = [np.size(v) for v in seq]
+            if lens[0] == 0 or any(l != lens[0] for l in lens):
+                raise ValueError("The replicate paths must be nonempty and of equal length")
+            paths = np.column_stack([np.asarray(v, dtype=float).ravel() for v in seq])
+        else:
+            paths = np.asarray(seq, dtype=float)
     if paths.ndim == 1:
         raise ValueError("At least 2 replications are required, use fquest for a"
                          " single path")
@@ -452,6 +466,10 @@ def firquest(y, p: float, alpha: float = 0.05,
     if R * opt['s'][-1] < 3:
         raise ValueError("R*min(s) = %d pooled batches is below the 3 the stage tests"
                          " need" % (R * opt['s'][-1]))
+
+    if n // opt['b0'] < 1:
+        raise ValueError("Each replication holds %d observations, too few for b0 = %d batches"
+                         " (y is n-by-R, one replication per column)" % (n, opt['b0']))
 
     warnings: List[str] = []
     m_max = 0

@@ -8,7 +8,7 @@
  % @brief Computes cache performance metrics using fixed-point iteration
  %
  % @details
- % This function uses fixed-point iteration to compute cache performance
+ % Uses fixed-point iteration to compute cache performance
  % metrics including Lagrange multipliers, miss probabilities, and hit
  % probabilities for given item popularity and cache capacity.
  %

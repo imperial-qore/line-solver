@@ -369,8 +369,8 @@ def fj_rmax_erlang(K: int, k: int, lambda_val: float, mu: float) -> float:
     cv2 = 1.0 / k
     R_single = mean_service * (1 + rho * (1 + cv2) / (2 * (1 - rho)))
 
-    if K == 2 and k <= 10:
-        # Closed-form for K=2
+    if K == 2:
+        # Closed-form for K=2 (Thomasian Eq. 34), as in MATLAB for every k
         mu_resp = k / R_single
         correction = 0.0
         for m in range(k):
@@ -379,18 +379,22 @@ def fj_rmax_erlang(K: int, k: int, lambda_val: float, mu: float) -> float:
         return 2 * R_single - correction
     else:
         # Numerical integration for general K
+        # Squared CV of the M/E_k/1 response time (MATLAB cv2_response):
+        # cv2 = max((1/k + rho)/(1 + rho), 1/20), effective stages ceil(1/cv2)
+        cv2_resp = max((cv2 + rho) / (1 + rho), 1.0 / 20)
+        k_resp = int(np.ceil(1.0 / cv2_resp))
+        mu_resp = k_resp / R_single
+
         def erlang_cdf(t):
             if t <= 0:
                 return 0.0
-            k_resp = max(1, int(np.ceil(k / (1 + rho))))
-            mu_resp = k_resp / R_single
             S = sum((mu_resp * t) ** j / factorial(j) for j in range(k_resp))
             return 1 - np.exp(-mu_resp * t) * S
 
         def integrand(t):
             return 1 - erlang_cdf(t) ** K
 
-        result, _ = quad(integrand, 0, R_single * 20, limit=100)
+        result, _ = quad(integrand, 0, R_single * 20, epsrel=1e-10, epsabs=1e-12, limit=200)
         return result
 
 

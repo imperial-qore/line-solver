@@ -134,7 +134,7 @@ BndBpt<T> npfqn_bnd_bpt(const std::vector<T>& lambda0, const std::vector<T>& mu,
     }
     for (std::size_t i = 0; i < M; ++i)
         if (!(out.rhoStation[i] < one))
-            throw UnsupportedError("npfqn_bnd_bpt: station " + std::to_string(i + 1) +
+            throw NumericError(ErrorKind{"Instability"}, "npfqn_bnd_bpt: station " + std::to_string(i + 1) +
                                    " is saturated: no policy stabilizes the network");
 
     // ---- variable layout: x(r) | I(r,l) | N(i,l) ----
@@ -187,7 +187,7 @@ BndBpt<T> npfqn_bnd_bpt(const std::vector<T>& lambda0, const std::vector<T>& mu,
     out.nrows = m.num_rows();
     const lp::LpSolution<T> s = lp::lp_solve(m);
     if (!s.ok())
-        throw UnsupportedError(std::string("npfqn_bnd_bpt: the achievable-region LP did not "
+        throw NumericError(ErrorKind{"NonConvergence"}, std::string("npfqn_bnd_bpt: the achievable-region LP did not "
                                            "solve to optimality (") +
                                lp::lp_status_name(s.status) + ")");
     out.zlb = s.objective;

@@ -45,16 +45,19 @@ def _nan_at(vec, r):
 def build_cache_avg_table(solver):
     """Build the detailed per-class cache performance table for a solver.
 
-    Columns: Node, JobClass, List, ListCap, Items, HitProb, DelayedHitProb,
-    MissProb, HitRate, DelayedHitRate, MissRate, ArvR, ResidT, ListCost. One
+    Columns: Node, JobClass, Item, List, ListCap, Items, HitProb, DelayedHitProb,
+    MissProb, HitRate, DelayedHitRate, MissRate, ArvR, ResidT, ListCost. Item is the
+    item a per-item class of a cache network reads (Cache.set_item_read_classes),
+    0 otherwise, as in MATLAB getAvgCacheTable. One
     total row (List=0) per cache+read class plus, where per-list hit
     probabilities are available and the cache has more than one list, one row
     per cache list. ListCost is NaN unless the model carries item sizes.
     """
     sn = solver._sn
-    cols = ['Node', 'JobClass', 'List', 'ListCap', 'Items', 'HitProb',
+    cols = ['Node', 'JobClass', 'Item', 'List', 'ListCap', 'Items', 'HitProb',
             'DelayedHitProb', 'MissProb', 'HitRate', 'DelayedHitRate',
             'MissRate', 'ArvR', 'ResidT', 'ListCost']
+    model_classes = getattr(getattr(solver, 'model', None), '_classes', None) or []
     rows = []
     any_cache = sn is not None and any(
         sn.nodetype is not None and i < len(sn.nodetype) and sn.nodetype[i] == NodeType.CACHE
@@ -62,7 +65,7 @@ def build_cache_avg_table(solver):
     if any_cache:
         # Node-level throughput; the cache read-class arrival equals that class's
         # source throughput (every read request enters the cache).
-        _, _, _, _, _, TNn = solver.getAvgNode()
+        _, _, _, _, ANn, TNn = solver.getAvgNode()
         src_node = None
         for i in range(sn.nnodes):
             if sn.nodetype is not None and i < len(sn.nodetype) and sn.nodetype[i] == NodeType.SOURCE:
@@ -96,7 +99,8 @@ def build_cache_avg_table(solver):
                 listcost = None
             node_name = nodenames[ind] if ind < len(nodenames) else f'Node{ind}'
             for r in range(sn.nclasses):
-                if r >= len(hitclass) or hitclass[r] <= 0:
+                # hitclass is 0-based with -1 = none, so index 0 is a valid hit class
+                if r >= len(hitclass) or hitclass[r] < 0:
                     continue
                 ph = _nan_at(hitp, r); pm = _nan_at(missp, r); pd_ = _nan_at(dhitp, r)
                 if np.isnan(ph) and np.isnan(pm) and np.isnan(pd_):
@@ -104,24 +108,32 @@ def build_cache_avg_table(solver):
                 if np.isnan(ph): ph = 0.0
                 if np.isnan(pm): pm = 0.0
                 if np.isnan(pd_): pd_ = 0.0
-                # Read-class arrival = that class's source throughput (every read
-                # request enters the cache); robust across solvers, including
-                # simulators where delayed hits are not folded into hit/miss tput.
+                # Read-class arrival rate, as MATLAB getAvgCacheTable and the JAR: an OPEN read class reads its
+                # Source throughput; a CLOSED one has no Source row, so its requests are the cache's departures
+                # in the hit and miss classes. Reading AN(cache, r) instead gave the read-class arrivals at the
+                # cache, which also count the retrieval returns of a delayed-hit cache.
                 arvr = 0.0
-                if TNn is not None and src_node is not None and src_node < TNn.shape[0] and r < TNn.shape[1]:
-                    arvr = TNn[src_node, r]
-                cnames = getattr(solver, 'class_names', None) or getattr(solver, '_class_names', None) or []
+                njobs_r = float(np.asarray(sn.njobs, dtype=float).ravel()[r])
+                if np.isinf(njobs_r):
+                    if TNn is not None and src_node is not None and src_node < TNn.shape[0] and r < TNn.shape[1]:
+                        arvr = TNn[src_node, r]
+                elif TNn is not None:
+                    arvr = float(TNn[ind, int(hitclass[r])])
+                    if r < len(missclass) and missclass[r] >= 0:
+                        arvr += float(TNn[ind, int(missclass[r])])
+                cnames = (getattr(solver, 'class_names', None) or getattr(solver, '_class_names', None)
+                          or list(getattr(sn, 'classnames', None) or []))
                 class_name = cnames[r] if r < len(cnames) else f'Class{r}'
+                item_of = getattr(node, '_item_of_class', None) or {}
+                item_r = int(item_of.get(model_classes[r], 0)) if r < len(model_classes) else 0
                 latr = _nan_at(lat, r)
-                # ArvR is the retrieval-system throughput lambda*(missprob+delayedprob)
-                # = MissRate + DelayedHitRate, i.e. the rate of requests that enter the
-                # retrieval system (a miss or a delayed hit). This is the arrival rate that
-                # is Little-consistent with ResidT = Z (the delayed-hit expected latency,
-                # eq:latency tot / retrieval_fpi_latency): ArvR*ResidT = sum_i(phi_i+d_i),
-                # the mean number of requests in the retrieval system (fetch job included).
-                arvr_retr = arvr * (pm + pd_)
+                # ArvR on the TOTAL row is the read-class arrival rate itself, HitRate +
+                # DelayedHitRate + MissRate. ResidT = Z is the paper's eq:latency tot, averaged
+                # over ALL read requests (a hit waits 0), so ArvR*ResidT = sum_i(phi_i+d_i), the
+                # mean number of requests in the retrieval system (fetch job plus parked delayed hits).
+                arvr_retr = arvr
                 totcost = float(np.sum(listcost)) if listcost is not None else np.nan
-                rows.append(dict(zip(cols, [node_name, class_name, 0, totcap, nitems,
+                rows.append(dict(zip(cols, [node_name, class_name, item_r, 0, totcap, nitems,
                                             ph, pd_, pm, arvr * ph, arvr * pd_, arvr * pm, arvr_retr, latr,
                                             totcost])))
                 # per-list rows
@@ -134,7 +146,7 @@ def build_cache_avg_table(solver):
                             capl = float(itemcap[l]) if l < len(itemcap) else np.nan
                             costl = float(np.atleast_1d(listcost)[l]) if (
                                 listcost is not None and l < len(np.atleast_1d(listcost))) else np.nan
-                            rows.append(dict(zip(cols, [node_name, class_name, l + 1, capl, nitems,
+                            rows.append(dict(zip(cols, [node_name, class_name, item_r, l + 1, capl, nitems,
                                                         phl, np.nan, np.nan, arvr * phl, np.nan, np.nan,
                                                         arvr, np.nan, costl])))
     df = pd.DataFrame(rows, columns=cols)

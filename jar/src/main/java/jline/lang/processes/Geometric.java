@@ -24,7 +24,7 @@ public class Geometric extends DiscreteDistribution implements Serializable {
 
     // Geometric with support in 1,2,..., so the first success is counted.
     public Geometric(double probability) {
-        super("Geometric", 1, new Pair<Double, Double>(0.0, Inf));
+        super("Geometric", 1, new Pair<Double, Double>(1.0, Inf));
         this.setParam(1, "p", probability);
     }
 

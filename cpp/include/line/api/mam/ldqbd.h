@@ -115,7 +115,7 @@ Matrix<T> right_divide(const Matrix<T>& X, const Matrix<T>& U, std::size_t level
     if (!singular) return matmul(X, inverse(U));
 
     if (num_traits<T>::is_exact)
-        throw NumericError("ldqbd_R: the local block at level " + std::to_string(level) +
+        throw NumericError(ErrorKind{"Singular"}, "ldqbd_R: the local block at level " + std::to_string(level) +
                            " is exactly singular; its pseudo-inverse is not rational, so the "
                            "exact instantiation refuses rather than returning a rounded value");
     Matrix<double> Ud(U.rows(), U.cols());
@@ -222,7 +222,7 @@ LdqbdPi<T> ldqbd_pi(const std::vector<Matrix<T>>& R, const std::vector<Matrix<T>
     T total = zero;
     for (std::size_t n = 0; n <= N; ++n)
         for (const T& v : out.pi_level[n]) total += v;
-    if (total == zero) throw NumericError("ldqbd_pi: the stationary vector has zero total mass");
+    if (total == zero) throw NumericError(ErrorKind{"Degenerate"}, "ldqbd_pi: the stationary vector has zero total mass");
 
     out.pi.assign(N + 1, zero);
     for (std::size_t n = 0; n <= N; ++n) {

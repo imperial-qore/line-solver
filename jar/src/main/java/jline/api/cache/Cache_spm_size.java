@@ -83,6 +83,9 @@
  */
 package jline.api.cache;
 
+
+import jline.io.ErrorId;
+import jline.io.LineNumericalException;
 public final class Cache_spm_size {
     private Cache_spm_size() {}
 
@@ -525,7 +528,7 @@ public final class Cache_spm_size {
                 for (int c = 0; c < j; c++) { s -= L[i][c] * L[j][c]; }
                 if (i == j) {
                     if (s <= 0) {
-                        throw new RuntimeException("cache_spm_size: the saddle-point Hessian is "
+                        throw new LineNumericalException(ErrorId.numerical("Singular"), "cache_spm_size: the saddle-point Hessian is "
                                 + "not positive definite; the ray map is singular here. With item "
                                 + "sizes this happens when the sizes do not vary over the items the "
                                 + "cache can hold, in which case the cost cap carries no information.");

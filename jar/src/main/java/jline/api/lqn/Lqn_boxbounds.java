@@ -104,6 +104,22 @@ public final class Lqn_boxbounds {
             schedm.set(h, 0, discCode(lqn.sched.get(hidx)));
         }
 
+        // pfqn_mwrbb bounds SINGLE-server stations and a processor may have c
+        // cores. A c-core processor is never faster than one server c times as
+        // fast, nor slower than one server at the per-core speed: the upper bound
+        // is taken on D/c and the lower on D (lqn_boxbounds.m). Feeding D to both
+        // read every processor as one core: gallery_lqn_basic's 2-core P1 capped
+        // T1 at 6.67, half the true 13.3, under the name of an upper bound.
+        double[] multH = new double[nH];
+        Matrix Sup = new Matrix(nH, R);
+        for (int h = 0; h < nH; h++) {
+            double c = lqn.mult.get(0, lqn.hshift + h);
+            multH[h] = (Double.isFinite(c) && c >= 1) ? c : 1.0;
+            for (int r = 0; r < R; r++) {
+                Sup.set(h, r, D[h][r] / multH[h]);
+            }
+        }
+        Pfqn_mwrbb.Result rbbUp = Pfqn_mwrbb.pfqn_mwrbb(V, Sup, Nm, Zm, schedm, priom);
         Pfqn_mwrbb.Result rbb = Pfqn_mwrbb.pfqn_mwrbb(V, S, Nm, Zm, schedm, priom);
 
         Result out = new Result();
@@ -113,7 +129,7 @@ public final class Lqn_boxbounds {
         for (int r = 0; r < R; r++) {
             out.refidx[r] = refs.get(r);
             out.Xlo[r] = rbb.Xlo.get(0, r);
-            out.Xup[r] = rbb.Xup.get(0, r);
+            out.Xup[r] = rbbUp.Xup.get(0, r);
         }
         out.TN_lo = new double[nidx];
         out.TN_up = new double[nidx];
@@ -147,8 +163,9 @@ public final class Lqn_boxbounds {
                 ulo += out.Xlo[r] * D[h][r];
                 uup += out.Xup[r] * D[h][r];
             }
-            out.UN_lo[hidx] = ulo;
-            out.UN_up[hidx] = uup;
+            // utilization is the busy fraction of the cores, X*D/c
+            out.UN_lo[hidx] = ulo / multH[h];
+            out.UN_up[hidx] = uup / multH[h];
         }
         return out;
     }

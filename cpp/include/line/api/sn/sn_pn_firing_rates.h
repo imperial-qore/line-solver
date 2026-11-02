@@ -219,7 +219,7 @@ struct SnPnAvgRates {
  * arrival rate the rate they are PRODUCED at, and its response time the
  * quotient the queue length and that throughput define. A model with no Place
  * node, or one whose firing rates could not be recovered, is returned
- * untouched.
+ * untouched, and so are the rows of a FLUID place, which report a level rather than tokens.
  */
 template <class T>
 SnPnAvgRates<T> sn_pn_avg_rates(const qn::NetworkStruct<T>& sn, const Matrix<T>& QN,
@@ -239,6 +239,8 @@ SnPnAvgRates<T> sn_pn_avg_rates(const qn::NetworkStruct<T>& sn, const Matrix<T>&
     for (std::size_t pp = 0; pp < fr.place_nodes.size(); ++pp) {
         const std::size_t ist = sn.nodes[fr.place_nodes[pp] - 1].station;
         if (ist == 0) continue;
+        // A FLUID place holds a level no token arc touches; its row is the measured level and outflow.
+        if (sn.is_fluid_node(fr.place_nodes[pp])) continue;
         for (std::size_t k = 0; k < R; ++k) {
             double tk = 0.0, ak = 0.0;
             for (std::size_t m = 0; m < fr.x.size(); ++m) {

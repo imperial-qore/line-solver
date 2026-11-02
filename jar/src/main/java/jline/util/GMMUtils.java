@@ -13,7 +13,7 @@ import static org.apache.commons.math3.util.FastMath.*;
 /**
  * Utility functions for Gaussian Mixture Model operations.
  * 
- * This class provides static methods that correspond to the MATLAB gmm_* functions.
+ * Provides static methods that correspond to the MATLAB gmm_* functions.
  */
 public class GMMUtils {
     

@@ -629,7 +629,6 @@ class HuberLawSampler {
         return 1;
     }
 
-    /** Greedy row-by-row assignment maximizing the cost, as in the JAR. */
     /** Alternate column and row normalization, filling the scaling diagonals. */
     Matrix<double> make_doubly_stochastic(const Matrix<double>& m, std::vector<double>* x,
                                           std::vector<double>* y) const {

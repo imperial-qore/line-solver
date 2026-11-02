@@ -71,6 +71,17 @@ public final class Solver_nc_marg {
             mu = Matrix.concatRows(mu, tmp, null);
         }
 
+        // A load-dependent station scales its rate by lldscaling(n) on top of the server count, as
+        // State.afterEventStation applies it; without it these were the load-INDEPENDENT network's probabilities.
+        if (sn.lldscaling != null && !sn.lldscaling.isEmpty()) {
+            int lw = sn.lldscaling.getNumCols();
+            for (int i0 = 0; i0 < mu.getNumRows() && i0 < sn.lldscaling.getNumRows(); i0++) {
+                for (int j0 = 0; j0 < mu.getNumCols(); j0++) {
+                    mu.set(i0, j0, mu.get(i0, j0) * sn.lldscaling.get(i0, FastMath.min(j0, lw - 1)));
+                }
+            }
+        }
+
         if (Double.isNaN(lG)) {
             Matrix Z_tmp = Nchain.copy();
             Z_tmp.fill(0.0);

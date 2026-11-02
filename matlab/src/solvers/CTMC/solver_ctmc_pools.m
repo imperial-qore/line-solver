@@ -102,12 +102,12 @@ end
 switch sn.sched(ist)
     case {SchedStrategy.FCFS, SchedStrategy.HOL, SchedStrategy.FCFSPRIO, SchedStrategy.LCFS, SchedStrategy.LCFSPRIO, SchedStrategy.SIRO}
     otherwise
-        line_error(mfilename, sprintf(['SolverCTMC supports heterogeneous server pools under FCFS, HOL, FCFSPRIO, LCFS, LCFSPRIO ' ...
+        line_error('LINE:unsupported:HeteroServers', mfilename, sprintf(['SolverCTMC supports heterogeneous server pools under FCFS, HOL, FCFSPRIO, LCFS, LCFSPRIO ' ...
             'and SIRO; station ''%s'' uses %s.'], name, SchedStrategy.toText(sn.sched(ist))));
 end
 sub_refuse_features(sn, ind, ist, R, name);
 if size(sn.nvars,2) >= 2*R+1 && sn.nvars(ind,2*R+1) > 0
-    line_error(mfilename, sprintf(['Station ''%s'' combines heterogeneous server pools with another feature that owns ' ...
+    line_error('LINE:unsupported:HeteroServers', mfilename, sprintf(['Station ''%s'' combines heterogeneous server pools with another feature that owns ' ...
         'its trailing local variable (polling, BAS blocking, breakdown); SolverCTMC cannot represent both.'], name));
 end
 pools = cell(1,R);
@@ -129,7 +129,7 @@ for r = 1:R
     end
     pools{r} = find(compat(:,r))';
     if isempty(pools{r})
-        line_error(mfilename, sprintf(['Station ''%s'' declares no server pool compatible with class ''%s'', so a job of ' ...
+        line_error('LINE:input:Model', mfilename, sprintf(['Station ''%s'' declares no server pool compatible with class ''%s'', so a job of ' ...
             'that class would wait forever.'], name, sn.classnames{r}));
     end
     if baseOk
@@ -142,7 +142,7 @@ for r = 1:R
         law = heteroproc{t,r};
         if isempty(law)
             if ~baseOk
-                line_error(mfilename, sprintf(['Server pool ''%s'' of station ''%s'' accepts class ''%s'' but declares no ' ...
+                line_error('LINE:input:Model', mfilename, sprintf(['Server pool ''%s'' of station ''%s'' accepts class ''%s'' but declares no ' ...
                     'law for it, and the station''s own service for the class is disabled.'], np.servertypenames{t}, name, sn.classnames{r}));
             end
             law = base;
@@ -211,7 +211,7 @@ end
 function sub_require_ph(law, procid, name, cname, what)
 if ~isempty(procid) && (procid == ProcessType.MAP || procid == ProcessType.MMPP2 || procid == ProcessType.MMAP ...
         || procid == ProcessType.ME || procid == ProcessType.RAP)
-    line_error(mfilename, sprintf(['SolverCTMC serves a heterogeneous server pool with a renewal phase-type law; class ''%s'' at ' ...
+    line_error('LINE:unsupported:Distribution', mfilename, sprintf(['SolverCTMC serves a heterogeneous server pool with a renewal phase-type law; class ''%s'' at ' ...
         'station ''%s'' has a %s law in %s.'], cname, name, ProcessType.toText(procid), what));
 end
 D0 = law{1};
@@ -222,7 +222,7 @@ a = a(:)' / max(sum(a), GlobalConstants.FineTol);
 offd = D0 - diag(diag(D0));
 if any(offd(:) < -GlobalConstants.FineTol) || any(ex < -GlobalConstants.FineTol) ...
         || norm(D1 - ex*a, 1) > GlobalConstants.CoarseTol * max(1, norm(D1,1))
-    line_error(mfilename, sprintf(['SolverCTMC serves a heterogeneous server pool with a renewal phase-type law; class ''%s'' at ' ...
+    line_error('LINE:unsupported:Distribution', mfilename, sprintf(['SolverCTMC serves a heterogeneous server pool with a renewal phase-type law; class ''%s'' at ' ...
         'station ''%s'' has a correlated or matrix-exponential law in %s.'], cname, name, what));
 end
 end
@@ -262,7 +262,7 @@ elseif isfield(sn,'issignal') && ~isempty(sn.issignal) && any(sn.issignal) && ~i
     end
 end
 if ~isempty(why)
-    line_error(mfilename, sprintf('SolverCTMC does not combine heterogeneous server pools with %s (station ''%s'').', why, name));
+    line_error('LINE:unsupported:HeteroServers', mfilename, sprintf('SolverCTMC does not combine heterogeneous server pools with %s (station ''%s'').', why, name));
 end
 end
 
@@ -311,7 +311,7 @@ varNew(1:V) = varOld;
 if pool.rotate
     varNew(pool.varpos) = 1;
     if pool.varpos <= V
-        line_error(mfilename, 'The pool order variable overlaps an existing local variable.');
+        line_error('LINE:internal:Invariant', mfilename, 'The pool order variable overlaps an existing local variable.');
     end
 end
 st = [zeros(1, Wb), zeros(1, sum(sn.phasessz(ist,:))), varNew];
@@ -319,7 +319,7 @@ for j = 1:numel(seq)
     [outs, ~, outp] = State.afterEventStationPool(sn, ind, ist, st, EventType.ARV, seq(j), false, [], R, Vnew, NaN, ...
         Inf(sn.nstations,1), Inf(sn.nstations,R));
     if isempty(outs)
-        line_error(mfilename, sprintf('The initial state of station ''%s'' cannot be placed on its server pools.', sn.nodenames{ind}));
+        line_error('LINE:input:Model', mfilename, sprintf('The initial state of station ''%s'' cannot be placed on its server pools.', sn.nodenames{ind}));
     end
     [~, best] = max(outp);
     st = outs(best,:);

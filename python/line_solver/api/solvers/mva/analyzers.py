@@ -28,6 +28,7 @@ from ...npfqn import npfqn_traffic_idc, npfqn_traffic_split_rr, npfqn_traffic_rq
 from .handler import (solver_mva, SolverMVAOptions, SolverMVAReturn,
                       mva_supports_single_class_open, mva_supports_qna_scheduling)
 from ...io.logging import line_warning_always
+from line_solver.api.io.errors import LineUnsupportedError, LineUnsupportedValueError
 
 
 @dataclass
@@ -154,18 +155,14 @@ def _has_classdep_routing(sn: NetworkStruct) -> bool:
 
 def _is_bas_model(sn: NetworkStruct) -> bool:
     """
-    Detect a closed single-chain network with Blocking-After-Service (BAS) finite-buffer
+    Detect a closed single-class network with Blocking-After-Service (BAS) finite-buffer
     blocking, which the BAS approximation handles but exact/AMVA MVA does not.
 
-    sn.droprule is an (M, K) int array of DropStrategy codes (BAS == 2).
+    Delegates to sn_is_bas_model (matlab/src/api/sn/sn_is_bas_model.m), which
+    tests ``nclasses ~= 1``; this helper used to test ``nchains`` instead.
     """
-    if sn.nchains != 1 or sn.nclosedjobs <= 0 or sn.droprule is None:
-        return False
-    njobs = np.asarray(sn.njobs).flatten()
-    if np.any(np.isinf(njobs)):
-        return False  # open class present
-    from ...sn.network_struct import DropStrategy
-    return bool(np.any(np.asarray(sn.droprule) == int(DropStrategy.BAS)))
+    from ...sn.predicates import sn_is_bas_model
+    return sn_is_bas_model(sn)
 
 
 def _amva_uses_pf_kernels(sn: NetworkStruct) -> bool:
@@ -217,6 +214,12 @@ def mva_carries_interlock(sn: NetworkStruct, options=None) -> bool:
     carries: inside SolverLN it can turn a converging Picard iteration into a limit cycle. A
     caller holding a matrix such a model cannot carry must apply its own correction instead.
     """
+    # A fork-join model is solved on its MMT/HT transformation, whose auxiliary classes the
+    # class-indexed matrix does not cover and whose dispatch this test cannot see, so no path
+    # of it carries the matrix.
+    if sn.nodetype is not None and any(int(nt) == int(NodeType.FORK) for nt in sn.nodetype):
+        return False
+
     method = getattr(options, 'method', None) or 'default'
     method = str(method).lower()
     if method.startswith('amva.'):
@@ -376,6 +379,11 @@ def solver_mva_analyzer(
 
     elif method == 'sqd':
         ret = solver_sqd(sn, options)
+
+    elif method == 'mvablo':
+        from .mvablo import solver_mvablo
+        ret = solver_mvablo(sn, tol=getattr(options, 'tol', 1e-4) if options is not None else 1e-4,
+                            iter_max=getattr(options, 'iter_max', 1000) if options is not None else 1000)
 
     elif method == 'qna':
         # QNA for general networks
@@ -582,11 +590,14 @@ def solver_amva(
     pf_not_het = sn_has_product_form_not_het_fcfs(sn) or \
         (het_fcfs_own and sn_has_product_form_not_het_fcfs(sn, check_means=False))
 
+    # a load-dependent model fails MATLAB's cond2 (~sn_has_load_dependence) and takes the solver_amvald tail,
+    # the only arm that reads lldscaling: the closed-form and linearizer kernels below would drop it
+    from ...sn import sn_has_load_dependence
     route_amvald = has_open or has_interlock or method in ('qdlin', 'fli', 'qd', 'qli') \
-        or not pf_not_het
+        or not pf_not_het or sn_has_load_dependence(sn)
     # pf_not_het guards the block: a het-FCFS model is settled by the test above and
     # MATLAB never reaches its lin arm for one (solver_amva.m:397-401 tail instead)
-    if lin_family and not has_open and not has_interlock and pf_not_het:
+    if lin_family and not has_open and not has_interlock and pf_not_het and not sn_has_load_dependence(sn):
         if has_cdscaling:
             route_amvald = True
         elif max_servers > 1:
@@ -763,23 +774,29 @@ def solver_amva(
         # A method name that reaches here is one no branch above claims. Falling
         # back to AQL returned Schweitzer numbers LABELLED with the requested
         # method, which is indistinguishable from having run it.
-        raise ValueError(
-            f"solver_amva: the '{method}' method is not implemented by this analyzer")
+        raise LineUnsupportedValueError(
+            f"solver_amva: the '{method}' method is not implemented by this analyzer", error_id='LINE:unsupported:Method')
 
-    # Disaggregate to class level
-    Rchain = np.zeros((M, sn.nchains))
-    Tchain = np.zeros((M, sn.nchains))
+    # Chain-level tables, then class level. As MATLAB solver_amva.m does after its
+    # switch: the queue rows come from the algorithm, a delay holds X*Z, and
+    # T = V.*X, R = Q./T. Reading T off the algorithm's TN (which is X, per
+    # reference visit) and R off its RN was right only where every station is
+    # visited once per cycle; on a replicated LN layer, visits 0.022 per replica,
+    # the queues came back holding 1.6 of 10 jobs (BUG-103).
+    Xrow = np.asarray(XN, dtype=float).flatten()
+    Qchain = np.zeros((M, sn.nchains))
     q_idx = 0
     for i in range(M):
         station_sched = sched_dict.get(i)
         if station_sched not in [SchedStrategy.INF, SchedStrategy.EXT]:
-            if q_idx < RN.shape[0]:
-                Rchain[i, :] = RN[q_idx, :]
-                Tchain[i, :] = TN[q_idx, :]
+            if q_idx < QN.shape[0]:
+                Qchain[i, :] = QN[q_idx, :]
             q_idx += 1
         elif station_sched == SchedStrategy.INF:
-            Tchain[i, :] = XN.flatten()
-            Rchain[i, :] = STchain[i, :] * Vchain[i, :]
+            Qchain[i, :] = Xrow * Lchain[i, :]
+    Tchain = np.asarray(Vchain, dtype=float) * Xrow[np.newaxis, :]
+    with np.errstate(divide='ignore', invalid='ignore'):
+        Rchain = np.where(Tchain > 0, Qchain / np.where(Tchain > 0, Tchain, 1.0), 0.0)
 
     Xchain = XN.reshape(1, -1) if XN.ndim == 1 else XN
 
@@ -820,7 +837,7 @@ def _rqna_proc_to_map(proc_entry):
     D0, D1 = proc_to_map(proc_entry)
     if D0 is not None:
         return [np.atleast_2d(D0), np.atleast_2d(D1)]
-    raise RuntimeError("RQNA: unsupported process representation %r" % type(proc_entry))
+    raise LineUnsupportedError("RQNA: unsupported process representation %r" % type(proc_entry), error_id='LINE:unsupported:Process')
 
 
 def _rqna_svc_idc(svc_maps, t):
@@ -993,9 +1010,9 @@ def solver_rqna(
     # caller reads here is the sentence that kept the row off the report.
     _rqna_ok, _rqna_reason = mva_supports_single_class_open(sn, 'rqna')
     if not _rqna_ok:
-        raise RuntimeError(_rqna_reason)
+        raise LineUnsupportedError(_rqna_reason, error_id='LINE:unsupported:Structure')
     if np.any(np.isfinite(sn.njobs)):
-        raise RuntimeError("RQNA supports open networks only (no closed classes).")
+        raise LineUnsupportedError("RQNA supports open networks only (no closed classes).", error_id='LINE:unsupported:ClosedClass')
 
     M = sn.nstations
     K = sn.nclasses  # == 1
@@ -1024,7 +1041,7 @@ def solver_rqna(
     rtS = np.asarray(sn.rt, dtype=np.float64)
 
     if len(srcList) == 0:
-        raise RuntimeError("RQNA requires an open network with a Source station.")
+        raise LineUnsupportedError("RQNA requires an open network with a Source station.", error_id='LINE:unsupported:ClosedClass')
     src = int(srcList[0])
     arv_map = _rqna_proc_to_map(sn.proc[src][0])
     arv_D0 = np.asarray(arv_map[0], dtype=np.float64)
@@ -1164,9 +1181,9 @@ def solver_rqt(
     # reads here is the sentence that kept the row off the report.
     _rqt_ok, _rqt_reason = mva_supports_single_class_open(sn, 'rqt')
     if not _rqt_ok:
-        raise RuntimeError(_rqt_reason)
+        raise LineUnsupportedError(_rqt_reason, error_id='LINE:unsupported:Structure')
     if np.any(np.isfinite(sn.njobs)):
-        raise RuntimeError("RQT supports open networks only (no closed classes).")
+        raise LineUnsupportedError("RQT supports open networks only (no closed classes).", error_id='LINE:unsupported:ClosedClass')
 
     M = sn.nstations
     K = sn.nclasses  # == 1
@@ -1210,7 +1227,7 @@ def solver_rqt(
         schedInf[i] = (sched_dict.get(i, SchedStrategy.FCFS) == SchedStrategy.INF)
     srcList = np.where(isSource)[0]
     if len(srcList) == 0:
-        raise RuntimeError("RQT requires an open network with a Source station.")
+        raise LineUnsupportedError("RQT requires an open network with a Source station.", error_id='LINE:unsupported:ClosedClass')
     src = int(srcList[0])
     qstat = np.where(~isSource)[0]
     nq = len(qstat)
@@ -1324,7 +1341,7 @@ def solver_qna(
     # at zero and returning the table as a solution.
     _qna_ok, _qna_reason = mva_supports_qna_scheduling(sn)
     if not _qna_ok:
-        raise RuntimeError(_qna_reason)
+        raise LineUnsupportedError(_qna_reason, error_id='LINE:unsupported:Scheduling')
 
     K = sn.nclasses
     M = sn.nstations

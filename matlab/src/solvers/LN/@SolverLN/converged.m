@@ -36,6 +36,15 @@ if strcmp(self.options.method,'moment3') && ~isempty(self.momentPassDone) && sel
 end
 
 iter_min = max([2*length(self.model.ensemble),ceil(self.options.iter_max/4)]);
+% A warm-started run (options.config.warmstart) drops the floor from the
+% stopping test: it exists to keep a cold iterate from reading an early plateau
+% as convergence, and a seeded one starts past the plateau. iter_min still sizes
+% the averaging window below.
+if ~isempty(self.warmstarted) && self.warmstarted
+    stopFloor = 0;
+else
+    stopFloor = iter_min;
+end
 E = self.nlayers;
 results = self.results; %#ok<NASGU> % faster in matlab
 
@@ -113,13 +122,10 @@ if it>1
         metric_1 = results{end-1,e}.QN;
         N = sum(self.ensemble{e}.getNumberOfJobs);
         if N>0
-            try
-                diffvals = abs(metric(:) - metric_1(:));
-                diffvals(isnan(diffvals)) = 0;
-                IterErr = max(diffvals)/N;
-            catch
-                IterErr = 0;
-            end
+            % No catch: a shape mismatch used to score IterErr = 0, i.e. converged
+            diffvals = abs(metric(:) - metric_1(:));
+            diffvals(isnan(diffvals)) = 0;
+            IterErr = max(diffvals)/N;
             self.maxitererr(it) = self.maxitererr(it) + IterErr;
         end
         % if self.options.verbose
@@ -206,7 +212,7 @@ end
 %% Check convergence. Do not allow to converge in less than 2 iterations.
 if it==0 && self.options.verbose
     % Debug output removed
-elseif it>iter_min && self.maxitererr(it) < self.options.iter_tol && self.maxitererr(it-1) < self.options.iter_tol && self.maxitererr(it-2) < self.options.iter_tol
+elseif it>stopFloor && it>=3 && self.maxitererr(it) < self.options.iter_tol && self.maxitererr(it-1) < self.options.iter_tol && self.maxitererr(it-2) < self.options.iter_tol
     if ~self.hasconverged % if potential convergence has just been detected
         % do a hard reset of every layer to check that this is really the fixed point
         for e=1:E

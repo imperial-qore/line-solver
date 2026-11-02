@@ -25,6 +25,7 @@
  * there rather than merely abandoned here.
  */
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdio>
@@ -327,6 +328,25 @@ public:
      *         empty when it is too old to report its route list at all, which
      *         leaves the request itself to fail as before
      */
+    /**
+     * True when /api/v1/info lists `feature` among the service's capabilities.
+     *
+     * The route list cannot say this: a 1.0.0 image serves /api/v1/fluid/odes
+     * and silently drops the `constraints` field, so the capability is
+     * advertised by name in `features`, which an older service does not carry.
+     *
+     * @param feature a capability name, e.g. "fluid_odes_constraints"
+     * @return false as well when the service reports no feature list at all
+     */
+    bool hasFeature(const std::string& feature) const {
+        const detail::Json doc = info();
+        if (!doc.contains("features") || !doc["features"].is_array()) return false;
+        for (detail::Json::const_iterator it = doc["features"].begin(); it != doc["features"].end();
+             ++it)
+            if (it->is_string() && it->get<std::string>() == feature) return true;
+        return false;
+    }
+
     std::vector<std::string> missingRoutes() const {
         static const char* kRequired[] = {
             "/api/v1/ctmc/solve", "/api/v1/ctmc/sensitivity", "/api/v1/ctmc/measures",
@@ -493,12 +513,34 @@ public:
         return out;
     }
 
+    using SymEngine::fluidODEs;
+
+    /**
+     * The `/api/v1/fluid/odes` call, constraints and domain included.
+     *
+     * A SERVICE OLDER THAN 1.1.0 IGNORES `constraints`, and a closed model's
+     * equilibria then form a continuum that it never finishes solving: the call
+     * would reach the caller as a timeout. So constrained equilibria are asked
+     * for only of a service whose /api/v1/info lists `fluid_odes_constraints`,
+     * and an older image is refused by name, as the Python client does.
+     */
     FluidODEs fluidODEs(const std::vector<std::string>& rhs, const std::vector<std::string>& vars,
-                        const std::vector<std::string>& want) override {
+                        const std::vector<std::string>& want,
+                        const std::vector<std::string>& constraints,
+                        const std::string& domain) override {
         detail::Json request;
         request["rhs"] = detail::to_json_array(rhs);
         request["vars"] = detail::to_json_array(vars);
         request["want"] = detail::to_json_array(want);
+        if (!constraints.empty()) {
+            if (std::find(want.begin(), want.end(), std::string("equilibria")) != want.end() &&
+                !hasFeature("fluid_odes_constraints"))
+                throw SymEngineError("the line-sage-rest service at " + baseUrl_ +
+                                     " predates constrained fluid equilibria (needs image 1.1.0 "
+                                     "or newer, built from io/sage); rebuild or update the image");
+            request["constraints"] = detail::to_json_array(constraints);
+        }
+        if (!domain.empty()) request["domain"] = domain;
         const detail::Json response = post("/api/v1/fluid/odes", request);
 
         FluidODEs odes;

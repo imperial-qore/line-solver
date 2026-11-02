@@ -34,15 +34,29 @@ public final class Q_Sylvest {
      * @return the real solution X
      */
     public static Matrix qSylvest(ComplexMatrix U, ComplexMatrix T, Matrix B) {
-        int n = B.getNumRows();
-
         // [V,NBAR] = hess(B), i.e. V orthogonal with V'*B*V = NBAR upper Hessenberg
         Map<String, Matrix> hessB = B.hess();
-        Matrix V = hessB.get("V");
-        Matrix NBAR = hessB.get("H");
+        return qSylvest(U, T, hessB.get("V"), hessB.get("H"), Matrix.eye(B.getNumRows()));
+    }
 
-        // F = -V'*U
-        ComplexMatrix F = new ComplexMatrix(V.transpose().scale(-1.0)).mult(U);
+    /**
+     * Solves X*kron(A,I)+B*X=-C, with B given by its Hessenberg form V'*B*V=NBAR and kron(A,I)=U*T*U'.
+     *
+     * <p>This is the right-hand-side form inlined by MATLAB Q_CT_MMAPK_PHK_1.m in its queue length
+     * recursions (F=-V'*Cn*U); with C=I it reduces to {@link #qSylvest(ComplexMatrix, ComplexMatrix, Matrix)}.</p>
+     *
+     * @param U unitary factor of the complex Schur decomposition of kron(A,I)
+     * @param T upper triangular factor of the complex Schur decomposition of kron(A,I)
+     * @param V orthogonal factor of the Hessenberg decomposition of B
+     * @param NBAR upper Hessenberg form V'*B*V of B
+     * @param C the right-hand side
+     * @return the real solution X
+     */
+    public static Matrix qSylvest(ComplexMatrix U, ComplexMatrix T, Matrix V, Matrix NBAR, Matrix C) {
+        int n = NBAR.getNumRows();
+
+        // F = -V'*C*U
+        ComplexMatrix F = new ComplexMatrix(V.transpose().mult(C).scale(-1.0)).mult(U);
 
         ComplexMatrix Y = ComplexMatrix.zeros(n, n);
 

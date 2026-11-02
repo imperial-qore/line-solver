@@ -64,10 +64,33 @@ function [QN, UN, RN, TN, xvec_it, QNt, UNt, TNt, xvec_t, t, iters, runtime, mom
 % OBLIQUELY for an immediate pin, along the fast column itself, so that a
 % deposit into the pinned place is forwarded rather than deleted.
 %
+% FLUID PLACES (FSPN). A fluid place adds one coordinate, its level f, moved by
+% the FLOWS of the modes that run (kind 6 columns, deterministic) and by the
+% IMPULSES of the modes that fire (fluid entries of the firing columns, so
+% stochastic). Its two bounds are capacity rows of the same active set: the
+% capacity B throttles the inflow, and the EMPTY LEVEL -- a row token places
+% never needed, since their drain slows with the marking through min() -- gates
+% the outflow, so an empty place supplies no more than it receives. A guard
+% joins the inhibitor gates of THETA and a fluid rate dependence the firing
+% multiplier. The level inherits its fluctuation from the marking through the
+% drift Jacobian, so the Lyapunov solve runs on the span of the stochastic AND
+% the flow columns.
+%
+% A level pinned at a bound is the first-order answer, and it is degenerate for
+% the classical fluid buffer: a buffer whose mean drift is negative reads exactly
+% zero, while its true mean level is a fluctuation effect. With
+% options.config.fluid_boundary = 'diffusion' each pinned level is replaced by
+% the mean of a reflected Brownian motion on [0, B] whose drift is the
+% unthrottled mean drift and whose variance rate is the long-run variance of the
+% net inflow under the linear noise approximation (LOCAL_FLUID_DIFFUSION). The
+% refinement is reported, not fed back into the fixed point.
+%
 % Parameters:
 %   sn      - NetworkStruct holding Place and Transition nodes
-%   options - solver options; options.tol sets the Newton tolerance and
-%             options.config.dae_maxstate caps the simultaneous solve
+%   options - solver options; options.tol sets the Newton tolerance,
+%             options.config.dae_maxstate caps the simultaneous solve and
+%             options.config.fluid_boundary ('reflect' | 'diffusion') picks how
+%             a fluid level held at a bound is reported
 %
 % Returns:
 %   as SOLVER_FLUID_DAE, with MOMENTS.petri carrying the marking covariance,
@@ -85,7 +108,7 @@ K = sn.nclasses;
 
 [appl, why] = fluid_petri_applicable(sn, options);
 if ~appl
-    line_error(mfilename, sprintf('The fluid Petri route cannot solve this model: %s.', why));
+    line_error('LINE:unsupported:Transition', mfilename, sprintf('The fluid Petri route cannot solve this model: %s.', why));
 end
 
 terms = fluid_petri_terms(sn, options);
@@ -97,7 +120,7 @@ if isfield(options,'config') && isfield(options.config,'dae_maxstate') && ~isemp
     maxstate = options.config.dae_maxstate;
 end
 if n > maxstate
-    line_error(mfilename, sprintf(['The fluid Petri route solves a %d-unknown algebraic system with a ' ...
+    line_error('LINE:numerical:StateSpace', mfilename, sprintf(['The fluid Petri route solves a %d-unknown algebraic system with a ' ...
         'finite-difference Jacobian, above the limit of %d set by options.config.dae_maxstate. Raise that ' ...
         'limit, or use SolverSSA for a net of this size.'], n, maxstate));
 end
@@ -148,7 +171,10 @@ if isfield(options,'iter_max') && ~isempty(options.iter_max)
 end
 
 % -- steady state: one simultaneous algebraic solve per active set -----------
-active = zeros(0,1);
+% A FLUID BOUND IS READ OFF THE SEED. A level whose flows do not depend on it has
+% a constant column of drift, so a Newton step cannot move it onto a bound; the
+% seed has already run it there, and a bound it presses against is binding.
+active = local_fluid_seed_active(terms, con, x, seedLam);
 phi = zeros(nimm,1);
 nlatch = numel(terms.latchMode);
 mu = zeros(nlatch,1);
@@ -256,14 +282,17 @@ if isfinite(options.timespan(2))
 end
 
 % -- performance measures ----------------------------------------------------
-[QN, UN, RN, TN] = local_metrics(terms, x, r, M, K);
+[~, gN] = local_gains(con, active, zeta, n);
+fl = local_fluid_levels(terms, ctx, x, s2, phi, r, zeta, Sigma, options);
+[QN, UN, RN, TN] = local_metrics(terms, x, r, M, K, gN, fl);
 [QNt, UNt, TNt] = local_metrics_t(terms, xvec_t, s2, phit, M, K);
 
 xvec_it = {x};
 moments = struct();
 moments.Sigma = Sigma;
 moments.petri = local_report(terms, cons, con, imm, active, x, r, phi, zeta, Sigma);
-moments.QVar = local_qvar(terms, Sigma, M, K);
+moments.petri.fluid = fl;
+moments.QVar = local_qvar(terms, Sigma, M, K, fl);
 moments.QStd = sqrt(max(0, moments.QVar));
 moments.Sigmat = Sigmat;
 moments.tvar = tvar;
@@ -410,13 +439,10 @@ G = []; rout = []; Sigma = [];
 th = fluid_petri_theta(terms, x, s2);
 r = fluid_petri_rates(terms, x, s2, phi, mu, th);
 
-% the deposit gate of every binding capacity, as a product of fractions
-gain = ones(n,1);
-for k = 1:numel(ctx.active)
-    c = ctx.active(k);
-    gain(ctx.con.cover(c,:)) = gain(ctx.con.cover(c,:)) * zeta(k);
-end
-drift = ctx.Dn*r + gain .* (ctx.Dp*r);
+% the deposit gate of every binding capacity, and the withdrawal gate of every
+% binding empty level, as products of fractions
+[gP, gN] = local_gains(ctx.con, ctx.active, zeta, n);
+drift = gN .* (ctx.Dn*r) + gP .* (ctx.Dp*r);
 
 try
     A = fluid_petri_jacobian(terms, x, s2, phi, th);
@@ -476,6 +502,7 @@ function Sigma = local_sigma(terms, A, r, clampT)
 % -- the phase coordinates are solved exactly, in the drift.
 idx = terms.covIdx;
 Dc = terms.D(idx, terms.stochCol);
+Df = terms.D(idx, terms.flowCol);
 Am = A(idx,idx);
 if ~isempty(clampT)
     % BOTH the jump directions and the generator are reduced. FLUID_LYAPUNOV
@@ -483,16 +510,21 @@ if ~isempty(clampT)
     % the subspace but leave the generator's ORTHOGONAL component on it, which
     % is not the reduced dynamics when the reduction is oblique.
     Dc = clampT * Dc;
+    Df = clampT * Df;
     Am = clampT * Am;
 end
 Q = Dc * diag(r(terms.stochCol)) * Dc.';
-Sc = fluid_lyapunov(Am, Q, Dc);
+% A FLUID LEVEL FLUCTUATES THROUGH THE DRIFT, NOT THROUGH A JUMP OF ITS OWN: its
+% flows carry no noise, so range(Dc) alone would leave the level out of the
+% reachable subspace and report it as deterministic. The flow directions are
+% added to the basis, which is where the marking's fluctuation is carried to.
+Sc = fluid_lyapunov(Am, Q, [Dc, Df]);
 Sigma = zeros(terms.nstate);
 Sigma(idx,idx) = Sc;
 end
 
 % ---------------------------------------------------------------------------
-function [QN, UN, RN, TN] = local_metrics(terms, x, r, M, K)
+function [QN, UN, RN, TN] = local_metrics(terms, x, r, M, K, gN, fl)
 % The station table, in the conventions the exact SPN engines report.
 %
 % A PLACE IS AN INF STATION: its queue length is its mean token count and its
@@ -526,6 +558,29 @@ for ist = 1:M
     end
 end
 RN(TN > 0) = QN(TN > 0) ./ TN(TN > 0);
+% A FLUID PLACE reports its level in the first class column: QN is the mean
+% level (the reflected-diffusion one under fluid_boundary='diffusion'), UN the
+% fraction of a finite capacity it fills (the level itself when unbounded), and
+% TN the rate at which fluid LEAVES it, flows out plus negative impulses, gated
+% at the empty level, so that RN = QN/TN is the mean time a unit of fluid spends
+% in the place by Little's law.
+Dn = min(terms.D, 0);
+for q = 1:terms.nf
+    ist = terms.fluidStation(q);
+    slot = terms.fluidSlot(q);
+    QN(ist,1) = fl.level(q);
+    if isfinite(terms.fluidCap(q))
+        UN(ist,1) = fl.level(q) / terms.fluidCap(q);
+    else
+        UN(ist,1) = fl.level(q);
+    end
+    TN(ist,1) = -gN(slot) * (Dn(slot,:) * r);
+    if TN(ist,1) > 0
+        RN(ist,1) = QN(ist,1) / TN(ist,1);
+    else
+        RN(ist,1) = 0;
+    end
+end
 end
 
 % ---------------------------------------------------------------------------
@@ -552,6 +607,27 @@ for s = 1:terms.nm
     QNt{ist,k} = QNt{ist,k} + xt(:,s);
     UNt{ist,k} = QNt{ist,k};
 end
+% Along a trajectory the empty-level gate is read off the level itself: at an
+% empty place the outflow is cut to the inflow, which is the value the binding
+% multiplier takes at that instant.
+Dn = min(terms.D, 0);
+Dp = max(terms.D, 0);
+for q = 1:terms.nf
+    ist = terms.fluidStation(q);
+    slot = terms.fluidSlot(q);
+    lev = xt(:,slot);
+    QNt{ist,1} = lev;
+    if isfinite(terms.fluidCap(q))
+        UNt{ist,1} = lev / terms.fluidCap(q);
+    else
+        UNt{ist,1} = lev;
+    end
+    out = -(Rt * Dn(slot,:).');
+    in = Rt * Dp(slot,:).';
+    empty = lev <= GlobalConstants.CoarseTol * max(1, max(abs(lev)));
+    out(empty) = min(out(empty), in(empty));
+    TNt{ist,1} = out;
+end
 for ist = 1:M
     for k = 1:K
         e = terms.consumers{ist,k};
@@ -567,14 +643,17 @@ end
 end
 
 % ---------------------------------------------------------------------------
-function QVar = local_qvar(terms, Sigma, M, K) %#ok<INUSD>
+function QVar = local_qvar(terms, Sigma, M, K, fl) %#ok<INUSD>
 % The variance of each station-class token count, read off the marking
-% covariance.
+% covariance, and of each fluid level in its first class column.
 QVar = zeros(M,K);
 for s = 1:terms.nm
     ist = terms.coordStation(s);
     k = terms.coordClass(s);
     QVar(ist,k) = max(0, Sigma(s,s));
+end
+for q = 1:terms.nf
+    QVar(terms.fluidStation(q), 1) = fl.levelVar(q);
 end
 end
 
@@ -629,7 +708,7 @@ rmax = 0;
 for j = terms.timedIdx
     rmax = max(rmax, sum(terms.modes(j).d1));
 end
-for e = find(terms.evKind == 3).'
+for e = find(terms.evKind == 3 | terms.evKind == 6).'
     rmax = max(rmax, terms.rateBase(e));
 end
 if ~(rmax > 0)
@@ -637,7 +716,9 @@ if ~(rmax > 0)
 end
 Lam = min(GlobalConstants.Immediate, 1e4*rmax);
 
-mass = sum(terms.x0(1:terms.nm));
+% A fluid level has to reach its bound or its balance within the horizon too, so
+% its initial level and any finite capacity count as mass of the same units.
+mass = sum(terms.x0(1:terms.nm)) + sum(terms.fluidInit) + sum(terms.fluidCap(isfinite(terms.fluidCap)));
 T = 50*(mass + 1)/rmax;
 odeopt = odeset('AbsTol', GlobalConstants.FineTol, 'RelTol', GlobalConstants.CoarseTol, ...
     'NonNegative', 1:n);
@@ -660,7 +741,8 @@ function d = local_seed_drift(terms, x, Lam)
 % approximations of an algebraic constraint by a fast reaction, and both are
 % confined to the seed -- the answer is the algebraic solve.
 x = max(0, x);
-th = fluid_petri_theta(terms, x, zeros(terms.npair,1));
+% The inhibitor gate is smoothed here (see FLUID_PETRI_THETA): a hard step chatters.
+th = fluid_petri_theta(terms, x, zeros(terms.npair,1), GlobalConstants.CoarseTol);
 phi = zeros(numel(terms.immIdx),1);
 for k = 1:numel(terms.immIdx)
     j = terms.immIdx(k);
@@ -673,6 +755,14 @@ for q = 1:numel(terms.latchMode)
 end
 r = fluid_petri_rates(terms, x, [], phi, mu, th);
 d = terms.D * r;
+% A fluid level stops at its bounds: the flow that would carry it past the empty
+% level or the capacity is the part the binding multiplier would cut.
+for q = 1:terms.nf
+    slot = terms.fluidSlot(q);
+    if (x(slot) <= 0 && d(slot) < 0) || (x(slot) >= terms.fluidCap(q) && d(slot) > 0)
+        d(slot) = 0;
+    end
+end
 end
 
 % ---------------------------------------------------------------------------
@@ -732,6 +822,27 @@ end
 
 x0 = local_collapse(terms, imm, terms.x0);
 solver = options.odesolvers.daeSolver;
+
+% THE FLUID BOUNDS ARE RE-READ AT THE INITIAL LEVEL, not taken from the steady
+% state: a buffer that is empty in the long run may start full, and a bound row
+% the trajectory does not start on would pin the level to the wrong value. A
+% bound the initial level sits on starts binding unthrottled; the event function
+% releases it as soon as its multiplier asks for more than the full leg.
+zetass = zetass(:);
+keep = ~con.fluid(active);
+active = active(keep);
+zetass = zetass(keep);
+for q = 1:terms.nf
+    slot = terms.fluidSlot(q);
+    rows = find(con.fluid & con.cover(:,slot));
+    if x0(slot) <= 0
+        active(end+1,1) = rows(con.lower(rows)); %#ok<AGROW>
+        zetass(end+1,1) = 1; %#ok<AGROW>
+    elseif x0(slot) >= terms.fluidCap(q)
+        active(end+1,1) = rows(~con.lower(rows)); %#ok<AGROW>
+        zetass(end+1,1) = 1; %#ok<AGROW>
+    end
+end
 
 t = zeros(0,1); xt = zeros(0,n); phit = zeros(0,nimm);
 Sigmat = []; tvar = zeros(0,1);
@@ -820,7 +931,7 @@ if ni == 0
     return
 end
 for a = 1:nt
-    th = fluid_petri_theta(terms, xt(a,:)', zeros(terms.npair,1));
+    th = fluid_petri_theta(terms, xt(a,:)', zeros(terms.npair,1), GlobalConstants.CoarseTol);
     for k = 1:ni
         j = terms.immIdx(k);
         phit(a,k) = Lam * terms.modes(j).weight * th.theta(j);
@@ -879,14 +990,10 @@ x = z(1:n);
 phi = z(n+(1:nimm));
 mu = z(n+nimm+(1:nlatch));
 zeta = z(n+nimm+nlatch+(1:nact));
-th = fluid_petri_theta(terms, x, zeros(terms.npair,1));
+th = fluid_petri_theta(terms, x, zeros(terms.npair,1), 0, GlobalConstants.CoarseTol);
 r = fluid_petri_rates(terms, x, [], phi, mu, th);
-gain = ones(n,1);
-for k = 1:nact
-    c = ctx.active(k);
-    gain(ctx.con.cover(c,:)) = gain(ctx.con.cover(c,:)) * zeta(k);
-end
-drift = ctx.Dn*r + gain .* (ctx.Dp*r);
+[gP, gN] = local_gains(ctx.con, ctx.active, zeta, n);
+drift = gN .* (ctx.Dn*r) + gP .* (ctx.Dp*r);
 
 dz = drift;
 for p = imm.pins(:).'
@@ -1008,5 +1115,171 @@ if ~isempty(cand)
     imm.bind(cand(1)) = s;
     imm = fluid_petri_immediate(terms, x, imm);
     changed = true;
+end
+end
+
+% ---------------------------------------------------------------------------
+function [gP, gN] = local_gains(con, active, zeta, n)
+% The multipliers the binding rows put on the two legs of the drift. A capacity
+% row throttles the DEPOSIT leg of the coordinates it covers, an empty-level row
+% the WITHDRAWAL leg, each by the fraction zeta that keeps its place on the bound.
+gP = ones(n,1); gN = ones(n,1);
+for k = 1:numel(active)
+    c = active(k);
+    cov = con.cover(c,:).';
+    if con.lower(c)
+        gN(cov) = gN(cov) * zeta(k);
+    else
+        gP(cov) = gP(cov) * zeta(k);
+    end
+end
+end
+
+% ---------------------------------------------------------------------------
+function active = local_fluid_seed_active(terms, con, x, Lam)
+% The bound rows of the fluid places that the seed ended on, and the refusals of
+% the two passive levels no fixed point describes.
+%
+% A level that NOTHING READS (no guard, no fluid rate dependence) has a drift
+% column of zeros, so the algebraic solve cannot place it: it sits on a bound
+% when its drift points out of the interval, and otherwise it has no stationary
+% value at all -- it grows without limit under a positive drift and an infinite
+% capacity, and it wanders with no restoring force under a zero drift in the
+% interior. Both are refused by name rather than answered with the seed's end.
+active = zeros(0,1);
+if terms.nf == 0
+    return
+end
+d = local_seed_drift(terms, x, Lam);
+dfree = d;
+th = fluid_petri_theta(terms, max(0,x), zeros(terms.npair,1), GlobalConstants.CoarseTol);
+r = fluid_petri_rates(terms, max(0,x), [], zeros(numel(terms.immIdx),1), zeros(numel(terms.latchMode),1), th);
+dfree(terms.fluidSlot) = terms.D(terms.fluidSlot,:) * r;
+read = false(terms.nf,1);
+for j = 1:numel(terms.modes)
+    read = read | ismember(terms.fluidSlot(:), [terms.modes(j).guardSlot(:); terms.modes(j).fdepSlot(:)]);
+end
+for q = 1:terms.nf
+    slot = terms.fluidSlot(q);
+    cap = terms.fluidCap(q);
+    scale = max([1, abs(dfree(slot)), max(abs(terms.rateBase))]);
+    tolx = GlobalConstants.CoarseTol * max(1, min(cap, max(abs(x(slot)), 1)));
+    told = GlobalConstants.CoarseTol * scale;
+    name = terms.fluidName{q};
+    rows = find(con.fluid & con.cover(:,slot));
+    if x(slot) <= tolx && dfree(slot) <= told
+        active(end+1,1) = rows(con.lower(rows)); %#ok<AGROW>
+    elseif isfinite(cap) && x(slot) >= cap - tolx && dfree(slot) >= -told
+        active(end+1,1) = rows(~con.lower(rows)); %#ok<AGROW>
+    elseif ~read(q)
+        if ~isfinite(cap) && dfree(slot) > told
+            line_error(mfilename, sprintf(['Fluid place %s has a positive mean drift (%g) and no capacity, so its ' ...
+                'level grows without bound and has no steady state. Give it a capacity with setFluidCapacity.'], ...
+                name, dfree(slot)));
+        elseif abs(dfree(slot)) <= told
+            line_error(mfilename, sprintf(['Fluid place %s has a zero mean drift and nothing reads its level, so ' ...
+                'its stationary level is undetermined (the level is null recurrent).'], name));
+        end
+    end
+end
+end
+
+% ---------------------------------------------------------------------------
+function fl = local_fluid_levels(terms, ctx, x, s2, phi, r, zeta, Sigma, options) %#ok<INUSD>
+% The reported level of every fluid place.
+%
+% Under 'reflect' (the default) it is the fixed point: a level on a bound is the
+% bound. Under 'diffusion' a level on a bound is replaced by the stationary mean
+% of a Brownian motion reflected on [0, B], with the drift mu the level would
+% have without the bound and the variance rate sigma2 of its net inflow. The
+% inflow fluctuates through its impulses (the jumps delta) and through the
+% marking that drives its flows (gradient g), and the long-run variance rate of
+% that integrated linear-noise process is
+%
+%   sigma2 = (delta - g W) diag(r) (delta - g W)',   W = V (V' A V)^-1 V' Dc
+%
+% on the span V of the stochastic jumps Dc of the marking. With kappa = 2 mu /
+% sigma2 the reflected law is exponential on [0, B]:
+%
+%   E = B / (1 - exp(-kappa B)) - 1/kappa
+%   Var = 1/kappa^2 - B^2 / (4 sinh^2(kappa B / 2))
+%
+% and E = -1/kappa, Var = 1/kappa^2 when B = Inf.
+mode = 'reflect';
+if isfield(options,'config') && isfield(options.config,'fluid_boundary') && ~isempty(options.config.fluid_boundary)
+    mode = lower(char(options.config.fluid_boundary));
+end
+if ~any(strcmp(mode, {'reflect','diffusion'}))
+    line_error('LINE:input:ConfigInvalid', mfilename, sprintf('options.config.fluid_boundary must be ''reflect'' or ''diffusion'', got ''%s''.', mode));
+end
+nf = terms.nf;
+fl = struct('names', {terms.fluidName(:)}, 'level', zeros(nf,1), 'levelVar', zeros(nf,1), ...
+    'drift', zeros(nf,1), 'sigma2', zeros(nf,1), 'bound', zeros(nf,1), 'boundary', mode);
+if nf == 0
+    return
+end
+con = ctx.con;
+for q = 1:nf
+    slot = terms.fluidSlot(q);
+    fl.level(q) = x(slot);
+    fl.levelVar(q) = max(0, Sigma(slot,slot));
+    fl.drift(q) = terms.D(slot,:) * r;
+    for k = 1:numel(ctx.active)
+        c = ctx.active(k);
+        if con.fluid(c) && con.cover(c,slot)
+            fl.bound(q) = 1 - 2*con.lower(c);
+        end
+    end
+end
+if ~strcmp(mode, 'diffusion') || ~any(fl.bound ~= 0)
+    return
+end
+
+% the marking that drives the flows, reduced as the covariance is, but with the
+% fluid bounds left out: they are what the refinement replaces
+th = fluid_petri_theta(terms, x, s2);
+A = fluid_petri_jacobian(terms, x, s2, phi, th);
+tokact = ctx.active(~con.fluid(ctx.active));
+T = local_clamp_tangent(terms, ctx.imm, con, tokact, th);
+if isempty(T)
+    T = eye(numel(terms.covIdx));
+end
+tok = setdiff(terms.covIdx(:), terms.fluidSlot(:));
+Ttok = T(tok,tok);
+Dc = Ttok * terms.D(tok, terms.stochCol);
+Ar = Ttok * A(tok,tok);
+V = orth(Dc);
+rs = r(terms.stochCol);
+for q = find(fl.bound(:) ~= 0).'
+    slot = terms.fluidSlot(q);
+    delta = terms.D(slot, terms.stochCol);
+    if isempty(V)
+        h = delta;
+    else
+        g = A(slot, tok);
+        W = V * ((V' * Ar * V) \ (V' * Dc));
+        h = delta - g * W;
+    end
+    sig2 = h * (rs(:) .* h(:));
+    fl.sigma2(q) = sig2;
+    mu = fl.drift(q);
+    B = terms.fluidCap(q);
+    if ~(sig2 > GlobalConstants.Zero)
+        continue
+    end
+    kappa = 2*mu/sig2;
+    if ~isfinite(B)
+        if kappa >= 0
+            continue
+        end
+        fl.level(q) = -1/kappa;
+        fl.levelVar(q) = 1/kappa^2;
+    elseif abs(kappa*B) < 1e-8
+        fl.level(q) = B/2;
+        fl.levelVar(q) = B^2/12;
+    else
+        fl.level(q) = B/(-expm1(-kappa*B)) - 1/kappa;
+        fl.levelVar(q) = max(0, 1/kappa^2 - B^2/(4*sinh(kappa*B/2)^2));
+    end
 end
 end

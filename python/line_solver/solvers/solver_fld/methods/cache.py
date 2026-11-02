@@ -135,8 +135,8 @@ class CacheMethod:
                     hit_prob = hit_prob_refined
                     miss_prob = miss_prob_refined
                     V = V_corr
-                except Exception:
-                    pass  # Fall back to plain mean field
+                except (ValueError, np.linalg.LinAlgError):
+                    pass  # singular reduced Jacobian: fall back to plain mean field
 
                 # Store actual hit/miss probabilities in the cache node param
                 if not hasattr(param, 'actualhitprob') or param.actualhitprob is None:

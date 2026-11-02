@@ -51,7 +51,7 @@ rho = lambda / mu;
 % as long as lambda and mu are positive, but rho < 1 is still required
 % for meaningful queueing analysis)
 if rho >= 1
-    line_error(mfilename, 'System unstable: rho = lambda/mu = %.4f >= 1', rho);
+    line_error('LINE:numerical:Instability', mfilename, 'System unstable: rho = lambda/mu = %.4f >= 1', rho);
 end
 
 % Mean AoI for preemptive LCFS (Proposition 3 / Section IV)

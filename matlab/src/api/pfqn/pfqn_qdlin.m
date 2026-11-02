@@ -108,7 +108,7 @@ if length(N) ~= K
     line_error(mfilename,'the population vector must have one entry per class');
 end
 if any(isinf(N))
-    line_error(mfilename,'an infinite population is not supported, closed classes only');
+    line_error('LINE:unsupported:OpenClass', mfilename,'an infinite population is not supported, closed classes only');
 end
 if length(Z) ~= K
     line_error(mfilename,'the think-time vector must have one entry per class');

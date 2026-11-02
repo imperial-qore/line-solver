@@ -68,7 +68,7 @@ public final class Cache_miss_rmf {
         }
         double[] p = new double[n];
         for (int i = 0; i < n; i++) {
-            p[i] = sumLam > 0 ? lamI[i] / sumLam : 0.0;
+            p[i] = lamI[i] / sumLam; // NaN when all rates vanish, as MATLAB p = lam_i / sum(lam_i)
         }
 
         int[] mi = new int[h];
@@ -77,6 +77,7 @@ public final class Cache_miss_rmf {
         }
 
         CacheRMF rmf = new CacheRMF(p, mi);
+        Matrix Wcov = null;
 
         // A non-default access graph modulates admission (row 0) and promotion
         // (row 1+i) per item; the general drift honours it with the plain
@@ -107,6 +108,27 @@ public final class Cache_miss_rmf {
                 }
             } catch (RuntimeException e) {
                 // keep plain mean field
+            }
+            // Stationary LNA covariance of the SAME process (MATLAB Wcov); absent
+            // when the fixed point has no stationary covariance.
+            try {
+                double[][] W = rmf.lnaCovariance(xss);
+                if (W != null) {
+                    boolean finite = true;
+                    for (int r = 0; r < W.length && finite; r++) {
+                        for (int c = 0; c < W[r].length; c++) {
+                            if (!Double.isFinite(W[r][c])) {
+                                finite = false;
+                                break;
+                            }
+                        }
+                    }
+                    if (finite) {
+                        Wcov = new Matrix(W);
+                    }
+                }
+            } catch (RuntimeException e) {
+                // no stationary covariance at this fixed point; the mean stands
             }
         }
 
@@ -145,7 +167,7 @@ public final class Cache_miss_rmf {
         }
 
         double M = MI.elementSum();
-        return new CacheMissFpiResult(M, MU, MI, pi0, xssM);
+        return new CacheMissFpiResult(M, MU, MI, pi0, xssM, Wcov);
     }
 
     /**
@@ -294,7 +316,7 @@ public final class Cache_miss_rmf {
         }
         double[] p = new double[n];
         for (int i = 0; i < n; i++) {
-            p[i] = sumLam > 0 ? lamI[i] / sumLam : 0.0;
+            p[i] = lamI[i] / sumLam; // NaN when all rates vanish, as MATLAB
         }
 
         int[] mi = new int[h];
@@ -310,6 +332,100 @@ public final class Cache_miss_rmf {
         Object[] traj = rmf.driftTrajectory(time, nPoints, xinit);
         double[] T = (double[]) traj[0];
         double[][] X = (double[][]) traj[1]; // nPoints x dim
+        return tranFromTrajectory(rmf, lambdaCache, T, X, n, h, u, time, clk);
+    }
+
+    /**
+     * MATLAB-style transient: {@code tspan = [t0, t1]} integrated with adaptive
+     * output (or a longer {@code tspan} returned at exactly those instants), via
+     * {@link CacheSojourn#cache_sojourn_ode} with the same drift the fixed point
+     * uses and the MATLAB {@code odeset('AbsTol',1e-10,'RelTol',1e-8)}. With a
+     * non-null {@code clk} the result also carries the clock-weighted average
+     * {@code sj} of the window, as the MATLAB {@code wgen} path.
+     */
+    public static CacheMissRmfTranResult cache_miss_rmf_tran(Matrix gamma, Matrix m, Matrix[] lambdaCache,
+                                                             double[] tspan, double[] xinit,
+                                                             Matrix[][] accost, CacheSojourn.Clock clk) {
+        int u = lambdaCache.length;
+        int n = lambdaCache[0].getNumRows();
+        int h = m.length();
+
+        double[] lamI = new double[n];
+        for (int v = 0; v < u; v++) {
+            for (int i = 0; i < n; i++) {
+                double val = lambdaCache[v].get(i, 0);
+                if (Double.isFinite(val)) {
+                    lamI[i] += val;
+                }
+            }
+        }
+        double sumLam = 0.0;
+        for (int i = 0; i < n; i++) {
+            sumLam += lamI[i];
+        }
+        double[] p = new double[n];
+        for (int i = 0; i < n; i++) {
+            p[i] = lamI[i] / sumLam;
+        }
+        int[] mi = new int[h];
+        for (int k = 0; k < h; k++) {
+            mi[k] = (int) Math.round(m.get(k));
+        }
+        final CacheRMF rmf = new CacheRMF(p, mi);
+        double[][][] G = buildItemGraphs(accost, lambdaCache, n, h);
+        if (G != null) {
+            rmf.setItemGraph(G);
+        }
+        CacheSojourn.Drift drift = new CacheSojourn.Drift() {
+            public double[] apply(double[] x) {
+                return rmf.activeDrift(x);
+            }
+        };
+        int dim = n * (h + 1);
+        double[] x0 = new double[dim];
+        if (xinit != null) {
+            System.arraycopy(xinit, 0, x0, 0, dim);
+        } else {
+            // default: first m(1) items in list 1, next m(2) in list 2, ..., rest outside
+            int objIdx = 0;
+            for (int k = 0; k < h; k++) {
+                for (int cnt = 0; cnt < mi[k]; cnt++) {
+                    if (objIdx < n) {
+                        x0[rmf.index(objIdx, k + 1)] = 1.0;
+                        objIdx++;
+                    }
+                }
+            }
+            for (int i = objIdx; i < n; i++) {
+                x0[rmf.index(i, 0)] = 1.0;
+            }
+        }
+        CacheSojourn.OdeResult ode = CacheSojourn.cache_sojourn_ode(drift, tspan, x0, clk, 1e-8, 1e-10);
+        int nt = ode.tout.length;
+        double[][] X = new double[nt][dim];
+        for (int t = 0; t < nt; t++) {
+            for (int d = 0; d < dim; d++) {
+                X[t][d] = ode.xtraj[d][t];
+            }
+        }
+        CacheMissRmfTranResult res = tranFromTrajectory(rmf, lambdaCache, ode.tout, X, n, h, u, Double.NaN, null);
+        if (ode.sj != null) {
+            res.sojourn = ode.sj;
+            if (res.sojourn.xbar != null) {
+                double[] pbar = new double[n];
+                for (int i = 0; i < n; i++) {
+                    pbar[i] = Math.min(1.0, Math.max(0.0, res.sojourn.xbar[rmf.index(i, 0)]));
+                }
+                res.sojourn.MU = CacheSojourn.missRate(lambdaCache, pbar);
+            }
+        }
+        return res;
+    }
+
+    /** pi0_t / MU_t / xtraj of a trajectory (nt x dim), plus the clock average when {@code clk} is given. */
+    private static CacheMissRmfTranResult tranFromTrajectory(final CacheRMF rmf, Matrix[] lambdaCache,
+                                                             double[] T, double[][] X, int n, int h, int u,
+                                                             double time, CacheSojourn.Clock clk) {
         int nt = T.length;
         int dim = n * (h + 1);
 

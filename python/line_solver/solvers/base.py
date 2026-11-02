@@ -9,11 +9,14 @@ The class hierarchy mirrors the JAR implementation:
 """
 
 import functools
+import inspect
+import re
 from typing import Dict, List, Optional
 
 import numpy as np
 
 from ..api.io.logging import line_warning, LineError
+from line_solver.api.io.errors import LineInputError, LineInternalError, LineNumericalError, LineUnsupportedError, LineUnsupportedValueError, LineNumericalValueError
 
 
 def method_label(requested, resolved):
@@ -31,9 +34,203 @@ def method_label(requested, resolved):
 
 # The columns every average table carries, in the reference's own order.
 AVG_TABLE_METRICS = ('QLen', 'Util', 'RespT', 'ResidT', 'ArvR', 'Tput')
+_AVG_TABLE_METRIC_SET = frozenset(AVG_TABLE_METRICS)
 
 # A metric sum at or below this is numerical noise, not a visit.
 AVG_TABLE_ROW_TOL = 1e-14
+
+_FAST_DF_INIT = False
+_FAST_DF_OK = False
+_FAST_BP0 = None
+_FAST_BP1 = None
+_FAST_BP_NUM = None
+_FAST_SDTYPE = None
+_FAST_USE_STRING_ARRAY = False
+_FAST_NEW_BLOCK_2D = None
+_FAST_BLOCK_MGR = None
+_FAST_STRING_ARRAY = None
+_FAST_COL_INDEX_CACHE = {}
+
+
+def _init_fast_df():
+    global _FAST_DF_INIT, _FAST_DF_OK, _FAST_BP0, _FAST_BP1, _FAST_BP_NUM
+    global _FAST_SDTYPE, _FAST_USE_STRING_ARRAY, _FAST_NEW_BLOCK_2D, _FAST_BLOCK_MGR, _FAST_STRING_ARRAY
+    _FAST_DF_INIT = True
+    try:
+        import pandas as pd
+        from pandas._libs.internals import BlockPlacement
+        from pandas.core.internals.blocks import new_block_2d
+        from pandas.core.internals.managers import BlockManager
+        from pandas.core.arrays.string_ import StringArray, StringDtype
+        _FAST_BP0 = BlockPlacement(slice(0, 1))
+        _FAST_BP1 = BlockPlacement(slice(1, 2))
+        _FAST_BP_NUM = BlockPlacement(slice(2, 8))
+        _FAST_SDTYPE = pd.Series(['a']).dtype
+        _FAST_USE_STRING_ARRAY = (
+            isinstance(_FAST_SDTYPE, StringDtype)
+            and getattr(_FAST_SDTYPE, 'storage', None) == 'python'
+        )
+        _FAST_NEW_BLOCK_2D = new_block_2d
+        _FAST_BLOCK_MGR = BlockManager
+        _FAST_STRING_ARRAY = StringArray
+        _FAST_DF_OK = True
+    except Exception:
+        _FAST_DF_OK = False
+
+
+def _fast_two_str_six_float_df(col0_name, st_col, col1_name, cl_col, q, u, r, w, a, t):
+    import pandas as pd
+    if not _FAST_DF_INIT:
+        _init_fast_df()
+    if _FAST_DF_OK:
+        try:
+            key = (col0_name, col1_name)
+            cols = _FAST_COL_INDEX_CACHE.get(key)
+            if cols is None:
+                cols = pd.Index([col0_name, col1_name, 'QLen', 'Util', 'RespT', 'ResidT', 'ArvR', 'Tput'])
+                _FAST_COL_INDEX_CACHE[key] = cols
+            n = len(q)
+            idx = pd.RangeIndex(0, n, 1)
+            a0 = np.empty(n, dtype=object)
+            a0[:] = st_col
+            a1 = np.empty(n, dtype=object)
+            a1[:] = cl_col
+            if _FAST_USE_STRING_ARRAY:
+                s0 = _FAST_STRING_ARRAY._simple_new(a0, _FAST_SDTYPE)
+                s1 = _FAST_STRING_ARRAY._simple_new(a1, _FAST_SDTYPE)
+            else:
+                s0 = a0.reshape(1, n)
+                s1 = a1.reshape(1, n)
+            b0 = _FAST_NEW_BLOCK_2D(s0, placement=_FAST_BP0)
+            b1 = _FAST_NEW_BLOCK_2D(s1, placement=_FAST_BP1)
+            num_2d = np.vstack((
+                np.asarray(q, dtype=np.float64),
+                np.asarray(u, dtype=np.float64),
+                np.asarray(r, dtype=np.float64),
+                np.asarray(w, dtype=np.float64),
+                np.asarray(a, dtype=np.float64),
+                np.asarray(t, dtype=np.float64),
+            ))
+            b_num = _FAST_NEW_BLOCK_2D(num_2d, placement=_FAST_BP_NUM)
+            mgr = _FAST_BLOCK_MGR((b0, b1, b_num), [cols, idx])
+            return pd.DataFrame._from_mgr(mgr, axes=[cols, idx])
+        except Exception:
+            pass
+    return pd.DataFrame({
+        col0_name: st_col,
+        col1_name: cl_col,
+        'QLen': np.asarray(q, dtype=np.float64),
+        'Util': np.asarray(u, dtype=np.float64),
+        'RespT': np.asarray(r, dtype=np.float64),
+        'ResidT': np.asarray(w, dtype=np.float64),
+        'ArvR': np.asarray(a, dtype=np.float64),
+        'Tput': np.asarray(t, dtype=np.float64),
+    })
+
+
+def build_avg_table(col0_vals, col1_vals, qlen, util, respt, residt, arvr, tput,
+                    col0_name='Station', col1_name='JobClass',
+                    drop_empty=True, tol=AVG_TABLE_ROW_TOL, expand_grid=True):
+    """Build an 8-column average metrics DataFrame directly from NumPy arrays."""
+    import pandas as pd
+    q = np.asarray(qlen, dtype=np.float64).ravel()
+    u = np.asarray(util, dtype=np.float64).ravel()
+    r = np.asarray(respt, dtype=np.float64).ravel()
+    w = np.asarray(residt, dtype=np.float64).ravel()
+    a = np.asarray(arvr, dtype=np.float64).ravel()
+    t = np.asarray(tput, dtype=np.float64).ravel()
+
+    if expand_grid:
+        M = len(col0_vals)
+        K = len(col1_vals)
+        if M == 0 or K == 0 or q.size == 0:
+            return pd.DataFrame()
+        col0_list = [str(s) for s in col0_vals]
+        col1_list = [str(c) for c in col1_vals]
+        if drop_empty:
+            row_sum = np.abs(q) + np.abs(u) + np.abs(r) + np.abs(w) + np.abs(a) + np.abs(t)
+            if np.isnan(row_sum).any():
+                row_sum = (np.nan_to_num(np.abs(q), nan=0.0) +
+                           np.nan_to_num(np.abs(u), nan=0.0) +
+                           np.nan_to_num(np.abs(r), nan=0.0) +
+                           np.nan_to_num(np.abs(w), nan=0.0) +
+                           np.nan_to_num(np.abs(a), nan=0.0) +
+                           np.nan_to_num(np.abs(t), nan=0.0))
+            keep = row_sum > tol
+            if keep.all():
+                st_col = [s for s in col0_list for _ in range(K)]
+                cl_col = col1_list * M
+            else:
+                idx = np.flatnonzero(keep)
+                st_col = [col0_list[k // K] for k in idx]
+                cl_col = [col1_list[k % K] for k in idx]
+                q, u, r, w, a, t = q[idx], u[idx], r[idx], w[idx], a[idx], t[idx]
+        else:
+            st_col = [s for s in col0_list for _ in range(K)]
+            cl_col = col1_list * M
+    else:
+        if len(col0_vals) == 0:
+            return pd.DataFrame()
+        st_col = [str(s) for s in col0_vals]
+        cl_col = [str(c) for c in col1_vals]
+        if drop_empty:
+            row_sum = np.abs(q) + np.abs(u) + np.abs(r) + np.abs(w) + np.abs(a) + np.abs(t)
+            if np.isnan(row_sum).any():
+                row_sum = (np.nan_to_num(np.abs(q), nan=0.0) +
+                           np.nan_to_num(np.abs(u), nan=0.0) +
+                           np.nan_to_num(np.abs(r), nan=0.0) +
+                           np.nan_to_num(np.abs(w), nan=0.0) +
+                           np.nan_to_num(np.abs(a), nan=0.0) +
+                           np.nan_to_num(np.abs(t), nan=0.0))
+            keep = row_sum > tol
+            if not keep.all():
+                idx = np.flatnonzero(keep)
+                st_col = [st_col[k] for k in idx]
+                cl_col = [cl_col[k] for k in idx]
+                q, u, r, w, a, t = q[idx], u[idx], r[idx], w[idx], a[idx], t[idx]
+
+    return _fast_two_str_six_float_df(col0_name, st_col, col1_name, cl_col, q, u, r, w, a, t)
+
+
+def build_node_avg_table(sn, class_names, QNn, UNn, RNn, WNn, ANn, TNn, hidden=None):
+    """Build node-level average metrics DataFrame with zero/hidden row filtering."""
+    import pandas as pd
+    nnodes = int(sn.nnodes)
+    nclasses = int(sn.nclasses)
+    if nnodes == 0 or nclasses == 0:
+        return pd.DataFrame()
+    nodenames = list(sn.nodenames) if hasattr(sn, 'nodenames') and sn.nodenames else []
+    node_labels = [str(nodenames[i]) if i < len(nodenames) else f'Node{i}' for i in range(nnodes)]
+    class_labels = [str(class_names[r]) if r < len(class_names) else f'Class{r}' for r in range(nclasses)]
+
+    Q = np.asarray(QNn, dtype=np.float64)[:nnodes, :nclasses]
+    U = np.asarray(UNn, dtype=np.float64)[:nnodes, :nclasses]
+    R = np.asarray(RNn, dtype=np.float64)[:nnodes, :nclasses]
+    W = np.asarray(WNn, dtype=np.float64)[:nnodes, :nclasses]
+    A = np.asarray(ANn, dtype=np.float64)[:nnodes, :nclasses]
+    T = np.asarray(TNn, dtype=np.float64)[:nnodes, :nclasses]
+
+    keep = ~((np.abs(Q) < 1e-10) & (np.abs(U) < 1e-10) &
+             (np.abs(R) < 1e-10) & (np.abs(A) < 1e-10) & (np.abs(T) < 1e-10))
+    if hidden:
+        for r in hidden:
+            if 0 <= r < nclasses:
+                keep[:, r] = False
+
+    if not keep.any():
+        return pd.DataFrame()
+
+    if keep.all():
+        st_col = [s for s in node_labels for _ in range(nclasses)]
+        cl_col = class_labels * nnodes
+        q, u, r, w, a, t = Q.ravel(), U.ravel(), R.ravel(), W.ravel(), A.ravel(), T.ravel()
+    else:
+        idx_i, idx_r = np.nonzero(keep)
+        st_col = [node_labels[i] for i in idx_i]
+        cl_col = [class_labels[k] for k in idx_r]
+        q, u, r, w, a, t = Q[idx_i, idx_r], U[idx_i, idx_r], R[idx_i, idx_r], W[idx_i, idx_r], A[idx_i, idx_r], T[idx_i, idx_r]
+
+    return _fast_two_str_six_float_df('Node', st_col, 'JobClass', cl_col, q, u, r, w, a, t)
 
 
 def avg_table_drop_empty_rows(df, tol=AVG_TABLE_ROW_TOL):
@@ -58,11 +255,34 @@ def avg_table_drop_empty_rows(df, tol=AVG_TABLE_ROW_TOL):
     """
     if df is None or len(df) == 0:
         return df
-    cols = [c for c in AVG_TABLE_METRICS if c in df.columns]
-    if not cols:
+    import pandas as pd
+    df_cols = df.columns
+    get_arr = getattr(df, '_get_column_array', None)
+    arrs = []
+    if get_arr is not None:
+        for i, c in enumerate(df_cols):
+            if c in _AVG_TABLE_METRIC_SET:
+                arrs.append(np.asarray(get_arr(i), dtype=float))
+    else:
+        for c in AVG_TABLE_METRICS:
+            if c in df_cols:
+                arrs.append(np.asarray(df[c], dtype=float))
+    if not arrs:
         return df
-    keep = df[cols].abs().sum(axis=1) > tol
-    return df.loc[keep].reset_index(drop=True)
+    row_sum = np.abs(arrs[0])
+    for a in arrs[1:]:
+        row_sum = row_sum + np.abs(a)
+    if np.isnan(row_sum).any():
+        row_sum = np.nan_to_num(np.abs(arrs[0]), nan=0.0)
+        for a in arrs[1:]:
+            row_sum = row_sum + np.nan_to_num(np.abs(a), nan=0.0)
+    keep = row_sum > tol
+    if keep.all():
+        idx = df.index
+        if isinstance(idx, pd.RangeIndex) and idx.start == 0 and idx.step == 1:
+            return df
+        return df.reset_index(drop=True)
+    return df.iloc[keep].reset_index(drop=True)
 
 
 # Method classification printed in the banner as '<accuracy>, <randomness>'.
@@ -94,7 +314,7 @@ def _register(tokens, kind):
 
 # product-form evaluation and the exact single-queue closed forms
 _register(('exact', 'mva', 'mvac', 'recal', 'conv', 'ca', 'comom', 'comomld',
-           'rd', 'nrp', 'nrl', 'nre', 'clw', 'gleint', 'mmint2', 'lcfsqn.ca',
+           'gld', 'clw', 'gleint', 'mmint2', 'lcfsqn.ca',
            'rgf', 'dnc', 'ger', 'nintmva', 'nc.oi.exact', 'divdiff',
            'sdr', 'sdr.mva'), _EXACT_DET)
 # mixed open/closed limited load dependence: the Bruell-Balbo-Afshari
@@ -124,14 +344,15 @@ _register(('amva', 'bs', 'aql', 'qsa', 'lin', 'gflin', 'egflin', 'dmlin', 'qd',
            'qdlin', 'qdaql', 'qli', 'fli', 'ab', 'schmidt', 'schmidt-ext',
            'schmidtext', 'sqni', 'sum', 'esum', 'cl', 'chandy-lakshmi',
            'shadow', 'seidmann', 'linearizerms', 'conway', 'rolia', 'zhou',
-           'suri', 'reiser.ms', 'chow', 'marie', 'sqd', 'interp', 'highvar',
+           'suri', 'reiser.ms', 'chow', 'marie', 'sqd', 'mvablo', 'interp', 'highvar',
            'lcp', 'pamb', 'pami', 'pamt', 'clust',
            'balanced', 'tay', 'scat'), _APPROX_DET)
 # open-network decomposition and general-service closed forms
 _register(('qna', 'rqna', 'gig1', 'gigk', 'klb', 'kraemer', 'mg1k',
            'mm1k.approx'), _APPROX_DET)
 # asymptotic expansions, entropy and fixed-point methods
-_register(('le', 'ble', 'aghq', 'cub', 'kt', 'bkt', 'lekt', 'pana', 'panald', 'mem', 'mem.blocking',
+# nrl/nrp (Laplace), nre (Edgeworth) and the RD heuristic approximate the integral
+_register(('rd', 'nrp', 'nrl', 'nre', 'le', 'ble', 'aghq', 'cub', 'kt', 'bkt', 'lekt', 'nc.pana', 'panald', 'mem', 'mem.blocking',
            'gm', 'erlangfp', 'lossn.erlangfp', 'propfair', 'fpi', 'spm', 'spm.size',
            'ttl'),
           _APPROX_DET)
@@ -139,14 +360,18 @@ _register(('le', 'ble', 'aghq', 'cub', 'kt', 'bkt', 'lekt', 'pana', 'panald', 'm
 _register(('oi', 'balancedfairness', 'stationtime'), _APPROX_DET)
 # mean-field, diffusion and ODE methods
 _register(('fld', 'fluid', 'matrix', 'closing', 'statedep', 'softmin',
-           'pnorm', 'mfq', 'rmf', 'tbi', 'diffusion', 'kp'), _APPROX_DET)
+           'pnorm', 'mfq', 'rmf', 'tbi', 'kp'), _APPROX_DET)
 # phase-type network decomposition
 _register(('mam', 'dec', 'mna', 'inap', 'inaprc', 'inapinf', 'ldqbd', 'qbd',
            'qiu', 'cdf', 'reneging', 'retrial'), _APPROX_DET)
+# synchronous approximation: one-sided by construction, but proven only without
+# losses, so it is not labelled a formal bound
+_register(('sync',), _APPROX_DET)
 # layered and environment decomposition
 _register(('ln', 'ln.mva', 'layers', 'ln.dec', 'enhanced', 'ln.fld', 'moment3',
            'lqns', 'srvn', 'lqns.default', 'exactmva', 'srvn.exactmva', 'qns',
            'env', 'env.blend', 'blend', 'blending', 'mean', 'meancov', 'env.meancov',
+           'smp', 'env.smp', 'occupation', 'env.occupation',
            'dec.avg'), _APPROX_DET)
 _register(('jmva.amva', 'jmva.chow', 'jmva.bs', 'jmva.aql', 'jmva.lin',
            'jmva.dmlin'), _APPROX_DET)
@@ -169,6 +394,8 @@ _register(('mci', 'imci', 'amci', 'lhsmci', 'ls', 'is', 'sampling',
            'lossn.mci'), _APPROX_RND)
 # Markov chain Monte Carlo on the regularized network (Chen-O'Cinneide)
 _register(('mcmc', 'nc.mcmc'), _APPROX_RND)
+# Euler-Maruyama diffusion draws a seeded Gaussian stream
+_register(('diffusion',), _APPROX_RND)
 # the approximate sampler stops before coalescence
 _register(('cftp.approx',), _APPROX_RND)
 
@@ -382,6 +609,7 @@ class SolverFeatureSet:
         'Linkage',
         'Enabling',
         'Inhibiting',
+        'FluidPlace',
         'Timing',
         'Firing',
         'Storage',
@@ -660,6 +888,62 @@ class SolverFeatureSet:
     setFalse = set_false
 
 
+_FEATURE_REASON = re.compile(r'\(feature: ([A-Za-z][A-Za-z0-9_]*)')
+
+
+def cdf_cell(rd, nstations, nclasses):
+    """The ONE return shape of every CDF getter, MATLAB's: ``RD[i][r]`` is an
+    (n, 2) array whose columns are [F, t], or None where no law is defined.
+
+    It accepts that shape unchanged, and converts the flat list of
+    {'station', 'class' (both 1-based), 't', 'p'} records the analytical
+    producers and the JAR/C++ bridges build internally.
+    """
+    if isinstance(rd, list) and rd and not isinstance(rd[0], dict):
+        return rd
+    if not rd:
+        return []  # no law at all (e.g. a topology the analysis does not cover)
+    RD = [[None for _ in range(nclasses)] for _ in range(nstations)]
+    for e in rd or []:
+        i, r = int(e['station']) - 1, int(e['class']) - 1
+        if 0 <= i < nstations and 0 <= r < nclasses:
+            RD[i][r] = np.column_stack([np.ravel(np.asarray(e['p'], dtype=float)),
+                                        np.ravel(np.asarray(e['t'], dtype=float))])
+    return RD
+
+
+def solver_cdf_cell(solver, rd):
+    """``cdf_cell`` sized by the solver's model (stations x classes)."""
+    sn = getattr(solver, '_sn', None) or getattr(solver, 'sn', None)
+    if sn is None:
+        sn = solver.model.get_struct()
+    return cdf_cell(rd, int(sn.nstations), int(sn.nclasses))
+
+
+def cdf_cells(RD):
+    """Yield (i, r, F, t) (0-based indices) for every defined entry of a CDF cell."""
+    for i, row in enumerate(RD or []):
+        for r, cell in enumerate(row or []):
+            if cell is None:
+                continue
+            arr = np.asarray(cell, dtype=float)
+            if arr.ndim != 2 or arr.shape[0] == 0:
+                continue
+            yield i, r, arr[:, 0], arr[:, 1]
+
+
+def feature_refusal_id(reason) -> str:
+    """The vocabulary id of a FeatureSet-gate refusal.
+
+    ``LINE:unsupported:<first unsupported feature>`` when the reason is the one
+    :meth:`SolverFeatureSet.supports_with_reason` writes, whose list follows FIELDS
+    order; a structural reason from a ``supportsModelMethod`` override names no
+    feature and gets ``LINE:unsupported:Structure``.
+    """
+    m = _FEATURE_REASON.search(str(reason or ''))
+    return 'LINE:unsupported:%s' % (m.group(1) if m else 'Structure')
+
+
 def supports_via_featureset(solver_cls, model) -> bool:
     """Gate a model's used language features against a solver's feature set.
 
@@ -696,11 +980,96 @@ def supports_via_featureset(solver_cls, model) -> bool:
         if nstations is None or nclasses is None:
             return False
         return nstations > 0 and nclasses > 0
-    except Exception:
+    except (TypeError, ValueError):  # counts not comparable numbers
         return False
 
 
 from .._aliasing import alias_getattr as _snake_camel_getattr  # noqa: E402
+from collections import namedtuple as _namedtuple  # noqa: E402
+
+# What avg()/get_avg() return: a tuple, so `Q, U, R, T, A, W = solver.avg()` keeps working, whose fields are also
+# readable by name as in the JAR's SolverResult (`solver.avg().QN`).
+AvgResult = _namedtuple('AvgResult', ['QN', 'UN', 'RN', 'TN', 'AN', 'WN'])
+
+
+class MomentResult(tuple):
+    """What the get_moment*_table methods return: the pair (table, mom), unpacked as ``T, mom = ...``.
+
+    It prints as the table alone; ``mom`` holds the raw pfqn_sens_* objects (full covariance matrices) and used to be
+    dumped as ``<PfqnSensMva object at 0x...>`` whenever the result was echoed.
+    """
+
+    def __new__(cls, table, mom):
+        return super().__new__(cls, (table, mom))
+
+    @property
+    def table(self):
+        return self[0]
+
+    @property
+    def mom(self):
+        return self[1]
+
+    def __repr__(self):
+        return repr(self[0])
+
+    def __str__(self):
+        return str(self[0])
+
+    def _repr_html_(self):
+        h = getattr(self[0], '_repr_html_', None)
+        return h() if callable(h) else None
+
+
+def parse_confint(confint):
+    """(enabled, level) for options.confint, as MATLAB Solver.parseConfInt: False/0 disables, True means 95%,
+    and a number in (0, 1) is the confidence level."""
+    if confint is None or confint is False:
+        return False, 0.95
+    if confint is True:
+        return True, 0.95
+    try:
+        v = float(confint)
+    except (TypeError, ValueError):
+        raise LineInputError("options.confint must be a boolean or a confidence level in (0, 1), got %r"
+                             % (confint,), error_id='LINE:input:Option')
+    if v == 0:
+        return False, 0.95
+    if not 0 < v < 1:
+        raise LineInputError("options.confint must be a boolean or a confidence level in (0, 1), got %r"
+                             % (confint,), error_id='LINE:input:Option')
+    return True, v
+
+
+def append_ci_columns(df, station_names, class_names, ci):
+    """Append the CI half-width columns (QLenCI, UtilCI, RespTCI, ResidTCI, ArvRCI, TputCI) to an avg table.
+
+    ``ci`` maps 'Q','U','R','W','A','T' to (station x class) half-width arrays; a missing metric or entry is NaN.
+    Rows are matched by their Station and JobClass names, so a table that dropped rows still lines up.
+    """
+    import numpy as np
+    cols = (('Q', 'QLenCI'), ('U', 'UtilCI'), ('R', 'RespTCI'), ('W', 'ResidTCI'), ('A', 'ArvRCI'), ('T', 'TputCI'))
+    if df is None or len(df) == 0:
+        return df
+    sidx = {n: i for i, n in enumerate(station_names)}
+    cidx = {n: r for r, n in enumerate(class_names)}
+    for key, col in cols:
+        arr = ci.get(key)
+        vals = []
+        for st, jc in zip(df['Station'], df['JobClass']):
+            i, r = sidx.get(str(st)), cidx.get(str(jc))
+            v = np.nan
+            if arr is not None and i is not None and r is not None:
+                a = np.atleast_2d(np.asarray(arr, dtype=float))
+                if i < a.shape[0] and r < a.shape[1]:
+                    v = float(a[i, r])
+            vals.append(v)
+        df[col] = vals
+    return df
+
+
+def _as_avg_result(r):
+    return AvgResult(*r) if isinstance(r, tuple) and not isinstance(r, AvgResult) and len(r) == 6 else r
 
 
 class Solver:
@@ -720,6 +1089,33 @@ class Solver:
     # Resolve documented snake_case method names (get_tran_avg, sample_aggr,
     # list_valid_methods, get_prob_marg, ...) to their camelCase implementations.
     __getattr__ = _snake_camel_getattr
+
+    def __init_subclass__(cls, **kwargs):
+        """Make inherited aliases follow overrides of their target.
+
+        `init_from_solver = initFromSolver` in a base class binds the BASE function, so a subclass that overrides
+        initFromSolver but not the alias was silently bypassed (SolverLDES's warm start never set init_sol). Each alias
+        X of a function T, declared in an ancestor A, is rebound here to cls's T whenever T is overridden deeper than
+        the deepest declaration of X.
+        """
+        super().__init_subclass__(**kwargs)
+        mro = cls.__mro__
+
+        def owner(name):
+            for i, k in enumerate(mro):
+                if name in k.__dict__:
+                    return i
+            return -1
+
+        for i_a, a in enumerate(mro):
+            for x, f in list(a.__dict__.items()):
+                if not inspect.isfunction(f) or f.__name__ == x or a.__dict__.get(f.__name__) is not f:
+                    continue
+                if owner(x) != i_a:
+                    continue
+                i_t = owner(f.__name__)
+                if 0 <= i_t < i_a:
+                    setattr(cls, x, mro[i_t].__dict__[f.__name__])
 
     def isStochastic(self):
         """True if the solver, with its currently configured method, returns
@@ -1250,8 +1646,8 @@ class NetworkSolver(Solver):
         rather than by AttributeError. Only SolverNC implements it, through
         the permanent identity of the closed product-form joint law.
         """
-        raise NotImplementedError(
-            "getProbSysMarg is not supported by %s" % type(self).__name__)
+        raise LineUnsupportedError(
+            "getProbSysMarg is not supported by %s" % type(self).__name__, error_id='LINE:unsupported:Analysis')
 
     @property
     def _result(self):
@@ -1322,6 +1718,10 @@ class NetworkSolver(Solver):
         rfield, RN = _get('R')
         if RN is not None and RN.ndim == 2:
             RN = np.where(RN < tol, 0.0, RN)
+            # getAvgHandles.m disables the Source's response-time handle, so
+            # filterMetric reports 0 there whatever the analyzer computed.
+            for ist in self._maskAvgStationSpaceSources(RN):
+                RN[ist, :] = 0.0
             _put(rfield, RN)
         mask = None
         if RN is not None and RN.ndim == 2 and not self._maskAvgIsSPN():
@@ -1351,7 +1751,12 @@ class NetworkSolver(Solver):
             field, value = _get(name)
             if value is None or value.ndim != 2:
                 continue
-            _put(field, np.where(value < tol, 0.0, value))
+            value = np.where(value < tol, 0.0, value)
+            # residence time: disabled at the Source like R (getAvgHandles.m)
+            if name == 'W':
+                for ist in self._maskAvgStationSpaceSources(value):
+                    value[ist, :] = 0.0
+            _put(field, value)
         field, AN = _get('A')
         if AN is not None and AN.ndim == 2:
             AN = np.where(AN < tol, 0.0, AN)
@@ -1370,10 +1775,7 @@ class NetworkSolver(Solver):
         model = getattr(self, 'model', None)
         if model is None or not hasattr(model, 'getStruct'):
             return None
-        try:
-            return model.getStruct()
-        except Exception:
-            return None
+        return model.getStruct()
 
     def _maskAvgIsSPN(self):
         """True when the model has Places or Transitions (no response time)."""
@@ -1481,10 +1883,7 @@ class NetworkSolver(Solver):
 
         model = getattr(self, 'model', None)
         if model is not None and getattr(model, 'has_fork', None) is not None:
-            try:
-                has_fork = model.has_fork() if callable(model.has_fork) else bool(model.has_fork)
-            except Exception:
-                has_fork = False
+            has_fork = model.has_fork() if callable(model.has_fork) else bool(model.has_fork)
             if has_fork:
                 fjm = str(getattr(getattr(self.options, 'config', None), 'fork_join', '') or 'mmt').lower()
                 if fjm in ('default', 'fjt', ''):
@@ -1494,12 +1893,16 @@ class NetworkSolver(Solver):
                 tokens.append(fjm)
                 # a quorum join is a second method on top of the transformation: the
                 # synchronisation delay it charges is an order statistic, not a maximum
-                try:
-                    from ..api.sn import sn_has_quorum_join
-                    if sn_has_quorum_join(model.get_struct()):
-                        tokens.append('quorum')
-                except Exception:
-                    pass
+                from ..api.sn import sn_has_quorum_join
+                if sn_has_quorum_join(model.get_struct()):
+                    tokens.append('quorum')
+
+        # A DELAYED-HIT (RETRIEVAL) CACHE is solved by its own analyzer whatever the method name says: SolverMVA
+        # runs the fixed-point heuristic (open and closed models alike), SolverNC the exact normalizing constant.
+        if model is not None and family in ('mva', 'nc'):
+            from ..api.retrieval.analyzers import has_retrieval_cache
+            if has_retrieval_cache(model.get_struct()):
+                tokens.append('retrieval.fpi' if family == 'mva' else 'retrieval.exact')
 
         # THE DAE ROUTE CARRIES THREE METHODS BESIDE ITS CLOSURE, and a user
         # writing the run up needs all three: the Rosenbrock integrator that takes
@@ -1535,10 +1938,7 @@ class NetworkSolver(Solver):
 
         if any(t == 'dae' or t.endswith('.dae') for t in tokens):
             tokens.append('dae.integrator')
-            try:
-                snc = model.get_struct() if model is not None else None
-            except Exception:
-                snc = None
+            snc = model.get_struct() if model is not None else None
             if snc is not None:
                 import numpy as _np
                 cap = _np.asarray(getattr(snc, 'cap', []), dtype=float).ravel()
@@ -1568,10 +1968,7 @@ class NetworkSolver(Solver):
         # uses it -- exponential service, or a single server, needs no
         # configuration coordinate at all.
         if any(t == 'ldqbd' or t.endswith('.ldqbd') for t in tokens):
-            try:
-                snq = model.get_struct() if model is not None else None
-            except Exception:
-                snq = None
+            snq = model.get_struct() if model is not None else None
             if snq is not None:
                 import numpy as _np
                 from ..constants import ProcessType as _ProcessType
@@ -1594,7 +1991,7 @@ class NetworkSolver(Solver):
                             if name is None:
                                 try:
                                     name = _ProcessType(int(pt)).name
-                                except Exception:
+                                except (TypeError, ValueError):  # not a ProcessType id
                                     continue
                             if (name != 'EXP' and _np.isfinite(rates[_i, _r])
                                     and rates[_i, _r] > 0):
@@ -1720,7 +2117,9 @@ class NetworkSolver(Solver):
             W = self._avgResidT(self._avgRespTUncapped())
         return Q, U, R, T, A, W
 
-    get_avg = getAvg
+    def get_avg(self, *args):
+        """getAvg as an AvgResult, read on the instance so a solver's own getAvg is the one called."""
+        return _as_avg_result(self.getAvg(*args))
 
     def _ensureAvgResults(self):
         """Run the analyzer once, through the MAP/MMPP environment gate.
@@ -1750,7 +2149,18 @@ class NetworkSolver(Solver):
         from line_solver.api.io import console as _console
         _console.begin_run(self, options)
         try:
-            if options is not None and lang != 'java' and self.needsMapEnv(options):
+            # A closed chain visiting a station with zero servers is trapped
+            # there; see sn_zero_capacity
+            sn = self._zeroCapacityStruct()
+            deadstat = None
+            if sn is not None:
+                from ..api.sn.zero_capacity import sn_zero_capacity
+                deadstat, deadwhy = sn_zero_capacity(sn)
+                if deadwhy:
+                    raise LineUnsupportedError(deadwhy, error_id='LINE:unsupported:Structure')
+            if deadstat is not None and np.any(deadstat >= 0):
+                self._getAvgZeroCapacity(sn, deadstat, options, lang)
+            elif options is not None and lang != 'java' and self.needsMapEnv(options):
                 self.mapEnvApprox(options)
             else:
                 self.runAnalyzer()
@@ -1770,6 +2180,120 @@ class NetworkSolver(Solver):
             raise refusal.with_traceback(None) from None
         finally:
             _console.close_run(self)
+
+    def _zeroCapacityStruct(self):
+        """The struct sn_zero_capacity reads: that of the solver's Network, or None for any other model."""
+        model = getattr(self, 'model', None)
+        if model is None or not hasattr(model, 'getStruct') or not hasattr(model, 'get_classes') \
+                or type(model).__name__ == 'LayeredNetwork':
+            return None
+        return model.getStruct()
+
+    def _getAvgZeroCapacity(self, sn, deadstat, options, lang):
+        """Solve the model without the chains trapped at a zero-capacity station, whose jobs hold no other
+        resource, then park each trapped population there (MATLAB @NetworkSolver/getAvg.m getAvgZeroCapacity).
+
+        The reduced model is solved by a fresh instance of this solver, since the native solvers read the model
+        struct at construction; its results are adopted here, against the restored model."""
+        import copy as _copy
+        model = self.model
+        K = int(sn.nclasses)
+        chains = np.asarray(sn.chains, dtype=bool).reshape(int(sn.nchains), K)
+        nservers = np.asarray(sn.nservers, dtype=float).ravel()
+        njobs = np.asarray(sn.njobs, dtype=float).ravel()
+        trapped = np.flatnonzero(deadstat >= 0)
+        trappedCls = np.flatnonzero(np.any(chains[trapped, :], axis=0))
+        deadSt = np.unique(deadstat[trapped])
+        deadSt = deadSt[nservers[deadSt] == 0]  # a rate-zero station keeps its servers
+        if trappedCls.size == K:
+            M = int(sn.nstations)
+            Z = np.zeros((M, K))
+            res = MapEnvResult(QN=Z.copy(), UN=Z.copy(), RN=Z.copy(), TN=Z.copy(), AN=Z.copy(), WN=Z.copy(),
+                               XN=np.zeros(K), CN=np.zeros(K), lG=0, runtime=0.0, lastiter=0,
+                               method=str(getattr(options, 'method', 'default') or 'default'))
+            self._result = res
+            self.result = res
+        else:
+            classes = model.get_classes()
+            stations = model.get_stations()
+            pop = [classes[r].getNumberOfJobs() for r in trappedCls]
+            try:
+                for r in trappedCls:
+                    classes[r].setNumberOfJobs(0)
+                for i in deadSt:
+                    stations[i].set_number_of_servers(1)  # no remaining chain visits it
+                model.reset_struct()
+                # SolverMAM and SolverAG take the METHOD second and the options object by keyword
+                params = list(inspect.signature(type(self).__init__).parameters)
+                if len(params) > 2 and params[2] == 'method' and 'options' in params:
+                    inner = type(self)(model, options=_copy.copy(options))
+                else:
+                    inner = type(self)(model, _copy.copy(options))
+                if options is not None and lang != 'java' and inner.needsMapEnv(options):
+                    inner.mapEnvApprox(options)
+                else:
+                    inner.runAnalyzer()
+                self.__dict__['_result_store'] = inner.__dict__.get('_result_store')
+                self.__dict__['result_store'] = inner.__dict__.get('result_store')
+            finally:
+                for k, r in enumerate(trappedCls):
+                    classes[r].setNumberOfJobs(pop[k])
+                for i in deadSt:
+                    stations[i].set_number_of_servers(0)
+                model.reset_struct()
+        # the table builders read the names a normal runAnalyzer would have extracted on this instance
+        extract = getattr(self, '_extract_names', None)
+        if extract is not None:
+            extract()
+        res = self._resultStore()
+
+        def _get(names):
+            for field in names:
+                value = res.get(field) if isinstance(res, dict) else getattr(res, field, None)
+                if value is not None:
+                    return field, np.array(value, dtype=float)
+            return None, None
+
+        def _put(field, value):
+            if isinstance(res, dict):
+                res[field] = value
+            else:
+                setattr(res, field, value)
+
+        st2sf = np.asarray(sn.stationToStateful, dtype=int).ravel()
+        avg = {f: _get(self._AVG_FIELDS[f]) for f in ('Q', 'U', 'T', 'A', 'R', 'W')}
+        xf, X = _get(('X', 'XN'))
+        cf, C = _get(('C', 'CN'))
+        for c in trapped:
+            i = deadstat[c]
+            inchain = np.flatnonzero(chains[c, :])
+            v = np.asarray(sn.visits[c], dtype=float)[st2sf[i], inchain]
+            for f, (field, value) in avg.items():
+                if value is not None and value.ndim == 2:
+                    value[:, inchain] = 0.0
+            avg['Q'][1][i, inchain] = float(np.sum(njobs[inchain])) * v / float(np.sum(v))
+            avg['R'][1][i, inchain[v > 0]] = np.inf
+            if avg['W'][1] is not None and avg['W'][1].ndim == 2:
+                avg['W'][1][i, inchain[v > 0]] = np.inf
+            if X is not None:
+                flat = X.reshape(-1)
+                if flat.size == K:
+                    flat[inchain] = 0.0
+                    if C is not None:
+                        C.reshape(-1)[inchain] = np.inf
+                elif flat.size == int(sn.nchains):
+                    flat[c] = 0.0
+                    if C is not None:
+                        C.reshape(-1)[c] = np.inf
+        for f, (field, value) in avg.items():
+            if field is not None:
+                _put(field, value)
+        if xf is not None:
+            _put(xf, X)
+        if cf is not None:
+            _put(cf, C)
+        self.__dict__['_unstable_util_capped'] = False
+        self.__dict__.pop('_RN_uncapped', None)
 
     def _resultStore(self):
         """The populated analyzer result, from either store, or None."""
@@ -2028,7 +2552,7 @@ class NetworkSolver(Solver):
                 return False   # no feature envelope to reason about (AUTO, LN)
             try:
                 feat_names = getter()
-            except Exception:
+            except TypeError:  # an instance-method getFeatureSet cannot be read off the class
                 return False
         if feat_names is None:
             return False
@@ -2073,10 +2597,10 @@ class NetworkSolver(Solver):
         for rec in cache_rec:
             node = by_name.get(rec.get('name'))
             if node is None:
-                raise LineError(
+                raise LineInternalError(
                     'applyCacheResults: the environment image carries a Cache named %s that '
                     'this model does not have, so its hit ratios cannot be handed back.'
-                    % str(rec.get('name')))
+                    % str(rec.get('name')), error_id='LINE:internal:Invariant')
             for field, setter in (('hitprob', 'set_result_hit_prob'),
                                   ('missprob', 'set_result_miss_prob'),
                                   ('delayedhitprob', 'set_result_delayed_hit_prob'),
@@ -2121,14 +2645,14 @@ class NetworkSolver(Solver):
             env_method = 'meanfield' if self.supportsTransientAnalysis() \
                 else self._selectEnvLimit(info)
         if env_method not in ('dec', 'avg', 'meanfield'):
-            raise RuntimeError(
+            raise LineInputError(
                 "options.config['map_env_method']='%s' is not a supported environment recombination. "
-                "Use 'meanfield', 'dec', 'avg' or 'auto'." % env_method)
+                "Use 'meanfield', 'dec', 'avg' or 'auto'." % env_method, error_id='LINE:input:Option')
         if env_method == 'meanfield' and not self.supportsTransientAnalysis():
-            raise RuntimeError(
+            raise LineUnsupportedError(
                 'The mean-field environment coupling integrates each stage over its sojourn, so it needs '
                 'transient averages from the stage solver, which %s does not produce. Use '
-                "options.config['map_env_method']='dec' or 'avg'." % type(self).__name__)
+                "options.config['map_env_method']='dec' or 'avg'." % type(self).__name__, error_id='LINE:unsupported:Analysis')
 
         # Stage solvers are instances of the calling solver. The recursion guard
         # is redundant on a correct transformation (no stage model carries a MAP)
@@ -2139,7 +2663,7 @@ class NetworkSolver(Solver):
         inner_cfg['map_env'] = 'off'
         try:
             inner_options.config = inner_cfg
-        except Exception:
+        except AttributeError:  # options without attribute assignment
             inner_options = options
         if env_method == 'meanfield':
             # The stage transients are weighted by the sojourn density over the
@@ -2147,7 +2671,7 @@ class NetworkSolver(Solver):
             # distribution; beyond it the weights vanish and the span is inert.
             try:
                 inner_options.timespan = [0.0, 20.0 * info['max_hold_time']]
-            except Exception:
+            except AttributeError:  # options without attribute assignment
                 pass
 
         stage_solvers = [type(self)(m, inner_options) for m in env_model.ensemble]
@@ -2273,14 +2797,50 @@ class NetworkSolver(Solver):
     needs_map_env = needsMapEnv
     map_env_approx = mapEnvApprox
 
+    def _tran_avg_table(self):
+        """The average table at the END of a finite options.timespan, or None on an infinite one.
+
+        Port of the transient branch of @NetworkSolver/getAvgTable.m: QLen, Util
+        and Tput are the last point of getTranAvg, while RespT, ResidT and ArvR
+        are 0, since a transient average has no Little's-law response time.
+        """
+        import pandas as pd
+        ts = getattr(self.options, 'timespan', None)
+        if ts is None and getattr(self.options, 'max_simulated_time', None) is not None:
+            ts = [0.0, self.options.max_simulated_time]  # JMT keeps only the horizon
+        ts = np.atleast_1d(np.asarray(ts, dtype=float)) if ts is not None else np.asarray([])
+        if ts.size < 2 or not np.isfinite(ts[1]) or not self.supportsTransientAnalysis():
+            return None
+        tran = self.getTranAvg()
+
+        def last(grid, i, k):
+            # [M][K] lists of TranResult (CTMC, FLD, LDES) or {(i, k): {'t', 'metric'}} dicts (JMT)
+            e = grid.get((i, k)) if isinstance(grid, dict) else grid[i][k]
+            if e is None:
+                return 0.0
+            m = e['metric'] if isinstance(e, dict) else e.metric
+            m = np.asarray(m, dtype=float).ravel()
+            return float(m[-1]) if m.size else 0.0
+
+        sn = self.model.getStruct()
+        M = int(sn.nstations)
+        K = int(sn.nclasses)
+        st_names = [sn.nodenames[int(sn.stationToNode[i])] for i in range(M)]
+        cl_names = [sn.classnames[k] for k in range(K)]
+        QN = np.array([[last(tran[0], i, k) for k in range(K)] for i in range(M)], dtype=float)
+        UN = np.array([[last(tran[1], i, k) for k in range(K)] for i in range(M)], dtype=float)
+        TN = np.array([[last(tran[2], i, k) for k in range(K)] for i in range(M)], dtype=float)
+        Z = np.zeros((M, K), dtype=float)
+        return build_avg_table(st_names, cl_names, QN, UN, Z, Z, Z, TN)
+
     def avg(self, *args):
-        """Alias for getAvg (returns QN, UN, RN, TN, AN, WN)."""
-        return self.getAvg(*args)
+        """getAvg as an AvgResult: unpacks as (QN, UN, RN, TN, AN, WN), fields also readable by name."""
+        return _as_avg_result(self.getAvg(*args))
 
     def avg_table(self):
         """Get average performance metrics as an IndexedTable with proper formatting.
 
-        This method wraps the raw DataFrame from getAvgTable() in an IndexedTable
+        Wraps the raw DataFrame from getAvgTable() in an IndexedTable
         to provide MATLAB-style number formatting (e.g., 0 instead of 0.00000).
 
         Returns:
@@ -2296,7 +2856,7 @@ class NetworkSolver(Solver):
             return result
         # If a DataFrame, wrap it
         if isinstance(result, pd.DataFrame):
-            return IndexedTable(result)
+            return IndexedTable(result, copy=False)
         return result
 
     get_avg_table = avg_table
@@ -2404,6 +2964,86 @@ class NetworkSolver(Solver):
         return IndexedTable(df)
 
     get_avg_orbit_table = getAvgOrbitTable
+
+    def _fj_result(self):
+        """The FJ field of the result container (see getAvgFJ), or None."""
+        for name in ('_result', 'result'):
+            try:
+                res = getattr(self, name, None)
+            except Exception:  # noqa: BLE001 - a result property may refuse before a solve
+                res = None
+            if res is None:
+                continue
+            fj = res.get('FJ') if isinstance(res, dict) else getattr(res, 'FJ', None)
+            if fj is not None:
+                return fj
+        return None
+
+    def getAvgFJ(self):
+        """Fork-join section metrics, one row per Fork/Join pair, one column per class.
+
+        Returns a tuple ``(FJQLen, FJRespT, FJTput, forks, joins)``. A pair is a
+        nonzero (f, j) of ``sn.fj``, pairs being ordered by fork node and then
+        join node; ``forks`` and ``joins`` are their 0-based node indices.
+
+        - ``FJRespT[p, r]``: mean time from a class-r job's arrival at the Fork
+          of pair p to its departure from the matching Join;
+        - ``FJTput[p, r]``: class-r throughput through the pair;
+        - ``FJQLen[p, r]``: mean number of class-r jobs inside the section.
+
+        Computed by SolverMVA, SolverNC and SolverFLD (from the MMT/HT fork-join
+        fixed point, FJQLen = FJTput * FJRespT exactly), SolverJMT (the 'Fork
+        Join Response Time' and 'Fork Join Number of Customers' measures, FJTput
+        being the Join throughput) and SolverLDES (measured per fork job on the
+        sample path). Every other solver, and any model without a Fork/Join
+        pair, returns empty arrays. Port of MATLAB NetworkSolver.getAvgFJ.
+        """
+        import numpy as np
+        if not self.hasResults():
+            self.getAvg()
+        fj = self._fj_result()
+        if fj is None:
+            empty = np.zeros((0, 0))
+            return (empty, empty.copy(), empty.copy(),
+                    np.zeros(0, dtype=int), np.zeros(0, dtype=int))
+        return (np.asarray(fj['QLen'], dtype=float), np.asarray(fj['RespT'], dtype=float),
+                np.asarray(fj['Tput'], dtype=float),
+                np.asarray(fj['forks'], dtype=int), np.asarray(fj['joins'], dtype=int))
+
+    get_avg_fj = getAvgFJ
+
+    def getAvgFJTable(self):
+        """Table of the fork-join section metrics FJQLen, FJRespT and FJTput.
+
+        Columns Fork, Join, JobClass, FJQLen, FJRespT, FJTput; one row per
+        Fork/Join pair and class crossing it (any of the three values > 0).
+        Reported as a separate table rather than as extra rows or columns of
+        getAvgTable, so that the average table keeps its shape on fork-join
+        models. Empty for a model without Fork/Join pairs and for a solver that
+        does not compute these metrics. Port of MATLAB getAvgFJTable.
+        """
+        import pandas as pd
+        from ..indexed_table import IndexedTable
+        QF, RF, TF, forks, joins = self.getAvgFJ()
+        rows = []
+        if len(forks) > 0:
+            sn = self._orbit_struct()
+            for p in range(len(forks)):
+                for r in range(QF.shape[1]):
+                    if QF[p, r] > 0 or RF[p, r] > 0 or TF[p, r] > 0:
+                        rows.append({
+                            'Fork': str(sn.nodenames[int(forks[p])]),
+                            'Join': str(sn.nodenames[int(joins[p])]),
+                            'JobClass': str(sn.classnames[r]),
+                            'FJQLen': float(QF[p, r]),
+                            'FJRespT': float(RF[p, r]),
+                            'FJTput': float(TF[p, r]),
+                        })
+        df = pd.DataFrame(rows, columns=['Fork', 'Join', 'JobClass', 'FJQLen',
+                                         'FJRespT', 'FJTput'])
+        return IndexedTable(df)
+
+    get_avg_fj_table = getAvgFJTable
 
     def getAvgLossTable(self):
         """Table of loss (drop) metrics for every station-class pair that
@@ -2651,7 +3291,7 @@ class NetworkSolver(Solver):
         from ..api.sn.transforms import sn_get_product_form_params
         try:
             _, _, _, _, _, S, _ = sn_get_product_form_params(sn)
-        except Exception:
+        except Exception:  # noqa: BLE001 - reported to the caller as the scope refusal reason
             return False, ("getSensitivityTable could not extract the "
                            "product-form parameters of this model.")
         S = np.asarray(S, dtype=float).flatten()
@@ -2728,7 +3368,8 @@ class NetworkSolver(Solver):
             Zc[c] = float(Zrow[cls].sum())
             finite = Np[cls][np.isfinite(Np[cls])]
             Nc[c] = float(finite.sum()) if finite.size else 0.0
-            lambda_c[c] = float(lam[cls].sum())
+            # a class reached only by class switching has no source rate (NaN): it adds no external arrivals
+            lambda_c[c] = float(np.nansum(lam[cls]))
 
         if not is_open:
             # ---- closed branch: differentiated MVA at chain level ---------
@@ -3033,6 +3674,11 @@ class NetworkSolver(Solver):
         R = int(sn.nclasses)
         N = np.asarray(sn.njobs, dtype=float).flatten()
 
+        # Same refusal as the chain and station tables: see _not_product_form_error.
+        from ..api.sn.predicates import sn_has_product_form as _pf
+        if not _pf(sn):
+            raise _not_product_form_error('getMomentTable')
+
         lam, D, Np_, Z, mu, Ssrv, _ = sn_get_product_form_params(sn)
         lam = np.asarray(lam, dtype=float).flatten()
         D = np.atleast_2d(np.asarray(D, dtype=float))
@@ -3096,10 +3742,10 @@ class NetworkSolver(Solver):
             #   Cov[n(i,r),n(i,s)] = E[n_i]*(delta_rs*p_r - p_r*p_s)
             #                        + p_r*p_s*Var[n_i]
             if np.any(Ssrv > 1):
-                raise ValueError(
+                raise LineUnsupportedValueError(
                     "getMomentTable does not support multiserver stations in a "
                     "purely open model: the queue-length law is not geometric "
-                    "there. Add a closed class, or use a single-server model.")
+                    "there. Add a closed class, or use a single-server model.", error_id='LINE:unsupported:MultiServer')
             rho = np.zeros((Mq, R))
             for ist in range(Mq):
                 for r in range(R):
@@ -3109,10 +3755,10 @@ class NetworkSolver(Solver):
             for ist in range(Mq):
                 ri = float(rho_tot[ist])
                 if ri >= 1:
-                    raise ValueError(
+                    raise LineNumericalValueError(
                         "Station %s is unstable (utilization %.4f >= 1); its "
                         "queue-length moments do not exist."
-                        % (str(nodenames[queue_nodes[ist]]), ri))
+                        % (str(nodenames[queue_nodes[ist]]), ri), error_id='LINE:numerical:Instability')
                 if ri <= 0:
                     continue
                 En = ri / (1 - ri)
@@ -3280,7 +3926,7 @@ class NetworkSolver(Solver):
         if 3 in order:
             cols.append('RespTSkew')
         MomentTable = pd.DataFrame(rows, columns=cols)
-        return MomentTable, mom
+        return MomentResult(MomentTable, mom)
 
     get_moment_table = getMomentTable
 
@@ -3432,7 +4078,7 @@ class NetworkSolver(Solver):
         if 3 in order:
             cols += ['QLenM3', 'QLenSkew']
         MomentStationTable = pd.DataFrame(rows, columns=cols)
-        return MomentStationTable, mom
+        return MomentResult(MomentStationTable, mom)
 
     get_moment_station_table = getMomentStationTable
 
@@ -3658,7 +4304,7 @@ class NetworkSolver(Solver):
         if 3 in order:
             cols += ['QLenM3', 'QLenSkew']
         MomentChainTable = pd.DataFrame(rows, columns=cols)
-        return MomentChainTable, mom
+        return MomentResult(MomentChainTable, mom)
 
     get_moment_chain_table = getMomentChainTable
     def _make_sys_table(self, CN, XN):
@@ -3674,21 +4320,23 @@ class NetworkSolver(Solver):
         sn = self.model.getStruct()
         classnames = list(getattr(sn, 'classnames', []) or [])
         inchain = getattr(sn, 'inchain', {}) or {}
-        rows = []
-        for c in range(len(CN)):
+        nchains = len(CN)
+        chain_col = [f'Chain{c + 1}' for c in range(nchains)]
+        jc_col = []
+        for c in range(nchains):
             if c in inchain:
                 idx = [int(k) for k in list(inchain[c].flatten())]
                 names = [classnames[k] if k < len(classnames) else f'Class{k + 1}' for k in idx]
-                jobclasses = '(' + ' '.join(names) + ')'
+                jc_col.append('(' + ' '.join(names) + ')')
             else:
-                jobclasses = ''
-            rows.append({
-                'Chain': f'Chain{c + 1}',
-                'JobClasses': jobclasses,
-                'SysRespT': float(CN[c]),
-                'SysTput': float(XN[c]),
-            })
-        result = IndexedTable(pd.DataFrame(rows))
+                jc_col.append('')
+        df = pd.DataFrame({
+            'Chain': chain_col,
+            'JobClasses': jc_col,
+            'SysRespT': np.asarray(CN, dtype=float).ravel(),
+            'SysTput': np.asarray(XN, dtype=float).ravel(),
+        })
+        result = IndexedTable(df, copy=False)
         if not self._table_silent:
             print(result)
         return result
@@ -3787,6 +4435,12 @@ class NetworkSolver(Solver):
 
         CNchain = np.zeros(nchains)
         XNchain = np.zeros(nchains)
+        # sn.rt is indexed by stateful node: absorb the non-station ones (e.g. a Cache)
+        # so that rows and columns below are station indexed like TN (MATLAB sn_rt_stations)
+        rtst = None
+        if hasattr(sn, 'rt') and sn.rt is not None:
+            from ..api.sn.transforms import sn_rt_stations
+            rtst = sn_rt_stations(sn)[0]
         for c in range(nchains):
             if c not in sn.inchain:
                 continue
@@ -3799,14 +4453,14 @@ class NetworkSolver(Solver):
                     for r in completingclasses:
                         if r >= nclasses or np.isnan(TN[i, r]):
                             continue
-                        if hasattr(sn, 'rt') and sn.rt is not None:
+                        if rtst is not None:
                             for s in inchain:
                                 if s >= nclasses:
                                     continue
                                 rt_src = i * nclasses + r
                                 rt_dst = ref * nclasses + s
-                                if rt_src < sn.rt.shape[0] and rt_dst < sn.rt.shape[1]:
-                                    XNchain[c] += sn.rt[rt_src, rt_dst] * TN[i, r]
+                                if rt_src < rtst.shape[0] and rt_dst < rtst.shape[1]:
+                                    XNchain[c] += rtst[rt_src, rt_dst] * TN[i, r]
                         elif i == ref:
                             XNchain[c] += TN[i, r]
 
@@ -3826,6 +4480,165 @@ class NetworkSolver(Solver):
 
         return CNchain, XNchain
 
+    # ------------------------------------------------------------------
+    # Chain aggregation, as MATLAB @NetworkSolver/getAvg*Chain.m. Every measure is summed over the classes of a
+    # chain except the response time, which is weighted by the class-to-chain visit fractions alpha. A solver with
+    # its own aggregation overrides these; the defaults give every NetworkSolver the full accessor set.
+    # ------------------------------------------------------------------
+
+    def _chainClassIndex(self, sn, c):
+        inchain = getattr(sn, 'inchain', {}) or {}
+        if c in inchain:
+            return [int(k) for k in np.asarray(inchain[c]).flatten()]
+        return [c]
+
+    def _chainSum(self, X, sn):
+        X = np.asarray(X, dtype=float)
+        out = np.zeros((X.shape[0], sn.nchains))
+        if X.size == 0:
+            return out
+        for c in range(sn.nchains):
+            out[:, c] = np.sum(X[:, self._chainClassIndex(sn, c)], axis=1)
+        return out
+
+    def _chainAlpha(self, sn):
+        from ..api.sn.demands import sn_get_demands_chain
+        return np.asarray(sn_get_demands_chain(sn).alpha, dtype=float)
+
+    def getAvgQLenChain(self):
+        """Mean queue lengths per station and chain (nstations x nchains)."""
+        return self._chainSum(self.getAvg()[0], self.model.getStruct())
+
+    def getAvgUtilChain(self):
+        """Utilizations per station and chain (nstations x nchains)."""
+        return self._chainSum(self.getAvg()[1], self.model.getStruct())
+
+    def getAvgRespTChain(self):
+        """Response times per station and chain, weighted by the visit fractions alpha (nstations x nchains)."""
+        sn = self.model.getStruct()
+        RN = np.asarray(self.getAvg()[2], dtype=float)
+        alpha = self._chainAlpha(sn)
+        out = np.zeros((sn.nstations, sn.nchains))
+        for c in range(sn.nchains):
+            idx = self._chainClassIndex(sn, c)
+            out[:, c] = np.sum(RN[:, idx] * alpha[:, idx], axis=1)
+        return out
+
+    def getAvgResidTChain(self):
+        """Residence times per station and chain (nstations x nchains)."""
+        return self._chainSum(self.getAvg()[5], self.model.getStruct())
+
+    def getAvgArvRChain(self):
+        """Arrival rates per station and chain (nstations x nchains)."""
+        return self._chainSum(self.getAvg()[4], self.model.getStruct())
+
+    def getAvgTputChain(self):
+        """Throughputs per station and chain (nstations x nchains)."""
+        return self._chainSum(self.getAvg()[3], self.model.getStruct())
+
+    def getAvgChain(self):
+        """Station-chain measures (QN, UN, RN, WN, AN, TN), as MATLAB @NetworkSolver/getAvgChain.m."""
+        return (self.getAvgQLenChain(), self.getAvgUtilChain(), self.getAvgRespTChain(),
+                self.getAvgResidTChain(), self.getAvgArvRChain(), self.getAvgTputChain())
+
+    def getAvgNodeQLenChain(self):
+        """Mean queue lengths per node and chain (nnodes x nchains)."""
+        return self._chainSum(self.getAvgNode()[0], self.model.getStruct())
+
+    def getAvgNodeUtilChain(self):
+        """Utilizations per node and chain (nnodes x nchains)."""
+        return self._chainSum(self.getAvgNode()[1], self.model.getStruct())
+
+    def getAvgNodeRespTChain(self):
+        """Response times per node and chain, alpha-weighted at the station nodes and zero elsewhere."""
+        sn = self.model.getStruct()
+        RNn = np.asarray(self.getAvgNode()[2], dtype=float)
+        alpha = self._chainAlpha(sn)
+        out = np.zeros((sn.nnodes, sn.nchains))
+        n2s = np.asarray(sn.nodeToStation).flatten()
+        for ind in range(sn.nnodes):
+            ist = int(n2s[ind])
+            if ist < 0 or np.isnan(n2s[ind]):
+                continue
+            for c in range(sn.nchains):
+                idx = self._chainClassIndex(sn, c)
+                out[ind, c] = float(np.dot(RNn[ind, idx], alpha[ist, idx]))
+        return out
+
+    def getAvgNodeResidTChain(self):
+        """Residence times per node and chain, summed at the station nodes and zero elsewhere."""
+        sn = self.model.getStruct()
+        WNc = self._chainSum(self.getAvgNode()[3], sn)
+        n2s = np.asarray(sn.nodeToStation, dtype=float).flatten()
+        WNc[~((n2s >= 0) & np.isfinite(n2s)), :] = 0.0
+        return WNc
+
+    def getAvgNodeArvRChain(self):
+        """Arrival rates per node and chain (nnodes x nchains)."""
+        return self._chainSum(self.getAvgNode()[4], self.model.getStruct())
+
+    def getAvgNodeTputChain(self):
+        """Throughputs per node and chain (nnodes x nchains)."""
+        return self._chainSum(self.getAvgNode()[5], self.model.getStruct())
+
+    def getAvgNodeChain(self):
+        """Node-chain measures (QN, UN, RN, WN, AN, TN), as MATLAB @NetworkSolver/getAvgNodeChain.m."""
+        return (self.getAvgNodeQLenChain(), self.getAvgNodeUtilChain(), self.getAvgNodeRespTChain(),
+                self.getAvgNodeResidTChain(), self.getAvgNodeArvRChain(), self.getAvgNodeTputChain())
+
+    def _chainTable(self, measures, names, label):
+        import pandas as pd
+        from ..indexed_table import IndexedTable
+        sn = self.model.getStruct()
+        classnames = list(getattr(sn, 'classnames', []) or [])
+        QN, UN, RN, WN, AN, TN = measures
+        M = QN.shape[0]
+        C = int(sn.nchains)
+        chain_names = [f'Chain{c + 1}' for c in range(C)]
+        jc_per_chain = [
+            '(' + ' '.join(classnames[k] for k in self._chainClassIndex(sn, c)) + ')'
+            for c in range(C)
+        ]
+        df = pd.DataFrame({
+            label: [names[i] for i in range(M) for _ in range(C)],
+            'Chain': chain_names * M,
+            'JobClasses': jc_per_chain * M,
+            'QLen': np.asarray(QN, dtype=float).ravel(),
+            'Util': np.asarray(UN, dtype=float).ravel(),
+            'RespT': np.asarray(RN, dtype=float).ravel(),
+            'ResidT': np.asarray(WN, dtype=float).ravel(),
+            'ArvR': np.asarray(AN, dtype=float).ravel(),
+            'Tput': np.asarray(TN, dtype=float).ravel(),
+        })
+        result = IndexedTable(df, copy=False)
+        if not self._table_silent:
+            print(result)
+        return result
+
+    def getAvgChainTable(self):
+        """Station-chain table, one row per (station, chain), as MATLAB @NetworkSolver/getAvgChainTable.m."""
+        sn = self.model.getStruct()
+        s2n = np.asarray(sn.stationToNode).flatten()
+        names = [sn.nodenames[int(s2n[i])] for i in range(sn.nstations)]
+        return self._chainTable(self.getAvgChain(), names, 'Station')
+
+    def getAvgNodeChainTable(self):
+        """Node-chain table, one row per (node, chain), as MATLAB @NetworkSolver/getAvgNodeChainTable.m."""
+        sn = self.model.getStruct()
+        return self._chainTable(self.getAvgNodeChain(), list(sn.nodenames), 'Node')
+
+    def getAvgSys(self):
+        """Chain system response times and throughputs (CN, XN), as MATLAB @NetworkSolver/getAvgSys.m."""
+        return self._computeChainMetrics()
+
+    def getAvgSysRespT(self):
+        """Chain system response times."""
+        return self.getAvgSys()[0]
+
+    def getAvgSysTput(self):
+        """Chain system throughputs."""
+        return self.getAvgSys()[1]
+
     def getAvgSysTable(self):
         """System-level metrics table (one row per chain).
 
@@ -3837,6 +4650,9 @@ class NetworkSolver(Solver):
         Solvers with native chain-level getAvgSys() (e.g. NC) override this.
         """
         import numpy as np
+        if type(self).getAvgSys is NetworkSolver.getAvgSys:
+            # the inherited getAvgSys is already per chain
+            return self._make_sys_table(*self.getAvgSys())
         R, T = self.getAvgSys()
         R = np.atleast_1d(np.asarray(R, dtype=float)).flatten()
         T = np.atleast_1d(np.asarray(T, dtype=float)).flatten()
@@ -3862,6 +4678,43 @@ class NetworkSolver(Solver):
         return self._make_sys_table(CN, XN)
 
     get_avg_sys_table = getAvgSysTable
+
+    def _avg_metric_table(self, metric):
+        """One metric's Station/JobClass/<metric> table, cut from getAvgTable row for row.
+
+        Port of MATLAB @NetworkSolver/getAvg{QLen,Util,RespT,Tput}Table: the rows are
+        the full table's rows, so a per-metric table never disagrees with getAvgTable.
+        """
+        import pandas as pd
+        from ..indexed_table import IndexedTable
+        table = self.getAvgTable()
+        df = table.data if isinstance(table, IndexedTable) else table
+        if df is None or not isinstance(df, pd.DataFrame):
+            raise TypeError(f'{type(self).__name__}.getAvgTable returned {type(table).__name__}, not a DataFrame')
+        if metric not in df.columns:
+            raise KeyError(f'{type(self).__name__}.getAvgTable has no {metric} column')
+        return df[['Station', 'JobClass', metric]].reset_index(drop=True)
+
+    def getAvgQLenTable(self):
+        """Average station queue lengths: the Station, JobClass and QLen columns of getAvgTable."""
+        return self._avg_metric_table('QLen')
+
+    def getAvgUtilTable(self):
+        """Average station utilizations: the Station, JobClass and Util columns of getAvgTable."""
+        return self._avg_metric_table('Util')
+
+    def getAvgRespTTable(self):
+        """Average station response times: the Station, JobClass and RespT columns of getAvgTable."""
+        return self._avg_metric_table('RespT')
+
+    def getAvgTputTable(self):
+        """Average station throughputs: the Station, JobClass and Tput columns of getAvgTable."""
+        return self._avg_metric_table('Tput')
+
+    get_avg_qlen_table = getAvgQLenTable
+    get_avg_util_table = getAvgUtilTable
+    get_avg_respt_table = getAvgRespTTable
+    get_avg_tput_table = getAvgTputTable
 
     # Table -> T shorthands and 4-letter aliases (MATLAB/JAR/wrapper-compatible)
     def avgT(self):
@@ -3914,6 +4767,10 @@ class NetworkSolver(Solver):
     def orbitAvgT(self, *args, **kwargs):
         """Short alias for getAvgOrbitTable."""
         return self.getAvgOrbitTable(*args, **kwargs)
+
+    def fjAvgT(self, *args, **kwargs):
+        """Short alias for getAvgFJTable."""
+        return self.getAvgFJTable(*args, **kwargs)
 
     def lossAvgT(self, *args, **kwargs):
         """Short alias for getAvgLossTable."""
@@ -3991,6 +4848,8 @@ class NetworkSolver(Solver):
     getAvgItemT = itemAvgT
     aOT = orbitAvgT
     getAvgOrbitT = orbitAvgT
+    aFJT = fjAvgT
+    getAvgFJT = fjAvgT
     aLT = lossAvgT
     getAvgLossT = lossAvgT
     aRLT = regionLossAvgT
@@ -4088,6 +4947,11 @@ class NetworkSolver(Solver):
         solver's own supports(model)). Divergent solvers override this."""
         return None
 
+    def unsupported_refusal_id(self, method, reason):
+        """The id the feature gate throws when the model is refused for METHOD
+        (MATLAB/JAR unsupportedRefusalId); base rule :func:`feature_refusal_id`."""
+        return feature_refusal_id(reason)
+
     def supportsModelMethod(self, method):
         """Fine, method-aware gate. Returns (bool, reason). Base behavior derives
         the answer from getMethodFeatureSet(method); when that is None, the
@@ -4096,8 +4960,16 @@ class NetworkSolver(Solver):
         feat_names = self.getMethodFeatureSet(method)
         if feat_names is None:
             model = getattr(self, 'model', None)
-            ok = type(self).supports(model) if model is not None else True
-            return bool(ok), ''
+            ok = bool(type(self).supports(model)) if model is not None else True
+            reason = ''
+            # The coarse verdict stands; the solver's own feature set names WHICH
+            # feature it refused, so the caller is not told only "unsupported".
+            getfs = getattr(type(self), 'getFeatureSet', None)
+            if not ok and getfs is not None and hasattr(model, 'get_used_lang_features'):
+                fs = SolverFeatureSet()
+                fs.set_true(list(getfs()))
+                _, reason = SolverFeatureSet.supports_with_reason(fs, model.get_used_lang_features())
+            return ok, reason
         model = getattr(self, 'model', None)
         if model is None:
             return True, ''
@@ -4151,7 +5023,7 @@ class NetworkSolver(Solver):
         req = getattr(options, 'method', 'default')
         try:
             valid = list(self.listValidMethods())
-        except Exception:
+        except AttributeError:  # solver declares no method list
             valid = None
         if valid is not None and req not in valid and req != 'default':
             # A solver that can SAY something about the name says it instead.
@@ -4162,15 +5034,40 @@ class NetworkSolver(Solver):
             # address would not reach one at all.
             moved = self.unsupportedMethodReason(req)
             if moved:
-                raise LineError(moved)
-            raise LineError("The '%s' method is unsupported by this solver." % req)
+                raise LineUnsupportedError(moved, error_id='LINE:unsupported:Method')
+            # a registered name dropped for THIS model is not an unknown name: say why it does not apply
+            from . import method_registry
+            try:
+                registered = req in method_registry.methods(type(self).__name__)
+            except KeyError:
+                registered = False
+            if registered:
+                ok, reason = self.supportsModelMethod(req)
+                why = reason if (not ok and reason) else 'listValidMethods() names the methods that do.'
+                raise LineUnsupportedError("The '%s' method does not apply to this model. %s" % (req, why),
+                                           error_id='LINE:unsupported:Method')
+            raise LineUnsupportedError("The '%s' method is unsupported by this solver." % req,
+                                       error_id='LINE:unsupported:Method')
         ok, reason = self.supportsModelMethod(method)
         if not ok:
             if method == req:
-                raise LineError('This model contains features not supported by the solver. %s' % reason)
-            raise LineError("This model contains features not supported by the solver's '%s' method. %s" % (method, reason))
+                raise LineUnsupportedError('This model contains features not supported by the solver. %s' % reason,
+                                           error_id=self.unsupported_refusal_id(method, reason))
+            raise LineUnsupportedError("This model contains features not supported by the solver's '%s' method. %s"
+                                       % (method, reason), error_id=self.unsupported_refusal_id(method, reason))
+
+    def supportsResolvedMethod(self, options):
+        """The gate as the run asks it: resolve the method first, then
+        supportsModelMethod of the RESOLVED name. Returns (ok, reason, method).
+        MATLAB NetworkSolver.supportsResolvedMethod; findSolver reports through it."""
+        method = self.resolveMethod(options)
+        answer = self.supportsModelMethod(method)
+        if isinstance(answer, tuple):
+            return bool(answer[0]), (answer[1] or ''), method
+        return bool(answer), '', method
 
     # snake_case aliases
+    supports_resolved_method = supportsResolvedMethod
     resolve_method = resolveMethod
     get_method_feature_set = getMethodFeatureSet
     supports_model_method = supportsModelMethod
@@ -4209,8 +5106,8 @@ class NetworkSolver(Solver):
         if model is None:
             model = getattr(self, 'network', None)
         if model is None or not hasattr(model, 'initFromMarginal'):
-            raise RuntimeError(
-                'initFromSolver requires a Network model instance with initFromMarginal')
+            raise LineInputError(
+                'initFromSolver requires a Network model instance with initFromMarginal', error_id='LINE:input:Argument')
 
         sn = model.getStruct()
         placement = warm_start_placement(init_solver, sn)
@@ -4271,17 +5168,17 @@ class NetworkSolver(Solver):
         the simulators refuse instead of inheriting it.
 
         Returns:
-            List of dicts with 'station', 'class' (1-based), 't', 'p', one per
-            (station, class) pair with a finite positive mean response time --
-            the flat native contract the analytical solvers share.
+            RD[i][r], an (n, 2) array of [F, t] for every (station, class) pair
+            with a finite positive mean response time and None elsewhere, the
+            shape every CDF getter returns (``cdf_cell``).
         """
         _, _, Rm, _, _, _ = self.getAvg()
         if R is None:
             R = Rm
-        RD = []
         if R is None or getattr(R, 'size', 0) == 0:
-            return RD
+            return []
         nstations, nclasses = R.shape
+        RD = [[None for _ in range(nclasses)] for _ in range(nstations)]
         for i in range(nstations):
             for r in range(nclasses):
                 mean_resp_t = R[i, r]
@@ -4290,28 +5187,23 @@ class NetworkSolver(Solver):
                 lambda_rate = 1.0 / mean_resp_t
                 quantiles = np.linspace(0.001, 0.999, 100)
                 times = -np.log(1 - quantiles) / lambda_rate
-                RD.append({
-                    'station': i + 1,
-                    'class': r + 1,
-                    't': times,
-                    'p': quantiles.copy(),
-                })
+                RD[i][r] = np.column_stack([quantiles, times])
         return RD
 
     def getTranCdfRespT(self, *args, **kwargs):
         """Not supported by this solver, as in the reference base class."""
-        raise NotImplementedError(
-            f"getTranCdfRespT is not supported by {type(self).__name__}")
+        raise LineUnsupportedError(
+            f"getTranCdfRespT is not supported by {type(self).__name__}", error_id='LINE:unsupported:Analysis')
 
     def getCdfPassT(self, *args, **kwargs):
         """Not supported by this solver, as in the reference base class."""
-        raise NotImplementedError(
-            f"getCdfPassT is not supported by {type(self).__name__}")
+        raise LineUnsupportedError(
+            f"getCdfPassT is not supported by {type(self).__name__}", error_id='LINE:unsupported:Analysis')
 
     def getTranCdfPassT(self, *args, **kwargs):
         """Not supported by this solver, as in the reference base class."""
-        raise NotImplementedError(
-            f"getTranCdfPassT is not supported by {type(self).__name__}")
+        raise LineUnsupportedError(
+            f"getTranCdfPassT is not supported by {type(self).__name__}", error_id='LINE:unsupported:Analysis')
 
     def getSjrnT(self, *args, **kwargs):
         """System sojourn-time distribution: alias of getCdfRespT (matching the
@@ -4367,6 +5259,8 @@ class NetworkSolver(Solver):
                 return None if v is None else np.asarray(v)
             QN = np.asarray(QN)
             RN = _get('RNfcr'); WN = _get('WNfcr'); TN = _get('TNfcr')
+            if WN is None:
+                WN = RN  # a job crosses the region once per passage: residence equals response
             AN = _get('ANfcr'); WG = _get('WeightNfcr'); MO = _get('MemOccNfcr')
             sn = self._sn if hasattr(self, '_sn') else None
             classnames = (list(sn.classnames) if sn is not None
@@ -4434,23 +5328,23 @@ class NetworkSolver(Solver):
         """Transient state probabilities for a node. Only available for solvers
         that compute transient state trajectories (LDES); raises otherwise,
         matching the JAR behavior for unsupported solvers."""
-        raise NotImplementedError(
-            'getTranProb is not available for %s' % type(self).__name__)
+        raise LineUnsupportedError(
+            'getTranProb is not available for %s' % type(self).__name__, error_id='LINE:unsupported:Analysis')
 
     def getTranProbAggr(self, node):
         """Aggregated transient state probabilities for a node (see getTranProb)."""
-        raise NotImplementedError(
-            'getTranProbAggr is not available for %s' % type(self).__name__)
+        raise LineUnsupportedError(
+            'getTranProbAggr is not available for %s' % type(self).__name__, error_id='LINE:unsupported:Analysis')
 
     def getTranProbSys(self):
         """Transient system state probabilities (see getTranProb)."""
-        raise NotImplementedError(
-            'getTranProbSys is not available for %s' % type(self).__name__)
+        raise LineUnsupportedError(
+            'getTranProbSys is not available for %s' % type(self).__name__, error_id='LINE:unsupported:Analysis')
 
     def getTranProbSysAggr(self):
         """Aggregated transient system state probabilities (see getTranProb)."""
-        raise NotImplementedError(
-            'getTranProbSysAggr is not available for %s' % type(self).__name__)
+        raise LineUnsupportedError(
+            'getTranProbSysAggr is not available for %s' % type(self).__name__, error_id='LINE:unsupported:Analysis')
 
     tran_prob = getTranProb
     tran_prob_aggr = getTranProbAggr

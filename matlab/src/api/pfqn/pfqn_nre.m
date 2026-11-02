@@ -171,7 +171,7 @@ for a = 1:d
 end
 Sigma = (Sigma + Sigma')/2;
 if min(eig(Sigma)) <= 0
-    line_error(mfilename,'the tilted covariance is singular, a class has no demand at any station.');
+    line_error('LINE:numerical:Singular', mfilename,'the tilted covariance is singular, a class has no demand at any station.');
 end
 
 k3 = zeros(d,d,d);

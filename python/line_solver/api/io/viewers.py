@@ -207,7 +207,7 @@ def _launch_jmt_viewer(filename: str, viewer_type: str,
 
     # Check if file exists
     if not os.path.exists(filename):
-        line_error('jmt_viewer', f'File not found: {filename}')
+        line_error('jmt_viewer', f'File not found: {filename}', error_id='LINE:input:File')
         return False
 
     # Find JMT.jar
@@ -215,18 +215,18 @@ def _launch_jmt_viewer(filename: str, viewer_type: str,
         jmt_path = get_jmt_path()
 
     if jmt_path is None:
-        line_error('jmt_viewer', 'JMT.jar not found. Please set JMT_HOME environment variable or provide jmt_path.')
+        line_error('jmt_viewer', 'JMT.jar not found. Please set JMT_HOME environment variable or provide jmt_path.', error_id='LINE:external:JMT')
         return False
 
     jmt_jar = os.path.join(jmt_path, 'JMT.jar')
     if not os.path.exists(jmt_jar):
-        line_error('jmt_viewer', f'JMT.jar not found at: {jmt_jar}')
+        line_error('jmt_viewer', f'JMT.jar not found at: {jmt_jar}', error_id='LINE:external:JMT')
         return False
 
     # Build command
     java_cmd = get_java_exe()
     if java_cmd is None:
-        line_error('jmt_viewer', _JAVA_MISSING_MSG)
+        line_error('jmt_viewer', _JAVA_MISSING_MSG, error_id='LINE:external:Java')
         return False
     classpath = jmt_jar
     main_class = 'jmt.commandline.Jmt'
@@ -277,16 +277,17 @@ def _launch_jmt_viewer(filename: str, viewer_type: str,
                 if retcode is not None and retcode != 0:
                     line_warning('jmt_viewer', f'JMT process exited with code {retcode}')
                     return False
-        except Exception:
-            pass  # Process is still running, which is good
+        except OSError as e:  # the --illegal-access retry could not be launched
+            line_warning('jmt_viewer', f'JMT retry launch failed: {e}')
+            return False
 
         return True
 
     except FileNotFoundError:
-        line_error('jmt_viewer', _JAVA_MISSING_MSG)
+        line_error('jmt_viewer', _JAVA_MISSING_MSG, error_id='LINE:external:Java')
         return False
-    except Exception as e:
-        line_error('jmt_viewer', f'Failed to launch JMT: {e}')
+    except OSError as e:
+        line_error('jmt_viewer', f'Failed to launch JMT: {e}', error_id='LINE:external:JMT')
         return False
 
 
@@ -341,7 +342,7 @@ def line_viewer_view(filename: str, viewer_path: Optional[str] = None,
 
     # Check if file exists
     if not os.path.exists(filename):
-        line_error('line_viewer', f'File not found: {filename}')
+        line_error('line_viewer', f'File not found: {filename}', error_id='LINE:input:File')
         return False
 
     # Find line-viewer.jar
@@ -349,11 +350,11 @@ def line_viewer_view(filename: str, viewer_path: Optional[str] = None,
         viewer_path = get_line_viewer_path()
 
     if viewer_path is None:
-        line_error('line_viewer', 'line-viewer.jar not found. Place it in the common/ directory.')
+        line_error('line_viewer', 'line-viewer.jar not found. Place it in the common/ directory.', error_id='LINE:external:Viewer')
         return False
 
     if not os.path.exists(viewer_path):
-        line_error('line_viewer', f'line-viewer.jar not found at: {viewer_path}')
+        line_error('line_viewer', f'line-viewer.jar not found at: {viewer_path}', error_id='LINE:external:Viewer')
         return False
 
     # Check verbosity level
@@ -363,7 +364,7 @@ def line_viewer_view(filename: str, viewer_path: Optional[str] = None,
     # Build command
     java_cmd = get_java_exe()
     if java_cmd is None:
-        line_error('line_viewer', _JAVA_MISSING_MSG)
+        line_error('line_viewer', _JAVA_MISSING_MSG, error_id='LINE:external:Java')
         return False
     cmd = [java_cmd, '-jar', viewer_path, filename]
 
@@ -384,10 +385,10 @@ def line_viewer_view(filename: str, viewer_path: Optional[str] = None,
         )
         return True
     except FileNotFoundError:
-        line_error('line_viewer', _JAVA_MISSING_MSG)
+        line_error('line_viewer', _JAVA_MISSING_MSG, error_id='LINE:external:Java')
         return False
-    except Exception as e:
-        line_error('line_viewer', f'Failed to launch line-viewer: {e}')
+    except OSError as e:
+        line_error('line_viewer', f'Failed to launch line-viewer: {e}', error_id='LINE:external:Viewer')
         return False
 
 

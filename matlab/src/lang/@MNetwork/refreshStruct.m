@@ -113,6 +113,16 @@ for r=1:sn.nclasses
         sn.syncreply(r) = self.classes{r}.replySignalClass.index - 1; % 0-based for JAR
     end
 end
+% sn.arrivalbatch{r}: the batch-size law Source.setArrivalBatch releases at each arrival epoch of
+% class r ([] = single arrivals); class-indexed as in the JAR, since a model has at most one Source
+sn.arrivalbatch = cell(sn.nclasses, 1);
+for ind=1:numel(self.nodes)
+    if isa(self.nodes{ind}, 'Source') && ~isempty(self.nodes{ind}.arrivalBatch)
+        for r=1:min(sn.nclasses, numel(self.nodes{ind}.arrivalBatch))
+            sn.arrivalbatch{r} = self.nodes{ind}.arrivalBatch{1, r};
+        end
+    end
+end
 % Initialize classspawn - class injected at the same station on each completion (-1 if none)
 sn.classspawn = -ones(sn.nclasses, 1);
 for r=1:sn.nclasses
@@ -281,11 +291,18 @@ for ist = 1:sn.nstations
         for r = 1:sn.nclasses
             patienceDist = node.getPatience(self.classes{r});
             if ~isempty(patienceDist) && ~isa(patienceDist, 'Disabled')
-                % Convert patience distribution to MAP representation
+                % patienceProc/impatienceProc carry the (D0,D1) pair of a MARKOVIAN law
+                % only. A Det/Gamma/... getProcess() is its parameter list, not a
+                % generator: it is left out, and impatienceType/Mu/Phi still describe
+                % the law, so a gate can see a reneging patience it cannot read and
+                % refuse it by name. See _kb/04-networkstruct.md (patienceProc).
                 patienceMAP = patienceDist.getProcess();
-                if iscell(patienceMAP) && length(patienceMAP) >= 2
-                    sn.patienceProc{ist, r} = patienceMAP;
-                    sn.impatienceProc{ist, r} = patienceMAP;
+                isGeneralPatience = ~isa(patienceDist, 'Markovian');
+                if isGeneralPatience || (iscell(patienceMAP) && length(patienceMAP) >= 2)
+                    if ~isGeneralPatience
+                        sn.patienceProc{ist, r} = patienceMAP;
+                        sn.impatienceProc{ist, r} = patienceMAP;
+                    end
 
                     % Get the ProcessType of the patience distribution
                     if isprop(patienceDist, 'type')
@@ -314,9 +331,16 @@ for ist = 1:sn.nstations
                         sn.impatienceType(ist, r) = ProcessType.APH;
                     elseif isa(patienceDist, 'PH')
                         sn.impatienceType(ist, r) = ProcessType.PH;
-                    else
+                    elseif ~isGeneralPatience
                         % Default to PH for other Markovian distributions
                         sn.impatienceType(ist, r) = ProcessType.PH;
+                    else
+                        % any other non-Markovian law keeps its own name, for the refusals
+                        try
+                            sn.impatienceType(ist, r) = ProcessType.fromText(class(patienceDist));
+                        catch
+                            sn.impatienceType(ist, r) = ProcessType.PH;
+                        end
                     end
 
                     % Extract distribution parameters for JMT export
@@ -348,27 +372,34 @@ for ist = 1:sn.nstations
                     % Get number of phases
                     if ismethod(patienceDist, 'getNumberOfPhases')
                         sn.impatiencePhases(ist, r) = patienceDist.getNumberOfPhases();
+                    elseif isGeneralPatience
+                        sn.impatiencePhases(ist, r) = 1;
                     else
                         sn.impatiencePhases(ist, r) = size(patienceMAP{1}, 1);
                     end
 
-                    % Get initial probability vector (pie)
-                    n = size(patienceMAP{1}, 1);
-                    D0 = patienceMAP{1};
-                    D1 = patienceMAP{2};
-                    % For PH: pie is from the MAP representation D1 = (-D0*e)*pie
-                    exitRates = -D0 * ones(n, 1);
-                    idx = find(exitRates > 1e-10, 1);
-                    if ~isempty(idx)
-                        sn.impatiencePie{ist, r} = D1(idx, :) / exitRates(idx);
-                    else
-                        sn.impatiencePie{ist, r} = ones(1, n) / n;
+                    % Get initial probability vector (pie); a non-Markovian law has none
+                    if ~isGeneralPatience
+                        n = size(patienceMAP{1}, 1);
+                        D0 = patienceMAP{1};
+                        D1 = patienceMAP{2};
+                        % For PH: pie is from the MAP representation D1 = (-D0*e)*pie
+                        exitRates = -D0 * ones(n, 1);
+                        idx = find(exitRates > 1e-10, 1);
+                        if ~isempty(idx)
+                            sn.impatiencePie{ist, r} = D1(idx, :) / exitRates(idx);
+                        else
+                            sn.impatiencePie{ist, r} = ones(1, n) / n;
+                        end
                     end
                 end
                 % Get impatience class (RENEGING, BALKING)
                 impType = node.getImpatienceType(self.classes{r});
                 if ~isempty(impType)
                     sn.impatienceClass(ist, r) = impType;
+                    if impType == ImpatienceType.RENEGING && isfinite(sn.njobs(r))
+                        closedRenegingRefusal(sn.classnames{r}, sprintf(' at queue "%s"', sn.nodenames{sn.stationToNode(ist)}));
+                    end
                 end
             end
         end
@@ -571,6 +602,7 @@ refreshGlobalSync(self);
 
 sn = self.sn;
 self.hasStruct = true;
+self.ratesDirty = false;
 % Bump the version so that anything cached against the previous compilation
 % (see MNetwork.structVersion) is treated as stale.
 self.structVersion = self.structVersion + 1;

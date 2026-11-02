@@ -8,7 +8,7 @@
  % @brief Computes average arrival rates at nodes from station throughputs
  %
  % @details
- % This function calculates the average arrival rate at each node in steady-state
+ % Calculates the average arrival rate at each node in steady-state
  % from the station throughputs, accounting for node-level routing and visits.
  %
  % @par Syntax:

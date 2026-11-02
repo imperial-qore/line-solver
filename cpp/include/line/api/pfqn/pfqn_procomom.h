@@ -39,14 +39,14 @@
  * arithmetic: the normal equations give the identical least-squares vector, and
  * a full-rank factorization gives the identical minimum-norm vector.
  *
- * NOT PORTED, deliberately: the reference's rank-deficiency remedy, which
- * re-solves the whole problem with the demands randomly perturbed by
- * 1e-10..1e-4 of their scale (`rng(23000,'twister')`) and keeps whichever
- * attempt looks best behaved. It is a floating-point workaround for a
- * floating-point rank test, it changes the answer, and reproducing it would
- * require MATLAB's Mersenne-Twister stream bit for bit. This port returns the
- * exact pseudoinverse solution, which is what the perturbation approximates,
- * and reports the rank deficiency in `rankdef` instead of hiding it.
+ * RANK-DEFICIENCY REMEDY, as in the reference: when some generating system is
+ * rank deficient the whole problem is re-solved with L and Z perturbed by
+ * delta*(1+rand) at delta = Lscale*10^{-10,-8,-6,-4}, keeping the first
+ * attempt that is full rank, non-negative to -1e-6 and row-normalized to
+ * within 0.01 (the last attempt otherwise). The draws follow MATLAB's
+ * rng(23000,'twister') stream (mt19937, genrand_res53, restarted at every
+ * attempt), so the perturbed systems are the ones MATLAB solves. `rankdef`
+ * reports the rank state of the solution finally returned.
  *
  * Arithmetic: EXACT-CAPABLE. Field operations and least-squares solves only.
  *
@@ -70,7 +70,9 @@
  * no MVA call, and accepts the three-argument form.
  */
 
+#include <cmath>
 #include <cstddef>
+#include <random>
 #include <vector>
 
 #include "line/api/pfqn/pfqn_comb_common.h"
@@ -146,142 +148,198 @@ ProcomomResult<T> pfqn_procomom(const Matrix<T>& L, const std::vector<int>& N,
     res.Q.assign(M, zero);
     res.rankdef = false;
 
-    for (std::size_t station = 0; station < M; ++station) {
-        // rotate the station of interest into the last row
-        Matrix<T> Lr = Ls;
-        for (std::size_t r = 0; r < R; ++r) {
-            const T tmp = Lr(station, r);
-            Lr(station, r) = Lr(M - 1, r);
-            Lr(M - 1, r) = tmp;
-        }
+    // solve_all: every station's marginal from the demands handed in; reports
+    // whether any ProCoMoM system was rank deficient.
+    const auto solve_all = [&](const Matrix<T>& Lin, const std::vector<T>& Zin, Matrix<T>& Pr) -> bool {
+        bool rankdef = false;
+        Pr = Matrix<T>(M, NP, zero);
+        for (std::size_t station = 0; station < M; ++station) {
+            // rotate the station of interest into the last row
+            Matrix<T> Lr = Lin;
+            for (std::size_t r = 0; r < R; ++r) {
+                const T tmp = Lr(station, r);
+                Lr(station, r) = Lr(M - 1, r);
+                Lr(M - 1, r) = tmp;
+            }
 
-        Matrix<T> pk(basisSize, NP, zero);
-        for (std::size_t kk = 1; kk <= M; ++kk) pk(static_cast<std::size_t>(phash(zeroDn, kk)), 0) = one;
+            Matrix<T> pk(basisSize, NP, zero);
+            for (std::size_t kk = 1; kk <= M; ++kk) pk(static_cast<std::size_t>(phash(zeroDn, kk)), 0) = one;
 
-        std::vector<int> Ncur(R, 0);
-        for (std::size_t r = 0; r < R; ++r) {
-            for (int Nr = 1; Nr <= N[r]; ++Nr) {
-                Ncur[r] = Nr;
-                const Matrix<T> pklast = pk;
-                pk = Matrix<T>(basisSize, NP, zero);
+            std::vector<int> Ncur(R, 0);
+            for (std::size_t r = 0; r < R; ++r) {
+                for (int Nr = 1; Nr <= N[r]; ++Nr) {
+                    Ncur[r] = Nr;
+                    const Matrix<T> pklast = pk;
+                    pk = Matrix<T>(basisSize, NP, zero);
 
-                // ---- genpmatrix ------------------------------------------------
-                std::size_t numRows = 0;
-                for (std::size_t d = 0; d < numDn; ++d) {
-                    int s1 = 0;
-                    if (r + 1 <= R - 1)
-                        for (std::size_t c = r; c + 1 < R; ++c) s1 += Dn[d][c];
-                    if (r + 1 <= R - 1 && s1 > 0) {
-                        numRows += M;
-                    } else {
-                        int s3 = 0;
-                        for (std::size_t c = 0; c <= r; ++c) s3 += Dn[d][c];
-                        numRows += (s3 < static_cast<int>(M)) ? (M + r) : 1;
-                    }
-                }
-                Matrix<T> Ag(numRows, basisSize, zero), Bg(numRows, basisSize, zero),
-                    DCg(numRows, basisSize, zero), DDg(numRows, basisSize, zero);
-                std::size_t row = 0;
-                for (std::size_t d = 0; d < numDn; ++d) {
-                    const std::vector<int>& dv = Dn[d];
-                    int s1 = 0;
-                    if (r + 1 <= R - 1)
-                        for (std::size_t c = r; c + 1 < R; ++c) s1 += dv[c];
-                    if (r + 1 <= R - 1 && s1 > 0) {
-                        int s2 = 0;
-                        for (std::size_t c = r + 1; c + 1 < R; ++c) s2 += dv[c];
-                        for (std::size_t k = 1; k <= M; ++k) {
-                            const long cA = phash(dv, k);
-                            Ag(row, static_cast<std::size_t>(cA)) = one;
-                            if (s2 > 0) {
-                                Bg(row, static_cast<std::size_t>(cA)) = one;
-                            } else {
-                                std::vector<int> sh = dv;
-                                sh[r] -= 1;
-                                const long cB = phash(sh, k);
-                                if (cB >= 0) Bg(row, static_cast<std::size_t>(cB)) = one;
-                            }
-                            ++row;
+                    // ---- genpmatrix ------------------------------------------------
+                    std::size_t numRows = 0;
+                    for (std::size_t d = 0; d < numDn; ++d) {
+                        int s1 = 0;
+                        if (r + 1 <= R - 1)
+                            for (std::size_t c = r; c + 1 < R; ++c) s1 += Dn[d][c];
+                        if (r + 1 <= R - 1 && s1 > 0) {
+                            numRows += M;
+                        } else {
+                            int s3 = 0;
+                            for (std::size_t c = 0; c <= r; ++c) s3 += Dn[d][c];
+                            numRows += (s3 < static_cast<int>(M)) ? (M + r) : 1;
                         }
-                    } else {
-                        int s3 = 0;
-                        for (std::size_t c = 0; c <= r; ++c) s3 += dv[c];
-                        if (s3 < static_cast<int>(M)) {
-                            for (std::size_t k = 1; k + 1 <= M; ++k) {
-                                Ag(row, static_cast<std::size_t>(phash(dv, k + 1))) = one;
-                                Ag(row, static_cast<std::size_t>(phash(dv, 1))) = -one;
+                    }
+                    Matrix<T> Ag(numRows, basisSize, zero), Bg(numRows, basisSize, zero),
+                        DCg(numRows, basisSize, zero), DDg(numRows, basisSize, zero);
+                    std::size_t row = 0;
+                    for (std::size_t d = 0; d < numDn; ++d) {
+                        const std::vector<int>& dv = Dn[d];
+                        int s1 = 0;
+                        if (r + 1 <= R - 1)
+                            for (std::size_t c = r; c + 1 < R; ++c) s1 += dv[c];
+                        if (r + 1 <= R - 1 && s1 > 0) {
+                            int s2 = 0;
+                            for (std::size_t c = r + 1; c + 1 < R; ++c) s2 += dv[c];
+                            for (std::size_t k = 1; k <= M; ++k) {
+                                const long cA = phash(dv, k);
+                                Ag(row, static_cast<std::size_t>(cA)) = one;
+                                if (s2 > 0) {
+                                    Bg(row, static_cast<std::size_t>(cA)) = one;
+                                } else {
+                                    std::vector<int> sh = dv;
+                                    sh[r] -= 1;
+                                    const long cB = phash(sh, k);
+                                    if (cB >= 0) Bg(row, static_cast<std::size_t>(cB)) = one;
+                                }
+                                ++row;
+                            }
+                        } else {
+                            int s3 = 0;
+                            for (std::size_t c = 0; c <= r; ++c) s3 += dv[c];
+                            if (s3 < static_cast<int>(M)) {
+                                for (std::size_t k = 1; k + 1 <= M; ++k) {
+                                    Ag(row, static_cast<std::size_t>(phash(dv, k + 1))) = one;
+                                    Ag(row, static_cast<std::size_t>(phash(dv, 1))) = -one;
+                                    for (std::size_t s = 0; s < r; ++s) {
+                                        std::vector<int> sh = dv;
+                                        sh[s] += 1;  // UP shift
+                                        const long c = phash(sh, k + 1);
+                                        if (c >= 0) Ag(row, static_cast<std::size_t>(c)) = -Lr(k - 1, s);
+                                    }
+                                    Bg(row, static_cast<std::size_t>(phash(dv, k + 1))) = Lr(k - 1, r);
+                                    ++row;
+                                }
                                 for (std::size_t s = 0; s < r; ++s) {
+                                    Ag(row, static_cast<std::size_t>(phash(dv, 1))) =
+                                        num_traits<T>::from_int(Ncur[s] - dv[s]);
                                     std::vector<int> sh = dv;
                                     sh[s] += 1;  // UP shift
-                                    const long c = phash(sh, k + 1);
-                                    if (c >= 0) Ag(row, static_cast<std::size_t>(c)) = -Lr(k - 1, s);
+                                    const long cb = phash(sh, 1);
+                                    if (cb >= 0) {
+                                        Ag(row, static_cast<std::size_t>(cb)) = -Zin[s];
+                                        DCg(row, static_cast<std::size_t>(cb)) = Lr(M - 1, s);
+                                    }
+                                    for (std::size_t k = 1; k + 1 <= M; ++k) {
+                                        const long c = phash(sh, k + 1);
+                                        if (c >= 0) Ag(row, static_cast<std::size_t>(c)) = -Lr(k - 1, s);
+                                    }
+                                    ++row;
                                 }
+                            }
+                            // extra population constraint of class r, always present
+                            Ag(row, static_cast<std::size_t>(phash(dv, 1))) =
+                                num_traits<T>::from_int(Ncur[r] - dv[r]);
+                            Bg(row, static_cast<std::size_t>(phash(dv, 1))) = Zin[r];
+                            for (std::size_t k = 1; k + 1 <= M; ++k)
                                 Bg(row, static_cast<std::size_t>(phash(dv, k + 1))) = Lr(k - 1, r);
-                                ++row;
-                            }
-                            for (std::size_t s = 0; s < r; ++s) {
-                                Ag(row, static_cast<std::size_t>(phash(dv, 1))) =
-                                    num_traits<T>::from_int(Ncur[s] - dv[s]);
-                                std::vector<int> sh = dv;
-                                sh[s] += 1;  // UP shift
-                                const long cb = phash(sh, 1);
-                                if (cb >= 0) {
-                                    Ag(row, static_cast<std::size_t>(cb)) = -Zs[s];
-                                    DCg(row, static_cast<std::size_t>(cb)) = Lr(M - 1, s);
-                                }
-                                for (std::size_t k = 1; k + 1 <= M; ++k) {
-                                    const long c = phash(sh, k + 1);
-                                    if (c >= 0) Ag(row, static_cast<std::size_t>(c)) = -Lr(k - 1, s);
-                                }
-                                ++row;
-                            }
+                            DDg(row, static_cast<std::size_t>(phash(dv, 1))) = Lr(M - 1, r);
+                            ++row;
                         }
-                        // extra population constraint of class r, always present
-                        Ag(row, static_cast<std::size_t>(phash(dv, 1))) =
-                            num_traits<T>::from_int(Ncur[r] - dv[r]);
-                        Bg(row, static_cast<std::size_t>(phash(dv, 1))) = Zs[r];
-                        for (std::size_t k = 1; k + 1 <= M; ++k)
-                            Bg(row, static_cast<std::size_t>(phash(dv, k + 1))) = Lr(k - 1, r);
-                        DDg(row, static_cast<std::size_t>(phash(dv, 1))) = Lr(M - 1, r);
-                        ++row;
                     }
-                }
-                if (row != numRows) throw NumericError("pfqn_procomom: row count mismatch");
+                    if (row != numRows) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_procomom: row count mismatch");
 
-                // ---- level recursion -------------------------------------------
-                int sumNcur = 0;
-                for (int x : Ncur) sumNcur += x;
-                const T tol = line::detail::lstsq_tolerance(Ag);
-                for (int n = 0; n <= sumNcur; ++n) {
-                    std::vector<T> rhs(numRows, zero);
-                    for (std::size_t i = 0; i < numRows; ++i) {
-                        T s = zero;
-                        for (std::size_t j = 0; j < basisSize; ++j)
-                            s += Bg(i, j) * pklast(j, static_cast<std::size_t>(n));
-                        if (n >= 1) {
-                            const T nn = num_traits<T>::from_int(n);
-                            T sc = zero, sd = zero;
-                            for (std::size_t j = 0; j < basisSize; ++j) {
-                                sc += DCg(i, j) * pk(j, static_cast<std::size_t>(n) - 1);
-                                sd += DDg(i, j) * pklast(j, static_cast<std::size_t>(n) - 1);
+                    // ---- level recursion -------------------------------------------
+                    int sumNcur = 0;
+                    for (int x : Ncur) sumNcur += x;
+                    const T tol = line::detail::lstsq_tolerance(Ag);
+                    for (int n = 0; n <= sumNcur; ++n) {
+                        std::vector<T> rhs(numRows, zero);
+                        for (std::size_t i = 0; i < numRows; ++i) {
+                            T s = zero;
+                            for (std::size_t j = 0; j < basisSize; ++j)
+                                s += Bg(i, j) * pklast(j, static_cast<std::size_t>(n));
+                            if (n >= 1) {
+                                const T nn = num_traits<T>::from_int(n);
+                                T sc = zero, sd = zero;
+                                for (std::size_t j = 0; j < basisSize; ++j) {
+                                    sc += DCg(i, j) * pk(j, static_cast<std::size_t>(n) - 1);
+                                    sd += DDg(i, j) * pklast(j, static_cast<std::size_t>(n) - 1);
+                                }
+                                s += nn * sc + nn * sd;
                             }
-                            s += nn * sc + nn * sd;
+                            rhs[i] = s;
                         }
-                        rhs[i] = s;
+                        const LstsqResult<T> sol = lstsq(Ag, rhs, tol);
+                        if (sol.rankdef) rankdef = true;
+                        for (std::size_t j = 0; j < basisSize; ++j)
+                            pk(j, static_cast<std::size_t>(n)) = sol.x[j];
                     }
-                    const LstsqResult<T> sol = lstsq(Ag, rhs, tol);
-                    if (sol.rankdef) res.rankdef = true;
-                    for (std::size_t j = 0; j < basisSize; ++j)
-                        pk(j, static_cast<std::size_t>(n)) = sol.x[j];
                 }
             }
-        }
 
-        const std::size_t outRow = static_cast<std::size_t>(phash(zeroDn, 1));
-        T total = zero;
-        for (std::size_t j = 0; j < NP; ++j) total += pk(outRow, j);
-        if (total != zero)
-            for (std::size_t j = 0; j < NP; ++j) res.Pr(station, j) = pk(outRow, j) / total;
+            const std::size_t outRow = static_cast<std::size_t>(phash(zeroDn, 1));
+            T total = zero;
+            for (std::size_t j = 0; j < NP; ++j) total += pk(outRow, j);
+            if (total != zero)
+                for (std::size_t j = 0; j < NP; ++j) Pr(station, j) = pk(outRow, j) / total;
+        }
+        return rankdef;
+    };
+
+    res.rankdef = solve_all(Ls, Zs, res.Pr);
+    if (res.rankdef) {
+        // MATLAB: try progressively larger perturbations of L and Z, drawn from
+        // rng(23000,'twister'), and keep the first admissible solution (the last
+        // attempt otherwise). The draws reproduce MATLAB's mt19937ar stream:
+        // genrand_res53 on std::mt19937 seeded with 23000, rand(M,R) filled
+        // column-major, rand(1,R) after it, the stream restarted every attempt.
+        T Lscale = zero;
+        for (std::size_t i = 0; i < M; ++i)
+            for (std::size_t r = 0; r < R; ++r) {
+                const T a = Ls(i, r) < zero ? T(zero - Ls(i, r)) : Ls(i, r);
+                if (a > Lscale) Lscale = a;
+            }
+        if (Lscale < atol) Lscale = one;
+        const double dexp[4] = {-10.0, -8.0, -6.0, -4.0};
+        for (int k = 0; k < 4; ++k) {
+            const T delta = T(Lscale * num_traits<T>::from_double(std::pow(10.0, dexp[k])));
+            std::mt19937 mt(23000u);
+            const auto matlab_rand = [&mt]() -> double {
+                const double a = static_cast<double>(mt() >> 5);
+                const double b = static_cast<double>(mt() >> 6);
+                return (a * 67108864.0 + b) / 9007199254740992.0;
+            };
+            Matrix<T> Lp = Ls;
+            std::vector<T> Zp = Zs;
+            for (std::size_t r = 0; r < R; ++r)
+                for (std::size_t i = 0; i < M; ++i)
+                    Lp(i, r) = T(Ls(i, r) + delta * num_traits<T>::from_double(1.0 + matlab_rand()));
+            for (std::size_t r = 0; r < R; ++r)
+                Zp[r] = T(Zs[r] + delta * num_traits<T>::from_double(1.0 + matlab_rand()));
+            Matrix<T> Ptry;
+            const bool rd = solve_all(Lp, Zp, Ptry);
+            bool admissible = !rd;
+            for (std::size_t i = 0; i < M && admissible; ++i) {
+                T rowsum = zero;
+                for (std::size_t j = 0; j < NP; ++j) {
+                    if (Ptry(i, j) < num_traits<T>::from_double(-1e-6)) admissible = false;
+                    rowsum += Ptry(i, j);
+                }
+                const T dev = T(rowsum - one);
+                const T adev = dev < zero ? T(zero - dev) : dev;
+                if (!(adev < num_traits<T>::from_double(0.01))) admissible = false;
+            }
+            res.Pr = Ptry;
+            res.rankdef = rd;
+            if (admissible) break;
+        }
     }
 
     for (std::size_t i = 0; i < M; ++i) {

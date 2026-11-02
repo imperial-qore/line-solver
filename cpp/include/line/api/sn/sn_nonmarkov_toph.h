@@ -57,10 +57,12 @@
  * roots, so this does not instantiate under Rational.
  */
 
+#include <cctype>
 #include <cmath>
 #include <cstddef>
 #include <functional>
 #include <map>
+#include <string>
 #include <vector>
 
 #include "line/api/mam/cme.h"
@@ -107,6 +109,24 @@ struct NonmarkovOptions {
      */
     bool preserve_det = false;
 };
+
+/**
+ * Resolve `options.config.nonmkv` to `NonmarkovOptions::enabled`.
+ *
+ * Case-insensitive, as in the reference: `'none'` leaves the struct unchanged
+ * (the refresh-time `dist_to_map` fit is what the solver then reads) and
+ * `'bernstein'`, the default, runs the conversion. Any other name is refused as
+ * `LINE:input:ConfigInvalid`, the id every codebase's options.config validator
+ * raises for a value outside the schema's list (lineConfigValidate.m).
+ */
+inline bool nonmkv_enabled(const std::string& method) {
+    std::string m = method;
+    for (char& c : m) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (m == "none") return false;
+    if (m == "bernstein") return true;
+    throw InputError(ErrorKind{"ConfigInvalid"},
+                     "options.config.nonmkv expects one of 'bernstein', 'none', got '" + method + "'.");
+}
 
 namespace detail {
 
@@ -458,22 +478,36 @@ void sn_nonmarkov_toph(qn::NetworkStruct<T>& sn, const NonmarkovOptions& opts = 
             if (p == ProcessType::DET && opts.preserve_det) continue;
 
             const double mean = num_traits<T>::to_double(d.mean);
-            const double scv = num_traits<T>::to_double(d.scv);
             mam::Map<T> fit;
-            if (p == ProcessType::DET || !std::isfinite(mean) || mean <= 0.0) {
-                // A firing law with no usable mean falls back to the unit-mean
-                // Erlang, as the reference does rather than refusing the model.
+            if (p == ProcessType::DET) {
+                // the reference: map_erlang(targetMean_t, nPhases), no surrogate
                 const double mu = (std::isfinite(mean) && mean > 0.0) ? mean : 1.0;
                 fit = mam::map_erlang(num_traits<T>::from_double(mu),
                                       static_cast<unsigned>(opts.order));
             } else {
+                // The reference's switch knows five families (Gamma, Weibull,
+                // Lognormal, Pareto, Uniform) and `continue`s on any other, and
+                // for those five ALWAYS fits by shape with map_bernstein: the
+                // cme / concentrated and the long-tail branches of the station
+                // loop do not exist for a firing law.
                 const std::function<double(double)> pdf = detail::nonmkv_density(d);
-                if (!pdf || (opts.phfit == PhFit::Cme && scv >= 0.0 && scv < 1.0))
-                    fit = detail::nonmkv_concentrated<T>(mean, scv, opts.order, opts.phfit);
-                else
-                    fit = mam::map_scale(
-                        mam::map_bernstein<T>(pdf, static_cast<unsigned>(opts.order)),
-                        num_traits<T>::from_double(mean));
+                if (!pdf) continue;
+                if (!std::isfinite(mean) || mean <= 0.0) {
+                    // A firing law with no usable mean (a Pareto with alpha <= 1)
+                    // falls back to the unit-mean Erlang, as the reference does
+                    // rather than refusing the model.
+                    fit = mam::map_erlang(num_traits<T>::from_int(1),
+                                          static_cast<unsigned>(opts.order));
+                } else {
+                    try {
+                        fit = mam::map_scale(
+                            mam::map_bernstein<T>(pdf, static_cast<unsigned>(opts.order)),
+                            num_traits<T>::from_double(mean));
+                    } catch (const std::exception&) {
+                        fit = mam::map_erlang(num_traits<T>::from_double(mean),
+                                              static_cast<unsigned>(opts.order));
+                    }
+                }
             }
             detail::nonmkv_install(d, fit);
             if (m < np->firingphases.size()) np->firingphases[m] = fit.order();

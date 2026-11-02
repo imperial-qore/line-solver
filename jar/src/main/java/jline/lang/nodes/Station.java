@@ -5,6 +5,8 @@
 
 package jline.lang.nodes;
 
+import jline.io.ErrorId;
+import jline.io.LineUnsupportedException;
 import jline.GlobalConstants;
 import jline.lang.ClosedClass;
 import jline.lang.JobClass;
@@ -357,7 +359,6 @@ public abstract class Station extends ServiceNode implements Serializable {
      * Sets the scheduling-strategy parameter (e.g. the class weight used by
      * DPS/GPS scheduling) for the given job class.
      *
-     * @param jobClass the job class
      * @param weight   the scheduling parameter (weight) for the class
      */
     public void setStrategyParam(JobClass jobClass, double weight) {
@@ -376,7 +377,6 @@ public abstract class Station extends ServiceNode implements Serializable {
      * Returns the scheduling-strategy parameter for the given job class
      * (0.0 if not set).
      *
-     * @param jobClass the job class
      * @return the scheduling parameter (weight) for the class
      */
     public double getStrategyParam(JobClass jobClass) {
@@ -392,12 +392,6 @@ public abstract class Station extends ServiceNode implements Serializable {
         return this.schedStrategy;
     }
 
-    /**
-     * Gets the service rates configured for all job classes at this station.
-     * Returns a list containing rate values or Distribution objects.
-     * 
-     * @return list of service rates for each job class
-     */
     /**
      * The {mean, SCV} pair that non-Markovian discrete distributions store in
      * {@code sn.proc}. Bernoulli, Binomial, Poisson and Geometric each declare
@@ -415,6 +409,12 @@ public abstract class Station extends ServiceNode implements Serializable {
         return cell;
     }
 
+    /**
+     * Gets the service rates configured for all job classes at this station.
+     * Returns a list containing rate values or Distribution objects.
+     * 
+     * @return list of service rates for each job class
+     */
     public List<Object> getServiceRates() {
         int nClasses = this.model.getNumberOfClasses();
         Map<JobClass, MatrixCell> map = new HashMap<JobClass, MatrixCell>();
@@ -862,14 +862,17 @@ public abstract class Station extends ServiceNode implements Serializable {
         for (int c = 0; c < nchains; c++) {
             Matrix inchain = sn.inchain.get(c);
             if (inchain != null) {
-                for (int r = 0; r < inchain.getNumCols(); r++) {
-                    if (inchain.get(0, r) == 1.0) { // Class r is in chain c
-                        JobClass jobClass = sn.jobclasses.get(r);
-                        if (!isServiceDisabled(jobClass)) {
-                            setClassCap(jobClass, (int) values[c]);
-                        } else {
-                            setClassCap(jobClass, Integer.MAX_VALUE);
-                        }
+                // sn.inchain lists the CLASS INDICES of chain c (as Network.getChains reads it), not a 0/1 mask
+                for (int idx = 0; idx < inchain.getNumElements(); idx++) {
+                    int r = (int) inchain.get(idx);
+                    if (r < 0 || r >= sn.jobclasses.size()) {
+                        continue;
+                    }
+                    JobClass jobClass = sn.jobclasses.get(r);
+                    if (!isServiceDisabled(jobClass)) {
+                        setClassCap(jobClass, (int) values[c]);
+                    } else {
+                        setClassCap(jobClass, Integer.MAX_VALUE);
                     }
                 }
             }
@@ -971,7 +974,6 @@ public abstract class Station extends ServiceNode implements Serializable {
      * This setting takes precedence over the global class patience.
      * Defaults to RENEGING patience type for backwards compatibility.
      *
-     * @param jobClass the job class
      * @param distribution the patience time distribution
      * @throws IllegalArgumentException if distribution is a modulated process or arguments are null
      */
@@ -984,7 +986,6 @@ public abstract class Station extends ServiceNode implements Serializable {
      * Jobs that wait longer than their patience time will abandon the queue.
      * This setting takes precedence over the global class patience.
      *
-     * @param jobClass the job class
      * @param impatienceType the type of impatience (RENEGING or BALKING)
      * @param distribution the patience time distribution
      * @throws IllegalArgumentException if distribution is a modulated process or arguments are null
@@ -1007,10 +1008,13 @@ public abstract class Station extends ServiceNode implements Serializable {
 
         // BALKING through setPatience is not supported - use setBalking() with BalkingStrategy instead
         if (impatienceType == ImpatienceType.BALKING) {
-            throw new UnsupportedOperationException(
+            throw new LineUnsupportedException(ErrorId.unsupported("Balking"), 
                 "BALKING is not supported via setPatience (timer-based). " +
                 "Use setBalking(jobClass, BalkingStrategy, thresholds) for state-based balking, " +
                 "or use ImpatienceType.RENEGING for timer-based abandonment.");
+        }
+        if (impatienceType == ImpatienceType.RENEGING && jobClass instanceof jline.lang.ClosedClass) {
+            throw jline.lang.JobClass.closedRenegingRefusal(jobClass.getName(), " at queue \"" + this.getName() + "\"");
         }
 
         // Validate distribution type
@@ -1036,7 +1040,6 @@ public abstract class Station extends ServiceNode implements Serializable {
      * Returns the station-specific setting if available, otherwise falls back
      * to the global class patience.
      *
-     * @param jobClass the job class
      * @return the patience distribution, or null if not set
      */
     public Distribution getPatience(JobClass jobClass) {
@@ -1056,7 +1059,6 @@ public abstract class Station extends ServiceNode implements Serializable {
     /**
      * Gets the station-specific patience distribution (without fallback).
      *
-     * @param jobClass the job class
      * @return the station-specific patience distribution, or null if not set
      */
     public Distribution getPatienceLocal(JobClass jobClass) {
@@ -1068,7 +1070,6 @@ public abstract class Station extends ServiceNode implements Serializable {
      * Returns the station-specific setting if available, otherwise falls back
      * to the global class impatience type.
      *
-     * @param jobClass the job class
      * @return the impatience type, or null if not set
      */
     public ImpatienceType getImpatienceType(JobClass jobClass) {
@@ -1088,7 +1089,6 @@ public abstract class Station extends ServiceNode implements Serializable {
     /**
      * Gets the station-specific impatience type (without fallback).
      *
-     * @param jobClass the job class
      * @return the station-specific impatience type, or null if not set
      */
     public ImpatienceType getImpatienceTypeLocal(JobClass jobClass) {
@@ -1098,7 +1098,6 @@ public abstract class Station extends ServiceNode implements Serializable {
     /**
      * Checks if patience is configured for a job class (local or global).
      *
-     * @param jobClass the job class
      * @return true if patience is configured, false otherwise
      */
     public boolean hasPatience(JobClass jobClass) {
@@ -1109,7 +1108,6 @@ public abstract class Station extends ServiceNode implements Serializable {
     /**
      * Checks if patience is configured locally at this station.
      *
-     * @param jobClass the job class
      * @return true if local patience is configured, false otherwise
      */
     public boolean hasPatienceLocal(JobClass jobClass) {
@@ -1122,7 +1120,6 @@ public abstract class Station extends ServiceNode implements Serializable {
      * Sets the balking configuration for a specific job class at this station.
      * This setting takes precedence over the global class balking configuration.
      *
-     * @param jobClass the job class
      * @param strategy the balking strategy to use
      * @param thresholds list of balking thresholds mapping queue lengths to probabilities
      * @throws IllegalArgumentException if any argument is null or thresholds is empty
@@ -1153,7 +1150,6 @@ public abstract class Station extends ServiceNode implements Serializable {
      * Sets the balking configuration using a single threshold.
      * Convenience method for simple balking configurations.
      *
-     * @param jobClass the job class
      * @param strategy the balking strategy to use
      * @param minJobs minimum queue length to trigger balking
      * @param probability balking probability when queue length >= minJobs
@@ -1169,7 +1165,6 @@ public abstract class Station extends ServiceNode implements Serializable {
      * Returns the station-specific setting if available, otherwise falls back
      * to the global class balking strategy.
      *
-     * @param jobClass the job class
      * @return the balking strategy, or null if not configured
      */
     public BalkingStrategy getBalkingStrategy(JobClass jobClass) {
@@ -1189,7 +1184,6 @@ public abstract class Station extends ServiceNode implements Serializable {
     /**
      * Gets the station-specific balking strategy (without fallback).
      *
-     * @param jobClass the job class
      * @return the station-specific balking strategy, or null if not set
      */
     public BalkingStrategy getBalkingStrategyLocal(JobClass jobClass) {
@@ -1201,7 +1195,6 @@ public abstract class Station extends ServiceNode implements Serializable {
      * Returns the station-specific setting if available, otherwise falls back
      * to the global class balking thresholds.
      *
-     * @param jobClass the job class
      * @return the balking thresholds, or null if not configured
      */
     public List<BalkingThreshold> getBalkingThresholds(JobClass jobClass) {
@@ -1221,7 +1214,6 @@ public abstract class Station extends ServiceNode implements Serializable {
     /**
      * Gets the station-specific balking thresholds (without fallback).
      *
-     * @param jobClass the job class
      * @return the station-specific balking thresholds, or null if not set
      */
     public List<BalkingThreshold> getBalkingThresholdsLocal(JobClass jobClass) {
@@ -1231,7 +1223,6 @@ public abstract class Station extends ServiceNode implements Serializable {
     /**
      * Checks if balking is configured for a job class (local or global).
      *
-     * @param jobClass the job class
      * @return true if balking is configured, false otherwise
      */
     public boolean hasBalking(JobClass jobClass) {
@@ -1243,7 +1234,6 @@ public abstract class Station extends ServiceNode implements Serializable {
     /**
      * Checks if balking is configured locally at this station.
      *
-     * @param jobClass the job class
      * @return true if local balking is configured, false otherwise
      */
     public boolean hasBalkingLocal(JobClass jobClass) {
@@ -1256,7 +1246,6 @@ public abstract class Station extends ServiceNode implements Serializable {
      * Sets the retrial configuration for a specific job class at this station.
      * This setting takes precedence over the global class retrial configuration.
      *
-     * @param jobClass the job class
      * @param delayDistribution the distribution for retrial delay times
      * @param maxAttempts maximum retry attempts (-1 for unlimited, 0 for no retries)
      * @throws IllegalArgumentException if arguments are null or distribution is modulated
@@ -1296,7 +1285,6 @@ public abstract class Station extends ServiceNode implements Serializable {
     /**
      * Sets the retrial configuration with unlimited retry attempts.
      *
-     * @param jobClass the job class
      * @param delayDistribution the distribution for retrial delay times
      */
     public void setRetrial(JobClass jobClass, Distribution delayDistribution) {
@@ -1319,7 +1307,6 @@ public abstract class Station extends ServiceNode implements Serializable {
      * to the server count would leave them nowhere to put an orbiting job and would
      * silently report an empty orbit.</p>
      *
-     * @param jobClass            the job class
      * @param retrialDistribution retrial delay of an orbiting job
      * @param policy              {@link RetrialPolicy#LINEAR} (each orbiting job
      *                            retries at its own rate, aggregate rate n*nu) or
@@ -1360,7 +1347,6 @@ public abstract class Station extends ServiceNode implements Serializable {
     /**
      * Declares an unbounded orbit with the given retrial policy.
      *
-     * @param jobClass            the job class
      * @param retrialDistribution retrial delay of an orbiting job
      * @param policy              the retrial policy
      */
@@ -1371,7 +1357,6 @@ public abstract class Station extends ServiceNode implements Serializable {
     /**
      * Declares an unbounded orbit with the classical per-customer (LINEAR) policy.
      *
-     * @param jobClass            the job class
      * @param retrialDistribution retrial delay of an orbiting job
      */
     public void setOrbit(JobClass jobClass, Distribution retrialDistribution) {
@@ -1381,7 +1366,6 @@ public abstract class Station extends ServiceNode implements Serializable {
     /**
      * Retrial policy of the orbit of a job class at this station.
      *
-     * @param jobClass the job class
      * @return {@link RetrialPolicy#LINEAR} or {@link RetrialPolicy#CONSTANT}
      */
     public int getRetrialPolicy(JobClass jobClass) {
@@ -1392,7 +1376,6 @@ public abstract class Station extends ServiceNode implements Serializable {
     /**
      * Orbit capacity of a job class at this station.
      *
-     * @param jobClass the job class
      * @return the orbit capacity, or -1 when the orbit is unbounded
      */
     public int getOrbitMaxJobs(JobClass jobClass) {
@@ -1405,7 +1388,6 @@ public abstract class Station extends ServiceNode implements Serializable {
      * Returns the station-specific setting if available, otherwise falls back
      * to the global class retrial distribution.
      *
-     * @param jobClass the job class
      * @return the retrial delay distribution, or null if not configured
      */
     public Distribution getRetrialDelayDistribution(JobClass jobClass) {
@@ -1425,7 +1407,6 @@ public abstract class Station extends ServiceNode implements Serializable {
     /**
      * Gets the station-specific retrial delay distribution (without fallback).
      *
-     * @param jobClass the job class
      * @return the station-specific retrial delay distribution, or null if not set
      */
     public Distribution getRetrialDelayDistributionLocal(JobClass jobClass) {
@@ -1437,7 +1418,6 @@ public abstract class Station extends ServiceNode implements Serializable {
      * Returns the station-specific setting if available, otherwise falls back
      * to the global class max attempts.
      *
-     * @param jobClass the job class
      * @return maximum attempts (-1 for unlimited), or -1 if not configured
      */
     public int getMaxRetrialAttempts(JobClass jobClass) {
@@ -1457,7 +1437,6 @@ public abstract class Station extends ServiceNode implements Serializable {
     /**
      * Gets the station-specific maximum retrial attempts (without fallback).
      *
-     * @param jobClass the job class
      * @return the station-specific max attempts, or null if not set
      */
     public Integer getMaxRetrialAttemptsLocal(JobClass jobClass) {
@@ -1467,7 +1446,6 @@ public abstract class Station extends ServiceNode implements Serializable {
     /**
      * Checks if retrial is configured for a job class (local or global).
      *
-     * @param jobClass the job class
      * @return true if retrial is configured, false otherwise
      */
     public boolean hasRetrial(JobClass jobClass) {
@@ -1478,7 +1456,6 @@ public abstract class Station extends ServiceNode implements Serializable {
     /**
      * Checks if retrial is configured locally at this station.
      *
-     * @param jobClass the job class
      * @return true if local retrial is configured, false otherwise
      */
     public boolean hasRetrialLocal(JobClass jobClass) {
@@ -1490,7 +1467,6 @@ public abstract class Station extends ServiceNode implements Serializable {
      * Customers waiting in the retrial orbit may abandon before successfully retrying.
      * This is separate from queue patience (reneging from the waiting queue).
      *
-     * @param jobClass the job class
      * @param distribution the orbit abandonment time distribution
      * @throws IllegalArgumentException if distribution is a modulated process or arguments are null
      */
@@ -1520,7 +1496,6 @@ public abstract class Station extends ServiceNode implements Serializable {
     /**
      * Gets the orbit impatience distribution for a specific job class.
      *
-     * @param jobClass the job class
      * @return the orbit impatience distribution, or null if not configured
      */
     public Distribution getOrbitImpatience(JobClass jobClass) {
@@ -1530,7 +1505,6 @@ public abstract class Station extends ServiceNode implements Serializable {
     /**
      * Gets the station-specific orbit impatience distribution (without fallback).
      *
-     * @param jobClass the job class
      * @return the station-specific orbit impatience distribution, or null if not set
      */
     public Distribution getOrbitImpatienceLocal(JobClass jobClass) {
@@ -1540,7 +1514,6 @@ public abstract class Station extends ServiceNode implements Serializable {
     /**
      * Checks if orbit impatience is configured for a job class.
      *
-     * @param jobClass the job class
      * @return true if orbit impatience is configured, false otherwise
      */
     public boolean hasOrbitImpatience(JobClass jobClass) {
@@ -1556,7 +1529,6 @@ public abstract class Station extends ServiceNode implements Serializable {
      * the orbit, and with probability (1-p) m customers are admitted while the
      * remaining k-m go to the orbit.
      *
-     * @param jobClass the job class
      * @param p probability in [0,1] that the batch is rejected rather than
      *          partially admitted; the default is 0 (partial admission allowed)
      * @throws IllegalArgumentException if jobClass is null or p is outside [0,1]
@@ -1579,7 +1551,6 @@ public abstract class Station extends ServiceNode implements Serializable {
     /**
      * Gets the batch rejection probability for a specific job class.
      *
-     * @param jobClass the job class
      * @return the batch reject probability in [0,1], or 0 if not configured
      */
     public double getBatchRejectProbability(JobClass jobClass) {

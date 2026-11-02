@@ -27,6 +27,7 @@
  * plausible number that is wrong.
  */
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <functional>
@@ -35,8 +36,11 @@
 #include <string>
 #include <vector>
 
+#include "line/api/mam/map_moment.h"
+#include "line/api/mc/dtmc_solve.h"
 #include "line/num/number.h"
 #include "line/util/error.h"
+#include "line/util/lu.h"
 #include "line/util/matrix.h"
 
 namespace line {
@@ -219,6 +223,7 @@ enum class SchedStrategy {
     LPS = 32,
     PSJF = 33,
     FB = 34,
+    LAS = 34,  // Least Attained Service: an ALIAS of FB (same value), as SchedStrategy.LAS in MATLAB and Python
     LRPT = 35,
     SETF = 36,
     FSP = 37,
@@ -291,7 +296,7 @@ inline SchedStrategy sched_from_lqnx(const std::string& s) {
     if (s == "burst" || s == "poll") return SchedStrategy::FCFS;
     // lqns completely fair scheduling: SchedStrategy.fromText maps it to GPS; <group> shares are not read there either
     if (s == "cfs" || s == "CFS") return SchedStrategy::GPS;
-    throw UnsupportedError("lqn reader: unsupported scheduling discipline '" + s + "'");
+    throw UnsupportedError(ErrorKind{"Import"}, "lqn reader: unsupported scheduling discipline '" + s + "'");
 }
 
 /**
@@ -316,7 +321,7 @@ inline std::string sched_to_lqnx(SchedStrategy s) {
         case SchedStrategy::LJF: return "ljf";
         case SchedStrategy::LCFS: return "lcfs";
         default:
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Export"},
                 std::string("the LQN XML schema has no spelling for scheduling discipline '") +
                 sched_to_text(s) + "'; it carries inf, fcfs, ps, ref, hol, pri, rand, sjf, ljf and lcfs");
     }
@@ -805,6 +810,11 @@ template <class T>
 struct PriorSpec;
 
 template <class T>
+struct Distrib;
+template <class T>
+void dmap_refresh_moments(Distrib<T>& d);
+
+template <class T>
 struct Distrib {
     ProcessType type = ProcessType::DISABLED;
     /**
@@ -951,6 +961,8 @@ struct Distrib {
         return exp_mean(T(num_traits<T>::from_int(1) / r));
     }
     /**
+     * The point mass at zero.
+     *
      * The Immediate singleton. Its MEAN is zero and its RATE is 1e8, and the
      * two are deliberately not reciprocal: MATLAB's Immediate.getMean() returns
      * 0 while Immediate.getRate() returns GlobalConstants.Immediate, and both
@@ -960,9 +972,6 @@ struct Distrib {
      * zero, which would be an infinite service rate the MVA recursion cannot
      * carry). Collapsing them onto 1/mean or 1/rate breaks one caller or the
      * other, so the type tag decides.
-     */
-    /**
-     * The point mass at zero.
      *
      * Its SCV is 1, NOT the 0 of a degenerate distribution. The reference makes
      * this explicit -- `Immediate.getSCV` returns 1 in MATLAB, in the JAR and in
@@ -1046,13 +1055,6 @@ struct Distrib {
     }
 
     /**
-     * HyperExp(p, lambda1, lambda2): phase i chosen with probability p_i.
-     *
-     * D1(i,j) = mu(i) p(j) -- the OUTER product. Associating the other way
-     * gives D1(i,j) = mu(i) p(i) replicated across the row, whose rows no
-     * longer sum with D0 to zero; _kb records that trap in the MATLAB class.
-     */
-    /**
      * The same for any number of branches, which is what MATLAB `HyperExp`
      * accepts and what the writers emit as vector `p` and `lambda`. The
      * two-branch entry point stays because it carries MATLAB's getParam order
@@ -1084,6 +1086,13 @@ struct Distrib {
         return d;
     }
 
+    /**
+     * HyperExp(p, lambda1, lambda2): phase i chosen with probability p_i.
+     *
+     * D1(i,j) = mu(i) p(j) -- the OUTER product. Associating the other way
+     * gives D1(i,j) = mu(i) p(i) replicated across the row, whose rows no
+     * longer sum with D0 to zero; _kb records that trap in the MATLAB class.
+     */
     static Distrib hyperexp(const T& p, const T& lambda1, const T& lambda2) {
         const T zero = num_traits<T>::from_int(0), one = num_traits<T>::from_int(1);
         if (!(lambda1 > zero) || !(lambda2 > zero))
@@ -1184,14 +1193,54 @@ struct Distrib {
     static Distrib map_dist(const Matrix<T>& D0, const Matrix<T>& D1, ProcessType tag) {
         if (D0.rows() != D0.cols() || D1.rows() != D1.cols() || D0.rows() != D1.rows())
             throw InputError("MAP: D0 and D1 must be square and of the same order");
+        // A PH/APH given in MAP form is the renewal D1 = s alpha with s = -D0 e: recover
+        // alpha, so the law carries its entry vector and moments like any phase_type.
+        if (tag == ProcessType::PH || tag == ProcessType::APH) {
+            const std::size_t n = D0.rows();
+            std::vector<T> s(n, num_traits<T>::from_int(0)), alpha(n, num_traits<T>::from_int(0));
+            T stot = num_traits<T>::from_int(0);
+            for (std::size_t i = 0; i < n; ++i) {
+                for (std::size_t j = 0; j < n; ++j) s[i] -= D0(i, j);
+                stot += s[i];
+            }
+            if (n == 0 || num_traits<T>::to_double(stot) <= 0.0)
+                throw InputError("PH: the subgenerator D0 has no exit rate");
+            for (std::size_t j = 0; j < n; ++j) {
+                for (std::size_t i = 0; i < n; ++i) alpha[j] += D1(i, j);
+                alpha[j] = T(alpha[j] / stot);
+            }
+            double scale = 0.0;
+            for (std::size_t i = 0; i < n; ++i)
+                for (std::size_t j = 0; j < n; ++j)
+                    scale = std::max(scale, std::fabs(num_traits<T>::to_double(D1(i, j))));
+            for (std::size_t i = 0; i < n; ++i)
+                for (std::size_t j = 0; j < n; ++j)
+                    if (std::fabs(num_traits<T>::to_double(T(D1(i, j) - s[i] * alpha[j]))) >
+                        1e-10 * std::max(1.0, scale))
+                        throw InputError("PH: D1 must equal the exit vector -D0 e times the entry "
+                                         "vector; this (D0, D1) is not a renewal phase-type");
+            return phase_type(alpha, D0, tag == ProcessType::APH);
+        }
         Distrib d;
         d.type = tag;
         d.disabled = false;
         d.D0 = D0;
         d.D1 = D1;
-        // MAP moment rationale: see _kb/04-networkstruct.md (cpp port notes)
+        // The moments of the law itself, so a MAP read before it is installed is not a zero-mean service.
+        // A pair with no arrivals has no finite mean: keep the placeholders and let installation refuse it.
         d.mean = num_traits<T>::from_int(0);
         d.scv = num_traits<T>::from_int(1);
+        if (tag == ProcessType::DMAP) {
+            dmap_refresh_moments(d);
+        } else {
+            mam::Map<T> m;
+            m.D0 = D0;
+            m.D1 = D1;
+            if (mam::map_lambda(m) != num_traits<T>::from_int(0)) {
+                d.mean = mam::map_mean(m);
+                d.scv = mam::map_scv(m);
+            }
+        }
         return d;
     }
 
@@ -1637,7 +1686,7 @@ struct Distrib {
 
     static Distrib weibull(const T& scale, const T& shape) {
         if constexpr (!num_traits<T>::has_transcendental) {
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Arithmetic"},
                 "Weibull: its moments are values of the gamma function, which exact arithmetic "
                 "has no representation for; use the double or real backend");
         } else {
@@ -1660,7 +1709,7 @@ struct Distrib {
 
     static Distrib lognormal(const T& logmean, const T& logsigma) {
         if constexpr (!num_traits<T>::has_transcendental) {
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Arithmetic"},
                 "Lognormal: its moments are values of exp, which exact arithmetic has no "
                 "representation for; use the double or real backend");
         } else {
@@ -1826,7 +1875,7 @@ struct Distrib {
         if constexpr (!num_traits<T>::has_transcendental) {
             (void)s;
             (void)n;
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Arithmetic"},
                 "Zipf: its moments are generalized harmonic sums of a real exponent, which exact "
                 "arithmetic has no representation for; use the double or real backend");
         } else {
@@ -1887,9 +1936,9 @@ struct Distrib {
 
     /**
      * EmpiricalCDF(x, F): the moments of the MIDPOINT rule over the CDF bins,
-     * which is what MATLAB `EmpiricalCDF.getMoments` integrates -- each bin
-     * contributes its midpoint raised to the moment order, weighted by the CDF
-     * increment. The rows are the (F, x) pairs in the order they arrive.
+     * which is what MATLAB `EmpiricalCDF.getMoments` integrates -- the atom
+     * F_1 at x_1, then each bin's midpoint raised to the moment order, weighted
+     * by the CDF increment. The rows are the (F, x) pairs in the order they arrive.
      */
     static Distrib empirical_cdf(const std::vector<T>& x, const std::vector<T>& F) {
         if (x.size() != F.size() || x.size() < 2)
@@ -1900,7 +1949,8 @@ struct Distrib {
         d.disabled = false;
         d.trace = x;
         d.params = F;
-        T m1 = num_traits<T>::from_int(0), m2 = num_traits<T>::from_int(0);
+        // the F_1 atom at x_1 (mass the first point already holds), then the bins
+        T m1 = T(F[0] * x[0]), m2 = T(F[0] * x[0] * x[0]);
         for (std::size_t i = 0; i + 1 < x.size(); ++i) {
             const T mid = T((x[i + 1] - x[i]) / two + x[i]);
             const T w = T(F[i + 1] - F[i]);
@@ -1938,7 +1988,7 @@ struct Distrib {
     /**
      * DMAP(D0, D1): a DISCRETE-time MAP, where D0 + D1 is stochastic rather
      * than a generator. Its moments cannot come from `dist_refresh_moments`'s
-     * continuous formulas; `dmap_moments` in lang/distribution.h fills them.
+     * continuous formulas; `map_dist` fills them through `dmap_refresh_moments`.
      */
     static Distrib dmap(const Matrix<T>& D0, const Matrix<T>& D1) {
         return map_dist(D0, D1, ProcessType::DMAP);
@@ -1960,6 +2010,73 @@ struct Distrib {
         }
         Distrib d = map_dist(D0, agg, ProcessType::MMAP);
         d.Dmark = D1k;
+        return d;
+    }
+
+    /**
+     * MPH(alpha, S, {s_k}): the marked phase-type law, a PH with K labelled exits.
+     * It is the RENEWAL special case of an MMAP and is stored LOWERED to that cell,
+     * D0 = S and D1k = s_k alpha, keeping the MPH process type so a featset gate can
+     * still tell the two apart. Validated as MATLAB's MPH constructor: alpha is a
+     * proper (non-defective) law, S a sub-generator, the exit vectors non-negative,
+     * not all zero, and partitioning the absorption rate, sum_k s_k = -S e.
+     */
+    static Distrib mph(const std::vector<T>& alpha, const Matrix<T>& S,
+                       const std::vector<std::vector<T>>& exits) {
+        const double tol = 1e-10;
+        const T zero = num_traits<T>::from_int(0);
+        const std::size_t h = alpha.size();
+        if (h == 0 || exits.empty())
+            throw InputError("MPH: alpha, S and a non-empty list of exit vectors are all required");
+        if (S.rows() != h || S.cols() != h)
+            throw InputError("MPH: S must be square of order " + std::to_string(h) + " to match alpha");
+        double asum = 0.0;
+        for (const T& a : alpha) {
+            if (num_traits<T>::to_double(a) < 0.0) throw InputError("MPH: alpha must be non-negative");
+            asum += num_traits<T>::to_double(a);
+        }
+        if (std::fabs(asum - 1.0) > tol)
+            throw InputError("MPH: alpha must sum to one; it sums to " + std::to_string(asum) +
+                             ". A defective entry law would put mass on an instantaneous "
+                             "completion that carries no mark.");
+        for (std::size_t i = 0; i < h; ++i)
+            for (std::size_t j = 0; j < h; ++j) {
+                const double v = num_traits<T>::to_double(S(i, j));
+                if (i == j && v >= 0.0) throw InputError("MPH: the diagonal of S must be negative");
+                if (i != j && v < 0.0)
+                    throw InputError("MPH: off-diagonal entries of S must be non-negative");
+            }
+        std::vector<double> marked(h, 0.0);
+        for (std::size_t k = 0; k < exits.size(); ++k) {
+            if (exits[k].size() != h)
+                throw InputError("MPH: exit vector " + std::to_string(k + 1) + " must have " +
+                                 std::to_string(h) + " entries");
+            for (std::size_t i = 0; i < h; ++i) {
+                const double v = num_traits<T>::to_double(exits[k][i]);
+                if (v < 0.0)
+                    throw InputError("MPH: exit vector " + std::to_string(k + 1) + " must be non-negative");
+                marked[i] += v;
+            }
+        }
+        bool any_exit = false;
+        for (std::size_t i = 0; i < h; ++i) {
+            double absorb = 0.0;
+            for (std::size_t j = 0; j < h; ++j) absorb -= num_traits<T>::to_double(S(i, j));
+            if (std::fabs(marked[i] - absorb) > tol)
+                throw InputError("MPH: the exit vectors must partition the absorption rate of S. "
+                                 "Every way of leaving the transient phases must carry exactly one mark.");
+            if (marked[i] != 0.0) any_exit = true;
+        }
+        if (!any_exit) throw InputError("MPH: every exit vector is zero, so absorption can never occur");
+        std::vector<Matrix<T>> blocks;
+        for (const std::vector<T>& sk : exits) {
+            Matrix<T> block(h, h, zero);
+            for (std::size_t i = 0; i < h; ++i)
+                for (std::size_t j = 0; j < h; ++j) block(i, j) = T(sk[i] * alpha[j]);
+            blocks.push_back(block);
+        }
+        Distrib d = mmap(S, blocks);
+        d.type = ProcessType::MPH;
         return d;
     }
 
@@ -2073,7 +2190,7 @@ struct Distrib {
                 std::swap(x[col], x[best]);
             }
             if (M(col, col) == zero)
-                throw NumericError("phase-type moment: the subgenerator is singular");
+                throw NumericError(ErrorKind{"Singular"}, "phase-type moment: the subgenerator is singular");
             for (std::size_t r = 0; r < n; ++r) {
                 if (r == col) continue;
                 const T f = T(M(r, col) / M(col, col));
@@ -2142,6 +2259,60 @@ struct PriorSpec {
      */
     std::function<Distrib<T>(const T&)> factory;
 };
+
+/**
+ * The first two moments of a DISCRETE-time MAP, from its own law.
+ *
+ * With alpha the arrival-epoch stationary vector -- `dmap_pie`, the stationary
+ * vector of (I - D0)^-1 D1 -- the interarrival count has
+ * P(N = k) = alpha D0^(k-1) D1 e, so
+ *
+ *   E[N]      = alpha (I - D0)^-1 e            (MATLAB `DMAP.getMean`)
+ *   E[N(N-1)] = 2 alpha D0 (I - D0)^-2 e
+ *
+ * THE SCV IS NOT MATLAB'S INHERITED ONE. `DMAP` declares no getSCV, so it falls
+ * through to `Markovian.getSCV` = map_scv({D0,D1}), a CONTINUOUS-time formula
+ * that reads D0 + D1 as a generator; for a DMAP that matrix is stochastic, so
+ * the stationary solve behind it is singular and the number it returns is not
+ * the SCV of anything. Reproducing it would propagate an undefined value into
+ * every AMVA path, so the discrete second moment is computed here and the
+ * reference defect is recorded in BUGS.md.
+ */
+template <class T>
+void dmap_refresh_moments(Distrib<T>& d) {
+    const std::size_t n = d.D0.rows();
+    const T one = num_traits<T>::from_int(1), two = num_traits<T>::from_int(2);
+    Matrix<T> ImD0(n, n);
+    for (std::size_t i = 0; i < n; ++i)
+        for (std::size_t j = 0; j < n; ++j) ImD0(i, j) = T((i == j ? one : T(0)) - d.D0(i, j));
+    // alpha: the stationary vector of P = (I - D0)^-1 D1, formed column by
+    // column through one factorization rather than by inverting ImD0.
+    Matrix<T> LU = ImD0;
+    const std::vector<std::size_t> piv = lu_factor(LU);
+    Matrix<T> P(n, n);
+    for (std::size_t j = 0; j < n; ++j) {
+        std::vector<T> col(n);
+        for (std::size_t i = 0; i < n; ++i) col[i] = d.D1(i, j);
+        lu_solve(LU, piv, col);
+        for (std::size_t i = 0; i < n; ++i) P(i, j) = col[i];
+    }
+    const std::vector<T> alpha = mc::dtmc_solve(P);
+    std::vector<T> y(n, one);
+    lu_solve(LU, piv, y);  // (I - D0)^-1 e
+    std::vector<T> z = y;
+    lu_solve(LU, piv, z);  // (I - D0)^-2 e
+    T m1 = num_traits<T>::from_int(0), fac2 = num_traits<T>::from_int(0);
+    for (std::size_t i = 0; i < n; ++i) {
+        m1 += T(alpha[i] * y[i]);
+        T dz = num_traits<T>::from_int(0);
+        for (std::size_t j = 0; j < n; ++j) dz += T(d.D0(i, j) * z[j]);
+        fac2 += T(alpha[i] * dz);
+    }
+    fac2 = T(two * fac2);
+    const T m2 = T(fac2 + m1);
+    d.mean = m1;
+    d.scv = T((m2 - m1 * m1) / (m1 * m1));
+}
 
 }  // namespace lang
 }  // namespace line

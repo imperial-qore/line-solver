@@ -5,6 +5,9 @@
  */
 package jline.api.aoi;
 
+
+import jline.io.ErrorId;
+import jline.io.LineNumericalException;
 public final class Aoi_fcfs_dm1 {
     private Aoi_fcfs_dm1() {}
 
@@ -21,7 +24,7 @@ public final class Aoi_fcfs_dm1 {
         double lambda = 1.0 / tau;
         double rho = lambda / mu;
         if (!(rho < 1)) {
-            throw new IllegalArgumentException(String.format("System unstable: rho = 1/(tau*mu) = %.4f >= 1", rho));
+            throw new LineNumericalException(ErrorId.numerical("Instability"), String.format("System unstable: rho = 1/(tau*mu) = %.4f >= 1", rho));
         }
 
         double sigma = findSigmaDM1(mu, tau);
@@ -45,6 +48,17 @@ public final class Aoi_fcfs_dm1 {
         double hi = 0.999;
         int maxIter = 100;
         double tol = 1e-12;
+
+        // As MATLAB fzero(sigma_func, [0.001, 0.999]): the bracket must change
+        // sign, otherwise fzero raises an error rather than returning an endpoint.
+        double fLo0 = Math.exp(-mu * tau * (1.0 - lo)) - lo;
+        double fHi0 = Math.exp(-mu * tau * (1.0 - hi)) - hi;
+        if (fLo0 == 0.0) return lo;
+        if (fHi0 == 0.0) return hi;
+        if (fLo0 * fHi0 > 0) {
+            throw new IllegalArgumentException(
+                    "The function values at the interval endpoints must differ in sign.");
+        }
 
         for (int iter = 0; iter < maxIter; iter++) {
             double mid = (lo + hi) / 2.0;

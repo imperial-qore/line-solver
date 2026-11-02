@@ -138,7 +138,7 @@ SncEnvelopes solver_ba_snc_envelopes(const qn::NetworkStruct<T>& L) {
     // ---- model gates ----
     for (std::size_t r = 0; r < L.classes.size(); ++r)
         if (std::isfinite(L.classes[r].population))
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"ClosedClass"},
                 "solver_ba_snc: method 'snc.upper' supports fully open networks only "
                 "(no closed classes)");
     std::vector<std::size_t> srcList, qstat;
@@ -149,17 +149,17 @@ SncEnvelopes solver_ba_snc_envelopes(const qn::NetworkStruct<T>& L) {
             qstat.push_back(i);
     }
     if (srcList.empty())
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"ClosedClass"},
             "solver_ba_snc: method 'snc.upper' requires an open network with a Source station");
     for (std::size_t a = 0; a < qstat.size(); ++a) {
         const std::size_t i = qstat[a];
         if (L.stations[i].sched == lang::SchedStrategy::INF)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"DelayStation"},
                 "solver_ba_snc: method 'snc.upper' does not support delay (infinite-server) "
                 "stations: the service envelope is that of a single busy server");
         const double ns = num_traits<T>::to_double(L.stations[i].nservers);
         if (std::isfinite(ns) && ns > 1)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"MultiServer"},
                 "solver_ba_snc: method 'snc.upper' does not support multi-server stations");
     }
 
@@ -214,7 +214,7 @@ SncEnvelopes solver_ba_snc_envelopes(const qn::NetworkStruct<T>& L) {
     std::vector<std::size_t> keep;
     for (std::size_t p = 0; p < np; ++p)
         if (lamAll(p, 0) > lamTol) keep.push_back(p);
-    if (keep.empty()) throw UnsupportedError("solver_ba_snc: the model carries no open traffic");
+    if (keep.empty()) throw UnsupportedError(ErrorKind{"ClosedClass"}, "solver_ba_snc: the model carries no open traffic");
 
     const std::size_t nk = keep.size();
     std::vector<double> lam(nk, 0.0), mu(nk, 0.0);
@@ -230,11 +230,11 @@ SncEnvelopes solver_ba_snc_envelopes(const qn::NetworkStruct<T>& L) {
         for (std::size_t b = 0; b < nk; ++b) Pk(a, b) = P(p, keep[b]);
         mu[a] = num_traits<T>::to_double(L.rates(statk[a], clsk[a]));
         if (!std::isfinite(mu[a]) || mu[a] <= 0)
-            throw UnsupportedError("solver_ba_snc: station " + std::to_string(statk[a] + 1) +
+            throw UnsupportedError(ErrorKind{"Model"}, "solver_ba_snc: station " + std::to_string(statk[a] + 1) +
                                    " has no service rate for class " + std::to_string(clsk[a] + 1) +
                                    " but carries its traffic");
         if (L.procid(statk[a] + 1, clsk[a] + 1) != lang::ProcessType::EXP)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"NonExponential"},
                 "solver_ba_snc: method 'snc.upper' requires exponential service: station " +
                 std::to_string(statk[a] + 1) + " class " + std::to_string(clsk[a] + 1) +
                 " is not exponential");
@@ -249,13 +249,13 @@ SncEnvelopes solver_ba_snc_envelopes(const qn::NetworkStruct<T>& L) {
                 succ = b;
             }
         if (nsucc > 1)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"RoutingStrategy"},
                 "solver_ba_snc: method 'snc.upper' requires deterministic routing downstream of "
                 "the Source: station " +
                 std::to_string(statk[a] + 1) + " class " + std::to_string(clsk[a] + 1) +
                 " splits its flow over " + std::to_string(nsucc) + " destinations");
         if (nsucc == 1 && std::fabs(Pk(a, succ) - 1.0) > 1e-8)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"RoutingStrategy"},
                 "solver_ba_snc: method 'snc.upper' requires deterministic routing downstream of "
                 "the Source: station " +
                 std::to_string(statk[a] + 1) + " class " + std::to_string(clsk[a] + 1) +
@@ -269,7 +269,7 @@ SncEnvelopes solver_ba_snc_envelopes(const qn::NetworkStruct<T>& L) {
             if (injk[a][c] > TOL) ndest++;
         if (ndest <= 1) continue;
         if (L.procid(srcOfCol[c] + 1, clsOfCol[c] + 1) != lang::ProcessType::EXP)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"NonExponential"},
                 "solver_ba_snc: method 'snc.upper' can split only a Poisson Source: source " +
                 std::to_string(srcOfCol[c] + 1) + " class " + std::to_string(clsOfCol[c] + 1) +
                 " is not exponential and feeds " + std::to_string(ndest) + " stations");
@@ -288,7 +288,7 @@ SncEnvelopes solver_ba_snc_envelopes(const qn::NetworkStruct<T>& L) {
                 hi = std::max(hi, mu[a]);
             }
         if (hi - lo > 1e-8 * std::max(1.0, hi))
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"MultiClass"},
                 "solver_ba_snc: method 'snc.upper' requires the classes sharing a station to have "
                 "equal service rates: station " +
                 std::to_string(stationsUsed[u] + 1) + " carries rates in [" + std::to_string(lo) +
@@ -306,7 +306,7 @@ SncEnvelopes solver_ba_snc_envelopes(const qn::NetworkStruct<T>& L) {
             if (Pk(a, b) > TOL) adj[stIdx(statk[a])][stIdx(statk[b])] = true;
     const std::vector<std::size_t> order = detail::snc_topo_order(adj);
     if (order.empty())
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Topology"},
             "solver_ba_snc: method 'snc.upper' requires a feed-forward network: the station graph "
             "has a cycle, so a station's cross traffic is not determined upstream of it");
 
@@ -345,7 +345,7 @@ SncEnvelopes solver_ba_snc_envelopes(const qn::NetworkStruct<T>& L) {
                 if (Pk(b, a) > TOL)
                     parts.push_back([outH, b](double theta) { return (*outH)[b](theta); });
             if (parts.empty())
-                throw UnsupportedError("solver_ba_snc: station " + std::to_string(i + 1) +
+                throw UnsupportedError(ErrorKind{"Topology"}, "solver_ba_snc: station " + std::to_string(i + 1) +
                                        " class " + std::to_string(clsk[a] + 1) +
                                        " carries traffic with no identifiable source");
             arvH[a] = detail::snc_sum(parts);

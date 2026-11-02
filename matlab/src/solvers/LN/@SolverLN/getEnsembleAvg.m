@@ -1,8 +1,20 @@
 function [QN,UN,RN,TN,AN,WN] = getEnsembleAvg(self)
 % [QN,UN,RN,TN,AN,WN] = GETENSEMBLEAVG(SELF)
 
-% Check if solver was properly constructed (may have returned early due to unsupported features)
-if isempty(self.ensemble)
+% method 'nlp' is tested BEFORE the empty-ensemble guard below: it never builds
+% an ensemble, so the guard would answer it with empty arrays
+if strcmp(self.lnmethod, 'nlp')
+    consoleGuard = LineConsole.beginRun(self, self.options); %#ok<NASGU>
+    T0 = tic;
+    [QN,UN,RN,TN,AN,WN] = solver_ln_nlp_analyzer(self);
+    self.reportCompletion(toc(T0));
+    return
+end
+
+% Check if solver was properly constructed (may have returned early due to unsupported features).
+% With every reference task trapped at a zero-capacity element there is nothing to layer.
+trappedOnly = ~isempty(self.zerocap) && ~self.zerocap.live;
+if isempty(self.ensemble) && ~trappedOnly
     QN = []; UN = []; RN = []; TN = []; AN = []; WN = [];
     return;
 end
@@ -20,6 +32,7 @@ if self.isPHEncoding()
     % the layers of a PH encoding carry one class per caller task, so the
     % per-element results are rebuilt analytically -- see getEnsembleAvgPH
     [QN,UN,RN,TN,AN,WN] = getEnsembleAvgPH(self);
+    [QN,RN,TN,WN] = trappedOverlay(self, QN, RN, TN, WN);
     return
 end
 
@@ -28,7 +41,10 @@ end
 % must live until this function returns.
 consoleGuard = LineConsole.beginRun(self, self.options); %#ok<NASGU>
 LineConsole.loop('solving the layered fixed point over %d layers', self.nlayers);
-lnRuntime = iterate(self); % run iterations
+lnRuntime = 0;
+if ~trappedOnly
+    lnRuntime = iterate(self); % run iterations
+end
 QN  = nan(self.lqn.nidx,1);
 UN  = nan(self.lqn.nidx,1);
 RN  = nan(self.lqn.nidx,1);
@@ -73,6 +89,25 @@ for e=1:E
                     PN(aidx) = PN(aidx) + self.results{end,e}.UN(hs,c);
                     PN(tidx) = PN(tidx) + self.results{end,e}.UN(hs,c);
                     PN(hidx) = PN(hidx) + self.results{end,e}.UN(hs,c);
+                case LayeredNetworkElement.ENTRY
+                    % an entry's own open stream is served here for its bound
+                    % activity's demand, so its busy time belongs to that
+                    % activity, its task and this processor like any other
+                    if self.ensemble{e}.classes{c}.type ~= JobClassType.OPEN || ...
+                            self.stationIdxOfClass(e,c) ~= hs
+                        continue
+                    end
+                    eidx = self.ensemble{e}.classes{c}.attribute(2);
+                    tidx = self.lqn.parent(eidx);
+                    aidx = find(self.lqn.graph(eidx,:) > 0, 1);
+                    uo = self.results{end,e}.UN(hs,c);
+                    if ~isempty(aidx)
+                        if isnan(PN(aidx)), PN(aidx)=0; end
+                        PN(aidx) = PN(aidx) + uo;
+                    end
+                    if isnan(PN(tidx)), PN(tidx)=0; end
+                    PN(tidx) = PN(tidx) + uo;
+                    PN(hidx) = PN(hidx) + uo;
             end
         end
         TN(hidx) = NaN; % added for consistency with LQNS
@@ -97,6 +132,18 @@ for e=1:E
             case LayeredNetworkElement.ENTRY
                 eidx = self.ensemble{e}.classes{c}.attribute(2);
                 tidx = self.lqn.parent(eidx);
+                if self.ensemble{e}.classes{c}.type == JobClassType.OPEN
+                    % the entry's own open stream, on top of what its callers
+                    % send: it rides a class of its own in the host layer, so
+                    % its rate adds to the entry, its task and its bound activity
+                    to = self.results{end,e}.TN(sourceIdx,c);
+                    aidx = find(self.lqn.graph(eidx,:) > 0, 1);
+                    for idx = [eidx, tidx, aidx]
+                        if isnan(TN(idx)), TN(idx)=0; end
+                        TN(idx) = TN(idx) + to;
+                    end
+                    continue
+                end
                 % For phase-2 models, use residt (caller's view with overtaking)
                 % Otherwise use servt (total service time = response time)
                 if self.hasPhase2 && self.servt_ph2(eidx) > GlobalConstants.FineTol
@@ -213,9 +260,19 @@ for tidx = (self.lqn.tshift+1):(self.lqn.tshift+self.lqn.ntasks)
     for aidx = self.lqn.actsof{tidx}
         scaleIdx(end+1) = aidx; %#ok<AGROW>
     end
+    % read from a host layer that held every replica (BUG-110): the client row
+    % is already the total, a server station holds one host replica's share
+    hrep = self.hostAllReplicaTasks(tidx);
     for idx = scaleIdx
-        if ~isnan(TN(idx)), TN(idx) = nrep * TN(idx); end
-        if ~isnan(PN(idx)), PN(idx) = nrep * PN(idx); end
+        if hrep == 0
+            tscale = nrep; pscale = nrep;
+        elseif any(self.lqn.actsof{tidx} == idx)
+            tscale = hrep; pscale = hrep;
+        else
+            tscale = 1; pscale = hrep;
+        end
+        if ~isnan(TN(idx)), TN(idx) = tscale * TN(idx); end
+        if ~isnan(PN(idx)), PN(idx) = pscale * PN(idx); end
     end
 end
 for hidx = 1:self.lqn.nhosts
@@ -281,8 +338,40 @@ end
 QN = UN;
 UN = PN;
 RN = SN;
+[QN,RN,TN,WN] = trappedOverlay(self, QN, RN, TN, WN);
 
 % Closing banner, the line every NetworkSolver prints. SolverLN is an
 % EnsembleSolver and never reaches NetworkSolver.setAvgResults, so it had none.
 self.reportCompletion(lnRuntime);
+end
+
+function [QN,RN,TN,WN] = trappedOverlay(self, QN, RN, TN, WN)
+% Nested blocking of the reference tasks trapped at a zero-capacity element (see
+% ln_zero_capacity): every element on a blocked call path holds the requests stuck
+% below it and never completes one. A processor keeps its NaN queue length.
+zc = self.zerocap;
+if isempty(zc) || ~any(zc.trapped)
+    return
+end
+lqn = self.lqn;
+for idx = find(zc.onroute)'
+    switch lqn.type(idx)
+        case LayeredNetworkElement.TASK
+            % a task the live part also reaches keeps its own requests and rate
+            if self.ignore(idx) || ~isfinite(QN(idx))
+                QN(idx) = 0;
+            end
+            QN(idx) = QN(idx) + zc.held(idx);
+            if self.ignore(idx) && ~lqn.isref(idx)
+                WN(idx) = Inf;
+            end
+        case {LayeredNetworkElement.ENTRY, LayeredNetworkElement.ACTIVITY}
+            QN(idx) = zc.held(idx);
+            RN(idx) = Inf;
+            TN(idx) = 0;
+            if lqn.type(idx) == LayeredNetworkElement.ACTIVITY
+                WN(idx) = Inf;
+            end
+    end
+end
 end

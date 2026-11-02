@@ -24,6 +24,6 @@ if isstruct(data) && isfield(data, 'stateHistogram') && ~isempty(data.stateHisto
     time = ldesJson2mat(ldesGetField(data.stateHistogram, 'time', []), [], []);
 end
 if isempty(space) || isempty(time)
-    line_error(mfilename, 'SolverLDES: the engine returned no state histogram, so no state probability can be read from this run.');
+    line_error('LINE:unsupported:Analysis', mfilename, 'SolverLDES: the engine returned no state histogram, so no state probability can be read from this run.');
 end
 end

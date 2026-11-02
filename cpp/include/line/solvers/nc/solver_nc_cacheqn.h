@@ -39,6 +39,8 @@
 
 #include "line/api/cache/cache_miss_spm.h"
 #include "line/api/cache/cache_prob_erec.h"
+#include "line/api/cache/cache_cost.h"
+#include "line/solvers/nc/solver_nc_cache.h"
 #include "line/api/da/da_cacheqn.h"
 #include "line/lang/qn/network_struct.h"
 #include "line/solvers/nc/nc_dispatch.h"
@@ -55,6 +57,7 @@ struct NcCacheqnSolution {
     Matrix<T> hitprob;   ///< (ncaches x nclasses) converged hit probability
     Matrix<T> missprob;  ///< (ncaches x nclasses)
     std::vector<Matrix<T> > itemprob;  ///< per cache, (n x h+1); EMPTY = not computed
+    std::vector<std::vector<T> > listcost;  ///< per cache, (h) mean storage cost per list; EMPTY without item sizes
     /**
      * The struct whose cache self-switch carries the CONVERGED split rather
      * than the offered one, from which the runner derives ArvR and ResidT.
@@ -75,7 +78,7 @@ NcCacheqnSolution<T> solver_nc_cacheqn_analyzer(const qn::NetworkStruct<T>& sn,
     if constexpr (!num_traits<T>::has_transcendental) {
         (void)sn;
         (void)opt;
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_nc_cacheqn_analyzer: the integrated caching-queueing decomposition alternates "
             "two tolerance-stopped solves and needs transcendental arithmetic");
     } else {
@@ -90,7 +93,7 @@ NcCacheqnSolution<T> solver_nc_cacheqn_analyzer(const qn::NetworkStruct<T>& sn,
             long capsum = 0;
             for (int c : ch.itemcap) capsum += c;
             if (static_cast<long>(ch.nitems) < capsum + 2)
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Cache"},
                     "solver_nc_cacheqn_analyzer: NC requires the number of items to exceed the "
                     "cache capacity at least by 2; this cache holds " +
                     std::to_string(ch.nitems) + " items with total capacity " +
@@ -110,7 +113,7 @@ NcCacheqnSolution<T> solver_nc_cacheqn_analyzer(const qn::NetworkStruct<T>& sn,
                 const qn::CacheParam<T>& ch = kv.second;
                 if (ch.replacestrat != lang::ReplacementStrategy::RR &&
                     ch.replacestrat != lang::ReplacementStrategy::FIFO)
-                    throw UnsupportedError(
+                    throw UnsupportedError(ErrorKind{"Cache"},
                         "solver_nc_cacheqn_analyzer: NC does not support the exact solution of "
                         "this cache replacement policy -- only RR and FIFO are exchangeable, and "
                         "a recency-based policy (LRU, h-LRU, q-LRU, CLIMB) would silently receive "
@@ -119,6 +122,7 @@ NcCacheqnSolution<T> solver_nc_cacheqn_analyzer(const qn::NetworkStruct<T>& sn,
             }
         }
         const NcSolverOptions netopt = opt;
+        std::string sizedMethod;  // set by missfun when a cache carries item sizes
 
         // The network solver: the ordinary NC analyzer, or the load-dependent
         // one when the model carries scaling. Matches the reference's netsolve.
@@ -130,15 +134,23 @@ NcCacheqnSolution<T> solver_nc_cacheqn_analyzer(const qn::NetworkStruct<T>& sn,
         // The isolated-cache miss algorithm, which is what distinguishes this
         // analyzer from SolverMVA's.
         std::function<std::vector<T>(const Matrix<T>&, const std::vector<int>&,
-                                     const std::vector<Matrix<T> >&, const qn::CacheParam<T>&)>
-            missfun = [exact](const Matrix<T>& gamma, const std::vector<int>& m,
-                              const std::vector<Matrix<T> >& lambda_cache,
-                              const qn::CacheParam<T>& ch) -> std::vector<T> {
-            (void)ch;  // the erec/spm pair reads the cache through `gamma` alone
+                                     const std::vector<Matrix<T> >&, const qn::CacheParam<T>&,
+                                     const std::vector<int>&)>
+            missfun = [exact, netopt, &sizedMethod](const Matrix<T>& gamma, const std::vector<int>& m,
+                                                    const std::vector<Matrix<T> >& lambda_cache,
+                                                    const qn::CacheParam<T>& ch,
+                                                    const std::vector<int>& parent) -> std::vector<T> {
             const std::size_t u = lambda_cache.size();
             std::vector<T> missrate(u, num_traits<T>::from_int(0));
             if (u == 0) return missrate;
             const std::size_t n = lambda_cache[0].rows();
+            if (!ch.itemsize.empty()) {
+                // item sizes and cost caps: the same method selection as the isolated
+                // cache, which the size-free erec/spm pair below would silently ignore
+                const NcCacheMiss<T> cm = nc_cache_missrate(gamma, parent, m, n, lambda_cache, ch, netopt);
+                sizedMethod = cm.method;
+                return cm.missRate;
+            }
             if (exact) {
                 const Matrix<T> pij = cache::cache_prob_erec(gamma, m);
                 for (std::size_t v = 0; v < u; ++v) {
@@ -166,12 +178,21 @@ NcCacheqnSolution<T> solver_nc_cacheqn_analyzer(const qn::NetworkStruct<T>& sn,
         const da::CacheqnResult<T> r = da::da_cacheqn<T>(sn, exact, mopt, netfun, missfun);
         out.sol.sol = r.res;
         out.sol.sol.iter = r.iter;
-        out.sol.actualmethod = exact ? "exact" : "spm";
+        out.sol.actualmethod = !sizedMethod.empty() ? sizedMethod : (exact ? "exact" : "spm");
         out.sol.sol.method = out.sol.actualmethod;
         out.hitprob = r.hitprob;
         out.missprob = r.missprob;
         // Per-item occupancy from the CONVERGED access factors, as SolverMVA reports it.
         out.itemprob = da::da_cacheqn_itemprob(r.info);
+        // Mean storage cost held by each list, K_j = sum_i sigma_i pi_ij, per sized cache, as the isolated cache reports it.
+        out.listcost.assign(r.info.gamma.size(), std::vector<T>());
+        for (std::size_t ci = 0; ci < r.info.gamma.size() && ci < out.itemprob.size(); ++ci) {
+            const std::vector<int>& sigma = r.info.itemsize[ci];
+            const Matrix<T>& ip = out.itemprob[ci];
+            if (!sigma.empty() && ip.rows() == sigma.size() && ip.cols() == r.info.itemcap[ci].size() + 1)
+                out.listcost[ci] = cache::cache_cost(r.info.gamma[ci], r.info.itemcap[ci], sigma,
+                                                     r.info.costcap[ci], ip);
+        }
         // The runner reads ArvR and ResidT off a struct whose cache self-switch
         // carries the CONVERGED split, not the offered one.
         out.refreshed = sn;

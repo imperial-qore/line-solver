@@ -31,7 +31,12 @@ tmpDir = tempname;
 if ~mkdir(tmpDir)
     return;
 end
-cleaner = onCleanup(@() rmdirQuiet(tmpDir)); %#ok<NASGU>
+if isfield(options, 'keep') && options.keep
+    % options.keep leaves the model.json/result.json exchange directory behind, as SolverJMT does
+    line_printf('SolverLDES: keeping the model and result files in %s\n', tmpDir);
+else
+    cleaner = onCleanup(@() rmdirQuiet(tmpDir)); %#ok<NASGU>
+end
 modelPath = fullfile(tmpDir, 'model.json');
 resultPath = fullfile(tmpDir, 'result.json');
 
@@ -41,12 +46,9 @@ resultPath = fullfile(tmpDir, 'result.json');
 ldes_require_finite_pas_buffers(self.model);
 
 % Serialize the model to the CLI model.json format natively (no LINE2JLINE).
-try
-    linemodel_save(self.model, modelPath);
-catch ME
-    line_debug('LDES solveCli: linemodel_save failed: %s', ME.message);
-    return;
-end
+% No catch: a serializer failure used to return [] and surface only as
+% "LDES engine returned no metrics", with the real cause at debug level.
+linemodel_save(self.model, modelPath);
 if exist(modelPath, 'file') ~= 2
     return;
 end
@@ -63,7 +65,7 @@ runners = {};
 if isempty(restUrl)
     runners = SolverLDES.getLdesRunners();
     if isempty(runners)
-        line_error(mfilename, ['No runnable LDES engine found (neither the native ' ...
+        line_error('LINE:external:LDES', mfilename, ['No runnable LDES engine found (neither the native ' ...
             'common/ldes binary nor a Java runtime for common/ldes.jar).']);
     end
 end
@@ -118,6 +120,20 @@ if isfield(options, 'init_sol') && ~isempty(options.init_sol)
     flags = sprintf('%s --initsol %s', flags, strjoin(arrayfun(@(x) num2str(x, '%.10g'), v, ...
         'UniformOutput', false), ','));
 end
+% Job-level initial state via --initjobs: rows ';'-separated, with the 1-based
+% station and class indexes of the MATLAB API turned into the engine's 0-based ones.
+if isfield(options, 'init_jobs') && ~isempty(options.init_jobs)
+    J = double(options.init_jobs);
+    J(:, 1:2) = J(:, 1:2) - 1;
+    rows = cell(1, size(J, 1));
+    for r = 1:size(J, 1)
+        rows{r} = strjoin(arrayfun(@(x) num2str(x, '%.17g'), J(r, :), 'UniformOutput', false), ',');
+    end
+    flags = sprintf('%s --initjobs "%s"', flags, strjoin(rows, ';'));
+end
+if isfield(options, 'track_jobs') && ~isempty(options.track_jobs) && options.track_jobs
+    flags = sprintf('%s --trackjobs', flags);
+end
 % Discrete-time (slotted) mode. --slotlength implies --slotted on the CLI side,
 % but both are emitted when the length is non-default so the command line states
 % the intent explicitly.
@@ -149,7 +165,7 @@ end
 tranobs = ldesOpt(options, 'tranobs', []);
 if isnumeric(tranobs) && isscalar(tranobs) && isfinite(tranobs)
     if tranobs < 1
-        line_error(mfilename, 'options.config.tranobs must be a positive integer.');
+        line_error('LINE:input:Option', mfilename, 'options.config.tranobs must be a positive integer.');
     end
     flags = sprintf('%s --tranobs %d', flags, round(tranobs));
 end
@@ -264,10 +280,10 @@ for ri = 1:numel(runners)
         try
             data = jsondecode(fileread(resultPath));
         catch ME
-            line_error(mfilename, sprintf('LDES result JSON parse failed: %s', ME.message));
+            line_error('LINE:external:LDES', mfilename, sprintf('LDES result JSON parse failed: %s', ME.message));
         end
         if isstruct(data) && isfield(data, 'error')
-            line_error(mfilename, sprintf('LDES engine error: %s', data.error));
+            line_error(ldesErrorId(data, ''), mfilename, sprintf('LDES engine error: %s', data.error));
         end
         raiseEngineWarnings(data);
         return;
@@ -280,8 +296,25 @@ for ri = 1:numel(runners)
         'golden recorded against the first.'], ri, numel(runners), status, strtrim(cmdout)));
 end
 
-line_error(mfilename, sprintf('LDES engine failed on all %d runner(s): %s', ...
+line_error(ldesErrorId(struct(), lastOut), mfilename, sprintf('LDES engine failed on all %d runner(s): %s', ...
     numel(runners), lastOut));
+end
+
+function id = ldesErrorId(data, text)
+% ID = LDESERRORID(DATA, TEXT)
+%
+% The error-vocabulary id of an engine failure: the 'errorId' the ldes-result
+% JSON carries, else the '[<id>]' the CLI prints in TEXT, else LINE:external:LDES.
+id = '';
+if isstruct(data) && isfield(data, 'errorId') && ischar(data.errorId)
+    id = data.errorId;
+end
+if isempty(regexp(id, '^LINE:(unsupported|numerical|input|external|internal):[A-Za-z][A-Za-z0-9_]*$', 'once'))
+    id = line_error_foreign_id(MException('ldes:stderr', '%s', text));
+end
+if isempty(id)
+    id = 'LINE:external:LDES';
+end
 end
 
 function data = solveRest(restUrl, modelPath, flags, options)
@@ -315,11 +348,11 @@ wopts = weboptions('MediaType', 'application/json', 'ContentType', 'json', ...
 try
     resp = webwrite(url, req, wopts);
 catch ME
-    line_error(mfilename, sprintf('LDES REST request to %s failed: %s', url, ME.message));
+    line_error('LINE:external:LDES', mfilename, sprintf('LDES REST request to %s failed: %s', url, ME.message));
 end
 
 if ~isstruct(resp) || ~isfield(resp, 'status')
-    line_error(mfilename, sprintf('LDES REST server at %s returned an unexpected payload.', url));
+    line_error('LINE:external:LDES', mfilename, sprintf('LDES REST server at %s returned an unexpected payload.', url));
 end
 if ~strcmpi(resp.status, 'ok')
     msg = 'unspecified error';
@@ -330,12 +363,12 @@ if ~strcmpi(resp.status, 'ok')
     if isfield(resp, 'stderr') && ~isempty(resp.stderr)
         detail = sprintf(' Engine stderr: %s', strtrim(resp.stderr));
     end
-    line_error(mfilename, sprintf('LDES REST solve failed: %s.%s', msg, detail));
+    line_error('LINE:external:LDES', mfilename, sprintf('LDES REST solve failed: %s.%s', msg, detail));
 end
 
 data = resp.result;
 if isstruct(data) && isfield(data, 'error')
-    line_error(mfilename, sprintf('LDES engine error: %s', data.error));
+    line_error(ldesErrorId(data, ''), mfilename, sprintf('LDES engine error: %s', data.error));
 end
 end
 

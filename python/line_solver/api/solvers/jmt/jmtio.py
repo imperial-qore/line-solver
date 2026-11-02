@@ -282,7 +282,7 @@ class JMTIO:
                         dep_data = self.parse_csv_log(log_file_dep)
                         node_resp_t = self.parse_tran_respt(arv_data, dep_data, classnames)
                         result[ind] = node_resp_t
-                    except Exception:
+                    except (OSError, UnicodeDecodeError):
                         continue
 
         return result

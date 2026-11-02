@@ -207,7 +207,7 @@ QbdMapMap1Result<T> qbd_mapmap1(const Map<T>& arrival, const Map<T>& service_in,
     if (util > num_traits<T>::from_int(0)) service = map_scale(service, T(util / lambda_a));
     const T lambda_s = map_lambda(service);
     if (lambda_a >= lambda_s)
-        throw NumericError("qbd_mapmap1: the queue is not stable, lambda_a >= lambda_s");
+        throw NumericError(ErrorKind{"Instability"}, "qbd_mapmap1: the queue is not stable, lambda_a >= lambda_s");
 
     const QbdMapMap1Blocks<T> blk = qbd_mapmap1_blocks(arrival, service);
     const QbdFundMat<T> fm = qbd_fundmat(blk.B, blk.L, blk.F);

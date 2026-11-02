@@ -62,7 +62,7 @@ T mg1_psjf_response(const T& x, const std::vector<T>& mu, const std::vector<T>& 
     }
     const T rho_x = lambda_total * m1_x;
     if (rho_x >= one)
-        throw NumericError("qsys_mg1_psjf: truncated load reaches one, the mean is infinite");
+        throw NumericError(ErrorKind{"Instability"}, "qsys_mg1_psjf: truncated load reaches one, the mean is infinite");
     return x / (one - rho_x) + lambda_total * m2_x / (two * (one - rho_x) * (one - rho_x));
 }
 
@@ -128,7 +128,7 @@ Mg1DisciplineResult<T> qsys_mg1_psjf(const std::vector<T>& lambda, const std::ve
                 m2_x += lambda[i] * (one + cs[i] * cs[i]) / (mu[i] * mu[i]);
             }
             if (rho_cum >= one)
-                throw NumericError(
+                throw NumericError(ErrorKind{"Instability"},
                     "qsys_mg1_psjf: truncated load reaches one, the mean is infinite");
             r.W[k] = m2_x / (two * (one - rho_cum) * (one - rho_cum)) + x / (one - rho_cum);
         }

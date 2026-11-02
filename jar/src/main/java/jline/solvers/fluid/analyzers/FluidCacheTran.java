@@ -5,6 +5,8 @@
 
 package jline.solvers.fluid.analyzers;
 
+import jline.io.LineUnsupportedException;
+import jline.io.ErrorId;
 import jline.api.cache.Cache_gamma_lp;
 import jline.api.cache.Cache_miss_rmf;
 import jline.api.cache.Cache_miss_fifo_rmf;
@@ -186,7 +188,8 @@ public final class FluidCacheTran {
             } else if (ch.replacestrat == ReplacementStrategy.RR) {
                 tr = Cache_miss_rmf.cache_miss_rmf_tran(gamma, m, lambda_cache, tdrift, nPoints, xinit, ch.accost, clk);
             } else {
-                throw new RuntimeException("Transient cache analysis is only available for "
+                throw new LineUnsupportedException(ErrorId.unsupported("ReplacementStrategy_" + ch.replacestrat.name()),
+                        "Transient cache analysis is only available for "
                         + "RANDOM(m)/FIFO(m) and strict FIFO(m) replacement via a drift-based "
                         + "mean field; replacement strategy " + ch.replacestrat + " has none.");
             }

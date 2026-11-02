@@ -5,10 +5,13 @@
 
 package jline.solvers.fluid.petri;
 
+import jline.api.sn.SnIsFluidPlace;
+import jline.lang.FluidRateDependence;
 import jline.lang.NetworkStruct;
 import jline.lang.constant.NodeType;
 import jline.lang.constant.ProcessType;
 import jline.lang.constant.TimingStrategy;
+import jline.lang.nodeparam.PlaceNodeParam;
 import jline.lang.nodeparam.TransitionNodeParam;
 import jline.lang.state.State;
 import jline.lang.state.ToMarginal;
@@ -59,7 +62,15 @@ import static jline.io.InputOutput.mfilename;
  * <p>THE EVENTS, one column of D each: kind 1 a firing of mode j out of phase h
  * into phase h'; kind 2 an internal phase change; kind 3 an exogenous arrival;
  * kind 4 a firing of an IMMEDIATE mode, at the algebraic flow phi_j; kind 5 the
- * server latch of a multi-phase mode, at the free-sign unknown mu_j.
+ * server latch of a multi-phase mode, at the free-sign unknown mu_j; kind 6 the
+ * FLUID FLOW of mode j into (or out of) fluid place c, a unit column on the level
+ * f(c) signed by the direction of the flow, at |rate| per running server. A flow is
+ * DETERMINISTIC: it enters the drift and its Jacobian but not the diffusion. An
+ * impulse is not a column of its own; it is the fluid entry of the mode's firing
+ * column, so it is a stochastic jump.
+ *
+ * <p>A FLUID PLACE (FSPN) takes no marking coordinate: its level f(c) is one
+ * coordinate per fluid place, appended after the phase block.
  */
 public class PetriTerms {
 
@@ -68,6 +79,18 @@ public class PetriTerms {
     public int I;
     public List<Integer> places = new ArrayList<Integer>();
     public List<Integer> transitions = new ArrayList<Integer>();
+    /** Fluid places (node indices), their level coordinates, bounds, initial levels, stations and names. */
+    public List<Integer> fluidPlaces = new ArrayList<Integer>();
+    public int nf;
+    /** node -> level coordinate, -1 for a node that is not a fluid place. */
+    public int[] fidx;
+    public int[] fluidSlot;
+    public double[] fluidCap;
+    public double[] fluidInit;
+    public int[] fluidStation;
+    public String[] fluidName;
+    /** The deterministic fluid flow columns (kind 6). */
+    public int[] flowCol;
     public List<String> namesNode;
     public int nstate;
     public int nm;
@@ -88,6 +111,8 @@ public class PetriTerms {
     public int[] evTo;
     public int[] evStation;
     public int[] evClass;
+    /** Kind 6: the flow's position in its mode's flowSlot; 0 for every other kind. */
+    public int[] evFlow;
     public int[] immCol;
     public int[] latchCol;
     /**
@@ -165,7 +190,12 @@ public class PetriTerms {
         }
         for (int i = 0; i < t.I; i++) {
             if (sn.nodetype.get(i) == NodeType.Place) {
-                t.places.add(i);
+                // a fluid place carries a level, not a token count per class
+                if (SnIsFluidPlace.snIsFluidPlace(sn, i)) {
+                    t.fluidPlaces.add(i);
+                } else {
+                    t.places.add(i);
+                }
             } else if (sn.nodetype.get(i) == NodeType.Transition) {
                 t.transitions.add(i);
             }
@@ -279,8 +309,28 @@ public class PetriTerms {
                 t.modes.add(rec);
             }
         }
+        // ---- the fluid levels, one coordinate per fluid place after the phase block
+        t.nf = t.fluidPlaces.size();
+        t.fidx = new int[t.I];
+        java.util.Arrays.fill(t.fidx, -1);
+        t.fluidSlot = new int[t.nf];
+        t.fluidCap = new double[t.nf];
+        t.fluidInit = new double[t.nf];
+        t.fluidStation = new int[t.nf];
+        t.fluidName = new String[t.nf];
+        for (int q = 0; q < t.nf; q++) {
+            int ind = t.fluidPlaces.get(q);
+            PlaceNodeParam pp = (PlaceNodeParam) sn.nodeparam.get(sn.nodes.get(ind));
+            t.fidx[ind] = nstate + q;
+            t.fluidSlot[q] = nstate + q;
+            t.fluidCap[q] = pp.fluidcap;
+            t.fluidInit[q] = pp.fluidinit;
+            t.fluidStation[q] = (int) sn.nodeToStation.get(ind);
+            t.fluidName[q] = t.namesNode.get(ind);
+        }
+        nstate += t.nf;
         t.nstate = nstate;
-        // The phase coordinates are appended after every marking coordinate, so a
+        // The phase and level coordinates are appended after every marking coordinate, so a
         // jump column built at nm width has to be GROWN once the total is known.
         for (int j = 0; j < t.modes.size(); j++) {
             PetriMode md = t.modes.get(j);
@@ -288,6 +338,50 @@ public class PetriTerms {
                 double[] grown = new double[nstate];
                 System.arraycopy(md.cvec, 0, grown, 0, md.cvec.length);
                 md.cvec = grown;
+            }
+        }
+        // The fluid arcs of each mode resolve to level coordinates: an impulse is the fluid entry of the
+        // firing column; a flow, a guard and a fluid rate dependence are read by index.
+        for (int j = 0; j < t.modes.size(); j++) {
+            PetriMode md = t.modes.get(j);
+            TransitionNodeParam tp = (TransitionNodeParam) sn.nodeparam.get(sn.nodes.get(md.node));
+            int m = md.mode;
+            if (tp.fluidimpulse != null && tp.fluidimpulse.size() > m) {
+                Matrix imp = tp.fluidimpulse.get(m);
+                for (int r = 0; r < imp.getNumRows(); r++) {
+                    md.cvec[t.fidx[(int) imp.get(r, 0)]] += imp.get(r, 1);
+                }
+            }
+            if (tp.fluidrate != null && tp.fluidrate.size() > m) {
+                Matrix fr = tp.fluidrate.get(m);
+                for (int r = 0; r < fr.getNumRows(); r++) {
+                    md.flowSlot.add(t.fidx[(int) fr.get(r, 0)]);
+                    md.flowRate.add(fr.get(r, 1));
+                    md.flowDepFun.add(null);
+                    md.flowDepRead.add(new int[0]);
+                    if (tp.fluidflowdep != null && tp.fluidflowdep.size() > m) {
+                        for (jline.lang.FluidFlowDependence fd : tp.fluidflowdep.get(m)) {
+                            if (fd.node == (int) fr.get(r, 0)) {
+                                md.flowDepFun.set(md.flowDepFun.size() - 1, fd.fun);
+                                md.flowDepRead.set(md.flowDepRead.size() - 1, fd.read);
+                            }
+                        }
+                    }
+                }
+            }
+            if (tp.fluidguard != null && tp.fluidguard.size() > m) {
+                Matrix gd = tp.fluidguard.get(m);
+                for (int r = 0; r < gd.getNumRows(); r++) {
+                    md.guardSlot.add(t.fidx[(int) gd.get(r, 0)]);
+                    md.guardSgn.add(gd.get(r, 1));
+                    md.guardThr.add(gd.get(r, 2));
+                }
+            }
+            if (tp.fluiddep != null && tp.fluiddep.size() > m) {
+                for (FluidRateDependence fd : tp.fluiddep.get(m)) {
+                    md.fdepSlot.add(t.fidx[fd.node]);
+                    md.fdepFun.add(fd.fun);
+                }
             }
         }
         for (int j = 0; j < t.modes.size(); j++) {
@@ -397,6 +491,20 @@ public class PetriTerms {
             evKind.add(3); evMode.add(-1); evPhase.add(0); evTo.add(0);
             evStation.add(ist); evClass.add(r);
         }
+        // One flow column per (timed mode, fluid place): a unit jump on the level, signed by the direction
+        // of the flow, at |rate| per running server.
+        for (int q = 0; q < t.timedIdx.size(); q++) {
+            int j = t.timedIdx.get(q);
+            PetriMode md = t.modes.get(j);
+            for (int f = 0; f < md.flowSlot.size(); f++) {
+                double[] col = new double[nstate];
+                col[md.flowSlot.get(f)] = Math.signum(md.flowRate.get(f));
+                cols.add(col);
+                rateBase.add(Math.abs(md.flowRate.get(f)));
+                evKind.add(6); evMode.add(j); evPhase.add(0); evTo.add(0);
+                evStation.add(-1); evClass.add(-1);
+            }
+        }
 
         t.nev = cols.size();
         t.D = new Matrix(nstate, Math.max(t.nev, 1));
@@ -416,6 +524,14 @@ public class PetriTerms {
         t.evTo = toIntArray(evTo);
         t.evStation = toIntArray(evStation);
         t.evClass = toIntArray(evClass);
+        // the kind-6 columns were added mode by mode, flow by flow, so a per-mode counter recovers each position
+        t.evFlow = new int[t.nev];
+        int[] flowSeen = new int[t.modes.size()];
+        for (int e = 0; e < t.nev; e++) {
+            if (t.evKind[e] == 6) {
+                t.evFlow[e] = flowSeen[t.evMode[e]]++;
+            }
+        }
 
         // ---- which Sigma entries the closure reads
         Map<Long, Integer> pairKey = new HashMap<Long, Integer>();
@@ -433,6 +549,10 @@ public class PetriTerms {
                 for (int b = 0; b < md.inhSlot.size(); b++) {
                     addPair(pairKey, pairs, md.inhSlot.get(b), md.inhSlot.get(b));
                 }
+                // a fluid guard is smoothed by the marginal of its level, as an inhibitor gate is by its place
+                for (int b = 0; b < md.guardSlot.size(); b++) {
+                    addPair(pairKey, pairs, md.guardSlot.get(b), md.guardSlot.get(b));
+                }
             }
         }
         t.npair = pairs.size();
@@ -440,7 +560,7 @@ public class PetriTerms {
         for (int i = 0; i < t.npair; i++) {
             t.covPairs[i] = pairs.get(i);
         }
-        int pn = Math.max(nm, 1);
+        int pn = Math.max(nstate, 1);
         t.pairIndex = new int[pn][pn];
         for (int i = 0; i < pn; i++) {
             for (int j = 0; j < pn; j++) {
@@ -455,16 +575,21 @@ public class PetriTerms {
         List<Integer> imm = new ArrayList<Integer>();
         List<Integer> latch = new ArrayList<Integer>();
         List<Integer> stoch = new ArrayList<Integer>();
+        List<Integer> flow = new ArrayList<Integer>();
         for (int e = 0; e < t.nev; e++) {
             if (t.evKind[e] == 4) {
                 imm.add(e);
             } else if (t.evKind[e] == 5) {
                 latch.add(e);
+            } else if (t.evKind[e] == 6) {
+                flow.add(e);
             }
-            if (t.evKind[e] != 4 && t.evKind[e] != 5) {
+            // a fluid flow is deterministic given the marking, so it has no noise of its own either
+            if (t.evKind[e] != 4 && t.evKind[e] != 5 && t.evKind[e] != 6) {
                 stoch.add(e);
             }
         }
+        t.flowCol = toIntArray(flow);
         t.immCol = toIntArray(imm);
         t.latchCol = toIntArray(latch);
         t.stochCol = toIntArray(stoch);
@@ -521,6 +646,9 @@ public class PetriTerms {
         t.x0 = new double[nstate];
         for (int s = 0; s < nm; s++) {
             t.x0[s] = t.m0full[t.coordNode[s]][t.coordClass[s]];
+        }
+        for (int q = 0; q < t.nf; q++) {
+            t.x0[t.fluidSlot[q]] = t.fluidInit[q];
         }
         for (int j = 0; j < t.modes.size(); j++) {
             PetriMode md = t.modes.get(j);

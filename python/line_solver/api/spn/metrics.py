@@ -59,7 +59,7 @@ def spn_metrics(mdds, g: Sequence[Sequence[float]], info: Dict) -> Dict[str, obj
     if not G > 0:
         line_error('spn_metrics',
                    'the normalising constant is not positive; the g_l passed do not describe a '
-                   'product form over this reachable set')
+                   'product form over this reachable set', error_id='LINE:input:Argument')
 
     marginal = []
     tokens = np.zeros(L)
@@ -85,7 +85,7 @@ def spn_metrics(mdds, g: Sequence[Sequence[float]], info: Dict) -> Dict[str, obj
             line_error('spn_metrics',
                        'mode %d of node %d has a phase-type firing time, whose throughput is not '
                        'W(T) times an enabling probability; read it from the phase-level marginal '
-                       'instead' % (int(mde['mode']) + 1, int(mde['trans']) + 1))
+                       'instead' % (int(mde['mode']) + 1, int(mde['trans']) + 1), error_id='LINE:unsupported:PhaseType')
         # The formula below is W(T)*E[min(enabling degree, servers)], which is the
         # rate law only when no marking-dependent multiplier is in play. With one,
         # the firing rate is not a function of the enabling degree at all, so the
@@ -96,7 +96,7 @@ def spn_metrics(mdds, g: Sequence[Sequence[float]], info: Dict) -> Dict[str, obj
                        'mode %d of node %d has a marking-dependent firing rate, so its '
                        'throughput is not W(T) times a function of the enabling degree and '
                        'cannot be read from the enabling-degree law. The token marginals are '
-                       'still exact' % (int(mde['mode']) + 1, int(mde['trans']) + 1))
+                       'still exact' % (int(mde['mode']) + 1, int(mde['trans']) + 1), error_id='LINE:unsupported:FiringRateDependence')
         rate = float(np.asarray(mde['D1'], dtype=float).ravel()[0])
         srv = float(mde['srv'])
         k = np.arange(en['eq'].size, dtype=float)

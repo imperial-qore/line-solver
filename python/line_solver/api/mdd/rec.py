@@ -54,16 +54,16 @@ def _check(mdds, g, mask, caller):
     """Shape agreement between the diagram, the factors and the mask."""
     K = int(mdds.K)
     if len(g) != K:
-        line_error(caller, 'one g_l per level is required')
+        line_error(caller, 'one g_l per level is required', error_id='LINE:input:Argument')
     for l in range(K):
         if np.size(g[l]) != int(mdds.domain[l]):
-            line_error(caller, 'g_l must have one entry per local state')
+            line_error(caller, 'g_l must have one entry per local state', error_id='LINE:input:Argument')
     if mask is not None:
         if len(mask) != K:
-            line_error(caller, 'the mask must have one row per level')
+            line_error(caller, 'the mask must have one row per level', error_id='LINE:input:Argument')
         for l in range(K):
             if np.size(mask[l]) != int(mdds.domain[l]):
-                line_error(caller, 'the mask must have one entry per local state')
+                line_error(caller, 'the mask must have one entry per local state', error_id='LINE:input:Argument')
 
 
 def mdd_rec_masked(mdds, g: Sequence[Sequence[float]],
@@ -139,7 +139,7 @@ def mdd_rec_marginal(mdds, g: Sequence[Sequence[float]], l: int) -> np.ndarray:
     K = int(mdds.K)
     l = int(l)
     if l < 0 or l >= K:
-        line_error('mdd_rec_marginal', 'level index is out of range')
+        line_error('mdd_rec_marginal', 'level index is out of range', error_id='LINE:input:Argument')
     d = int(mdds.domain[l])
     out = np.zeros(d)
     for k in range(d):

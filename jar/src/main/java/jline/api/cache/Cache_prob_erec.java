@@ -20,7 +20,7 @@ public final class Cache_prob_erec {
 
     /**
      * Computes the cache state probabilities using an exact recursive method.
-     * This method calculates the probabilities of the cache being in different states based on the cache
+     * Calculates the probabilities of the cache being in different states based on the cache
      * access factors and capacity.
      *
      * @param gamma Matrix representing the cache access factors.

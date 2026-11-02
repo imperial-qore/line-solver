@@ -27,10 +27,19 @@ end
 Plinked = sn.rtorig;
 isNodeLogged = max(isNodeClassLogged,[],2);
 logpath = lineTempDir;
-cdfmodel.linkAndLog(Plinked, isNodeLogged, logpath);
+cdfmodel.linkAndLog(Plinked, isNodeLogged, logpath, true);
 cdfOptions = self.getOptions;
 cdfOptions.lang = 'matlab'; % CDF computation requires log files from native JMT
-SolverJMT(cdfmodel, cdfOptions).getAvg(); % log data
+% getAvg refuses a finite timespan, which is exactly what a transient caller sets, and the
+% transient ensemble re-logs the already logged copy (duplicate Logger names). One JSIM run
+% bounded by the timespan writes the logs we parse.
+if isfinite(cdfOptions.timespan(end))
+    cdfOptions.method = 'jsim';
+    cdfSolver = SolverJMT(cdfmodel, cdfOptions);
+    cdfSolver.runAnalyzer(cdfOptions); % log data
+else
+    SolverJMT(cdfmodel, cdfOptions).getAvg(); % log data
+end
 logData = SolverJMT.parseLogs(cdfmodel, isNodeLogged, MetricType.toText(MetricType.RespT));
 % from here convert from nodes in logData to stations
 for i= 1:cdfmodel.getNumberOfStations

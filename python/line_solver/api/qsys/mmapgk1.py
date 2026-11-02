@@ -148,7 +148,7 @@ def _raw_moment(law: Any, j: int) -> float:
             n = D0s.shape[0]
             if alpha.size == n and np.all(np.isfinite(D0s)):
                 return _raw_moment([D0s, np.outer(-(D0s @ np.ones(n)), alpha)], j)
-        except Exception:
+        except (NotImplementedError, TypeError, ValueError):  # no usable PH form: use the closed forms below
             pass
     if name == 'Uniform':
         a, b = (float(v) for v in law.getSupport())
@@ -163,7 +163,7 @@ def _raw_moment(law: Any, j: int) -> float:
             v = float(law.getVar())
             m2 = v + m1 ** 2
             return float(law.getSkewness()) * v ** 1.5 + 3 * m1 * m2 - 2 * m1 ** 3
-        except Exception:
+        except (AttributeError, NotImplementedError, TypeError):  # no skewness: integrate below
             pass
     # A HEAVY TAIL HAS NO MOMENT, and the truncated sum below would hand back a
     # finite number for one that diverges: a Pareto of shape <= j has
@@ -183,13 +183,13 @@ def _stieltjes_nodes(law: Any, n_grid: int = 2400):
     lo, hi = 0.0, float('inf')
     try:
         lo, hi = (float(v) for v in law.getSupport())
-    except Exception:
+    except (AttributeError, NotImplementedError, TypeError, ValueError):  # no support: [0, inf) default
         pass
     if not np.isfinite(hi):
         hi = float(law.getMean()) * 60.0
         try:
             hi = max(hi, float(law.getMean()) + 12.0 * float(law.getVar()) ** 0.5)
-        except Exception:
+        except (AttributeError, NotImplementedError, TypeError):  # no variance: keep 60 means
             pass
     edges = np.linspace(lo, hi, n_grid + 1)
     x = 0.5 * (edges[:-1] + edges[1:])
@@ -212,7 +212,7 @@ def _scalar_lst(law: Any, s: complex) -> complex:
         return complex(alpha @ np.linalg.solve(s * np.eye(n) - D0s, s0))
     try:
         return complex(law.evalLST(s))
-    except Exception:
+    except (AttributeError, NotImplementedError):  # no closed-form LST: quadrature
         x, w = _stieltjes_nodes(law)
         return complex(np.sum(w * np.exp(-s * x)))
 
@@ -247,7 +247,7 @@ def _matrix_lst(law: Any, U: np.ndarray) -> np.ndarray:
             gv = np.array([_scalar_lst(law, -u) for u in uv])
             if np.all(np.isfinite(gv)):
                 return np.real(Vd @ np.diag(gv) @ np.linalg.inv(Vd))
-    except Exception:
+    except (ValueError, np.linalg.LinAlgError):  # no eigendecomposition: quadrature below
         pass
     x, w = _stieltjes_nodes(law)
     F = np.zeros((n, n))

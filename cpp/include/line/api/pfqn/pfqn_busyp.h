@@ -153,7 +153,7 @@ std::size_t busyp_trunc(const std::vector<double>& alpha, const RateSource& mu,
         if (ltail - busyp_lse(partial) < std::log(tol)) return K;
         K = 2 * K;
         if (K > 1000000)
-            throw NumericError(
+            throw NumericError(ErrorKind{"NonConvergence"},
                 "pfqn_busyp: the open busy period sum did not converge, the subnetwork "
                 "is nearly saturated");
     }

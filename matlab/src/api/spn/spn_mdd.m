@@ -180,7 +180,8 @@ elseif ~isempty(winv)
         if winv(l) > 0, bound(l) = floor(vinv / winv(l)); else, bound(l) = vinv; end
     end
 else
-    line_error(mfilename, ['the net has no place invariant with positive weights, so the ' ...
+    % a refusal, not a malformed net: an open net has no a-priori bound, and AUTO moves to the next candidate
+    line_error('LINE:unsupported:Unbounded', mfilename, ['the net has no place invariant with positive weights, so the ' ...
         'marking is not bounded a priori; pass OPTIONS.bound']);
 end
 domain = [bound + 1, zeros(1, Q)];

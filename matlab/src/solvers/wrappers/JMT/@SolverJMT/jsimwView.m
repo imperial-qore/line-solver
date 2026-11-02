@@ -5,7 +5,7 @@ function jsimwView(self, options)
 % All rights reserved.
 
 if self.enableChecks && ~self.supports(self.model)
-    line_error(mfilename,'This model contains features not supported by the solver.');    
+    line_error(self.unsupportedRefusalId(self.options.method), mfilename,'This model contains features not supported by the solver.');    
 end
 
 if nargin<2

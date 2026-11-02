@@ -25,7 +25,6 @@ public final class SnJoinQuorum {
      * charges the same synchronisation event.</p>
      *
      * @param sn        the network structure
-     * @param joinNode  the Join node
      * @param jobClass  the class the siblings are matched in
      * @param nbranches the number of siblings the fork emits
      * @return the number of siblings the join waits for

@@ -169,7 +169,7 @@ def mdd_mcd(mdds, desc, options: Optional[Dict] = None) -> Dict[str, object]:
             if not np.isfinite(dk):
                 line_error('mdd_mcd',
                            'level %d iterate is not finite at iteration %d; the level-%d CTMC '
-                           'did not yield a proper stationary vector.' % (k + 1, it, k + 1))
+                           'did not yield a proper stationary vector.' % (k + 1, it, k + 1), error_id='LINE:numerical:Instability')
             delta = max(delta, dk)
         if delta < tol:
             converged = True
@@ -178,7 +178,7 @@ def mdd_mcd(mdds, desc, options: Optional[Dict] = None) -> Dict[str, object]:
         line_error('mdd_mcd',
                    'the coupled level iteration did not converge in %d sweeps (last change %.3e '
                    'against tol %.3e); the level marginals returned would not be a fixed point. '
-                   'Raise maxiter or relax tol.' % (maxiter, delta, tol))
+                   'Raise maxiter or relax tol.' % (maxiter, delta, tol), error_id='LINE:numerical:NonConvergence')
 
     # ---- performance measures from the per-level marginals. QLen is the mean
     # local value and is defined for any descriptor (jobs at a station, tokens
@@ -224,7 +224,7 @@ def mdd_mcd(mdds, desc, options: Optional[Dict] = None) -> Dict[str, object]:
                        'the level marginals converged to an invariant value of %.6g against the '
                        'model value %g, so the fixed point reached is degenerate (the level chains '
                        'are mutually inconsistent). Supply initpik with a consistent starting law.'
-                       % (got, vinv))
+                       % (got, vinv), error_id='LINE:numerical:NonConvergence')
 
     pathsPerLevel, noAggregation = _exactness(above, K)
     out = {
@@ -481,5 +481,5 @@ def _solve_stat(Q):
     if not np.isfinite(s) or s <= 0:
         line_error('mdd_mcd',
                    'level CTMC of order %d admits no proper stationary distribution (the level '
-                   'generator is reducible or numerically degenerate).' % n)
+                   'generator is reducible or numerically degenerate).' % n, error_id='LINE:numerical:Singular')
     return p / s

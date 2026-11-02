@@ -1,6 +1,18 @@
 function sn=NetworkStruct()
  % Data structure representation for a Network object
  %
+ % THE FIELDS BELOW ARE THE REQUIRED GROUP of the struct's contract
+ % (sn_contract): getStruct produces every one of them for every model, so
+ % isfield(sn, name) on a getStruct result is always true and tests nothing.
+ % Feature-specific fields (regions, caches, breakdowns, signals, ...) are
+ % required too and are EMPTY or neutral when the model does not use the
+ % feature; test isempty, not isfield. The DERIVED group -- fields only a
+ % solver's own modified copy carries (ctmcmapc, method, procidDeclared) -- is
+ % deliberately not initialized here; see sn_contract for who adds each.
+ %
+ % A new field is added here AND to sn_contract in the same change, or
+ % sn_validate reports it as undeclared.
+ %
  % Copyright (c) 2012-2026, Imperial College London
  % All rights reserved.
  
@@ -145,6 +157,7 @@ sn.regionmaxmem={};     % cell(F,1); regionmaxmem{f} is Matrix(M,1) with the reg
  % marked (MMAP) source arrivals (populated by refreshStruct)
  sn.markidx=[];              % (nstations x nclasses) mark index (1-based) of class r
                              % at source station i, -1 = not a marked class
+ sn.arrivalbatch={};         % (K x 1) batch-size law Source.setArrivalBatch releases per arrival epoch, empty = single arrivals
 
  % balking and retrial fields (populated by refreshStruct)
  sn.balkingStrategy=[];      % (M x K) BalkingStrategy id per (station,class), 0 = none
@@ -157,6 +170,22 @@ sn.regionmaxmem={};     % cell(F,1); regionmaxmem{f} is Matrix(M,1) with the reg
  sn.retrialPolicy=[];        % (M x K) RetrialPolicy: LINEAR = per-customer rate n*nu, CONSTANT = orbit-wide rate nu
  sn.orbitMaxJobs=[];         % (M x K) orbit capacity (-1 = unbounded); a job finding the orbit full is lost
  sn.orbitImpatience={};      % (M x K) cell of {D0,D1} orbit abandonment representation
+ sn.batchRejectProb=[];      % (M x K) probability that a batch that does not fit goes to the orbit in full
+
+ % impatience and patience fields (populated by refreshStruct)
+ sn.impatienceClass=[];      % (M x K) ImpatienceType id (RENEGING, BALKING), 0 = none
+ sn.impatienceType=[];       % (M x K) ProcessType id of the patience distribution
+ sn.impatienceMu=[];         % (M x K) patience rate (1/mean)
+ sn.impatiencePhi=[];        % (M x K) patience SCV
+ sn.impatiencePhases=[];     % (M x K) number of phases of the patience distribution
+ sn.impatienceProc={};       % (M x K) cell of {D0,D1} patience representation
+ sn.impatiencePie={};        % (M x K) cell of patience entry probability vectors
+ sn.patienceProc={};         % (M x K) cell of {D0,D1} patience representation, as set on the station
+
+ % per-chain and per-class identities and setup (populated by refreshStruct)
+ sn.refclass=[];             % (1 x C) reference class of each chain
+ sn.signaltarget=[];         % (K x 1) class a signal of class r removes, -1 = untargeted
+ sn.hassetup=[];             % setup/delay-off flags (see refreshStruct)
  % server breakdown / repair fields (populated by refreshStruct)
  sn.hasbreakdown=[];         % (nnodes,1) 1 iff the node's server is subject to breakdowns
  sn.breakdownMu=[];          % (M x 1) failure rate of an up server (0 = never fails)

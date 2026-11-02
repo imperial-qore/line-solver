@@ -35,8 +35,9 @@
  *   resulting document and the answer would describe a different model.
  *   A SETUP TASK IS NOT IN THAT LIST: `<setup>`/`<delay-off>` are a LINE
  *   extension that every codebase here writes and reads, so the model survives
- *   the round trip; lqns ignores the two elements and answers the model
- *   without the cold start, which is what it would do with them absent too.
+ *   the round trip. lqns does NOT ignore them, it stops with "Unexpected
+ *   element <setup>", so SolverLQNS refuses the model by name before writing
+ *   (lqns_method_refusal in solver_lqns.h).
  *
  * REPLIES. lqns requires every synchronously-called entry of a non-reference
  * task to name its reply activity. A model built in code, or read from a
@@ -110,7 +111,7 @@ inline const char* precedence_tag(PrecedenceType t) {
         // through .lqnx, and its own reader threw on the element.
         case PrecedenceType::POST_CACHE: return "post-CACHE";
         default:
-            throw UnsupportedError("lqn writer: precedence with no schema element");
+            throw UnsupportedError(ErrorKind{"Export"}, "lqn writer: precedence with no schema element");
     }
 }
 
@@ -125,7 +126,7 @@ inline const char* replacement_to_lqnx(lang::ReplacementStrategy r) {
         case R::HLRU: return "HLRU";
         case R::CLIMB: return "CLIMB";
         case R::QLRU: return "QLRU";
-        default: throw UnsupportedError("lqn writer: cache replacement strategy with no .lqnx spelling");
+        default: throw UnsupportedError(ErrorKind{"Export"}, "lqn writer: cache replacement strategy with no .lqnx spelling");
     }
 }
 
@@ -142,7 +143,7 @@ inline const char* replacement_to_lqnx(lang::ReplacementStrategy r) {
 inline const char* callgroup_to_lqnx(lang::RoutingStrategy r) {
     if (r == lang::RoutingStrategy::RROBIN) return "RROBIN";
     if (r == lang::RoutingStrategy::JSQ) return "JSQ";
-    throw UnsupportedError("lqn writer: call groups carry RROBIN or JSQ; routing strategy '" +
+    throw UnsupportedError(ErrorKind{"Export"}, "lqn writer: call groups carry RROBIN or JSQ; routing strategy '" +
                            std::string(lang::routing_to_text(r)) + "' cannot be written to .lqnx");
 }
 
@@ -227,14 +228,42 @@ LqnWriteReport write_lqnx(const LqnModel<T>& m, const std::string& path,
     for (std::size_t t = 0; t < m.tasks.size(); ++t) {
         const detail::RawTask<T>& tk = m.tasks[t];
         if (!tk.linconrows.empty() || tk.lincon_A.rows() > 0)
-            throw UnsupportedError("write_lqnx: task '" + tk.name +
+            throw UnsupportedError(ErrorKind{"Export"}, "write_lqnx: task '" + tk.name +
                                    "' declares an admission constraint, which the LQN XML schema "
                                    "cannot express; it travels as JSON `admissionConstraints`");
     }
     if (!m.proc_linconrows.empty() || !m.proc_lincon.empty())
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Export"},
             "write_lqnx: a processor declares an admission constraint, which the LQN XML schema "
             "cannot express; it travels as JSON `admissionConstraints`");
+
+    // A service-rate dependence or a compatibility graph has no attribute in the schema either, but MATLAB writeXML
+    // WARNS and omits it rather than refusing; reported the same way here, beside the dropped think times.
+    const auto dropped_server = [&](const std::string& kind, const std::string& name, bool pools, bool rate) {
+        if (pools)
+            report.dropped.push_back(kind + " " + name + " declares heterogeneous server pools with a "
+                                     "class-compatibility graph, which the LQN XML schema cannot represent: they are "
+                                     "omitted from " + path + " and the " + (kind == "Host" ? "host" : "task") +
+                                     " reads back as a homogeneous multiserver.");
+        else if (rate)
+            report.dropped.push_back(kind + " " + name + " declares a service-rate dependence, which the LQN XML "
+                                     "schema cannot represent: it is omitted from " + path + ".");
+    };
+    for (std::size_t p = 0; p < m.procs.size(); ++p) {
+        const auto pl = m.proc_pools.find(p);
+        const auto ll = m.proc_lldscaling.find(p);
+        const auto cd = m.proc_cdscaling.find(p);
+        const auto jd = m.proc_jdscaling.find(p);
+        dropped_server("Host", m.procs[p].name, pl != m.proc_pools.end() && !pl->second.empty(),
+                       (ll != m.proc_lldscaling.end() && !ll->second.empty()) ||
+                       (cd != m.proc_cdscaling.end() && static_cast<bool>(cd->second)) ||
+                       (jd != m.proc_jdscaling.end() && static_cast<bool>(jd->second)));
+    }
+    for (std::size_t t = 0; t < m.tasks.size(); ++t) {
+        const detail::RawTask<T>& tk = m.tasks[t];
+        dropped_server("Task", tk.name, !tk.pools.empty(),
+                       !tk.lldscaling.empty() || static_cast<bool>(tk.cdscaling) || static_cast<bool>(tk.jdscaling));
+    }
 
     // ---- name map, either identity or the abstract P1/T1/E1/A1 -----------
     //
@@ -308,6 +337,49 @@ LqnWriteReport write_lqnx(const LqnModel<T>& m, const std::string& path,
         if (wanted) needs_reply.insert(sn.names[eidx]);
     }
 
+    // One <activity>: under task-activities, or (with its phase) under an entry's entry-phase-activities.
+    auto write_activity = [&](xml::Element& parent, const detail::RawActivity<T>& ac, bool in_phase) {
+        xml::Element& ae = parent.add_child("activity");
+        ae.set_attr("host-demand-mean",
+                    detail::lqnx_num(ac.hostdem.disabled
+                                         ? 0.0
+                                         : num_traits<T>::to_double(ac.hostdem.mean)));
+        ae.set_attr("host-demand-cvsq",
+                    detail::lqnx_num(ac.hostdem.disabled
+                                         ? 1.0
+                                         : num_traits<T>::to_double(ac.hostdem.scv)));
+        if (!in_phase && !ac.bound_to_entry.empty())
+            ae.set_attr("bound-to-entry", entry_name(ac.bound_to_entry));
+        ae.set_attr("call-order", ac.call_order);
+        ae.set_attr("name", act_name(ac.name));
+        if (in_phase) ae.set_attr("phase", std::to_string(ac.phase));
+        const double athink = num_traits<T>::to_double(ac.thinktime.mean);
+        if (!ac.thinktime.disabled && athink > lang::GlobalConstants::FineTol)
+            ae.set_attr("think-time", detail::lqnx_num(athink));
+        for (std::size_t c = 0; c < ac.sync_calls.size(); ++c) {
+            xml::Element& ce = ae.add_child("synch-call");
+            ce.set_attr("dest", entry_name(ac.sync_calls[c].dest));
+            ce.set_attr("calls-mean", detail::lqnx_num_of<T>(ac.sync_calls[c].mean));
+        }
+        for (std::size_t c = 0; c < ac.async_calls.size(); ++c) {
+            xml::Element& ce = ae.add_child("asynch-call");
+            ce.set_attr("dest", entry_name(ac.async_calls[c].dest));
+            ce.set_attr("calls-mean", detail::lqnx_num_of<T>(ac.async_calls[c].mean));
+        }
+        // LINE dialect: which of the synch-calls above one dispatcher
+        // issues, and under which strategy. The member calls stay
+        // ordinary synch-calls, so a reader that ignores this element
+        // still sees the same aggregate call means -- which is what
+        // lqns and lqsim, having no dispatcher, should see.
+        for (std::size_t g = 0; g < ac.call_groups.size(); ++g) {
+            xml::Element& ge = ae.add_child("call-group");
+            ge.set_attr("strategy", detail::callgroup_to_lqnx(ac.call_groups[g].first));
+            for (std::size_t d = 0; d < ac.call_groups[g].second.size(); ++d)
+                ge.add_child("dest").set_attr("name",
+                                              entry_name(ac.call_groups[g].second[d]));
+        }
+    };
+
     xml::Element root;
     root.name = "lqn-model";
     root.set_attr("xmlns:xsi", "http://www.w3.org/2001/XMLSchema-instance");
@@ -326,7 +398,8 @@ LqnWriteReport write_lqnx(const LqnModel<T>& m, const std::string& path,
             const double mult = std::isinf(pr.mult) ? 1.0 : pr.mult;
             pe.set_attr("multiplicity", detail::lqnx_num(mult));
         }
-        if (pr.sched == SchedStrategy::PS && pr.quantum > 0.0)
+        // always for a PS host, as MATLAB writeXML does: lqsim refuses a PS processor with no quantum
+        if (pr.sched == SchedStrategy::PS || pr.sched == SchedStrategy::PSPRIO)
             pe.set_attr("quantum", detail::lqnx_num(pr.quantum));
         pe.set_attr("speed-factor", detail::lqnx_num(pr.speed_factor));
 
@@ -390,12 +463,78 @@ LqnWriteReport write_lqnx(const LqnModel<T>& m, const std::string& path,
                 fe.set_attr("value", detail::lqnx_num(tk.fanin[f].second));
             }
 
+            // An entry whose activities are one phase chain (bound phase-1 activity, then sequential successors of
+            // strictly increasing phase, nothing else touching them) is written as entry-phase-activities, as the JAR
+            // and Python writeXML do. lqn-core.xsd gives `phase` to ActivityPhasesType only: written as task
+            // activities, a phase-2 activity read back as phase 1 after the reply, which the reader refuses.
+            std::map<std::string, std::vector<std::size_t>> phase_chains;  // entry name -> acts slots, by phase
+            std::set<std::size_t> phase_acts, phase_precs;
+            {
+                std::map<std::string, std::size_t> slot_of;
+                for (std::size_t a = 0; a < m.acts.size(); ++a)
+                    if (m.acts[a].task_slot == t) slot_of[m.acts[a].name] = a;
+                auto is_seq = [&](const detail::RawPrecedence<T>& pc) {
+                    return pc.pretype == PrecedenceType::PRE_SEQ && pc.posttype == PrecedenceType::POST_SEQ &&
+                           pc.preacts.size() == 1 && pc.postacts.size() == 1;
+                };
+                for (std::size_t e = 0; e < m.entries.size(); ++e) {
+                    if (m.entries[e].task_slot != t) continue;
+                    const detail::RawEntry<T>& en = m.entries[e];
+                    std::vector<std::size_t> bound;
+                    for (std::size_t a = 0; a < m.acts.size(); ++a)
+                        if (m.acts[a].task_slot == t && m.acts[a].bound_to_entry == en.name) bound.push_back(a);
+                    if (bound.size() != 1) continue;
+                    std::vector<std::size_t> chain(1, bound[0]);
+                    std::set<std::size_t> chain_precs;
+                    for (bool grew = true; grew;) {
+                        grew = false;
+                        for (std::size_t q = 0; q < tk.precedences.size(); ++q) {
+                            const detail::RawPrecedence<T>& pc = tk.precedences[q];
+                            if (chain_precs.count(q) || !is_seq(pc) || pc.preacts[0] != m.acts[chain.back()].name)
+                                continue;
+                            const std::map<std::string, std::size_t>::const_iterator nx = slot_of.find(pc.postacts[0]);
+                            if (nx == slot_of.end() || std::find(chain.begin(), chain.end(), nx->second) != chain.end())
+                                continue;
+                            chain.push_back(nx->second);
+                            chain_precs.insert(q);
+                            grew = true;
+                            break;
+                        }
+                    }
+                    bool ok = m.acts[chain.back()].phase >= 2 && m.acts[chain.back()].phase <= 3;
+                    for (std::size_t i = 1; ok && i < chain.size(); ++i)
+                        ok = m.acts[chain[i]].phase > m.acts[chain[i - 1]].phase &&
+                             m.acts[chain[i]].bound_to_entry.empty();
+                    std::set<std::string> names;
+                    for (std::size_t a : chain) names.insert(m.acts[a].name);
+                    for (std::size_t q = 0; ok && q < tk.precedences.size(); ++q) {
+                        if (chain_precs.count(q)) continue;
+                        const detail::RawPrecedence<T>& pc = tk.precedences[q];
+                        for (const std::string& nmv : pc.preacts) ok = ok && !names.count(nmv);
+                        for (const std::string& nmv : pc.postacts) ok = ok && !names.count(nmv);
+                    }
+                    // the phase-1 activity is the implicit reply; any other reply makes the chain inexpressible
+                    bool replied = false;
+                    for (std::size_t e2 = 0; ok && e2 < m.entries.size(); ++e2)
+                        for (const std::string& r : m.entries[e2].reply_activities) {
+                            if (!names.count(r) && e2 != e) continue;
+                            if (e2 != e || r != m.acts[chain[0]].name) ok = false;
+                            else replied = true;
+                        }
+                    if (ok && !replied && tk.sched != SchedStrategy::REF && m.acts[chain[0]].phase == 1) ok = false;
+                    if (!ok) continue;
+                    phase_chains[en.name] = chain;
+                    phase_acts.insert(chain.begin(), chain.end());
+                    phase_precs.insert(chain_precs.begin(), chain_precs.end());
+                }
+            }
+
             for (std::size_t e = 0; e < m.entries.size(); ++e) {
                 if (m.entries[e].task_slot != t) continue;
                 const detail::RawEntry<T>& en = m.entries[e];
                 xml::Element& ee = te.add_child("entry");
                 ee.set_attr("name", entry_name(en.name));
-                ee.set_attr("type", "NONE");
+                ee.set_attr("type", phase_chains.count(en.name) ? "PH1PH2" : "NONE");
                 if (en.has_arrival && !en.arrival.disabled) {
                     const double mean = num_traits<T>::to_double(en.arrival.mean);
                     if (std::isfinite(mean) && mean > lang::GlobalConstants::FineTol)
@@ -419,58 +558,35 @@ LqnWriteReport write_lqnx(const LqnModel<T>& m, const std::string& path,
                     fe.set_attr("dest", entry_name(en.fwd_dest[f]));
                     fe.set_attr("prob", detail::lqnx_num_of<T>(en.fwd_prob[f]));
                 }
+                const typename std::map<std::string, std::vector<std::size_t>>::const_iterator ch =
+                    phase_chains.find(en.name);
+                if (ch != phase_chains.end()) {
+                    xml::Element& epa = ee.add_child("entry-phase-activities");
+                    for (std::size_t a : ch->second) write_activity(epa, m.acts[a], true);
+                }
             }
 
+            // every activity in entry-phase-activities leaves no task-activities to write
+            bool any_task_act = false;
+            for (std::size_t a = 0; a < m.acts.size(); ++a)
+                if (m.acts[a].task_slot == t && !phase_acts.count(a)) any_task_act = true;
+            for (std::size_t e = 0; !any_task_act && e < m.entries.size(); ++e)
+                if (m.entries[e].task_slot == t && !phase_chains.count(m.entries[e].name)) any_task_act = true;
+            if (!any_task_act) continue;
             xml::Element& ta = te.add_child("task-activities");
             for (std::size_t a = 0; a < m.acts.size(); ++a) {
-                if (m.acts[a].task_slot != t) continue;
-                const detail::RawActivity<T>& ac = m.acts[a];
-                xml::Element& ae = ta.add_child("activity");
-                ae.set_attr("host-demand-mean",
-                            detail::lqnx_num(ac.hostdem.disabled
-                                                 ? 0.0
-                                                 : num_traits<T>::to_double(ac.hostdem.mean)));
-                ae.set_attr("host-demand-cvsq",
-                            detail::lqnx_num(ac.hostdem.disabled
-                                                 ? 1.0
-                                                 : num_traits<T>::to_double(ac.hostdem.scv)));
-                if (!ac.bound_to_entry.empty())
-                    ae.set_attr("bound-to-entry", entry_name(ac.bound_to_entry));
-                ae.set_attr("call-order", ac.call_order);
-                ae.set_attr("name", act_name(ac.name));
-                const double athink = num_traits<T>::to_double(ac.thinktime.mean);
-                if (!ac.thinktime.disabled && athink > lang::GlobalConstants::FineTol)
-                    ae.set_attr("think-time", detail::lqnx_num(athink));
-                for (std::size_t c = 0; c < ac.sync_calls.size(); ++c) {
-                    xml::Element& ce = ae.add_child("synch-call");
-                    ce.set_attr("dest", entry_name(ac.sync_calls[c].dest));
-                    ce.set_attr("calls-mean", detail::lqnx_num_of<T>(ac.sync_calls[c].mean));
-                }
-                for (std::size_t c = 0; c < ac.async_calls.size(); ++c) {
-                    xml::Element& ce = ae.add_child("asynch-call");
-                    ce.set_attr("dest", entry_name(ac.async_calls[c].dest));
-                    ce.set_attr("calls-mean", detail::lqnx_num_of<T>(ac.async_calls[c].mean));
-                }
-                // LINE dialect: which of the synch-calls above one dispatcher
-                // issues, and under which strategy. The member calls stay
-                // ordinary synch-calls, so a reader that ignores this element
-                // still sees the same aggregate call means -- which is what
-                // lqns and lqsim, having no dispatcher, should see.
-                for (std::size_t g = 0; g < ac.call_groups.size(); ++g) {
-                    xml::Element& ge = ae.add_child("call-group");
-                    ge.set_attr("strategy", detail::callgroup_to_lqnx(ac.call_groups[g].first));
-                    for (std::size_t d = 0; d < ac.call_groups[g].second.size(); ++d)
-                        ge.add_child("dest").set_attr("name",
-                                                      entry_name(ac.call_groups[g].second[d]));
-                }
+                if (m.acts[a].task_slot != t || phase_acts.count(a)) continue;
+                write_activity(ta, m.acts[a], false);
             }
 
             for (std::size_t q = 0; q < tk.precedences.size(); ++q) {
+                if (phase_precs.count(q)) continue;
                 const detail::RawPrecedence<T>& pc = tk.precedences[q];
                 xml::Element& pce = ta.add_child("precedence");
 
                 xml::Element& pre = pce.add_child(detail::precedence_tag(pc.pretype));
-                if (pc.pretype == PrecedenceType::PRE_AND && pc.has_quorum)
+                // only a genuine quorum k < n: a join waiting for all is the LQN default and lqns rejects the attribute
+                if (pc.pretype == PrecedenceType::PRE_AND && pc.has_quorum && pc.quorum >= 1 && pc.quorum < pc.preacts.size())
                     pre.set_attr("quorum", detail::lqnx_num(static_cast<double>(pc.quorum)));
                 for (std::size_t i = 0; i < pc.preacts.size(); ++i)
                     pre.add_child("activity").set_attr("name", act_name(pc.preacts[i]));
@@ -517,7 +633,7 @@ LqnWriteReport write_lqnx(const LqnModel<T>& m, const std::string& path,
                 for (std::size_t e = 0; e < m.entries.size(); ++e) {
                     if (m.entries[e].task_slot != t) continue;
                     const std::string& ename = m.entries[e].name;
-                    if (!needs_reply.count(ename)) continue;
+                    if (!needs_reply.count(ename) || phase_chains.count(ename)) continue;
                     const std::map<std::string, std::vector<std::string>>::const_iterator it =
                         replies.find(ename);
                     if (it == replies.end() || it->second.empty())

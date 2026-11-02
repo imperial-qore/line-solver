@@ -322,7 +322,7 @@ LossnMciResult<T> lossn_mci(const std::vector<T>& nu, const Matrix<T>& A, const 
     res.Loss.assign(R, zero);
     res.QLen.assign(R, zero);
     if (!(meanZ > zero))
-        throw NumericError("lossn_mci: no sampled state was feasible, the estimator is undefined");
+        throw NumericError(ErrorKind{"Infeasible"}, "lossn_mci: no sampled state was feasible, the estimator is undefined");
 
     T varZ = zero;
     for (std::size_t s = 0; s < S; ++s) varZ += T(Z[s] - meanZ) * T(Z[s] - meanZ);

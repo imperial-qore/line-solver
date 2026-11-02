@@ -135,7 +135,8 @@ if n < b * mStart
 end
 if mStart < 1
     line_error(mfilename, ...
-        'each replication holds %d observations, too few for b0 = %d batches', n, b);
+        ['each replication holds %d observations, too few for b0 = %d batches' ...
+        ' (Y is N-by-R, one replication per column)'], n, b);
 end
 
 mMax = 0;

@@ -13,6 +13,8 @@ import jline.io.Ret;
 import jline.solvers.SolverOptions;
 import jline.util.matrix.Matrix;
 
+import jline.io.ErrorId;
+import jline.io.LineUnsupportedException;
 /**
  * Markov chain Monte Carlo estimator of the class throughputs
  * {@code X(r) = G(N-e_r)/G(N)} and of the mean queue lengths {@code Q(i,r)} of a
@@ -117,7 +119,7 @@ public final class Pfqn_mcmc {
         for (int r = 0; r < R; r++) {
             double nr = N.get(r);
             if (Double.isInfinite(nr) || Double.isNaN(nr)) {
-                throw new RuntimeException("pfqn_mcmc requires a closed model, but the "
+                throw new LineUnsupportedException(ErrorId.unsupported("OpenClass"), "pfqn_mcmc requires a closed model, but the "
                         + "population vector has an infinite entry.");
             }
             if (Math.abs(nr - Math.round(nr)) > GlobalConstants.FineTol) {

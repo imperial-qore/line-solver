@@ -140,13 +140,20 @@ end
 z = z + ph.actthinkt(c);
 % the caller's own processor residence, unless this model holds that processor
 hidx = lqn.parent(c);
+% A station held here charges its demand SERIAL, while the cycle holds it only
+% at the overlap ratio of the AND forks it sits in, so the saving comes back out
+% of the delay. Every layer then cycles in z + the composed entry mean, and flow
+% balances across the call (lqn_workflows, _kb/06-solver-catalog.md).
 if ~phServedHere(self, idx, hidx)
     z = z + ph.procresid(c);
+else
+    z = z - ph.procsave(c);
 end
 % and the time spent at every callee this model does not hold
 for t = 1:lqn.ntasks
     tidx = lqn.tshift + t;
     if phServedHere(self, idx, tidx)
+        z = z - ph.callsave(c, tidx);
         continue
     end
     z = z + ph.calltime(c, tidx);

@@ -99,10 +99,9 @@ public class OpenClass extends JobClass implements Serializable {
         super(JobClassType.OPEN, name);
         this.index = existingIndex;
         // Skip addJobClass - this class is replacing an existing registered Signal
-        try {
-            setReferenceStation(model.getSource());
-        } catch (Exception e) {
-            // Signal classes may not need a Source reference during resolution
+        // Signal classes may resolve in a model with no Source; only then is the reference station left unset
+        if (model.getIndexSourceNode() >= 0) {
+            this.refstat = model.getSource();
         }
         this.model = model;
         this.setPriority(priority);

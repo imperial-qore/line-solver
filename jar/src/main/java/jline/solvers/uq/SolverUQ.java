@@ -5,6 +5,9 @@
 
 package jline.solvers.uq;
 
+import jline.VerboseLevel;
+import jline.util.SerialCopy;
+import jline.io.LineException;
 import jline.api.pfqn.mva.Pfqn_mva_interval;
 import jline.lang.*;
 import jline.lang.constant.SchedStrategy;
@@ -74,9 +77,9 @@ public class SolverUQ extends EnsembleSolver {
      * anything is solved (UQ.buildDesign), and options.method chooses HOW:
      * 'default'/'dd'/'quad' expand a discrete Prior exactly, while
      * 'mc' draws options.samples of them against the prior probabilities
-     * and weights each 1/n. This class used to read prior.getAlternative(i) and
-     * prior.getProbabilities() directly, so it had one design and options.method
-     * selected nothing.
+     * and weights each 1/n. Read the alternatives through this design, not
+     * through prior.getAlternative(i) and prior.getProbabilities() directly, or
+     * options.method selects nothing.
      */
     protected Prior.Design design;
     protected SolverResult aggregatedResult;
@@ -132,8 +135,32 @@ public class SolverUQ extends EnsembleSolver {
      * @return PriorInfo for the detected Prior, or null if none found
      */
     protected PriorInfo detectPrior() {
-        List<Node> nodes = originalModel.getNodes();
-        List<JobClass> classes = originalModel.getClasses();
+        return detectPrior(originalModel);
+    }
+
+    /**
+     * True when the model carries an uncertain parameter, i.e. a service or
+     * arrival process that is a Prior, so that it expands into one instance per
+     * design point. SolverAUTO asks the same question through this method, so
+     * its constructor's routing and {@link #supports} cannot disagree, as in
+     * MATLAB {@code UQ.modelHasPrior}.
+     *
+     * @param model the network model
+     * @return whether the model has a Prior
+     */
+    public static boolean modelHasPrior(Network model) {
+        return model != null && detectPrior(model) != null;
+    }
+
+    /**
+     * Static form of {@link #detectPrior()}: the first Prior found in the model.
+     *
+     * @param model the network model
+     * @return PriorInfo for the detected Prior, or null if none found
+     */
+    protected static PriorInfo detectPrior(Network model) {
+        List<Node> nodes = model.getNodes();
+        List<JobClass> classes = model.getClasses();
 
         // Check service distributions at ServiceStations
         for (int nodeIdx = 0; nodeIdx < nodes.size(); nodeIdx++) {
@@ -195,7 +222,9 @@ public class SolverUQ extends EnsembleSolver {
      * @return the design methods SolverUQ accepts
      */
     public String[] listValidMethods() {
-        return new String[]{"default", "dd", "quad", "mc"};
+        // The names and their order are this solver's row of the method registry
+        // (doc/line-methods.json, MethodRegistry).
+        return MethodRegistry.methods("UQ").toArray(new String[0]);
     }
 
     /**
@@ -261,15 +290,7 @@ public class SolverUQ extends EnsembleSolver {
     @SuppressWarnings("unchecked")
     protected Network deepCopyNetwork(Network original) {
         try {
-            ByteArrayOutputStream baos = new ByteArrayOutputStream();
-            ObjectOutputStream oos = new ObjectOutputStream(baos);
-            oos.writeObject(original);
-            oos.close();
-
-            ByteArrayInputStream bais = new ByteArrayInputStream(baos.toByteArray());
-            ObjectInputStream ois = new ObjectInputStream(bais);
-            Network copy = (Network) ois.readObject();
-            ois.close();
+            Network copy = (Network) SerialCopy.deepCopy(original);
 
             return copy;
         } catch (IOException | ClassNotFoundException e) {
@@ -312,6 +333,20 @@ public class SolverUQ extends EnsembleSolver {
             ensemble[i] = modelCopy;
             solvers[i] = solverFactory.create(modelCopy);
         }
+        // an alternative's solver prints a completion banner per solve, one per design point: keep them for DEBUG
+        if (options == null || options.verbose != VerboseLevel.DEBUG) {
+            for (Solver s : solvers) {
+                if (s != null && s.options != null) {
+                    s.options.verbose = VerboseLevel.SILENT;
+                }
+            }
+        }
+    }
+
+    @Override
+    protected boolean reportsIterationSummary() {
+        // one pass over the design points: an iteration count and per-iteration timings say nothing here
+        return false;
     }
 
     @Override
@@ -325,7 +360,7 @@ public class SolverUQ extends EnsembleSolver {
             // Use getAvg() which is the public API for running analysis
             return solvers[e].getAvg();
         } catch (Exception ex) {
-            throw new RuntimeException("Failed to analyze model " + e + ": " + ex.getMessage(), ex);
+            throw LineException.create(LineException.errorIdOf(ex), "Failed to analyze model " + e + ": " + ex.getMessage(), ex);
         }
     }
 
@@ -519,6 +554,30 @@ public class SolverUQ extends EnsembleSolver {
             return intervalByMVA();
         }
         return intervalBySampling(why);
+    }
+
+    /**
+     * Tabular form of {@link #getInterval()}, two columns per metric. Station-class pairs
+     * whose upper queue length, utilization and throughput are all zero are omitted.
+     *
+     * @return one row per station and class with the lower and upper endpoints
+     */
+    public IntervalTable getIntervalTable() {
+        Interval ival = getInterval();
+        List<Station> stations = originalModel.getStations();
+        List<JobClass> classes = originalModel.getClasses();
+        List<IntervalTableRow> rows = new ArrayList<IntervalTableRow>();
+        for (int m = 0; m < stations.size(); m++) {
+            for (int k = 0; k < classes.size(); k++) {
+                if (ival.Qup.get(m, k) <= 0 && ival.Uup.get(m, k) <= 0 && ival.Tup.get(m, k) <= 0) {
+                    continue;
+                }
+                rows.add(new IntervalTableRow(stations.get(m).getName(), classes.get(k).getName(),
+                        ival.Qlo.get(m, k), ival.Qup.get(m, k), ival.Ulo.get(m, k), ival.Uup.get(m, k),
+                        ival.Rlo.get(m, k), ival.Rup.get(m, k), ival.Tlo.get(m, k), ival.Tup.get(m, k)));
+            }
+        }
+        return new IntervalTable(rows, ival.exact, ival.method);
     }
 
     /**
@@ -752,6 +811,79 @@ public class SolverUQ extends EnsembleSolver {
             this.Wlo = Matrix.zeros(M, K);
             this.Wup = Matrix.zeros(M, K);
         }
+
+        @Override
+        public String toString() {
+            StringBuilder sb = new StringBuilder();
+            sb.append("Interval (method=").append(method).append(", exact=").append(exact);
+            if (reason != null && !reason.isEmpty()) {
+                sb.append(", reason=").append(reason);
+            }
+            sb.append(")\n");
+            for (int m = 0; m < Qlo.getNumRows(); m++) {
+                for (int k = 0; k < Qlo.getNumCols(); k++) {
+                    sb.append(String.format("  [%d,%d] Q=[%.6g, %.6g] U=[%.6g, %.6g] R=[%.6g, %.6g] T=[%.6g, %.6g]%n",
+                            m, k, Qlo.get(m, k), Qup.get(m, k), Ulo.get(m, k), Uup.get(m, k),
+                            Rlo.get(m, k), Rup.get(m, k), Tlo.get(m, k), Tup.get(m, k)));
+                }
+            }
+            if (X != null) {
+                sb.append(String.format("  X=[%.6g, %.6g]%n", X.get(0, 0), X.get(0, 1)));
+            }
+            if (Rtot != null) {
+                sb.append(String.format("  Rtot=[%.6g, %.6g]%n", Rtot.get(0, 0), Rtot.get(0, 1)));
+            }
+            return sb.toString();
+        }
+    }
+
+    /**
+     * One row of {@link IntervalTable}: lower and upper endpoints at a station and class.
+     */
+    public static class IntervalTableRow {
+        public final String station;
+        public final String jobClass;
+        public final double QLen_lo, QLen_up, Util_lo, Util_up, RespT_lo, RespT_up, Tput_lo, Tput_up;
+
+        public IntervalTableRow(String station, String jobClass, double QLen_lo, double QLen_up,
+                                double Util_lo, double Util_up, double RespT_lo, double RespT_up,
+                                double Tput_lo, double Tput_up) {
+            this.station = station;
+            this.jobClass = jobClass;
+            this.QLen_lo = QLen_lo;
+            this.QLen_up = QLen_up;
+            this.Util_lo = Util_lo;
+            this.Util_up = Util_up;
+            this.RespT_lo = RespT_lo;
+            this.RespT_up = RespT_up;
+            this.Tput_lo = Tput_lo;
+            this.Tput_up = Tput_up;
+        }
+    }
+
+    /**
+     * Table returned by {@link SolverUQ#getIntervalTable()}, mirroring the MATLAB and Python columns.
+     */
+    public static class IntervalTable {
+        public final List<IntervalTableRow> rows;
+        public final boolean exact;
+        public final String method;
+
+        public IntervalTable(List<IntervalTableRow> rows, boolean exact, String method) {
+            this.rows = rows;
+            this.exact = exact;
+            this.method = method;
+        }
+
+        public void print() {
+            System.out.printf("%-12s %-12s %10s %10s %10s %10s %10s %10s %10s %10s%n", "Station", "JobClass",
+                    "QLen_lo", "QLen_up", "Util_lo", "Util_up", "RespT_lo", "RespT_up", "Tput_lo", "Tput_up");
+            for (IntervalTableRow r : rows) {
+                System.out.printf("%-12s %-12s %10.4g %10.4g %10.4g %10.4g %10.4g %10.4g %10.4g %10.4g%n",
+                        r.station, r.jobClass, r.QLen_lo, r.QLen_up, r.Util_lo, r.Util_up,
+                        r.RespT_lo, r.RespT_up, r.Tput_lo, r.Tput_up);
+            }
+        }
     }
 
     /**
@@ -798,8 +930,6 @@ public class SolverUQ extends EnsembleSolver {
      * Returns the posterior distribution for a specific metric at a station/class.
      *
      * @param metric the metric name ("Q", "U", "R", "T", "A")
-     * @param station the station
-     * @param jobClass the job class
      * @return EmpiricalCDF representing the posterior distribution
      */
     public EmpiricalCDF getPosteriorDist(String metric, Station station, JobClass jobClass) {
@@ -850,8 +980,9 @@ public class SolverUQ extends EnsembleSolver {
 
     @Override
     public boolean supports(Network model) {
-        // UQ solver supports any model that has a Prior distribution
-        return detectPrior() != null;
+        // UQ solver supports any model that has a Prior distribution: asked of the
+        // model passed in, not of the one this instance was built on
+        return modelHasPrior(model);
     }
 
     /**

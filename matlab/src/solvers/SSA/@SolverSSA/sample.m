@@ -4,7 +4,7 @@ function sampleNodeState = sample(self, node, numEvents, markActivePassive)
 %
 % @brief Generates a stochastic simulation sample path with phase information at a node
 %
-% This method runs a discrete-event stochastic simulation and records the sequence
+% Runs a discrete-event stochastic simulation and records the sequence
 % of states visited at a specified station along with timing information. The sample
 % path includes detailed phase information from the service distributions, capturing
 % all internal phases experienced during service.
@@ -68,9 +68,6 @@ function sampleNodeState = sample(self, node, numEvents, markActivePassive)
 % @endcode
 
 
-% The trajectory is the C++ engine's; markActivePassive below is a rearrangement
-% of the event cell and applies to it unchanged.
-useCpp = isfield(self.options,'lang') && strcmp(self.options.lang,'cpp');
 
 if GlobalConstants.DummyMode
     sampleNodeState = NaN;
@@ -78,6 +75,9 @@ if GlobalConstants.DummyMode
 end
 
 options = self.getOptions;
+if strcmp(options.method,'mlmc')
+    error('LINE:MLMC:Getter','SSA MLMC estimates rewards; use getTranReward.');
+end
 
 if nargin<4
     markActivePassive = false;
@@ -88,14 +88,17 @@ if nargin>=3 %exist('numEvents','var')
 else
     numEvents = options.samples;
 end
-if useCpp
-    sampleNodeState = CPPLINE.nodeSamplePath(self.name, self.model, self.options, ...
-        node, numEvents, false);
-else
+% A backend that samples the trajectory itself (lang='cpp') answers here; the
+% markActivePassive rearrangement below applies to its event cell unchanged.
+[served, sampleNodeState] = LineBackend.serve(self, 'sample', node, numEvents);
+if ~served
 switch options.method
     case {'default','serial'}
         options.method = 'serial'; % nrm does not support tran*
-        [~, tranSystemState, tranSync] = self.runAnalyzer(options);
+        if ~isfield(options.config, 'warmupfrac') || isempty(options.config.warmupfrac)
+            options.config.warmupfrac = 0; % a sample path keeps its initial transient (ssa_warmupfrac)
+        end
+        [tranSystemState, tranSync, startTag, preemptTag] = self.trajectory(options);
         event = tranSync;
         sn = self.getStruct;
         isf = sn.nodeToStateful(node.index);
@@ -105,14 +108,8 @@ switch options.method
         sampleNodeState.state = tranSystemState{1+isf};
         
         sn = self.getStruct;
-        % Derived tags of each step, recorded by solver_ssa: sn.sync carries
-        % none, so START and PREEMPT can only come from here.
-        startTag = {};
-        preemptTag = {};
-        if isfield(self.result,'startTag')
-            startTag = self.result.startTag;
-            preemptTag = self.result.preemptTag;
-        end
+        % startTag/preemptTag: derived tags of each step, recorded by solver_ssa: sn.sync carries
+        % none, so START and PREEMPT can only come from there.
         sampleNodeState.event = {};
         for e = 1:length(event)
             for a=1:length(sn.sync{event(e)}.active)
@@ -143,7 +140,7 @@ switch options.method
         sampleNodeState.isaggregate = false;
 
     otherwise
-        line_error(mfilename,'sample is not available in SolverSSA with the chosen method.');
+        line_error('LINE:unsupported:Analysis', mfilename,'sample is not available in SolverSSA with the chosen method.');
 end
 end
 %sampleNodeState.t = [0; sampleNodeState.t(2:end)];

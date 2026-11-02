@@ -258,12 +258,9 @@ def _pfqn_comomrm_ld_wrapper(L: np.ndarray, N: np.ndarray, Z: np.ndarray,
         Tuple of (result, log_normalizing_constant)
 
     Raises:
-        whatever pfqn_comomrm_ld raises. This used to swallow every exception
-        and return lG = 0.0, which is not a neutral fallback: exp(0) = 1, so a
-        failed solve silently became "the normalizing constant is 1" and the
-        caller divided by it, producing a plausible-looking but wrong CDF. That
-        is exactly the shape of the empty-station-set defect this function was
-        implicated in, and it would hide the next one. A solve that fails must
+        whatever pfqn_comomrm_ld raises. Do not catch it and return lG = 0.0:
+        exp(0) = 1 makes a failed solve read as "the normalizing constant is 1"
+        and yields a plausible-looking but wrong CDF. A solve that fails must
         fail loudly.
     """
     result = pfqn_comomrm_ld(L, N, Z, mu)
@@ -319,7 +316,7 @@ def pfqn_stdf_heur(L: np.ndarray, N: np.ndarray, Z: np.ndarray,
     M, R = L.shape
     T = len(tset)
 
-    FINE_TOL = 1e-10
+    FINE_TOL = 1e-8  # GlobalConstants.FineTol
     tset = np.where(tset == 0, FINE_TOL, tset)
 
     # Build mu matrix
@@ -365,22 +362,18 @@ def pfqn_stdf_heur(L: np.ndarray, N: np.ndarray, Z: np.ndarray,
                         # Exponential service (no queueing)
                         D0, D1 = map_exponential(1.0 / rates[k, r])
                     else:
-                        # Service + weighted waiting in queue
-                        # The heuristic: weight waiting by class-specific queue lengths
+                        # the heuristic here is to use the rates per class
+                        # (MATLAB pfqn_stdf_heur.m): one exponential per class s
+                        # with mean Q1(k,s)*(n-S(k)+1)/sum(Q1(k,:))/rates(k,s)
                         C = [map_exponential(1.0 / rates[k, r])]
-
-                        Q1_k_total = np.sum(Q1[k, :])
-                        if Q1_k_total > FINE_TOL:
+                        with np.errstate(divide='ignore', invalid='ignore'):
+                            Q1_k_total = np.sum(Q1[k, :])
                             for s in range(R):
-                                if Q1[k, s] > FINE_TOL:
-                                    # Mean waiting time component for class s
-                                    mean_wait_s = Q1[k, s] * (n - S[k] + 1) / Q1_k_total / rates[k, s]
+                                mean_wait_s = Q1[k, s] * (n - S[k] + 1) / Q1_k_total / rates[k, s]
+                                if mean_wait_s > 0 or np.isnan(mean_wait_s):
                                     C.append(map_exponential(mean_wait_s))
-                        else:
-                            # Fallback to uniform weighting
-                            mean_wait = (n - S[k] + 1) / (S[k] * rates[k, r])
-                            erlang = map_erlang(mean_wait, n - S[k] + 1)
-                            C = [map_exponential(1.0 / rates[k, r]), erlang]
+                                # a zero mean is a point mass at 0, which adds nothing
+                                # to the sum (MATLAB builds the degenerate MAP instead)
 
                         D0, D1 = map_sumind(C)
 
@@ -437,31 +430,18 @@ def pfqn_stdf_heur(L: np.ndarray, N: np.ndarray, Z: np.ndarray,
                         if Nr[s] > 0:
                             Nr_s = oner(Nr, s)
 
-                            # Use pfqn_rd for the recursive computation
-                            try:
-                                lYks_t = pfqn_rd(L, Nr_s, Z, gammak)
-                                lYks_t = lYks_t[-1] if hasattr(lYks_t, '__len__') else lYks_t
-                            except Exception:
-                                # Fallback to mvald
-                                if M == 1:
-                                    _, lYks_t = _pfqn_comomrm_ld_wrapper(
-                                        L, Nr_s, Z, gammak
-                                    )
-                                else:
-                                    _, _, _, _, lYks_t, _, _ = pfqn_mvald(
-                                        L, Nr_s, Z, gammak
-                                    )
-                                lYks_t = lYks_t[-1] if hasattr(lYks_t, '__len__') else lYks_t
-
-                            if gammat[k, 0] > FINE_TOL:
+                            # pfqn_rd for the recursive computation (first output, lGN)
+                            lYks_t = pfqn_rd(L, Nr_s, Z, gammak)[0]
+                            with np.errstate(divide='ignore', invalid='ignore'):
                                 Hkrt[t_idx] += (L[k, s] * hkc[t_idx, 0] / gammat[k, 0]) * np.exp(lYks_t)
 
                 # Handle NaN values
                 Hkrt = np.where(np.isnan(Hkrt), FINE_TOL, Hkrt)
-                lHkrt = np.log(np.maximum(Hkrt, FINE_TOL))
+                with np.errstate(divide='ignore'):
+                    lHkrt = np.log(Hkrt)
 
-                # Compute final CDF
-                RD[(k, r)][:, 0] = np.minimum(1.0, np.exp(lHkrt - lGr))
+                # Final CDF. MATLAB does not clamp it to 1: the heuristic can exceed 1.
+                RD[(k, r)][:, 0] = np.exp(lHkrt - lGr)
 
     return RD
 

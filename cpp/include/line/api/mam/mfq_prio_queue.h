@@ -498,7 +498,7 @@ inline FluidPrioResult mfq_prio_queue(const Matrix<double>& Q, const Matrix<doub
             const std::vector<double> delta = mulvec(iKm, rowsum);
             for (std::size_t i = 0; i < KN; ++i)
                 if (delta[i] == 0.0)
-                    throw NumericError(
+                    throw NumericError(ErrorKind{"Singular"},
                         "mfq_prio_queue: the canonical similarity is singular for this class");
             Matrix<double> K0(KN, KN, 0.0);
             for (std::size_t i = 0; i < KN; ++i)
@@ -560,8 +560,10 @@ inline FluidPrioResult mfq_prio_queue(const Matrix<double>& Q, const Matrix<doub
                 // needQL/FluFluQueue rationale: see _kb/03-api-layer.md (cpp port notes: mam)
                 std::vector<double> dr(N, 0.0);
                 for (std::size_t j = 0; j < N; ++j) dr[j] = R(k, j) - d;
+                // FluidPrioQueue.m calls FluFluQueue WITHOUT 'prec', so this solve runs at its
+                // default 1e-14, not opt.prec: at tol = 1e-4 opt.prec moved QN by ~1e-6.
                 const GeneralFluidSolution<double> fs =
-                    mfq_general_solve(Q, dg(dr), Q, opt.prec);
+                    mfq_general_solve(Q, dg(dr), Q, 1e-14);
                 const std::size_t FN = fs.K.rows();
                 if (opt.flMoms > 0) {
                     std::vector<double> m(opt.flMoms, 0.0);

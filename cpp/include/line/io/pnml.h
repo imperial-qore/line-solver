@@ -114,7 +114,7 @@ lang::Distrib<T> dist_from(const std::string& name, const std::map<std::string, 
                           const std::string& who) {
             std::map<std::string, double>::const_iterator it = m.find(key);
             if (it == m.end())
-                throw InputError("pnml: distribution " + who + " is missing the parameter \"" + key + "\"");
+                throw InputError(ErrorKind{"Format"}, "pnml: distribution " + who + " is missing the parameter \"" + key + "\"");
             return it->second;
         }
     };
@@ -146,17 +146,12 @@ lang::Distrib<T> dist_from(const std::string& name, const std::map<std::string, 
     if (name == "Lognormal")
         return D::lognormal(num_traits<T>::from_double(Need::get(p, "mu", name)),
                             num_traits<T>::from_double(Need::get(p, "sigma", name)));
-    throw InputError("pnml: the timing block names distribution \"" + name +
+    throw InputError(ErrorKind{"Format"}, "pnml: the timing block names distribution \"" + name +
                      "\", which the reader does not construct. The families it reads are Exp, Det, "
                      "Erlang, HyperExp, Uniform, Gamma, Pareto, Weibull, Lognormal, Immediate and "
                      "Disabled, which are the ones the writer writes");
 }
 
-/**
- * Shortest form that reads back exactly, so an integral count does not acquire a
- * decimal point and an infinite server count keeps the spelling the reader
- * expects.
- */
 /** The five XML entities a name or an attribute value may need. */
 inline std::string escape(const std::string& in) {
     std::string out;
@@ -173,6 +168,11 @@ inline std::string escape(const std::string& in) {
     return out;
 }
 
+/**
+ * Shortest form that reads back exactly, so an integral count does not acquire a
+ * decimal point and an infinite server count keeps the spelling the reader
+ * expects.
+ */
 inline std::string num_text(double v) {
     if (std::isinf(v)) return v > 0 ? "Inf" : "-Inf";
     if (v == std::floor(v) && std::fabs(v) < 9.007199254740992e15) {
@@ -203,7 +203,7 @@ inline double text_number(const xml::Element& e, const std::string& label, doubl
     try {
         return std::stod(txt);
     } catch (const std::exception&) {
-        throw InputError("pnml: label <" + label + "> holds \"" + txt + "\", which is not a number");
+        throw InputError(ErrorKind{"Format"}, "pnml: label <" + label + "> holds \"" + txt + "\", which is not a number");
     }
 }
 
@@ -218,7 +218,7 @@ inline double attr_number(const xml::Element& e, const std::string& key, double 
     try {
         return std::stod(txt);
     } catch (const std::exception&) {
-        throw InputError("pnml: attribute " + key + " holds \"" + txt + "\", which is not a number");
+        throw InputError(ErrorKind{"Format"}, "pnml: attribute " + key + " holds \"" + txt + "\", which is not a number");
     }
 }
 
@@ -231,7 +231,7 @@ inline std::string element_id(const xml::Element& e) {
             id = texts.empty() ? names[0]->text : texts[0]->text;
         }
     }
-    if (id.empty()) throw InputError("pnml: a place or transition carries neither an id nor a name");
+    if (id.empty()) throw InputError(ErrorKind{"Format"}, "pnml: a place or transition carries neither an id nor a name");
     return id;
 }
 
@@ -273,12 +273,12 @@ template <class T>
 void pnml_save(const qn::NetworkStruct<T>& sn, const std::string& path) {
     const double inf = std::numeric_limits<double>::infinity();
     if (sn.classes.size() != 1)
-        throw InputError("pnml_save: the PNML place/transition grammar is UNCOLOURED, so it cannot carry a "
+        throw InputError(ErrorKind{"Format"}, "pnml_save: the PNML place/transition grammar is UNCOLOURED, so it cannot carry a "
                          "net with " + std::to_string(sn.classes.size()) +
                          " job classes: its tokens are indistinguishable. Export a single-class net, or "
                          "use the JSON writer for the full model");
     if (sn.classes[0].type != qn::JobClassType::CLOSED)
-        throw InputError("pnml_save: the PNML place/transition grammar has no unbounded token source, so an "
+        throw InputError(ErrorKind{"Format"}, "pnml_save: the PNML place/transition grammar has no unbounded token source, so an "
                          "open class cannot be represented. Close the class, or use the JSON writer");
 
     std::vector<std::size_t> places, transitions;  // 1-based node indices
@@ -289,14 +289,14 @@ void pnml_save(const qn::NetworkStruct<T>& sn, const std::string& path) {
         } else if (nt == lang::NodeType::Transition) {
             transitions.push_back(i + 1);
         } else {
-            throw InputError("pnml_save: node " + sn.nodes[i].name + " is a " +
+            throw InputError(ErrorKind{"Format"}, "pnml_save: node " + sn.nodes[i].name + " is a " +
                              lang::node_type_to_text(nt) +
                              ". A PNML place/transition net holds only places and transitions; a Source, a "
                              "Sink or a queueing station has no counterpart in the grammar");
         }
     }
     if (places.empty())
-        throw InputError("pnml_save: the model holds no Place, so there is no Petri net to write");
+        throw InputError(ErrorKind{"Format"}, "pnml_save: the model holds no Place, so there is no Petri net to write");
 
     // Token count of each place. The recorded marking is authoritative; a place
     // with none holds the class population when it is the reference station,
@@ -326,6 +326,9 @@ void pnml_save(const qn::NetworkStruct<T>& sn, const std::string& path) {
     sb.push_back("  <net id=\"" + pnml_detail::escape(netname) +
                  "\" type=\"http://www.pnml.org/version-2009/grammar/ptnet\">");
     sb.push_back("    <name><text>" + pnml_detail::escape(netname) + "</text></name>");
+    // the token class's name, which the P/T grammar cannot carry; read back by pnml_load (else "Class1")
+    sb.push_back("    <toolspecific tool=\"LINE\" version=\"3.0\"><class name=\"" +
+                 pnml_detail::escape(sn.classes[0].name) + "\"/></toolspecific>");
     sb.push_back("    <page id=\"page0\">");
 
     for (std::size_t p = 0; p < places.size(); ++p) {
@@ -351,12 +354,12 @@ void pnml_save(const qn::NetworkStruct<T>& sn, const std::string& path) {
         const typename std::map<std::size_t, qn::TransitionParam<T> >::const_iterator it =
             sn.transparam.find(nd);
         if (it == sn.transparam.end())
-            throw InputError("pnml_save: transition " + sn.nodes[nd - 1].name +
+            throw InputError(ErrorKind{"Format"}, "pnml_save: transition " + sn.nodes[nd - 1].name +
                              " declares no mode, so it has no firing behaviour to write");
         const qn::TransitionParam<T>& tp = it->second;
         for (std::size_t m = 0; m < tp.nmodes; ++m) {
             if (m < tp.firingdep.size() && tp.firingdep[m])
-                throw InputError("pnml_save: transition " + sn.nodes[nd - 1].name + " mode " +
+                throw InputError(ErrorKind{"Format"}, "pnml_save: transition " + sn.nodes[nd - 1].name + " mode " +
                                  std::to_string(m + 1) +
                                  " declares a marking-dependent firing rate, which no PNML element can carry");
             const std::string mname =
@@ -385,13 +388,13 @@ void pnml_save(const qn::NetworkStruct<T>& sn, const std::string& path) {
                 "\">");
             if (!immediate) {
                 if (m >= tp.firingproc.size() || tp.firingproc[m].disabled)
-                    throw InputError("pnml_save: transition " + sn.nodes[nd - 1].name + " mode " +
+                    throw InputError(ErrorKind{"Format"}, "pnml_save: transition " + sn.nodes[nd - 1].name + " mode " +
                                      std::to_string(m + 1) + " is timed but carries no distribution");
                 const lang::Distrib<T>& d = tp.firingproc[m];
                 const std::string dname = lang::process_to_text(d.type);
                 const std::vector<std::string> pnames = pnml_detail::dist_param_names(d.type);
                 if (pnames.empty())
-                    throw InputError(
+                    throw InputError(ErrorKind{"Format"},
                         "pnml_save: transition " + sn.nodes[nd - 1].name + " mode " +
                         std::to_string(m + 1) + " holds a " + dname +
                         ", whose parameters are not scalars. The PNML timing block carries scalar "
@@ -399,7 +402,7 @@ void pnml_save(const qn::NetworkStruct<T>& sn, const std::string& path) {
                         "no PNML representation and writing its mean rate instead would read back as a "
                         "different model");
                 if (d.params.size() < pnames.size())
-                    throw InputError("pnml_save: transition " + sn.nodes[nd - 1].name + " mode " +
+                    throw InputError(ErrorKind{"Format"}, "pnml_save: transition " + sn.nodes[nd - 1].name + " mode " +
                                      std::to_string(m + 1) + " holds a " + dname + " with " +
                                      std::to_string(d.params.size()) + " parameters, expected " +
                                      std::to_string(pnames.size()));
@@ -476,14 +479,13 @@ void pnml_save(const qn::NetworkStruct<T>& sn, const std::string& path) {
     sb.push_back("</pnml>");
 
     std::ofstream out(path.c_str());
-    if (!out) throw InputError("pnml_save: cannot open " + path + " for writing");
+    if (!out) throw InputError(ErrorKind{"File"}, "pnml_save: cannot open " + path + " for writing");
     for (std::size_t i = 0; i < sb.size(); ++i) out << sb[i] << "\n";
 }
 
 /**
  * Read one net of a PNML place/transition document into a Network.
  *
- * @param path   input path
  * @param net_id id of the net to read; empty selects the first
  */
 template <class T>
@@ -491,17 +493,17 @@ qn::Network<T> pnml_load(const std::string& path, const std::string& net_id = st
     const double inf = std::numeric_limits<double>::infinity();
     std::unique_ptr<xml::Element> root = xml::parse_file(path);
     const std::vector<const xml::Element*> nets = root->child_tags("net");
-    if (nets.empty()) throw InputError("pnml_load: " + path + " holds no <net> element");
+    if (nets.empty()) throw InputError(ErrorKind{"Format"}, "pnml_load: " + path + " holds no <net> element");
     const xml::Element* net = 0;
     for (std::size_t i = 0; i < nets.size(); ++i)
         if (net_id.empty() || nets[i]->attr("id") == net_id) {
             net = nets[i];
             break;
         }
-    if (net == 0) throw InputError("pnml_load: " + path + " holds no net with id \"" + net_id + "\"");
+    if (net == 0) throw InputError(ErrorKind{"Format"}, "pnml_load: " + path + " holds no net with id \"" + net_id + "\"");
     const std::string nettype = net->attr("type");
     if (!nettype.empty() && nettype.find("ptnet") == std::string::npos)
-        throw InputError("pnml_load: net \"" + net->attr("id") + "\" declares type " + nettype +
+        throw UnsupportedError(ErrorKind{"Import"}, "pnml_load: net \"" + net->attr("id") + "\" declares type " + nettype +
                          ". Only the place/transition grammar "
                          "(http://www.pnml.org/version-2009/grammar/ptnet) is read: a coloured or a "
                          "symmetric net carries token colours that a single-class LINE net cannot hold");
@@ -513,7 +515,7 @@ qn::Network<T> pnml_load(const std::string& path, const std::string& net_id = st
     const std::vector<const xml::Element*> trans_elems = net->by_tag("transition");
     const std::vector<const xml::Element*> arc_elems = net->by_tag("arc");
     if (place_elems.empty())
-        throw InputError("pnml_load: net \"" + net->attr("id") + "\" holds no place");
+        throw InputError(ErrorKind{"Format"}, "pnml_load: net \"" + net->attr("id") + "\" holds no place");
 
     std::vector<std::string> place_names;
     std::vector<long long> place_marking;
@@ -526,7 +528,7 @@ qn::Network<T> pnml_load(const std::string& path, const std::string& net_id = st
         total += mk;
     }
     if (total == 0)
-        throw InputError("pnml_load: the initial marking of this net is empty. A LINE closed class needs "
+        throw InputError(ErrorKind{"Format"}, "pnml_load: the initial marking of this net is empty. A LINE closed class needs "
                          "tokens to hold, and a net with none has no reachable behaviour to analyse");
 
     // Each PNML transition is one LINE MODE; the toolspecific block says which
@@ -605,8 +607,19 @@ qn::Network<T> pnml_load(const std::string& path, const std::string& net_id = st
             ref = i;
             break;
         }
+    // the token class's name rides in a net-level LINE toolspecific (written by pnml_save), else "Class1"
+    std::string class_name = "Class1";
+    const std::vector<const xml::Element*> net_blocks = net->child_tags("toolspecific");
+    for (std::size_t b = 0; b < net_blocks.size(); ++b) {
+        std::string tool = net_blocks[b]->attr("tool");
+        std::transform(tool.begin(), tool.end(), tool.begin(), ::toupper);
+        if (tool != "LINE") continue;
+        const std::vector<const xml::Element*> ces = net_blocks[b]->child_tags("class");
+        for (std::size_t c = 0; c < ces.size(); ++c)
+            if (!ces[c]->attr("name").empty()) class_name = ces[c]->attr("name");
+    }
     const std::size_t cls =
-        model.add_closed_class("Class1", static_cast<double>(total), place_node[ref], 0);
+        model.add_closed_class(class_name, static_cast<double>(total), place_node[ref], 0);
 
     // A transition is itself a node, so the arc matrices must be sized against
     // the FINISHED node count, which is known before any of them is added.
@@ -648,7 +661,7 @@ qn::Network<T> pnml_load(const std::string& path, const std::string& net_id = st
         const std::string tgt = arc_elems[a]->attr("target");
         const double w = pnml_detail::text_number(*arc_elems[a], "inscription", 1.0);
         if (!(w > 0))
-            throw InputError("pnml_load: arc " + src + " -> " + tgt +
+            throw InputError(ErrorKind{"Format"}, "pnml_load: arc " + src + " -> " + tgt +
                              " carries a non-positive inscription");
         std::size_t ip = place_names.size(), it = trans_ids.size();
         for (std::size_t k = 0; k < place_names.size(); ++k)
@@ -677,7 +690,7 @@ qn::Network<T> pnml_load(const std::string& path, const std::string& net_id = st
             R.set(cls, cls, trans_node[owner_of[it]], place_node[ip], num_traits<T>::from_int(1));
             continue;
         }
-        throw InputError("pnml_load: arc " + src + " -> " + tgt +
+        throw InputError(ErrorKind{"Format"}, "pnml_load: arc " + src + " -> " + tgt +
                          " connects two places or two transitions, which the place/transition grammar "
                          "does not allow");
     }
@@ -685,7 +698,7 @@ qn::Network<T> pnml_load(const std::string& path, const std::string& net_id = st
     for (std::size_t i = 0; i < owner_names.size(); ++i) {
         const std::size_t nd = model.add_transition(owner_names[i], params[i]);
         if (nd != trans_node[i])
-            throw InputError("pnml_load: internal node numbering disagreed with the arc matrices");
+            throw InternalError(ErrorKind{"Invariant"}, "pnml_load: internal node numbering disagreed with the arc matrices");
     }
 
     model.link(R);

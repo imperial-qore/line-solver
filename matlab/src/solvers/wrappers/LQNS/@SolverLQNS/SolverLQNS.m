@@ -30,7 +30,7 @@ classdef SolverLQNS < NetworkSolver
             % non-product-form branch, so the lqns binary is not a precondition
             % of constructing one: that branch reports its own absence.
             if isa(model, 'LayeredNetwork') && ~SolverLQNS.isAvailable() && ~self.options.config.remote
-                line_error(mfilename,['SolverLQNS requires the lqns and lqsim commands to be available on the system path.\n' ...
+                line_error('LINE:external:LQNS', mfilename,['SolverLQNS requires the lqns and lqsim commands to be available on the system path.\n' ...
                     'Obtain them from their authors at: http://www.sce.carleton.ca/rads/lqns/\n' ...
                     'LINE ships no LQNS binary and does not redistribute one.\n\n' ...
                     'Alternatively, point LINE at a host that already runs LQNS:\n' ...
@@ -136,11 +136,12 @@ classdef SolverLQNS < NetworkSolver
             %LISTVALIDMETHODS List valid solving methods for LQNS
             % The 'qns' names reach qnsolver and take a flat Network; the others
             % reach lqns/lqsim and take a LayeredNetwork.
+            % The names and their order are this solver's row of the method
+            % registry (doc/line-methods.json, lineMethodRegistry).
+            % A LayeredNetwork is solved by lqns/lqsim, a flat Network by
+            % qnsolver; 'default' is common to both.
             if isa(self.model, 'LayeredNetwork')
-                allMethods = {
-                    'default', 'lqns', 'srvn', 'exactmva', ...
-                    'srvn.exactmva', 'sim', 'lqsim', 'lqns.default'
-                    };
+                allMethods = SolverLQNS.lqnMethods();
             else
                 allMethods = SolverLQNS.qnsMethods();
             end
@@ -175,13 +176,6 @@ classdef SolverLQNS < NetworkSolver
             % SolverAUTO ask; the rules and their second caller, runAnalyzer,
             % are in LQNS_METHOD_REFUSAL. On a Network, the qnsolver gate below.
             if isa(self.model, 'LayeredNetwork')
-                if SolverLQNS.isQnsMethod(method)
-                    bool = false;
-                    reason = sprintf(['SolverLQNS: method ''%s'' runs qnsolver, which solves a flat ' ...
-                        'Network; a LayeredNetwork takes lqns or lqsim (%s).'], char(method), ...
-                        strjoin(self.listValidMethods(), ', '));
-                    return
-                end
                 [bool, reason] = lqns_method_refusal(self.model, method);
                 return
             end
@@ -255,8 +249,17 @@ classdef SolverLQNS < NetworkSolver
             % NAMES = QNSMETHODS()
             % The method names on a flat Network: 'default' and 'qns' take the
             % rolia multiserver approximation, 'qns.<name>' names another one.
-            names = {'default', 'qns', 'qns.conway', 'qns.rolia', 'qns.zhou', ...
-                'qns.suri', 'qns.reiser', 'qns.schmidt'};
+            % Read off SolverLQNS's registry row (lineMethodRegistry).
+            names = lineMethodRegistry('LQNS');
+            names = names(strcmp(names, 'default') | cellfun(@SolverLQNS.isQnsMethod, names));
+        end
+
+        function names = lqnMethods()
+            % NAMES = LQNMETHODS()
+            % The method names on a LayeredNetwork (lqns/lqsim): the registry
+            % row of SolverLQNS without the flat-Network qnsolver names.
+            names = lineMethodRegistry('LQNS');
+            names = names(~cellfun(@SolverLQNS.isQnsMethod, names));
         end
 
         function bool = isQnsMethod(method)
@@ -460,6 +463,12 @@ classdef SolverLQNS < NetworkSolver
                     reasons{end+1} = sprintf(['task ''%s'' declares a delay-off time (%g), which ' ...
                         'neither lqns nor lqsim charges'], task.name, task.delayOffTimeMean); %#ok<AGROW>
                 end
+                % the schema takes think-time on reference tasks only, so writeXML drops it here with a warning
+                if ~strcmpi(char(task.scheduling), 'ref') && ~isempty(task.thinkTimeMean) ...
+                        && task.thinkTimeMean > GlobalConstants.FineTol
+                    reasons{end+1} = sprintf(['task ''%s'' is not a reference task and declares a think time ' ...
+                        '(%g), which the LQN XML schema accepts on reference tasks only'], task.name, task.thinkTimeMean); %#ok<AGROW>
+                end
             end
             % A queue-dependent service rate and a compatibility declaration are
             % both LQN-level and both invisible to the per-layer feature sets, for
@@ -508,7 +517,7 @@ classdef SolverLQNS < NetworkSolver
             end
             [ok, reason] = lqns_method_refusal(model, method);
             if ~ok
-                line_error(mfilename, reason);
+                line_error('LINE:unsupported:Structure', mfilename, reason);
             end
         end
 

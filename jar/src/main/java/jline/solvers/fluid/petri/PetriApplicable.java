@@ -7,8 +7,12 @@
  */
 package jline.solvers.fluid.petri;
 
+import jline.api.sn.SnFluidRefusal;
 import jline.lang.NetworkStruct;
+import jline.lang.NodeParam;
 import jline.lang.constant.NodeType;
+import jline.lang.constant.TimingStrategy;
+import jline.lang.nodeparam.TransitionNodeParam;
 import jline.solvers.SolverOptions;
 
 /**
@@ -90,6 +94,30 @@ public final class PetriApplicable {
         // which is the stronger treatment. FluidHideImmediate answers false for a
         // Petri net for that reason, so the flag reaches nothing here and
         // refusing on it would refuse EVERY stochastic Petri net.
+        // A fluid place holds a level, not tokens, so every way of putting a token on it is refused, and so is
+        // a fluid guard an immediate mode carries: a sliding mode on the guard surface the drift has no value for.
+        String why = SnFluidRefusal.snFluidRefusal(sn);
+        if (!why.isEmpty()) {
+            return new Verdict(false, why);
+        }
+        for (int ind = 0; ind < I; ind++) {
+            if (sn.nodetype.get(ind) != NodeType.Transition) {
+                continue;
+            }
+            NodeParam raw = sn.nodeparam.get(sn.nodes.get(ind));
+            if (!(raw instanceof TransitionNodeParam) || ((TransitionNodeParam) raw).fluidguard == null) {
+                continue;
+            }
+            TransitionNodeParam np = (TransitionNodeParam) raw;
+            for (int m = 0; m < np.nmodes; m++) {
+                if (np.timing.get(m) == TimingStrategy.IMMEDIATE && np.fluidguard.get(m).getNumRows() > 0) {
+                    return new Verdict(false, "immediate mode " + np.modenames.get(m) + " of transition "
+                            + sn.nodenames.get(ind) + " carries a fluid guard, which fires it on the guard surface "
+                            + "itself: a sliding mode the mean-field drift has no value for; use SolverSSA");
+                }
+            }
+        }
+
         return new Verdict(true, "");
     }
 }

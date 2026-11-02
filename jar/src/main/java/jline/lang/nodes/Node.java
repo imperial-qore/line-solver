@@ -39,7 +39,6 @@ public class Node extends NetworkElement implements Serializable, Cloneable {
      * Creates a new node with the specified name.
      * Initializes default routing and service configurations.
      *
-     * @param nodeName the name for this node
      */
     public Node(String nodeName) {
         super(nodeName);
@@ -343,7 +342,6 @@ public class Node extends NetworkElement implements Serializable, Cloneable {
      * Sets the routing strategy for a specific job class.
      *
      * @param jobClass        the job class to configure routing for
-     * @param routingStrategy the routing strategy to use
      */
     public void setRouting(JobClass jobClass, RoutingStrategy routingStrategy) {
         // Cache nodes can only have PROB routing strategy set directly
@@ -421,7 +419,6 @@ public class Node extends NetworkElement implements Serializable, Cloneable {
     /**
      * Returns the state-dependent routing structure declared for a job class.
      *
-     * @param jobClass the job class
      * @return the declared structure, or null when the class is not routed by SDR
      */
     public jline.lang.StateDepRouting getStateDepRouting(JobClass jobClass) {
@@ -431,7 +428,6 @@ public class Node extends NetworkElement implements Serializable, Cloneable {
     /**
      * Configures power-of-K-choices routing for a job class.
      *
-     * @param jobClass    the job class
      * @param d           number of randomly sampled destinations (must be >= 1)
      */
     public void setSQRouting(JobClass jobClass, int d) {
@@ -445,7 +441,6 @@ public class Node extends NetworkElement implements Serializable, Cloneable {
      * Sets the routing strategy with destination and probability for a job class.
      *
      * @param jobClass        the job class to configure routing for
-     * @param routingStrategy the routing strategy to use
      * @param destination     the destination node
      * @param probability     the routing probability to this destination
      */
@@ -468,7 +463,6 @@ public class Node extends NetworkElement implements Serializable, Cloneable {
      * declared as in {@link #setRouting(JobClass, RoutingStrategy)}.
      *
      * @param jobClass        the job class to configure routing for
-     * @param routingStrategy the routing strategy to use
      * @param param           the strategy parameter
      */
     public void setRouting(JobClass jobClass, RoutingStrategy routingStrategy, Object param) {

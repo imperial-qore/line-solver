@@ -106,11 +106,11 @@ class DecMMAPAlgorithm(MAMAlgorithm):
                     value = getattr(options, src)
                     if value is not None:
                         setattr(handler_opts, dst, value)
-            # config carries etaqa_trunc and space_max, which the handler reads
+            # config carries etaqa_trunc, space_max, merge and compress, which the handler reads
             # off the options object itself (MATLAB reads options.config.*)
             cfg = getattr(options, 'config', None)
             if isinstance(cfg, dict):
-                for key in ('etaqa_trunc', 'space_max'):
+                for key in ('etaqa_trunc', 'space_max', 'merge', 'compress'):
                     if cfg.get(key) is not None:
                         setattr(handler_opts, key, cfg[key])
 

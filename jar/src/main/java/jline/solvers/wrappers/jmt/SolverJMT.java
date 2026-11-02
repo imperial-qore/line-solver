@@ -5,6 +5,8 @@
 
 package jline.solvers.wrappers.jmt;
 
+import jline.solvers.MethodRegistry;
+
 import static jline.GlobalConstants.Inf;
 import static jline.GlobalConstants.NegInf;
 import static jline.io.InputOutput.line_warning;
@@ -283,12 +285,17 @@ public class SolverJMT extends NetworkSolver {
                 "SchedStrategy_SRPTPRIO",
                 "SchedStrategy_LPS",
                 "SchedStrategy_POLLING",
+                // JMT 1.2.x EDDStrategy/EDFStrategy are real; the due dates ride in
+                // <classSoftDeadlines>, and a served class without a finite deadline is
+                // refused by name (SaveHandlers.jmtDeadlineRefusal), as in MATLAB.
+                "SchedStrategy_EDD",
+                "SchedStrategy_EDF",
                 "RoutingStrategy_PROB",
                 "RoutingStrategy_RAND",
                 "RoutingStrategy_RROBIN",
                 "RoutingStrategy_WRROBIN",
                 "RoutingStrategy_JSQ",
-                "RoutingStrategy_SQ",
+                // RoutingStrategy_SQ is NOT declared: JMT's PowerOfKRoutingStrategy draws d DISTINCT candidates (JSQ once d >= #outputs), LINE's SQ(d) draws with replacement.
                 "SchedStrategy_EXT",
                 "ClosedClass", "SelfLoopingClass",
                 "OpenClass",
@@ -380,6 +387,7 @@ public class SolverJMT extends NetworkSolver {
                 "SchedStrategy_SJF", "SchedStrategy_LJF",
                 "SchedStrategy_SRPT", "SchedStrategy_SRPTPRIO",
                 "SchedStrategy_LPS", "SchedStrategy_POLLING",
+                "SchedStrategy_EDD", "SchedStrategy_EDF",
                 "RoutingStrategy_RROBIN", "RoutingStrategy_WRROBIN",
                 "RoutingStrategy_JSQ", "RoutingStrategy_SQ",
                 "Retrial",
@@ -429,6 +437,55 @@ public class SolverJMT extends NetworkSolver {
      * @param options  the solver options, read for the timespan
      * @return empty string when supported, otherwise the refusal
      */
+    /**
+     * What the JMVA document cannot state; "" otherwise (MATLAB jmtMethodRefusal, isJmva arm). The
+     * document carries a station type, a mean demand and a visit count per chain and nothing else.
+     * A FCFS station whose classes have different mean service times is not BCMP, and the engine
+     * answers for the PS station with the same demands (3+2 jobs, rates 2 and 0.5: QLen 1.99/1.76
+     * against the exact 2.42/1.65); that rule is keyed on the jmva* NAME, since SolverLQNS's qnsolver
+     * methods read the same document with their own FCFS approximations. Fork-join and a
+     * non-exponential law at a FCFS/SIRO/LCFS station are keyed on the ENGINE, as in MATLAB.
+     */
+    static String jmvaDocumentRefusal(NetworkStruct sn, String name, String engine) {
+        boolean namedJmva = name.startsWith("jmva") || name.startsWith("jmt.jmva");
+        if (sn == null || !(namedJmva || "jmva".equalsIgnoreCase(engine))) {
+            return "";
+        }
+        if (namedJmva && jline.api.sn.SnHasMultiClassHeterFCFS.snHasMultiClassHeterFCFS(sn)) {
+            return name + " requires a product-form model, but a FCFS station serves its classes with "
+                    + "different mean service times, and the JMVA engine would answer for the "
+                    + "processor-sharing station with the same demands. Use SolverJMT 'jsim', SolverMVA "
+                    + "(whose FCFS correction handles it), SolverCTMC or SolverLDES.";
+        }
+        if (jline.api.sn.SnHasForkJoin.snHasForkJoin(sn)) {
+            return "The JMVA document has no fork or join element, so the analytical engine would "
+                    + "solve the model without the synchronisation. Use a simulator (SolverJMT 'jsim', "
+                    + "SolverLDES) or SolverMVA, which approximates fork-join.";
+        }
+        for (int ist = 0; ist < sn.nstations; ist++) {
+            jline.lang.constant.SchedStrategy sc = sn.sched.get(sn.stations.get(ist));
+            if (sc != jline.lang.constant.SchedStrategy.FCFS && sc != jline.lang.constant.SchedStrategy.SIRO
+                    && sc != jline.lang.constant.SchedStrategy.LCFS) {
+                continue;
+            }
+            for (int r = 0; r < sn.nclasses; r++) {
+                double rate = sn.rates.get(ist, r);
+                double scv = sn.scv.get(ist, r);
+                if (Double.isFinite(rate) && rate > 0 && Double.isFinite(scv)
+                        && FastMath.abs(scv - 1) > GlobalConstants.FineTol) {
+                    return String.format("Station %s serves class %s under %s with a non-exponential law "
+                                    + "(SCV %.4g). The JMVA document carries the mean demand only, so the "
+                                    + "analytical engine would answer for the exponential law. Use a simulator "
+                                    + "(SolverJMT 'jsim', SolverLDES), SolverMVA, whose AMVA corrections read the "
+                                    + "SCV, or SolverCTMC or SolverSSA.",
+                            sn.nodenames.get((int) sn.stationToNode.get(ist)), sn.classnames.get(r),
+                            sc.name(), scv);
+                }
+            }
+        }
+        return "";
+    }
+
     public static String jmtMethodRefusal(NetworkStruct sn, String method, SolverOptions options) {
         return jmtMethodRefusal(sn, method, options, null);
     }
@@ -461,9 +518,9 @@ public class SolverJMT extends NetworkSolver {
      * The same predicate, told WHO IS ASKING.
      *
      * <p>IMMEDIATE FEEDBACK: a job that self-loops keeps its server instead of
-     * re-queueing, which neither JMT document can state. runAnalyzer used to WARN
-     * and return no solution, so the gate called the pair runnable and the table
-     * came back empty. The rule is keyed on the CALLER: without an ENGINE argument
+     * re-queueing, which neither JMT document can state. It is refused HERE, in the
+     * gate, so that the pair is never called runnable and then answered with an
+     * empty table. The rule is keyed on the CALLER: without an ENGINE argument
      * the asker is SolverJMT's own gate or analyzer. writeJMVA passes "jmva" on
      * behalf of SolverLQNS too, which refuses the same feature in its own words
      * (SnHasImmfeed through SolverLQNS), so this sentence must not be handed to it.
@@ -486,6 +543,62 @@ public class SolverJMT extends NetworkSolver {
         if (sn == null) {
             return "";
         }
+        // LINEAR ADMISSION CONSTRAINTS: no JMT region carries A*n <= b, so the writer dropped them.
+        if (askedByJmt && sn.regionlincon != null) {
+            for (jline.util.matrix.MatrixCell lc : sn.regionlincon.values()) {
+                if (lc != null && lc.size() > 0 && lc.get(0) != null && !lc.get(0).isEmpty()) {
+                    return "SolverJMT does not support linear admission constraints on a finite capacity region (setLinearConstraints): no JMT region carries them, so the region would be simulated without its A*n <= b limit. Use SolverCTMC, SolverNC or SolverLDES.";
+                }
+            }
+        }
+        // EXHAUSTIVE AND K-LIMITED POLLING. The export is JMT's own
+        // (ExhaustivePollingServer/LimitedPollingServer with the matching polling
+        // get strategy, as JMT's XMLWriter writes them), but the engine reports a
+        // queue length that grows without bound next to a sane response time, and
+        // a throughput below the arrival rate (QLen 2674, Tput 0.283 against the
+        // exact 0.883 and 0.3 on two classes at 0.3/s, Exp(1.5) service, Exp(1)
+        // switchover). GATED polling is simulated correctly.
+        if (askedByJmt && sn.nodeparam != null) {
+            for (int ist = 0; ist < sn.nstations; ist++) {
+                jline.lang.nodes.Station st = sn.stations.get(ist);
+                if (sn.sched.get(st) != jline.lang.constant.SchedStrategy.POLLING) {
+                    continue;
+                }
+                jline.lang.NodeParam np = sn.nodeparam.get(st);
+                if (np instanceof jline.lang.nodeparam.QueueNodeParam) {
+                    jline.lang.constant.PollingType pt = ((jline.lang.nodeparam.QueueNodeParam) np).pollingType;
+                    if (pt == jline.lang.constant.PollingType.EXHAUSTIVE || pt == jline.lang.constant.PollingType.KLIMITED) {
+                        return "SolverJMT does not support "
+                                + (pt == jline.lang.constant.PollingType.EXHAUSTIVE ? "EXHAUSTIVE" : "K-LIMITED")
+                                + " polling: JMT's polling server for it reports a queue length that grows without "
+                                + "bound and a throughput below the arrival rate on a stable station. Use SolverMVA, "
+                                + "SolverLDES or SolverSSA; JMT simulates GATED polling correctly.";
+                    }
+                }
+            }
+        }
+        // AN EDD OR EDF STATION WHOSE SERVED CLASSES CARRY NO DUE DATE: the JSIM run would abort.
+        if (askedByJmt) {
+            String deadlineReason = jline.solvers.wrappers.jmt.handlers.SaveHandlers.jmtDeadlineRefusal(sn);
+            if (!deadlineReason.isEmpty()) {
+                return deadlineReason;
+            }
+        }
+        if (askedByJmt) {
+            String cacheReason = jmtCachePopularityRefusal(sn);
+            if (!cacheReason.isEmpty()) {
+                return cacheReason;
+            }
+        }
+        // A CACHE WHOSE LIST DYNAMICS THE JSIM CACHE SECTION CANNOT STATE (per-class or per-item access graph, a miss not
+        // inserted into list 1, a demotion out of the cache, FIFO hits staying in a list of capacity above 1). The writer's
+        // own predicate (SaveHandlers.jmtCachePromotion, MATLAB jmtCachePromotion), so the gate binds where the writer does.
+        if (jmtIsJsim(method, engine)) {
+            String promoReason = jmtCachePromotionRefusal(sn);
+            if (!promoReason.isEmpty()) {
+                return promoReason;
+            }
+        }
         if (jmvaIsClosedOnly(method) && sn.nservers != null) {
             // JMVA implements these seven algorithms for SINGLE-SERVER stations
             // only, which is why the writer refuses the model rather than
@@ -502,16 +615,133 @@ public class SolverJMT extends NetworkSolver {
                 return method + " does not support multi-server stations.";
             }
         }
+        // JMVA'S MULTICLASS CoMoM ANSWERS A DIFFERENT MODEL EVERY RUN: when its BTF
+        // system is singular, SolverMultiClosedCoMoM perturbs every demand with an
+        // unseeded MersenneTwister, re-solves, and reports the result as an exact
+        // CoMoM solution. Keyed on the chain count, as in MATLAB jmtMethodRefusal,
+        // because the singular case cannot be predicted from the demands; a
+        // single-chain model runs SolverSingleClosedRECAL and stays exact. An open or mixed model is
+        // left to the OpenClass refusal of getMethodFeatureSet: the closed-only CoMoM never runs on it.
+        if (method != null && ("jmva.comom".equalsIgnoreCase(method) || "jmt.jmva.comom".equalsIgnoreCase(method))
+                && sn.nchains > 1 && jmtAllClassesClosed(sn)) {
+            return method + " is refused on a model with " + sn.nchains + " chains: JMT's multiclass CoMoM "
+                    + "engine silently re-solves a randomly perturbed model whenever its exact linear "
+                    + "system is singular, and reports that as an exact CoMoM solution, so the answer is "
+                    + "wrong and different on every run. Use 'jmva.recal', which is exact and "
+                    + "reproducible on the same document, 'jmva'/'jmva.mva' for exact MVA, or "
+                    + "SolverNC for a LINE-native normalizing constant.";
+        }
         // WHICH ENGINE THE METHOD NAMES. A name that is neither engine's belongs
         // to another solver reaching this predicate (SolverLQNS through
         // writeJMVA), and gets no verdict here: that solver carries its own
         // capacity gate.
         String name = method == null ? "" : method.toLowerCase();
+        String doc = jmvaDocumentRefusal(sn, name, engine);
+        if (!doc.isEmpty()) {
+            return doc;
+        }
         if (name.startsWith("jmva")) {
             return jmtBufferCapacityRefusal(sn, true);
         }
         if (name.equals("default") || name.equals("jsim")) {
             return jmtBufferCapacityRefusal(sn, false);
+        }
+        return "";
+    }
+
+    /** True when every class has a finite population (MATLAB all(isfinite(sn.njobs))). */
+    private static boolean jmtAllClassesClosed(NetworkStruct sn) {
+        if (sn.njobs == null) {
+            return false;
+        }
+        for (int r = 0; r < sn.njobs.length(); r++) {
+            if (!Double.isFinite(sn.njobs.get(r))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Whether the question is asked for the JSIM engine: by ENGINE when given, else by the method name. */
+    private static boolean jmtIsJsim(String method, String engine) {
+        if (engine != null && !engine.isEmpty()) {
+            return "jsim".equalsIgnoreCase(engine);
+        }
+        String nm = method == null ? "" : method.toLowerCase();
+        return nm.equals("default") || nm.equals("jsim");
+    }
+
+    /**
+     * The first Cache whose list dynamics the JSIM Cache section cannot state; empty otherwise.
+     *
+     * @param sn the model struct
+     * @return empty string when every cache is expressible, otherwise the writer's refusal
+     */
+    public static String jmtCachePromotionRefusal(NetworkStruct sn) {
+        if (sn == null || sn.nodetype == null || sn.nodeparam == null || sn.nodes == null) {
+            return "";
+        }
+        for (int ind = 0; ind < sn.nodetype.size(); ind++) {
+            if (sn.nodetype.get(ind) != NodeType.Cache || ind >= sn.nodes.size()
+                    || !(sn.nodeparam.get(sn.nodes.get(ind)) instanceof jline.lang.nodeparam.CacheNodeParam)) {
+                continue;
+            }
+            String why = SaveHandlers.jmtCachePromotion(sn, ind, null);
+            if (!why.isEmpty()) {
+                return why;
+            }
+        }
+        return "";
+    }
+
+    /**
+     * The refusal id for a structural sentence: LINE:unsupported:Cache when it is one of the cache refusals (the id the
+     * JSIM writer throws for them), else LINE:unsupported:Structure.
+     */
+    static ErrorId jmtStructuralRefusalId(NetworkStruct sn, String reason) {
+        if (reason != null && sn != null && !reason.isEmpty()
+                && (reason.equals(jmtCachePromotionRefusal(sn)) || reason.equals(jmtCachePopularityRefusal(sn)))) {
+            return ErrorId.unsupported("Cache");
+        }
+        return ErrorId.unsupported("Structure");
+    }
+
+    /**
+     * A non-uniform DiscreteSampler cache popularity, which JMT cannot express; empty otherwise.
+     *
+     * <p>JMT's Cache section takes a parametric popularity (Zipf or uniform) and has no empirical
+     * discrete form, so a measured pmf, or the point mass that {@link Cache#setItemReadClasses}
+     * gives each per-item class of a cache network, would be exported as a uniform draw over all
+     * items and solved as a different model. MATLAB's JMTIO.saveCacheStrategy refuses the same.
+     */
+    public static String jmtCachePopularityRefusal(NetworkStruct sn) {
+        if (sn.nodes == null) {
+            return "";
+        }
+        for (Node node : sn.nodes) {
+            if (!(node instanceof Cache)) {
+                continue;
+            }
+            Cache cache = (Cache) node;
+            int nitems = cache.getNumberOfItems();
+            for (int r = 0; r < sn.nclasses; r++) {
+                jline.lang.processes.Distribution d = cache.popularityGet(0, r);
+                if (!(d instanceof jline.lang.processes.DiscreteSampler)) {
+                    continue;
+                }
+                Matrix p = (Matrix) d.getParam(1).getValue();
+                double psum = p.elementSum();
+                for (int k = 0; k < p.length(); k++) {
+                    if (FastMath.abs(p.get(k) / psum - 1.0 / p.length()) > GlobalConstants.CoarseTol) {
+                        return "SolverJMT: cache '" + cache.getName() + "' gives class '" + sn.classnames.get(r)
+                                + "' a non-uniform DiscreteSampler popularity, which JMT cannot express: its Cache"
+                                + " section takes a parametric popularity (Zipf or uniform) and has no empirical"
+                                + " discrete form, so this would be exported as a uniform draw over all " + nitems
+                                + " items and solved as a different model. Use Zipf, a uniform popularity, or a"
+                                + " solver other than JMT (SSA, LDES, CTMC, MVA, NC all take it).";
+                    }
+                }
+            }
         }
         return "";
     }
@@ -599,15 +829,14 @@ public class SolverJMT extends NetworkSolver {
     }
 
     private static void setAlgTypeName(Element algTypeElement, NetworkStruct sn, String method, String name) {
-        // The structural rules this method used to carry -- the single-server
-        // restriction of the closed-form algorithms and, since, the binding
-        // buffer -- moved to jmtMethodRefusal, which writeJMVA asks once before
-        // this switch so that the exact-MVA arm is covered by them too.
+        // The structural rules (the single-server restriction of the closed-form
+        // algorithms and the binding buffer) live in jmtMethodRefusal, which writeJMVA
+        // asks once before this switch so that the exact-MVA arm is covered by them too.
         // "jmva" as the engine: SolverLQNS reaches this writer too, and the
         // immediate-feedback rule is SolverJMT's own sentence.
         String refusal = jmtMethodRefusal(sn, method, null, "jmva");
         if (!refusal.isEmpty()) {
-            throw new RuntimeException(refusal);
+            throw new LineUnsupportedException(ErrorId.unsupported("Structure"), refusal);
         }
         algTypeElement.setAttribute("name", name);
     }
@@ -653,7 +882,7 @@ public class SolverJMT extends NetworkSolver {
         } catch (IOException e) {
             // A launcher that cannot be run is a missing JVM, not a JMT fault:
             // say which one was tried and how to point LINE at another.
-            line_error(mfilename(new Object() {
+            line_error(ErrorId.external("Java"), mfilename(new Object() {
             }), "Could not start JMT with the Java launcher '" + argv.get(0) + "': " + e.getMessage()
                     + ". Install a JRE and put it on the PATH, or set JAVA_HOME or LINE_JAVA.");
         }
@@ -691,7 +920,7 @@ public class SolverJMT extends NetworkSolver {
                 jmvaRefusal = jmtBufferCapacityRefusal(sn, true);
             }
             if (!jmvaRefusal.isEmpty()) {
-                throw new RuntimeException(jmvaRefusal);
+                throw new LineUnsupportedException(ErrorId.unsupported("Structure"), jmvaRefusal);
             }
 
             switch (options.method) {
@@ -960,9 +1189,7 @@ public class SolverJMT extends NetworkSolver {
      * The shared logged-run pipeline behind getCdfRespT (seeded from the rounded
      * steady-state queue lengths) and getTranCdfRespT (unseeded, so the samples
      * cover the transient) -- the reference's two sibling files differ only in
-     * that seed. The transient form used to have its own body that instrumented
-     * the LIVE model with an empty routing matrix and died inside linkAndLog the
-     * first time the no-arg form actually reached it.
+     * that seed.
      */
     private DistributionResult cdfRespTPipeline(AvgHandle RH, boolean initFromSteady) {
         if (GlobalConstants.DummyMode) {
@@ -1077,7 +1304,7 @@ public class SolverJMT extends NetworkSolver {
             }
 
             // Link and log (following dev version pattern)
-            cdfmodel.linkAndLog(Plinked, isNodeLogged, logPath);
+            cdfmodel.linkAndLog(Plinked, isNodeLogged, logPath, true);
             
             if (initFromSteady) {
                 // For CDF analysis, ensure closed class jobs start at reference stations
@@ -1493,8 +1720,22 @@ public class SolverJMT extends NetworkSolver {
         }
     }
 
+    /**
+     * Node-index form of {@link #getProbAggr(Node, Matrix)}, the overload the CLI's
+     * {@code prob-aggr} analysis calls; without it the base class refused JMT by name.
+     *
+     * @param node  the node index
+     * @param state per-class job counts, or null for the node's own state
+     * @return scalar probability in [0,1]
+     */
+    @Override
+    public ProbabilityResult getProbAggr(int node, Matrix state) {
+        Node n = this.model.getNodes().get(node);
+        return new ProbabilityResult(state == null ? getProbAggr(n) : getProbAggr(n, state));
+    }
+
     /*
-     * This method returns the normalizing constant of the joint distribution of the system state and the aggregated state.
+     * Returns the normalizing constant of the joint distribution of the system state and the aggregated state.
      * The normalizing constant is the sum of the probabilities of all possible states of the system.
      * @return the normalizing constant of the joint distribution of the system state and the aggregated state
      * @throws ParserConfigurationException
@@ -1509,6 +1750,15 @@ public class SolverJMT extends NetworkSolver {
         try {
             switch (options.method) {
                 case "jmva":
+                    // JMVA's plain MVA algorithm writes logValue="NaN"; RECAL is exact and computes G, as in MATLAB.
+                    options.method = "jmva.recal";
+                    try {
+                        this.runAnalyzer();
+                    } finally {
+                        options.method = "jmva";
+                    }
+                    lNormConst = this.jmtResult.logNormConstAggr;
+                    break;
                 case "jmva.recal":
                 case "jmva.comom":
                     this.runAnalyzer();
@@ -1516,10 +1766,11 @@ public class SolverJMT extends NetworkSolver {
                     break;
                 default:
                     lNormConst = NaN;
-                    line_error(mfilename(new Object(){}), "Selected solver method does not compute normalizing constants. Choose either jmva.recal, jmva.comom, or jmva.ls.");
+                    line_error(ErrorId.unsupported("Method"), mfilename(new Object(){}), "Selected solver method does not compute normalizing constants. Choose either jmva.recal, jmva.comom, or jmva.ls.");
             }
-        } catch (Exception e) {
-            lNormConst = NaN;
+        } catch (ParserConfigurationException e) {
+            // was catch (Exception): it also swallowed the line_error just above and returned NaN
+            throw new RuntimeException(e);
         }
         return new ProbabilityResult(lNormConst, true);
     }
@@ -1590,9 +1841,27 @@ public class SolverJMT extends NetworkSolver {
             solverResult.DropRateNfcr.fill(0.0);  // derived post-loop as ANfcr - TNfcr
         }
 
+        // Fork-join section measures, per (fork node, class); see SaveHandlers.saveFJMetrics
+        Matrix fjRespT = new Matrix(sn.nnodes, sn.nclasses);
+        fjRespT.fill(Double.NaN);
+        Matrix fjQLen = new Matrix(sn.nnodes, sn.nclasses);
+        fjQLen.fill(Double.NaN);
+
         for (int m = 0; m < this.jmtResult.metrics.size(); m++) {
             Metric metric = this.jmtResult.metrics.get(m);
             String stationName = metric.getStationName();
+            if (metric.getMetricType() == MetricType.FJRespT || metric.getMetricType() == MetricType.FJQLen) {
+                int f = stationName == null ? -1 : sn.nodenames.indexOf(stationName);
+                int r = metric.getClassName() == null ? -1 : sn.classnames.indexOf(metric.getClassName());
+                if (f >= 0 && r >= 0) {
+                    if (metric.getMetricType() == MetricType.FJRespT) {
+                        fjRespT.set(f, r, metric.getMeanValue());
+                    } else {
+                        fjQLen.set(f, r, metric.getMeanValue());
+                    }
+                }
+                continue;
+            }
 
             // Check if this is a region (FCR) metric
             if ("region".equals(metric.getNodeType())) {
@@ -1786,6 +2055,18 @@ public class SolverJMT extends NetworkSolver {
             }
         }
 
+        // JMT keeps no utilization at an ORDINARY Place (a storage section with no server). A Place is an
+        // INF station, so U == Q, the value SolverCTMC, SolverSSA and SolverNC report. A queueing place
+        // keeps the busy-server utilization JMT measures for its embedded queue.
+        for (int ist = 0; ist < sn.nstations; ist++) {
+            Station pst = this.model.getStations().get(ist);
+            if (pst instanceof jline.lang.nodes.Place && !((jline.lang.nodes.Place) pst).isQueueing()) {
+                for (int r = 0; r < sn.nclasses; r++) {
+                    solverResult.UN.set(ist, r, solverResult.QN.get(ist, r));
+                }
+            }
+        }
+
         // Region drop rate by flow balance. JMT exposes no region drop measure and
         // its region Throughput is the carried (admitted) rate, so the offered rate
         // is reconstructed as the rate at which external stations route jobs across
@@ -1801,6 +2082,10 @@ public class SolverJMT extends NetworkSolver {
                         sn, f, sn.region.get(f), null);
                 for (int r = 0; r < K; r++) {
                     double offered = 0.0;
+                    // JMT's region Throughput is one value for all classes, and its even split gave every
+                    // class the same carried rate; the per-class carried rate is the class-r flow LEAVING
+                    // the region (departures to the Sink are routed to the Source in sn.rt).
+                    double carried = 0.0;
                     for (int i = 0; i < M; i++) {
                         if (i >= member.length || !member[i]) continue;
                         for (int j = 0; j < M; j++) {
@@ -1810,10 +2095,12 @@ public class SolverJMT extends NetworkSolver {
                                 if (w != 0.0) {
                                     offered += solverResult.TN.get(j, rp) * w;
                                 }
+                                carried += solverResult.TN.get(i, r) * sn.rt.get(i * K + r, j * K + rp);
                             }
                         }
                     }
-                    double drop = offered - solverResult.TNfcr.get(f, r);
+                    solverResult.TNfcr.set(f, r, carried);
+                    double drop = offered - carried;
                     boolean isDrop = sn.regionrule == null
                             || sn.regionrule.get(f, r) == jline.lang.constant.DropStrategy.Drop.getID();
                     solverResult.DropRateNfcr.set(f, r, (isDrop && drop > 0) ? drop : 0.0);
@@ -1835,6 +2122,29 @@ public class SolverJMT extends NetworkSolver {
             caches.get(i).setResultHitProb(hitProb);
         }
 
+
+        // Fork-join section metrics for getAvgFJ: FJRespT and FJQLen as JMT measured
+        // them at the Fork, FJTput the class throughput at the matching Join.
+        solverResult.fj = jline.solvers.FJResult.zeros(sn);
+        if (solverResult.fj != null) {
+            jline.solvers.FJResult fj = solverResult.fj;
+            for (int p = 0; p < fj.getNumPairs(); p++) {
+                int jst = (int) sn.nodeToStation.get(fj.joins[p]);
+                for (int r = 0; r < sn.nclasses; r++) {
+                    double resp = fjRespT.get(fj.forks[p], r);
+                    if (Double.isFinite(resp)) {
+                        fj.RespT.set(p, r, resp);
+                        double q = fjQLen.get(fj.forks[p], r);
+                        if (Double.isFinite(q)) {
+                            fj.QLen.set(p, r, q);
+                        }
+                        if (jst >= 0) {
+                            fj.Tput.set(p, r, solverResult.TN.get(jst, r));
+                        }
+                    }
+                }
+            }
+        }
 
         this.result = solverResult;
         solverResult.method = this.options.method != null ? this.options.method : "default";
@@ -2018,7 +2328,7 @@ public class SolverJMT extends NetworkSolver {
             if (this.lastCommandOutput != null && !this.lastCommandOutput.isEmpty()) {
                 errorMsg += " JMT output: " + this.lastCommandOutput;
             }
-            line_error(mfilename(new Object(){}), errorMsg);
+            line_error(ErrorId.external("JMT"), mfilename(new Object(){}), errorMsg);
         }
         return result;
     }
@@ -2041,12 +2351,9 @@ public class SolverJMT extends NetworkSolver {
                 }
             } catch (Exception e) {
                 // A RESULT FILE THAT WILL NOT PARSE IS THE SAME FAILURE AS NO
-                // RESULT FILE, and used to be reported very differently: the
-                // stack trace went to stderr and an EMPTY result was returned,
-                // so the caller printed a table header with no rows under it
-                // and the row failed as "solver JMT missing from output" -- a
-                // parity defect in appearance, a truncated simulation in fact.
-                line_error(mfilename(new Object(){}),
+                // RESULT FILE, and is raised as one: returning an EMPTY result
+                // would read as a missing solver, not as a truncated simulation.
+                line_error(ErrorId.external("JMT"), mfilename(new Object(){}),
                         jmtFailureMessage("JMT wrote a result file that could not be parsed: "
                                 + e.getMessage()));
             }
@@ -2054,12 +2361,12 @@ public class SolverJMT extends NetworkSolver {
                 // Likewise a file that parses and declares nothing. JMT emits a
                 // measure per requested metric, so an empty one means the run
                 // did not reach the end of its measures.
-                line_error(mfilename(new Object(){}),
+                line_error(ErrorId.external("JMT"), mfilename(new Object(){}),
                         jmtFailureMessage("JMT wrote a result file with no measures in it, "
                                 + "the simulation has likely failed."));
             }
         } else {
-            line_error(mfilename(new Object(){}),
+            line_error(ErrorId.external("JMT"), mfilename(new Object(){}),
                     jmtFailureMessage("JMT did not output a result file, "
                             + "the simulation has likely failed."));
         }
@@ -2076,7 +2383,7 @@ public class SolverJMT extends NetworkSolver {
 
     /**
      * Computes average performance metrics at steady-state for all nodes.
-     * This method overrides NetworkSolver.getAvgNode() to use JMT simulation values
+     * Overrides NetworkSolver.getAvgNode() to use JMT simulation values
      * for cache node throughputs and arrival rates instead of computing them from routing probabilities.
      *
      * @return solver result containing node-level average metrics
@@ -2212,7 +2519,7 @@ public class SolverJMT extends NetworkSolver {
     
     /**
      * Computes transient average station metrics over the specified time interval.
-     * This method overrides NetworkSolver.getTranAvg() to provide JMT-specific transient analysis.
+     * Overrides NetworkSolver.getTranAvg() to provide JMT-specific transient analysis.
      *
      * <p>Under method 'default' the analyzer runs the transient ensemble, averaging
      * options.config.replications seeded JSIM runs (default 10). An explicit 'jsim'
@@ -2222,7 +2529,7 @@ public class SolverJMT extends NetworkSolver {
     public void getTranAvg() {
         if (this.options.timespan == null || this.options.timespan.length < 2
                 || !Double.isFinite(this.options.timespan[1])) {
-            throw new RuntimeException("Transient analysis requires finite timespan. Please specify timespan option, e.g., SolverJMT(model, \"timespan\", new double[]{0, 10}).");
+            throw new LineInputException(ErrorId.input("Option"), "Transient analysis requires finite timespan. Please specify timespan option, e.g., SolverJMT(model, \"timespan\", new double[]{0, 10}).");
         }
         if (this.options.method == null || this.options.method.isEmpty()) {
             this.options.method = "default";
@@ -2232,7 +2539,7 @@ public class SolverJMT extends NetworkSolver {
             try {
                 this.runAnalyzer();
             } catch (ParserConfigurationException e) {
-                throw new RuntimeException("Error in getTranAvg: " + e.getMessage(), e);
+                throw LineException.create(LineException.errorIdOf(e), "Error in getTranAvg: " + e.getMessage(), e);
             }
             return;
         }
@@ -2275,17 +2582,30 @@ public class SolverJMT extends NetworkSolver {
             // Set up logging path for transient analysis
             String logPath = SysUtils.lineTempName("jmt_logs_tran");
             
-            // Link and log the model for transient data collection
-            RoutingMatrix P = this.model.initRoutingMatrix();
-            this.model.linkAndLog(P, isNodeLogged, logPath);
-            
-            // Run simulation to generate transient data
-            this.runAnalyzer();
-            
-            // Parse transient data from simulation logs
-            Matrix[][][] tranQData = parseTransientLogs(this.model, isNodeLogged, isNodeClassLogged, MetricType.QLen);
-            Matrix[][][] tranUData = parseTransientLogs(this.model, isNodeLogged, isNodeClassLogged, MetricType.Util);
-            Matrix[][][] tranTData = parseTransientLogs(this.model, isNodeLogged, isNodeClassLogged, MetricType.Tput);
+            // Log a COPY linked with the model's own routing (sn.rtorig), as sampleAggr and
+            // getTranCdfRespT do; re-linking the user's model with an empty matrix wiped its routing
+            Network modelCopy = this.model.copy();
+            modelCopy.resetNetwork();
+            RoutingMatrix Plinked = new RoutingMatrix(modelCopy, modelCopy.getClasses(), modelCopy.getNodes());
+            for (JobClass origFromClass : sn.rtorig.keySet()) {
+                for (JobClass origToClass : sn.rtorig.get(origFromClass).keySet()) {
+                    JobClass fromClass = modelCopy.getClasses().get(origFromClass.getIndex() - 1);
+                    JobClass toClass = modelCopy.getClasses().get(origToClass.getIndex() - 1);
+                    Plinked.set(fromClass, toClass, sn.rtorig.get(origFromClass).get(origToClass));
+                }
+            }
+            modelCopy.linkAndLog(Plinked, isNodeLogged, logPath, true);
+            modelCopy.refreshStruct(false);
+
+            // One logged JSIM run of the copy; this arm is reached only for a non-default method
+            SolverJMT solverjmt = new SolverJMT(modelCopy, this.getOptions());
+            solverjmt.runAnalyzer();
+            this.result.runtime = solverjmt.result.runtime;
+
+            // Parse transient data from the copy's logs (loggers are appended, so original node indices hold)
+            Matrix[][][] tranQData = parseTransientLogs(modelCopy, isNodeLogged, isNodeClassLogged, MetricType.QLen);
+            Matrix[][][] tranUData = parseTransientLogs(modelCopy, isNodeLogged, isNodeClassLogged, MetricType.Util);
+            Matrix[][][] tranTData = parseTransientLogs(modelCopy, isNodeLogged, isNodeClassLogged, MetricType.Tput);
             
             // Convert node-based data to station-based results
             Matrix[][] Qt = new Matrix[1][sn.nstations * sn.nclasses];
@@ -2324,7 +2644,7 @@ public class SolverJMT extends NetworkSolver {
             this.setTranAvgResults(Qt, Ut, new Matrix[0][0], Tt, new Matrix[0][0], new Matrix[0][0], this.result.runtime);
             
         } catch (Exception e) {
-            throw new RuntimeException("Error in getTranAvg: " + e.getMessage(), e);
+            throw LineException.create(LineException.errorIdOf(e), "Error in getTranAvg: " + e.getMessage(), e);
         }
     }
     
@@ -2638,7 +2958,6 @@ public class SolverJMT extends NetworkSolver {
      * Helper method to get class index from class name.
      * 
      * @param model The network model
-     * @param className The class name
      * @return The class index
      */
     private int getClassIndex(Network model, String className) {
@@ -2738,7 +3057,7 @@ public class SolverJMT extends NetworkSolver {
 
     /**
      * Parses transient metrics from JMT simulation logs for the specified metric type.
-     * This method extracts time-series data for transient analysis.
+     * Extracts time-series data for transient analysis.
      * 
      * @param model The network model
      * @param isNodeLogged Array indicating which nodes are logged
@@ -3045,7 +3364,7 @@ public class SolverJMT extends NetworkSolver {
 
     public void jsimgView(String jmtPath, SolverOptions options) {
         if (this.enableChecks && !supports(this.model)) {
-            line_error(mfilename(new Object() {
+            line_error(FeatureSet.refusalId(getFeatureSet(), this.model.getUsedLangFeatures(), null), mfilename(new Object() {
             }), "This model contains features not supported by the solver.");
             return;
         }
@@ -3094,7 +3413,7 @@ public class SolverJMT extends NetworkSolver {
 
     public void jsimwView(String jmtPath, SolverOptions options) {
         if (this.enableChecks && !supports(this.model)) {
-            line_error(mfilename(new Object() {
+            line_error(FeatureSet.refusalId(getFeatureSet(), this.model.getUsedLangFeatures(), null), mfilename(new Object() {
             }), "This model contains features not supported by the solver.");
             return;
         }
@@ -3218,21 +3537,9 @@ public class SolverJMT extends NetworkSolver {
     }
 
     public List<String> listValidMethods(Network model) {
-
-        return Arrays.asList(
-                "default",
-                "jsim",
-                // no "replication": a finite timespan under "default" runs the transient ensemble
-                "jmva",
-                "jmva.amva",
-                "jmva.mva",
-                "jmva.recal",
-                "jmva.comom",
-                "jmva.chow",
-                "jmva.bs",
-                "jmva.aql",
-                "jmva.lin",
-                "jmva.dmlin"); // "jmva.ls"
+        // The names and their order are this solver's row of the method registry
+        // (doc/line-methods.json, MethodRegistry).
+        return MethodRegistry.methods("JMT");
     }
 
     public double probSysStateAggr() {
@@ -3349,7 +3656,7 @@ public class SolverJMT extends NetworkSolver {
             throw new RuntimeException("Model is not provided");
         // Refused ahead of the feature gate, whose "features not supported" prefix would misstate it.
         if (this.options != null && "replication".equalsIgnoreCase(this.options.method)) {
-            line_error(mfilename(new Object() {
+            line_error(ErrorId.unsupported("Method"), mfilename(new Object() {
             }), REPLICATION_REMOVED);
         }
 
@@ -3358,26 +3665,25 @@ public class SolverJMT extends NetworkSolver {
             FeatureSet featUsed = this.model.getUsedLangFeatures();
             String reason = FeatureSet.supportsReason(SolverJMT.getFeatureSet(), featUsed);
             if (!reason.isEmpty()) {
-                line_error(mfilename(new Object() {
+                line_error(FeatureSet.refusalId(SolverJMT.getFeatureSet(), featUsed, reason), mfilename(new Object() {
                 }), "This model contains features not supported by the solver. " + reason);
             }
             // LoadDependence is declared in the re-encoded form only; the vector
             // itself is checked here, where supportsModelMethod can see it.
             reason = this.supportsModelMethod(this.options == null ? "default" : this.options.method);
             if (!reason.isEmpty()) {
-                line_error(mfilename(new Object() {
+                line_error(unsupportedRefusalId(this.options == null ? "default" : this.options.method, reason),
+                        mfilename(new Object() {
                 }), "This model contains features not supported by the solver. " + reason);
             }
         }
         // The structural half of the gate, asked again here so a caller who reaches
         // the analyzer with the checks disabled still gets the gate's own sentence
-        // rather than an empty result table. This used to WARN and return without a
-        // solution, which left supportsModelMethod calling the pair runnable and
-        // getAvg raising on a table that was never filled in.
+        // rather than an empty result table.
         String structural = jmtMethodRefusal(this.getStruct(),
                 this.options == null ? "default" : this.options.method, this.options);
         if (!structural.isEmpty()) {
-            line_error(mfilename(new Object() {
+            line_error(jmtStructuralRefusalId(this.getStruct(), structural), mfilename(new Object() {
             }), "This model contains features not supported by the solver. " + structural);
         }
         if (this.options == null)
@@ -3863,7 +4169,7 @@ public class SolverJMT extends NetworkSolver {
             }
             
             String logPath = SysUtils.lineTempName("jmt_sample_aggr_logs");
-            modelCopy.linkAndLog(Plinked, isNodeLogged, logPath);
+            modelCopy.linkAndLog(Plinked, isNodeLogged, logPath, true);
             
             // Force the struct to be rebuilt after linkAndLog resets it
             modelCopy.refreshStruct(false);
@@ -3877,9 +4183,8 @@ public class SolverJMT extends NetworkSolver {
             }
             SolverJMT solverjmt = new SolverJMT(modelCopy, sampleOptions);
             if (numEvents > 0) {
-                // Use a more conservative multiplier to avoid excessive simulation time
-                long maxEvents = Math.min(numEvents * 2, numEvents + 10000);
-                solverjmt.setMaxEvents(maxEvents);
+                // JSIM cannot cap events per node, so the budget scales by nodes and classes as in MATLAB sampleAggr
+                solverjmt.setMaxEvents((long) numEvents * sn.nnodes * sn.nclasses);
             } else {
                 solverjmt.setMaxEvents(-1);
                 numEvents = this.options.samples;
@@ -4146,7 +4451,7 @@ public class SolverJMT extends NetworkSolver {
                 isNodeLogged[i] = nodeLogged;
             }
 
-            modelCopy.linkAndLog(P, isNodeLogged, logPath);
+            modelCopy.linkAndLog(P, isNodeLogged, logPath, true);
 
             // Create solver options for the copy. ONE JSIM run: 'default' at a finite horizon would
             // start the transient ensemble, which calls back here once per replication.
@@ -4155,10 +4460,8 @@ public class SolverJMT extends NetworkSolver {
 
             // Create solver for the copy and run simulation
             SolverJMT sampleSolver = new SolverJMT(modelCopy, copyOptions);
-            // Set max events proportional to samples but capped for performance
-            // Use a more conservative multiplier to avoid excessive simulation time
-            long maxEvents = Math.min(numEvents * 2, numEvents + 10000);
-            sampleSolver.setMaxEvents(maxEvents);
+            // JSIM cannot cap events per node, so the budget scales by nodes and classes as in MATLAB sampleSysAggr
+            sampleSolver.setMaxEvents(numEvents * sn.nnodes * sn.nclasses);
             // Set a timeout for the sampling simulation (60 seconds by default)
             // This prevents getProbAggr/getProbSysAggr from hanging indefinitely
             sampleSolver.setSimulationTimeoutSeconds(60);
@@ -4197,8 +4500,7 @@ public class SolverJMT extends NetworkSolver {
 
         // Read cap, a MEMORY guard and nothing else. It scales with the sample
         // budget because a run that asked for `samples` events must be able to
-        // read them back; the fixed 10000 it used to be was reached by any run
-        // above ~1e4 samples.
+        // read them back; a fixed 10000 would be reached by any run above ~1e4 samples.
         final int MAX_EVENTS_PER_FILE = Math.max(10000, this.options != null ? this.options.samples : 0);
 
         // THE COMMON HORIZON, and the reason the cap is not a correctness knob.
@@ -4209,13 +4511,9 @@ public class SolverJMT extends NetworkSolver {
         // different number of jobs in it. Each file that the cap TRUNCATES
         // contributes the timestamp of its last row here, and the earliest of
         // them ends the trajectory -- the same rule the MATLAB reference
-        // applies as `tumax = min(max(t_i))` in sampleSysAggr.m.
-        //
-        // Measured on statepr_sys_aggr_large before this: at 1e5 samples the
-        // population drifted to 5, 6, 7 and 8 jobs against a declared 4, and
-        // getProbSysAggr answered 0.198846 where the CTMC is exact at
-        // 0.000348436 -- 570x, with no warning, because a negative count was
-        // clamped to zero rather than reported.
+        // applies as `tumax = min(max(t_i))` in sampleSysAggr.m. Do not drop it:
+        // past the horizon the closed population drifts, and the state
+        // probabilities go wrong by orders of magnitude with no warning.
         double horizon = Double.POSITIVE_INFINITY;
 
         // Collect all events from all logged stations
@@ -4336,6 +4634,15 @@ public class SolverJMT extends NetworkSolver {
         // intermediate invalid states when multiple events happen at same time
         java.util.List<double[]> sampledTimes = new java.util.ArrayList<>();
         java.util.List<int[][]> sampledStates = new java.util.ArrayList<>();
+        // The initial state is the first sample, at t = 0, as in MATLAB sampleSysAggr (its INIT row) and Python
+        if (allEvents.get(0).timestamp > 0) {
+            sampledTimes.add(new double[]{0.0});
+            int[][] initCopy = new int[nstations][nclasses];
+            for (int i = 0; i < nstations; i++) {
+                initCopy[i] = currentState[i].clone();
+            }
+            sampledStates.add(initCopy);
+        }
 
         // Group events by timestamp and process each group together
         int eventIdx = 0;
@@ -4498,16 +4805,16 @@ public class SolverJMT extends NetworkSolver {
 
         if (this.options.timespan == null || this.options.timespan.length < 2
                 || !Double.isFinite(this.options.timespan[1])) {
-            throw new RuntimeException("getTranProbAggr in SolverJMT requires to specify a finite timespan T, e.g., SolverJMT(model, \"timespan\", new double[]{0, T}).");
+            throw new LineInputException(ErrorId.input("Option"), "getTranProbAggr in SolverJMT requires to specify a finite timespan T, e.g., SolverJMT(model, \"timespan\", new double[]{0, T}).");
         }
         NetworkStruct sn = this.getStruct();
         int nodeIdx = this.model.getNodeIndex(node);
         int ist = (int) sn.nodeToStation.get(nodeIdx);
         if (ist < 0) {
-            throw new RuntimeException("getTranProbAggr in SolverJMT requires the input node to be a station.");
+            throw new LineInputException(ErrorId.input("Argument"), "getTranProbAggr in SolverJMT requires the input node to be a station.");
         }
         if (sn.nodetype.get(nodeIdx) == NodeType.Source) {
-            throw new RuntimeException("getTranProbAggr in SolverJMT does not apply to Source nodes.");
+            throw new LineInputException(ErrorId.input("Argument"), "getTranProbAggr in SolverJMT does not apply to Source nodes.");
         }
         int reps = jmtReplications(this.options);
         int nclasses = sn.nclasses;
@@ -4739,20 +5046,20 @@ public class SolverJMT extends NetworkSolver {
     public boolean supports(Network model) {
         FeatureSet featUsed = model.getUsedLangFeatures();
         FeatureSet featSupported = SolverJMT.getFeatureSet();
-        return FeatureSet.supports(featSupported, featUsed);
+        // The structural rules the default (JSIM) run refuses, so a model this answers true for is one JMT will run
+        // (MATLAB SolverJMT.supports; a FIFO cache of capacity 2 used to pass here and die in the writer).
+        return FeatureSet.supports(featSupported, featUsed)
+                && jmtMethodRefusal(model.getStruct(), "default", null).isEmpty();
     }
 
-    /**
-     * Structural gate for the one feature JMT admits in a RE-ENCODED form only.
-     * Limited load dependence has no representation of its own in either JMT
-     * document: saveNumberOfServers turns it into a server count and the JMVA
-     * writer into the matching &lt;ldstation&gt;, so alpha(n) = min(n,c) with an
-     * integer c is written exactly and any other scaling would be solved at a
-     * service rate JMT never saw.
-     *
-     * @param method the concrete method name
-     * @return an empty string when supported, otherwise the reason
-     */
+    @Override
+    public ErrorId unsupportedRefusalId(String method, String reason) {
+        if (reason != null && jmtStructuralRefusalId(this.getStruct(), reason).equals(ErrorId.unsupported("Cache"))) {
+            return ErrorId.unsupported("Cache");
+        }
+        return super.unsupportedRefusalId(method, reason);
+    }
+
     /**
      * SolverJMT drives TWO ENGINES, and they accept different models.
      *
@@ -4794,6 +5101,33 @@ public class SolverJMT extends NetworkSolver {
         return SolverJMT.getFeatureSet();
     }
 
+    /**
+     * 'default' runs JSIM: the steady-state arm, or on a finite timespan the
+     * transient ensemble of JSIM runs. Both are the JSIM engine and its feature
+     * set, so the gate asks about 'jsim' and names it when it refuses, and
+     * findSolver reports jmt.default as running as jsim. Mirrors MATLAB
+     * {@code SolverJMT.resolveMethod}.
+     *
+     * @param options the solver options
+     * @return the concrete method
+     */
+    @Override
+    public String resolveMethod(SolverOptions options) {
+        String method = options == null ? "default" : options.method;
+        return "default".equalsIgnoreCase(method) ? "jsim" : method;
+    }
+
+    /**
+     * Structural gate for the one feature JMT admits in a RE-ENCODED form only.
+     * Limited load dependence has no representation of its own in either JMT
+     * document: saveNumberOfServers turns it into a server count and the JMVA
+     * writer into the matching &lt;ldstation&gt;, so alpha(n) = min(n,c) with an
+     * integer c is written exactly and any other scaling would be solved at a
+     * service rate JMT never saw.
+     *
+     * @param method the concrete method name
+     * @return an empty string when supported, otherwise the reason
+     */
     @Override
     public String supportsModelMethod(String method) {
         NetworkStruct sn = this.getStruct();
@@ -4881,7 +5215,7 @@ public class SolverJMT extends NetworkSolver {
     }
 
     /*
-     * This method writes the model to a JSIM file and returns the path to the file.
+     * Writes the model to a JSIM file and returns the path to the file.
      * The file is written to the directory specified by the logPath attribute of the model.
      * The file name is the name of the model.
      * The file is written in the JSIM format.
@@ -4900,6 +5234,9 @@ public class SolverJMT extends NetworkSolver {
             Node currentNode = this.model.getNodes().get(i);
             Element node = xml.simDoc.createElement("node");
             node.setAttribute("name", currentNode.getName());
+            // Ahead of the sections, as SIMmodeldefinition.xsd sequences <node>: the due dates an
+            // EDD or EDF buffer is ordered by. A no-op at every other station.
+            getSaveHandlers().saveClassSoftDeadlines(xml.simDoc, node, i);
             List<Section> nodeSections = Arrays.asList(currentNode.getInput(), currentNode.getServer(), currentNode.getOutput());
             for (int j = 0; j < nodeSections.size(); j++) {
                 Element xml_section = xml.simDoc.createElement("section");
@@ -4917,7 +5254,10 @@ public class SolverJMT extends NetworkSolver {
                             sched == SchedStrategy.LCFSPR || sched == SchedStrategy.LCFSPRPRIO ||
                             sched == SchedStrategy.LCFSPI || sched == SchedStrategy.LCFSPIPRIO ||
                             sched == SchedStrategy.FCFSPR || sched == SchedStrategy.FCFSPRPRIO ||
-                            sched == SchedStrategy.FCFSPI || sched == SchedStrategy.FCFSPIPRIO) {
+                            sched == SchedStrategy.FCFSPI || sched == SchedStrategy.FCFSPIPRIO ||
+                            sched == SchedStrategy.EDF) {
+                            // EDF and not EDD: EDFStrategy implements PreemptiveStrategy, so JMT's
+                            // Queue.process casts the server to PreemptiveServer and a plain Server aborts.
                             xml_section.setAttribute("className", "PreemptiveServer");
                         }
                     }
@@ -5142,7 +5482,6 @@ public class SolverJMT extends NetworkSolver {
      * Writes queueing network model to JMT JSIMG format.
      * Delegates to the standalone QN2JSIMG class in the io package.
      * @param sn the network structure
-     * @param outputFileName the output file name
      * @return the path to the JSIM file
      * @throws ParserConfigurationException if XML parsing fails
      */

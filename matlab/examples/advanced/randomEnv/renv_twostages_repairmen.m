@@ -39,7 +39,7 @@ sfoptions = FLD.defaultOptions;
 sfoptions.timespan = [0,1e3];
 sfoptions.verbose = false;
 envSolver = ENV(envModel,@(model) FLD(model, sfoptions),options);
-[QN,UN,TN] = envSolver.getAvg();
+[QN,UN,RN,TN] = envSolver.getAvg();
 AvgTable = envSolver.getAvgTable()
 %%
 %scoptions = CTMC.defaultOptions;

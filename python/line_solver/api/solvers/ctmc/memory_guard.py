@@ -65,7 +65,7 @@ def get_available_memory_bytes():
         avail = psutil.virtual_memory().available
         if avail and avail > 0:
             return float(avail)
-    except Exception:
+    except (ImportError, OSError):
         pass
     try:
         # POSIX only; absent on Windows.
@@ -73,7 +73,7 @@ def get_available_memory_bytes():
         page_size = os.sysconf('SC_PAGE_SIZE')
         if pages > 0 and page_size > 0:
             return float(pages) * float(page_size)
-    except Exception:
+    except (AttributeError, ValueError, OSError):  # no os.sysconf (Windows) or unknown name
         pass
     return FALLBACK_AVAIL_BYTES
 
@@ -156,7 +156,7 @@ def _load_cache(sig):
             data = json.load(fh)
         if data.get('sig') == sig:
             return data
-    except Exception:
+    except (OSError, ValueError, AttributeError):  # missing/corrupt cache file is a miss
         pass
     return None
 
@@ -165,7 +165,7 @@ def _store_cache(data):
     try:
         with open(_cache_path(), 'w') as fh:
             json.dump(data, fh)
-    except Exception:
+    except OSError:  # unwritable cache dir: calibration is simply not persisted
         pass
 
 
@@ -197,7 +197,7 @@ def get_calibration(verbose=False):
             print("CTMC calibration: bytes ~ {:.3g}*N^{:.3f}".format(
                 mem[0], mem[1]))
         return data
-    except Exception as exc:
+    except (ValueError, RuntimeError, MemoryError, ArithmeticError) as exc:
         if verbose:
             print("CTMC calibration failed ({}); using fallback model".format(exc))
         return {
@@ -247,23 +247,45 @@ def _log_binom(n, k):
     return math.lgamma(n + 1) - math.lgamma(k + 1) - math.lgamma(n - k + 1)
 
 
-def _station_terms(caps, cap_total):
+def _station_terms(caps, cap_total, log_phase=None, levels=None):
     """Allowed occupancy vectors at ONE order-preserving station, with the log of
     the ordering multiplicity of each. `caps[k]` bounds class k; `cap_total`
     bounds the SUM, which is what a finite station capacity actually constrains
     -- it is a buffer of that many slots, not that many PER CLASS. Ignoring it
-    charged a capacity-3 station for buffers of length 15 across 5 classes."""
+    charged a capacity-3 station for buffers of length 15 across 5 classes.
+    `log_phase[k]`, when given, is the log phase count of class k at a preempt-family
+    station, whose every job carries its own phase (see ``_preempt_log_phases``).
+    `levels`, when given, is (classprio of each class, servers) of an LCFSPRIO station."""
     import itertools
     out = []
     for m in itertools.product(*[range(c + 1) for c in caps]):
         t = sum(m)
         if cap_total is not None and t > cap_total:
             continue
-        out.append((m, math.lgamma(t + 1) - sum(math.lgamma(x + 1) for x in m)))
+        if levels is None:
+            lm = math.lgamma(t + 1) - sum(math.lgamma(x + 1) for x in m)
+        else:
+            # LCFSPRIO keeps the order only WITHIN each priority level of the WAITING jobs,
+            # and its servers may hold any class mix: sum over the in-service splits s of
+            # the per-level multinomials of the buffer m - s (marginal._priority_canonical_space).
+            lev, nsrv = levels
+            ns = int(min(nsrv, t))
+            terms = []
+            for sp in itertools.product(*[range(x + 1) for x in m]):
+                if sum(sp) != ns:
+                    continue
+                b = [x - y for x, y in zip(m, sp)]
+                terms.append(sum(math.lgamma(sum(x for x, lv in zip(b, lev) if lv == l) + 1)
+                                 for l in set(lev)) - sum(math.lgamma(x + 1) for x in b))
+            lm = _log_sum_exp(terms)
+        if log_phase is not None:
+            lm += sum(x * lp for x, lp in zip(m, log_phase))
+        out.append((m, lm))
     return out
 
 
-def _log_ordered_joint(caps_per_station, cap_total_per_station, njobs, m_rem):
+def _log_ordered_joint(caps_per_station, cap_total_per_station, njobs, m_rem, log_phase_per_station=None,
+                       levels_per_station=None, unit_of=None, m_rem_unit=None):
     """Log count of (placement, ordering) configurations over ALL
     order-preserving stations at once, with the leftovers spread over `m_rem`
     share stations.
@@ -276,15 +298,34 @@ def _log_ordered_joint(caps_per_station, cap_total_per_station, njobs, m_rem):
     model at 1957 * 1957 = 3829849 against a true 5040, and treating an open
     class as per-station independent priced prio_hol_open (3 ordered stations,
     cutoff 1) at 32768 and refused a model that solves in a fraction of a second.
+
+    POPULATION UNITS. `njobs` is indexed by UNIT and `caps_per_station[i]` by
+    class; `unit_of[k]` names the unit of class k (identity when None). A closed
+    chain whose jobs switch class is ONE unit: its N jobs are conserved across
+    the chain, not per class, so each station enumerates the class mixes the
+    chain's remaining jobs can take there. `m_rem_unit[u]`, when given, is the
+    number of share (station, class) slots unit u can spread its leftovers over.
     """
-    K = len(njobs)
+    U = len(njobs)
+    if unit_of is None:
+        unit_of = list(range(U))
+    if log_phase_per_station is None:
+        log_phase_per_station = [None] * len(caps_per_station)
+    if levels_per_station is None:
+        levels_per_station = [None] * len(caps_per_station)
     state = {tuple(int(n) for n in njobs): 0.0}
-    for caps, cap_tot in zip(caps_per_station, cap_total_per_station):
+    for caps, cap_tot, lph, lev in zip(caps_per_station, cap_total_per_station, log_phase_per_station,
+                                       levels_per_station):
         nxt = {}
         for rem, acc in state.items():
-            avail = [min(int(caps[k]), rem[k]) for k in range(K)]
-            for m, lmult in _station_terms(avail, cap_tot):
-                key = tuple(rem[k] - m[k] for k in range(K))
+            avail = [min(int(caps[k]), rem[unit_of[k]]) for k in range(len(caps))]
+            for m, lmult in _station_terms(avail, cap_tot, lph, lev):
+                used = [0] * U
+                for k, x in enumerate(m):
+                    used[unit_of[k]] += x
+                if any(used[u] > rem[u] for u in range(U)):
+                    continue
+                key = tuple(rem[u] - used[u] for u in range(U))
                 v = acc + lmult
                 prev = nxt.get(key)
                 nxt[key] = v if prev is None else _log_sum_exp([prev, v])
@@ -294,12 +335,15 @@ def _log_ordered_joint(caps_per_station, cap_total_per_station, njobs, m_rem):
     vals = []
     for rem, acc in state.items():
         v = acc
-        if m_rem >= 1:
-            for r in rem:
-                v += _log_binom(r + m_rem - 1, r)
-        elif any(r > 0 for r in rem):
-            continue
-        vals.append(v)
+        ok = True
+        for u, r in enumerate(rem):
+            mr = m_rem if m_rem_unit is None else m_rem_unit[u]
+            if mr >= 1:
+                v += _log_binom(r + mr - 1, r)
+            elif r > 0:
+                ok = False
+        if ok:
+            vals.append(v)
     return _log_sum_exp(vals)
 
 
@@ -372,6 +416,39 @@ def _never_occupies(sn, M, K):
     return never
 
 
+def _cache_transit_classes(sn, K):
+    """Per Cache node (with an item count), the classes that visit it, i.e. the
+    classes its in-transit job slot can hold."""
+    from ...sn import NodeType
+    out = []
+    nodeparam = getattr(sn, 'nodeparam', None)
+    nodetype = getattr(sn, 'nodetype', None)
+    if nodeparam is None or nodetype is None:
+        return out
+    visits = getattr(sn, 'visits', None)
+    n2sf = getattr(sn, 'nodeToStateful', None)
+    for ind in range(len(nodetype)):
+        if nodetype[ind] != NodeType.CACHE:
+            continue
+        par = nodeparam.get(ind) if isinstance(nodeparam, dict) else \
+            (nodeparam[ind] if ind < len(nodeparam) else None)
+        if par is None or getattr(par, 'nitems', None) is None:
+            continue
+        cls = []
+        if visits and n2sf is not None:
+            isf = int(np.asarray(n2sf).flatten()[ind])
+            chains = np.atleast_2d(sn.chains)
+            for k in range(K):
+                cs = np.nonzero(chains[:, k])[0]
+                if cs.size == 0:
+                    continue
+                v = visits.get(int(cs[0])) if isinstance(visits, dict) else None
+                if v is not None and 0 <= isf < np.shape(v)[0] and v[isf, k] > VISIT_ZERO_TOL:
+                    cls.append(k)
+        out.append(cls)
+    return out
+
+
 def state_space_log_size(sn, options=None):
     """Worst-case log-size of the CTMC state space induced by ``sn``.
 
@@ -435,12 +512,33 @@ def state_space_log_size(sn, options=None):
         issignal = np.zeros(K, dtype=bool)
     buffered = [k for k in range(K) if not (k < issignal.size and issignal[k])]
 
+    # PREEMPT FAMILY. A preempt-family station stores the phase of EVERY job it
+    # holds, the buffered ones as [class, phase] pairs (State.fromMarginal), so a
+    # class-k job there is phasessz(i,k) states on its own. Pricing only the jobs
+    # in service let a FCFSPRPRIO queue with an Erlang-2 class be read as 6862
+    # states at cutoff 6 against 148863 enumerated, and cutoff 8 then ran past
+    # 10 GB unrefused. Such a station enters the ordered DP even with a single
+    # buffered class, carrying the per-job phase weight there.
+    from ....lang.base import SCHED_PREEMPT
+    phasessz_m = getattr(sn, 'phasessz', None)
+    phasessz_m = np.atleast_2d(phasessz_m) if phasessz_m is not None and np.size(phasessz_m) else None
+    preempt_idx = set()
+    for i in range(M):
+        sched = sn.sched.get(i) if isinstance(sn.sched, dict) else None
+        if sched in SCHED_PREEMPT:
+            preempt_idx.add(i)
+
+    def _log_phases(i, k):
+        if phasessz_m is None or i >= phasessz_m.shape[0] or k >= phasessz_m.shape[1]:
+            return 0.0
+        p = float(phasessz_m[i, k])
+        return math.log(p) if np.isfinite(p) and p > 1 else 0.0
+
     ord_idx = []
-    if len(buffered) > 1:
-        for i in range(M):
-            sched = sn.sched.get(i) if isinstance(sn.sched, dict) else None
-            if sched == SchedStrategy.EXT or sched in share_sched:
-                continue
+    for i in range(M):
+        sched = sn.sched.get(i) if isinstance(sn.sched, dict) else None
+        if i in preempt_idx or (len(buffered) > 1 and sched != SchedStrategy.EXT
+                                and sched not in share_sched):
             ord_idx.append(i)
     n_ord = len(ord_idx)
 
@@ -493,59 +591,183 @@ def state_space_log_size(sn, options=None):
         # the gate refuse a model that solves in 0.05 s.
         if nk_eff[k] > 0 and _admitting(k, range(M)) == 0:
             nk_eff[k] = 0.0
+    nk_eff_admit = [_admitting(k, range(M)) > 0 for k in range(K)]
 
-    if n_ord == 0:
-        for k in range(K):
-            mk = max(_admitting(k, range(M)), 1)
-            log_nstates += (math.lgamma(1 + nk_eff[k] + mk - 1)
-                            - math.lgamma(1 + mk - 1) - math.lgamma(1 + nk_eff[k]))
-    else:
-        rem_idx = [i for i in range(M) if i not in ord_idx]
-        for k in range(K):
-            if k not in buffered:
-                mk = max(_admitting(k, range(M)), 1)
-                log_nstates += (math.lgamma(1 + nk_eff[k] + mk - 1)
-                                - math.lgamma(1 + mk - 1) - math.lgamma(1 + nk_eff[k]))
-        njobs_b = [int(nk_eff[k]) for k in buffered]
-        m_rem = len(rem_idx)
-        caps_per, captot_per = [], []
-        for i in ord_idx:
-            per = []
-            for bi, k in enumerate(buffered):
-                c = njobs_b[bi]
-                if ccap is not None and i < ccap.shape[0] and k < ccap.shape[1] and np.isfinite(ccap[i, k]):
-                    c = min(c, int(ccap[i, k]))
-                if not _admits(i, k):
-                    c = 0
-                per.append(c)
-            caps_per.append(per)
-            ct = None
-            if i < cap_v.size and np.isfinite(cap_v[i]) and cap_v[i] >= 0:
-                ct = int(cap_v[i])
-            captot_per.append(ct)
-        # The DP below carries ONE entry per remaining-population vector and steps
-        # it once per ordered station, so the box it walks is prod_k (n_k+1) --
-        # the same proxy MATLAB, the JAR and C++ use. Multiplying the per-station
-        # box over EVERY station instead is exponential in the station count and
-        # contradicts this constant's own name: on mqn_multiserver_fcfs it read
-        # 16^5 = 1048576, tripped the 1e6 guard, and sent a DP costing some 1280
-        # steps to the geometric fallback, which priced the model at 2.4e13 GB.
-        grid = 1.0
-        for c in njobs_b:
-            grid *= (c + 1)
-        if grid <= ORDER_GRID_MAX:
-            log_nstates += _log_ordered_joint(caps_per, captot_per, njobs_b, m_rem)
+    # AN OPEN CLASS HOLDS AT MOST nk_eff JOBS, not exactly nk_eff: the generator
+    # enumerates 0..cutoff of them, so the placements are C(n+M', M') over the M'
+    # non-Source stations admitting the class (the slack bin playing the Source).
+    # A class that exists only as a switch target downstream (a cache's hit and
+    # miss classes) was priced at ONE placement: an open LRU cache feeding a Delay
+    # and a PS queue read 1 state against 46080 (MATLAB ctmc_placement_term).
+    non_ext = [i for i in range(M)
+               if (sn.sched.get(i) if isinstance(sn.sched, dict) else None) != SchedStrategy.EXT]
+
+    # CLOSED CHAINS THAT SWITCH CLASS. Their population is conserved per CHAIN,
+    # not per class: LINE gives the reference class all N jobs and the switch
+    # targets none, so per-class terms placed N jobs over the reference class's
+    # stations and NONE over the targets'. A closed cache loop (Client -> Cache ->
+    # CD, hit/miss classes back to Client) read 2880 states against 4320. The
+    # exact count spreads the chain's N jobs over every (station, class) pair the
+    # chain can occupy, C(N + P - 1, P - 1); at an ordered station the DP sums over
+    # the chain's class mixes there. Each class of such a chain may hold up to N
+    # jobs, which also bounds its phase and capacity terms.
+    unit_classes = []  # list of class lists; one entry per population unit
+    unit_of = [None] * K
+    chains_m = getattr(sn, 'chains', None)
+    if chains_m is not None and np.size(chains_m):
+        chains_m = np.atleast_2d(chains_m)
+        for c in range(chains_m.shape[0]):
+            cls = [k for k in range(K) if k < chains_m.shape[1] and chains_m[c, k]
+                   and np.isfinite(NK[k]) and nk_eff_admit[k]]
+            if len(cls) > 1:
+                ntot = float(sum(NK[k] for k in cls))
+                for k in cls:
+                    nk_eff[k] = ntot
+                    unit_of[k] = len(unit_classes)
+                unit_classes.append(cls)
+    for k in range(K):
+        if unit_of[k] is None:
+            unit_of[k] = len(unit_classes)
+            unit_classes.append([k])
+
+    def _unit_placement_term(u, stations, nk):
+        """Log count of placing unit u's jobs over its admitted (station, class) pairs."""
+        cls = unit_classes[u]
+        if len(cls) == 1:
+            return _placement_term(cls[0], nk)
+        n = nk[cls[0]]
+        p = max(sum(_admitting(k, stations) for k in cls), 1)
+        return math.lgamma(n + p) - math.lgamma(p) - math.lgamma(n + 1)
+
+    def _placement_term(k, nk):
+        if not np.isfinite(NK[k]):
+            mo = _admitting(k, non_ext)
+            return (math.lgamma(1 + nk[k] + mo) - math.lgamma(1 + mo)
+                    - math.lgamma(1 + nk[k]))
+        mk = max(_admitting(k, range(M)), 1)
+        return (math.lgamma(1 + nk[k] + mk - 1)
+                - math.lgamma(1 + mk - 1) - math.lgamma(1 + nk[k]))
+
+    def _placement_block(nk):
+        """Log count of the job placements (and buffer orderings) with class
+        populations `nk`."""
+        lp = 0.0
+        if n_ord == 0:
+            for u in range(len(unit_classes)):
+                lp += _unit_placement_term(u, range(M), nk)
         else:
-            total = float(sum(njobs_b))
-            log_k = math.log(len(njobs_b))
-            log_nstates += n_ord * ((total + 1.0) * log_k - math.log(len(njobs_b) - 1.0)
-                                    + math.log1p(-math.exp(-(total + 1.0) * log_k)))
+            rem_idx = [i for i in range(M) if i not in ord_idx]
+            for k in range(K):
+                if k not in buffered:
+                    lp += _placement_term(k, nk)
+            njobs_b = [int(nk[k]) for k in buffered]
+            m_rem = len(rem_idx)
+            # Population units of the buffered classes (a signal is open, so never in a
+            # switching closed chain). Each unit spreads its leftovers over the share
+            # (station, class) pairs it can occupy, a switching chain over all of its classes'.
+            bunits = []
             for k in buffered:
-                mk = _admitting(k, rem_idx)
-                if mk >= 1:
-                    log_nstates += (math.lgamma(1 + nk_eff[k] + mk - 1)
-                                    - math.lgamma(1 + mk - 1)
-                                    - math.lgamma(1 + nk_eff[k]))
+                if unit_of[k] not in bunits:
+                    bunits.append(unit_of[k])
+            b_unit_of = [bunits.index(unit_of[k]) for k in buffered]
+            njobs_u = [int(nk[unit_classes[u][0]]) for u in bunits]
+            m_rem_u = [sum(_admitting(k, rem_idx) for k in unit_classes[u]) for u in bunits]
+            caps_per, captot_per = [], []
+            for i in ord_idx:
+                per = []
+                for bi, k in enumerate(buffered):
+                    c = njobs_b[bi]
+                    if ccap is not None and i < ccap.shape[0] and k < ccap.shape[1] and np.isfinite(ccap[i, k]):
+                        c = min(c, int(ccap[i, k]))
+                    if not _admits(i, k):
+                        c = 0
+                    per.append(c)
+                caps_per.append(per)
+                ct = None
+                if i < cap_v.size and np.isfinite(cap_v[i]) and cap_v[i] >= 0:
+                    ct = int(cap_v[i])
+                captot_per.append(ct)
+            # The DP below carries ONE entry per remaining-population vector and steps
+            # it once per ordered station, so the box it walks is prod_k (n_k+1) --
+            # the same proxy MATLAB, the JAR and C++ use. Multiplying the per-station
+            # box over EVERY station instead is exponential in the station count and
+            # contradicts this constant's own name: on mqn_multiserver_fcfs it read
+            # 16^5 = 1048576, tripped the 1e6 guard, and sent a DP costing some 1280
+            # steps to the geometric fallback, which priced the model at 2.4e13 GB.
+            grid = 1.0
+            for c in njobs_u:
+                grid *= (c + 1)
+            if grid <= ORDER_GRID_MAX:
+                log_phase_per = [[_log_phases(i, k) for k in buffered] if i in preempt_idx else None
+                                 for i in ord_idx]
+                # An LCFSPRIO station keeps only the order WITHIN a priority level
+                # (priority-canonical buffers), so its ordering count is a per-level
+                # multinomial; None marks a station that orders all its jobs.
+                classprio = getattr(sn, 'classprio', None)
+                classprio = np.asarray(classprio).flatten() if classprio is not None and np.size(classprio) else None
+                lev_per = []
+                for i in ord_idx:
+                    sched = sn.sched.get(i) if isinstance(sn.sched, dict) else None
+                    lev_per.append(([classprio[k] for k in buffered], float(np.asarray(sn.nservers).flatten()[i]))
+                                   if sched == SchedStrategy.LCFSPRIO and classprio is not None else None)
+                lp += _log_ordered_joint(caps_per, captot_per, njobs_u, m_rem, log_phase_per,
+                                                  lev_per, b_unit_of, m_rem_u)
+            else:
+                total = float(sum(njobs_b))
+                if len(njobs_b) > 1:  # one class has a single sequence; only a preempt station gets here with it
+                    log_k = math.log(len(njobs_b))
+                    lp += n_ord * ((total + 1.0) * log_k - math.log(len(njobs_b) - 1.0)
+                                            + math.log1p(-math.exp(-(total + 1.0) * log_k)))
+                for k in buffered:
+                    mk = _admitting(k, rem_idx)
+                    if mk >= 1:
+                        lp += (math.lgamma(1 + nk[k] + mk - 1)
+                                        - math.lgamma(1 + mk - 1)
+                                        - math.lgamma(1 + nk[k]))
+                for i in preempt_idx:
+                    for k in buffered:
+                        lp += nk[k] * _log_phases(i, k)
+        return lp
+
+    # A CACHE'S IN-TRANSIT SLOT holds no job or one job of any class visiting the
+    # cache. A closed job held there is NOT at a station, so it is taken out of
+    # its chain's population; multiplying the placements by (1 + nin) instead
+    # counted the job twice and read the closed cache loop at 2x truth. An open
+    # job's truncated population is not reduced, as the generator enumerates it.
+    transit = _cache_transit_classes(sn, K)
+    combos = 1
+    for tc in transit:
+        combos *= 1 + len(set(unit_of[k] for k in tc))
+    if not transit or combos > 4096:
+        log_nstates += _placement_block(nk_eff)
+        for tc in transit:
+            log_nstates += math.log(1 + len(tc))
+    else:
+        import itertools
+        opts = []
+        for tc in transit:
+            per = {}
+            for k in tc:
+                per[unit_of[k]] = per.get(unit_of[k], 0) + 1
+            opts.append([(None, 1)] + list(per.items()))
+        vals = []
+        for pick in itertools.product(*opts):
+            nk = nk_eff.copy()
+            lw = 0.0
+            ok = True
+            for u, w in pick:
+                if u is None:
+                    continue
+                lw += math.log(w)
+                cls = unit_classes[u]
+                if np.isfinite(NK[cls[0]]):
+                    for k in cls:
+                        nk[k] -= 1
+                    if nk[cls[0]] < 0:
+                        ok = False
+            if ok:
+                vals.append(lw + _placement_block(nk))
+        log_nstates += _log_sum_exp(vals)
 
     phasessz = getattr(sn, 'phasessz', None)
     if phasessz is not None and np.size(phasessz):
@@ -553,10 +775,12 @@ def state_space_log_size(sn, options=None):
         nservers = np.asarray(sn.nservers).flatten() if sn.nservers is not None else np.array([])
         for i in range(min(M, phasessz.shape[0])):
             sched = sn.sched.get(i) if isinstance(sn.sched, dict) else None
+            if i in preempt_idx:
+                continue  # every job's phase is already in the ordered term
             for k in range(min(K, phasessz.shape[1])):
                 p = float(phasessz[i, k])
-                if not np.isfinite(p) or p <= 1:
-                    continue
+                if not np.isfinite(p) or p <= 1 or not _admits(i, k):
+                    continue  # a pair the class never occupies has no phase to keep
                 if sched == SchedStrategy.EXT:
                     m = 1.0
                 elif sched in share_sched:
@@ -582,6 +806,35 @@ def state_space_log_size(sn, options=None):
                                        | (routing[ind, :] == RoutingStrategy.WRROBIN)))
             if nrr > 0:
                 log_nstates += nrr * math.log(nout)
+
+    # CACHE CONTENT: a Cache keeps the ORDERED placement of C = sum(itemcap)
+    # distinct items out of n, n!/(n-C)! local states, times its in-transit job
+    # slot (none or one job of any class routed to it), times the subsets of at
+    # most the retrieval-system capacity of the other n-C items. Leaving it out
+    # priced an open LRU cache (10 items, capacity 3) as if it had one local state
+    # (MATLAB ctmc_state_space_logsize.m, factor 5).
+    from ...sn import NodeType
+    nodeparam = getattr(sn, 'nodeparam', None)
+    nodetype = getattr(sn, 'nodetype', None)
+    if nodeparam is not None and nodetype is not None:
+        for ind in range(len(nodetype)):
+            if nodetype[ind] != NodeType.CACHE:
+                continue
+            par = nodeparam.get(ind) if isinstance(nodeparam, dict) else \
+                (nodeparam[ind] if ind < len(nodeparam) else None)
+            n = getattr(par, 'nitems', None) if par is not None else None
+            if n is None:
+                continue
+            n = int(n)
+            C = min(int(np.sum(np.asarray(par.itemcap, dtype=float))), n)
+            log_nstates += math.lgamma(n + 1) - math.lgamma(n - C + 1)
+            # the in-transit job slot is counted with the placements (_cache_transit_classes)
+            rs_cap = getattr(par, 'retrieval_system_capacity', None)
+            if rs_cap is not None and np.isfinite(rs_cap) and rs_cap > 0:
+                rest = n - C
+                lts = [math.lgamma(rest + 1) - math.lgamma(j + 1) - math.lgamma(rest - j + 1)
+                       for j in range(0, int(min(rs_cap, rest)) + 1)]
+                log_nstates += _log_sum_exp(lts)
 
     return log_nstates
 
@@ -612,8 +865,8 @@ def ctmc_memory_gate(log_nstates, force=False, verbose=False,
     if log_pred > log_budget:
         msg = ("CTMC predicted peak memory ~{:.2f} GB exceeds the safe budget "
                "~{:.2f} GB ({:.0f}% of {:.2f} GB available). Reduce the state "
-               "space (e.g. lower 'cutoff'), use another solver (MVA/NC/FLD), "
-               "or set force=true to override.").format(
+               "space (e.g. lower 'cutoff'), use the 'mdd' method, use "
+               "another solver (MVA/NC/FLD), or set force=true to override.").format(
                    pred_gb, budget_gb, 100 * safety_fraction, avail / 1024 ** 3)
         if not force:
             return False, msg

@@ -32,6 +32,7 @@
 #include "line/solvers/ag/ag_types.h"
 #include "line/solvers/ag/solver_ag.h"
 #include "line/util/error.h"
+#include "line/solvers/method_registry.h"
 
 namespace line {
 namespace ag {
@@ -40,7 +41,8 @@ namespace runner_detail {
 
 /** Every method SolverAG serves. */
 inline std::vector<std::string> list_valid_methods() {
-    return {"default", "inap", "inaprc", "inapinf", "exact"};
+    // the names and their order are this solver's row of the method registry (doc/line-methods.json)
+    return ::line::method_registry::methods("AG");
 }
 
 /** An unlisted method is refused rather than silently resolved. */
@@ -165,7 +167,7 @@ std::string method_refusal(const qn::NetworkStruct<T>& L, const std::string& met
 template <class T>
 void check_model_method(const qn::NetworkStruct<T>& L, const std::string& method) {
     const std::string why = method_refusal(L, method);
-    if (!why.empty()) throw UnsupportedError(why);
+    if (!why.empty()) throw UnsupportedError(ErrorKind{"Model"}, why);
 }
 
 }  // namespace runner_detail
@@ -219,7 +221,7 @@ AgResult<T> solver_ag_solve(const qn::NetworkStruct<T>& L, const AgOptions& opt)
     qn::NetworkStruct<T> converted;
     const qn::NetworkStruct<T>* Lp = &L;
     if constexpr (num_traits<T>::has_transcendental) {
-        if (api::sn_has_nonmarkov(L, /*preserve_det=*/false)) {
+        if (api::nonmkv_enabled(opt.nonmkv) && api::sn_has_nonmarkov(L, /*preserve_det=*/false)) {
             converted = L;
             api::NonmarkovOptions no;
             no.order = opt.nonmkv_order;

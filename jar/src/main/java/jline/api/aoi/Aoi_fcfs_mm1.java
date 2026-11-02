@@ -9,6 +9,9 @@
  */
 package jline.api.aoi;
 
+
+import jline.io.ErrorId;
+import jline.io.LineNumericalException;
 public final class Aoi_fcfs_mm1 {
     private Aoi_fcfs_mm1() {}
 
@@ -30,7 +33,7 @@ public final class Aoi_fcfs_mm1 {
 
         double rho = lambda / mu;
         if (!(rho < 1)) {
-            throw new IllegalArgumentException(String.format("System unstable: rho = lambda/mu = %.4f >= 1", rho));
+            throw new LineNumericalException(ErrorId.numerical("Instability"), String.format("System unstable: rho = lambda/mu = %.4f >= 1", rho));
         }
 
         // Mean AoI (Proposition 1 / Corollary from Section III-A)

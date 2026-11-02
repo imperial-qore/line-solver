@@ -18,7 +18,7 @@ import jline.util.matrix.Matrix;
  * number and for weighted arcs is not: the reported throughput is then not a
  * token rate, and QLen over it is not a sojourn time.
  *
- * This function rescales the Place rows to tokens:
+ * Rescales the Place rows to tokens:
  *
  * <ul>
  * <li>TN(p,k) tokens consumed from the Place per unit time</li>
@@ -70,6 +70,11 @@ public final class SnPnAvgRates {
         for (int pp = 0; pp < ret.placeNodes.size(); pp++) {
             int ist = (int) sn.nodeToStation.get(ret.placeNodes.get(pp));
             if (ist < 0) {
+                continue;
+            }
+            // A FLUID place holds a level that no token arc touches; its row is the level and outflow the solver
+            // measured, and there is no token count to convert it to.
+            if (SnIsFluidPlace.snIsFluidPlace(sn, ret.placeNodes.get(pp))) {
                 continue;
             }
             for (int k = 0; k < R; k++) {

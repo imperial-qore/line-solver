@@ -6,7 +6,8 @@
  * eq:moments, eq:latency tot). Per item i the fetch sojourn moments are obtained
  * from a reduced absorbing CTMC of its visits to the retrieval stations:
  *   E0[F^k] = k! * pe * (-D0)^{-k} * e,   d_i = phi_i*lambda_i*E0[F^2]/(2 E0[F]),
- *   Z = sum_i (phi_i + d_i) / sum_i lambda_i (phi_i + pi_{i,0}).
+ *   Z = sum_i (phi_i + d_i) / sum_i lambda_i,
+ * i.e. the mean latency over ALL read requests (hits wait 0), paper eq. latency tot.
  *
  * Supported station types: IS, PS, SIRO, FCFS, LCFSPR. PS/SIRO/FCFS/LCFSPR use
  * the mean-field sharing slowdown 1/(1+phitilde); SIRO and FCFS require
@@ -139,9 +140,9 @@ public final class Retrieval_fpi_latency {
             d[i] = phi[i] * lambda[i] * M2 / (2 * M1);
         }
 
-        // --- step 5: Z ---
+        // --- step 5: Z, averaged over all read requests (paper eq. latency tot) ---
         double num = 0, den = 0;
-        for (int i = 0; i < n; i++) { num += phi[i] + d[i]; den += lambda[i] * (phi[i] + pi0[i]); }
+        for (int i = 0; i < n; i++) { num += phi[i] + d[i]; den += lambda[i]; }
         return new Result(num / den, d, phi, pi0);
     }
 

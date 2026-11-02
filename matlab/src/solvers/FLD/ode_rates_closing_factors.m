@@ -87,16 +87,12 @@ for i = 1:M
         case SchedStrategy.DPS %DPS
             % DPS is PS with a weighted share: the class-k coordinates get
             % w_k*x/ni of the station capacity psi(xi) instead of x/xi of it.
-            % The denominator used to carry an ADDITIVE mean(w) term as a
-            % divide-by-zero guard. That term never cancels, so the shares
-            % summed to 1 - mean(w)/ni instead of 1 and utilization was
-            % depressed by that factor (measured 24.9% on a two-class model
-            % with weights [1 4]); the capacity was also taken as the full c
-            % rather than psi(xi) = min(xi,c)*alpha(xi), so an underloaded
-            % station was served at full rate. Both are now handled exactly as
-            % in the PS/FCFS branch above, guarding with ni > 0 the way that
-            % branch guards with xi > 0. Equal weights now reduce DPS to PS
-            % identically, which they did not before.
+            % Do not guard the denominator with an ADDITIVE mean(w) term: it
+            % never cancels, so the shares sum to 1 - mean(w)/ni and utilization
+            % is depressed by that factor. The capacity is psi(xi) =
+            % min(xi,c)*alpha(xi), not the full c, and ni > 0 guards the way
+            % xi > 0 does in the PS/FCFS branch above, so equal weights reduce
+            % DPS to PS identically.
             % The share itself is a RATIO, so evaluating it at the mean is a
             % separate closure from the min(): FLUID_SHARE_CLOSURE corrects it
             % at second order when a covariance block is supplied, and the
@@ -131,7 +127,7 @@ for i = 1:M
             % GPS is single-server and the indicator already carries the idle
             % server, so the shares sum to 1 - P(station empty) by design.
             if nservers(i) > 1
-                line_error(mfilename,'Multi-server GPS stations are not supported yet.');
+                line_error('LINE:unsupported:MultiServer', mfilename,'Multi-server GPS stations are not supported yet.');
             end
             [xk, vk, blk_k] = local_class_moments(x, i, K, enabled, q_indices, Kic, covblk);
             wk = w(i,:)';

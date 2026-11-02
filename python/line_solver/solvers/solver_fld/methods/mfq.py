@@ -1,8 +1,12 @@
 """
 MFQ Method: Markovian Fluid Queue Solver for Single-Queue Networks.
 
-Provides exact or near-exact analysis for single-queue (M/M/c, MAP/PH/c)
-queueing systems using either analytical formulas or matrix-analytic methods.
+Analyzes a single-queue (Source -> Queue -> Sink) system. Exponential classes
+use the M/M/c closed form, which is exact. A class with a multi-phase arrival
+or service process is solved as a Markov-modulated FLUID queue (FluFluQueue,
+c = 1 only): that is a fluid approximation of the discrete queue, not its exact
+solution (H2/M/1 of gallery_hypm1 gives 7.16 against the exact 10.16). Use
+SolverMAM for the exact PH/PH/1.
 
 Overview
 --------
@@ -12,7 +16,7 @@ The MFQ method specializes in single-queue analysis with:
 - Markovian Arrival Process (MAP) arrivals
 - Phase-type (PH) service distributions
 - Exact analytical solution for M/M/c
-- Matrix-analytic methods for general MAP/PH/c (via BUTools)
+- Markov-modulated fluid queue for MAP/PH/1 (BUTools FluFluQueue, approximate)
 
 Topology Restrictions
 ---------------------
@@ -149,16 +153,17 @@ if TYPE_CHECKING:
     from ...api.sn import NetworkStruct
 
 from ..options import SolverFLDOptions, FLDResult
+from line_solver.api.io.errors import LineUnsupportedError, LineUnsupportedValueError
 
 
 class MFQMethod:
-    """MFQ method for exact fluid analysis of single-queue systems.
+    """MFQ method for fluid analysis of single-queue systems.
 
-    Implements exact analytical analysis for single-queue topologies using
-    Erlang-C formulas for M/M/c queues or matrix-analytic methods (BUTools)
-    for general MAP/PH/c systems.
+    Uses the Erlang-C closed form for exponential M/M/c classes and the
+    BUTools Markov-modulated fluid queue (FluFluQueue) for MAP/PH/1 classes;
+    the latter approximates the discrete queue (see the module docstring).
 
-    This class provides the fastest and most accurate solution for bottleneck
+    Provides the fastest and most accurate solution for bottleneck
     queue analysis in larger networks by isolating and solving the critical
     resource independently.
 
@@ -231,7 +236,7 @@ class MFQMethod:
 
         # Validate single-queue topology
         if not self._is_single_queue():
-            raise ValueError("MFQ method requires single-queue topology")
+            raise LineUnsupportedValueError("MFQ method requires single-queue topology", error_id='LINE:unsupported:Structure')
 
     def _is_single_queue(self) -> bool:
         """Check if topology is single queue (Source → Queue → Sink).
@@ -359,11 +364,11 @@ class MFQMethod:
             # fluid branch uses; leaving AN unset made the table fall back to a
             # different derivation and report an arrival rate AT THE SOURCE,
             # where MATLAB, the JAR and C++ all report 0.
+            from ....api.sn.getters import sn_get_arvr_from_tput
             try:
-                from ....api.sn.getters import sn_get_arvr_from_tput
                 result.AN = sn_get_arvr_from_tput(self.sn, TN)
-            except Exception:
-                pass
+            except AttributeError:
+                pass  # a partial struct (e.g. a unit-test mock) lacks the routing fields; AN stays unset
 
             result.runtime = time.time() - start_time
             return result
@@ -475,12 +480,62 @@ class MFQMethod:
         Returns:
             Tuple of (QN, UN, RN, TN) performance metrics
         """
-        nclasses = params['nclasses']
-
-        # Try to use analytical M/M/c formula
+        # The Erlang-C closed form is the exponential case only. A class whose arrival
+        # or service process has more than one phase is a Markov-modulated fluid queue
+        # and goes to FluFluQueue, as in MATLAB solver_mfq.m and the JAR MFQAnalyzer;
+        # answering it with Erlang-C once returned 1.0 for H2/M/1 against their 7.16.
         QN, UN, RN, TN = self._solve_mm_queue(params)
+        for k in range(params['nclasses']):
+            arr = self._class_proc(params.get('source_st'), k)
+            srv = self._class_proc(params.get('queue_st'), k)
+            if self._nphases(arr) > 1 or self._nphases(srv) > 1:
+                QN[0, k], UN[0, k], RN[0, k], TN[0, k] = self._solve_fluflu(params, k, arr, srv)
 
         return QN, UN, RN, TN
+
+    def _class_proc(self, st, k):
+        """The (D0, D1) pair of class k at station st, or None when the struct holds none."""
+        proc = getattr(self.sn, 'proc', None)
+        if st is None or proc is None or st >= len(proc) or proc[st] is None:
+            return None
+        row = proc[st]
+        if k >= len(row) or row[k] is None or len(row[k]) < 2:
+            return None
+        return row[k]
+
+    @staticmethod
+    def _nphases(D):
+        return 0 if D is None else np.atleast_2d(np.asarray(D[0], dtype=float)).shape[0]
+
+    @staticmethod
+    def _to_butools(D, rate):
+        """Fluid-queue (Q, R) of a process: Q = D0 + D1, R = diag(D1 e); a 1-phase one is Q = 0, R = rate."""
+        if D is None or np.atleast_2d(np.asarray(D[0], dtype=float)).shape[0] == 1:
+            return np.zeros((1, 1)), np.array([[rate]])
+        D0 = np.atleast_2d(np.asarray(D[0], dtype=float))
+        D1 = np.atleast_2d(np.asarray(D[1], dtype=float))
+        return D0 + D1, np.diag(D1.sum(axis=1))
+
+    def _solve_fluflu(self, params, k, arr, srv):
+        """QLen, Util, RespT, Tput of class k from the first fluid and sojourn moments of FluFluQueue."""
+        from ....lib.thirdparty.butools.queues.flufluqueue import FluFluQueue
+        if params['nservers'] > 1:
+            raise LineUnsupportedValueError(
+                f"MFQ requires c=1 for a non-exponential process; the queue has c={params['nservers']}",
+                error_id='LINE:unsupported:MultiServer')
+        lam = float(params['lambda_arr'][k])
+        mu = float(params['mu_arr'][k])
+        if lam / mu >= 1.0:
+            return np.inf, 1.0, np.inf, lam
+        Qin, Rin = self._to_butools(arr, lam)
+        Qout, Rout = self._to_butools(srv, mu)
+        prec = max(float(getattr(self.options, 'tol', 1e-14) or 1e-14), 1e-14)
+        res = FluFluQueue(Qin, Rin, Qout, Rout, srv0stop=True,
+                          numFluidMoments=2, numSojournMoments=2, prec=prec)
+        L = float(np.asarray(res.fluidMoments).flatten()[0])
+        W = float(np.asarray(res.sojournMoments).flatten()[0])
+        X = L / W if W > 1e-14 else lam
+        return L, min(1.0, lam / mu), W, X
 
     def _solve_mm_queue(self, params: Dict) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """Solve M/M/c queue analytically.

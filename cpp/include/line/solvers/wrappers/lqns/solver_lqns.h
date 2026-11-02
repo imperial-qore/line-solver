@@ -72,6 +72,7 @@
 #include "line/util/subprocess.h"
 #include "line/util/tempdir.h"
 #include "line/util/xml.h"
+#include "line/solvers/method_registry.h"
 
 namespace line {
 namespace lqns {
@@ -112,6 +113,8 @@ struct LqnsRawAvg {
     std::vector<double> util, phase1util, phase2util;
     std::vector<double> phase1svct, phase2svct;
     std::vector<double> tput, procwaiting, procutil;
+    std::vector<double> residvisit;  ///< host residence of ONE execution of an activity
+    std::vector<double> residt;      ///< ResidT on SolverLN's definition, see compute_residt
     std::vector<double> callwaiting;
     int iterations = 0;
 };
@@ -182,6 +185,98 @@ inline void remove_temp_dir(const std::string& dir) {
 }  // namespace detail
 
 /**
+ * Whether lqns or lqsim can serve this layered model under `method`: empty when it can, else the reason.
+ *
+ * The constructs neither binary models are named one by one, since the .lqnx carries setup/delay-off in the LINE
+ * dialect and lqns would otherwise stop at its own parse error ("Unexpected element <setup>") for a modelling limit
+ * of the binary. Mirrors MATLAB lqns_method_refusal / SolverLQNS.unsupportedLNConstructs, the JAR
+ * SolverLQNS.lqnsMethodRefusal and python lqns_method_refusal; the scheduling rule stays with sched_to_lqnx.
+ */
+template <class T>
+std::string lqns_method_refusal(const lqn::LqnModel<T>& m, const std::string& method) {
+    std::vector<std::string> reasons;
+    const auto fmt_g = [](double v) {
+        char buf[64];
+        std::snprintf(buf, sizeof(buf), "%g", v);
+        return std::string(buf);
+    };
+    for (std::size_t t = 0; t < m.tasks.size(); ++t) {
+        const auto& tk = m.tasks[t];
+        if (tk.nitems > 0)
+            reasons.push_back("task '" + tk.name + "' is a CacheTask, and neither lqns nor lqsim models a cache");
+        for (std::size_t e = 0; e < m.entries.size(); ++e)
+            if (m.entries[e].task_slot == t && m.entries[e].cardinality > 0)
+                reasons.push_back("entry '" + m.entries[e].name + "' on task '" + tk.name + "' is an ItemEntry, and "
+                                  "neither lqns nor lqsim models an item reference stream");
+        const double su = tk.setuptime.disabled ? 0.0 : num_traits<T>::to_double(tk.setuptime.mean);
+        if (su > lang::GlobalConstants::FineTol)
+            reasons.push_back("task '" + tk.name + "' declares a setup time (" + fmt_g(su) +
+                              "), which neither lqns nor lqsim charges");
+        const double off = tk.delayofftime.disabled ? 0.0 : num_traits<T>::to_double(tk.delayofftime.mean);
+        if (off > lang::GlobalConstants::FineTol)
+            reasons.push_back("task '" + tk.name + "' declares a delay-off time (" + fmt_g(off) +
+                              "), which neither lqns nor lqsim charges");
+        // the schema takes think-time on reference tasks only, so write_lqnx drops it (reported in LqnWriteReport)
+        const double tt = tk.thinktime.disabled ? 0.0 : num_traits<T>::to_double(tk.thinktime.mean);
+        if (tk.sched != lang::SchedStrategy::REF && tt > lang::GlobalConstants::FineTol)
+            reasons.push_back("task '" + tk.name + "' is not a reference task and declares a think time (" +
+                              fmt_g(tt) + "), which the LQN XML schema accepts on reference tasks only");
+    }
+    const auto server_rules = [&](const std::string& name, bool pools, bool lld, bool lcd, bool ljd) {
+        if (pools)
+            reasons.push_back("'" + name + "' declares heterogeneous server pools with a class-compatibility graph, "
+                              "which neither lqns nor lqsim models: their multiserver is homogeneous");
+        if (lld) reasons.push_back("'" + name + "' declares a load-dependent service rate, which neither lqns nor lqsim models");
+        if (lcd) reasons.push_back("'" + name + "' declares a class-dependent service rate, which neither lqns nor lqsim models");
+        if (ljd) reasons.push_back("'" + name + "' declares a joint-dependent service rate, which neither lqns nor lqsim models");
+    };
+    for (std::size_t p = 0; p < m.procs.size(); ++p) {
+        const auto pl = m.proc_pools.find(p);
+        const auto ll = m.proc_lldscaling.find(p);
+        const auto cd = m.proc_cdscaling.find(p);
+        const auto jd = m.proc_jdscaling.find(p);
+        server_rules(m.procs[p].name, pl != m.proc_pools.end() && !pl->second.empty(),
+                     ll != m.proc_lldscaling.end() && !ll->second.empty(),
+                     cd != m.proc_cdscaling.end() && static_cast<bool>(cd->second),
+                     jd != m.proc_jdscaling.end() && static_cast<bool>(jd->second));
+    }
+    for (std::size_t t = 0; t < m.tasks.size(); ++t) {
+        const auto& tk = m.tasks[t];
+        server_rules(tk.name, !tk.pools.empty(), !tk.lldscaling.empty(), static_cast<bool>(tk.cdscaling), static_cast<bool>(tk.jdscaling));
+    }
+    if (!reasons.empty()) {
+        std::string joined;
+        for (std::size_t i = 0; i < reasons.size(); ++i) joined += (i ? "; " : "") + reasons[i];
+        return "SolverLQNS cannot serve this model: " + joined +
+               ". Use SolverLN (the native layered solver), which models these constructs.";
+    }
+    const bool sim_method = method == "sim" || method == "lqsim";
+    if (!sim_method) {
+        // lqns stops at "The quorum feature is not supported in this version"; lqsim honours the quorum
+        for (std::size_t t = 0; t < m.tasks.size(); ++t)
+            for (const auto& pc : m.tasks[t].precedences)
+                if (pc.pretype == lang::PrecedenceType::PRE_AND && pc.has_quorum && pc.quorum >= 1 &&
+                    pc.quorum < pc.preacts.size())
+                    return "task '" + m.tasks[t].name + "' declares a quorum AND-join (" + std::to_string(pc.quorum) +
+                           " of " + std::to_string(pc.preacts.size()) +
+                           "), which lqns does not support. Use method sim (lqsim), SolverLN or SolverLDES.";
+    }
+    if (sim_method) {
+        for (std::size_t p = 0; p < m.procs.size(); ++p)
+            if (m.procs[p].repl > 1.0)
+                return "'" + m.procs[p].name + "' is replicated " + fmt_g(m.procs[p].repl) +
+                       " times, which lqsim refuses to simulate. Use an lqns method, SolverLN or SolverLDES, "
+                       "which materialise the replicas.";
+        for (std::size_t t = 0; t < m.tasks.size(); ++t)
+            if (m.tasks[t].repl > 1.0)
+                return "'" + m.tasks[t].name + "' is replicated " + fmt_g(m.tasks[t].repl) +
+                       " times, which lqsim refuses to simulate. Use an lqns method, SolverLN or SolverLDES, "
+                       "which materialise the replicas.";
+    }
+    return std::string();
+}
+
+/**
  * The layered model solved by lqns or lqsim.
  *
  * Constructed over the INTERMEDIATE model (lqn_reader.h), not over the struct,
@@ -194,7 +289,7 @@ public:
     SolverLQNS(const lqn::LqnModel<T>& model, const LqnsOptions& options = LqnsOptions())
         : model_(model), opt_(options), sn_(lqn::lqn_finalize(model)) {
         if (!is_available() && !opt_.remote)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"LQNS"},
                 "SolverLQNS requires the lqns and lqsim commands on the system path.\n"
                 "Obtain them from their authors at: http://www.sce.carleton.ca/rads/lqns/\n"
                 "LINE ships no LQNS binary and does not redistribute one.\n\n"
@@ -208,6 +303,9 @@ public:
                              "exactmva, srvn.exactmva, sim, lqsim and lqns.default");
         opt_.method = m;
         multiserver_pragma(opt_.multiserver);  // refuses an unknown policy here, not mid-run
+        // LINE's own sentence before any .lqnx is written, not the binary's parse error
+        const std::string refusal = lqns_method_refusal(model_, opt_.method);
+        if (!refusal.empty()) throw UnsupportedError(ErrorKind{"Structure"}, refusal);
     }
 
     /** True when the native lqns command answers on this machine, any release. */
@@ -220,15 +318,14 @@ public:
     static std::string version() { return lqns_version(); }
 
     static std::vector<std::string> list_valid_methods() {
+        // the names and their order are this solver's row of the method registry (doc/line-methods.json); a LayeredNetwork
+        // takes every name but the flat-Network qnsolver ones
         std::vector<std::string> m;
-        m.push_back("default");
-        m.push_back("lqns");
-        m.push_back("srvn");
-        m.push_back("exactmva");
-        m.push_back("srvn.exactmva");
-        m.push_back("sim");
-        m.push_back("lqsim");
-        m.push_back("lqns.default");
+        for (const std::string& name : ::line::method_registry::methods("LQNS")) {
+            if (name != "qns" && name.rfind("qns.", 0) != 0) {
+                m.push_back(name);
+            }
+        }
         return m;
     }
 
@@ -285,7 +382,7 @@ public:
                     std::fprintf(stderr, "SolverLQNS: %s\n", rep.dropped[i].c_str());
 
             if (opt_.remote) run_remote(modelfile, resultfile);
-            else run_local(modelfile);
+            else run_local(modelfile, resultfile);
 
             line::util::LineConsole::step("parsing the lqns XML results");
             parse_lqxo(resultfile);
@@ -302,8 +399,8 @@ public:
     /**
      * The six measures on the element index space.
      *
-     * Port of getEnsembleAvg.m, including the host-multiplicity rescaling of
-     * the utilization column.
+     * Port of getEnsembleAvg.m, including the reachable-multiplicity rescaling
+     * of the utilization column.
      */
     LqnsSolution<T> get_ensemble_avg() {
         run_analyzer_once();
@@ -319,19 +416,21 @@ public:
                 d[i] = true;
             }
         };
-        // Both lqns and SolverLN report the processor utilization summed over
-        // the host's servers, so no rescaling applies; the entry rows were
-        // aggregated over the activity graph by aggregate_entry_procutil.
+        // lqns sums the processor utilization over the host's busy servers; it is
+        // divided by the servers the work can reach (host_reach_mult), the divisor
+        // of SolverLN and SolverLDES, so the three Util columns agree (P150). The
+        // entry rows were aggregated over the activity graph by aggregate_entry_procutil.
         fill(s.QN, s.defined_Q, raw_.util);
         fill(s.UN, s.defined_U, raw_.procutil);
+        for (std::size_t i = 1; i <= n; ++i)
+            if (s.defined_U[i]) s.UN[i] = s.UN[i] / num_traits<T>::from_double(sn_.host_reach_mult(i));
         fill(s.RN, s.defined_R, raw_.phase1svct);
         fill(s.TN, s.defined_T, raw_.tput);
-        // lqns computes neither a residence time nor an arrival rate per
-        // element; leaving them undefined is the whole of the claim.
+        // ResidT is derived from the .lqxo by compute_residt; lqns computes no
+        // arrival rate per element, so that column stays undefined.
+        fill(s.WN, s.defined_W, raw_.residt);
         s.AN.assign(n + 1, num_traits<T>::from_int(0));
-        s.WN.assign(n + 1, num_traits<T>::from_int(0));
         s.defined_A.assign(n + 1, false);
-        s.defined_W.assign(n + 1, false);
         return s;
     }
 
@@ -381,7 +480,7 @@ private:
             if (!ms.empty()) a.push_back(ms);
         }
         if (opt_.method == "srvn" || opt_.method == "srvn.exactmva") a.push_back("-Playering=srvn");
-        if (opt_.method == "exactmva" || opt_.method == "srvn.exactmva") a.push_back("-Pmva=exact");
+        if (opt_.method == "exactmva" || opt_.method == "srvn.exactmva") a.push_back("-Pmva=exact-mva");  // lqns 6.2 rejects "exact"
         if (sim && opt_.samples > 0) {
             char buf[32];
             std::snprintf(buf, sizeof(buf), "%.0f", opt_.samples);
@@ -397,7 +496,7 @@ private:
         return a;
     }
 
-    void run_local(const std::string& modelfile) const {
+    void run_local(const std::string& modelfile, const std::string& resultfile) const {
         const std::vector<std::string> argv = build_argv(modelfile);
         if (opt_.verbose) {
             std::string cmd;
@@ -405,15 +504,23 @@ private:
             std::fprintf(stderr, "SolverLQNS command: %s\n", cmd.c_str());
         }
         line::util::LineConsole::step("running the lqns binary as a subprocess");
-        const util::ProcResult r = util::capture(argv, opt_.timeout_seconds);
+        const util::ProcResult r = util::capture(argv, opt_.timeout_seconds, true);
         if (r.timedOut)
-            throw Error("SolverLQNS: " + argv[0] + " did not finish within " +
+            throw ExternalError(ErrorKind{"LQNS"}, "SolverLQNS: " + argv[0] + " did not finish within " +
                         std::to_string(opt_.timeout_seconds) + "s and was killed");
         if (r.exitCode < 0)
-            throw UnsupportedError("SolverLQNS: could not run '" + argv[0] +
+            throw UnsupportedError(ErrorKind{"LQNS"}, "SolverLQNS: could not run '" + argv[0] +
                                    "'; LINE ships no LQNS binary, so it must be installed and on "
                                    "the system path");
         if (opt_.verbose && !r.out.empty()) std::fprintf(stderr, "%s", r.out.c_str());
+        // a model lqns rejects leaves no .lqxo; carry its own message instead of the reader's missing-file one
+        struct stat st;
+        if (r.exitCode != 0 || ::stat(resultfile.c_str(), &st) != 0) {
+            std::string out = r.out;
+            while (!out.empty() && (out.back() == '\n' || out.back() == ' ')) out.pop_back();
+            throw ExternalError(ErrorKind{"LQNS"}, "SolverLQNS: the LQNS binary (exit status " + std::to_string(r.exitCode) +
+                                ") produced no results for this model. Its output was:\n" + out);
+        }
     }
 
     /**
@@ -427,7 +534,7 @@ private:
         std::string content;
         {
             std::ifstream in(modelfile.c_str());
-            if (!in) throw Error("SolverLQNS: cannot read the model it just wrote: " + modelfile);
+            if (!in) throw ExternalError(ErrorKind{"LQNS"}, "SolverLQNS: cannot read the model it just wrote: " + modelfile);
             content.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
         }
         const bool sim = is_stochastic_method(opt_.method);
@@ -458,26 +565,26 @@ private:
             (opt_.timeout_seconds > 0 ? opt_.timeout_seconds : 300) * 1000;
         const http::Response resp = http::post_json(url, req.dump(), timeout_ms);
         if (resp.status < 200 || resp.status >= 300)
-            throw Error("SolverLQNS: remote LQNS at " + url + " returned HTTP " +
+            throw ExternalError(ErrorKind{"LQNS"}, "SolverLQNS: remote LQNS at " + url + " returned HTTP " +
                         std::to_string(resp.status) + ": " + resp.body);
         nlohmann::json out;
         try {
             out = nlohmann::json::parse(resp.body);
         } catch (const std::exception& e) {
-            throw Error(std::string("SolverLQNS: remote LQNS returned a body that is not JSON: ") +
+            throw ExternalError(ErrorKind{"LQNS"}, std::string("SolverLQNS: remote LQNS returned a body that is not JSON: ") +
                         e.what());
         }
         const std::string status = out.value("status", std::string());
         if (status == "error" || status == "failed")
-            throw Error("SolverLQNS: remote solver returned an error: " +
+            throw ExternalError(ErrorKind{"LQNS"}, "SolverLQNS: remote solver returned an error: " +
                         out.value("error", std::string("unknown error")));
         std::string lqxo;
         if (out.contains("raw_output") && out["raw_output"].is_object())
             lqxo = out["raw_output"].value("lqxo", std::string());
         if (lqxo.empty())
-            throw Error("SolverLQNS: remote solver did not return an LQXO document");
+            throw ExternalError(ErrorKind{"LQNS"}, "SolverLQNS: remote solver did not return an LQXO document");
         std::ofstream f(resultfile.c_str());
-        if (!f) throw Error("SolverLQNS: cannot write the remote result to " + resultfile);
+        if (!f) throw ExternalError(ErrorKind{"LQNS"}, "SolverLQNS: cannot write the remote result to " + resultfile);
         f << lqxo;
     }
 
@@ -536,13 +643,15 @@ private:
         raw_.tput.assign(n + 1, nan);
         raw_.procwaiting.assign(n + 1, nan);
         raw_.procutil.assign(n + 1, nan);
+        raw_.residvisit.assign(n + 1, nan);
+        raw_.residt.assign(n + 1, nan);
         raw_.callwaiting.assign(sn_.ncalls + 1, nan);
 
         std::unique_ptr<xml::Element> doc;
         try {
             doc = xml::parse_file(resultfile);
         } catch (const Error&) {
-            throw Error(
+            throw ExternalError(ErrorKind{"LQNS"},
                 "SolverLQNS: no readable result at " + resultfile +
                 "; the binary ran but wrote no .lqxo, which is what it does when it rejects the "
                 "model (run with verbose to see its diagnostics)");
@@ -613,6 +722,50 @@ private:
 
         aggregate_entry_procutil();
         aggregate_entry_svct();
+        compute_residt();
+    }
+
+    /**
+     * Residence time, on SolverLN's definition (its residt).
+     *
+     * The time an activity holds its host per cycle of its task: one
+     * execution's host-demand-mean + proc-waiting (no think time, as in
+     * SolverLN) weighted by the executions per task cycle X_a/X_t, and for a task the sum over its
+     * activities. lqns reports no such column, but the .lqxo carries every term
+     * of it. A task lqns never invoked (X_t = 0) holds its host for no time.
+     * Entries and processors have no ResidT in any solver and stay NaN, as does
+     * any row with a term unreported.
+     */
+    void compute_residt() {
+        const std::size_t n = sn_.nidx;
+        for (std::size_t a = 1; a <= sn_.nacts; ++a) {
+            const std::size_t aidx = sn_.ashift + a;
+            if (aidx > n || aidx >= sn_.parent.size()) continue;
+            const std::size_t tidx = sn_.parent[aidx];
+            if (tidx == 0 || tidx > n) continue;
+            const double xa = raw_.tput[aidx];
+            const double xt = raw_.tput[tidx];
+            const double rv = raw_.residvisit[aidx];
+            if (std::isnan(rv) || std::isnan(xa) || std::isnan(xt)) continue;
+            raw_.residt[aidx] = xt > lang::GlobalConstants::FineTol ? xa / xt * rv : 0.0;
+        }
+        for (std::size_t t = 1; t <= sn_.ntasks; ++t) {
+            const std::size_t tidx = sn_.tshift + t;
+            double sum = 0.0;
+            bool any = false;
+            bool complete = true;
+            for (std::size_t a = 1; a <= sn_.nacts; ++a) {
+                const std::size_t aidx = sn_.ashift + a;
+                if (aidx >= sn_.parent.size() || sn_.parent[aidx] != tidx) continue;
+                any = true;
+                if (std::isnan(raw_.residt[aidx])) {
+                    complete = false;
+                    break;
+                }
+                sum += raw_.residt[aidx];
+            }
+            if (any && complete) raw_.residt[tidx] = sum;
+        }
     }
 
     /**
@@ -707,6 +860,17 @@ private:
             raw_.util[aidx] = detail::attr_num(r, "utilization");
             raw_.phase1svct[aidx] = detail::attr_num(r, "service-time");
             raw_.procwaiting[aidx] = detail::attr_num(r, "proc-waiting");
+            // Host residence of one execution: its demand plus the wait for the
+            // host. proc-waiting is a part of service-time, so one that is
+            // negative or exceeds it is not a measurement: lqns 6.2.31 writes
+            // uninitialised values there for some phase activities (6.96e+252 in
+            // its own 76-distributions model, 1.44e+161 in 94-5101-a2-q2b1) while
+            // service-time stays sane. Such a row reports NaN.
+            const double pw = raw_.procwaiting[aidx];
+            const double st = raw_.phase1svct[aidx];
+            raw_.residvisit[aidx] = (pw < 0 || (!std::isnan(st) && pw > st))
+                                        ? detail::nan_value()
+                                        : detail::attr_num(ae, "host-demand-mean") + pw;
             const double t = detail::attr_num(r, "throughput");
             // Each phase executes once per entry invocation, so an omitted
             // throughput there IS the entry's; filling it with zero would say

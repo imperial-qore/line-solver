@@ -4,6 +4,7 @@
  */
 package jline.solvers.nc.handlers;
 
+import jline.io.ErrorId;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -106,28 +107,28 @@ public final class Solver_nc_jointmarg {
     private static void checkSupported(NetworkStruct sn, Matrix Nchain) {
         for (int c = 0; c < Nchain.getNumRows() * Nchain.getNumCols(); c++) {
             if (!Double.isFinite(Nchain.get(c))) {
-                line_error("Solver_nc_jointmarg", "getProbSysMarg requires a closed model: the joint law of the "
+                line_error(ErrorId.unsupported("OpenClass"), "Solver_nc_jointmarg", "getProbSysMarg requires a closed model: the joint law of the "
                         + "total queue lengths is not defined when a class has an infinite population.");
             }
         }
         for (int k = 0; k < sn.njobs.getNumRows() * sn.njobs.getNumCols(); k++) {
             if (Utils.isInf(sn.njobs.get(k))) {
-                line_error("Solver_nc_jointmarg", "getProbSysMarg requires a closed model: the joint law of the "
+                line_error(ErrorId.unsupported("OpenClass"), "Solver_nc_jointmarg", "getProbSysMarg requires a closed model: the joint law of the "
                         + "total queue lengths is not defined when a class has an infinite population.");
             }
         }
         if (sn.lldscaling != null && !sn.lldscaling.isEmpty()) {
-            line_error("Solver_nc_jointmarg", "getProbSysMarg does not support load-dependent stations "
+            line_error(ErrorId.unsupported("LoadDependence"), "Solver_nc_jointmarg", "getProbSysMarg does not support load-dependent stations "
                     + "(sn.lldscaling is set): the permanent identity supplies exactly one n_i! per queueing station.");
         }
         if (sn.cdscaling != null && sn.cdscaling.size() > 0) {
-            line_error("Solver_nc_jointmarg", "getProbSysMarg does not support class-dependent scaling "
+            line_error(ErrorId.unsupported("ClassDependence"), "Solver_nc_jointmarg", "getProbSysMarg does not support class-dependent scaling "
                     + "(sn.cdscaling is set).");
         }
         for (int ist = 0; ist < sn.nstations; ist++) {
             double c = sn.nservers.get(ist);
             if (!Utils.isInf(c) && c > 1) {
-                line_error("Solver_nc_jointmarg", "getProbSysMarg does not support the multiserver station "
+                line_error(ErrorId.unsupported("MultiServer"), "Solver_nc_jointmarg", "getProbSysMarg does not support the multiserver station "
                         + (ist + 1) + " (" + (int) c + " servers): the permanent identity supplies exactly one n_i! "
                         + "per queueing station.");
             }

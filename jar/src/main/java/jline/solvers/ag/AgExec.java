@@ -4,6 +4,7 @@
  */
 package jline.solvers.ag;
 
+import jline.io.ErrorId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Callable;
@@ -100,11 +101,11 @@ public final class AgExec implements AutoCloseable {
             }
             return new AgExec(mode, null, ws);
         }
-        // "threads" was this backend's name until 2026-08-19. Name the rename
+        // "threads" is the retired name of the parallel backend. Name the rename
         // rather than reporting a backend that still exists as unknown.
         String hint = "threads".equals(mode)
                 ? " ('threads' was renamed to 'parallel', alias 'para')" : "";
-        line_error("AgExec", "Unknown AG execution backend '" + mode
+        line_error(ErrorId.input("Option"), "AgExec", "Unknown AG execution backend '" + mode
                 + "'. Use 'serial', 'parallel' (alias 'para') or 'cluster'." + hint);
         return null;
     }

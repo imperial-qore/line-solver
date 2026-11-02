@@ -119,15 +119,10 @@ public final class Solver_mam_transient_qbd {
         // and every other solver that reads this field says so:
         // Solver_ctmc_analyzer, Ctmc_avg_from_pi, Solver_ssa_analyzer_parallel
         // and Solver_nc_dt_analyzer all pair the isInfinite test with
-        // `< Integer.MAX_VALUE`. This handler tested isInfinite ALONE, so an
-        // ordinary uncapped Queue took the FINITE branch with
-        // Ncap = 2147483647 and the loop below ran over two billion levels for
-        // every quadrature node -- not slow, effectively non-terminating.
-        // `jline.examples.java.basic.OpenExamples.mam_transient_mapmap1` is
-        // exactly that model, and it is why ExampleRunnerBasicTest's 20-minute
-        // guard fired on 2026-09-11, twice, on an otherwise green run. Its
-        // python twin computes the same example in 46 s because `sn.cap` there
-        // is a true `inf` and the OPEN branch answers it.
+        // `< Integer.MAX_VALUE`. Do not test isInfinite ALONE: an ordinary
+        // uncapped Queue would then take the FINITE branch with
+        // Ncap = 2147483647 and the loop below would run over two billion
+        // levels for every quadrature node, effectively non-terminating.
         boolean isFinite = !Double.isInfinite(bufCap) && bufCap < Integer.MAX_VALUE;
 
         double tStart = options.timespan[0];

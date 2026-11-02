@@ -279,7 +279,7 @@ def pfqn_ls(L: np.ndarray, N: np.ndarray, Z: np.ndarray = None,
         # Generate samples
         try:
             samples = multivariate_normal.rvs(mean=x0, cov=iA, size=I)
-        except Exception:
+        except ValueError:  # covariance not PSD (LinAlgError subclasses ValueError)
             return np.nan, np.nan
         # rvs drops the trailing axis whenever the mean is one-dimensional, which
         # is every two-station model here; atleast_2d then reads the I draws as
@@ -314,7 +314,7 @@ def pfqn_ls(L: np.ndarray, N: np.ndarray, Z: np.ndarray = None,
 
         try:
             samples = multivariate_normal.rvs(mean=x0, cov=iA, size=I)
-        except Exception:
+        except ValueError:  # covariance not PSD (LinAlgError subclasses ValueError)
             return np.nan, np.nan
         samples = np.asarray(samples, dtype=float).reshape(I, x0.size)
 

@@ -38,50 +38,34 @@ for lvl = 1:length(itemcap)
 end
 section.appendChild(capNode);
 
-% Parameter 3: matrix (Object[] of Float[]) - Cache transition matrix
-% For LRU: items always move to level 0 (front) on hit
-% For FIFO/RR: items stay at their current level (identity matrix)
+% Parameter 3: matrix (Object[] of Float[]) - list-to-list promotion on a hit
+% Read from the access graph (accost) for EVERY policy. Writing the identity for
+% non-LRU policies pinned RR and FIFO hits to their list, so RR(1,2) never
+% promoted anything (JMT hit ratio 0.20 against CTMC 0.60).
+nLevels = length(itemcap);
+% One predicate with jmtMethodRefusal, so SolverJMT.supports and the run agree.
+[promo, promoReason] = jmtCachePromotion(sn, ind);
+if ~isempty(promoReason)
+    line_error('LINE:unsupported:Cache', mfilename, promoReason);
+end
 matrixNode = simDoc.createElement('parameter');
 matrixNode.setAttribute('array', 'true');
 matrixNode.setAttribute('classPath', 'java.lang.Object');
 matrixNode.setAttribute('name', 'matrix');
-nLevels = length(itemcap);
 for lvl1 = 1:nLevels
     rowNode = simDoc.createElement('subParameter');
     rowNode.setAttribute('array', 'true');
     rowNode.setAttribute('classPath', 'java.lang.Float');
     rowNode.setAttribute('name', 'row');
+    % JMT draws u ~ U(0,1) and takes the FIRST list l2 with u < cell(l1,l2),
+    % so a row is written as its cumulative distribution, not its pmf.
+    cum = min(cumsum(promo(lvl1,:)), 1.0);
     for lvl2 = 1:nLevels
         cellNode = simDoc.createElement('subParameter');
         cellNode.setAttribute('classPath', 'java.lang.Float');
         cellNode.setAttribute('name', 'cell');
         valNode = simDoc.createElement('value');
-        % For LRU, items move to next level on hit (climb up)
-        % Hit at list i -> move to list i+1; hit at last list -> stay
-        % For other policies, use identity matrix (stay in place)
-        if nodeparam.replacestrat == ReplacementStrategy.LRU
-            if lvl1 < nLevels  % not the last list
-                % Move to next level (lvl1+1)
-                if lvl2 == lvl1 + 1
-                    valNode.appendChild(simDoc.createTextNode('1.0'));
-                else
-                    valNode.appendChild(simDoc.createTextNode('0.0'));
-                end
-            else  % last list: stay in place
-                if lvl2 == nLevels
-                    valNode.appendChild(simDoc.createTextNode('1.0'));
-                else
-                    valNode.appendChild(simDoc.createTextNode('0.0'));
-                end
-            end
-        else
-            % FIFO, RR: identity matrix
-            if lvl1 == lvl2
-                valNode.appendChild(simDoc.createTextNode('1.0'));
-            else
-                valNode.appendChild(simDoc.createTextNode('0.0'));
-            end
-        end
+        valNode.appendChild(simDoc.createTextNode(sprintf('%.12g', cum(lvl2))));
         cellNode.appendChild(valNode);
         rowNode.appendChild(cellNode);
     end
@@ -162,8 +146,11 @@ switch nodeparam.replacestrat
         % Random Replacement maps to RandomCache in JMT
         replaceNode.setAttribute('classPath', 'jmt.engine.NetStrategies.CacheStrategies.RandomCache');
     otherwise
-        % Default to LRU
-        replaceNode.setAttribute('classPath', 'jmt.engine.NetStrategies.CacheStrategies.LRUCache');
+        % HLRU, QLRU, ...: JMT has LRU, FIFO and random replacement only, and
+        % exporting another policy as LRU would solve a different model
+        line_error('LINE:unsupported:Cache', mfilename, sprintf(['Cache "%s" uses replacement policy %s, which ' ...
+            'the JMT Cache section cannot express (it has LRU, FIFO and random replacement). Use SSA, LDES ' ...
+            'or CTMC.'], sn.nodenames{ind}, ReplacementStrategy.toText(nodeparam.replacestrat)));
 end
 section.appendChild(replaceNode);
 
@@ -239,7 +226,7 @@ for r = 1:K
             % different model. Refuse by name instead.
             pmfr = distrib.evalPMF(1:cacheNode.items.nitems);
             if any(abs(pmfr(:)' - 1/numel(pmfr)) > GlobalConstants.CoarseTol)
-                line_error(mfilename, sprintf(['Cache "%s" gives class "%s" a non-uniform ' ...
+                line_error('LINE:unsupported:Cache', mfilename, sprintf(['Cache "%s" gives class "%s" a non-uniform ' ...
                     'DiscreteSampler popularity, which JMT cannot express: its Cache section ' ...
                     'takes a parametric popularity (Zipf or uniform) and has no empirical ' ...
                     'discrete form, so this would be exported as a uniform draw over all %d ' ...
@@ -273,13 +260,17 @@ for r = 1:K
             maxNode.appendChild(valNode);
             subParNode.appendChild(maxNode);
         else
-            % Fallback: use null for unsupported distributions
-            % JMT doesn't have a generic empirical discrete distribution
-            subParNode.setAttribute('classPath', 'jmt.engine.random.discrete.DiscreteDistribution');
-            subParNode.setAttribute('name', 'null');
-            valNode = simDoc.createElement('value');
-            valNode.appendChild(simDoc.createTextNode('null'));
-            subParNode.appendChild(valNode);
+            % A null popularity on a class that READS makes JMT abort mid-run
+            % ("Cannot find the corresponding DiscreteDistribution popularity"),
+            % and JMT has no generic empirical discrete law: refuse by name
+            if isempty(distrib)
+                dname = 'missing';
+            else
+                dname = class(distrib);
+            end
+            line_error('LINE:unsupported:Cache', mfilename, sprintf(['Cache "%s" gives class "%s" a %s ' ...
+                'popularity; the JMT Cache section takes Zipf or a uniform popularity only. Use SSA, LDES, ' ...
+                'CTMC, MVA or NC.'], cacheNode.name, sn.classnames{r}, dname));
         end
     end
     popNode.appendChild(subParNode);

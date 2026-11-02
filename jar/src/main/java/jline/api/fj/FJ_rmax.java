@@ -7,6 +7,8 @@ package jline.api.fj;
 
 import jline.util.Maths;
 
+import jline.io.ErrorId;
+import jline.io.LineNumericalException;
 public final class FJ_rmax {
     private FJ_rmax() {}
 
@@ -20,7 +22,7 @@ public final class FJ_rmax {
 
         double rho = lambda / mu;
         if (rho >= 1.0) {
-            throw new IllegalArgumentException(
+            throw new LineNumericalException(ErrorId.numerical("Instability"),
                     "System is unstable: rho = lambda/mu = " + String.format("%.4f", rho)
                             + " >= 1. Require lambda < mu.");
         }
@@ -45,7 +47,7 @@ public final class FJ_rmax {
         double meanService = (double) k / mu;
         double rho = lambda * meanService;
         if (rho >= 1.0) {
-            throw new IllegalArgumentException("System is unstable: rho = " + String.format("%.4f", rho) + " >= 1.");
+            throw new LineNumericalException(ErrorId.numerical("Instability"), "System is unstable: rho = " + String.format("%.4f", rho) + " >= 1.");
         }
 
         double cv2 = 1.0 / k;

@@ -114,7 +114,8 @@ struct SjnResult {
  */
 class SjnStarvationError : public NumericError {
 public:
-    explicit SjnStarvationError(const std::string& what) : NumericError(what) {}
+    explicit SjnStarvationError(const std::string& what)
+        : NumericError(ErrorKind{"SjnStarvation"}, what) {}
 };
 
 namespace detail {
@@ -345,7 +346,7 @@ struct SjnStationResult {
 
 /** `m` is 0-based here; the message reports the reference's 1-based index. */
 inline NumericError sjn_singular(std::size_t m) {
-    return NumericError(
+    return NumericError(ErrorKind{"Instability"},
         "pfqn_sjn: the SJN recursion at station " + std::to_string(m + 1) +
         " has no solution: the work brought by jobs no longer than the tagged one saturates the "
         "server, at which point long jobs starve and the arrival theorem no longer holds. Reduce "
@@ -432,7 +433,7 @@ inline SjnStationResult sjn_station(std::size_t m, std::size_t r, const SjnGrid&
         b = 0.0;
         c = 0.0;
     } else if (slope < 0.0) {
-        throw NumericError("pfqn_sjn: the conditional waiting time at SJN station " +
+        throw NumericError(ErrorKind{"Instability"}, "pfqn_sjn: the conditional waiting time at SJN station " +
                            std::to_string(m + 1) +
                            " decreases in the job size, which the discipline forbids: the "
                            "recursion has become numerically unstable");
@@ -527,7 +528,7 @@ inline SjnCapResult sjn_cap(Matrix<double>& C, const Matrix<double>& L,
             while (rho_at(m, Wq, hi) > umax) {
                 hi *= 2.0;
                 if (hi > 1e12)
-                    throw NumericError(
+                    throw NumericError(ErrorKind{"Instability"},
                         "pfqn_sjn: station " + std::to_string(m + 1) +
                         " cannot be brought under the utilization cap by any waiting time: its "
                         "service demands alone saturate it at this population");
@@ -546,7 +547,7 @@ inline SjnCapResult sjn_cap(Matrix<double>& C, const Matrix<double>& L,
         }
         if (!viol) return out;
     }
-    throw NumericError("pfqn_sjn: the utilization cap did not settle across the SJN stations");
+    throw NumericError(ErrorKind{"NonConvergence"}, "pfqn_sjn: the utilization cap did not settle across the SJN stations");
 }
 
 /** Normalised arguments, the reference's sjn_args. */

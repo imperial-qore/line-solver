@@ -1,5 +1,7 @@
 package jline.solvers.ctmc.handlers;
 
+import jline.io.LineInputException;
+import jline.io.ErrorId;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -44,6 +46,11 @@ public class Solver_ctmc {
     }
 
     public static ResultCTMC solver_ctmc(NetworkStruct snIn, SolverOptions options) {
+        // One body with supportsModelMethod (MATLAB solver_ctmc.m), so the report and this run cannot differ.
+        String stateWhy = jline.solvers.ctmc.CtmcStateSupports.reason(snIn, "SolverCTMC");
+        if (!stateWhy.isEmpty()) {
+            throw new jline.io.LineUnsupportedException(ErrorId.unsupported("Structure"), stateWhy);
+        }
         // Heterogeneous server pools: per-pool phase blocks and the bookkeeping the state handlers read
         // (Solver_ctmc_pools); a private copy, so snIn is left untouched.
         NetworkStruct sn = Solver_ctmc_pools.apply(snIn);
@@ -106,7 +113,7 @@ public class Solver_ctmc {
             stateSpaceHashed = ssgResult.getStateSpaceHashed();
             sn = ssgResult.getSn();
         } else {
-            throw new IllegalArgumentException("Unknown state space generation method: " + options.config.state_space_gen);
+            throw new LineInputException(ErrorId.input("Option"), "Unknown state space generation method: " + options.config.state_space_gen);
         }
 
         // see _kb/06-solver-catalog.md for rationale
@@ -282,16 +289,14 @@ public class Solver_ctmc {
                                     continue;
                                 }
 
-                                double outprob_ip;
-                                try {
-                                    outprob_ip = outprob_p.get(ip);
-                                } catch (Exception e) {
-                                    continue;
-                                }
+                                double outprob_ip = outprob_p.get(ip);
 
                                 if (node_p + 1 != local) {
                                     if (new_state_p.get(ip) != -1.0) {
-                                        if (sn.isstatedep.get(node_a, 2) != 0.0) {
+                                        // per synchronization, not per node: a node may route one class
+                                        // state-dependently and another by probability (no probFun then)
+                                        if (sn.isstatedep.get(node_a, 2) != 0.0
+                                                && syncA.passive.get(0).getProbFun() != null) {
                                             MatrixCell newStateCell = new MatrixCell(stateCell);
                                             int statefulNodeA = (int) sn.nodeToStateful.get(node_a);
                                             int statefulNodeP = (int) sn.nodeToStateful.get(node_p);

@@ -53,14 +53,14 @@ NcSolution<T> solver_nc_sdr(const qn::NetworkStruct<T>& sn, const NcSolverOption
     const std::vector<double> njobs = sn.njobs();
     for (std::size_t r = 0; r < K; ++r)
         if (std::isinf(njobs[r]))
-            throw UnsupportedError("solver_nc_sdr: state-dependent routing is defined for closed "
+            throw UnsupportedError(ErrorKind{"OpenClass"}, "solver_nc_sdr: state-dependent routing is defined for closed "
                                    "networks only; the model has an open class");
     if (sn.nchains != K)
-        throw UnsupportedError("solver_nc_sdr: state-dependent routing does not support class "
+        throw UnsupportedError(ErrorKind{"ClassSwitch"}, "solver_nc_sdr: state-dependent routing does not support class "
                                "switching; the product form of Krzesinski (1987) is stated over "
                                "closed chains whose customers keep their class");
     if (sn.stateful_nodes.size() != M)
-        throw UnsupportedError("solver_nc_sdr: state-dependent routing requires every stateful "
+        throw UnsupportedError(ErrorKind{"Topology"}, "solver_nc_sdr: state-dependent routing requires every stateful "
                                "node to be a station; the product form is over queue lengths, and "
                                "a stateless node holds none");
 
@@ -105,7 +105,7 @@ NcSolution<T> solver_nc_sdr(const qn::NetworkStruct<T>& sn, const NcSolverOption
                     ref = S(i, r);
                     haveRef = true;
                 } else if (!(ref == S(i, r))) {
-                    throw UnsupportedError("solver_nc_sdr: station '" + sn.stations[i].name +
+                    throw UnsupportedError(ErrorKind{"ProductForm"}, "solver_nc_sdr: station '" + sn.stations[i].name +
                                            "' is FCFS with chain-dependent service times, which "
                                            "has no BCMP product form; use PS, LCFSPR or INF, or "
                                            "equalize the service times");

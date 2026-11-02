@@ -4,6 +4,7 @@
  */
 package jline.solvers.mam.handlers;
 
+import jline.io.ErrorId;
 import jline.api.mam.Map_mean;
 import jline.api.mam.Map_pie;
 import jline.io.InputOutput;
@@ -23,14 +24,14 @@ public final class Solver_mam_ldqbd_transient {
         int K = sn.nclasses;
 
         if (K != 1) {
-            InputOutput.line_error(InputOutput.mfilename(new Object() {}),
+            InputOutput.line_error(ErrorId.unsupported("MultiClass"), InputOutput.mfilename(new Object() {}),
                     "Transient QBD method requires a single-class model.");
             return emptyTransientResult(M, K);
         }
 
         double N = sn.njobs.get(0, 0);
         if (!Double.isInfinite(N)) {
-            InputOutput.line_error(InputOutput.mfilename(new Object() {}),
+            InputOutput.line_error(ErrorId.unsupported("ClosedClass"), InputOutput.mfilename(new Object() {}),
                     "Transient QBD method requires an open model.");
             return emptyTransientResult(M, K);
         }

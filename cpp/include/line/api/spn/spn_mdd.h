@@ -18,15 +18,11 @@
  * PHASE LEVELS hold the phase the running server of a multi-phase mode
  * occupies, one per such mode.
  *
- * ONE LEVEL PER PLACE, NOT PER (PLACE, CLASS). The other three codebases carry
- * (nnodes x nclasses) arc matrices and so give a multiclass net P*R place
- * levels. This port reads `NetworkStruct::transparam`, whose enabling, firing
- * and inhibiting arcs are per (mode, NODE) with no class dimension -- which is
- * also how `state_events.h` evaluates them, summing the marking over classes
- * before every test. A multiclass net is therefore REJECTED here rather than
- * silently collapsed onto class-aggregated levels: the aggregation would be a
- * different model, not an approximation of this one. Single-class nets, which
- * is what an SPN normally is, agree level for level with the other codebases.
+ * ONE LEVEL PER (PLACE, CLASS), place-major, as in the reference: level
+ * l = pp * R + k holds the class-k tokens of place pp, and the arcs are read per
+ * class off `TransitionParam::enabling / inhibiting / firing`. A single-class
+ * net has one level per place and agrees level for level with the other
+ * codebases; a multiclass net gets its P*R levels here too.
  *
  * The rate structure factorises exactly under single-server firing semantics: a
  * mode fires at a constant rate whenever every input level holds its enabling
@@ -55,15 +51,23 @@
  * level, because the enabling degree min_l floor(m(l)/enab(l)) is otherwise not
  * a product of per-level terms.
  *
- * The initial marking comes from the reference station of each closed class
- * (`SpnOptions::init` overrides it): unlike the object-graph codebases, a
- * NetworkStruct carries no per-place state to read instead.
+ * The initial marking is read, in the reference's order, from the declared
+ * per-place state (`NetworkStruct::initmarking`, `Place.setState`) when any
+ * place declares a token, else from the reference station of each closed class;
+ * `SpnOptions::init` overrides both.
+ *
+ * The entry law `pie` of a phase-type mode is derived from its (D0, D1) pair
+ * (`mdd_entry_law`), which is what the reference's `firingpie` holds for every
+ * law refreshPetriNetNodes builds; this struct carries no separate firingpie to
+ * override it with.
  */
 
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdio>
 #include <limits>
+#include <map>
 #include <set>
 #include <string>
 #include <vector>
@@ -109,6 +113,9 @@ struct SpnInfo {
     /** 1-based node indices of the places. */
     std::vector<std::size_t> places;
     std::vector<std::string> placenames;
+    std::vector<std::string> classnames;
+    /** R, the stride of the place-major place levels (level l = pp * R + k). */
+    std::size_t nclasses = 1;
     /** 1 for a place level, 2 for a phase level. */
     std::vector<int> levelkind;
     std::vector<std::string> levelname;
@@ -140,10 +147,12 @@ struct SpnResult {
 struct SpnOptions {
     /** Per-place-level token bound; empty infers it from a place invariant. */
     std::vector<double> bound;
-    /** Initial marking per place level; empty takes it from the reference stations. */
+    /** Initial marking per place level (P * R, place-major); empty reads the model. */
     std::vector<double> init;
     /** "exact" (default) or "resume". */
     std::string phmemory = "exact";
+    /** Print the level and state counts, as the reference's options.verbose does. */
+    bool verbose = false;
     /**
      * Build the Kronecker rate descriptor (default true). Pass false for the
      * MDD-rec route, which reads only the reachable set: the restrictions that
@@ -395,19 +404,6 @@ SpnResult<T> spn_mdd(const qn::NetworkStruct<T>& sn, const SpnOptions& options =
     const T zero = num_traits<T>::from_int(0), one = num_traits<T>::from_int(1);
     const double inf = std::numeric_limits<double>::infinity();
 
-    // ONE LEVEL PER PLACE is the decomposition this translation is built on
-    // (see the header comment), so a COLOURED net -- whose level would have to
-    // be a (place, class) pair -- has no descriptor here. The struct does carry
-    // the class dimension since 2026-08-12; what is missing is the per-(place,
-    // class) level, and the refusal names that rather than the storage.
-    if (sn.nclasses > 1)
-        throw UnsupportedError(
-            "spn_mdd: the net has " + std::to_string(sn.nclasses) +
-            " classes, and this translation puts ONE LEVEL PER PLACE; a coloured net needs a "
-            "level per (place, class) pair, whose Kronecker descriptor is not the one built "
-            "here. Solve the single-class net, or use SolverCTMC / SolverLDES, which evaluate "
-            "the per-class arcs directly.");
-
     std::vector<std::size_t> places, transitions;
     for (std::size_t i = 1; i <= sn.nodes.size(); ++i) {
         if (sn.nodes[i - 1].nodetype == lang::NodeType::Place) places.push_back(i);
@@ -416,7 +412,8 @@ SpnResult<T> spn_mdd(const qn::NetworkStruct<T>& sn, const SpnOptions& options =
     if (places.empty() || transitions.empty())
         throw InputError("spn_mdd: the model holds no Place or no Transition node");
     const std::size_t P = places.size();
-    const std::size_t L = P;  // one level per place; see the header comment
+    const std::size_t R = sn.nclasses;
+    const std::size_t L = P * R;  // place levels, place-major: l = pp * R + k
 
     // ---- collect the (transition, mode) pairs
     std::vector<SpnMode<T>> md;
@@ -428,12 +425,12 @@ SpnResult<T> spn_mdd(const qn::NetworkStruct<T>& sn, const SpnOptions& options =
         const qn::TransitionParam<T>& tp = it->second;
         for (std::size_t m = 0; m < tp.nmodes; ++m) {
             if (m < tp.timing.size() && tp.timing[m] == lang::TimingStrategy::IMMEDIATE)
-                throw UnsupportedError("spn_mdd: mode " + std::to_string(m + 1) + " of node " +
+                throw UnsupportedError(ErrorKind{"Immediate"}, "spn_mdd: mode " + std::to_string(m + 1) + " of node " +
                                        std::to_string(ind) +
                                        " is IMMEDIATE; vanishing states must be eliminated before "
                                        "the net has a Kronecker rate descriptor");
             if (m < tp.firingdep.size() && tp.firingdep[m] && options.descriptor)
-                throw UnsupportedError("spn_mdd: mode " + std::to_string(m + 1) + " of node " +
+                throw UnsupportedError(ErrorKind{"MarkingDependence"}, "spn_mdd: mode " + std::to_string(m + 1) + " of node " +
                                        std::to_string(ind) +
                                        " has a marking-dependent firing rate; g(marking) is not a "
                                        "product of per-level terms");
@@ -446,16 +443,22 @@ SpnResult<T> spn_mdd(const qn::NetworkStruct<T>& sn, const SpnOptions& options =
             e.enab.assign(L, 0.0);
             e.inhib.assign(L, inf);
             e.fire.assign(L, 0.0);
-            // The net is single class here (refused above), so the class-summed
-            // arc IS the arc; `arc_total` is what says that out loud.
-            const std::vector<T> en_t = qn::TransitionParam<T>::arc_total(tp.enabling, m);
-            const std::vector<T> ih_t = qn::TransitionParam<T>::inhibit_total(tp.inhibiting, m);
-            const std::vector<T> fi_t = qn::TransitionParam<T>::arc_total(tp.firing, m);
+            // the reference's i_arcvec: the per-class arc at (place, class), 0
+            // (max'ed) for enabling and firing, Inf for an absent inhibitor
+            const Matrix<T>* en = m < tp.enabling.size() ? &tp.enabling[m] : nullptr;
+            const Matrix<T>* ih = m < tp.inhibiting.size() ? &tp.inhibiting[m] : nullptr;
+            const Matrix<T>* fi = m < tp.firing.size() ? &tp.firing[m] : nullptr;
             for (std::size_t pp = 0; pp < P; ++pp) {
                 const std::size_t q = places[pp] - 1;  // arcs are indexed by node
-                if (q < en_t.size()) e.enab[pp] = std::max(0.0, num_traits<T>::to_double(en_t[q]));
-                if (q < ih_t.size()) e.inhib[pp] = num_traits<T>::to_double(ih_t[q]);
-                if (q < fi_t.size()) e.fire[pp] = std::max(0.0, num_traits<T>::to_double(fi_t[q]));
+                for (std::size_t k = 0; k < R; ++k) {
+                    const std::size_t l = pp * R + k;
+                    if (en && q < en->rows() && k < en->cols())
+                        e.enab[l] = std::max(0.0, num_traits<T>::to_double((*en)(q, k)));
+                    if (ih && q < ih->rows() && k < ih->cols())
+                        e.inhib[l] = num_traits<T>::to_double((*ih)(q, k));
+                    if (fi && q < fi->rows() && k < fi->cols())
+                        e.fire[l] = std::max(0.0, num_traits<T>::to_double((*fi)(q, k)));
+                }
             }
             const mam::Map<T> proc = lang::dist_to_map(tp.firingproc[m]);
             e.D0 = proc.D0;
@@ -465,7 +468,7 @@ SpnResult<T> spn_mdd(const qn::NetworkStruct<T>& sn, const SpnOptions& options =
             e.srv = m < tp.nmodeservers.size() ? tp.nmodeservers[m] : 1.0;
             if (m < tp.firingdep.size()) e.dep = tp.firingdep[m];
             if (!options.descriptor && e.nph > 1)
-                throw UnsupportedError("spn_mdd: mode " + std::to_string(m + 1) + " of node " +
+                throw UnsupportedError(ErrorKind{"NonExponential"}, "spn_mdd: mode " + std::to_string(m + 1) + " of node " +
                                        std::to_string(ind) +
                                        " has a phase-type firing time; the reachable-set-only "
                                        "mode carries no phase level, and a product-form marking "
@@ -479,7 +482,7 @@ SpnResult<T> spn_mdd(const qn::NetworkStruct<T>& sn, const SpnOptions& options =
         for (std::size_t l = 0; l < L; ++l)
             if (md[e].enab[l] != 0) ++nz;
         if (md[e].srv != 1 && nz > 1)
-            throw UnsupportedError("spn_mdd: mode " + std::to_string(md[e].mode + 1) +
+            throw UnsupportedError(ErrorKind{"MultiServer"}, "spn_mdd: mode " + std::to_string(md[e].mode + 1) +
                                    " of node " + std::to_string(md[e].trans) + " has " +
                                    std::to_string(md[e].srv) + " servers and draws from " +
                                    std::to_string(nz) +
@@ -510,18 +513,35 @@ SpnResult<T> spn_mdd(const qn::NetworkStruct<T>& sn, const SpnOptions& options =
     std::vector<double> init0(L, 0.0);
     if (!options.init.empty()) {
         if (options.init.size() != L)
-            throw InputError("spn_mdd: options.init must hold one token count per place");
+            throw InputError("spn_mdd: options.init must hold one token count per place level");
         init0 = options.init;
     } else {
-        for (std::size_t r = 0; r < sn.classes.size(); ++r) {
-            const double njobs = sn.classes[r].population;
-            if (!std::isfinite(njobs))
-                throw UnsupportedError("spn_mdd: class " + std::to_string(r + 1) +
-                                       " is open; an unbounded token population has no finite "
-                                       "place level");
-            const std::size_t ref_node = sn.station_to_node[sn.classes[r].refstat - 1];
-            for (std::size_t pp = 0; pp < P; ++pp)
-                if (places[pp] == ref_node) init0[pp] += njobs;
+        // the reference's i_initmarking: the declared per-place state first
+        // (node.getState()), the reference-station default when none is set or
+        // every declared count is zero
+        bool anyset = false;
+        for (std::size_t pp = 0; pp < P; ++pp) {
+            const typename std::map<std::size_t, std::vector<T>>::const_iterator it =
+                sn.initmarking.find(places[pp]);
+            if (it == sn.initmarking.end()) continue;
+            anyset = true;
+            for (std::size_t k = 0; k < R && k < it->second.size(); ++k)
+                init0[pp * R + k] = num_traits<T>::to_double(it->second[k]);
+        }
+        bool allzero = true;
+        for (std::size_t l = 0; l < L && allzero; ++l) allzero = init0[l] == 0.0;
+        if (!anyset || allzero) {
+            std::fill(init0.begin(), init0.end(), 0.0);
+            for (std::size_t k = 0; k < R; ++k) {
+                const double njobs = sn.classes[k].population;
+                if (!std::isfinite(njobs))
+                    throw UnsupportedError(ErrorKind{"OpenClass"}, "spn_mdd: class " + std::to_string(k + 1) +
+                                           " is open; an unbounded token population has no "
+                                           "finite place level");
+                const std::size_t ref_node = sn.station_to_node[sn.classes[k].refstat - 1];
+                for (std::size_t pp = 0; pp < P; ++pp)
+                    if (places[pp] == ref_node) init0[pp * R + k] += njobs;
+            }
         }
     }
     std::vector<double> winv;
@@ -538,7 +558,7 @@ SpnResult<T> spn_mdd(const qn::NetworkStruct<T>& sn, const SpnOptions& options =
         for (std::size_t l = 0; l < L; ++l)
             bound[l] = winv[l] > 0 ? std::floor(vinv / winv[l]) : vinv;
     } else {
-        throw InputError("spn_mdd: the net has no place invariant with positive weights, so the "
+        throw UnsupportedError(ErrorKind{"Unbounded"}, "spn_mdd: the net has no place invariant with positive weights, so the "
                          "marking is not bounded a priori; pass options.bound");
     }
 
@@ -586,7 +606,7 @@ SpnResult<T> spn_mdd(const qn::NetworkStruct<T>& sn, const SpnOptions& options =
         if (phaseof[e] > 0 && options.descriptor && ever_disabled[e] &&
             options.phmemory != "resume" &&
             options.phmemory != "RESUME")
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"NonExponential"},
                 "spn_mdd: mode " + std::to_string(md[e].mode + 1) + " of node " +
                 std::to_string(md[e].trans) +
                 " has a phase-type firing time AND is disabled in some reachable marking. LINE "
@@ -689,10 +709,14 @@ SpnResult<T> spn_mdd(const qn::NetworkStruct<T>& sn, const SpnOptions& options =
     SpnInfo<T> info;
     info.places = places;
     for (std::size_t pp = 0; pp < P; ++pp) info.placenames.push_back(sn.nodes[places[pp] - 1].name);
+    for (std::size_t k = 0; k < R; ++k) info.classnames.push_back(sn.classes[k].name);
+    info.nclasses = R;
     info.levelkind.assign(K, 2);
     for (std::size_t l = 0; l < L; ++l) info.levelkind[l] = 1;
     info.levelname.assign(K, std::string());
-    for (std::size_t pp = 0; pp < P; ++pp) info.levelname[pp] = info.placenames[pp];
+    for (std::size_t pp = 0; pp < P; ++pp)
+        for (std::size_t k = 0; k < R; ++k)
+            info.levelname[pp * R + k] = info.placenames[pp] + "." + info.classnames[k];
     for (std::size_t e = 0; e < E; ++e)
         if (phaseof[e] > 0)
             info.levelname[phaseof[e] - 1] = "phase(" + sn.nodes[md[e].trans - 1].name + ".m" +
@@ -705,6 +729,17 @@ SpnResult<T> spn_mdd(const qn::NetworkStruct<T>& sn, const SpnOptions& options =
     info.nplacelevels = L;
     info.nnodes = sn.nodes.size();
     info.descriptor = options.descriptor;
+
+    if (options.verbose) {
+        std::printf("\nSPN -> MDD: %zu places x %zu classes = %zu place levels, %zu phase levels\n",
+                    P, R, L, Q);
+        std::string bstr = "[";
+        for (std::size_t l = 0; l < L; ++l)
+            bstr += (l > 0 ? " " : "") + std::to_string(static_cast<long long>(bound[l]));
+        bstr += "]";
+        std::printf("  modes = %zu, |S| = %lld, bounds = %s\n", E, diagram.cardinality(),
+                    bstr.c_str());
+    }
 
     SpnResult<T> res;
     res.mdds = diagram.to_struct();

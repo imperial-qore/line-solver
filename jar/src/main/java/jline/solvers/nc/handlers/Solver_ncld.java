@@ -1,5 +1,7 @@
 package jline.solvers.nc.handlers;
 
+import jline.io.LineUnsupportedException;
+import jline.io.ErrorId;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -56,7 +58,7 @@ public final class Solver_ncld {
                 // fraction of the c servers busy and c cannot be read back from
                 // lldscaling once the population is below it (min(1:Nt,c) is then 1:Nt).
             } else {
-                throw new RuntimeException("The load-dependent solver does not support multi-server stations yet. Specify multi-server stations via limited load-dependence.");
+                throw new LineUnsupportedException(ErrorId.unsupported("MultiServer"), "The load-dependent solver does not support multi-server stations yet. Specify multi-server stations via limited load-dependence.");
             }
         }
         if ((sn.cdscaling != null && !sn.cdscaling.isEmpty())
@@ -71,10 +73,10 @@ public final class Solver_ncld {
             //
             // The routing is unconditional on options.method: the algorithms below
             // read mu(n) from lldscaling only and have no way to apply beta, so
-            // gating this on method='exact' made every other method (including the
-            // default) return the UNSCALED network instead of erroring. Convolution
-            // is the only exact algorithm for beta, and it is what the native
-            // Python NC already does.
+            // gating this on method='exact' would make every other method (including
+            // the default) return the UNSCALED network instead of erroring.
+            // Convolution is the only exact algorithm for beta, and it is what the
+            // native Python NC does.
             return Solver_nc_conv.solver_nc_conv(sn, options);
         }
         Matrix NK = sn.njobs.transpose();
@@ -439,12 +441,9 @@ public final class Solver_ncld {
             // Without it, the infinite-server overwrite just above
             // (Rchain = Lchain/Vchain, which does not consult the population) leaves
             // the delay's service demand in Rchain for an empty chain, and that value
-            // survives into the reported RespT at EVERY station. Measured on a closed
-            // model with a zero-population second chain: the JAR reported RespT = the
-            // Delay's mean (1.0, and 3.0 when the mean was changed to 3.0) at both
-            // stations where MATLAB reports 0. With no infinite server present Rchain
-            // came from 0/0 -> NaN -> removeNaN -> 0 and the two agreed, which is why
-            // the divergence only shows up when the model has a delay station.
+            // would survive into the reported RespT at EVERY station. With no infinite
+            // server Rchain comes from 0/0 -> NaN -> removeNaN -> 0, so only a model
+            // with a delay station shows the difference.
             for (int c = 0; c < Nchain.getNumElements(); c++) {
                 if (Nchain.get(c) == 0) {
                     Xchain.set(0, c, 0.0);

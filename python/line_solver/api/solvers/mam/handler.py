@@ -25,10 +25,8 @@ from ...sn import (
     sn_rt_stations,
 )
 
-try:
-    from ....constants import ProcessType
-except Exception:
-    ProcessType = None
+from ....constants import ProcessType
+from line_solver.api.io.errors import LineUnsupportedError
 
 
 def _extract_ph_for_phm1(sn, station_idx, class_idx=0):
@@ -38,34 +36,23 @@ def _extract_ph_for_phm1(sn, station_idx, class_idx=0):
       - dict {'k', 'mu'}     : Erlang(k, mu) -> bidiagonal sub-generator
       - dict {'rate'}        : Exponential(rate)
       - (D0, D1) tuple/list  : MAP — alpha = map_pie(D0, D1), T = D0
-    Returns (None, None) on failure.
+    Returns (None, None) when no PH form is stored.
     """
-    try:
-        if not hasattr(sn, 'proc') or sn.proc is None:
-            return None, None
-        proc_st = sn.proc[station_idx] if station_idx < len(sn.proc) else None
-        if proc_st is None:
-            return None, None
-        ph = proc_st[class_idx] if class_idx < len(proc_st) else None
-        if ph is None:
-            return None, None
-        # sn.proc stores (D0, D1); proc_to_ph returns the PH view of it and
-        # also accepts the legacy per-family descriptors.
-        from ...sn.proc_form import proc_to_ph
-        alpha, T = proc_to_ph(ph)
-        if alpha is not None:
-            return alpha, T
+    if not hasattr(sn, 'proc') or sn.proc is None:
         return None, None
-        if isinstance(ph, (list, tuple)) and len(ph) >= 2:
-            D0 = np.asarray(ph[0])
-            D1 = np.asarray(ph[1])
-            if D0.ndim == 2 and D0.shape == D1.shape and D0.shape[0] == D0.shape[1]:
-                from ...mam.map_analysis import map_pie as _map_pie
-                pie = np.asarray(_map_pie(D0, D1)).flatten()
-                return pie, D0
+    proc_st = sn.proc[station_idx] if station_idx < len(sn.proc) else None
+    if proc_st is None:
         return None, None
-    except Exception:
+    ph = proc_st[class_idx] if class_idx < len(proc_st) else None
+    if ph is None:
         return None, None
+    # sn.proc stores (D0, D1); proc_to_ph returns the PH view of it and
+    # also accepts the legacy per-family descriptors.
+    from ...sn.proc_form import proc_to_ph
+    alpha, T = proc_to_ph(ph)
+    if alpha is not None:
+        return alpha, T
+    return None, None
 
 # Try to import MMAPPH1FCFS for accurate MMAP/PH/1/FCFS analysis
 try:
@@ -474,6 +461,8 @@ def _mam_gk1_applicable(sn, ist: int, K: int, nservers) -> bool:
         return False
     if K == 1 and _service_is_correlated(sn, ist):
         return False  # MAP/MAP/1 owns a correlated single-class service
+    if np.any(_corr_service_classes(sn, ist, K)):
+        return False  # He's G[K] is i.i.d.; the carried-phase lifting owns a correlated class
     for k in range(K):
         if len(lst[ist]) <= k or lst[ist][k] is None:
             return False
@@ -495,12 +484,89 @@ def _service_is_correlated(sn, ist: int) -> bool:
     svc = proc[ist][0]
     if not (isinstance(svc, (list, tuple)) and len(svc) >= 2):
         return False
+    # under config.nonmkv='none' a Uniform, Gamma, ... keeps its raw parameters, not a (D0, D1) pair: a renewal law
+    # has no lag correlation, and map_acf would index a scalar
+    D0 = np.asarray(svc[0], dtype=float)
+    if D0.ndim != 2 or D0.shape[0] != D0.shape[1] or np.asarray(svc[1], dtype=float).shape != D0.shape:
+        return False
     try:
         acf1 = float(np.ravel(map_acf(np.asarray(svc[0], dtype=float),
                                       np.asarray(svc[1], dtype=float), 1))[0])
-    except Exception:
+    except (ValueError, ArithmeticError):  # LinAlgError is a ValueError: a degenerate MAP has no lag-1 ACF
         return False
     return bool(abs(acf1) > GlobalConstants.CoarseTol)
+
+
+def _corr_service_classes(sn, ist: int, K: int) -> np.ndarray:
+    """
+    Per-class flags of a CORRELATED MAP service at station ``ist``.
+
+    True for class k when it is served by a MAP or MMPP2 that is NOT renewal, so
+    successive class-k service times are autocorrelated and any marginal analysis
+    (MMAPPH1FCFS, MMAP[K]/G[K]/1, the PH/c chain) would discard that. ME and RAP
+    are excluded: they own the RAP/RAP/1 route and its warning. Scaling the
+    service by 1/c does not change renewal-ness. Mirrors MATLAB
+    ``mam_corr_service_classes``.
+    """
+    corr = np.zeros(K, dtype=bool)
+    if ProcessType is None or getattr(sn, 'procid', None) is None:
+        return corr
+    proc = getattr(sn, 'proc', None)
+    if proc is None or ist >= len(proc) or proc[ist] is None:
+        return corr
+    for k in range(K):
+        if sn.procid[ist, k] not in (ProcessType.MAP, ProcessType.MMPP2):
+            continue
+        if k >= len(proc[ist]):
+            continue
+        svc = proc[ist][k]
+        if not (isinstance(svc, (list, tuple)) and len(svc) >= 2):
+            continue
+        D0s = np.asarray(svc[0], dtype=float)
+        D1s = np.asarray(svc[1], dtype=float)
+        if D0s.ndim != 2 or D0s.shape != D1s.shape or np.any(np.isnan(D0s)):
+            continue
+        corr[k] = not _is_renewal_map(D0s, D1s)
+    return corr
+
+
+def _mam_warn_carried(sn, ist: int, K: int, corr: np.ndarray) -> None:
+    """
+    Name the approximations left at a carried-phase station. Mirrors MATLAB
+    ``mam_warn_carried``: c > 1 with K > 1 classes runs on the single-fast-server
+    surrogate, and a class DECLARING a non-phase-type law is read through its fit.
+    """
+    from ...io.logging import line_warning_always
+    names = list(getattr(sn, 'classnames', [])) or ['class%d' % k for k in range(K)]
+    corr_names = ', '.join(names[k] for k in range(K) if corr[k])
+    nservers = _get_nservers(sn)
+    if np.isfinite(nservers[ist]) and nservers[ist] > 1 and K == 1:
+        line_warning_always(
+            "mam_warn_carried",
+            "Station %s has a correlated MAP service (class %s) at %g servers, and its exact MAP/MAP/c "
+            "chain is too large. MAM carries the service phase on the single-fast-server surrogate, "
+            "which is an approximation.",
+            _station_name(sn, ist), corr_names, nservers[ist])
+    elif np.isfinite(nservers[ist]) and nservers[ist] > 1:
+        line_warning_always(
+            "mam_warn_carried",
+            "Station %s has a correlated MAP service (class %s) at %g servers with %d classes. "
+            "No exact multiclass multiserver analysis exists, so MAM carries each class's service phase "
+            "across its services on the single-fast-server surrogate, which is an approximation.",
+            _station_name(sn, ist), corr_names, nservers[ist], K)
+    procid = getattr(sn, 'procid_declared', None)
+    if procid is None:
+        procid = sn.procid
+    non_ph = (ProcessType.DET, ProcessType.UNIFORM, ProcessType.GAMMA,
+              ProcessType.PARETO, ProcessType.WEIBULL, ProcessType.LOGNORMAL,
+              ProcessType.ME)
+    fitted = [k for k in range(K) if procid[ist, k] in non_ph and not corr[k]]
+    if fitted:
+        line_warning_always(
+            "mam_warn_carried",
+            "Station %s mixes a correlated MAP service (class %s) with the non-phase-type service of class %s, "
+            "which is read through its phase-type fit: MMAP[K]/G[K]/1 admits only independent service times.",
+            _station_name(sn, ist), corr_names, ', '.join(names[k] for k in fitted))
 
 
 def _is_source_station(sn: NetworkStruct, jst: int) -> bool:
@@ -543,10 +609,7 @@ def _source_feeds_station(sn: NetworkStruct, jst: int, ist: int) -> bool:
         return False
     if not _is_source_station(sn, jst):
         return False
-    try:
-        rtst, _ = sn_rt_stations(sn)
-    except Exception:
-        return False
+    rtst, _ = sn_rt_stations(sn)
     rtst = np.asarray(rtst, dtype=float)
     if rtst.shape[0] < M * K:
         return False
@@ -690,7 +753,7 @@ def _extract_rate_from_distribution(dist) -> Tuple[Optional[float], float]:
                 if candidate is not None and float(candidate) > 0:
                     mean = float(candidate)
                     break
-            except Exception:
+            except (NotImplementedError, TypeError, ValueError):
                 pass
 
     if mean is None:
@@ -704,7 +767,7 @@ def _extract_rate_from_distribution(dist) -> Tuple[Optional[float], float]:
                 if candidate is not None and float(candidate) > 0:
                     scv = float(candidate)
                     break
-            except Exception:
+            except (NotImplementedError, TypeError, ValueError):
                 pass
 
     return 1.0 / mean, scv
@@ -759,14 +822,9 @@ def _delayoff_cold_probability(betarate: float, betascv: float, nu: float) -> fl
     """
     if betascv == 1.0:
         return betarate / (betarate + nu)
+    # The vendored butools has no AcyclicPHFromMeansAndSCVs: the import that stood here always failed
+    # into this Erlang fit, so the fit is now taken directly.
     Tb = None
-    try:
-        from line_solver.lib.thirdparty.butools.ph.baseph import AcyclicPHFromMeansAndSCVs
-        ph = AcyclicPHFromMeansAndSCVs([1.0 / betarate], [betascv])
-        pie_b = np.asarray(ph[0]).reshape(1, -1)
-        Tb = np.asarray(ph[1], dtype=float)
-    except Exception:
-        Tb = None
     if Tb is None:
         # Erlang fallback, as in qbd_setupdelayoff
         nb = max(1, int(round(1.0 / betascv)))
@@ -836,11 +894,7 @@ def _build_ph_service_params(
                 # MAP (D0, D1): D0 is the PH sub-generator T; pie is the stationary
                 # entry distribution computed from map_pie.
                 T = arr0
-                try:
-                    pie = np.asarray(map_pie(arr0, arr1)).flatten()
-                except Exception:
-                    pie = np.zeros(arr0.shape[0])
-                    pie[0] = 1.0
+                pie = np.asarray(map_pie(arr0, arr1)).flatten()
                 pie_list.append(ml.matrix(pie.reshape(1, -1)))
                 D0_list.append(ml.matrix(T))
             else:
@@ -1056,7 +1110,7 @@ def _build_source_mmap(sn, class_rates, K):
             cur_D0 = new_D0
             cur_marks = new_marks
         return [ml.matrix(cur_D0)] + [ml.matrix(mk) for mk in cur_marks]
-    except Exception:
+    except np.linalg.LinAlgError:  # singular PH sub-generator: no mean interarrival time
         return None
 
 
@@ -1113,10 +1167,10 @@ def _solve_fcfs_mmapph1_open(
             svc = sn.proc[ist][0] if (getattr(sn, 'proc', None) is not None
                                       and ist < len(sn.proc) and len(sn.proc[ist]) > 0) else None
             if not (isinstance(svc, (list, tuple)) and len(svc) >= 2):
-                raise RuntimeError(
+                raise LineUnsupportedError(
                     f"RAP/RAP/1 analysis failed at station {ist}: the station is declared "
                     f"to have a matrix-exponential or rational service process but carries "
-                    f"no (D0, D1) representation.")
+                    f"no (D0, D1) representation.", error_id='LINE:unsupported:Process')
             from ...mam.qbd import qbd_raprap1
             D0s = np.asarray(svc[0], dtype=float)
             D1s = np.asarray(svc[1], dtype=float)
@@ -1192,8 +1246,60 @@ def _solve_fcfs_mmapph1_open(
                             if TN_k > 1e-10:
                                 RN[k] = QN[k] / TN_k
                     return QN, RN
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - reported via warnings, then the next method is tried
             warnings.warn(f"MAP/MAP/1 exact route failed, falling back to MMAPPH1FCFS: {e}")
+
+    # Correlated MAP services: carry each class's phase across its own services (qsys_mmapmap1).
+    # Exact at one server; at c > 1 it runs on the 1/c surrogate plus the caller's delay, warned.
+    corr = _corr_service_classes(sn, ist, K)
+    if not (K == 1 and c_serv == 1 and _service_is_correlated(sn, ist)) and np.any(corr):
+        sched_c = _get_scheduling(sn, ist)
+        prio = np.asarray(getattr(sn, 'classprio', None) if getattr(sn, 'classprio', None) is not None
+                          else np.zeros(K)).flatten()
+        is_prio = (sched_c in (SchedStrategy.HOL, SchedStrategy.FCFSPRPRIO)
+                   and K > 1 and np.any(prio != prio[0]))
+        key = ('carried', ist)
+        if me_warned is None or key not in me_warned:
+            if me_warned is not None:
+                me_warned.add(key)
+            if is_prio:
+                from ...io.logging import line_warning_always
+                # The lifting splits a class into one mark per (start, landing) pair; priority analyses rank marks
+                line_warning_always(
+                    "solver_mam_basic",
+                    "Station %s has a correlated MAP service (class %s) under class priorities. "
+                    "The priority analysis reads it through its renewal marginal, which discards "
+                    "the autocorrelation; SolverCTMC carries it exactly.",
+                    _station_name(sn, ist),
+                    ', '.join(np.asarray(sn.classnames)[corr].tolist()))
+            else:
+                _mam_warn_carried(sn, ist, K, corr)
+        if not is_prio:
+            from ...qsys import qsys_mmapmap1
+            from ...mam.map_analysis import map_scale
+            svc_k = []
+            for k in range(K):
+                if corr[k]:
+                    svc = sn.proc[ist][k]
+                    s_true = map_scale(np.asarray(svc[0], dtype=float), np.asarray(svc[1], dtype=float),
+                                       float(S[ist, k]) / c_serv)
+                    svc_k.append([np.asarray(s_true[0], dtype=float), np.asarray(s_true[1], dtype=float)])
+                else:
+                    # Renewal class: its (scaled) PH marginal, written as the MAP it is
+                    T = np.asarray(D0_list[k], dtype=float)
+                    a = np.asarray(pie_list[k], dtype=float).reshape(1, -1)
+                    svc_k.append([T, np.outer(-T @ np.ones(T.shape[0]), a)])
+            car = qsys_mmapmap1([np.asarray(d, dtype=float) for d in D_list], svc_k, carry=corr)
+            QN = np.asarray(car.meanQueueLength, dtype=float).copy()
+            RN = np.zeros(K)
+            for c in range(C):
+                if c not in sn.inchain:
+                    continue
+                for k in sn.inchain[c].flatten().astype(int):
+                    TN_k = lambdas[c] * V[ist, k]
+                    if TN_k > 1e-10:
+                        RN[k] = QN[k] / TN_k
+            return QN, RN
 
     # HOL with non-identical priorities solves MMAP[K]/PH[K]/1 (BUTools D1=lowest priority vs LINE's lower-value-is-higher convention).
     classprio = None
@@ -1203,8 +1309,8 @@ def _solve_fcfs_mmapph1_open(
     if (sched_ist == SchedStrategy.HOL and classprio is not None and K > 1
             and np.any(classprio != classprio[0]) and HAS_MMAPPH1NPPR):
         if len(np.unique(classprio)) != K:
-            raise RuntimeError('Solver MAM requires either identical '
-                               'priorities or all distinct priorities')
+            raise LineUnsupportedError('Solver MAM requires either identical '
+                               'priorities or all distinct priorities', error_id='LINE:unsupported:Priority')
         iK = np.argsort(-classprio)  # lowest priority first
         D_pr = [D_list[0]] + [D_list[1 + int(k)] for k in iK]
         pie_pr = [pie_list[int(k)] for k in iK]
@@ -1266,7 +1372,7 @@ def _solve_fcfs_mmapph1_open(
 
             return QN, RN
 
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - reported via warnings, then the next method is tried
         warnings.warn(f"MMAPPH1FCFS (open) failed: {e}")
         return None, None
 
@@ -1393,7 +1499,7 @@ def _solve_fcfs_mmapph1_closed(
 
             return QN, RN
 
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - reported via warnings, then the next method is tried
         warnings.warn(f"MMAPPH1FCFS (closed) failed: {e}")
         return None, None
 
@@ -2018,7 +2124,7 @@ def solver_mam_basic(
                                 RN[ist, 0] = QN[ist, 0] / TN[ist, 0]
                             mmapph1_success = True
                             mdc_skip_surrogate = True
-                        except Exception as e:
+                        except Exception as e:  # noqa: BLE001 - reported via warnings, then the next method is tried
                             warnings.warn(f"qsys_dmc failed, falling back: {e}")
 
                     is_mdc = (
@@ -2050,7 +2156,7 @@ def solver_mam_basic(
                                         RN[ist, 0] = QN[ist, 0] / TN[ist, 0]
                                     mmapph1_success = True
                                     mdc_skip_surrogate = True
-                                except Exception as e:
+                                except Exception as e:  # noqa: BLE001 - reported via warnings, then the next method is tried
                                     warnings.warn(f"qsys_mdc_crommelin failed, falling back: {e}")
                                     mdc_skip_surrogate = False
                             else:
@@ -2111,7 +2217,7 @@ def solver_mam_basic(
                                     RN[ist, 0] = QN[ist, 0] / TN[ist, 0]
                                 mmapph1_success = True
                                 mdc_skip_surrogate = True
-                        except Exception as e:
+                        except Exception as e:  # noqa: BLE001 - reported via warnings, then the next method is tried
                             warnings.warn(f"qsys_phmc failed, falling back: {e}")
 
                     # MAP/M/c: the qsys_phmc gate above refused this station because its
@@ -2137,7 +2243,7 @@ def solver_mam_basic(
                                     RN[ist, 0] = QN[ist, 0] / TN[ist, 0]
                                 mmapph1_success = True
                                 mdc_skip_surrogate = True
-                        except Exception as e:
+                        except Exception as e:  # noqa: BLE001 - reported via warnings, then the next method is tried
                             warnings.warn(f"qsys_mapmc failed, falling back: {e}")
 
                     # Exact MAP/PH/c. The paths above cover c > 1 only for EXPONENTIAL
@@ -2177,7 +2283,25 @@ def solver_mam_basic(
                                         RN[ist, 0] = QN[ist, 0] / TN[ist, 0]
                                     mmapph1_success = True
                                     mdc_skip_surrogate = True
-                        except Exception as e:
+                            else:
+                                # Correlated service: the carried-phase MAP/MAP/c chain is exact.
+                                # Too large a chain falls to the warned carried surrogate below.
+                                from ...qsys import qsys_mapmapc
+                                D_list, _, _ = _build_mmap_arrival(sn, ist, lambdas, V, K, C)
+                                if D_list is not None and len(D_list) >= 2:
+                                    try:
+                                        res = qsys_mapmapc(np.asarray(D_list[0]), np.asarray(D_list[1]),
+                                                           D0s, D1s, int(nservers[ist]), num_w_moms=1)
+                                        QN[ist, 0] = res.meanQueueLength
+                                        if TN[ist, 0] > FINE_TOL:
+                                            RN[ist, 0] = QN[ist, 0] / TN[ist, 0]
+                                        mmapph1_success = True
+                                        mdc_skip_surrogate = True
+                                    except Exception as e:  # noqa: BLE001 - reported via line_debug; carried-phase surrogate is used
+                                        from ...io.logging import line_debug
+                                        line_debug(f"qsys_mapmapc unavailable at station {ist} ({e}); "
+                                                   "using the carried-phase surrogate")
+                        except Exception as e:  # noqa: BLE001 - reported via warnings, then the next method is tried
                             warnings.warn(f"qsys_mapphc failed, falling back: {e}")
 
                     # MMAP[K]/G[K]/1 whenever a class carries a service law that is
@@ -2210,7 +2334,7 @@ def solver_mam_basic(
                                         RN[ist, k] = QN[ist, k] / TN[ist, k]
                                 mmapph1_success = True
                                 mdc_skip_surrogate = True
-                        except Exception as e:
+                        except Exception as e:  # noqa: BLE001 - reported via warnings, then the next method is tried
                             warnings.warn(f"qsys_mmapgk1 failed, falling back: {e}")
 
                     if not mmapph1_success:
@@ -2231,7 +2355,20 @@ def solver_mam_basic(
                 # MATLAB: lines 259-297 in solver_mam_basic.m
                 if not qbd_setupdelayoff_success and not mmapph1_success and aggr_util < 1.0 - FINE_TOL:
                     if not np.any(np.isinf(N)):
-                        # All classes are closed - use ncDistr for per-class queue lengths
+                        # All classes are closed - use ncDistr for per-class queue lengths.
+                        # The truncation needs each class's DISTRIBUTION, which the carried-phase
+                        # marks do not give, so a correlated service is read through its marginal.
+                        corr_c = _corr_service_classes(sn, ist, K)
+                        if np.any(corr_c) and ('carried', ist) not in me_warned:
+                            me_warned.add(('carried', ist))
+                            from ...io.logging import line_warning_always
+                            line_warning_always(
+                                "solver_mam_basic",
+                                "Station %s has a correlated MAP service (class %s) in a closed chain. "
+                                "The closed decomposition reads it through its renewal marginal, which discards "
+                                "the autocorrelation; method 'ldqbd' carries it exactly on a single-class "
+                                "Delay+Queue model, and SolverCTMC on any model.",
+                                _station_name(sn, ist), ', '.join(np.asarray(sn.classnames)[corr_c].tolist()))
                         QN_mmap, RN_mmap = _solve_fcfs_mmapph1_closed(sn, ist, lambdas, V, S, N, K, C)
                         if QN_mmap is not None:
                             QN[ist, :] = QN_mmap
@@ -2658,13 +2795,9 @@ def _solver_mam_dec_mmap(
                 if ind in ARV and ARV[ind] is not None:
                     arv_mmap = ARV[ind]
                     if HAS_MAP_UTILS and isinstance(arv_mmap, list) and len(arv_mmap) > 1:
-                        try:
-                            arv_lambdas = mmap_lambda(arv_mmap)
-                            for k in range(min(K, len(arv_lambdas))):
-                                TN[ist, k] = arv_lambdas[k]
-                        except Exception:
-                            for k in range(K):
-                                TN[ist, k] = lambda_k[k] * V[ist, k]
+                        arv_lambdas = mmap_lambda(arv_mmap)
+                        for k in range(min(K, len(arv_lambdas))):
+                            TN[ist, k] = arv_lambdas[k]
                     else:
                         for k in range(K):
                             TN[ist, k] = lambda_k[k] * V[ist, k]
@@ -2682,9 +2815,9 @@ def _solver_mam_dec_mmap(
                         and ARV[ind] is not None and ist in pie and ist in PH_map:
                     # HOL with non-identical priorities: MMAP[K]/PH[K]/1 (BUTools D1=lowest priority vs LINE's lower-value-is-higher); mirrors solver_mam_basic.
                     if len(np.unique(classprio)) != K:
-                        raise RuntimeError(
+                        raise LineUnsupportedError(
                             'Solver MAM requires either identical priorities '
-                            'or all distinct priorities')
+                            'or all distinct priorities', error_id='LINE:unsupported:Priority')
                     iK = np.argsort(-classprio)  # lowest priority first
                     arv_mmap = ARV[ind]
                     # MMAP layout: [D0, D1_total, class-marked matrices...]
@@ -2739,8 +2872,8 @@ def _solver_mam_dec_mmap(
                                             QN[ist, k] = float(np.sum(q_k))
                                         else:
                                             QN[ist, k] = float(q_k) if q_k is not None else 0.0
-                        except Exception:
-                            # Fallback to M/M/1 approximation
+                        except Exception as e:  # noqa: BLE001 - butools raises bare Exception; fallback is warned
+                            warnings.warn(f"MMAPPH1FCFS failed at station {ist}, using the M/M/1 approximation: {e}")
                             for k in range(K):
                                 rho_k = TN[ist, k] * S[ist, k] / nservers[ist] if np.isfinite(S[ist, k]) else 0.0
                                 rho_total = sum(TN[ist, j] * S[ist, j] / nservers[ist]
@@ -2830,58 +2963,52 @@ def _solver_mam_dec_mmap(
                     if (HAS_MAP_UTILS and HAS_QBD_DEPPROC
                             and isinstance(arv_mmap, list) and len(arv_mmap) > 2
                             and ist in PH_map and r in PH_map[ist]):
-                        try:
-                            # Hide all classes except r (0-indexed)
-                            hide_classes = [s for s in range(K) if s != r]
-                            # arv_mmap is [D0, D1_total, D1_class0, D1_class1, ...]
-                            # The class-specific matrices start at index 2
-                            if len(arv_mmap) > 2 and len(hide_classes) > 0:
-                                # Extract D0 and per-class matrices
-                                D0_arv = arv_mmap[0]
-                                D_list_arv = arv_mmap[2:]  # per-class arrival matrices
-                                if len(D_list_arv) >= K:
-                                    D0_hidden, D_list_hidden = mmap_hide(
-                                        D0_arv, D_list_arv, hide_classes)
-                                    # Construct MAP: D1 = sum of remaining D_list
-                                    D1_arv = sum(D_list_hidden)
-                                    A = [D0_hidden, D1_arv]
+                        # Hide all classes except r (0-indexed)
+                        hide_classes = [s for s in range(K) if s != r]
+                        # arv_mmap is [D0, D1_total, D1_class0, D1_class1, ...]
+                        # The class-specific matrices start at index 2
+                        if len(arv_mmap) > 2 and len(hide_classes) > 0:
+                            # Extract D0 and per-class matrices
+                            D0_arv = arv_mmap[0]
+                            D_list_arv = arv_mmap[2:]  # per-class arrival matrices
+                            if len(D_list_arv) >= K:
+                                D0_hidden, D_list_hidden = mmap_hide(
+                                    D0_arv, D_list_arv, hide_classes)
+                                # Construct MAP: D1 = sum of remaining D_list
+                                D1_arv = sum(D_list_hidden)
+                                A = [D0_hidden, D1_arv]
+                            else:
+                                # Fallback: use D0 and D1_total
+                                A = [arv_mmap[0], arv_mmap[1]]
+                        else:
+                            A = [arv_mmap[0], arv_mmap[1] if len(arv_mmap) > 1
+                                 else np.zeros_like(arv_mmap[0])]
+
+                        S_r = PH_map[ist][r]
+                        na = A[0].shape[0]
+                        ns = S_r[0].shape[0]
+                        etaqa_sz = (etaqa_n + 1) * na * ns
+                        rho = np.sum(UN[ist, :])
+
+                        # Use ETAQA if state space is manageable and queue is stable
+                        if etaqa_sz <= config.space_max and rho < 1.0 - FINE_TOL:
+                            try:
+                                if sched in [SchedStrategy.FCFS, SchedStrategy.HOL]:
+                                    dep_map = qbd_depproc_etaqa(A, S_r, etaqa_n)
+                                elif sched == SchedStrategy.PS:
+                                    dep_map = qbd_depproc_etaqa_ps(A, S_r, etaqa_n)
                                 else:
-                                    # Fallback: use D0 and D1_total
-                                    A = [arv_mmap[0], arv_mmap[1]]
-                            else:
-                                A = [arv_mmap[0], arv_mmap[1] if len(arv_mmap) > 1
-                                     else np.zeros_like(arv_mmap[0])]
+                                    dep_map = PH_map[ist][r]
 
-                            S_r = PH_map[ist][r]
-                            na = A[0].shape[0]
-                            ns = S_r[0].shape[0]
-                            etaqa_sz = (etaqa_n + 1) * na * ns
-                            rho = np.sum(UN[ist, :])
-
-                            # Use ETAQA if state space is manageable and queue is stable
-                            if etaqa_sz <= config.space_max and rho < 1.0 - FINE_TOL:
-                                try:
-                                    if sched in [SchedStrategy.FCFS, SchedStrategy.HOL]:
-                                        dep_map = qbd_depproc_etaqa(A, S_r, etaqa_n)
-                                    elif sched == SchedStrategy.PS:
-                                        dep_map = qbd_depproc_etaqa_ps(A, S_r, etaqa_n)
-                                    else:
-                                        dep_map = PH_map[ist][r]
-
-                                    dep_map[0], dep_map[1] = map_normalize(
-                                        dep_map[0], dep_map[1])
-                                    DEP[ist][r] = dep_map
-                                except Exception:
-                                    # Fall back to scaled service on ETAQA failure
-                                    DEP[ist][r] = list(PH_map[ist][r])
-                            else:
+                                dep_map[0], dep_map[1] = map_normalize(
+                                    dep_map[0], dep_map[1])
+                                DEP[ist][r] = dep_map
+                            except (ValueError, ArithmeticError, RuntimeError):  # LinAlgError is a ValueError
+                                # Fall back to scaled service on ETAQA failure
                                 DEP[ist][r] = list(PH_map[ist][r])
+                        else:
+                            DEP[ist][r] = list(PH_map[ist][r])
 
-                        except Exception:
-                            if ist in PH_map and r in PH_map[ist]:
-                                DEP[ist][r] = list(PH_map[ist][r])
-                            else:
-                                DEP[ist][r] = [np.array([[-1.0]]), np.array([[1.0]])]
                     else:
                         # No ETAQA available, use PH service
                         if ist in PH_map and r in PH_map[ist]:
@@ -3096,7 +3223,9 @@ def solver_mam_traffic(
             if float(np.sum(mmap_lambda(link))) > FINE_TOL:
                 flows.append(link)
         if len(flows) > 1:
-            ARV[ind] = npfqn_traffic_merge({i: f for i, f in enumerate(flows)})
+            ARV[ind] = npfqn_traffic_merge({i: f for i, f in enumerate(flows)},
+                                           getattr(config, 'merge', 'super'),
+                                           getattr(config, 'compress', None))
         elif len(flows) == 1:
             ARV[ind] = flows[0]
         else:

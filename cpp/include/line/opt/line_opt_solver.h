@@ -471,6 +471,29 @@ private:
         if (found == plus_map->end()) return 0.0;
         (*plus_map)[key] = found->second + h;
         (*minus_map)[key] = found->second - h;
+        // The system metrics are precomputed from the reference task, so a perturbed activity
+        // metric must reach them or a system-level objective sees a zero gradient. One reference
+        // task: visits per cycle are X_act/X_ref, so d(sysRespT)/d(RespT_act) = X_act/X_ref and
+        // d(sysTput)/d(Tput_act) = X_ref/X_act. Several are not identified from the aggregates.
+        if ((kind == "RespT" || kind == "Tput") && base.system_throughputs.size() == 1) {
+            const auto act = base.throughputs.find(key);
+            const std::string& ref = base.system_throughputs.begin()->first;
+            const double x_ref = base.system_throughputs.begin()->second;
+            if (act != base.throughputs.end() && act->second > 0.0 && x_ref > 0.0) {
+                if (kind == "RespT") {
+                    const auto sys = base.system_response_times.find(ref);
+                    if (sys != base.system_response_times.end()) {
+                        const double w = act->second / x_ref;
+                        plus.system_response_times[ref] = sys->second + h * w;
+                        minus.system_response_times[ref] = sys->second - h * w;
+                    }
+                } else {
+                    const double w = x_ref / act->second;
+                    plus.system_throughputs[ref] = x_ref + h * w;
+                    minus.system_throughputs[ref] = x_ref - h * w;
+                }
+            }
+        }
         return (scalar_objective(plus, values) - scalar_objective(minus, values)) /
                (2.0 * h);
     }
@@ -495,7 +518,9 @@ private:
         std::vector<double> gradient(x.size(), 0.0);
         std::size_t offset = 0;
         for (const VariablePtr& variable : free_variables_) {
-            const auto row = sensitivities.find(variable->sensitivity_key(model));
+            auto row = sensitivities.end();
+            for (const std::string& key : variable->sensitivity_keys(model))
+                if ((row = sensitivities.find(key)) != sensitivities.end()) break;
             if (row != sensitivities.end()) {
                 const std::map<std::string, std::string> targets =
                     variable->sensitivity_metric_targets(model);

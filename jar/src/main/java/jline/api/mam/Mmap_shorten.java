@@ -10,7 +10,7 @@ public final class Mmap_shorten {
      *
      * <p>In the M3A format, an MMAP is represented as a MAP followed by multiple D1 matrices for different markings (D0, D1, D1a, D1b, ...).
      * In the BUTools format, the MMAP representation skips the initial D1 matrix, directly listing the marking matrices (D0, D1a, D1b, ...).
-     * This method reorders the matrices accordingly.
+     * Reorders the matrices accordingly.
      *
      * @param mmap the MatrixCell containing the MMAP representation in M3A format
      * @return a MatrixCell representing the MMAP in BUTools format

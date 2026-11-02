@@ -4,6 +4,8 @@
  */
 package jline.solvers.mva.handlers;
 
+import jline.io.LineUnsupportedException;
+import jline.io.ErrorId;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -57,7 +59,7 @@ public final class Solver_rqt {
         }
         for (int r = 0; r < sn.njobs.length(); r++) {
             if (Double.isFinite(sn.njobs.get(r))) {
-                throw new RuntimeException("RQT supports open networks only (no closed classes).");
+                throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("ClosedClass"), "RQT supports open networks only (no closed classes).");
             }
         }
 
@@ -107,7 +109,7 @@ public final class Solver_rqt {
             }
         }
         if (src < 0) {
-            throw new RuntimeException("RQT requires an open network with a Source station.");
+            throw new LineUnsupportedException(ErrorId.unsupported("ClosedClass"), "RQT requires an open network with a Source station.");
         }
         int nq = qstatList.size();
         int[] qstat = new int[nq];

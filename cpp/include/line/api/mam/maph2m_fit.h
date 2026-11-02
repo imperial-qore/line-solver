@@ -190,7 +190,7 @@ Maph2mFitResult<T> maph2m_fit_multiclass(const Map<T>& aph, const std::vector<T>
         }
         if (num_traits<T>::to_double(lo) < -feastol ||
             num_traits<T>::to_double(s) > 1.0 + feastol)
-            throw NumericError(
+            throw NumericError(ErrorKind{"Infeasible"},
                 "maph2m_fit_multiclass: feasibility could not be restored; the requested class "
                 "probabilities and backward moments admit no valid split of the APH(2) exit flows");
     }
@@ -201,7 +201,7 @@ Maph2mFitResult<T> maph2m_fit_multiclass(const Map<T>& aph, const std::vector<T>
             s += q[j][c];
         }
         if (!(num_traits<T>::to_double(s) > 0.0))
-            throw NumericError("maph2m_fit_multiclass: a split lost all its mass");
+            throw NumericError(ErrorKind{"Degenerate"}, "maph2m_fit_multiclass: a split lost all its mass");
         for (std::size_t c = 0; c < k; ++c) q[j][c] = T(q[j][c] / s);
     }
 
@@ -228,7 +228,7 @@ template <class T>
 Mmap<T> maph2m_fit(const T& M1, const T& M2, const T& M3, const std::vector<T>& p,
                    const std::vector<T>& B) {
     const Aph2FitResult<T> a = aph2_fit(M1, M2, M3);
-    if (a.aphs.empty()) throw NumericError("maph2m_fit: no APH(2) fits the given moments");
+    if (a.aphs.empty()) throw NumericError(ErrorKind{"Infeasible"}, "maph2m_fit: no APH(2) fits the given moments");
     Mmap<T> best;
     double bestErr = 0.0;
     bool have = false;
@@ -251,7 +251,7 @@ Mmap<T> maph2m_fit(const T& M1, const T& M2, const T& M3, const std::vector<T>& 
         }
     }
     if (!have)
-        throw NumericError(
+        throw NumericError(ErrorKind{"Infeasible"},
             "maph2m_fit: no APH(2) form admits a valid class split for the requested class "
             "probabilities and backward moments");
     return best;

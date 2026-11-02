@@ -62,7 +62,7 @@ All modules are submodules of line_solver.lib:
 
 - line_solver.lib.butools     (128+ functions)
 - line_solver.lib.kpctoolbox  (40+ functions)
-- line_solver.lib.qmam        (7 functions)
+- line_solver.lib.qmam        (12 functions)
 - line_solver.lib.smc         (20+ functions)
 - line_solver.lib.m3a         (17+ functions)
 - line_solver.lib.lti         (35+ functions)
@@ -79,7 +79,7 @@ Examples:
 - lib_butools_ph_moments(alpha, A)
 - lib_kpc_trace_mean(trace)
 - lib_lti_talbot(laplace_func, t)
-- lib_qmam_ct_map_map_1_steady_state(D0, D1)
+- lib_qmam_ct_map_map_1_steady_state(C0, C1, D0, D1)
 
 Package Structure
 -----------------

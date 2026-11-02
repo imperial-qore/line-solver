@@ -85,7 +85,7 @@ mu1 = min(mu);
 res = @(t) mgfY(t).*lst(t) - 1;
 hi = mu1*(1 - 1e-12);
 if res(hi) <= 0
-    line_error(mfilename, 'No positive root of E[e^{theta(Y-X)}]=1 below min(mu): the tandem is unstable or the service is not the lighter tail.');
+    line_error('LINE:numerical:Instability', mfilename, 'No positive root of E[e^{theta(Y-X)}]=1 below min(mu): the tandem is unstable or the service is not the lighter tail.');
 end
 lo = mu1*1e-12;
 while res(lo) >= 0 && lo > mu1*1e-16
@@ -94,7 +94,7 @@ end
 if res(lo) >= 0
     % E[e^{t(Y-X)}]-1 is convex and vanishes at t=0, so it stays positive on the
     % whole of (0,mu1) exactly when its slope E[Y]-E[X] there is nonnegative.
-    line_error(mfilename, 'The tandem is unstable, E[X] <= E[Y]: theta = 0 is the only root of E[e^{theta(Y-X)}]=1.');
+    line_error('LINE:numerical:Instability', mfilename, 'The tandem is unstable, E[X] <= E[Y]: theta = 0 is the only root of E[e^{theta(Y-X)}]=1.');
 end
 theta = fzero(res, [lo, hi], optimset('TolX', 1e-14));
 

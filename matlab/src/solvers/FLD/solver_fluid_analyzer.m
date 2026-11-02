@@ -157,7 +157,7 @@ switch options.method
         line_debug('Using refined mean field method, calling solver_fld_cacheqn_analyzer');
         [QN, UN, RN, TN, CN, XN, t, QNt, UNt, TNt, xvec_iter, cacheHitProb, cacheMissProb, ~, ~, ~, cacheHitProbList] = solver_fld_cacheqn_analyzer(sn, options);
     otherwise
-        line_error(mfilename,sprintf('The ''%s'' method is unsupported by this solver.',options.method));
+        line_error('LINE:unsupported:Method', mfilename,sprintf('The ''%s'' method is unsupported by this solver.',options.method));
 end
 outer_runtime = toc(outer_runtime);
 

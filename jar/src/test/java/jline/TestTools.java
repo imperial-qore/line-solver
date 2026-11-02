@@ -181,7 +181,6 @@ public final class TestTools {
     /**
      * Computes relative tolerance for use with assertEquals.
      *
-     * @param expectedValue the expected value
      * @param relativeErrorLevel the relative error level (e.g. MID_TOL, FINE_TOL)
      * @return the absolute tolerance to use with assertEquals
      */
@@ -193,7 +192,7 @@ public final class TestTools {
      * Performs an assertion check that handles near-zero values properly.
      * Values below ZERO_TOL (1e-15) in absolute value are considered as zero.
      *
-     * This method addresses numerical precision issues where computations that should
+     * Addresses numerical precision issues where computations that should
      * result in exactly 0.0 instead produce tiny values like 1.11e-16 due to floating
      * point arithmetic limitations. Such values are effectively zero and should be
      * treated as such in test assertions.
@@ -201,8 +200,6 @@ public final class TestTools {
      * Additionally, this method handles cases where expected and actual values
      * are at or below FINE_TOL (1e-8) by treating them as effectively equal to zero.
      *
-     * @param expected the expected value
-     * @param actual the actual value
      * @param tolerance the tolerance for comparison
      * @param message the assertion message
      */
@@ -264,8 +261,6 @@ public final class TestTools {
      * Calculate Absolute Percentage Error between expected and actual values.
      * Returns NaN if both values are NaN or if expected is 0.
      *
-     * @param expected the expected value
-     * @param actual the actual value
      * @return the absolute percentage error as a fraction (0.01 = 1%)
      */
     private static double calculateAPE(double expected, double actual) {

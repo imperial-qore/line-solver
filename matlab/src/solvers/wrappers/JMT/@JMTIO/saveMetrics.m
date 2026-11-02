@@ -30,6 +30,9 @@ end
 % Save FCR (blocking region) metrics
 [simElem, simDoc] = saveFCRMetrics(self, simElem, simDoc);
 
+% Save fork-join section metrics (FJRespT, FJQLen) of every Fork/Join pair
+[simElem, simDoc] = saveFJMetrics(self, simElem, simDoc);
+
 % Save Cache Hit Rate metrics for Cache nodes
 [simElem, simDoc] = saveCacheHitRateMetrics(self, simElem, simDoc);
 end
@@ -66,3 +69,39 @@ end
 end
 
 
+
+function [simElem, simDoc] = saveFJMetrics(self, simElem, simDoc)
+% Request JMT's 'Fork Join Response Time' and 'Fork Join Number of Customers'
+% at the Fork of every Fork/Join pair, for each class that visits the Fork.
+% JMT keeps the section list in the Fork's input section and closes a job's
+% entry when its Join fires, so both measure the whole fork-join section.
+sn = self.getStruct;
+if ~isfield(sn, 'fj') || isempty(sn.fj) || ~any(sn.fj(:))
+    return
+end
+forks = unique(find(any(sn.fj, 2)))';
+for f = forks
+    nodeName = sn.nodenames{f};
+    for r = 1:sn.nclasses
+        c = find(sn.chains(:, r), 1);
+        if isempty(c) || sn.nodevisits{c}(f, r) <= 0
+            continue
+        end
+        className = sn.classnames{r};
+        types = {'Fork Join Response Time', 'Fork Join Number of Customers'};
+        tags = {'FJRespT', 'FJQLen'};
+        for m = 1:numel(types)
+            performanceNode = simDoc.createElement('measure');
+            performanceNode.setAttribute('alpha', num2str(1 - self.simConfInt, 2));
+            performanceNode.setAttribute('name', sprintf('%s_%s_%s', tags{m}, nodeName, className));
+            performanceNode.setAttribute('nodeType', 'station');
+            performanceNode.setAttribute('precision', num2str(self.simMaxRelErr, 2));
+            performanceNode.setAttribute('referenceNode', nodeName);
+            performanceNode.setAttribute('referenceUserClass', className);
+            performanceNode.setAttribute('type', types{m});
+            performanceNode.setAttribute('verbose', 'false');
+            simElem.appendChild(performanceNode);
+        end
+    end
+end
+end

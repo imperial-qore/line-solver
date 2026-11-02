@@ -25,6 +25,7 @@
 #include <cstddef>
 #include <functional>
 #include <limits>
+#include <string>
 
 #include "line/api/mam/map_cdf.h"
 #include "line/api/mam/map_pdf.h"
@@ -64,10 +65,101 @@ struct PatienceHandles {
 };
 
 /**
+ * Is `d` a Markovian law, i.e. one with a (D0,D1) pair the abandonment solvers
+ * can read exactly? The same family `basic_detail::is_markovian_type` names
+ * for SolverMAM's patience.
+ */
+template <class T>
+bool patience_is_markovian(const lang::Distrib<T>& d) {
+    switch (d.type) {
+        case lang::ProcessType::EXP:
+        case lang::ProcessType::ERLANG:
+        case lang::ProcessType::HYPEREXP:
+        case lang::ProcessType::PH:
+        case lang::ProcessType::APH:
+        case lang::ProcessType::ME:
+        case lang::ProcessType::RAP:
+        case lang::ProcessType::MAP:
+        case lang::ProcessType::MMAP:
+        case lang::ProcessType::MPH:
+        case lang::ProcessType::COXIAN:
+        case lang::ProcessType::COX2:
+        case lang::ProcessType::MMPP2:
+            return true;
+        default:
+            return false;
+    }
+}
+
+/**
+ * Port of `sn_patience_refusal.m`: the by-name refusal of a reneging patience
+ * that is not a Markovian law at station `ist` (0-based), class `r`, or "" when
+ * there is none. A Det, Gamma, Lognormal, Pareto, Uniform or Weibull patience is
+ * REFUSED, never replaced by an exponential of the same mean (or a fitted PH);
+ * SolverMAM, SolverMVA and SolverFLD raise this sentence in the gate and the run.
+ */
+template <class T>
+std::string sn_patience_refusal(const qn::NetworkStruct<T>& sn, std::size_t ist, std::size_t r) {
+    if (ist >= sn.nstations || r >= sn.nclasses) return std::string();
+    const qn::Station<T>& st = sn.stations[ist];
+    if (r >= st.impatience.size() || st.impatience[r] != lang::ImpatienceType::RENEGING) return std::string();
+    if (r >= st.patience.size() || st.patience[r].disabled ||
+        st.patience[r].type == lang::ProcessType::DISABLED)
+        return std::string();  // reneging declared with no law at all: nothing to name
+    if (patience_is_markovian(st.patience[r])) return std::string();
+    return std::string("The patience of this class is ") + lang::process_to_text(st.patience[r].type) +
+           ", not a Markovian law (the patience must be a Markovian law: Exp, Erlang, HyperExp, "
+           "Coxian, APH or PH).";
+}
+
+/** `sn_patience_refusal` over every station-class pair: the first refusal, or "". */
+template <class T>
+std::string sn_patience_refusal(const qn::NetworkStruct<T>& sn) {
+    for (std::size_t i = 0; i < sn.nstations; ++i)
+        for (std::size_t r = 0; r < sn.nclasses; ++r) {
+            std::string why = sn_patience_refusal(sn, i, r);
+            if (!why.empty()) return why;
+        }
+    return std::string();
+}
+
+/**
+ * Port of `sn_patience_exp_refusal.m`: the by-name refusal of a reneging
+ * patience that is not EXPONENTIAL at station `ist` (0-based), class `r`, or ""
+ * when there is none. The stricter twin of `sn_patience_refusal`, worded in the
+ * same shape, for the analyses that read the patience as one memoryless rate:
+ * SolverCTMC and SolverSSA, whose RENEGE event keeps no patience phase per
+ * waiting job, and SolverMVA method 'erlanga', the M/M/s/r+M chain. Callers
+ * append their own redirect.
+ */
+template <class T>
+std::string sn_patience_exp_refusal(const qn::NetworkStruct<T>& sn, std::size_t ist, std::size_t r) {
+    if (ist >= sn.stations.size()) return std::string();
+    const qn::Station<T>& st = sn.stations[ist];
+    if (r >= st.impatience.size() || st.impatience[r] != lang::ImpatienceType::RENEGING) return std::string();
+    if (r >= st.patience.size() || st.patience[r].disabled || st.patience[r].type == lang::ProcessType::EXP)
+        return std::string();
+    return std::string("The patience of this class is ") + lang::process_to_text(st.patience[r].type) +
+           ", not an exponential law (the patience must be an exponential law: Exp).";
+}
+
+/** `sn_patience_exp_refusal` over every station-class pair: the first refusal, or "". */
+template <class T>
+std::string sn_patience_exp_refusal(const qn::NetworkStruct<T>& sn) {
+    for (std::size_t i = 0; i < sn.stations.size(); ++i)
+        for (std::size_t r = 0; r < sn.stations[i].impatience.size(); ++r) {
+            std::string why = sn_patience_exp_refusal(sn, i, r);
+            if (!why.empty()) return why;
+        }
+    return std::string();
+}
+
+/**
  * Build the patience handles of station `ist` (0-based), class `r`.
  *
  * Returns a handle set with `present == false` when the pair declares no
- * reneging patience.
+ * Markovian reneging patience; a non-Markovian one is named by
+ * `sn_patience_refusal` (before 2026-10-22 it was read through dist_to_map).
  */
 template <class T>
 PatienceHandles<T> sn_patience_handles(const qn::NetworkStruct<T>& sn, std::size_t ist,
@@ -77,6 +169,7 @@ PatienceHandles<T> sn_patience_handles(const qn::NetworkStruct<T>& sn, std::size
     const qn::Station<T>& st = sn.stations[ist];
     if (r >= st.impatience.size() || st.impatience[r] != lang::ImpatienceType::RENEGING) return h;
     if (r >= st.patience.size() || st.patience[r].disabled) return h;
+    if (!patience_is_markovian(st.patience[r])) return h;
 
     const lang::Distrib<T>& d = st.patience[r];
     const T zero = num_traits<T>::from_int(0);

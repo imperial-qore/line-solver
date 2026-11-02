@@ -22,14 +22,15 @@ P{1,1} = [0,1,0,0; 0,0,0,1; 1,0,0,0; 0,0,0,0];
 model.link(P);
 
 %% Generate synthetic dataset consistent with model
+rng(1);
 % True demand D=0.4, arrival rate lambda=1.0
 % True utilization U = lambda*D = 0.4
 % True response time R = D/(1-U) = 0.4/0.6 = 0.667
 n = 100;
 ts = 1:n;
 arvr_samples = 1.0*ones(n,1) + randn(n,1)*0.05;
-util_samples = 0.4*ones(n,1) + randn(n,1)*0.02;
-util_samples = max(0.01, min(0.95, util_samples));
+% M/M/1 at the true demand 0.4: U = lambda*D and R = D/(1-U)
+util_samples = 0.4*arvr_samples;
 respt_samples = 0.4./(1 - util_samples);
 
 %% Create SampledMetric objects

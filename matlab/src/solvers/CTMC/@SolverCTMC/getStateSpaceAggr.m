@@ -9,16 +9,8 @@ if self.isChainSolver()
     return
 end
 
-% lang='cpp' takes the aggregate space off the same -a states payload the
-% space and the stationary law come from, so the three are one enumeration.
-if isfield(self.options,'lang') && strcmp(self.options.lang,'cpp')
-    g = CPPLINE.generator(self.name, self.model, self.options);
-    self.result.space = g.space;
-    self.result.spaceAggr = g.spaceAggr;
-    self.result.infGen = g.infGen;
-    self.result.eventFilt = g.eventFilt;
-    self.result.pi = g.pi;
-    stateSpaceAggr = g.spaceAggr;
+[served, stateSpaceAggr] = LineBackend.serve(self, 'ctmcGetStateSpaceAggr');
+if served
     return
 end
 

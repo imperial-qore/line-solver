@@ -1,11 +1,11 @@
 function tranSysState = sampleSysAggr(self, numEvents, markActivePassive)
 % TRANSYSSTATEAGGR = sampleSysAggr(NUMSAMPLES)
 
-% The trajectory is the C++ engine's; markActivePassive below is a rearrangement
-% of the event cell and applies to it unchanged.
-useCpp = isfield(self.options,'lang') && strcmp(self.options.lang,'cpp');
 
 options = self.getOptions;
+if strcmp(options.method,'mlmc')
+    error('LINE:MLMC:Getter','SSA MLMC estimates rewards; use getTranReward.');
+end
 
 if GlobalConstants.DummyMode
     tranSysState = NaN;
@@ -20,9 +20,10 @@ if nargin<3
     markActivePassive = false;
 end
 
-if useCpp
-    tranSysState = CPPLINE.sysSamplePath(self.name, self.model, self.options, numEvents, true);
-else
+% A backend that samples the trajectory itself (lang='cpp') answers here; the
+% markActivePassive rearrangement below applies to its event cell unchanged.
+[served, tranSysState] = LineBackend.serve(self, 'sampleSysAggr', numEvents);
+if ~served
 switch options.method
     case {'default','serial'}
         options.samples = numEvents;
@@ -30,7 +31,10 @@ switch options.method
         sn = self.getStruct;
         options.method = 'serial'; % nrm does not support tran*
 
-        [~, tranSystemState, tranSync] = self.runAnalyzer(options);
+        if ~isfield(options.config, 'warmupfrac') || isempty(options.config.warmupfrac)
+            options.config.warmupfrac = 0; % a sample path keeps its initial transient (ssa_warmupfrac)
+        end
+        [tranSystemState, tranSync, startTag, preemptTag] = self.trajectory(options);
         tranSysState = struct();
         tranSysState.handle = self.model.getStatefulNodes';
         tranSysState.t = tranSystemState{1};
@@ -40,20 +44,14 @@ switch options.method
 
         for isf=1:sn.nstateful
             if size(tranSysState.state{isf},1) > numEvents
-                tranSysState.t = tranSystemState(1:numEvents);
+                tranSysState.t = tranSystemState{1}(1:numEvents); % the time column, not the first cells
                 tranSysState.state{isf} = tranSysState.state{isf}(1:numEvents,:);
             end
             [~,tranSysState.state{isf}] = State.toMarginal(sn,sn.statefulToNode(isf),tranSysState.state{isf});
         end
 
         sn = self.getStruct;
-        % Derived tags of each step (see solver_ssa): sn.sync carries none.
-        startTag = {};
-        preemptTag = {};
-        if isfield(self.result,'startTag')
-            startTag = self.result.startTag;
-            preemptTag = self.result.preemptTag;
-        end
+        % startTag/preemptTag: derived tags of each step (see solver_ssa), as sn.sync carries none
         tranSysState.event = {};
         for e = 1:length(event)
             for a=1:length(sn.sync{event(e)}.active)
@@ -83,7 +81,7 @@ switch options.method
         end
         tranSysState.isaggregate = true;
     otherwise
-        line_error(mfilename,'sampleSys is not available in SolverSSA with the chosen method.');
+        line_error('LINE:unsupported:Analysis', mfilename,'sampleSys is not available in SolverSSA with the chosen method.');
 end
 end
 

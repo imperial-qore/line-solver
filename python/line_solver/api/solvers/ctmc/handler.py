@@ -21,6 +21,7 @@ from itertools import product
 import time
 
 import warnings
+from ...io.logging import line_debug
 from ...sn import (
     NetworkStruct,
     SchedStrategy,
@@ -39,6 +40,7 @@ from ...io import console as _console
 from ...mc.dtmc import dtmc_stochcomp
 from ...cache.miss import cache_xi_fp
 from ...mam import map_mean
+from line_solver.api.io.errors import LineInputError, LineUnsupportedError
 
 
 @dataclass
@@ -488,6 +490,15 @@ def _build_generator_sync(
 
     # Check class-switching mask
     csmask = sn.csmask if hasattr(sn, 'csmask') and sn.csmask is not None else np.ones((nclasses, nclasses))
+    _ae_hashed_cache = {}
+
+    def _cached_after_event_hashed(node_ind, state_idx, ev_type, cls_idx):
+        key = (int(node_ind), int(state_idx), ev_type, int(cls_idx))
+        res = _ae_hashed_cache.get(key)
+        if res is None:
+            res = after_event_hashed(sn, node_ind, state_idx, ev_type, cls_idx, hash_maps)
+            _ae_hashed_cache[key] = res
+        return res
 
     for a in range(A):
         act = sync[a]
@@ -542,8 +553,8 @@ def _build_generator_sync(
                     continue
             else:
                 rawspace_a = None
-                new_state_a, rate_a, outprob_a, start_a, preempt_a = after_event_hashed(
-                    sn, node_a, state_a, event_a, class_a, hash_maps)
+                new_state_a, rate_a, outprob_a, start_a, preempt_a = _cached_after_event_hashed(
+                    node_a, state_a, event_a, class_a)
 
                 if np.all(new_state_a < 0):
                     continue
@@ -586,8 +597,8 @@ def _build_generator_sync(
                         else:
                             state_p = state[isf_p]
 
-                        new_state_p, rate_p, outprob_p, start_p, preempt_p = after_event_hashed(
-                            sn, node_p, state_p, event_p, class_p, hash_maps)
+                        new_state_p, rate_p, outprob_p, start_p, preempt_p = _cached_after_event_hashed(
+                            node_p, state_p, event_p, class_p)
 
                     for ip in range(len(new_state_p)):
                         if new_state_p[ip] < 0:
@@ -1264,11 +1275,8 @@ def _compute_metrics_sync(sn, pi, arvRates, depRates, state_space_aggr,
                     nrow = np.array([state_space_aggr[s_idx, ist * K + j]
                                      if ist * K + j < state_space_aggr.shape[1] else 0.0
                                      for j in range(K)])
-                    try:
-                        _val = np.atleast_1d(np.asarray(_sdf(nrow), dtype=float))
-                        _cdmax = max(_cdmax, float(np.max(_val)))
-                    except Exception:
-                        pass
+                    _val = np.atleast_1d(np.asarray(_sdf(nrow), dtype=float))
+                    _cdmax = max(_cdmax, float(np.max(_val)))
                 if _cdmax > S_eff:
                     S_eff = _cdmax
             for k in range(K):
@@ -1452,7 +1460,7 @@ def _update_cache_routing_probabilities(sn: NetworkStruct) -> None:
     Update routing matrix with actual cache hit/miss probabilities.
 
     The default routing matrix uses 0.5/0.5 split for cache hit/miss.
-    This function computes the actual probabilities using cache_xi_fp
+    Computes the actual probabilities using cache_xi_fp
     and updates sn.rtnodes accordingly.
 
     This matches the logic in MVA solver's _update_cache_routing method.
@@ -1534,16 +1542,11 @@ def _update_cache_routing_probabilities(sn: NetworkStruct) -> None:
                 gamma[i, l] = pread_arr[i]  # Same popularity at each level for simple models
 
         # Compute hit/miss probabilities using cache_xi_fp
-        try:
-            xi, pi0, pij, it_fp = cache_xi_fp(gamma, m_cap)
+        xi, pi0, pij, it_fp = cache_xi_fp(gamma, m_cap)
 
-            # Overall miss rate = sum(pread * pi0) where pi0 is miss prob per item
-            overall_miss_rate = np.sum(pread_arr * pi0)
-            overall_hit_rate = 1 - overall_miss_rate
-        except Exception:
-            # Fall back to default
-            overall_hit_rate = 0.5
-            overall_miss_rate = 0.5
+        # Overall miss rate = sum(pread * pi0) where pi0 is miss prob per item
+        overall_miss_rate = np.sum(pread_arr * pi0)
+        overall_hit_rate = 1 - overall_miss_rate
 
         # A read class owning retrieval classes keeps the in-place hit/miss switch link() built for it: routing it
         # onward here would send the read job along the fetch station's arc (getRoutingMatrix.m CacheClassSwitcher).
@@ -1895,11 +1898,11 @@ def _build_fcr_waitq_ssg(sn, options):
 
     # feature gates: combinations whose semantics are not defined here
     if getattr(sn, 'fjsync', None) is not None and len(sn.fjsync) > 0:
-        raise RuntimeError('WAITQ finite capacity regions are not supported together with fork-join in SolverCTMC.')
+        raise LineUnsupportedError('WAITQ finite capacity regions are not supported together with fork-join in SolverCTMC.', error_id='LINE:unsupported:Region')
     if hasattr(sn, 'nodetype') and sn.nodetype is not None:
         for ind in range(nnodes):
             if sn.nodetype[ind] == NodeType.TRANSITION:
-                raise RuntimeError('WAITQ finite capacity regions are not supported together with stochastic Petri net transitions in SolverCTMC.')
+                raise LineUnsupportedError('WAITQ finite capacity regions are not supported together with stochastic Petri net transitions in SolverCTMC.', error_id='LINE:unsupported:Region')
 
     sync = refresh_sync(sn)
     A = len(sync)
@@ -2003,7 +2006,7 @@ def _build_fcr_waitq_ssg(sn, options):
             continue
         node_state = sn.state.get(isf) if hasattr(sn.state, 'get') else sn.state[isf]
         if node_state is None:
-            raise RuntimeError('WAITQ finite capacity regions need the initial state (sn.state) to be set.')
+            raise LineInputError('WAITQ finite capacity regions need the initial state (sn.state) to be set.', error_id='LINE:input:Model')
         row = np.atleast_2d(np.asarray(node_state, dtype=float))[0].ravel()
         w = spc.shape[1]
         if row.size < w:
@@ -2030,7 +2033,7 @@ def _build_fcr_waitq_ssg(sn, options):
                     key = tuple(np.concatenate([srv, lv0]).astype(float))
                     idx = hash_maps[isf].get(key, -1) if isf in hash_maps else -1
         if idx < 0:
-            raise RuntimeError('Initial state of a stateful node not found in its local state space (WAITQ FCR).')
+            raise LineInputError('Initial state of a stateful node not found in its local state space (WAITQ FCR).', error_id='LINE:input:Model')
         h0[isf] = idx
     row0 = -np.ones(width, dtype=int)
     row0[:nstateful] = h0
@@ -2137,7 +2140,7 @@ def _build_fcr_waitq_ssg(sn, options):
             trips.append((a, src, dst, w * pw))
 
     if any(violates(f, region_aggr(h0, f)) for f in range(F)):
-        raise RuntimeError('The initial state violates the finite capacity region constraints.')
+        raise LineInputError('The initial state violates the finite capacity region constraints.', error_id='LINE:input:Model')
 
     while frontier:
         s = frontier.pop(0)
@@ -2368,18 +2371,34 @@ def _build_fcr_waitq_ssg(sn, options):
             pos += w
             if sn.isstation[ind]:
                 ist = int(sn.nodeToStation[ind])
-                try:
-                    result = toMarginal(sn, ind, srow)
-                    nir_vec = np.asarray(result[1], dtype=float).ravel()[:K]
-                    state_space_aggr[s, ist * K:(ist + 1) * K] = nir_vec
-                except Exception:
-                    pass
+                result = toMarginal(sn, ind, srow)
+                nir_vec = np.asarray(result[1], dtype=float).ravel()[:K]
+                state_space_aggr[s, ist * K:(ist + 1) * K] = nir_vec
         state_space[s, cols:] = SSH_arr[s, nstateful:]
 
     # sync is returned because Dfilt is indexed by it: the caller recomputes the
     # rates over the non-vanishing rows and needs the same action order
     return state_space, state_space_aggr, SSH_arr, Q, arvRates, depRates, Dfilt, sync
 
+
+
+def _ctmc_cutoff_truncates(sn, cutoff):
+    """True when some non-source station could hold more jobs of an open class than the cutoff allows."""
+    M, K = int(sn.nstations), int(sn.nclasses)
+    if np.isscalar(cutoff):
+        cutoff_mat = np.full((M, K), float(cutoff))
+    else:
+        cutoff_mat = np.broadcast_to(np.atleast_2d(np.asarray(cutoff, dtype=float)), (M, K))
+    njobs = np.asarray(sn.njobs, dtype=float).ravel()
+    cap = np.asarray(sn.cap, dtype=float).ravel() if sn.cap is not None else np.full(M, np.inf)
+    classcap = np.asarray(sn.classcap, dtype=float).reshape(M, K) if sn.classcap is not None else np.full((M, K), np.inf)
+    for ist in range(M):
+        if sn.sched[ist] == SchedStrategy.EXT:
+            continue
+        for r in range(K):
+            if np.isinf(njobs[r]) and min(cap[ist], classcap[ist, r]) > cutoff_mat[ist, r]:
+                return True
+    return False
 
 def solver_ctmc_basic(
     sn: NetworkStruct,
@@ -2500,14 +2519,11 @@ def solver_ctmc_basic(
                 stateful_nodes_classes.append(node_idx * K + k)
         stateful_nodes_classes = np.array(stateful_nodes_classes, dtype=int)
 
-        try:
-            new_rt = dtmc_stochcomp(sn.rtnodes, stateful_nodes_classes)
-            sn.rt = new_rt
-            # CRITICAL: Also update rt_visits since sn_refresh_visits uses it
-            if hasattr(sn, 'rt_visits') and sn.rt_visits is not None:
-                sn.rt_visits = new_rt.copy()
-        except Exception:
-            pass  # Keep existing rt if stochcomp fails
+        new_rt = dtmc_stochcomp(sn.rtnodes, stateful_nodes_classes)
+        sn.rt = new_rt
+        # CRITICAL: Also update rt_visits since sn_refresh_visits uses it
+        if hasattr(sn, 'rt_visits') and sn.rt_visits is not None:
+            sn.rt_visits = new_rt.copy()
 
     # Detect Router-like nodes (non-station stateful, non-Cache)
     router_nodes = []
@@ -2538,9 +2554,12 @@ def solver_ctmc_basic(
         import copy as _copy
         sn = _copy.deepcopy(sn)
 
-        # Mandatory truncation warning for open/mixed models
-        if sn_has_open_classes(sn):
-            print(f"CTMC solver using state space cutoff = {options.cutoff} for open/mixed model.")
+        # Mandatory truncation warning for open/mixed models, unless every capacity already bounds the chain within the cutoff
+        if sn_has_open_classes(sn) and _ctmc_cutoff_truncates(sn, options.cutoff):
+            # line_printf in MATLAB: a progress line, so it honours verbose=False
+            # (the truncation warning below stays mandatory)
+            if getattr(options.verbose, 'value', options.verbose):
+                print(f"CTMC solver using state space cutoff = {options.cutoff} for open/mixed model.")
             warnings.warn(
                 "State space truncation may cause inaccurate results. "
                 "Consider varying cutoff to assess sensitivity.",
@@ -2558,7 +2577,16 @@ def solver_ctmc_basic(
 
         # native fork-join breaks per-chain population conservation, so it uses the reachability-based generator instead of the population-lattice ctmc_ssg.
         _isFJ = getattr(sn, 'fjsync', None) is not None and len(sn.fjsync) > 0
-        if _isFJ:
+        # the handler options carry it as a field; the solver-level options (which callers such as
+        # renv_container_terminal pass straight in) carry it in config, where solver_ctmc.m reads it
+        _ssg = getattr(options, 'state_space_gen', None)
+        if _ssg is None:
+            _ssg = (getattr(options, 'config', None) or {}).get('state_space_gen', 'default')
+        _ssg = str(_ssg)
+        if _ssg not in ('default', 'full', 'reachable'):
+            raise ValueError("options.config['state_space_gen'] must be 'default', 'full' or 'reachable', got %r." % _ssg)
+        # 'reachable' (solver_ctmc.m): only the states reachable from the initial state, as fork-join always needs.
+        if _isFJ or _ssg == 'reachable':
             from ...state.reachable_ssg import reachable_ssg
             state_space, state_space_aggr, state_space_hashed, sn = reachable_ssg(sn, options)
         else:
@@ -2618,8 +2646,8 @@ def solver_ctmc_basic(
                         feas &= (xagg.dot(szrow[:Kf]) <= min(mvals))
             if not feas.all():
                 if not feas.any():
-                    raise RuntimeError("Finite Capacity Region constraints leave no feasible "
-                                       "state; check the region caps and the initial state.")
+                    raise LineInputError("Finite Capacity Region constraints leave no feasible "
+                                       "state; check the region caps and the initial state.", error_id='LINE:input:Model')
                 state_space = state_space[feas]
                 state_space_aggr = state_space_aggr[feas]
                 state_space_hashed = state_space_hashed[feas]
@@ -2819,9 +2847,9 @@ def solver_ctmc_basic(
 
             Q = Q_reduced
 
-            if options.verbose:
-                print(f"  Stochcomp: {len(imm_indices)} immediate states eliminated, "
-                      f"{len(nonimm_indices)} non-immediate states remain.")
+            # DEBUG only: MATLAB and the JAR print nothing at this step
+            line_debug("Stochcomp: %d immediate states eliminated, %d non-immediate states remain.",
+                       len(imm_indices), len(nonimm_indices), options=options)
 
         # enumeration isn't reachability-closed, unreachable states (PAS placement orders, REPLY blocked-server counters) drop from init state; solver_ctmc.m
         _replyblock = getattr(sn, 'replyblock', None)
@@ -2886,10 +2914,10 @@ def solver_ctmc_basic(
             _nbscc = _count_bscc(_arcs, _scc_labels, _nscc)
             if _pas_present and _nbscc > 1:
                 # placement is a required input for a closed PAS network with a non-empty swapping graph -- error rather than average the mirror recurrent components
-                raise RuntimeError(
+                raise LineInputError(
                     "A closed pass-and-swap network with a non-empty swapping graph requires "
                     "an explicit initial job placement. Call setState on the PAS station with "
-                    "the ordered class list (oldest first) before solving.")
+                    "the ordered class list (oldest first) before solving.", error_id='LINE:input:Model')
             # any other unseeded reducible solve returns an equal-weight mixture of recurrent classes the model never asked for; say so, don't return it silently
             _warn_if_unseeded_mixture(_nbscc)
             # the initial state may have been eliminated by stochastic complementation, and block decomposition then starts in SCCs with no incoming transition
@@ -2899,7 +2927,8 @@ def solver_ctmc_basic(
                         else 'seeded by the source SCCs'))
         if _console.is_active():
             _console.substep(_scc_line)
-        elif options.verbose:
+        elif getattr(options.verbose, 'value', options.verbose) == 2:
+            # diagnostic only (VerboseLevel.DEBUG); MATLAB does not print it at all
             print('  ' + _scc_line)
         _console.step('solving the reducible generator by block decomposition')
         pi = ctmc_solve_reducible_blkdecomp(Q, _pi0)
@@ -2998,7 +3027,8 @@ def solver_ctmc_basic(
             result.startRate = _startN
             result.preemptRate = _preemptN
         result.runtime = time.time() - start_time
-        result.method = "sync"
+        # "sync" names the state-space builder, not the solution method: MATLAB and the JAR report the method requested
+        result.method = options.method
 
         return result
 
@@ -3022,6 +3052,12 @@ def solver_ctmc(
     """
     if options is None:
         options = SolverCTMCOptions()
+
+    # One body with supportsModelMethod (MATLAB solver_ctmc.m), so the report and this run cannot differ.
+    from .state_supports import solver_ctmc_state_supports
+    ok, why = solver_ctmc_state_supports(sn, 'SolverCTMC')
+    if not ok:
+        raise LineUnsupportedError(why, error_id='LINE:unsupported:Structure')
 
     method = options.method.lower()
 

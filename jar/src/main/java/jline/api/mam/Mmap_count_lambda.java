@@ -17,7 +17,7 @@ public final class Mmap_count_lambda {
     /**
      * Computes the arrival rate vector of the counting process for the given Marked MAP (MMAP).
      *
-     * This method calculates the arrival rates for each job class in the MMAP. The arrival rate for each class is determined
+     * Calculates the arrival rates for each job class in the MMAP. The arrival rate for each class is determined
      * by multiplying the stationary distribution of the underlying Markov chain (computed by map_piq) with the corresponding
      * marking matrix and summing the elements. The result is a vector of arrival rates, one for each job class.
      *

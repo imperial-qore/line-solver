@@ -31,7 +31,6 @@ public class SSAMetricPoint implements Serializable {
 
     /**
      * Create a new metric point.
-     * @param metricName Name of the metric
      * @param value Metric value
      * @param timestampNanos Timestamp in nanoseconds
      * @param labels Additional labels (can be null)
@@ -62,8 +61,6 @@ public class SSAMetricPoint implements Serializable {
      * Create a queue length metric point with station/class names.
      * @param station Station index
      * @param jobClass Job class index
-     * @param stationName Station name
-     * @param className Class name
      * @param value Queue length value
      * @param timestampNanos Timestamp in nanoseconds
      * @return New SSAMetricPoint
@@ -101,8 +98,6 @@ public class SSAMetricPoint implements Serializable {
      * Create a utilization metric point with station/class names.
      * @param station Station index
      * @param jobClass Job class index
-     * @param stationName Station name
-     * @param className Class name
      * @param value Utilization value (0-1)
      * @param timestampNanos Timestamp in nanoseconds
      * @return New SSAMetricPoint
@@ -140,8 +135,6 @@ public class SSAMetricPoint implements Serializable {
      * Create a throughput metric point with station/class names.
      * @param station Station index
      * @param jobClass Job class index
-     * @param stationName Station name
-     * @param className Class name
      * @param value Throughput value (departures/time)
      * @param timestampNanos Timestamp in nanoseconds
      * @return New SSAMetricPoint
@@ -179,8 +172,6 @@ public class SSAMetricPoint implements Serializable {
      * Create a response time metric point with station/class names.
      * @param station Station index
      * @param jobClass Job class index
-     * @param stationName Station name
-     * @param className Class name
      * @param value Response time value
      * @param timestampNanos Timestamp in nanoseconds
      * @return New SSAMetricPoint
@@ -218,8 +209,6 @@ public class SSAMetricPoint implements Serializable {
      * Create an arrival rate metric point with station/class names.
      * @param station Station index
      * @param jobClass Job class index
-     * @param stationName Station name
-     * @param className Class name
      * @param value Arrival rate value (arrivals/time)
      * @param timestampNanos Timestamp in nanoseconds
      * @return New SSAMetricPoint

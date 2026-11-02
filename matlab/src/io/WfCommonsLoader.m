@@ -182,7 +182,7 @@ classdef WfCommonsLoader < handle
 
             % Check schemaVersion
             if ~isfield(data, 'schemaVersion')
-                line_error(mfilename, 'Missing schemaVersion field in WfCommons JSON.');
+                line_error('LINE:input:Format', mfilename, 'Missing schemaVersion field in WfCommons JSON.');
             end
 
             version = data.schemaVersion;
@@ -192,7 +192,7 @@ classdef WfCommonsLoader < handle
 
             % Check workflow structure
             if ~isfield(data, 'workflow')
-                line_error(mfilename, 'Missing workflow field in WfCommons JSON.');
+                line_error('LINE:input:Format', mfilename, 'Missing workflow field in WfCommons JSON.');
             end
 
             % Schema 1.4 and earlier use workflow.tasks directly
@@ -208,7 +208,7 @@ classdef WfCommonsLoader < handle
             end
 
             if ~hasTasks
-                line_error(mfilename, 'Workflow must have at least one task.');
+                line_error('LINE:input:Format', mfilename, 'Workflow must have at least one task.');
             end
         end
 

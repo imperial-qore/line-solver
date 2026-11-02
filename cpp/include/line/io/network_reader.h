@@ -27,6 +27,8 @@
  * name is a claim" rule the rest of the port follows.
  */
 
+#include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
@@ -94,7 +96,7 @@ inline double num_from_json(const json& v) {
         char* end = nullptr;
         const double parsed = std::strtod(begin, &end);
         if (end == begin || *end != '\0')
-            throw InputError("network_reader: expected a number, got the string '" + s + "'");
+            throw InputError(ErrorKind{"Format"}, "network_reader: expected a number, got the string '" + s + "'");
         return parsed;
     }
     if (v.is_boolean()) return v.get<bool>() ? 1.0 : 0.0;
@@ -106,6 +108,39 @@ inline double num_from_json(const json& v) {
 /** `num_from_json` for an optional key, with the reader's default. */
 inline double num_value(const json& obj, const char* key, double def) {
     return obj.contains(key) ? num_from_json(obj.at(key)) : def;
+}
+
+/**
+ * `fluiddep_table_to_handle`: the level-dependent multiplier a `fluidRateDependence` table carries, rebuilt as
+ * the piecewise-linear interpolant of (levels, values), held constant beyond either end. The writer tabulates
+ * 201 equally spaced levels (`fluiddep_table`), so the round trip is exact for a piecewise-linear h with knots
+ * on the grid and an approximation otherwise.
+ */
+inline std::function<double(double)> fluiddep_table_to_fun(const json& lv, const json& vv, const std::string& who) {
+    std::vector<double> levels, values;
+    for (const json& x : lv) levels.push_back(num_from_json(x));
+    for (const json& x : vv) values.push_back(num_from_json(x));
+    if (levels.empty() || levels.size() != values.size())
+        throw InputError(ErrorKind{"Format"}, "network_reader: the fluid rate dependence of " + who +
+                         " needs as many 'values' as 'levels', and at least one");
+    for (std::size_t i = 0; i < levels.size(); ++i) {
+        if (!std::isfinite(levels[i]) || !std::isfinite(values[i]) || (i > 0 && levels[i] <= levels[i - 1]))
+            throw InputError(ErrorKind{"Format"}, "network_reader: the fluid rate dependence of " + who +
+                             " needs finite values over strictly increasing finite levels");
+    }
+    if (levels.size() == 1) {
+        const double v = values[0];
+        return [v](double) { return v; };
+    }
+    return [levels, values](double f) {
+        const double x = std::min(std::max(f, levels.front()), levels.back());
+        std::size_t hi = static_cast<std::size_t>(std::upper_bound(levels.begin(), levels.end(), x) - levels.begin());
+        if (hi >= levels.size()) hi = levels.size() - 1;
+        if (hi == 0) hi = 1;
+        const std::size_t lo = hi - 1;
+        const double w = (x - levels[lo]) / (levels[hi] - levels[lo]);
+        return values[lo] + w * (values[hi] - values[lo]);
+    };
 }
 
 /**
@@ -124,7 +159,7 @@ inline std::size_t fork_dest_index(const json& ov,
     if (d.empty()) return 0;
     const std::map<std::string, std::size_t>::const_iterator it = node_idx.find(d);
     if (it == node_idx.end())
-        throw InputError("network_reader: the Fork node '" + fork_name +
+        throw InputError(ErrorKind{"Format"}, "network_reader: the Fork node '" + fork_name +
                          "' declares an override towards '" + d + "', which is not a node");
     return it->second;
 }
@@ -169,6 +204,7 @@ inline lang::SchedStrategy sched_from_json(const std::string& s) {
     if (s == "SRPTPRIO" || s == "srptprio") return S::SRPTPRIO;
     if (s == "PSJF" || s == "psjf") return S::PSJF;
     if (s == "FB" || s == "fb") return S::FB;
+    if (s == "LAS" || s == "las") return S::LAS;  // alias of FB, as SchedStrategy.fromText in MATLAB/JAR
     if (s == "LRPT" || s == "lrpt") return S::LRPT;
     if (s == "SETF" || s == "setf") return S::SETF;
     if (s == "FSP" || s == "fsp") return S::FSP;
@@ -178,7 +214,7 @@ inline lang::SchedStrategy sched_from_json(const std::string& s) {
     if (s == "OI" || s == "oi") return S::OI;
     if (s == "REF" || s == "ref") return S::REF;
     if (s == "EXT" || s == "ext") return S::EXT;
-    throw UnsupportedError("network_reader: unsupported scheduling discipline '" + s + "'");
+    throw UnsupportedError(ErrorKind{"Import"}, "network_reader: unsupported scheduling discipline '" + s + "'");
 }
 
 /** The `dropRule` string of a Queue node, matching the linemodel_io map. An
@@ -202,7 +238,7 @@ inline lang::ReplacementStrategy replacement_from_json(const std::string& s) {
     if (s == "HLRU" || s == "hlru") return R::HLRU;
     if (s == "CLIMB" || s == "climb") return R::CLIMB;
     if (s == "QLRU" || s == "qlru") return R::QLRU;
-    throw UnsupportedError("network_reader: unsupported cache replacement strategy '" + s + "'");
+    throw UnsupportedError(ErrorKind{"Import"}, "network_reader: unsupported cache replacement strategy '" + s + "'");
 }
 
 inline lang::PollingType polling_from_json(const std::string& s) {
@@ -211,7 +247,7 @@ inline lang::PollingType polling_from_json(const std::string& s) {
     if (s == "EXHAUSTIVE" || s == "exhaustive") return P::EXHAUSTIVE;
     if (s == "KLIMITED" || s == "klimited" || s == "K-LIMITED") return P::KLIMITED;
     if (s == "DECREMENTING" || s == "decrementing") return P::DECREMENTING;
-    throw UnsupportedError("network_reader: unsupported polling type '" + s + "'");
+    throw UnsupportedError(ErrorKind{"Import"}, "network_reader: unsupported polling type '" + s + "'");
 }
 
 /**
@@ -223,7 +259,7 @@ inline lang::PollingType polling_from_json(const std::string& s) {
 template <class T>
 lang::Distrib<T> hyperexp_fit_mean_scv(double mean, double scv) {
     if (!(scv >= 1.0))
-        throw InputError("network_reader: HyperExp fitMeanAndSCV needs SCV >= 1, got " +
+        throw InputError(ErrorKind{"Format"}, "network_reader: HyperExp fitMeanAndSCV needs SCV >= 1, got " +
                          std::to_string(scv));
     const double p = 0.5 * (1.0 + std::sqrt((scv - 1.0) / (scv + 1.0)));
     const double mu1 = 2.0 * p / mean;
@@ -264,7 +300,7 @@ inline lang::RoutingStrategy routing_from_json(const std::string& s) {
     if (s == "SDR") return R::SDR;
     if (s == "FIRING") return R::FIRING;
     if (s == "DISABLED") return R::DISABLED;
-    throw UnsupportedError("network_reader: unsupported routing strategy '" + s + "'");
+    throw UnsupportedError(ErrorKind{"Import"}, "network_reader: unsupported routing strategy '" + s + "'");
 }
 
 /** The `patience` block's `impatienceType`. */
@@ -273,7 +309,7 @@ inline lang::ImpatienceType impatience_from_json(const std::string& s) {
     if (s == "RENEGING") return I::RENEGING;
     if (s == "BALKING") return I::BALKING;
     if (s == "RETRIAL") return I::RETRIAL;
-    throw UnsupportedError("network_reader: unsupported impatience type '" + s + "'");
+    throw UnsupportedError(ErrorKind{"Import"}, "network_reader: unsupported impatience type '" + s + "'");
 }
 
 /** The `balking` block's `strategy`. */
@@ -282,7 +318,7 @@ inline lang::BalkingStrategy balking_from_json(const std::string& s) {
     if (s == "QUEUE_LENGTH") return B::QUEUE_LENGTH;
     if (s == "EXPECTED_WAIT") return B::EXPECTED_WAIT;
     if (s == "COMBINED") return B::COMBINED;
-    throw UnsupportedError("network_reader: unsupported balking strategy '" + s + "'");
+    throw UnsupportedError(ErrorKind{"Import"}, "network_reader: unsupported balking strategy '" + s + "'");
 }
 
 /** The `heteroSchedPolicy` of a station with several server pools. */
@@ -294,14 +330,17 @@ inline lang::HeteroSchedPolicy hetero_from_json(const std::string& s) {
     if (s == "FAIRNESS") return H::FAIRNESS;
     if (s == "FSF") return H::FSF;
     if (s == "RAIS") return H::RAIS;
-    throw UnsupportedError("network_reader: unsupported heterogeneous scheduling policy '" + s + "'");
+    throw UnsupportedError(ErrorKind{"Import"}, "network_reader: unsupported heterogeneous scheduling policy '" + s + "'");
 }
 
 /** The `departureDiscipline` of a queueing Place. */
 inline lang::DepartureDiscipline departure_from_json(const std::string& s) {
-    if (s == "NORMAL") return lang::DepartureDiscipline::NORMAL;
-    if (s == "FIFO") return lang::DepartureDiscipline::FIFO;
-    throw UnsupportedError("network_reader: unsupported departure discipline '" + s + "'");
+    // Case-insensitive, as in the JAR and Python readers: MATLAB and the JAR write "Normal", Python "NORMAL"
+    std::string u(s);
+    for (char& ch : u) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+    if (u == "NORMAL") return lang::DepartureDiscipline::NORMAL;
+    if (u == "FIFO") return lang::DepartureDiscipline::FIFO;
+    throw UnsupportedError(ErrorKind{"Import"}, "network_reader: unsupported departure discipline '" + s + "'");
 }
 
 /** Read a wire field that may be a JSON array or, for length one, a bare scalar. */
@@ -323,7 +362,7 @@ std::vector<T> num_vec_from_json(const json& v) {
 template <class T>
 Matrix<T> mat_from_json(const json& v) {
     if (!v.is_array())
-        throw InputError("network_reader: expected an array of rows");
+        throw InputError(ErrorKind{"Format"}, "network_reader: expected an array of rows");
     Matrix<T> M(v.size(), v.empty() ? 0 : v.at(0).size());
     for (std::size_t i = 0; i < v.size(); ++i) {
         const json& row = v.at(i);
@@ -365,10 +404,10 @@ lang::Distrib<T> dist_from_fit(const std::string& type, const json& fit) {
         if (type == "HyperExp") return hyperexp_fit_mean_scv<T>(mean, scv);
         if (std::fabs(scv - 1.0) < 1e-12)
             return lang::Distrib<T>::exp_mean(num_traits<T>::from_double(mean));
-        throw UnsupportedError("network_reader: fitMeanAndSCV for family '" + type +
+        throw UnsupportedError(ErrorKind{"Import"}, "network_reader: fitMeanAndSCV for family '" + type +
                                "' is not reconstructed; use explicit params");
     }
-    throw UnsupportedError("network_reader: unsupported fit method '" + method + "' for '" + type +
+    throw UnsupportedError(ErrorKind{"Import"}, "network_reader: unsupported fit method '" + method + "' for '" + type +
                            "'");
 }
 
@@ -393,32 +432,32 @@ lang::Distrib<T> dist_from_json(const json& obj) {
         const std::string kind =
             obj.contains("kind") ? obj.at("kind").get<std::string>() : std::string("discrete");
         if (kind != "discrete" && kind != "continuous")
-            throw InputError("network_reader: a Prior's 'kind' is 'discrete' or 'continuous', got '" +
+            throw InputError(ErrorKind{"Format"}, "network_reader: a Prior's 'kind' is 'discrete' or 'continuous', got '" +
                              kind + "'");
         if (kind == "continuous") {
             if (!obj.contains("paramDist") || !obj.contains("factory"))
-                throw InputError(
+                throw InputError(ErrorKind{"Format"},
                     "network_reader: a continuous Prior carries 'paramDist' and 'factory' (a "
                     "template distribution plus the parameter slots it fills)");
             const json& fac = obj.at("factory");
             if (!fac.contains("template") || !fac.contains("slots"))
-                throw InputError(
+                throw InputError(ErrorKind{"Format"},
                     "network_reader: a continuous Prior's 'factory' carries 'template' and "
                     "'slots'");
             const json tmpl = fac.at("template");
             std::vector<std::string> slots;
             for (const json& s : fac.at("slots")) slots.push_back(s.get<std::string>());
             if (slots.empty())
-                throw InputError(
+                throw InputError(ErrorKind{"Format"},
                     "network_reader: a continuous Prior's factory names no parameter slot, so the "
                     "parameter would not reach the distribution it builds");
             if (!tmpl.contains("params"))
-                throw InputError(
+                throw InputError(ErrorKind{"Format"},
                     "network_reader: a continuous Prior's factory template carries its parameters "
                     "as 'params'; a fitted or phase-type representation has no named slot");
             for (std::size_t l = 0; l < slots.size(); ++l)
                 if (!tmpl.at("params").contains(slots[l]))
-                    throw InputError("network_reader: a continuous Prior's factory names '" +
+                    throw InputError(ErrorKind{"Format"}, "network_reader: a continuous Prior's factory names '" +
                                      slots[l] + "' as a parameter slot, but its template has no "
                                                 "such parameter");
             // THETA CROSSES AS A DOUBLE, which costs nothing it was not already
@@ -435,7 +474,7 @@ lang::Distrib<T> dist_from_json(const json& obj) {
             return lang::prior_continuous<T>(dist_from_json<T>(obj.at("paramDist")), factory);
         }
         if (!obj.contains("distributions") || !obj.contains("probabilities"))
-            throw InputError(
+            throw InputError(ErrorKind{"Format"},
                 "network_reader: a discrete Prior carries 'distributions' and 'probabilities'");
         std::vector<lang::Distrib<T> > alts;
         for (const json& a : obj.at("distributions")) alts.push_back(dist_from_json<T>(a));
@@ -477,7 +516,7 @@ lang::Distrib<T> dist_from_json(const json& obj) {
                 return M;
             }
             if (!seg.is_array())
-                throw InputError("network_reader: a schedule segment must be a matrix, "
+                throw InputError(ErrorKind{"Format"}, "network_reader: a schedule segment must be a matrix, "
                                  "a row of numbers, or a single number");
             if (!seg.empty() && seg.at(0).is_number()) {
                 Matrix<T> M(1, seg.size());
@@ -507,7 +546,7 @@ lang::Distrib<T> dist_from_json(const json& obj) {
             std::vector<std::vector<Matrix<T> > > out;
             for (const json& per_mark : p.at(key)) {
                 if (!per_mark.is_array())
-                    throw InputError("network_reader: the marked schedule key '" +
+                    throw InputError(ErrorKind{"Format"}, "network_reader: the marked schedule key '" +
                                      std::string(key) + "' must nest marks over segments");
                 std::vector<Matrix<T> > segs;
                 for (const json& seg : per_mark) segs.push_back(read_seg(seg));
@@ -524,12 +563,12 @@ lang::Distrib<T> dist_from_json(const json& obj) {
             std::vector<std::vector<std::vector<Matrix<T> > > > blocks;
             for (const json& per_mark : p.at("D1kb")) {
                 if (!per_mark.is_array())
-                    throw InputError("network_reader: 'D1kb' must nest marks over batch sizes "
+                    throw InputError(ErrorKind{"Format"}, "network_reader: 'D1kb' must nest marks over batch sizes "
                                      "over segments");
                 std::vector<std::vector<Matrix<T> > > per_batch;
                 for (const json& batch : per_mark) {
                     if (!batch.is_array())
-                        throw InputError("network_reader: 'D1kb' must nest marks over batch "
+                        throw InputError(ErrorKind{"Format"}, "network_reader: 'D1kb' must nest marks over batch "
                                          "sizes over segments");
                     std::vector<Matrix<T> > segs;
                     for (const json& seg : batch) segs.push_back(read_seg(seg));
@@ -603,7 +642,7 @@ lang::Distrib<T> dist_from_json(const json& obj) {
         if (obj.contains("params") && obj.at("params").contains("mean"))
             return lang::Distrib<T>::exp_mean(
                 num_traits<T>::from_double(obj.at("params").at("mean").get<double>()));
-        throw InputError(
+        throw InputError(ErrorKind{"Format"},
             "network_reader: a Replayer carries neither a readable trace file, nor the APH fit "
             "the writers add beside it, nor a mean; there is nothing to reconstruct");
     }
@@ -625,7 +664,7 @@ lang::Distrib<T> dist_from_json(const json& obj) {
     }
     if (type == "MAP" || type == "MMPP") {
         if (!obj.contains("map"))
-            throw InputError("network_reader: " + type + " carries no 'map' (D0, D1) object");
+            throw InputError(ErrorKind{"Format"}, "network_reader: " + type + " carries no 'map' (D0, D1) object");
         const json& mp = obj.at("map");
         return lang::Distrib<T>::map_dist(mat_from_json<T>(mp.at("D0")),
                                           mat_from_json<T>(mp.at("D1")),
@@ -639,37 +678,34 @@ lang::Distrib<T> dist_from_json(const json& obj) {
     // process type so the featset gate still tells the two apart.
     if (type == "MPH" || type == "MarkedPH") {
         if (!obj.contains("mph"))
-            throw InputError("network_reader: " + type +
+            throw InputError(ErrorKind{"Format"}, "network_reader: " + type +
                              " carries no 'mph' (alpha, S, exit) object");
         const json& mp = obj.at("mph");
         const Matrix<T> alpha_m = mat_from_json<T>(mp.at("alpha"));
         const Matrix<T> S = mat_from_json<T>(mp.at("S"));
         const std::size_t H = S.rows();
         if (alpha_m.rows() * alpha_m.cols() != H)
-            throw InputError("network_reader: an MPH's alpha and S disagree in order");
+            throw InputError(ErrorKind{"Format"}, "network_reader: an MPH's alpha and S disagree in order");
         std::vector<T> alpha;
         for (std::size_t i = 0; i < alpha_m.rows(); ++i)
             for (std::size_t j = 0; j < alpha_m.cols(); ++j) alpha.push_back(alpha_m(i, j));
         const std::vector<Matrix<T> > ex = mat_list_from_json<T>(mp.at("exit"));
-        std::vector<Matrix<T> > blocks;
+        std::vector<std::vector<T> > exits;
         for (const Matrix<T>& sk : ex) {
             if (sk.rows() * sk.cols() != H)
-                throw InputError("network_reader: an MPH exit vector and S disagree in order");
+                throw InputError(ErrorKind{"Format"}, "network_reader: an MPH exit vector and S disagree in order");
             std::vector<T> sv;
             for (std::size_t i = 0; i < sk.rows(); ++i)
                 for (std::size_t j = 0; j < sk.cols(); ++j) sv.push_back(sk(i, j));
-            Matrix<T> block(H, H, num_traits<T>::from_int(0));
-            for (std::size_t i = 0; i < H; ++i)
-                for (std::size_t j = 0; j < H; ++j) block(i, j) = T(sv[i] * alpha[j]);
-            blocks.push_back(block);
+            exits.push_back(sv);
         }
-        lang::Distrib<T> d = lang::Distrib<T>::mmap(S, blocks);
-        d.type = lang::ProcessType::MPH;
-        return d;
+        // Through the factory, so a document gets the same validation and the same
+        // lowering as a model built in code.
+        return lang::Distrib<T>::mph(alpha, S, exits);
     }
     if (type == "MMAP" || type == "MarkedMAP") {
         if (!obj.contains("mmap"))
-            throw InputError("network_reader: " + type + " carries no 'mmap' (D0, D1k) object");
+            throw InputError(ErrorKind{"Format"}, "network_reader: " + type + " carries no 'mmap' (D0, D1k) object");
         const json& mp = obj.at("mmap");
         return lang::Distrib<T>::mmap(mat_from_json<T>(mp.at("D0")),
                                       mat_list_from_json<T>(mp.at("D1k")));
@@ -682,7 +718,7 @@ lang::Distrib<T> dist_from_json(const json& obj) {
         const std::vector<Matrix<T> > D = mat_list_from_json<T>(p.at("D"));
         if (type == "BMAP") return lang::Distrib<T>::bmap(D);
         if (D.size() < 2)
-            throw InputError("network_reader: a MarkedMMPP carries D0 and at least one marked block");
+            throw InputError(ErrorKind{"Format"}, "network_reader: a MarkedMMPP carries D0 and at least one marked block");
         return lang::Distrib<T>::mmap(D[0], std::vector<Matrix<T> >(D.begin() + 1, D.end()));
     }
     if (type == "DMAP") {
@@ -717,7 +753,7 @@ lang::Distrib<T> dist_from_json(const json& obj) {
         const std::vector<std::vector<double> > rows =
             ph.at("T").get<std::vector<std::vector<double> > >();
         if (a.empty() || rows.size() != a.size())
-            throw InputError("network_reader: distribution '" + type +
+            throw InputError(ErrorKind{"Format"}, "network_reader: distribution '" + type +
                              "' has a 'ph' block whose alpha and T disagree in order");
         std::vector<T> alpha;
         alpha.reserve(a.size());
@@ -736,7 +772,7 @@ lang::Distrib<T> dist_from_json(const json& obj) {
     if (!obj.contains("params") && obj.contains("fit"))
         return dist_from_fit<T>(type, obj.at("fit"));
     if (!obj.contains("params"))
-        throw InputError("network_reader: distribution '" + type +
+        throw InputError(ErrorKind{"Format"}, "network_reader: distribution '" + type +
                          "' has neither params nor a fit block");
     const json& p = obj.at("params");
     if (type == "Exp") {
@@ -840,20 +876,10 @@ lang::Distrib<T> dist_from_json(const json& obj) {
                                                 num_traits<T>::from_double(scv));
         return hyperexp_fit_mean_scv<T>(mean, scv);
     }
-    throw UnsupportedError("network_reader: unsupported distribution family '" + type +
+    throw UnsupportedError(ErrorKind{"Import"}, "network_reader: unsupported distribution family '" + type +
                            "' (params form)");
 }
 
-/**
- * The item-popularity pmf of a cache read class, `nodeparam.pread`.
- *
- * A popularity is a DISCRETE distribution over the item ranks, and the writers
- * emit whichever family the model used: `DiscreteSampler` carries the pmf
- * itself, `Zipf` carries only (s, n) and the pmf p_i = i^-s / H(s,n) is
- * rebuilt here. Reading only the first form left every Zipf-popularity cache
- * with an EMPTY read vector, which is a uniform cache by default rather than a
- * refusal.
- */
 /**
  * The popularity LAW, recorded beside the pmf for the exporters.
  *
@@ -878,6 +904,16 @@ typename qn::CacheParam<T>::Popularity popularity_kind_from_json(const json& obj
     return k;
 }
 
+/**
+ * The item-popularity pmf of a cache read class, `nodeparam.pread`.
+ *
+ * A popularity is a DISCRETE distribution over the item ranks, and the writers
+ * emit whichever family the model used: `DiscreteSampler` carries the pmf
+ * itself, `Zipf` carries only (s, n) and the pmf p_i = i^-s / H(s,n) is
+ * rebuilt here. Reading only the first form left every Zipf-popularity cache
+ * with an EMPTY read vector, which is a uniform cache by default rather than a
+ * refusal.
+ */
 template <class T>
 std::vector<T> pmf_from_json(const json& obj, std::size_t nitems) {
     const std::string type = obj.value("type", std::string());
@@ -900,7 +936,7 @@ std::vector<T> pmf_from_json(const json& obj, std::size_t nitems) {
             out.push_back(num_traits<T>::from_double(std::pow(double(k), -s) / h));
         return out;
     }
-    throw UnsupportedError(
+    throw UnsupportedError(ErrorKind{"Import"},
         "network_reader: a cache popularity is written as '" + type +
         "', and the discrete families carrying an item pmf are DiscreteSampler and Zipf");
 }
@@ -954,7 +990,7 @@ std::vector<T> removal_pmf_from_json(const json& obj) {
         for (std::size_t i = 0; i < pv.size(); ++i) {
             const double xi =
                 has_x ? p.at("x").at(i).get<double>() : static_cast<double>(i + 1);
-            if (xi < 0) throw InputError("network_reader: a batch size cannot be negative");
+            if (xi < 0) throw InputError(ErrorKind{"Format"}, "network_reader: a batch size cannot be negative");
             put(static_cast<std::size_t>(xi + 0.5), pv.at(i).get<double>());
         }
         return out;
@@ -991,7 +1027,7 @@ std::vector<T> removal_pmf_from_json(const json& obj) {
         // MATLAB's Geometric(p) counts TRIALS TO THE FIRST SUCCESS, support
         // {1, 2, ...}: P(B = 0) is zero, so a signal always takes at least one.
         const double q = p.at("p").get<double>();
-        if (q <= 0.0 || q > 1.0) throw InputError("network_reader: Geometric(p) needs 0 < p <= 1");
+        if (q <= 0.0 || q > 1.0) throw InputError(ErrorKind{"Format"}, "network_reader: Geometric(p) needs 0 < p <= 1");
         put(0, 0.0);
         double term = q, acc = 0.0;
         for (std::size_t k = 1; k <= REMOVAL_PMF_MAX_TERMS; ++k) {
@@ -1006,18 +1042,18 @@ std::vector<T> removal_pmf_from_json(const json& obj) {
         const long lo = static_cast<long>(p.at("min").get<double>());
         const long hi = static_cast<long>(p.at("max").get<double>());
         if (hi < lo || lo < 0)
-            throw InputError("network_reader: DiscreteUniform(min,max) needs 0 <= min <= max");
+            throw InputError(ErrorKind{"Format"}, "network_reader: DiscreteUniform(min,max) needs 0 <= min <= max");
         const double w = 1.0 / static_cast<double>(hi - lo + 1);
         for (long k = lo; k <= hi; ++k) put(static_cast<std::size_t>(k), w);
         return out;
     }
     if (type == "Det") {
         const double v = p.contains("t") ? p.at("t").get<double>() : p.at("mean").get<double>();
-        if (v < 0) throw InputError("network_reader: a batch size cannot be negative");
+        if (v < 0) throw InputError(ErrorKind{"Format"}, "network_reader: a batch size cannot be negative");
         put(static_cast<std::size_t>(v + 0.5), 1.0);
         return out;
     }
-    throw UnsupportedError(
+    throw UnsupportedError(ErrorKind{"Import"},
         "network_reader: a signal removal law is written as '" + type +
         "', and the discrete families a batch size can be drawn from are DiscreteSampler, "
         "Bernoulli, Binomial, Poisson, Geometric, DiscreteUniform and Det");
@@ -1172,6 +1208,7 @@ inline void reject_unconsumed_model_keys(const json& model) {
         "stateSpace", "statePrior",  "joinStrategy", "joinQuorum",
         "setupTime",  "delayOffTime","switchoverTimes",  "breakdown",
         "serverTypes","heteroSchedPolicy",     "serverParallelism",
+        "fluid",      "fluidCapacity",             "fluidLevel",
         "balking",    "retrial",     "patience",     "orbitImpatience",
         "batchRejectProb",
         // Logger trace configuration; read into NodeDef::logger below.
@@ -1197,19 +1234,19 @@ inline void reject_unconsumed_model_keys(const json& model) {
         "answer for a different model";
     for (auto it = model.begin(); it != model.end(); ++it)
         if (!known(kModelKeys, sizeof(kModelKeys) / sizeof(*kModelKeys), it.key()))
-            throw UnsupportedError("network_reader: the model carries '" + it.key() + why);
+            throw UnsupportedError(ErrorKind{"Import"}, "network_reader: the model carries '" + it.key() + why);
     if (model.contains("classes"))
         for (const json& cl : model.at("classes"))
             for (auto it = cl.begin(); it != cl.end(); ++it)
                 if (!known(kClassKeys, sizeof(kClassKeys) / sizeof(*kClassKeys), it.key()))
-                    throw UnsupportedError("network_reader: class '" +
+                    throw UnsupportedError(ErrorKind{"Import"}, "network_reader: class '" +
                                            cl.value("name", std::string("?")) + "' carries '" +
                                            it.key() + why);
     if (!model.contains("nodes")) return;
     for (const json& nd : model.at("nodes"))
         for (auto it = nd.begin(); it != nd.end(); ++it)
             if (!known(kNodeKeys, sizeof(kNodeKeys) / sizeof(*kNodeKeys), it.key()))
-                throw UnsupportedError("network_reader: node '" +
+                throw UnsupportedError(ErrorKind{"Import"}, "network_reader: node '" +
                                        nd.value("name", std::string("?")) + "' carries '" +
                                        it.key() + why);
 }
@@ -1234,11 +1271,11 @@ qn::Network<T> build_network_from_json(const detail::json& root) {
         // the refusal names the arm that reads it rather than leaving the
         // caller to conclude the model is unsupported.
         if (mtype == "Environment")
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Import"},
                 "network_reader: this is an Environment model (a network per stage plus the "
                 "stage transitions); solve it with -s env, which reads it through "
                 "environment_reader.h");
-        throw UnsupportedError("network_reader: model type '" + mtype +
+        throw UnsupportedError(ErrorKind{"Import"}, "network_reader: model type '" + mtype +
                                "' is not a Network; only Network models are solved by this path");
     }
 
@@ -1313,12 +1350,20 @@ qn::Network<T> build_network_from_json(const detail::json& root) {
             // to be read; INF is the ordinary place's own value and the default.
             idx = net.add_place(name,
                                 detail::sched_from_json(nd.value("scheduling", std::string("INF"))));
+            // A fluid place (FSPN) holds one level instead of tokens.
+            if (nd.contains("fluid") && !nd.at("fluid").is_null() && detail::num_from_json(nd.at("fluid")) != 0.0) {
+                net.set_place_fluid(idx, true);
+                if (nd.contains("fluidCapacity") && !nd.at("fluidCapacity").is_null())
+                    net.set_fluid_capacity(idx, detail::num_from_json(nd.at("fluidCapacity")));
+                if (nd.contains("fluidLevel") && !nd.at("fluidLevel").is_null())
+                    net.set_fluid_level(idx, detail::num_from_json(nd.at("fluidLevel")));
+            }
         } else if (type == "Join") {
             idx = net.add_join_unbound(name);
         } else if (type == "Fork") {
             idx = net.add_fork(name, detail::num_value(nd, "tasksPerLink", 1.0));
         } else {
-            throw UnsupportedError("network_reader: unsupported node type '" + type + "' at node '" +
+            throw UnsupportedError(ErrorKind{"Import"}, "network_reader: unsupported node type '" + type + "' at node '" +
                                    name + "'");
         }
         node_idx[name] = idx;
@@ -1346,7 +1391,7 @@ qn::Network<T> build_network_from_json(const detail::json& root) {
             const std::string ref = cl.at("refNode").get<std::string>();
             auto it = node_idx.find(ref);
             if (it == node_idx.end())
-                throw InputError("network_reader: class '" + name + "' references unknown node '" +
+                throw InputError(ErrorKind{"Format"}, "network_reader: class '" + name + "' references unknown node '" +
                                  ref + "'");
             idx = type == "SelfLooping"
                       ? net.add_self_looping_class(name, pop, it->second, cl.value("priority", 0))
@@ -1362,7 +1407,7 @@ qn::Network<T> build_network_from_json(const detail::json& root) {
                 const std::string ref = cl.at("refNode").get<std::string>();
                 auto it = node_idx.find(ref);
                 if (it == node_idx.end())
-                    throw InputError("network_reader: signal class '" + name +
+                    throw InputError(ErrorKind{"Format"}, "network_reader: signal class '" + name +
                                      "' references unknown node '" + ref + "'");
                 // A CLOSED SIGNAL HAS NO POPULATION OF ITS OWN, and the writers
                 // therefore emit no `population` for it: `ClosedSignal.m:69`
@@ -1376,7 +1421,7 @@ qn::Network<T> build_network_from_json(const detail::json& root) {
             }
             signal_classes.push_back(r);
         } else {
-            throw UnsupportedError("network_reader: unsupported class type '" + type +
+            throw UnsupportedError(ErrorKind{"Import"}, "network_reader: unsupported class type '" + type +
                                    "' for class '" + name + "'");
         }
         // The class-wide spelling of immediate feedback; the node-level map is
@@ -1415,7 +1460,7 @@ qn::Network<T> build_network_from_json(const detail::json& root) {
             const std::string sp = cl.at("spawnClass").get<std::string>();
             auto sit = class_idx.find(sp);
             if (sit == class_idx.end())
-                throw InputError("network_reader: class '" + cl.at("name").get<std::string>() +
+                throw InputError(ErrorKind{"Format"}, "network_reader: class '" + cl.at("name").get<std::string>() +
                                  "' spawns class '" + sp + "', which the model does not declare");
             net.set_class_spawn(idx, sit->second);
         }
@@ -1425,7 +1470,7 @@ qn::Network<T> build_network_from_json(const detail::json& root) {
             const std::string rp = cl.at("replySignalClass").get<std::string>();
             auto rit = class_idx.find(rp);
             if (rit == class_idx.end())
-                throw InputError("network_reader: class '" + cl.at("name").get<std::string>() +
+                throw InputError(ErrorKind{"Format"}, "network_reader: class '" + cl.at("name").get<std::string>() +
                                  "' replies with class '" + rp +
                                  "', which the model does not declare");
             net.set_reply_signal_class(idx, rit->second);
@@ -1440,7 +1485,7 @@ qn::Network<T> build_network_from_json(const detail::json& root) {
         if (st == "reply" || st == "REPLY") kind = lang::SignalType::REPLY;
         else if (st == "catastrophe" || st == "CATASTROPHE") kind = lang::SignalType::CATASTROPHE;
         else if (st != "negative" && st != "NEGATIVE")
-            throw UnsupportedError("network_reader: signal class '" + name + "' is of type '" + st +
+            throw UnsupportedError(ErrorKind{"Import"}, "network_reader: signal class '" + name + "' is of type '" + st +
                                    "', and the kinds on the wire are negative, catastrophe and "
                                    "reply");
         lang::RemovalPolicy pol = lang::RemovalPolicy::RANDOM;
@@ -1451,7 +1496,7 @@ qn::Network<T> build_network_from_json(const detail::json& root) {
         if (cl.contains("targetClass")) {
             auto tit = class_idx.find(cl.at("targetClass").get<std::string>());
             if (tit == class_idx.end())
-                throw InputError("network_reader: signal class '" + name + "' targets class '" +
+                throw InputError(ErrorKind{"Format"}, "network_reader: signal class '" + name + "' targets class '" +
                                  cl.at("targetClass").get<std::string>() +
                                  "', which the model does not declare");
             target = tit->second;
@@ -1641,6 +1686,8 @@ qn::Network<T> build_network_from_json(const detail::json& root) {
                         for (const auto& qn : rc.value().at("queues"))
                             qnodes.push_back(node_idx.at(qn.get<std::string>()));
                         cp.retrieval_queues[rdcls - 1] = qnodes;
+                        // CacheCodec.m omits "items" when the class has no per-item retrieval class
+                        if (!rc.value().contains("items")) continue;
                         for (auto it2 = rc.value().at("items").begin();
                              it2 != rc.value().at("items").end(); ++it2) {
                             const std::size_t item = std::stoul(it2.key());
@@ -1661,12 +1708,12 @@ qn::Network<T> build_network_from_json(const detail::json& root) {
             // omits it is refused here rather than at link(), where the message
             // would name the Fork rather than the Join that forgot it.
             if (!nd.contains("forkNode"))
-                throw InputError("network_reader: Join '" + name +
+                throw InputError(ErrorKind{"Format"}, "network_reader: Join '" + name +
                                  "' names no 'forkNode': the document declares no "
                                  "Fork for it to close.");
             auto it = node_idx.find(nd.at("forkNode").get<std::string>());
             if (it == node_idx.end())
-                throw InputError("network_reader: Join '" + name +
+                throw InputError(ErrorKind{"Format"}, "network_reader: Join '" + name +
                                  "' references unknown fork '" +
                                  nd.at("forkNode").get<std::string>() + "'");
             const std::size_t fork = it->second;
@@ -1680,7 +1727,7 @@ qn::Network<T> build_network_from_json(const detail::json& root) {
             if (nd.contains("joinStrategy") || nd.contains("joinQuorum")) {
                 const std::string js = nd.value("joinStrategy", std::string("STD"));
                 if (js != "STD" && js != "PARTIAL")
-                    throw UnsupportedError("network_reader: Join '" + name + "' declares strategy '" +
+                    throw UnsupportedError(ErrorKind{"Import"}, "network_reader: Join '" + name + "' declares strategy '" +
                                            js + "', and the rules on the wire are STD and PARTIAL");
                 net.set_join_strategy(idx,
                                       js == "PARTIAL" ? lang::JoinStrategy::PARTIAL
@@ -1724,7 +1771,7 @@ qn::Network<T> build_network_from_json(const detail::json& root) {
         const json& nd = nodes[i];
         const std::string name = nd.at("name").get<std::string>();
         if (!nd.contains("modes") || nd.at("modes").empty())
-            throw InputError("network_reader: transition '" + name + "' declares no mode");
+            throw InputError(ErrorKind{"Format"}, "network_reader: transition '" + name + "' declares no mode");
         const json& modes = nd.at("modes");
         qn::TransitionParam<T> tp;
         tp.nmodes = modes.size();
@@ -1740,24 +1787,36 @@ qn::Network<T> build_network_from_json(const detail::json& root) {
             // keyed by the comma-joined 0-based counts in slot order. Rebuilt
             // here into the same closure MATLAB's `firingdep_table_to_handle`
             // and the Python `_firingdep_table_to_handle` build, over the
-            // node-indexed marking `state_events.h` passes in.
+            // node-major flattened (node, class) marking `state_events.h` passes in.
             tp.firingdep.push_back(std::function<T(const std::vector<T>&)>());
             if (mj.contains("firingRateDependence")) {
                 const json& frm = mj.at("firingRateDependence");
                 if (!frm.contains("slots") || !frm.contains("scaling"))
-                    throw InputError("network_reader: the marking-dependent firing rate of mode " +
+                    throw InputError(ErrorKind{"Format"}, "network_reader: the marking-dependent firing rate of mode " +
                                      std::to_string(m + 1) + " of transition '" + name +
                                      "' carries no 'slots'/'scaling' lattice");
-                std::vector<std::size_t> slot_node;
+                std::vector<std::size_t> slot_pos;
                 for (const json& sm : frm.at("slots")) {
                     const std::string on = sm.at("node").get<std::string>();
                     const std::map<std::string, std::size_t>::const_iterator ni = node_idx.find(on);
                     if (ni == node_idx.end())
-                        throw InputError("network_reader: the marking-dependent firing rate of "
+                        throw InputError(ErrorKind{"Format"}, "network_reader: the marking-dependent firing rate of "
                                          "transition '" +
                                          name + "' reads node '" + on +
                                          "', which the model does not declare");
-                    slot_node.push_back(ni->second - 1);
+                    // a slot is a (place, class) pair, flattened node-major as the marking is
+                    std::size_t sr = 1;
+                    if (sm.contains("class")) {
+                        const std::string scn = sm.at("class").get<std::string>();
+                        const std::map<std::string, std::size_t>::const_iterator sci = class_idx.find(scn);
+                        if (sci == class_idx.end())
+                            throw InputError(ErrorKind{"Format"}, "network_reader: the marking-dependent firing rate of "
+                                             "transition '" +
+                                             name + "' reads class '" + scn +
+                                             "', which the model does not declare");
+                        sr = sci->second;
+                    }
+                    slot_pos.push_back((ni->second - 1) * K + (sr - 1));
                 }
                 std::vector<long> cutoffs;
                 if (frm.contains("cutoffs"))
@@ -1766,13 +1825,13 @@ qn::Network<T> build_network_from_json(const detail::json& root) {
                 const json& sc = frm.at("scaling");
                 for (json::const_iterator it = sc.begin(); it != sc.end(); ++it)
                     table[it.key()] = it.value().get<double>();
-                tp.firingdep.back() = [slot_node, cutoffs,
+                tp.firingdep.back() = [slot_pos, cutoffs,
                                        table](const std::vector<T>& mk) -> T {
                     std::string key;
-                    for (std::size_t s = 0; s < slot_node.size(); ++s) {
-                        long c = slot_node[s] < mk.size()
+                    for (std::size_t s = 0; s < slot_pos.size(); ++s) {
+                        long c = slot_pos[s] < mk.size()
                                      ? static_cast<long>(std::llround(
-                                           num_traits<T>::to_double(mk[slot_node[s]])))
+                                           num_traits<T>::to_double(mk[slot_pos[s]])))
                                      : 0L;
                         if (c < 0) c = 0;
                         if (s < cutoffs.size() && c > cutoffs[s]) c = cutoffs[s];
@@ -1817,7 +1876,7 @@ qn::Network<T> build_network_from_json(const detail::json& root) {
                     const std::string on = arc.at("node").get<std::string>();
                     const std::map<std::string, std::size_t>::const_iterator ni = node_idx.find(on);
                     if (ni == node_idx.end())
-                        throw InputError("network_reader: transition '" + name + "' names node '" +
+                        throw InputError(ErrorKind{"Format"}, "network_reader: transition '" + name + "' names node '" +
                                          on + "', which the model does not declare");
                     // AN ARC WITHOUT A CLASS IS THE FIRST CLASS'S, which is what
                     // a single-class document means by omitting it; a name the
@@ -1829,7 +1888,7 @@ qn::Network<T> build_network_from_json(const detail::json& root) {
                         const std::map<std::string, std::size_t>::const_iterator ci =
                             class_idx.find(cn);
                         if (ci == class_idx.end())
-                            throw InputError("network_reader: transition '" + name +
+                            throw InputError(ErrorKind{"Format"}, "network_reader: transition '" + name +
                                              "' names class '" + cn +
                                              "', which the model does not declare");
                         rr = ci->second;
@@ -1844,6 +1903,139 @@ qn::Network<T> build_network_from_json(const detail::json& root) {
             tp.enabling.push_back(enab);
             tp.inhibiting.push_back(inhib);
             tp.firing.push_back(fire);
+            // Fluid arcs (FSPN), each naming its fluid place, read after the timing and the law so the
+            // rate-dependence rules see the final mode. They are written into `tp` directly, under the rules of
+            // `set_mode_fluid_*`, because a transition built from a finished TransitionParam takes no setter.
+            tp.fluidrate.emplace_back();
+            tp.fluidguard.emplace_back();
+            tp.fluidimpulse.emplace_back();
+            tp.fluiddep.emplace_back();
+            const std::string mlabel = "mode " + std::to_string(m + 1) + " of transition '" + name + "'";
+            auto fluid_place = [&](const json& e, const char* key) -> std::size_t {
+                const std::string on = e.at("node").get<std::string>();
+                const std::map<std::string, std::size_t>::const_iterator ni = node_idx.find(on);
+                bool is_place = false;
+                for (std::size_t j = 0; j < nodes.size() && !is_place; ++j)
+                    is_place = node_type[j] == "Place" && nodes[j].at("name").get<std::string>() == on;
+                if (ni == node_idx.end() || !is_place)
+                    throw InputError(ErrorKind{"Format"}, "network_reader: the " + std::string(key) + " of " +
+                                     mlabel + " names '" + on + "', which is not a Place of the model");
+                return ni->second;
+            };
+            auto finite_num = [&](const json& e, const char* field, const char* key) -> double {
+                const double x = detail::num_from_json(e.at(field));
+                if (!std::isfinite(x))
+                    throw InputError(ErrorKind{"Format"}, "network_reader: the " + std::string(key) + " of " +
+                                     mlabel + " carries a non-finite '" + field + "'");
+                return x;
+            };
+            if (mj.contains("fluidRates"))
+                for (const json& e : mj.at("fluidRates")) {
+                    typename qn::TransitionParam<T>::FluidArc a;
+                    a.node = fluid_place(e, "fluidRates");
+                    a.value = finite_num(e, "rate", "fluidRates");
+                    if (a.value != 0.0) tp.fluidrate.back().push_back(a);
+                }
+            if (mj.contains("fluidGuards"))
+                for (const json& e : mj.at("fluidGuards")) {
+                    typename qn::TransitionParam<T>::FluidGuard g;
+                    g.node = fluid_place(e, "fluidGuards");
+                    const std::string op = e.at("op").get<std::string>();
+                    if (op != ">=" && op != "<=")
+                        throw InputError(ErrorKind{"Format"}, "network_reader: a fluid guard of " + mlabel +
+                                         " has operator '" + op + "'; the operators are '>=' and '<='");
+                    g.sgn = op == ">=" ? 1 : -1;
+                    g.thr = finite_num(e, "threshold", "fluidGuards");
+                    if (g.thr < 0.0)
+                        throw InputError(ErrorKind{"Format"}, "network_reader: a fluid guard of " + mlabel +
+                                         " has a negative threshold");
+                    tp.fluidguard.back().push_back(g);
+                }
+            if (mj.contains("fluidImpulses"))
+                for (const json& e : mj.at("fluidImpulses")) {
+                    typename qn::TransitionParam<T>::FluidArc a;
+                    a.node = fluid_place(e, "fluidImpulses");
+                    a.value = finite_num(e, "delta", "fluidImpulses");
+                    if (a.value != 0.0) tp.fluidimpulse.back().push_back(a);
+                }
+            if (mj.contains("fluidRateDependence"))
+                for (const json& e : mj.at("fluidRateDependence")) {
+                    typename qn::TransitionParam<T>::FluidDep d;
+                    d.node = fluid_place(e, "fluidRateDependence");
+                    if (immediate)
+                        throw UnsupportedError(ErrorKind{"Transition"}, "network_reader: " + mlabel +
+                                               " is IMMEDIATE and declares a fluid rate dependence");
+                    if (proc.disabled || proc.type != lang::ProcessType::EXP)
+                        throw UnsupportedError(ErrorKind{"Distribution"}, "network_reader: " + mlabel +
+                                               " declares a fluid rate dependence on a non-exponential firing law");
+                    d.fun = detail::fluiddep_table_to_fun(e.at("levels"), e.at("values"), mlabel);
+                    tp.fluiddep.back().push_back(d);
+                }
+            // A marking-dependent flow multiplier crosses as the firingRateDependence lattice over its (read place,
+            // class) slots, rebuilt into the same closure (counts rounded and clamped, a missing key neutral) on the
+            // flattened (node, class) marking of `FluidFlowDep`.
+            tp.fluidflowdep.emplace_back();
+            if (mj.contains("fluidFlowDependence")) {
+                const std::size_t KF = classes.size();
+                for (const json& e : mj.at("fluidFlowDependence")) {
+                    typename qn::TransitionParam<T>::FluidFlowDep fd;
+                    fd.node = fluid_place(e, "fluidFlowDependence");
+                    if (e.contains("read")) {
+                        const json& rd = e.at("read");
+                        const json rl = rd.is_array() ? rd : json::array({rd});
+                        for (const json& rn : rl) {
+                            json probe;
+                            probe["node"] = rn;
+                            fd.read.push_back(fluid_place(probe, "fluidFlowDependence read"));
+                        }
+                        std::sort(fd.read.begin(), fd.read.end());
+                        fd.read.erase(std::unique(fd.read.begin(), fd.read.end()), fd.read.end());
+                    }
+                    fd.read_given = !fd.read.empty();
+                    if (!e.contains("slots") || !e.contains("scaling"))
+                        throw InputError(ErrorKind{"Format"}, "network_reader: the fluid flow dependence of " + mlabel +
+                                         " carries no 'slots'/'scaling' lattice");
+                    std::vector<std::size_t> sflat;
+                    for (const json& sm : e.at("slots")) {
+                        const std::string on = sm.at("node").get<std::string>();
+                        const std::map<std::string, std::size_t>::const_iterator ni = node_idx.find(on);
+                        if (ni == node_idx.end())
+                            throw InputError(ErrorKind{"Format"}, "network_reader: the fluid flow dependence of " +
+                                             mlabel + " reads node '" + on + "', which the model does not declare");
+                        std::size_t rr = 1;
+                        if (sm.contains("class")) {
+                            const std::string cn = sm.at("class").get<std::string>();
+                            const std::map<std::string, std::size_t>::const_iterator ci = class_idx.find(cn);
+                            if (ci == class_idx.end())
+                                throw InputError(ErrorKind{"Format"}, "network_reader: the fluid flow dependence of " +
+                                                 mlabel + " names class '" + cn +
+                                                 "', which the model does not declare");
+                            rr = ci->second;
+                        }
+                        sflat.push_back((ni->second - 1) * KF + (rr - 1));
+                    }
+                    std::vector<long> cutoffs;
+                    if (e.contains("cutoffs"))
+                        for (const json& c : e.at("cutoffs")) cutoffs.push_back(c.get<long>());
+                    std::map<std::string, double> table;
+                    const json& sc = e.at("scaling");
+                    for (json::const_iterator it = sc.begin(); it != sc.end(); ++it)
+                        table[it.key()] = it.value().get<double>();
+                    fd.fun = [sflat, cutoffs, table](const std::vector<double>& mk) -> double {
+                        std::string key;
+                        for (std::size_t s = 0; s < sflat.size(); ++s) {
+                            long c = sflat[s] < mk.size() ? static_cast<long>(std::llround(mk[sflat[s]])) : 0L;
+                            if (c < 0) c = 0;
+                            if (s < cutoffs.size() && c > cutoffs[s]) c = cutoffs[s];
+                            if (s) key += ',';
+                            key += std::to_string(c);
+                        }
+                        const std::map<std::string, double>::const_iterator hit = table.find(key);
+                        return hit == table.end() ? 1.0 : hit->second;
+                    };
+                    tp.fluidflowdep.back().push_back(fd);
+                }
+            }
         }
         node_idx[name] = net.add_transition(name, tp);
     }
@@ -1865,7 +2057,7 @@ qn::Network<T> build_network_from_json(const detail::json& root) {
             for (auto it = svc.begin(); it != svc.end(); ++it) {
                 auto cit = class_idx.find(it.key());
                 if (cit == class_idx.end())
-                    throw InputError("network_reader: service names unknown class '" + it.key() +
+                    throw InputError(ErrorKind{"Format"}, "network_reader: service names unknown class '" + it.key() +
                                      "' at node '" + nd.at("name").get<std::string>() + "'");
                 const lang::Distrib<T> d = detail::dist_from_json<T>(it.value());
                 if (type == "Source") net.set_arrival(idx, cit->second, d);
@@ -1992,13 +2184,28 @@ qn::Network<T> build_network_from_json(const detail::json& root) {
                 const T rate = T(num_traits<T>::from_int(1) / delay.mean);
                 net.set_retrial(idx, cit->second, delay, rate,
                                 int(detail::num_value(it.value(), "maxAttempts", 0.0)));
+                // setOrbit's policy and orbit bound; absent = the classical
+                // unbounded per-customer orbit of a plain setRetrial
+                if (it.value().contains("policy") || it.value().contains("maxOrbit")) {
+                    int policy = 1;
+                    if (it.value().contains("policy")) {
+                        const std::string p = it.value().at("policy").get<std::string>();
+                        if (p == "linear" || p == "per-customer" || p == "falin") policy = 1;
+                        else if (p == "constant" || p == "fixed" || p == "controller") policy = 2;
+                        else
+                            throw InputError(ErrorKind{"Format"},
+                                "network_reader: unrecognized retrial policy '" + p + "'");
+                    }
+                    net.set_orbit_policy(idx, cit->second, policy,
+                                         int(detail::num_value(it.value(), "maxOrbit", -1.0)));
+                }
             }
         }
 
         // -- Setup / delay-off, switchover and heterogeneous servers ---------
         if (nd.contains("setupTime")) {
             if (!nd.contains("delayOffTime"))
-                throw InputError(
+                throw InputError(ErrorKind{"Format"},
                     "network_reader: node '" + nd.at("name").get<std::string>() +
                     "' declares a setup time with no delay-off time; a server that never powers "
                     "down never pays the setup, so the pair is meaningless alone");
@@ -2020,7 +2227,7 @@ qn::Network<T> build_network_from_json(const detail::json& root) {
         if (nd.contains("breakdown")) {
             const json& bd = nd.at("breakdown");
             if (!bd.contains("failure") || !bd.contains("repair"))
-                throw InputError(
+                throw InputError(ErrorKind{"Format"},
                     "network_reader: node '" + nd.at("name").get<std::string>() +
                     "' declares a breakdown without both a failure and a repair time; a server "
                     "that never recovers is an absorbing model, not a breakdown");
@@ -2060,7 +2267,7 @@ qn::Network<T> build_network_from_json(const detail::json& root) {
                 const std::string to = so.value("to", std::string());
                 if (polling) {
                     if (!to.empty())
-                        throw UnsupportedError(
+                        throw UnsupportedError(ErrorKind{"Import"},
                             "network_reader: node '" + nd.at("name").get<std::string>() +
                             "' is POLLING-scheduled but declares a switchover that names the "
                             "class moved TO; a polling switchover is the walk out of one buffer");
@@ -2069,7 +2276,7 @@ qn::Network<T> build_network_from_json(const detail::json& root) {
                     continue;
                 }
                 if (to.empty())
-                    throw UnsupportedError(
+                    throw UnsupportedError(ErrorKind{"Import"},
                         "network_reader: node '" + nd.at("name").get<std::string>() +
                         "' declares a switchover without the class moved TO, which only a "
                         "POLLING station's per-buffer walk may omit");
@@ -2131,7 +2338,7 @@ qn::Network<T> build_network_from_json(const detail::json& root) {
             for (const json& cn : nd.at("markedClasses")) {
                 auto cit = class_idx.find(cn.get<std::string>());
                 if (cit == class_idx.end())
-                    throw InputError("network_reader: node '" + nd.at("name").get<std::string>() +
+                    throw InputError(ErrorKind{"Format"}, "network_reader: node '" + nd.at("name").get<std::string>() +
                                      "' binds mark " + std::to_string(marks.size() + 1) +
                                      " to class '" + cn.get<std::string>() +
                                      "', which the model does not declare");
@@ -2190,7 +2397,7 @@ qn::Network<T> build_network_from_json(const detail::json& root) {
         }
         if (nd.contains("statePrior") || nd.contains("stateSpace")) {
             if (!nd.contains("statePrior") || !nd.contains("stateSpace"))
-                throw InputError(
+                throw InputError(ErrorKind{"Format"},
                     "network_reader: node '" + nd.at("name").get<std::string>() +
                     "' declares one of stateSpace / statePrior without the other; the prior is a "
                     "distribution over the ROWS of that space and means nothing alone");
@@ -2218,20 +2425,20 @@ qn::Network<T> build_network_from_json(const detail::json& root) {
                                            "jointDependent"};
             if (!nd.contains(kKeys[kind])) continue;
             if (type != "Queue" && type != "Delay")
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Import"},
                     std::string("network_reader: node '") + nd.at("name").get<std::string>() +
                     "' carries '" + kKeys[kind] +
                     "', which scales a SERVICE rate and is only meaningful at a Queue or a "
                     "Delay");
             const detail::json& blk = nd.at(kKeys[kind]);
             if (blk.value("type", std::string(kTypes[kind])) != kTypes[kind])
-                throw UnsupportedError(std::string("network_reader: '") + kKeys[kind] +
+                throw UnsupportedError(ErrorKind{"Import"}, std::string("network_reader: '") + kKeys[kind] +
                                        "' at node '" + nd.at("name").get<std::string>() +
                                        "' declares type '" +
                                        blk.value("type", std::string("?")) +
                                        "', which this reader does not implement");
             if (!blk.contains("scaling"))
-                throw InputError(std::string("network_reader: '") + kKeys[kind] +
+                throw InputError(ErrorKind{"Format"}, std::string("network_reader: '") + kKeys[kind] +
                                  "' at node '" + nd.at("name").get<std::string>() +
                                  "' carries no 'scaling'");
             if (kind == 0) {
@@ -2312,7 +2519,7 @@ qn::Network<T> build_network_from_json(const detail::json& root) {
                 // dangling reference and is named.
                 if (nit == node_idx.end()) {
                     if (rst == lang::RoutingStrategy::DISABLED) continue;
-                    throw InputError("network_reader: routingStrategies names node '" + ni.key() +
+                    throw InputError(ErrorKind{"Format"}, "network_reader: routingStrategies names node '" + ni.key() +
                                      "', which the model does not declare");
                 }
                 if (rst == lang::RoutingStrategy::DISABLED) continue;
@@ -2365,19 +2572,19 @@ qn::Network<T> build_network_from_json(const detail::json& root) {
         const json& sd = model.at("stateDepRouting");
         for (const char* k : {"entry", "departure", "class", "branches", "level", "C", "d"})
             if (!sd.contains(k))
-                throw InputError(std::string("network_reader: 'stateDepRouting' carries no '") + k +
+                throw InputError(ErrorKind{"Format"}, std::string("network_reader: 'stateDepRouting' carries no '") + k +
                                  "'");
         auto node_of = [&](const std::string& nm) -> std::size_t {
             const std::map<std::string, std::size_t>::const_iterator it = node_idx.find(nm);
             if (it == node_idx.end())
-                throw InputError("network_reader: 'stateDepRouting' names node '" + nm +
+                throw InputError(ErrorKind{"Format"}, "network_reader: 'stateDepRouting' names node '" + nm +
                                  "', which the model does not declare");
             return it->second;
         };
         const std::map<std::string, std::size_t>::const_iterator ci =
             class_idx.find(sd.at("class").get<std::string>());
         if (ci == class_idx.end())
-            throw InputError("network_reader: 'stateDepRouting' names class '" +
+            throw InputError(ErrorKind{"Format"}, "network_reader: 'stateDepRouting' names class '" +
                              sd.at("class").get<std::string>() +
                              "', which the model does not declare");
         std::vector<std::vector<std::size_t>> branches;
@@ -2394,7 +2601,7 @@ qn::Network<T> build_network_from_json(const detail::json& root) {
         Matrix<double> d(dj.size(), dj.empty() ? 0 : dj.at(0).size(), 0.0);
         for (std::size_t t = 0; t < dj.size(); ++t) {
             if (dj.at(t).size() != d.cols())
-                throw InputError("network_reader: 'stateDepRouting' carries a ragged coefficient "
+                throw InputError(ErrorKind{"Format"}, "network_reader: 'stateDepRouting' carries a ragged coefficient "
                                  "matrix d");
             for (std::size_t b = 0; b < d.cols(); ++b) d(t, b) = dj.at(t).at(b).get<double>();
         }
@@ -2414,11 +2621,11 @@ qn::Network<T> build_network_from_json(const detail::json& root) {
     if (model.contains("globalDependence")) {
         const json& blk = model.at("globalDependence");
         if (blk.value("type", std::string("globalDependent")) != "globalDependent")
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Import"},
                 std::string("network_reader: 'globalDependence' declares type '") +
                 blk.value("type", std::string("?")) + "', which this reader does not implement");
         if (!blk.contains("scaling"))
-            throw InputError("network_reader: 'globalDependence' carries no 'scaling'");
+            throw InputError(ErrorKind{"Format"}, "network_reader: 'globalDependence' carries no 'scaling'");
         const qn::NetworkStruct<T>& sn0 = net.get_struct();
         const std::size_t M = sn0.nstations, K = sn0.nclasses;
         std::vector<std::size_t> slot_st, slot_cl;
@@ -2427,7 +2634,7 @@ qn::Network<T> build_network_from_json(const detail::json& root) {
                 auto nit = node_idx.find(sm.at("station").get<std::string>());
                 auto cit = class_idx.find(sm.at("class").get<std::string>());
                 if (nit == node_idx.end() || cit == class_idx.end())
-                    throw InputError(
+                    throw InputError(ErrorKind{"Format"},
                         "network_reader: 'globalDependence' names a station or class the model "
                         "does not declare");
                 slot_st.push_back(sn0.nodes[nit->second - 1].station - 1);
@@ -2494,7 +2701,7 @@ qn::Network<T> build_network_from_json(const detail::json& root) {
             for (const json& sj : rj.at("stations")) {
                 auto nit = node_idx.find(sj.at("node").get<std::string>());
                 if (nit == node_idx.end())
-                    throw InputError("network_reader: finite capacity region '" +
+                    throw InputError(ErrorKind{"Format"}, "network_reader: finite capacity region '" +
                                      rj.value("name", std::string("?")) + "' names node '" +
                                      sj.at("node").get<std::string>() +
                                      "', which the model does not declare");
@@ -2557,7 +2764,7 @@ qn::Network<T> build_network_from_json(const detail::json& root) {
             const std::string node_name = rw.at("node").get<std::string>();
             auto nit = node_idx.find(node_name);
             if (nit == node_idx.end())
-                throw InputError("network_reader: reward '" + nm + "' names node '" + node_name +
+                throw InputError(ErrorKind{"Format"}, "network_reader: reward '" + nm + "' names node '" + node_name +
                                  "', which the model does not declare");
             // The struct carries station -> node and no inverse, so the station
             // is found by scanning it; a node with no station is refused below.
@@ -2565,7 +2772,7 @@ qn::Network<T> build_network_from_json(const detail::json& root) {
             for (std::size_t s = 0; s < net.get_struct().station_to_node.size(); ++s)
                 if (net.get_struct().station_to_node[s] == nit->second) ist = s + 1;
             if (ist == 0)
-                throw UnsupportedError("network_reader: reward '" + nm + "' is declared at node '" +
+                throw UnsupportedError(ErrorKind{"Import"}, "network_reader: reward '" + nm + "' is declared at node '" +
                                        node_name +
                                        "', which is not a station and so has no job count");
             // A reward with no class covers EVERY class at the station; with one,
@@ -2575,7 +2782,7 @@ qn::Network<T> build_network_from_json(const detail::json& root) {
             if (rw.contains("class")) {
                 auto cit = class_idx.find(rw.at("class").get<std::string>());
                 if (cit == class_idx.end())
-                    throw InputError("network_reader: reward '" + nm + "' names class '" +
+                    throw InputError(ErrorKind{"Format"}, "network_reader: reward '" + nm + "' names class '" +
                                      rw.at("class").get<std::string>() +
                                      "', which the model does not declare");
                 cls = cit->second;
@@ -2612,7 +2819,7 @@ qn::Network<T> build_network_from_json(const detail::json& root) {
                                                               : num_traits<T>::from_int(0);
                 }, kind, nit->second, cls);
             } else {
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Import"},
                     "network_reader: reward '" + nm + "' is of type '" + kind +
                     "', and the reproducible templates are QLen, Util and Blocking; a Custom "
                     "reward wraps an arbitrary function and is not on the wire at all");
@@ -2626,12 +2833,12 @@ qn::Network<T> build_network_from_json(const detail::json& root) {
 template <class T>
 qn::Network<T> read_network_json(const std::string& path) {
     std::ifstream in(path.c_str());
-    if (!in) throw InputError("network_reader: cannot open " + path);
+    if (!in) throw InputError(ErrorKind{"File"}, "network_reader: cannot open " + path);
     detail::json root;
     try {
         in >> root;
     } catch (const detail::json::parse_error& e) {
-        throw InputError("network_reader: malformed JSON in " + path + ": " + e.what());
+        throw InputError(ErrorKind{"Format"}, "network_reader: malformed JSON in " + path + ": " + e.what());
     }
     return build_network_from_json<T>(root);
 }

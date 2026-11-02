@@ -202,7 +202,7 @@ Mg1DisciplineResult<T> qsys_mg1_srpt(const std::vector<T>& lambda, const std::ve
         if (r == 0 || fits[r].rate_min < rate_min) rate_min = fits[r].rate_min;
         if (r == 0 || fits[r].rate_max > rate_max) rate_max = fits[r].rate_max;
     }
-    if (rate_min <= zero) throw NumericError("qsys_mg1_srpt: degenerate phase rate");
+    if (rate_min <= zero) throw NumericError(ErrorKind{"Degenerate"}, "qsys_mg1_srpt: degenerate phase rate");
 
     // Grid: 40 e-foldings of the slowest phase, 200 points per rate ratio.
     const T xmax = num_traits<T>::from_int(40) / rate_min;

@@ -4,6 +4,8 @@
  */
 package jline.solvers.mva.handlers;
 
+import jline.io.LineUnsupportedException;
+import jline.io.ErrorId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -55,7 +57,7 @@ public final class Solver_rqna {
         }
         for (int r = 0; r < sn.njobs.length(); r++) {
             if (Double.isFinite(sn.njobs.get(r))) {
-                throw new RuntimeException("RQNA supports open networks only (no closed classes).");
+                throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("ClosedClass"), "RQNA supports open networks only (no closed classes).");
             }
         }
 
@@ -86,7 +88,7 @@ public final class Solver_rqna {
             }
         }
         if (src < 0) {
-            throw new RuntimeException("RQNA requires an open network with a Source station.");
+            throw new LineUnsupportedException(ErrorId.unsupported("ClosedClass"), "RQNA requires an open network with a Source station.");
         }
         int nq = qstatList.size();
         int[] qstat = new int[nq];
@@ -243,8 +245,7 @@ public final class Solver_rqna {
      *
      * <p>Delegated to {@link Npfqn_feedback_elim} so that the solver and the API
      * function cannot drift apart: they answer the same question, and a private
-     * copy of the rule here is how the two came to differ on ties in the first
-     * place.
+     * copy of the rule here would let the two differ on ties.
      *
      * @param P   the routing matrix over queueing stations
      * @param rho the traffic intensity of each station

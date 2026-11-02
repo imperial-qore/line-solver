@@ -53,15 +53,10 @@ function [S, SS, dpi, pi] = getSensitivity(self, param, reward, method)
 % All rights reserved.
 
 
-% lang='cpp' cannot serve this getter; the reason is named, not blanket.
-if isfield(self.options,'lang') && strcmp(self.options.lang,'cpp')
-    CPPLINE.cppUnsupported(self.name, 'getSensitivity', ...
-        ['the sensitivities would have to be differentiated here, from another ' ...
-        'engine''s solves, which is the one thing lang=''cpp'' may not do']);
-end
+LineBackend.serve(self, 'ctmcGetSensitivity');
 
 if ~isstruct(param) || ~isfield(param, 'set') || ~isfield(param, 'value')
-    line_error(mfilename, 'param must be a struct with fields value and set');
+    line_error('LINE:input:Argument', mfilename, 'param must be a struct with fields value and set');
 end
 if nargin < 3
     reward = [];
@@ -70,7 +65,7 @@ if nargin < 4 || isempty(method)
     method = 'fd';
 end
 if ~any(strcmpi(method, {'fd', 'symbolic'}))
-    line_error(mfilename, sprintf('unknown method ''%s''; expected ''fd'' or ''symbolic''', method));
+    line_error('LINE:unsupported:Method', mfilename, sprintf('unknown method ''%s''; expected ''fd'' or ''symbolic''', method));
 end
 
 theta = param.value;
@@ -93,7 +88,7 @@ else
     Qp = perturbedGenerator(self, param, theta + h);
     Qm = perturbedGenerator(self, param, theta - h);
     if size(Qp, 1) ~= n || size(Qm, 1) ~= n
-        line_error(mfilename, ['Perturbing the parameter changed the state space size, so the ', ...
+        line_error('LINE:unsupported:Analysis', mfilename, ['Perturbing the parameter changed the state space size, so the ', ...
             'generators cannot be differenced. This happens when the parameter switches a ', ...
             'transition on or off (e.g. a zero rate or an immediate transition).']);
     end
@@ -116,7 +111,7 @@ else
 end
 r = r(:);
 if length(r) ~= n
-    line_error(mfilename, 'reward must have one entry per state');
+    line_error('LINE:input:Argument', mfilename, 'reward must have one entry per state');
 end
 
 % Eq. (9.83) with dr/dtheta = 0
@@ -154,12 +149,12 @@ hRate = max(abs(theta), 1) * 1e-3;
 [Qp, Fp] = perturbedGenerator(self, param, theta + hRate);
 [Qm, Fm] = perturbedGenerator(self, param, theta - hRate);
 if size(Qp, 1) ~= n || size(Qm, 1) ~= n
-    line_error(mfilename, ['Perturbing the parameter changed the state space size, so the ', ...
+    line_error('LINE:unsupported:Analysis', mfilename, ['Perturbing the parameter changed the state space size, so the ', ...
         'generators cannot be differenced. This happens when the parameter switches a ', ...
         'transition on or off (e.g. a zero rate or an immediate transition).']);
 end
 if numel(Fp) ~= nEvents || numel(Fm) ~= nEvents
-    line_error(mfilename, 'Perturbing the parameter changed the number of events.');
+    line_error('LINE:unsupported:Analysis', mfilename, 'Perturbing the parameter changed the number of events.');
 end
 [ratep, shapep] = eventRates(Fp);
 [ratem, shapem] = eventRates(Fm);
@@ -171,7 +166,7 @@ for e = 1:nEvents
             ~isequal(size(shapep{e}), size(shape0{e})) || ...
             max(max(abs(shapep{e} - shape0{e}))) > 1e-8 || ...
             max(max(abs(shapem{e} - shape0{e}))) > 1e-8
-        line_error(mfilename, ['Perturbing the parameter reshapes the filtration of event ', ...
+        line_error('LINE:unsupported:Analysis', mfilename, ['Perturbing the parameter reshapes the filtration of event ', ...
             num2str(e), ' rather than scaling it, so the generator is not linear in a single ', ...
             'rate per event and the symbolic chain rule does not apply. Use the ''fd'' method ', ...
             'for this parameter.']);

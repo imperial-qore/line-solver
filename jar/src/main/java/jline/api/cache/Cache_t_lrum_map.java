@@ -13,8 +13,16 @@
  */
 package jline.api.cache;
 
-import de.xypron.jcobyla.Calcfc;
-import de.xypron.jcobyla.Cobyla;
+import org.apache.commons.math3.fitting.leastsquares.LeastSquaresBuilder;
+import org.apache.commons.math3.fitting.leastsquares.LeastSquaresOptimizer;
+import org.apache.commons.math3.fitting.leastsquares.LeastSquaresProblem;
+import org.apache.commons.math3.fitting.leastsquares.LevenbergMarquardtOptimizer;
+import org.apache.commons.math3.fitting.leastsquares.MultivariateJacobianFunction;
+import org.apache.commons.math3.linear.Array2DRowRealMatrix;
+import org.apache.commons.math3.linear.ArrayRealVector;
+import org.apache.commons.math3.linear.RealMatrix;
+import org.apache.commons.math3.linear.RealVector;
+import org.apache.commons.math3.util.Pair;
 
 import jline.util.Maths;
 import jline.util.matrix.Matrix;
@@ -23,37 +31,97 @@ import jline.util.matrix.MatrixCell;
 public final class Cache_t_lrum_map {
     private Cache_t_lrum_map() {}
 
+    /**
+     * Characteristic times for one MAP per item, the MATLAB signature
+     * {@code t = cache_t_lrum_map(D0c, D1c, m)}: {@code D0c[k]}, {@code D1c[k]}
+     * are the (d x d) hidden-transition and arrival matrices of item k.
+     */
+    public static Matrix cache_t_lrum_map(Matrix[] D0c, Matrix[] D1c, Matrix m) {
+        int h = (int) m.length();
+        MatrixCell[] D0 = new MatrixCell[D0c.length];
+        MatrixCell[] D1 = new MatrixCell[D1c.length];
+        for (int k = 0; k < D0c.length; k++) {
+            D0[k] = new MatrixCell(h);
+            D1[k] = new MatrixCell(h);
+            for (int l = 0; l < h; l++) {
+                D0[k].set(l, D0c[k]);
+                D1[k].set(l, D1c[k]);
+            }
+        }
+        return cache_t_lrum_map(D0, D1, m);
+    }
+
+    /**
+     * Characteristic times T_1..T_h equating the expected occupancy of each
+     * list to its capacity. As MATLAB, the capacity system is ROOT-SOLVED on
+     * y = log(T) from y = 0 ({@code fsolve(@capres, zeros(1,h))}, MaxIter 1e4,
+     * MaxFunEvals 1e5), here by Levenberg-Marquardt with a finite-difference
+     * Jacobian; the residual is driven to zero rather than its norm minimised
+     * to a loose tolerance. The per-list cells generalise the MATLAB inputs
+     * (one MAP per item): {@code D0[k].get(l)} is the D0 of item k in list l.
+     */
     public static Matrix cache_t_lrum_map(final MatrixCell[] D0, final MatrixCell[] D1, final Matrix m) {
         final int n = D0.length;
         final int h = D0[0].size();
 
-        double[] x = new double[h];
-        for (int i = 0; i < h; i++) {
-            x[i] = 1.0;
-        }
-
-        double rhobeg = 0.5;
-        double rhoend = 1.0e-6;
-        int maxFunEvals = (int) (500 * m.length()
-                * Math.pow(10.0, Math.floor(Math.log10(n) / 4.0))); // maximum number of function evaluations
-
-        Calcfc objectiveFunction = new Calcfc() {
+        MultivariateJacobianFunction capres = new MultivariateJacobianFunction() {
             @Override
-            public double compute(int comn, int comm, double[] comx, double[] comcon) {
-                Matrix result = lrummapTime(comx, D0, D1, m, n, h);
-                return result.norm();
+            public Pair<RealVector, RealMatrix> value(RealVector point) {
+                double[] y = point.toArray();
+                double[] F = capresLog(y, D0, D1, m, n, h);
+                double[][] J = new double[h][h];
+                for (int j = 0; j < h; j++) {
+                    double step = 1e-7 * Math.max(1.0, Math.abs(y[j]));
+                    double[] yp = y.clone();
+                    yp[j] += step;
+                    double[] Fp = capresLog(yp, D0, D1, m, n, h);
+                    for (int i = 0; i < h; i++) {
+                        J[i][j] = (Fp[i] - F[i]) / step;
+                    }
+                }
+                return new Pair<RealVector, RealMatrix>(new ArrayRealVector(F), new Array2DRowRealMatrix(J));
             }
         };
 
-        Cobyla.findMinimum(objectiveFunction, h, h, x, rhobeg, rhoend, 0, maxFunEvals); // 1: print result; 0: no print
+        LeastSquaresProblem problem = new LeastSquaresBuilder()
+                .start(new double[h])            // y = log(T) = 0, i.e. T = 1
+                .model(capres)
+                .target(new double[h])           // capres(y) = 0
+                .lazyEvaluation(false)
+                .maxEvaluations(100000)          // MaxFunEvals 1e5
+                .maxIterations(10000)            // MaxIter 1e4
+                .build();
+        LeastSquaresOptimizer.Optimum optimum = new LevenbergMarquardtOptimizer().optimize(problem);
+        double[] y = optimum.getPoint().toArray();
 
-        // Extract the optimized characteristic times
         Matrix t = new Matrix(1, h);
         for (int i = 0; i < h; i++) {
-            t.set(0, i, x[i]);
+            t.set(0, i, Math.exp(y[i]));
         }
-
         return t;
+    }
+
+    /** MATLAB capres: occ(T) - m with T = exp(y). */
+    static double[] capresLog(double[] y, MatrixCell[] D0, MatrixCell[] D1, Matrix m, int n, int h) {
+        double[] T = new double[h];
+        for (int l = 0; l < h; l++) {
+            T[l] = Math.exp(y[l]);
+        }
+        double[] out = new double[h];
+        Matrix F;
+        try {
+            F = lrummapTime(T, D0, D1, m, n, h);
+        } catch (jline.io.LineNumericalException e) {
+            // where MATLAB's mrdivide returns Inf (I - A singular at an extreme
+            // trial T), report a large residual so the trial step is rejected
+            java.util.Arrays.fill(out, 1e6);
+            return out;
+        }
+        for (int l = 0; l < h; l++) {
+            double v = -F.get(0, l); // occ - m
+            out[l] = Double.isFinite(v) ? v : 1e6;
+        }
+        return out;
     }
 
     /** Capacity residuals m_l - E[occupancy of list l] for times x. */

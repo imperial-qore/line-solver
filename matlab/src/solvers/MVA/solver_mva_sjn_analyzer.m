@@ -30,7 +30,7 @@ nservers = sn.nservers;
 % caller reads here is the sentence that kept the pair off the report.
 [sjnOk, sjnReason] = SolverMVA.supportsSjn(sn, options.method);
 if ~sjnOk
-    line_error(mfilename, sjnReason);
+    line_error('LINE:unsupported:Structure', mfilename, sjnReason);
 end
 
 rows = [];      % queueing stations passed to the SJN recursion
@@ -103,7 +103,7 @@ if uselattice
         totiter = 1;
         actualmethod = 'sjn.mva';
     catch ME
-        if ~strcmp(ME.identifier,'LINE:SjnStarvation') || ~strcmp(options.method,'default')
+        if ~strcmp(ME.identifier,'LINE:numerical:SjnStarvation') || ~strcmp(options.method,'default')
             rethrow(ME);
         end
         line_debug(options, 'SJN station in the starvation regime, falling back to the fixed point');

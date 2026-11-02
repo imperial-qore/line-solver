@@ -3,7 +3,7 @@ function [W, rho] = qsys_mg1_prio(lambda, mu, cs)
 %
 % Analyzes an M/G/1 queueing system with non-preemptive (Head-of-Line) priorities.
 %
-% This function computes per-class mean waiting times for multiple priority classes
+% Computes per-class mean waiting times for multiple priority classes
 % using the Pollaczek-Khinchine formula extended for priorities.
 %
 % For K priority classes (class 1 = highest priority), the waiting time for class k is:

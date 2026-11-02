@@ -67,14 +67,6 @@ inline unsigned convert_to_map_phases(double scv) {
 }
 
 /**
- * The (D0,D1) pair that reaches `sn.proc`.
- *
- * A type that carries its own representation returns it unchanged. Det,
- * Uniform, Pareto, Gamma, Weibull and Lognormal are replaced by the Erlang
- * approximation of `convertToMAP`; a Replayer is fitted by `aph_fit`, which is
- * what MATLAB's `Replayer.fitAPH` does before taking getProcess.
- */
-/**
  * The refusal every lowering of a `Prior` shares.
  *
  * A Prior is a set of models, not one law, so there is no (D0,D1), no transform
@@ -85,72 +77,26 @@ inline unsigned convert_to_map_phases(double scv) {
  * point is solved.
  */
 inline void reject_prior(const char* who) {
-    throw UnsupportedError(std::string(who) +
+    throw UnsupportedError(ErrorKind{"Prior"}, std::string(who) +
                            ": the distribution is a Prior, which is a weighted set of alternative "
                            "MODELS rather than one law; solve the model with SolverUQ, which "
                            "replaces each Prior by one alternative per design point");
 }
 
 /**
- * The first two moments of a DISCRETE-time MAP, from its own law.
+ * The (D0,D1) pair that reaches `sn.proc`.
  *
- * With alpha the arrival-epoch stationary vector -- `dmap_pie`, the stationary
- * vector of (I - D0)^-1 D1 -- the interarrival count has
- * P(N = k) = alpha D0^(k-1) D1 e, so
- *
- *   E[N]      = alpha (I - D0)^-1 e            (MATLAB `DMAP.getMean`)
- *   E[N(N-1)] = 2 alpha D0 (I - D0)^-2 e
- *
- * THE SCV IS NOT MATLAB'S INHERITED ONE. `DMAP` declares no getSCV, so it falls
- * through to `Markovian.getSCV` = map_scv({D0,D1}), a CONTINUOUS-time formula
- * that reads D0 + D1 as a generator; for a DMAP that matrix is stochastic, so
- * the stationary solve behind it is singular and the number it returns is not
- * the SCV of anything. Reproducing it would propagate an undefined value into
- * every AMVA path, so the discrete second moment is computed here and the
- * reference defect is recorded in BUGS.md.
+ * A type that carries its own representation returns it unchanged. Det,
+ * Uniform, Pareto, Gamma, Weibull and Lognormal are replaced by the Erlang
+ * approximation of `convertToMAP`; a Replayer is fitted by `aph_fit`, which is
+ * what MATLAB's `Replayer.fitAPH` does before taking getProcess.
  */
-template <class T>
-void dmap_refresh_moments(Distrib<T>& d) {
-    const std::size_t n = d.D0.rows();
-    const T one = num_traits<T>::from_int(1), two = num_traits<T>::from_int(2);
-    Matrix<T> ImD0(n, n);
-    for (std::size_t i = 0; i < n; ++i)
-        for (std::size_t j = 0; j < n; ++j) ImD0(i, j) = T((i == j ? one : T(0)) - d.D0(i, j));
-    // alpha: the stationary vector of P = (I - D0)^-1 D1, formed column by
-    // column through one factorization rather than by inverting ImD0.
-    Matrix<T> LU = ImD0;
-    const std::vector<std::size_t> piv = lu_factor(LU);
-    Matrix<T> P(n, n);
-    for (std::size_t j = 0; j < n; ++j) {
-        std::vector<T> col(n);
-        for (std::size_t i = 0; i < n; ++i) col[i] = d.D1(i, j);
-        lu_solve(LU, piv, col);
-        for (std::size_t i = 0; i < n; ++i) P(i, j) = col[i];
-    }
-    const std::vector<T> alpha = mc::dtmc_solve(P);
-    std::vector<T> y(n, one);
-    lu_solve(LU, piv, y);  // (I - D0)^-1 e
-    std::vector<T> z = y;
-    lu_solve(LU, piv, z);  // (I - D0)^-2 e
-    T m1 = num_traits<T>::from_int(0), fac2 = num_traits<T>::from_int(0);
-    for (std::size_t i = 0; i < n; ++i) {
-        m1 += T(alpha[i] * y[i]);
-        T dz = num_traits<T>::from_int(0);
-        for (std::size_t j = 0; j < n; ++j) dz += T(d.D0(i, j) * z[j]);
-        fac2 += T(alpha[i] * dz);
-    }
-    fac2 = T(two * fac2);
-    const T m2 = T(fac2 + m1);
-    d.mean = m1;
-    d.scv = T((m2 - m1 * m1) / (m1 * m1));
-}
-
 template <class T>
 mam::Map<T> dist_to_map(const Distrib<T>& d) {
     if (d.is_prior()) reject_prior("dist_to_map");
     if (d.disabled) throw InputError("dist_to_map: the distribution is disabled");
     if (d.type == ProcessType::NORMAL)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Normal"},
             "dist_to_map: a Normal puts mass below zero, so it is not the law of any duration and "
             "has no Markovian representation. The default arm of this function would hand back the "
             "Erlang fit of its mean, which is a positive law with the same mean and nothing else "
@@ -179,7 +125,7 @@ mam::Map<T> dist_to_map(const Distrib<T>& d) {
             }
             return mam::aph_fit(T(m1 / n), T(m2 / n), T(m3 / n)).aph;
         } else {
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Arithmetic"},
                 "dist_to_map: fitting a Replayer trace to an acyclic phase-type needs "
                 "transcendental arithmetic, which exact rational arithmetic does not provide; "
                 "solve in double or Real<n>, or replace the trace by a fitted distribution");
@@ -241,7 +187,7 @@ T dist_lst(const Distrib<T>& d, const T& s) {
             // gallery_replayerm1 that moves the G/M/1 caudal root from 0.332835
             // to 0.332887 and QLen by 1e-4 relative.
             if constexpr (!num_traits<T>::has_transcendental) {
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Arithmetic"},
                     "dist_lst: the transform of a Replayer trace is a mean of exp, which exact "
                     "arithmetic has no representation for; use the double or real backend");
             } else {
@@ -253,7 +199,7 @@ T dist_lst(const Distrib<T>& d, const T& s) {
         }
         case ProcessType::DET: {
             if constexpr (!num_traits<T>::has_transcendental) {
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Arithmetic"},
                     "dist_lst: the transform of a Det is exp(-s m), which exact arithmetic has "
                     "no representation for; use the double or real backend");
             } else {
@@ -263,7 +209,7 @@ T dist_lst(const Distrib<T>& d, const T& s) {
         }
         case ProcessType::UNIFORM: {
             if constexpr (!num_traits<T>::has_transcendental) {
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Arithmetic"},
                     "dist_lst: the transform of a Uniform evaluates exp, which exact arithmetic "
                     "has no representation for; use the double or real backend");
             } else {
@@ -276,7 +222,7 @@ T dist_lst(const Distrib<T>& d, const T& s) {
         }
         case ProcessType::NORMAL: {
             if constexpr (!num_traits<T>::has_transcendental) {
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Arithmetic"},
                     "dist_lst: the transform of a Normal is a value of exp, which exact arithmetic "
                     "has no representation for; use the double or real backend");
             } else {
@@ -298,7 +244,7 @@ T dist_lst(const Distrib<T>& d, const T& s) {
         }
         case ProcessType::PARETO: {
             if constexpr (!num_traits<T>::has_transcendental) {
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Arithmetic"},
                     "dist_lst: the transform of a Pareto is an integral of exp, which exact "
                     "arithmetic has no representation for; use the double or real backend");
             } else {
@@ -322,7 +268,7 @@ T dist_lst(const Distrib<T>& d, const T& s) {
         }
         case ProcessType::WEIBULL: {
             if constexpr (!num_traits<T>::has_transcendental) {
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Arithmetic"},
                     "dist_lst: the transform of a Weibull is a numerical integral, which exact "
                     "arithmetic has no representation for; use the double or real backend");
             } else {
@@ -345,7 +291,7 @@ T dist_lst(const Distrib<T>& d, const T& s) {
         }
         case ProcessType::LOGNORMAL: {
             if constexpr (!num_traits<T>::has_transcendental) {
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Arithmetic"},
                     "dist_lst: the transform of a Lognormal is a numerical integral, which exact "
                     "arithmetic has no representation for; use the double or real backend");
             } else {
@@ -368,7 +314,7 @@ T dist_lst(const Distrib<T>& d, const T& s) {
         }
         case ProcessType::GAMMA: {
             if constexpr (!num_traits<T>::has_transcendental) {
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Arithmetic"},
                     "dist_lst: the transform of a Gamma is (1 + s theta)^-k, which exact "
                     "arithmetic has no representation for; use the double or real backend");
             } else {
@@ -413,7 +359,7 @@ T dist_lst(const Distrib<T>& d, const T& s) {
             for (std::size_t j = 0; j < n; ++j) std::swap(A(col, j), A(best, j));
             std::swap(x[col], x[best]);
         }
-        if (A(col, col) == zero) throw NumericError("dist_lst: singular transform matrix");
+        if (A(col, col) == zero) throw NumericError(ErrorKind{"Singular"}, "dist_lst: singular transform matrix");
         for (std::size_t r = 0; r < n; ++r) {
             if (r == col) continue;
             const T f = T(A(r, col) / A(col, col));
@@ -517,7 +463,7 @@ std::complex<double> dist_lst(const Distrib<T>& d, const std::complex<double>& s
             }
             if (piv != col) { std::swap(A[piv], A[col]); std::swap(x[piv], x[col]); }
             if (std::abs(A[col][col]) == 0.0)
-                throw NumericError("dist_lst: singular transform matrix");
+                throw NumericError(ErrorKind{"Singular"}, "dist_lst: singular transform matrix");
             for (std::size_t r = col + 1; r < n; ++r) {
                 const std::complex<double> f = A[r][col] / A[col][col];
                 for (std::size_t c = col; c < n; ++c) A[r][c] -= f * A[col][c];
@@ -595,7 +541,7 @@ T dist_moment(const Distrib<T>& d, unsigned k) {
             const T alpha = d.params[0], scale = d.params[1];
             const T m = num_traits<T>::from_int(static_cast<long>(k));
             if (!(alpha > m))
-                throw NumericError("dist_moment: the Pareto moment of this order is infinite");
+                throw NumericError(ErrorKind{"Overflow"}, "dist_moment: the Pareto moment of this order is infinite");
             T ps = one;
             for (unsigned i = 0; i < k; ++i) ps = T(ps * scale);
             return T(alpha * ps / (alpha - m));
@@ -612,7 +558,7 @@ T dist_moment(const Distrib<T>& d, unsigned k) {
         }
         case ProcessType::GAMMA: {
             if constexpr (!num_traits<T>::has_transcendental) {
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Arithmetic"},
                     "dist_moment: the moments of a Gamma are values of the gamma function, which "
                     "exact arithmetic has no representation for");
             } else {
@@ -624,7 +570,7 @@ T dist_moment(const Distrib<T>& d, unsigned k) {
         }
         case ProcessType::WEIBULL: {
             if constexpr (!num_traits<T>::has_transcendental) {
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Arithmetic"},
                     "dist_moment: the moments of a Weibull are values of the gamma function, "
                     "which exact arithmetic has no representation for");
             } else {
@@ -636,7 +582,7 @@ T dist_moment(const Distrib<T>& d, unsigned k) {
         }
         case ProcessType::LOGNORMAL: {
             if constexpr (!num_traits<T>::has_transcendental) {
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Arithmetic"},
                     "dist_moment: the moments of a Lognormal are values of exp, which exact "
                     "arithmetic has no representation for");
             } else {
@@ -694,7 +640,7 @@ template <class T>
 T dist_cdf(const Distrib<T>& d, const T& x) {
     const T zero = num_traits<T>::from_int(0), one = num_traits<T>::from_int(1);
     if (d.is_prior())
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Prior"},
             "dist_cdf: a Prior's law is the mixture over its alternatives, which lives with the "
             "Prior; call prior_cdf (lang/prior.h)");
     if (d.disabled) throw InputError("dist_cdf: the distribution is disabled");
@@ -712,7 +658,7 @@ T dist_cdf(const Distrib<T>& d, const T& x) {
         }
         case ProcessType::NORMAL: {
             if constexpr (!num_traits<T>::has_transcendental) {
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Arithmetic"},
                     "dist_cdf: the Gaussian CDF is a value of erf, which exact arithmetic has no "
                     "representation for");
             } else {
@@ -737,7 +683,7 @@ T dist_cdf(const Distrib<T>& d, const T& x) {
             break;
     }
     if constexpr (!num_traits<T>::has_transcendental) {
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "dist_cdf: the law of this family is an exponential, which exact arithmetic has no "
             "representation for; use the double or real backend");
     } else {
@@ -845,14 +791,14 @@ T dist_quantile(const Distrib<T>& d, const T& p) {
             if (!low_ok) lo = T(d.mean - step);
             if (!high_ok) hi = T(d.mean + step);
         }
-        if (j == max_expand) throw NumericError("dist_quantile: failed to bracket the quantile");
+        if (j == max_expand) throw NumericError(ErrorKind{"NonConvergence"}, "dist_quantile: failed to bracket the quantile");
     } else {
         int i = 0;
         for (; i < max_expand; ++i) {
             if (dist_cdf(d, hi) >= p) break;
             hi = T(hi * two);
         }
-        if (i == max_expand) throw NumericError("dist_quantile: failed to bracket the quantile");
+        if (i == max_expand) throw NumericError(ErrorKind{"NonConvergence"}, "dist_quantile: failed to bracket the quantile");
     }
     const T tol = num_traits<T>::from_double(GlobalConstants::FineTol);
     for (int k = 0; k < 200; ++k) {

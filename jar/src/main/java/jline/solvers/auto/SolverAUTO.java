@@ -1,9 +1,14 @@
 package jline.solvers.auto;
 
+import jline.solvers.MethodRegistry;
+
 import static jline.io.InputOutput.line_debug;
 import static jline.io.InputOutput.line_warning;
 
 import jline.GlobalConstants;
+import jline.io.ErrorId;
+import jline.io.LineException;
+import jline.io.LineUnsupportedException;
 import jline.lang.Network;
 import jline.lang.FeatureSet;
 import jline.lang.NetworkStruct;
@@ -28,6 +33,14 @@ import jline.solvers.fluid.SolverFluid;
 import jline.solvers.mam.SolverMAM;
 import jline.solvers.mva.SolverMVA;
 import jline.solvers.nc.SolverNC;
+import jline.solvers.uq.SolverUQ;
+import jline.solvers.NetworkBoundsTable;
+import jline.solvers.NetworkMomentChainTable;
+import jline.solvers.NetworkMomentStationTable;
+import jline.solvers.NetworkMomentTable;
+import jline.solvers.NetworkSensitivityTable;
+import jline.lang.processes.MarkedMarkovProcess;
+import jline.api.sym.SymEngine;
 import jline.io.Ret.DistributionResult;
 import jline.io.Ret.ProbabilityResult;
 import jline.io.Ret.SampleResult;
@@ -86,6 +99,7 @@ public class SolverAUTO extends NetworkSolver {
     // Bound-analysis delegate for METHOD_BOUND, kept out of the candidate pool
     // because it returns bounds rather than point estimates.
     private NetworkSolver boundSolver;
+    private SolverUQ uqSolver;
     private Map<String, Integer> solverNameToId;
     private NetworkSolver selectedSolver;
     private final String selectionMethod;
@@ -102,8 +116,38 @@ public class SolverAUTO extends NetworkSolver {
     /** The submethod the family method name pinned, "default" for a bare family name. */
     private String pinnedMethod;
 
+    /**
+     * True when the model carries a Prior and was routed to {@link #uqSolver()}
+     * by the constructor, as the reference's {@code self.solvers{1,1} = SolverUQ(...)}.
+     * Every accessor then answers from the prior-weighted UQ ensemble.
+     */
+    private boolean priorRouted;
+
     // Options specific to AUTO solver
     private final AUTOptions autoOptions;
+
+    // Composite-model candidate slots, the 0-based twins of MATLAB's CANDIDATE_LQNS.. and CANDIDATE_ENV_*.
+    public static final int CANDIDATE_LQNS = 0;
+    public static final int CANDIDATE_LN_NC = 1;
+    public static final int CANDIDATE_LN_MVA = 2;
+    public static final int CANDIDATE_LN_MAM = 3;
+    public static final int CANDIDATE_LN_FLUID = 4;
+    public static final int CANDIDATE_ENV_MVA = 0;
+    public static final int CANDIDATE_ENV_NC = 1;
+    public static final int CANDIDATE_ENV_FLUID = 2;
+
+    /**
+     * The LayeredNetwork or Environment under analysis, or null for a Network. A composite model has no
+     * queueing NetworkStruct of its own, so NetworkSolver.model stays null and every accessor resolves on
+     * {@link #compositeSlots}, as MATLAB SolverAUTO switches on class(model).
+     */
+    private jline.lang.Ensemble compositeModel;
+    /** Composite candidates by slot; a slot whose solver could not be built is null. */
+    private Solver[] compositeSlots;
+    /** The composite solver a family method name pinned ('ln', 'ln.mva', 'env.fld', 'lqns'), or null. */
+    private Solver compositePinned;
+    /** The composite delegate that answered last. */
+    private Solver compositeSelected;
 
     /**
      * Constructor with model only
@@ -136,16 +180,39 @@ public class SolverAUTO extends NetworkSolver {
         // A method name is either a selection intent or a request for a
         // specific algorithm. Resolving it HERE keeps the qualified form
         // 'family.submethod' intact and turns an unknown method name into an error
-        // rather than into a silent fall-through to the heuristic, which is what
-        // the switch in selectSolver used to do. Mirrors the MATLAB constructor.
+        // rather than into a silent fall-through to the heuristic. Mirrors the
+        // MATLAB constructor.
         AutoToken tok = resolveMethodToken(this.selectionMethod);
         if ("family".equals(tok.kind)) {
-            SolverOptions famOptions = this.options.copy();
+            // As in the reference, the delegate keeps its OWN defaults and receives only what the caller
+            // changed: AUTO's generic samples=1e4 replaced SolverLDES's 2e5 and SolverNC's 1e5.
+            SolverOptions famOptions = overlayChanged(this.options, new SolverOptions(),
+                    familyDefaultOptions(tok.family));
             famOptions.method = tok.submethod;
             Object built = buildFamilySolver(tok.family, famOptions);
             this.pinnedSolver = (NetworkSolver) built;
             this.pinnedMethod = tok.submethod;
+        } else if (hasPriorParameters(model)) {
+            // Uncertain parameters expand the model into one instance per
+            // alternative, and the intent applies to each of them: the UQ
+            // ensemble runs one SolverAUTO per design point. Mirrors the MATLAB
+            // constructor, which tests for a family method name first.
+            this.priorRouted = true;
+            uqSolver();
         }
+    }
+
+    /**
+     * True when the model carries uncertain parameters, which expand into one
+     * model instance per alternative. Asked of SolverUQ, which owns the
+     * question, so this routing and {@code SolverUQ.supports} cannot drift
+     * apart. Mirrors MATLAB {@code SolverAUTO.hasPriorParameters}.
+     *
+     * @param model the network model
+     * @return whether a service or arrival process of the model is a Prior
+     */
+    public static boolean hasPriorParameters(Network model) {
+        return SolverUQ.modelHasPrior(model);
     }
 
     /**
@@ -153,6 +220,250 @@ public class SolverAUTO extends NetworkSolver {
      */
     public SolverAUTO(Network model, Object... varargin) {
         this(model, parseAUTOptions(varargin));
+    }
+
+    /** Automatic selection over a LayeredNetwork: LQNS, then SolverLN over the NC, MVA, MAM and Fluid layers. */
+    public SolverAUTO(LayeredNetwork model) {
+        this(model, METHOD_DEFAULT);
+    }
+
+    /** Automatic selection over a LayeredNetwork with a selection intent or family method name. */
+    public SolverAUTO(LayeredNetwork model, String method) {
+        this(model, new AUTOptions(method));
+    }
+
+    /** Automatic selection over a LayeredNetwork with options. */
+    public SolverAUTO(LayeredNetwork model, SolverOptions options) {
+        this((jline.lang.Ensemble) model, options);
+    }
+
+    /** Automatic selection over a random Environment: SolverENV over MVA, NC and Fluid stages. */
+    public SolverAUTO(jline.lang.Environment model) {
+        this(model, METHOD_DEFAULT);
+    }
+
+    /** Automatic selection over a random Environment with a selection intent or family method name. */
+    public SolverAUTO(jline.lang.Environment model, String method) {
+        this(model, new AUTOptions(method));
+    }
+
+    /** Automatic selection over a random Environment with options. */
+    public SolverAUTO(jline.lang.Environment model, SolverOptions options) {
+        this((jline.lang.Ensemble) model, options);
+    }
+
+    /**
+     * Composite constructor, mirroring the LayeredNetwork and Environment cases of the MATLAB constructor:
+     * a family method name pins one solver ('ln', 'ln.INNER', 'env', 'env.INNER', 'lqns'), and a selection
+     * intent builds the whole candidate ladder. 'bound' and the Network families are refused by name.
+     */
+    private SolverAUTO(jline.lang.Ensemble model, SolverOptions options) {
+        super(null, "SolverAuto", options);
+        this.autoOptions = (options instanceof AUTOptions) ? (AUTOptions) options : new AUTOptions(options);
+        this.selectionMethod = autoOptions.selectionMethod == null ? METHOD_DEFAULT : autoOptions.selectionMethod;
+        this.compositeModel = model;
+        this.candidates = new ArrayList<NetworkSolver>();
+        this.solverNameToId = new HashMap<>();
+        boolean layered = model instanceof LayeredNetwork;
+        AutoToken tok = resolveCompositeToken(this.selectionMethod, layered);
+        if ("family".equals(tok.kind)) {
+            SolverOptions famOptions = compositeOptions(tok.family);
+            famOptions.method = tok.submethod;
+            this.compositePinned = buildCompositeFamilySolver(tok.family, famOptions);
+            this.compositeSlots = new Solver[]{compositePinned};
+            return;
+        }
+        if (METHOD_BOUND.equals(tok.family)) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Method"), "SolverAUTO: bound analysis "
+                    + "(SolverBA) takes a Network; this is a " + model.getClass().getSimpleName() + ".");
+        }
+        if (layered) {
+            final LayeredNetwork ln = (LayeredNetwork) model;
+            final SolverOptions lqnsOptions = compositeOptions("lqns");
+            final SolverOptions lnOptions = compositeOptions("ln");
+            compositeSlots = new Solver[5];
+            compositeSlots[CANDIDATE_LQNS] = tryBuild(new CompositeBuilder() {
+                public Solver build() { return new jline.solvers.wrappers.lqns.SolverLQNS(ln, lqnsOptions); }
+            });
+            compositeSlots[CANDIDATE_LN_NC] = tryBuild(lnBuilder(ln, jline.lang.constant.SolverType.NC, lnOptions));
+            compositeSlots[CANDIDATE_LN_MVA] = tryBuild(lnBuilder(ln, jline.lang.constant.SolverType.MVA, lnOptions));
+            compositeSlots[CANDIDATE_LN_MAM] = tryBuild(lnBuilder(ln, jline.lang.constant.SolverType.MAM, lnOptions));
+            compositeSlots[CANDIDATE_LN_FLUID] = tryBuild(lnBuilder(ln, jline.lang.constant.SolverType.FLUID, lnOptions));
+        } else {
+            jline.lang.Environment env = (jline.lang.Environment) model;
+            SolverOptions envOptions = compositeOptions("env");
+            compositeSlots = new Solver[3];
+            compositeSlots[CANDIDATE_ENV_MVA] = tryBuild(envBuilder(env, "mva", envOptions));
+            compositeSlots[CANDIDATE_ENV_NC] = tryBuild(envBuilder(env, "nc", envOptions));
+            compositeSlots[CANDIDATE_ENV_FLUID] = tryBuild(envBuilder(env, "fld", envOptions));
+        }
+    }
+
+    /**
+     * Options of a composite family: its own defaults, overlaid with what the caller changed on AUTO (the
+     * reference's optionsDelta), with the method reset to 'default' as the MATLAB constructor does.
+     */
+    private SolverOptions compositeOptions(String family) {
+        jline.lang.constant.SolverType type = "lqns".equals(family) ? jline.lang.constant.SolverType.LQNS
+                : ("ln".equals(family) ? jline.lang.constant.SolverType.LN : jline.lang.constant.SolverType.ENV);
+        SolverOptions o = overlayChanged(this.options, new SolverOptions(), new SolverOptions(type));
+        o.method = METHOD_DEFAULT;
+        return o;
+    }
+
+    /** Deferred construction of one composite candidate. */
+    private interface CompositeBuilder {
+        Solver build();
+    }
+
+    /**
+     * Build a composite candidate, leaving its slot empty when the solver refuses the model at construction
+     * (an absent lqns binary, a stage the inner family cannot solve), which MATLAB discovers at run time and
+     * answers with the next candidate. Input and internal errors still propagate.
+     */
+    private Solver tryBuild(CompositeBuilder b) {
+        try {
+            return b.build();
+        } catch (RuntimeException e) {
+            ErrorId id = LineException.errorIdOf(e);
+            if (id.is(ErrorId.INPUT) || id.is(ErrorId.INTERNAL)) {
+                throw e;
+            }
+            line_debug(options.verbose, "AUTO: composite candidate refused the model: " + e.getMessage());
+            return null;
+        }
+    }
+
+    /** SolverLN over silent layer solvers of one type, as MATLAB's SolverLN(model, @(m) SolverX(m,'verbose',false)). */
+    private static CompositeBuilder lnBuilder(final LayeredNetwork ln, final jline.lang.constant.SolverType type,
+                                              final SolverOptions outer) {
+        return new CompositeBuilder() {
+            public Solver build() { return new SolverLN(ln, type, outer.copy()); }
+        };
+    }
+
+    /** SolverENV over silent stage solvers of one family, as MATLAB's SolverENV(model, @(m) SolverX(m,'verbose',false)). */
+    private static CompositeBuilder envBuilder(final jline.lang.Environment env, final String family,
+                                               final SolverOptions outer) {
+        return new CompositeBuilder() {
+            public Solver build() {
+                SolverOptions inner = new SolverOptions();
+                inner.verbose = VerboseLevel.SILENT;
+                return new SolverENV(env, stageSolvers(env, family, inner), outer.copy());
+            }
+        };
+    }
+
+    /** One solver of the given family per environment stage; a null family means SolverAUTO itself. */
+    private static Solver[] stageSolvers(jline.lang.Environment env, String family, SolverOptions inner) {
+        jline.lang.Model[] stages = env.getStageModels();
+        Solver[] solvers = new Solver[stages.length];
+        for (int e = 0; e < stages.length; e++) {
+            solvers[e] = innerSolver(family, (Network) stages[e], inner);
+        }
+        return solvers;
+    }
+
+    /**
+     * An inner (layer or stage) solver. The family keeps its own default options with verbosity silenced,
+     * as MATLAB's innerFactory does; an unqualified composite runs SolverAUTO (MATLAB's LINE) per submodel.
+     */
+    private static NetworkSolver innerSolver(String family, Network m, SolverOptions inner) {
+        if (family == null) {
+            SolverOptions o = inner.copy();
+            o.method = METHOD_DEFAULT;
+            return new SolverAUTO(m, o);
+        }
+        NetworkSolver s = (NetworkSolver) newFamilySolver(family, m, null);
+        s.options.verbose = VerboseLevel.SILENT;
+        return s;
+    }
+
+    /**
+     * Resolve a method name on a composite model. Intents and families resolve as for a Network; a bare
+     * algorithm name is looked up among the families that can solve this model class, which for a
+     * composite model are the composite families themselves, so it is refused.
+     */
+    private static AutoToken resolveCompositeToken(String token, boolean layered) {
+        String tok = (token == null || token.isEmpty()) ? METHOD_DEFAULT : token;
+        if ("auto".equalsIgnoreCase(tok)) {
+            tok = METHOD_DEFAULT;
+        }
+        for (String intent : selectionIntents()) {
+            if (intent.equalsIgnoreCase(tok)) {
+                return new AutoToken("intent", intent.toLowerCase(), METHOD_DEFAULT);
+            }
+        }
+        int dot = tok.indexOf('.');
+        String head = dot < 0 ? tok : tok.substring(0, dot);
+        String rest = dot < 0 ? "" : tok.substring(dot + 1);
+        if ("qns".equalsIgnoreCase(head)) {
+            return new AutoToken("family", "lqns", tok.toLowerCase());
+        }
+        String fam = familyAlias(head);
+        if (!rest.isEmpty() && "fluid".equalsIgnoreCase(head)) {
+            fam = "";
+        }
+        if (!fam.isEmpty()) {
+            return new AutoToken("family", fam, rest.isEmpty() ? METHOD_DEFAULT : rest);
+        }
+        throw new LineUnsupportedException(ErrorId.unsupported("Method"), "Unrecognized method '" + tok
+                + "' for a " + (layered ? "LayeredNetwork" : "Environment") + ". Valid tokens are a selection "
+                + "intent (default, heur, sim, exact, fast, accurate) or a method family such as "
+                + (layered ? "'ln', 'ln.mva' or 'lqns'." : "'env' or 'env.fld'."));
+    }
+
+    /**
+     * The composite twin of buildFamilySolver: 'ln' and 'lqns' over a LayeredNetwork, 'env' over an
+     * Environment. 'ln.INNER' / 'env.INNER' name the family solving the submodels, as MATLAB's innerFactory.
+     */
+    private Solver buildCompositeFamilySolver(String family, SolverOptions famOptions) {
+        boolean layered = compositeModel instanceof LayeredNetwork;
+        if ("lqns".equals(family) && layered) {
+            return new jline.solvers.wrappers.lqns.SolverLQNS((LayeredNetwork) compositeModel, famOptions);
+        }
+        if (("ln".equals(family) && layered) || ("env".equals(family) && !layered)) {
+            String innerFam = familyAlias(famOptions.method);
+            if (innerFam.isEmpty() || "ln".equals(innerFam) || "env".equals(innerFam)
+                    || "lqns".equals(innerFam) || "uq".equals(innerFam) || "ba".equals(innerFam)) {
+                innerFam = null;
+            }
+            SolverOptions outer = famOptions.copy();
+            SolverOptions inner = new SolverOptions();
+            inner.verbose = VerboseLevel.SILENT;
+            if (innerFam != null || METHOD_DEFAULT.equals(famOptions.method)) {
+                outer.method = METHOD_DEFAULT;
+            }
+            final String innerFamily = innerFam;
+            final SolverOptions innerOptions = inner;
+            if (layered) {
+                return new SolverLN((LayeredNetwork) compositeModel, new jline.solvers.ln.SolverFactory() {
+                    @Override
+                    public NetworkSolver at(Network m) {
+                        return innerSolver(innerFamily, m, innerOptions);
+                    }
+                }, outer);
+            }
+            jline.lang.Environment env = (jline.lang.Environment) compositeModel;
+            return new SolverENV(env, stageSolvers(env, innerFamily, innerOptions), outer);
+        }
+        throw new LineUnsupportedException(ErrorId.unsupported("Method"), "SolverAUTO: the '" + family
+                + "' method family does not solve a " + compositeModel.getClass().getSimpleName()
+                + (layered ? "; use 'ln', 'ln.INNER' or 'lqns'." : "; use 'env' or 'env.INNER'."));
+    }
+
+    /** True when this AUTO holds a LayeredNetwork or an Environment rather than a Network. */
+    public boolean isComposite() {
+        return compositeModel != null;
+    }
+
+    /** Refuse a Network-only accessor on a composite model, by name. */
+    private void requireNetwork(String accessor) {
+        if (compositeModel != null) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Method"), "SolverAUTO." + accessor
+                    + " analyses a Network and this SolverAUTO holds a "
+                    + compositeModel.getClass().getSimpleName() + ".");
+        }
     }
 
     /**
@@ -249,7 +560,12 @@ public class SolverAUTO extends NetworkSolver {
      *
      * @return a SolverCTMC over the same model
      */
-    private SolverCTMC ctmcSolver() {
+    public SolverCTMC ctmcSolver() {
+        requireNetwork("ctmcSolver");
+        // a pinned 'ctmc'/'ctmc.METHOD' delegate carries the caller's options
+        if (pinnedSolver instanceof SolverCTMC) {
+            return (SolverCTMC) pinnedSolver;
+        }
         for (NetworkSolver solver : candidates) {
             if (solver instanceof SolverCTMC) {
                 return (SolverCTMC) solver;
@@ -317,11 +633,176 @@ public class SolverAUTO extends NetworkSolver {
     }
 
     /**
+     * Aggregated state space, always from SolverCTMC.
+     *
+     * @return one row per CTMC state, holding the per-station class populations
+     */
+    public Matrix getStateSpaceAggr() {
+        return ctmcSolver().getStateSpaceAggr();
+    }
+
+    /**
+     * Infinitesimal generator under its historical name, always from SolverCTMC.
+     *
+     * @return the generator, event filtrations and synchronization info
+     */
+    public SolverCTMC.generatorResult getInfGen() {
+        return ctmcSolver().getInfGen();
+    }
+
+    /**
+     * Infinitesimal generator under its historical name, always from SolverCTMC.
+     *
+     * @param options solver options for the CTMC solve
+     * @return the generator, event filtrations and synchronization info
+     */
+    public SolverCTMC.generatorResult getInfGen(SolverOptions options) {
+        return ctmcSolver().getInfGen(options);
+    }
+
+    /**
+     * Embedded transition matrix, always from SolverCTMC.
+     *
+     * @return the transition matrix of the embedded jump chain
+     */
+    public Matrix getTransMat() {
+        return ctmcSolver().getTransMat();
+    }
+
+    /**
+     * Marked CTMC, always from SolverCTMC.
+     *
+     * @return the CTMC with its transitions marked by event
+     */
+    public MarkedMarkovProcess getMarkedCTMC() {
+        return ctmcSolver().getMarkedCTMC();
+    }
+
+    /**
+     * Marked CTMC, always from SolverCTMC.
+     *
+     * @param options solver options for the CTMC solve
+     * @return the CTMC with its transitions marked by event
+     */
+    public MarkedMarkovProcess getMarkedCTMC(SolverOptions options) {
+        return ctmcSolver().getMarkedCTMC(options);
+    }
+
+    /**
+     * Symbolic stationary solution, always from SolverCTMC.
+     *
+     * @return the symbolic stationary distribution
+     */
+    public SymEngine.CTMCSolution getSymbolicSolution() {
+        return ctmcSolver().getSymbolicSolution();
+    }
+
+    /**
+     * Symbolic stationary solution, always from SolverCTMC.
+     *
+     * @param engine the symbolic engine to solve with
+     * @return the symbolic stationary distribution
+     */
+    public SymEngine.CTMCSolution getSymbolicSolution(SymEngine engine) {
+        return ctmcSolver().getSymbolicSolution(engine);
+    }
+
+    /**
+     * Steady-state parameter sensitivity, always from SolverCTMC.
+     *
+     * @param param  the parameter and how to set it
+     * @param reward reward rate per state, or null for the distribution alone
+     * @param method "fd" (default) or "symbolic"
+     * @return the sensitivity
+     */
+    public SolverCTMC.sensitivityResult getSensitivity(SolverCTMC.SensitivityParameter param,
+                                                       Matrix reward, String method) {
+        return ctmcSolver().getSensitivity(param, reward, method);
+    }
+
+    /**
+     * Steady-state parameter sensitivity, always from SolverCTMC.
+     *
+     * @param param  the parameter and how to set it
+     * @param reward reward rate per state, or null for the distribution alone
+     * @return the sensitivity
+     */
+    public SolverCTMC.sensitivityResult getSensitivity(SolverCTMC.SensitivityParameter param,
+                                                       Matrix reward) {
+        return ctmcSolver().getSensitivity(param, reward);
+    }
+
+    /**
+     * Parameters ranked by their influence on a steady-state reward, always
+     * from SolverCTMC.
+     *
+     * @param params the parameters to rank
+     * @param reward reward rate per state
+     * @param method "fd" (default) or "symbolic"
+     * @return the ranked table
+     */
+    public SolverCTMC.SensitivityRankingTable getSensitivityRanking(
+            List<SolverCTMC.SensitivityParameter> params, Matrix reward, String method) {
+        return ctmcSolver().getSensitivityRanking(params, reward, method);
+    }
+
+    /**
+     * Parameters ranked by their influence on a steady-state reward, always
+     * from SolverCTMC.
+     *
+     * @param params the parameters to rank
+     * @param reward reward rate per state
+     * @return the ranked table
+     */
+    public SolverCTMC.SensitivityRankingTable getSensitivityRanking(
+            List<SolverCTMC.SensitivityParameter> params, Matrix reward) {
+        return ctmcSolver().getSensitivityRanking(params, reward);
+    }
+
+    /**
+     * First-passage-time distribution from state set A to state set B, always
+     * from SolverCTMC.
+     *
+     * @param A the starting state set
+     * @param B the target state set
+     * @return the first-passage-time distribution
+     */
+    public SolverCTMC.FirstPassageResult getCdfFirstPassT(Matrix A, Matrix B) {
+        return ctmcSolver().getCdfFirstPassT(A, B);
+    }
+
+    /**
+     * First-passage-time moments from state set A to state set B, always from
+     * SolverCTMC.
+     *
+     * @param A    the starting state set
+     * @param B    the target state set
+     * @param nmax the highest moment order
+     * @return the first-passage-time moments
+     */
+    public SolverCTMC.FirstPassageMomentsResult getFirstPassTMoments(Matrix A, Matrix B, int nmax) {
+        return ctmcSolver().getFirstPassTMoments(A, B, nmax);
+    }
+
+    /**
+     * First-passage-time moments from state set A to state set B, always from
+     * SolverCTMC, at the CTMC default moment order.
+     *
+     * @param A the starting state set
+     * @param B the target state set
+     * @return the first-passage-time moments
+     */
+    public SolverCTMC.FirstPassageMomentsResult getFirstPassTMoments(Matrix A, Matrix B) {
+        return ctmcSolver().getFirstPassTMoments(A, B);
+    }
+
+    /**
      * Model structure, as every other solver exposes it.
      *
      * @return the NetworkStruct of the model under analysis
      */
     public NetworkStruct getStruct() {
+        requireNetwork("getStruct");
         if (this.sn == null) {
             this.sn = this.model.getStruct(false);
         }
@@ -350,21 +831,16 @@ public class SolverAUTO extends NetworkSolver {
         probeOptions.verbose = VerboseLevel.SILENT;
         probeOptions.method = METHOD_DEFAULT;
         for (String fam : familyNames()) {
-            List<String> declared;
             try {
-                Object probe = buildFamilySolver(fam, probeOptions);
-                declared = NetworkSolver.declaredAllMethods(probe);
-                if (declared == null) {
-                    declared = NetworkSolver.declaredValidMethods(probe);
-                }
-            } catch (Exception e) {
-                // A family that cannot even be INSTANTIATED here ('ln', 'env'
-                // and 'uq' do not solve a Network) contributes nothing.
+                // Built only to learn whether the family can be INSTANTIATED
+                // here: one that cannot ('ln', 'env' and 'uq' do not solve a
+                // Network) contributes nothing. Its names are its row of the
+                // method registry, model-independent as this list must be.
+                buildFamilySolver(fam, probeOptions);
+            } catch (LineUnsupportedException | jline.io.LineExternalException e) {
                 continue;
             }
-            if (declared == null) {
-                continue;
-            }
+            List<String> declared = MethodRegistry.methods(fam.toUpperCase());
             methods.add(fam);
             for (String d : declared) {
                 methods.add(fam + "." + d);
@@ -384,37 +860,24 @@ public class SolverAUTO extends NetworkSolver {
      * where the rules a feature set cannot express live (product form for
      * "exact", a binding finite buffer, NC "mem" applicability).
      *
-     * <p>Without it this returned the token universe regardless of the model,
-     * naming every SolverNC method on the two-station BAS-blocking model of
-     * cqn_bas_blocking although SolverNC refuses that model method by method. A
-     * caller enumerating the list was being invited to ask for an analysis no
-     * candidate would perform.
+     * <p>Without it this would return every method name regardless of the model,
+     * inviting a caller enumerating the list to ask for an analysis no candidate
+     * would perform.
      *
      * <p>A family whose every method is refused loses its bare method name too: "nc"
      * alone delegates to SolverNC, which is exactly the rejection the per-method
      * gate just returned.
      *
-     * <p>This used to return the union of the intents and every candidate's
-     * UNQUALIFIED method names -- a set the class then ignored, since any method name
-     * but an intent fell through to the heuristic. It also cast each candidate's
-     * answer to String[], which throws for the half of the solvers that return
-     * List&lt;String&gt;, so those contributed nothing and the failure was
-     * swallowed.
-     *
      * @return the AUTO tokens this model can run
      */
     public String[] listValidMethods() {
         // IT IS THE RUNNABLE ROWS OF findSolver, projected onto their method
-        // token. The narrowing used to be written out a second time here, and a
-        // second copy of one gate is how two answers to one question start to
-        // differ; findSolver owns it now, and this adds only the method names that
-        // name no single method: the selection intents, which name a RANKING
-        // rather than an algorithm, and each family's bare method name.
-        //
-        // A family whose every method is refused loses its bare method name too:
-        // "nc" alone delegates to SolverNC, which is exactly the rejection the
-        // per-method gate just returned. That falls out of the projection,
-        // since a family with no runnable row contributes no row to name.
+        // name. findSolver owns the narrowing; do not write it out a second time
+        // here, since a second copy of one gate lets two answers to one question
+        // differ. This adds only the method names that name no single method:
+        // the selection intents, which name a RANKING rather than an algorithm,
+        // and each family's bare method name. A family with no runnable row
+        // contributes no row, so it loses its bare method name too.
         Set<String> methods = new TreeSet<String>(Arrays.asList(selectionIntents()));
         methods.add("auto");
         for (SolverCandidate row : findSolver()) {
@@ -592,17 +1055,15 @@ public class SolverAUTO extends NetworkSolver {
      * method they could have had, an over-claimed "exact" costs them a wrong
      * number they trusted.
      *
-     * <p>A CACHE IS THE THIRD CONDITION, and it was the over-claim the bias
+     * <p>A CACHE IS THE THIRD CONDITION, and it is the over-claim the bias
      * above exists to prevent. snHasProductForm answers about the QUEUEING
      * network and knows nothing of a cache: the hit/miss split is a class switch
      * whose probabilities are not routing data but the output of a cache model,
-     * so a network holding one reads as product form and "mva.exact" was
-     * labelled exact on it. Measured on the tut06 shape with an LRU cache: exact
-     * MVA returns QLen 0.2516 at the hit station where the CTMC returns 0.3022
-     * and simulation 0.3023, a 17% error under a label that says there is none.
-     * The analytic families are conditioned on it; SolverCTMC is NOT, because
-     * its state space carries the cache contents and it is exact there, which is
-     * what the two numbers above show.
+     * so a network holding one reads as product form and "mva.exact" would be
+     * labelled exact on it, although exact MVA is then off by double-digit
+     * percentages at the hit station. The analytic families are conditioned on
+     * it; SolverCTMC is NOT, because its state space carries the cache contents
+     * and it is exact there.
      *
      * @param family        the method family
      * @param method        the unqualified method name
@@ -704,10 +1165,9 @@ public class SolverAUTO extends NetworkSolver {
      *
      * <p>THE GATE IS NOT A SECOND ONE. It is the gate chooseSolverRanked applies
      * before delegating, asked of every candidate instead of of the first
-     * feasible one, which is exactly what {@link #listValidMethods} already did
-     * -- that method is now the method column of the runnable rows, so the two
-     * cannot disagree. What is new is that the REASON the gate produced is kept
-     * rather than discarded, and that the answer carries the two facts a caller
+     * feasible one; {@link #listValidMethods} is the method column of the
+     * runnable rows, so the two cannot disagree. The REASON the gate produced is
+     * kept rather than discarded, and the answer carries the two facts a caller
      * needs in order to choose among the survivors: whether the method is exact
      * on this model, and which measures it can report.
      *
@@ -728,7 +1188,8 @@ public class SolverAUTO extends NetworkSolver {
         String group = metricGroupOf(metric);
         if (group.isEmpty() && metric != null && !metric.isEmpty()
                 && !"any".equalsIgnoreCase(metric) && !"all".equalsIgnoreCase(metric)) {
-            throw new RuntimeException("'" + metric + "' names no measure. Pass a group ("
+            throw new jline.io.LineInputException(ErrorId.input("Argument"), "'" + metric
+                    + "' names no measure. Pass a group ("
                     + String.join(", ", metricGroups())
                     + ") or the accessor that returns it, e.g. 'getCdfRespT'.");
         }
@@ -739,30 +1200,25 @@ public class SolverAUTO extends NetworkSolver {
         boolean isProductForm = false;
         boolean isQbdShape = false;
         boolean hasCache = false;
-        try {
-            isProductForm = model.hasProductFormSolution();
-            NetworkStruct sn = model.getStruct(false);
-            int nsources = 0;
-            for (NodeType t : sn.nodetype) {
-                if (t == NodeType.Source) {
-                    nsources++;
-                }
+        isProductForm = model.hasProductFormSolution();
+        NetworkStruct sn = model.getStruct(false);
+        int nsources = 0;
+        for (NodeType t : sn.nodetype) {
+            if (t == NodeType.Source) {
+                nsources++;
             }
-            boolean allOpen = sn.njobs.length() > 0;
-            for (int r = 0; r < sn.njobs.length(); r++) {
-                if (!Double.isInfinite(sn.njobs.get(r))) {
-                    allOpen = false;
-                }
+        }
+        boolean allOpen = sn.njobs.length() > 0;
+        for (int r = 0; r < sn.njobs.length(); r++) {
+            if (!Double.isInfinite(sn.njobs.get(r))) {
+                allOpen = false;
             }
-            isQbdShape = allOpen && (sn.nstations - nsources) == 1;
-            for (NodeType t : sn.nodetype) {
-                if (t == NodeType.Cache) {
-                    hasCache = true;
-                }
+        }
+        isQbdShape = allOpen && (sn.nstations - nsources) == 1;
+        for (NodeType t : sn.nodetype) {
+            if (t == NodeType.Cache) {
+                hasCache = true;
             }
-        } catch (Exception e) {
-            // A model whose struct cannot be refreshed here answers "approx"
-            // everywhere, which is the safe direction: see methodClass.
         }
 
         SolverOptions probeOptions = this.options.copy();
@@ -788,7 +1244,7 @@ public class SolverAUTO extends NetworkSolver {
                 try {
                     probe = buildFamilySolver(family, probeOptions);
                     declared = NetworkSolver.declaredValidMethods(probe);
-                } catch (Exception e) {
+                } catch (LineUnsupportedException | jline.io.LineExternalException e) {
                     // A family that cannot even be instantiated here (ln, env
                     // and uq take another model type) contributes nothing:
                     // there is no solver to report on and no gate to ask.
@@ -804,6 +1260,8 @@ public class SolverAUTO extends NetworkSolver {
                 // same comparison forty times.
                 String famFeatureReason = featureReason(probe);
                 for (String name : declared) {
+                    // Dedicated reward estimates are outside AUTO's metric catalog.
+                    if (family.equals("ssa") && name.equals("mlmc")) continue;
                     if (name.startsWith(family + ".")) {
                         // A spelling already qualified with its own family.
                         // SolverFluid declares both "dae" and "fld.dae" so
@@ -817,12 +1275,16 @@ public class SolverAUTO extends NetworkSolver {
                         // The same duplication under a different prefix.
                         // SolverMVA advertises every AMVA name twice, plain and
                         // "amva."-prefixed, and its dispatch strips the prefix,
-                        // so the two spellings are one algorithm; that alone was
-                        // 20 of the 49 mva rows of a report. The plain spelling
-                        // is the one kept.
+                        // so the two spellings are one algorithm. The plain
+                        // spelling is the one kept.
                         continue;
                     }
-                    String reason = gateReason(probe, name);
+                    // Gated as the method the name RUNS AS, through the very call
+                    // runAnalyzerChecks makes, so a row called runnable is a run the
+                    // gate admits and a refused row is one it refuses.
+                    String[] verdict = gateVerdict(probe, name, probeOptions);
+                    String reason = verdict[0];
+                    String resolved = verdict[1];
                     boolean ok = reason.isEmpty();
                     if (!ok && isGenericReason(reason)) {
                         // A SPECIFIC GATE REASON WINS; the feature-set names
@@ -839,13 +1301,25 @@ public class SolverAUTO extends NetworkSolver {
                                     + "structural check.";
                         }
                     }
+                    if (ok) {
+                        reason = "";
+                    }
+                    if (!resolved.equals(name)) {
+                        // The verdict is about the method the name RESOLVED to,
+                        // which a reader of the row cannot otherwise know: 'default'
+                        // refused for "(feature: Join)" reads as nonsense until it
+                        // says it ran as rqna, and a runnable 'mfq' on a tandem is
+                        // honest only if the row says it runs as matrix.
+                        reason = ("'" + name + "' runs as '" + resolved + "' on this model. "
+                                + reason).trim();
+                    }
                     if (!ok && !showAll) {
                         continue;
                     }
                     rows.add(new SolverCandidate(family, family + "." + name, ok,
                             methodClass(family, name, stochasticVerdict(probe, name),
                                     isProductForm, isQbdShape, hasCache),
-                            metricList, ok ? "" : reason));
+                            metricList, reason));
                 }
             }
         } finally {
@@ -876,7 +1350,8 @@ public class SolverAUTO extends NetworkSolver {
         String group = metricGroupOf(metric);
         if (group.isEmpty() && metric != null && !metric.isEmpty()
                 && !"any".equalsIgnoreCase(metric) && !"all".equalsIgnoreCase(metric)) {
-            throw new RuntimeException("'" + metric + "' names no measure. Pass a group ("
+            throw new jline.io.LineInputException(ErrorId.input("Argument"), "'" + metric
+                    + "' names no measure. Pass a group ("
                     + String.join(", ", metricGroups())
                     + ") or the accessor that returns it, e.g. 'getCdfRespT'.");
         }
@@ -905,7 +1380,7 @@ public class SolverAUTO extends NetworkSolver {
                         probe = new jline.solvers.ldes.SolverLDES(model, probeOptions);
                     }
                     declared = NetworkSolver.declaredValidMethods(probe);
-                } catch (Exception e) {
+                } catch (LineUnsupportedException | jline.io.LineExternalException e) {
                     // SolverLQNS without the lqns binary is the case this
                     // catches: no solver to report on and no gate to ask.
                     continue;
@@ -915,6 +1390,8 @@ public class SolverAUTO extends NetworkSolver {
                 }
                 String metricList = String.join(",", groups);
                 for (String name : declared) {
+                    // Dedicated reward estimates are outside AUTO's metric catalog.
+                    if (family.equals("ssa") && name.equals("mlmc")) continue;
                     if (name.startsWith(family + ".")) {
                         continue;
                     }
@@ -986,6 +1463,35 @@ public class SolverAUTO extends NetworkSolver {
     }
 
     /**
+     * The method-level gate asked through {@link Solver#supportsResolvedMethod},
+     * without letting it raise: {reason, resolved}, where reason is "" when the
+     * pair runs and resolved is the method the name runs as on this model. The
+     * probe is asked with the options the run would carry (AUTO's own, method
+     * set to the name), which is what a resolution may read. A probe that is not
+     * a Solver has no resolution step and no gate. Mirrors MATLAB findSolver's
+     * gateVerdict.
+     */
+    private static String[] gateVerdict(Object probe, String method, SolverOptions probeOptions) {
+        if (!(probe instanceof Solver)) {
+            return new String[]{"", method};
+        }
+        try {
+            SolverOptions own = ((Solver) probe).getOptions();
+            SolverOptions opts = (own != null ? own : probeOptions).copy();
+            opts.method = method;
+            Solver.ResolvedVerdict v = ((Solver) probe).supportsResolvedMethod(opts);
+            String resolved = v.method == null ? method : v.method;
+            return new String[]{v.ok ? "" : v.reason, resolved};
+        } catch (Exception e) {
+            // A gate that raises has said something, and it is the only thing it
+            // can say about this pair; reporting it beats swallowing it and
+            // calling the pair runnable.
+            String msg = e.getMessage();
+            return new String[]{(msg == null || msg.isEmpty()) ? e.toString() : msg, method};
+        }
+    }
+
+    /**
      * isStochasticMethod asked without letting it raise; a solver that cannot
      * classify a name is taken at its class default, deterministic.
      */
@@ -995,7 +1501,7 @@ public class SolverAUTO extends NetworkSolver {
         }
         try {
             return ((Solver) probe).isStochasticMethod(method);
-        } catch (Exception e) {
+        } catch (LineUnsupportedException e) {
             return false;
         }
     }
@@ -1032,8 +1538,19 @@ public class SolverAUTO extends NetworkSolver {
                 return "";
             }
             return FeatureSet.supportsReason(declared, model.getUsedLangFeatures());
-        } catch (Exception e) {
+        } catch (NoSuchMethodException | IllegalAccessException e) {
+            // no public static getFeatureSet on this solver: no envelope to compare against
             return "";
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            Throwable c = e.getCause();
+            if (c instanceof RuntimeException) {
+                throw (RuntimeException) c;
+            }
+            if (c instanceof Error) {
+                throw (Error) c;
+            }
+            throw new jline.io.LineInternalException(ErrorId.internal("Reflection"),
+                    "getFeatureSet raised a checked exception", c);
         }
     }
 
@@ -1064,6 +1581,12 @@ public class SolverAUTO extends NetworkSolver {
      * Get the name of the selected solver
      */
     public String getSelectedSolverName() {
+        if (compositeModel != null) {
+            return compositeSelected != null ? compositeSelected.getName() : "none";
+        }
+        if (priorRouted) {
+            return uqSolver().getName();
+        }
         return selectedSolver != null ? selectedSolver.getName() : "none";
     }
 
@@ -1077,6 +1600,20 @@ public class SolverAUTO extends NetworkSolver {
      */
     @Override
     public boolean isStochastic() {
+        if (compositeModel != null) {
+            if (compositeSelected != null) {
+                return compositeSelected.isStochastic();
+            }
+            for (Solver c : compositeSlots) {
+                if (c != null && c.isStochastic()) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (priorRouted) {
+            return uqSolver().isStochastic();
+        }
         if (selectedSolver != null) {
             return selectedSolver.isStochastic();
         }
@@ -1091,20 +1628,17 @@ public class SolverAUTO extends NetworkSolver {
     }
 
     // ------------------------------------------------------------------
-    // Method-method name resolution.
+    // Method name resolution.
     //
     // Port of @@SolverAUTO/resolveMethodToken.m, familyAlias, familyNames,
     // selectionIntents, familyDeclaringMethod and buildFamilySolver.
     //
-    // WHAT WAS MISSING AND WHY IT MATTERED. This class used to switch on
-    // selectionMethod alone, with a `default:` arm that fell through to the
-    // heuristic, so every token that was not one of the six intents was
-    // SILENTLY IGNORED: SolverAUTO(model, "nc.comom") ran the ranked heuristic
-    // and answered with whatever it picked, under the caller's name. MATLAB,
-    // native python and the C++ port all resolve the token first and error on
-    // one no family owns. listValidMethods made it worse by advertising the
-    // union of every candidate's unqualified method names, none of which were
-    // honoured.
+    // WHY IT MATTERS. Switching on selectionMethod alone, with a `default:` arm
+    // falling through to the heuristic, would SILENTLY IGNORE every method name
+    // that is not an intent: SolverAUTO(model, "nc.comom") would run the ranked
+    // heuristic and answer with whatever it picked, under the caller's name.
+    // MATLAB, native python and the C++ port all resolve the method name first
+    // and error on one no family owns.
     // ------------------------------------------------------------------
 
     /** Tokens that state what the solution is for, rather than naming an algorithm. */
@@ -1241,7 +1775,7 @@ public class SolverAUTO extends NetworkSolver {
                         return fam;
                     }
                 }
-            } catch (Exception e) {
+            } catch (LineUnsupportedException | jline.io.LineExternalException e) {
                 // A family that cannot even be instantiated on this model cannot
                 // own the token; the next one is asked instead.
             }
@@ -1299,10 +1833,81 @@ public class SolverAUTO extends NetworkSolver {
             if (fams.length() > 0) fams.append(", ");
             fams.append(f);
         }
-        throw new RuntimeException("Unrecognized method '" + tok
+        throw new LineUnsupportedException(ErrorId.unsupported("Method"), "Unrecognized method '" + tok
                 + "'. Valid tokens are a selection intent (default, heur, sim, exact, fast, "
                 + "accurate, bound), a method family (" + fams
                 + "), or a qualified method name such as 'nc.comom'.");
+    }
+
+    /**
+     * The default options of a method family, read off a solver built with its own no-argument
+     * constructor so that the options subclass (LDESOptions, NCOptions, ...) is the family's own.
+     *
+     * @param family the family name
+     * @return the family's default options
+     */
+    private SolverOptions familyDefaultOptions(String family) {
+        if ("mam".equals(family)) return new SolverMAM(model).options;
+        if ("ag".equals(family)) return new SolverAG(model).options;
+        if ("mva".equals(family)) return new SolverMVA(model).options;
+        if ("nc".equals(family)) return new SolverNC(model).options;
+        if ("fld".equals(family)) return new SolverFluid(model).options;
+        if ("jmt".equals(family)) return new jline.solvers.wrappers.jmt.SolverJMT(model).options;
+        if ("ssa".equals(family)) return new SolverSSA(model).options;
+        if ("ctmc".equals(family)) return new SolverCTMC(model).options;
+        if ("ldes".equals(family)) return new SolverLDES(model).options;
+        if ("ba".equals(family)) return new SolverBA(model).options;
+        if ("lqns".equals(family)) return new jline.solvers.wrappers.lqns.SolverLQNS(model).options;
+        // A family that does not solve a Network: buildFamilySolver refuses it by name.
+        return ((NetworkSolver) buildFamilySolver(family, this.options.copy())).options;
+    }
+
+    /**
+     * Overlay on {@code base} every option of {@code user} that differs from the generic
+     * {@code generic} defaults, comparing the {@code config} block one level down. Mirrors the
+     * reference's optionsDelta + mergeOptions. A field of a type without value equality
+     * (ODESolvers, QrfParams) counts as unchanged, so the family keeps its own.
+     *
+     * @param user    the options the caller gave SolverAUTO
+     * @param generic the generic defaults, against which a change is detected
+     * @param base    the family's own defaults, which are modified and returned
+     * @return {@code base} with the caller's changes applied
+     */
+    static SolverOptions overlayChanged(SolverOptions user, SolverOptions generic, SolverOptions base) {
+        overlayFields(SolverOptions.class, user, generic, base);
+        if (user.config != null && generic.config != null && base.config != null) {
+            overlayFields(SolverOptions.Config.class, user.config, generic.config, base.config);
+        }
+        return base;
+    }
+
+    private static void overlayFields(Class<?> cls, Object user, Object generic, Object base) {
+        for (java.lang.reflect.Field f : cls.getFields()) {
+            int mod = f.getModifiers();
+            if (java.lang.reflect.Modifier.isStatic(mod) || java.lang.reflect.Modifier.isFinal(mod)
+                    || "config".equals(f.getName())) {
+                continue;
+            }
+            try {
+                Object uv = f.get(user);
+                if (!sameOptionValue(uv, f.get(generic))) {
+                    f.set(base, uv);
+                }
+            } catch (IllegalAccessException e) {
+                throw new IllegalStateException("Option field " + f.getName() + " is not accessible", e);
+            }
+        }
+    }
+
+    private static boolean sameOptionValue(Object a, Object b) {
+        if (a == b) return true;
+        if (a == null || b == null) return false;
+        if (a.getClass().isArray()) return java.util.Objects.deepEquals(a, b);
+        if (a instanceof Number || a instanceof String || a instanceof Boolean || a instanceof Character
+                || a instanceof Enum || a instanceof Matrix || a instanceof List) {
+            return a.equals(b);
+        }
+        return true;
     }
 
     /**
@@ -1315,24 +1920,47 @@ public class SolverAUTO extends NetworkSolver {
      * @return the family's solver
      */
     public Object buildFamilySolver(String family, SolverOptions options) {
-        if ("mam".equals(family)) return new SolverMAM(model, options);
-        if ("ag".equals(family)) return new SolverAG(model, options);
-        if ("mva".equals(family)) return new SolverMVA(model, options);
-        if ("nc".equals(family)) return new SolverNC(model, options);
-        if ("fld".equals(family)) return new SolverFluid(model, options);
-        if ("jmt".equals(family)) return new jline.solvers.wrappers.jmt.SolverJMT(model, options);
-        if ("ssa".equals(family)) return new SolverSSA(model, options);
-        if ("ctmc".equals(family)) return new SolverCTMC(model, options);
-        if ("ldes".equals(family)) return new SolverLDES(model, options);
-        if ("ba".equals(family)) return new SolverBA(model, options);
-        if ("lqns".equals(family)) return new jline.solvers.wrappers.lqns.SolverLQNS(model, options);
-        // 'ln', 'env' and 'uq' take a LayeredNetwork, an Environment or
-        // an inner-solver factory rather than this Network, so they are not
-        // constructible from here; the reference builds them in its own
-        // buildFamilySolver, which this class reaches only for Network models.
-        throw new RuntimeException("The '" + family + "' method family does not solve a Network "
-                + "model from SolverAUTO; construct Solver" + family.toUpperCase()
-                + " directly with its own model type.");
+        requireNetwork("buildFamilySolver");
+        return newFamilySolver(family, model, options);
+    }
+
+    /**
+     * Instantiate a Network method family over {@code m}; with null options the family keeps its own
+     * defaults. The shared body of {@link #buildFamilySolver} and of the composite inner factories.
+     */
+    private static Object newFamilySolver(String family, Network m, SolverOptions options) {
+        if (options == null) {
+            if ("mam".equals(family)) return new SolverMAM(m);
+            if ("ag".equals(family)) return new SolverAG(m);
+            if ("mva".equals(family)) return new SolverMVA(m);
+            if ("nc".equals(family)) return new SolverNC(m);
+            if ("fld".equals(family)) return new SolverFluid(m);
+            if ("jmt".equals(family)) return new jline.solvers.wrappers.jmt.SolverJMT(m);
+            if ("ssa".equals(family)) return new SolverSSA(m);
+            if ("ctmc".equals(family)) return new SolverCTMC(m);
+            if ("ldes".equals(family)) return new SolverLDES(m);
+            if ("ba".equals(family)) return new SolverBA(m);
+            if ("lqns".equals(family)) return new jline.solvers.wrappers.lqns.SolverLQNS(m);
+        } else {
+            if ("mam".equals(family)) return new SolverMAM(m, options);
+            if ("ag".equals(family)) return new SolverAG(m, options);
+            if ("mva".equals(family)) return new SolverMVA(m, options);
+            if ("nc".equals(family)) return new SolverNC(m, options);
+            if ("fld".equals(family)) return new SolverFluid(m, options);
+            if ("jmt".equals(family)) return new jline.solvers.wrappers.jmt.SolverJMT(m, options);
+            if ("ssa".equals(family)) return new SolverSSA(m, options);
+            if ("ctmc".equals(family)) return new SolverCTMC(m, options);
+            if ("ldes".equals(family)) return new SolverLDES(m, options);
+            if ("ba".equals(family)) return new SolverBA(m, options);
+            if ("lqns".equals(family)) return new jline.solvers.wrappers.lqns.SolverLQNS(m, options);
+        }
+        // 'ln' and 'env' take a LayeredNetwork or an Environment rather than a
+        // Network: SolverAUTO built over that model class reaches them through
+        // buildCompositeFamilySolver. 'uq' is reached through a Prior.
+        throw new LineUnsupportedException(ErrorId.unsupported("Method"), "The '" + family
+                + "' method family does not solve a Network "
+                + "model; build SolverAUTO over the LayeredNetwork or Environment itself, "
+                + "or construct Solver" + family.toUpperCase() + " directly.");
     }
 
     /**
@@ -1356,6 +1984,13 @@ public class SolverAUTO extends NetworkSolver {
     private void initializeCandidates() {
         candidates = new ArrayList<NetworkSolver>();
         solverNameToId = new HashMap<>();
+
+        // A model with a Prior is answered by the UQ ensemble, whose members see
+        // concrete distributions; no candidate accepts the Prior itself, and the
+        // reference builds no candidate list for it either.
+        if (hasPriorParameters(model)) {
+            return;
+        }
 
         // Add all solver candidates
         candidates.add(new SolverMVA(model));
@@ -1382,6 +2017,15 @@ public class SolverAUTO extends NetworkSolver {
         candidates.add(new SolverLDES(model));
         solverNameToId.put("ldes", CANDIDATE_LDES);
 
+        // A candidate keeps its own defaults, but a verbosity the caller changed on AUTO reaches it,
+        // as the reference's optionsDelta does: otherwise AUTO at SILENT still prints the candidate's
+        // completion line, once per solve of an optimiser run. Only verbose is overlaid here.
+        if (options.verbose != new SolverOptions().verbose) {
+            for (NetworkSolver solver : candidates) {
+                solver.options.verbose = options.verbose;
+            }
+        }
+
         // Filter candidates by those that support the model
         List<NetworkSolver> supportedCandidates = new ArrayList<NetworkSolver>();
         for (NetworkSolver solver : candidates) {
@@ -1392,7 +2036,7 @@ public class SolverAUTO extends NetworkSolver {
         candidates = supportedCandidates;
 
         if (candidates.isEmpty()) {
-            throw new RuntimeException("No solver supports this model");
+            throw new LineUnsupportedException(ErrorId.unsupported("NoCandidate"), "No solver supports this model");
         }
     }
 
@@ -1406,6 +2050,10 @@ public class SolverAUTO extends NetworkSolver {
             GlobalConstants.Verbose = options.verbose;
         }
         line_debug(options.verbose, String.format("AUTO solver starting: selectionMethod=%s", selectionMethod));
+        if (compositeModel != null) {
+            runComposite();
+            return;
+        }
         // A FAMILY METHOD NAME BYPASSES THE RANKING. The caller named an engine, so
         // running the ranked heuristic instead would answer a different
         // algorithm under their name -- and there is no fallback either, for the
@@ -1421,10 +2069,21 @@ public class SolverAUTO extends NetworkSolver {
             }
             return;
         }
+        if (priorRouted) {
+            line_debug(options.verbose, "AUTO: model has a Prior, delegating to SolverUQ");
+            SolverUQ uq = uqSolver();
+            uq.runAnalyzer();
+            this.result = uq.result;
+            if (options.verbose != VerboseLevel.SILENT) {
+                System.out.println("SolverAuto: Successfully used " + uq.getName());
+            }
+            return;
+        }
         ensureSolverSelected();
         line_debug(options.verbose, String.format("AUTO: selected solver=%s", selectedSolver.getName()));
 
         // Try the selected solver first by using getAvg() which will trigger runAnalyzer()
+        Exception lastFailure = null;
         try {
             selectedSolver.getAvg(); // This will call runAnalyzer() internally
             copyResultsFromSolver(selectedSolver);
@@ -1439,10 +2098,13 @@ public class SolverAUTO extends NetworkSolver {
                         " failed: " + e.getMessage());
             }
             // An explicit 'bound' request must not silently degrade to a point
-            // estimate from the candidate pool.
+            // estimate from the candidate pool. The wrapper keeps the cause's category.
             if (METHOD_BOUND.equals(selectionMethod)) {
-                throw new RuntimeException("SolverAuto: bound analysis failed: " + e.getMessage(), e);
+                throw LineException.create(LineException.errorIdOf(e),
+                        "SolverAuto: bound analysis failed: " + e.getMessage(), e);
             }
+            onCandidateFailure(selectedSolver.getName(), e);
+            lastFailure = e;
         }
 
         // Try other candidates if the selected solver fails
@@ -1467,11 +2129,38 @@ public class SolverAUTO extends NetworkSolver {
                         System.out.println("SolverAuto: " + candidate.getName() +
                                 " also failed: " + e.getMessage());
                     }
+                    onCandidateFailure(candidate.getName(), e);
+                    lastFailure = e;
                 }
             }
         }
 
-        throw new RuntimeException("SolverAuto: No solver could handle this model");
+        throw new LineUnsupportedException(ErrorId.unsupported("NoCandidate"),
+                "SolverAuto: No solver could handle this model", lastFailure);
+    }
+
+    /**
+     * Decides a failed candidate by the category of its error id
+     * (_kb/17-error-vocabulary.md, "SolverAUTO"): unsupported, numerical and
+     * external return so the next candidate is tried; input and internal
+     * propagate, since no other solver can fix a malformed model or a bug. An
+     * unclassified failure (LINE:Error or a foreign exception) still moves on,
+     * but with a warning, since it may be a crash rather than a refusal.
+     */
+    private void onCandidateFailure(String candidate, Exception e) {
+        ErrorId id = LineException.errorIdOf(e);
+        if (id.is(ErrorId.INPUT) || id.is(ErrorId.INTERNAL)) {
+            throw (LineException) e;
+        }
+        if (id.is(ErrorId.NUMERICAL)) {
+            // The candidate ran and failed, so say so (MATLAB candidateFailed.m); a refusal stays quiet
+            line_warning("SolverAUTO", "AUTO candidate %s failed numerically [%s], trying the next one: %s",
+                    candidate, id.toString(), e.getMessage());
+        }
+        if (id.getCategory() == null) {
+            line_warning("SolverAUTO", "%s failed with an unclassified error, trying the next candidate: %s",
+                    candidate, e.getMessage() == null ? e.toString() : e.getMessage());
+        }
     }
 
     /**
@@ -1482,7 +2171,7 @@ public class SolverAUTO extends NetworkSolver {
         if (solverId != null && solverId < candidates.size()) {
             selectedSolver = candidates.get(solverId);
         } else {
-            throw new RuntimeException("Unknown solver: " + solverName);
+            throw new LineUnsupportedException(ErrorId.unsupported("Method"), "Unknown solver: " + solverName);
         }
     }
 
@@ -1514,7 +2203,8 @@ public class SolverAUTO extends NetworkSolver {
                 case METHOD_EXACT:
                     selectedSolver = chooseSolverExact("getAvg");
                     if (selectedSolver == null) {
-                        throw new RuntimeException("SolverAuto: no exact solver supports this model; "
+                        throw new LineUnsupportedException(ErrorId.unsupported("NoCandidate"),
+                                "SolverAuto: no exact solver supports this model; "
                                 + "use method 'default' for the approximate heuristic");
                     }
                     break;
@@ -1862,6 +2552,18 @@ public class SolverAUTO extends NetworkSolver {
                 order = new Class<?>[]{SolverFluid.class, SolverMVA.class, SolverNC.class};
                 break;
 
+            case "getEnsembleAvg":
+            case "getEnsembleAvgTables":
+            case "getSolver":
+            case "setSolver":
+            case "getNumberOfModels":
+            case "getIteration":
+            case "get_state":
+            case "set_state":
+            case "update_solver":
+                throw new LineUnsupportedException(ErrorId.unsupported("Method"),
+                        "Method " + methodName + " is only available for LayeredNetwork models");
+
             default:
                 return chooseAvgSolverHeuristic();
         }
@@ -1902,6 +2604,32 @@ public class SolverAUTO extends NetworkSolver {
         } else {
             order = new Class<?>[]{SolverCTMC.class, SolverNC.class};
         }
+        if (!methodName.startsWith("sample") && !methodName.startsWith("getProb")
+                && !methodName.startsWith("getTranProb") && !methodName.startsWith("getCdf")
+                && !methodName.startsWith("getTranCdf") && !"getPerctRespT".equals(methodName)
+                && !"getTranAvg".equals(methodName)) {
+            // chooseSolverExact.m: an open class leaves CTMC only a TRUNCATED chain, which is not
+            // exact, and the exact open product-form answer is MVA's, so it leads the ranking there.
+            boolean anyOpen = false;
+            Matrix njobs = getStruct().njobs;
+            for (int r = 0; r < njobs.length(); r++) {
+                if (Double.isInfinite(njobs.get(r))) {
+                    anyOpen = true;
+                }
+            }
+            if (anyOpen) {
+                java.util.List<Class<?>> kept = new java.util.ArrayList<Class<?>>();
+                if (analyzer.hasProductForm()) {
+                    kept.add(SolverMVA.class);
+                }
+                for (Class<?> c : order) {
+                    if (c != SolverCTMC.class) {
+                        kept.add(c);
+                    }
+                }
+                order = kept.toArray(new Class<?>[0]);
+            }
+        }
         // Gate on the method-level rule, not just the feature set: NC and MVA
         // reject 'exact' on a non-product-form model, which a flat feature set
         // cannot express.
@@ -1936,12 +2664,273 @@ public class SolverAUTO extends NetworkSolver {
         }
     }
 
+    // ========== Composite (LayeredNetwork / Environment) selection ==========
+    //
+    // Port of the LayeredNetwork and Environment arms of MATLAB chooseSolver,
+    // chooseSolverHeur (chooseLayeredSolver), chooseAvgSolverHeur,
+    // chooseSolverExact, chooseSolverSim, chooseSolverRanked, runAnalyzer and
+    // delegate. 'fast' and 'accurate' take the heuristic, since their ranked
+    // shortcut is Network-only in the reference too.
+
+    /** The composite candidate in slot s, or null when absent. */
+    private Solver compositeSlot(int s) {
+        return (compositeSlots != null && s >= 0 && s < compositeSlots.length) ? compositeSlots[s] : null;
+    }
+
+    /**
+     * Coarse gate of a composite candidate. As in the reference, a supports() that cannot be asked counts
+     * as supported, and delegate() still moves on if the candidate then refuses.
+     */
+    private boolean compositeSupports(Solver s) {
+        try {
+            if (s instanceof SolverLN) {
+                return ((SolverLN) s).supports(compositeModel);
+            }
+            if (s instanceof NetworkSolver) {
+                return ((NetworkSolver) s).supports((Network) null);
+            }
+            return true;
+        } catch (RuntimeException e) {
+            return true;
+        }
+    }
+
+    /** First present and supporting composite candidate in slot order, with its method reset to 'default'. */
+    private Solver compositeRanked(int... order) {
+        for (int s : order) {
+            Solver c = compositeSlot(s);
+            if (c != null && compositeSupports(c)) {
+                c.getOptions().method = METHOD_DEFAULT;
+                return c;
+            }
+        }
+        return null;
+    }
+
+    private static boolean inNames(String name, String... names) {
+        for (String n : names) {
+            if (n.equals(name)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** The composite delegate for one accessor, by the selection intent; mirrors MATLAB chooseSolver. */
+    private Solver chooseCompositeSolver(String methodName) {
+        if (compositePinned != null) {
+            return compositePinned;
+        }
+        boolean layered = compositeModel instanceof LayeredNetwork;
+        Solver s;
+        if (METHOD_EXACT.equals(selectionMethod)) {
+            // No layered solver is exact; NC layers are the closest available.
+            s = layered ? compositeRanked(CANDIDATE_LN_NC, CANDIDATE_LN_MVA)
+                    : compositeRanked(CANDIDATE_ENV_NC, CANDIDATE_ENV_MVA);
+            if (s == null) {
+                throw new LineUnsupportedException(ErrorId.unsupported("Structure"),
+                        layered ? "No LayeredNetwork solver available" : "No Environment solver available");
+            }
+            return s;
+        }
+        if (METHOD_SIM.equals(selectionMethod)) {
+            // lqsim is the layered simulator; the LN solvers are the fallback.
+            s = layered ? compositeRanked(CANDIDATE_LQNS, CANDIDATE_LN_MVA, CANDIDATE_LN_NC)
+                    : compositeRanked(CANDIDATE_ENV_MVA, CANDIDATE_ENV_NC, CANDIDATE_ENV_FLUID);
+            if (s == null) {
+                throw new LineUnsupportedException(ErrorId.unsupported("Structure"),
+                        layered ? "No LayeredNetwork simulator available" : "No Environment solver available");
+            }
+            return s;
+        }
+        if (layered) {
+            return chooseLayeredSolver(methodName);
+        }
+        // Fluid leads: the blending method restarts each stage from the mean state left by the previous
+        // one, so an inner solver without transient analysis returns zeros for every blended metric.
+        s = compositeRanked(CANDIDATE_ENV_FLUID, CANDIDATE_ENV_MVA, CANDIDATE_ENV_NC);
+        if (s == null) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Structure"), "No Environment solver available");
+        }
+        return s;
+    }
+
+    /** Metric-aware ranked choice over the layered candidates; mirrors chooseLayeredSolver in chooseSolverHeur.m. */
+    private Solver chooseLayeredSolver(String methodName) {
+        int[] order;
+        if (inNames(methodName, "getTranAvg", "getCdfRespT", "getCdfPassT", "getPerctRespT",
+                "getTranCdfPassT", "getTranCdfRespT")) {
+            order = new int[]{CANDIDATE_LN_FLUID, CANDIDATE_LN_MVA, CANDIDATE_LN_NC};
+        } else if (inNames(methodName, "sample", "sampleSys", "sampleAggr", "sampleSysAggr")) {
+            order = new int[]{CANDIDATE_LQNS, CANDIDATE_LN_MVA, CANDIDATE_LN_NC};
+        } else if (inNames(methodName, "getProb", "getProbAggr", "getProbSys", "getProbSysAggr", "getProbMarg",
+                "getProbNormConstAggr", "getTranProb", "getTranProbSys", "getTranProbAggr", "getTranProbSysAggr")) {
+            order = new int[]{CANDIDATE_LN_NC, CANDIDATE_LN_MVA};
+        } else if (inNames(methodName, ENSEMBLE_ONLY_METHODS)) {
+            order = new int[]{CANDIDATE_LN_MVA, CANDIDATE_LN_NC, CANDIDATE_LN_MAM, CANDIDATE_LN_FLUID, CANDIDATE_LQNS};
+        } else {
+            return chooseAvgLayeredSolver();
+        }
+        Solver s = compositeRanked(order);
+        return s != null ? s : chooseAvgLayeredSolver();
+    }
+
+    /** Mean-value choice over the layered candidates; the LayeredNetwork arm of chooseAvgSolverHeur.m. */
+    private Solver chooseAvgLayeredSolver() {
+        // A layered cache model needs the NC layer solver: the cache layer is where NC beats MVA.
+        for (jline.lang.layered.Task t : ((LayeredNetwork) compositeModel).getTasks().values()) {
+            if (t instanceof jline.lang.layered.CacheTask && compositeSlot(CANDIDATE_LN_NC) != null) {
+                return compositeSlot(CANDIDATE_LN_NC);
+            }
+        }
+        Solver s;
+        if (compositeSlot(CANDIDATE_LQNS) != null && jline.solvers.wrappers.lqns.SolverLQNS.isAvailable()) {
+            s = compositeSlot(CANDIDATE_LQNS);
+        } else {
+            s = compositeRanked(CANDIDATE_LN_MVA, CANDIDATE_LN_NC, CANDIDATE_LN_MAM, CANDIDATE_LN_FLUID);
+        }
+        if (s == null) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Structure"), "No LayeredNetwork solver available");
+        }
+        return s;
+    }
+
+    /** Accessors that exist only on an ensemble (SolverLN / SolverENV) delegate. */
+    private static final String[] ENSEMBLE_ONLY_METHODS = {"getEnsembleAvg", "getEnsembleAvgTables", "getSolver",
+            "setSolver", "getNumberOfModels", "getIteration", "get_state", "set_state", "update_solver"};
+
+    /** The composite delegates to try for one accessor: the chosen one first, then every other candidate. */
+    private List<Solver> compositeProposed(String methodName) {
+        List<Solver> proposed = new ArrayList<Solver>();
+        if (compositePinned != null) {
+            proposed.add(compositePinned);
+            return proposed;
+        }
+        Solver chosen = chooseCompositeSolver(methodName);
+        if (chosen != null && compositeSupports(chosen)) {
+            proposed.add(chosen);
+        }
+        for (Solver c : compositeSlots) {
+            if (c != null && !proposed.contains(c)) {
+                proposed.add(c);
+            }
+        }
+        return proposed;
+    }
+
+    /** Run one composite candidate's analysis: an ensemble iterates through getEnsembleAvg. */
+    private static void runCompositeCandidate(Solver s) {
+        if (s instanceof SolverLN) {
+            ((SolverLN) s).getEnsembleAvg();
+        } else if (s instanceof SolverENV) {
+            ((SolverENV) s).getEnsembleAvg();
+        } else {
+            try {
+                s.runAnalyzer();
+            } catch (RuntimeException e) {
+                throw e;
+            } catch (Exception e) {
+                throw new RuntimeException(e);
+            }
+        }
+    }
+
+    /** runAnalyzer over a composite model; the LayeredNetwork/Environment arm of MATLAB runAnalyzer.m. */
+    private void runComposite() {
+        List<Solver> proposed = compositeProposed("getAvg");
+        RuntimeException last = null;
+        for (Solver s : proposed) {
+            try {
+                line_debug(options.verbose, "AUTO attempting composite solver: " + s.getName());
+                runCompositeCandidate(s);
+                if (s.result != null) {
+                    this.result = s.result;
+                }
+                compositeSelected = s;
+                if (options.verbose != VerboseLevel.SILENT) {
+                    System.out.println("SolverAuto: Successfully used " + s.getName());
+                }
+                return;
+            } catch (RuntimeException e) {
+                if (proposed.size() == 1) {
+                    // a pinned family owns the diagnostic
+                    throw e;
+                }
+                onCandidateFailure(s.getName(), e);
+                last = e;
+            }
+        }
+        throw compositeAllFailed("All candidate solvers failed to analyze the model.", last);
+    }
+
+    /** The all-failed error, carrying the last failure's category as the reference does. */
+    private static RuntimeException compositeAllFailed(String message, Throwable last) {
+        if (last == null) {
+            return new LineUnsupportedException(ErrorId.unsupported("NoCandidate"), message);
+        }
+        ErrorId id = LineException.errorIdOf(last);
+        if (id.getCategory() == null) {
+            id = ErrorId.unsupported("NoCandidate");
+        }
+        return LineException.create(id, message + " Last error: " + last.getMessage(), last);
+    }
+
+    /** delegate() over a composite model; the LayeredNetwork/Environment arm of MATLAB delegate.m. */
+    private Object[] delegateComposite(String methodName, Object... args) {
+        List<Solver> proposed = compositeProposed(methodName);
+        Throwable last = null;
+        for (Solver s : proposed) {
+            java.lang.reflect.Method m = findMethod(s.getClass(), methodName, args);
+            if (m == null) {
+                // the reference's MATLAB:noSuchMethodOrField: a refusal, so the next candidate is tried
+                last = new LineUnsupportedException(ErrorId.unsupported("Method"),
+                        s.getName() + " does not provide " + methodName);
+                continue;
+            }
+            try {
+                Object out = m.invoke(s, args);
+                compositeSelected = s;
+                if (s.result != null) {
+                    this.result = s.result;
+                }
+                return new Object[]{out};
+            } catch (java.lang.reflect.InvocationTargetException e) {
+                Throwable t = e.getCause() != null ? e.getCause() : e;
+                if (proposed.size() == 1) {
+                    throw asRuntime(t);
+                }
+                ErrorId id = LineException.errorIdOf(t);
+                if (id.is(ErrorId.INPUT) || id.is(ErrorId.INTERNAL)) {
+                    throw asRuntime(t);
+                }
+                if (id.is(ErrorId.NUMERICAL) || id.getCategory() == null) {
+                    line_warning("SolverAUTO", "AUTO candidate %s failed [%s], trying the next one: %s",
+                            s.getName(), id.toString(), t.getMessage());
+                }
+                last = t;
+            } catch (IllegalAccessException e) {
+                throw new RuntimeException(e);
+            }
+        }
+        if (proposed.size() == 1 && last != null) {
+            throw asRuntime(last);
+        }
+        throw compositeAllFailed("All candidate solvers failed to execute method '" + methodName + "'.", last);
+    }
+
+    private static RuntimeException asRuntime(Throwable t) {
+        return (t instanceof RuntimeException) ? (RuntimeException) t : new RuntimeException(t);
+    }
+
     // ========== Delegation Methods ==========
 
     /**
      * Generic delegation method that tries multiple solvers until one succeeds
      */
     private Object[] delegate(String methodName, int numOutputs, Object... args) {
+        if (compositeModel != null) {
+            return delegateComposite(methodName, args);
+        }
         List<NetworkSolver> proposedSolvers = new ArrayList<NetworkSolver>();
 
         // A FAMILY METHOD NAME BYPASSES THE RANKING AND THE FALLBACK SWEEP. The caller
@@ -1953,6 +2942,11 @@ public class SolverAUTO extends NetworkSolver {
             selectedSolver = pinnedSolver;
             proposedSolvers.add(pinnedSolver);
             return delegateTo(proposedSolvers, methodName, numOutputs, args);
+        }
+        // A model with a Prior has the UQ ensemble as its only delegate, as in
+        // the reference, where the candidate list is never built for it.
+        if (priorRouted) {
+            return delegateToPrior(methodName, args);
         }
 
         // An explicit 'bound' request must not silently degrade to a point
@@ -1979,6 +2973,75 @@ public class SolverAUTO extends NetworkSolver {
     }
 
     /**
+     * Answer {@code methodName} from the UQ ensemble of a model with a Prior.
+     *
+     * <p>A method SolverUQ declares (getAvgTable, getInterval, getPosteriorTable,
+     * ...) is invoked on it. The steady-state getAvg family, which SolverUQ has no
+     * Java accessor for, is read off its prior-weighted aggregate, which carries
+     * QN, UN, RN, TN, AN and WN exactly as MATLAB {@code UQ.getAvg} returns them.
+     * Anything else is refused by name: the members are what solve, and there is
+     * no ranked candidate to fall back on.</p>
+     */
+    private Object[] delegateToPrior(String methodName, Object... args) {
+        SolverUQ uq = uqSolver();
+        java.lang.reflect.Method method = findMethod(uq.getClass(), methodName, args);
+        if (method != null) {
+            try {
+                Object out = method.invoke(uq, args);
+                if (uq.result != null) {
+                    this.result = uq.result;
+                }
+                return new Object[]{out};
+            } catch (java.lang.reflect.InvocationTargetException e) {
+                Throwable t = e.getCause() != null ? e.getCause() : e;
+                if (t instanceof RuntimeException) {
+                    throw (RuntimeException) t;
+                }
+                throw new RuntimeException(t);
+            } catch (IllegalAccessException e) {
+                throw new RuntimeException(e);
+            }
+        }
+        if (args.length == 0) {
+            Matrix m = null;
+            boolean known = true;
+            if ("getAvg".equals(methodName)) {
+                return new Object[]{priorAggregate(uq)};
+            } else if ("getAvgQLen".equals(methodName)) {
+                m = priorAggregate(uq).QN;
+            } else if ("getAvgUtil".equals(methodName)) {
+                m = priorAggregate(uq).UN;
+            } else if ("getAvgRespT".equals(methodName)) {
+                m = priorAggregate(uq).RN;
+            } else if ("getAvgTput".equals(methodName)) {
+                m = priorAggregate(uq).TN;
+            } else if ("getAvgArvR".equals(methodName)) {
+                m = priorAggregate(uq).AN;
+            } else if ("getAvgResidT".equals(methodName)) {
+                m = priorAggregate(uq).WN;
+            } else {
+                known = false;
+            }
+            if (known) {
+                return new Object[]{m};
+            }
+        }
+        throw new LineUnsupportedException(ErrorId.unsupported("Method"),
+                "SolverAUTO delegates a model with a Prior to SolverUQ, which does not provide "
+                        + methodName + "; it answers getAvg, getAvgTable, the per-metric getAvg "
+                        + "accessors, getInterval and the posterior queries.");
+    }
+
+    /** The prior-weighted aggregate of the UQ ensemble, analysed on first use. */
+    private SolverResult priorAggregate(SolverUQ uq) {
+        if (uq.result == null) {
+            uq.runAnalyzer();
+        }
+        this.result = uq.result;
+        return uq.result;
+    }
+
+    /**
      * Invoke {@code methodName} on the first solver of {@code proposedSolvers}
      * that can answer it.
      *
@@ -1999,7 +3062,7 @@ public class SolverAUTO extends NetworkSolver {
                     selectedSolver = solver;
                     copyResultsFromSolver(solver);
                     
-                    if (options.verbose != VerboseLevel.SILENT) {
+                    if (options.verbose == VerboseLevel.DEBUG) {
                         System.out.println("Successful method execution completed by " + solver.getName());
                     }
                     
@@ -2016,15 +3079,25 @@ public class SolverAUTO extends NetworkSolver {
                     }
                 }
             } catch (Exception e) {
-                if (e.getMessage() != null && e.getMessage().contains("Unrecognized method")) {
-                    line_warning("SolverAUTO.invokeMethod", "Method unsupported by %s", solver.getName());
+                // A reflective call reports the delegate's own failure as the cause.
+                Throwable t = (e instanceof java.lang.reflect.InvocationTargetException && e.getCause() != null)
+                        ? e.getCause() : e;
+                ErrorId id = LineException.errorIdOf(t);
+                if (id.is(ErrorId.INPUT) || id.is(ErrorId.INTERNAL)) {
+                    throw (LineException) t;
+                }
+                if (id.is(ErrorId.UNSUPPORTED)) {
+                    // A refusal, not a failure: the next candidate is tried.
+                    line_warning("SolverAUTO.invokeMethod", "%s unsupported by %s, trying the next candidate",
+                            methodName, solver.getName());
                 } else {
-                    line_warning("SolverAUTO.invokeMethod", "Error in %s: %s", solver.getName(), e.getMessage());
+                    line_warning("SolverAUTO.invokeMethod", "Error in %s: %s", solver.getName(), t.getMessage());
                 }
             }
         }
 
-        throw new RuntimeException("No solver could execute method: " + methodName);
+        throw new LineUnsupportedException(ErrorId.unsupported("NoCandidate"),
+                "No solver could execute method: " + methodName);
     }
     
     /**
@@ -2074,22 +3147,25 @@ public class SolverAUTO extends NetworkSolver {
         // If a solver is forced, always use it
         if (autoOptions.forceSolver != null && !autoOptions.forceSolver.isEmpty()) {
             Integer solverId = solverNameToId.get(autoOptions.forceSolver.toLowerCase());
-            if (solverId != null) {
-                // Find the solver by its type based on the ID
-                switch (solverId) {
-                    case CANDIDATE_MVA:
-                        return findSolverByType(SolverMVA.class);
-                    case CANDIDATE_NC:
-                        return findSolverByType(SolverNC.class);
-                    case CANDIDATE_MAM:
-                        return findSolverByType(SolverMAM.class);
-                    case CANDIDATE_FLUID:
-                        return findSolverByType(SolverFluid.class);
-                    case CANDIDATE_SSA:
-                        return findSolverByType(SolverSSA.class);
-                    case CANDIDATE_CTMC:
-                        return findSolverByType(SolverCTMC.class);
-                }
+            // An unknown name is refused as selectForcedSolver does; falling through ran the heuristic's pick instead.
+            if (solverId == null) {
+                throw new LineUnsupportedException(ErrorId.unsupported("Method"),
+                        "Unknown solver: " + autoOptions.forceSolver);
+            }
+            // Find the solver by its type based on the ID
+            switch (solverId) {
+                case CANDIDATE_MVA:
+                    return findSolverByType(SolverMVA.class);
+                case CANDIDATE_NC:
+                    return findSolverByType(SolverNC.class);
+                case CANDIDATE_MAM:
+                    return findSolverByType(SolverMAM.class);
+                case CANDIDATE_FLUID:
+                    return findSolverByType(SolverFluid.class);
+                case CANDIDATE_SSA:
+                    return findSolverByType(SolverSSA.class);
+                case CANDIDATE_CTMC:
+                    return findSolverByType(SolverCTMC.class);
             }
         }
 
@@ -2102,7 +3178,8 @@ public class SolverAUTO extends NetworkSolver {
             case METHOD_EXACT: {
                 NetworkSolver exact = chooseSolverExact(methodName);
                 if (exact == null) {
-                    throw new RuntimeException("SolverAuto: no exact solver supports this model for "
+                    throw new LineUnsupportedException(ErrorId.unsupported("NoCandidate"),
+                            "SolverAuto: no exact solver supports this model for "
                             + methodName + "; use method 'default' for the approximate heuristic");
                 }
                 return exact;
@@ -2130,8 +3207,9 @@ public class SolverAUTO extends NetworkSolver {
 
     @Override
     public boolean supports(Network model) {
-        // AUTO solver supports any model that at least one candidate supports
-        return !candidates.isEmpty();
+        // AUTO solver supports any model that at least one candidate supports,
+        // or one with a Prior, which the UQ ensemble answers
+        return !candidates.isEmpty() || hasPriorParameters(model);
     }
 
     // ========== Basic Network Analysis Methods ==========
@@ -2168,28 +3246,51 @@ public class SolverAUTO extends NetworkSolver {
         if (results.length > 0 && results[0] instanceof NetworkAvgTable) {
             return (NetworkAvgTable) results[0];
         }
+        if (compositeModel != null) {
+            // SolverLN answers with a per-element layered table, which a station table cannot hold;
+            // MATLAB's untyped getAvgTable returns it, the JAR names the accessor that does.
+            throw new LineUnsupportedException(ErrorId.unsupported("Analysis"), "getAvgTable is indexed by "
+                    + "station and the delegate " + (compositeSelected != null ? compositeSelected.getName() : "")
+                    + " returned a layered table; use getAvgTableLayered() or getEnsembleAvg().");
+        }
         // Fallback to empty table if delegation fails
         return new NetworkAvgTable(new ArrayList<Double>(), new ArrayList<Double>(), new ArrayList<Double>(), new ArrayList<Double>(), new ArrayList<Double>(), new ArrayList<Double>());
     }
 
+    /** Fork-join section metrics of the delegate; see NetworkSolver.getAvgFJ. */
+    @Override
+    public jline.solvers.FJResult getAvgFJ() {
+        Object[] results = delegate("getAvgFJ", 1);
+        if (results.length > 0 && results[0] instanceof jline.solvers.FJResult) {
+            return (jline.solvers.FJResult) results[0];
+        }
+        return new jline.solvers.FJResult();
+    }
+
+    /** Fork-join section table of the delegate; see NetworkSolver.getAvgFJTable. */
+    @Override
+    public jline.solvers.NetworkAvgFJTable getAvgFJTable() {
+        return jline.io.LineResultRecorder.around(this, "fj", () -> {
+            Object[] results = delegate("getAvgFJTable", 1);
+            if (results.length > 0 && results[0] instanceof jline.solvers.NetworkAvgFJTable) {
+                return (jline.solvers.NetworkAvgFJTable) results[0];
+            }
+            return getAvgFJTableImpl();
+        });
+    }
+
     @Override
     public SolverResult getAvg() {
-        Object[] results = delegate("getAvg", 1);
-        SolverResult result = new SolverResult();
-        if (results.length > 0) {
-            result.QN = (Matrix) results[0];
-        }
-        return result;
+        return delegatedResult(delegate("getAvg", 1));
+    }
+
+    /** The delegate's accessor already returns a SolverResult; hand it back rather than re-box it. */
+    private static SolverResult delegatedResult(Object[] results) {
+        return (SolverResult) results[0];
     }
 
     public SolverResult getAvgChain() {
-        Object[] results = delegate("getAvgChain", 4);
-        SolverResult result = new SolverResult();
-        result.QN = (Matrix) results[0];
-        result.UN = (Matrix) results[1];
-        result.RN = (Matrix) results[2];
-        result.TN = (Matrix) results[3];
-        return result;
+        return delegatedResult(delegate("getAvgChain", 1));
     }
 
     public void getAvgSys() {
@@ -2197,15 +3298,7 @@ public class SolverAUTO extends NetworkSolver {
     }
 
     public SolverResult getAvgNode() {
-        Object[] results = delegate("getAvgNode", 6);
-        SolverResult result = new SolverResult();
-        result.QN = (Matrix) results[0];
-        result.UN = (Matrix) results[1];
-        result.RN = (Matrix) results[2];
-        result.TN = (Matrix) results[3];
-        result.AN = (Matrix) results[4];
-        result.WN = (Matrix) results[5];
-        return result;
+        return delegatedResult(delegate("getAvgNode", 1));
     }
 
     // ========== Chain Methods ==========
@@ -2271,8 +3364,9 @@ public class SolverAUTO extends NetworkSolver {
     }
 
     public Matrix[] getTranProbAggr(Node node) {
-        Object[] results = delegate("getTranProbAggr", 2, node);
-        return new Matrix[]{(Matrix) results[0], (Matrix) results[1]};
+        jline.solvers.TransientProbabilityResult res =
+                (jline.solvers.TransientProbabilityResult) delegate("getTranProbAggr", 1, node)[0];
+        return new Matrix[]{res.Pi_t, res.SSnode_a};
     }
 
     public Matrix[] getTranProbSys() {
@@ -2328,7 +3422,13 @@ public class SolverAUTO extends NetworkSolver {
      * A SolverFluid over the same model, reusing the fluid candidate when one
      * exists -- the {@code fldSolver()} helper of the reference.
      */
-    private SolverFluid fluidSolver() {
+    public SolverFluid fldSolver() {
+        requireNetwork("fldSolver");
+        // a pinned 'fld'/'fld.METHOD' delegate carries the caller's method, which is
+        // what decides whether getMoments has a second moment to report
+        if (pinnedSolver instanceof SolverFluid) {
+            return (SolverFluid) pinnedSolver;
+        }
         for (NetworkSolver solver : candidates) {
             if (solver instanceof SolverFluid) {
                 return (SolverFluid) solver;
@@ -2339,17 +3439,492 @@ public class SolverAUTO extends NetworkSolver {
 
     /** Backward-compatible passage-time CDF name, resolved on the fluid family. */
     public DistributionResult getCdfPT() {
-        return fluidSolver().getCdfPT();
+        return fldSolver().getCdfPT();
     }
 
     /** Age-of-Information CDFs, a property of the ODE representation, so fluid-only. */
     public Matrix[] getCdfAoI() {
-        return fluidSolver().getCdfAoI();
+        return fldSolver().getCdfAoI();
     }
 
     /** Age-of-Information CDFs on caller-supplied time points, fluid-only. */
     public Matrix[] getCdfAoI(Matrix tValues) {
-        return fluidSolver().getCdfAoI(tValues);
+        return fldSolver().getCdfAoI(tValues);
+    }
+
+    /** Mean Age of Information, a property of the ODE representation, so fluid-only. */
+    public Map<String, Object> getAvgAoI() {
+        return fldSolver().getAvgAoI();
+    }
+
+    /** Transient queue-length means and variances, fluid-only. */
+    public Matrix[][] getTranAvgVar() {
+        return fldSolver().getTranAvgVar();
+    }
+
+    /**
+     * Second-order results of the fluid moment-closure methods, fluid-only:
+     * null unless the fluid delegate ran a closure method ('minnormal',
+     * 'refined' on a cache model, 'dae').
+     */
+    public jline.solvers.fluid.FluidMoments getMoments() {
+        return fldSolver().getMoments();
+    }
+
+    /** Symbolic drift of the fluid ODEs, fluid-only. */
+    public List<String> getSymbolicDrift() {
+        return fldSolver().getSymbolicDrift();
+    }
+
+    /** Symbolic Jacobian of the fluid ODEs, fluid-only. */
+    public String[][] getJacobian() {
+        return fldSolver().getJacobian();
+    }
+
+    /**
+     * Symbolic Jacobian of the fluid ODEs, fluid-only.
+     *
+     * @param equilibria also solve for the equilibria
+     * @return the ODE system with its Jacobian
+     */
+    public SymEngine.FluidODEs getJacobian(boolean equilibria) {
+        return fldSolver().getJacobian(equilibria);
+    }
+
+    /** Fluid ODE system as LaTeX, fluid-only. */
+    public String exportODEs() {
+        return fldSolver().exportODEs();
+    }
+
+    /** Fluid ODE system as LaTeX written to fileName, fluid-only. */
+    public String exportODEs(String fileName) {
+        return fldSolver().exportODEs(fileName);
+    }
+
+    /** Fluid ODE system as LaTeX written to fileName in the given notation, fluid-only. */
+    public String exportODEs(String fileName, String notation) {
+        return fldSolver().exportODEs(fileName, notation);
+    }
+
+    // ========== NC / BA / UQ resolved accessors ==========
+
+    /**
+     * The NC candidate, built on demand -- the {@code ncSolver()} helper of the
+     * reference.
+     */
+    public SolverNC ncSolver() {
+        requireNetwork("ncSolver");
+        for (NetworkSolver solver : candidates) {
+            if (solver instanceof SolverNC) {
+                return (SolverNC) solver;
+            }
+        }
+        return new SolverNC(model);
+    }
+
+    /** Normalizing constant, from the NC family. */
+    public SolverNC.NormalizingConstantResult getNormalizingConstant() throws IllegalAccessException {
+        return ncSolver().getNormalizingConstant();
+    }
+
+    /**
+     * Mean busy periods of a subnetwork, from the NC family. Daduna (J. ACM
+     * 35(3), 1988) is a normalizing-constant transform, so the NC family owns it
+     * here; SolverLDES measures the same quantity on a sample path and is
+     * reached by naming that solver.
+     *
+     * @param stations the 0-based stations forming the subnetwork
+     * @param orders   the busy-period orders
+     * @return one mean duration per requested order
+     */
+    public double[] getAvgBusyPeriod(int[] stations, int[] orders) {
+        return ncSolver().getAvgBusyPeriod(stations, orders);
+    }
+
+    /** Single-order form of {@link #getAvgBusyPeriod(int[], int[])}, from the NC family. */
+    public double getAvgBusyPeriod(int[] stations, int order) {
+        return ncSolver().getAvgBusyPeriod(stations, order);
+    }
+
+    /**
+     * The bound-analysis delegate. Bounds are never in the ranked candidate
+     * list, since they return an interval rather than a point estimate: a pinned
+     * 'ba.*' method is honoured, otherwise SolverBA runs its own 'auto' family.
+     */
+    public SolverBA baSolver() {
+        requireNetwork("baSolver");
+        if (pinnedSolver instanceof SolverBA) {
+            return (SolverBA) pinnedSolver;
+        }
+        return (SolverBA) getBoundSolver();
+    }
+
+    /** Bound interval, from the BA family. */
+    public SolverBA.Bounds getBounds() {
+        return baSolver().getBounds();
+    }
+
+    /** Bound interval as a table, from the BA family. */
+    public NetworkBoundsTable getBoundsTable() {
+        return baSolver().getBoundsTable();
+    }
+
+    /** Bound interval as a table, from the BA family. */
+    public NetworkBoundsTable getBoundsTable(boolean keepDisabled) {
+        return baSolver().getBoundsTable(keepDisabled);
+    }
+
+    /**
+     * The UQ delegate over this model: one SolverAUTO per alternative of the
+     * Prior, run silently, as the reference's {@code uqSolver()} builds it.
+     */
+    public SolverUQ uqSolver() {
+        requireNetwork("uqSolver");
+        if (uqSolver == null) {
+            final SolverOptions inner = options.copy();
+            inner.verbose = VerboseLevel.SILENT;
+            uqSolver = new SolverUQ(model, new SolverUQ.SolverFactory() {
+                @Override
+                public NetworkSolver create(Network m) {
+                    return new SolverAUTO(m, inner);
+                }
+            }, options);
+        }
+        return uqSolver;
+    }
+
+    /** Posterior table over the uncertain parameters, from the UQ family. */
+    public SolverUQ.PosteriorTable getPosteriorTable() {
+        return uqSolver().getPosteriorTable();
+    }
+
+    /** Posterior distribution of one metric at one station and class, from the UQ family. */
+    public SolverUQ.EmpiricalCDF getPosteriorDist(String metric, jline.lang.nodes.Station station, JobClass jobClass) {
+        return uqSolver().getPosteriorDist(metric, station, jobClass);
+    }
+
+    // ========== Selection introspection ==========
+
+    /**
+     * The delegate that holds results, or the one the selection rule would use for the mean metrics.
+     * Mirrors MATLAB getSelectedSolver: a single (pinned, bound or prior) delegate is returned as is, then
+     * the first candidate with results in slot order, then the getAvg choice; null when nothing is feasible.
+     *
+     * @return the delegate solver, or null
+     */
+    public Solver getSelectedSolver() {
+        if (compositeModel != null) {
+            if (compositePinned != null) {
+                return compositePinned;
+            }
+            for (Solver c : compositeSlots) {
+                if (c != null && c.hasResults()) {
+                    return c;
+                }
+            }
+            try {
+                return chooseCompositeSolver("getAvg");
+            } catch (RuntimeException e) {
+                // no feasible delegate: the caller learns it from the analysis, not from introspection
+                return null;
+            }
+        }
+        if (pinnedSolver != null) {
+            return pinnedSolver;
+        }
+        if (priorRouted) {
+            return uqSolver();
+        }
+        if (METHOD_BOUND.equals(selectionMethod)) {
+            return getBoundSolver();
+        }
+        for (NetworkSolver c : candidates) {
+            if (c.hasResults()) {
+                return c;
+            }
+        }
+        try {
+            return chooseSolver("getAvg");
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    /**
+     * Name of the method family that answered the last request (or would answer the mean metrics), as
+     * MATLAB getSelectedMethod's first output; "" when no delegate is feasible.
+     *
+     * @return the family name, e.g. "mva", "ln", "env", "lqns"
+     */
+    public String getSelectedMethod() {
+        return familyOfSolver(getSelectedSolver());
+    }
+
+    /**
+     * The method family a solver instance belongs to; mirrors MATLAB SolverAUTO.familyOfSolver.
+     *
+     * @param solver a solver, may be null
+     * @return the family name, "" for null, the lower-cased class name for an unknown solver
+     */
+    public static String familyOfSolver(Object solver) {
+        if (solver == null) return "";
+        if (solver instanceof SolverMVA) return "mva";
+        if (solver instanceof SolverNC) return "nc";
+        if (solver instanceof SolverCTMC) return "ctmc";
+        if (solver instanceof SolverFluid) return "fld";
+        if (solver instanceof SolverMAM) return "mam";
+        if (solver instanceof SolverAG) return "ag";
+        if (solver instanceof SolverSSA) return "ssa";
+        if (solver instanceof SolverLDES) return "ldes";
+        if (solver instanceof jline.solvers.wrappers.jmt.SolverJMT) return "jmt";
+        if (solver instanceof SolverBA) return "ba";
+        if (solver instanceof SolverLN) return "ln";
+        if (solver instanceof SolverENV) return "env";
+        if (solver instanceof jline.solvers.wrappers.lqns.SolverLQNS) return "lqns";
+        if (solver instanceof SolverUQ) return "uq";
+        return solver.getClass().getSimpleName().toLowerCase();
+    }
+
+    /**
+     * True when the delegate that a transient request would reach can run one: the single delegate when
+     * the method name pinned one, otherwise any feasible candidate. Mirrors MATLAB supportsTransientAnalysis.
+     */
+    @Override
+    public boolean supportsTransientAnalysis() {
+        Solver single = compositeModel != null ? compositePinned
+                : (pinnedSolver != null ? pinnedSolver
+                : (priorRouted ? uqSolver() : (METHOD_BOUND.equals(selectionMethod) ? getBoundSolver() : null)));
+        if (single != null) {
+            try {
+                return single.supportsTransientAnalysis();
+            } catch (RuntimeException e) {
+                return false;
+            }
+        }
+        List<Solver> pool = new ArrayList<Solver>();
+        if (compositeModel != null) {
+            pool.addAll(Arrays.asList(compositeSlots));
+        } else {
+            pool.addAll(candidates);
+        }
+        for (Solver c : pool) {
+            if (c == null) {
+                continue;
+            }
+            try {
+                if (c.supportsTransientAnalysis()) {
+                    return true;
+                }
+            } catch (RuntimeException e) {
+                // a family without the method cannot answer transiently
+            }
+        }
+        return false;
+    }
+
+    // ========== Layered and random-environment accessors ==========
+    //
+    // Resolved on the delegate that decomposes the model (SolverLN, SolverENV
+    // or SolverLQNS), through the same ranked delegate() as every other
+    // accessor. On a Network model the ensemble-only ones are refused by the
+    // chooser, and the rest fail because no Network candidate provides them,
+    // exactly as in MATLAB.
+
+    /** Ensemble averages of the LN/ENV delegate. */
+    public jline.solvers.AvgTable getEnsembleAvg() {
+        return (jline.solvers.AvgTable) delegate("getEnsembleAvg", 1)[0];
+    }
+
+    /** Number of submodels (layers or stages) of the decomposing delegate. */
+    public int getNumberOfModels() {
+        return (Integer) delegate("getNumberOfModels", 1)[0];
+    }
+
+    /** Solver of submodel e (0-based) of the decomposing delegate. */
+    public NetworkSolver getSolver(int e) {
+        return (NetworkSolver) delegate("getSolver", 1, e)[0];
+    }
+
+    /** Iterations the decomposing delegate has run. */
+    public int getIteration() {
+        return (Integer) delegate("getIteration", 1)[0];
+    }
+
+    /** Coupled LN transient (all layers co-evolving in model time), from SolverLN. */
+    public jline.solvers.ln.LNTranAvgResult getTranAvgCoupled() {
+        return (jline.solvers.ln.LNTranAvgResult) delegate("getTranAvgCoupled", 1)[0];
+    }
+
+    /** Decoupled LN transient (inter-layer demands frozen at steady state), from SolverLN. */
+    public jline.solvers.ln.LNTranAvgResult getTranAvgDecoupled() {
+        return (jline.solvers.ln.LNTranAvgResult) delegate("getTranAvgDecoupled", 1)[0];
+    }
+
+    /** Sojourn-time CDF of environment stage e (0-based) at time t, from SolverENV. */
+    public double computeSojournCdf(int e, double t) {
+        return (Double) delegate("computeSojournCdf", 1, e, t)[0];
+    }
+
+    /** Transient metrics along a sample path of environment stages, from SolverENV. */
+    public SolverENV.SamplePathResult getSamplePathTable(List<Object[]> samplePath) {
+        return (SolverENV.SamplePathResult) delegate("getSamplePathTable", 1, samplePath)[0];
+    }
+
+    /**
+     * Per-stage averages, resolved on the delegate as in MATLAB. No solver in any codebase implements
+     * getStageAvg (MATLAB's SolverLN body is commented out), so this reports that no candidate provides it.
+     */
+    public Object getStageAvg(Object... args) {
+        return delegate("getStageAvg", 1, args)[0];
+    }
+
+    /** The per-element layered table (MATLAB getAvgTableLayered), from the delegate's getLNAvgTable. */
+    public jline.solvers.AvgTable getAvgTableLayered() {
+        return jline.io.LineResultRecorder.around(this, "avg",
+                () -> (jline.solvers.AvgTable) delegate("getLNAvgTable", 1)[0]);
+    }
+
+    /** Alias for {@link #getEnsembleAvg()}. */
+    public jline.solvers.AvgTable ensembleAvg() { return getEnsembleAvg(); }
+
+    /** Alias for {@link #getSolver(int)}. */
+    public NetworkSolver solver(int e) { return getSolver(e); }
+
+    /** Alias for {@link #getIteration()}. */
+    public int iteration() { return getIteration(); }
+
+    /** Alias for {@link #getNumberOfModels()}. */
+    public int numberOfModels() { return getNumberOfModels(); }
+
+    // ========== Short aliases MATLAB SolverAUTO declares ==========
+
+    /** Alias for {@link #getAvgQLenTable()}. */
+    public NetworkAvgTable avgQLenTable() { return getAvgQLenTable(); }
+
+    /** Alias for {@link #getAvgUtilTable()}. */
+    public NetworkAvgTable avgUtilTable() { return getAvgUtilTable(); }
+
+    /** Alias for {@link #getAvgRespTTable()}. */
+    public NetworkAvgTable avgRespTTable() { return getAvgRespTTable(); }
+
+    /** Alias for {@link #getAvgTputTable()}. */
+    public NetworkAvgTable avgTputTable() { return getAvgTputTable(); }
+
+    /** Alias for {@link #getSjrnT()}. */
+    public DistributionResult sjrnT() { return getSjrnT(); }
+
+    /** Alias for {@link #getTranProb(Node)}. */
+    public Matrix[] tranProb(Node node) { return getTranProb(node); }
+
+    /** Alias for {@link #getTranProbAggr(Node)}. */
+    public Matrix[] tranProbAggr(Node node) { return getTranProbAggr(node); }
+
+    /** Alias for {@link #getTranProbSys()}. */
+    public Matrix[] tranProbSys() { return getTranProbSys(); }
+
+    /** Alias for {@link #getTranProbSysAggr()}. */
+    public Matrix[] tranProbSysAggr() { return getTranProbSysAggr(); }
+
+    // ========== Ranked delegation: rewards and specialised tables ==========
+
+    /** Steady-state rewards, from the first ranked candidate that computes them. */
+    @SuppressWarnings("unchecked")
+    public Map<String, Double> getAvgReward() {
+        return (Map<String, Double>) delegate("getAvgReward", 1)[0];
+    }
+
+    /** Steady-state value of one reward, from the first ranked candidate that computes it. */
+    public double getAvgReward(String rewardName) {
+        return (Double) delegate("getAvgReward", 1, rewardName)[0];
+    }
+
+    /** Transient rewards, from the first ranked candidate that computes them. */
+    @SuppressWarnings("unchecked")
+    public Map<String, double[]> getTranReward() {
+        return (Map<String, double[]>) delegate("getTranReward", 1)[0];
+    }
+
+    /** Transient value of one reward, from the first ranked candidate that computes it. */
+    @SuppressWarnings("unchecked")
+    public Map<String, double[]> getTranReward(String rewardName) {
+        return (Map<String, double[]>) delegate("getTranReward", 1, rewardName)[0];
+    }
+
+    /** Sojourn-time distribution, from the first ranked candidate that computes it. */
+    public DistributionResult getSjrnT() {
+        return (DistributionResult) delegate("getSjrnT", 1)[0];
+    }
+
+    /** Sensitivity table, from the ranked candidate rather than computed on AUTO itself. */
+    @Override
+    public NetworkSensitivityTable getSensitivityTable() {
+        return (NetworkSensitivityTable) delegate("getSensitivityTable", 1)[0];
+    }
+
+    /** Sensitivity table, from the ranked candidate rather than computed on AUTO itself. */
+    @Override
+    public NetworkSensitivityTable getSensitivityTable(String method, double step, String scheme) {
+        return (NetworkSensitivityTable) delegate("getSensitivityTable", 1, method, step, scheme)[0];
+    }
+
+    /** Moment table, from the ranked candidate rather than computed on AUTO itself. */
+    @Override
+    public NetworkMomentTable getMomentTable() {
+        return (NetworkMomentTable) delegate("getMomentTable", 1)[0];
+    }
+
+    /** Moment table, from the ranked candidate rather than computed on AUTO itself. */
+    @Override
+    public NetworkMomentTable getMomentTable(int order) {
+        return (NetworkMomentTable) delegate("getMomentTable", 1, order)[0];
+    }
+
+    /** Moment table, from the ranked candidate rather than computed on AUTO itself. */
+    @Override
+    public NetworkMomentTable getMomentTable(int[] order) {
+        return (NetworkMomentTable) delegate("getMomentTable", 1, (Object) order)[0];
+    }
+
+    /** Moment table, from the ranked candidate rather than computed on AUTO itself. */
+    @Override
+    public NetworkMomentTable getMomentTable(int[] order, String method) {
+        return (NetworkMomentTable) delegate("getMomentTable", 1, order, method)[0];
+    }
+
+    /** Per-chain moment table, from the ranked candidate rather than computed on AUTO itself. */
+    @Override
+    public NetworkMomentChainTable getMomentChainTable() {
+        return (NetworkMomentChainTable) delegate("getMomentChainTable", 1)[0];
+    }
+
+    /** Per-chain moment table, from the ranked candidate rather than computed on AUTO itself. */
+    @Override
+    public NetworkMomentChainTable getMomentChainTable(int order) {
+        return (NetworkMomentChainTable) delegate("getMomentChainTable", 1, order)[0];
+    }
+
+    /** Per-chain moment table, from the ranked candidate rather than computed on AUTO itself. */
+    @Override
+    public NetworkMomentChainTable getMomentChainTable(int[] order) {
+        return (NetworkMomentChainTable) delegate("getMomentChainTable", 1, (Object) order)[0];
+    }
+
+    /** Per-station moment table, from the ranked candidate rather than computed on AUTO itself. */
+    @Override
+    public NetworkMomentStationTable getMomentStationTable() {
+        return (NetworkMomentStationTable) delegate("getMomentStationTable", 1)[0];
+    }
+
+    /** Per-station moment table, from the ranked candidate rather than computed on AUTO itself. */
+    @Override
+    public NetworkMomentStationTable getMomentStationTable(int order) {
+        return (NetworkMomentStationTable) delegate("getMomentStationTable", 1, order)[0];
+    }
+
+    /** Per-station moment table, from the ranked candidate rather than computed on AUTO itself. */
+    @Override
+    public NetworkMomentStationTable getMomentStationTable(int[] order) {
+        return (NetworkMomentStationTable) delegate("getMomentStationTable", 1, (Object) order)[0];
     }
 
     public double getProb(Node node, Matrix state) {
@@ -2362,19 +3937,51 @@ public class SolverAUTO extends NetworkSolver {
         return (Double) results[0];
     }
 
+    // The int-indexed accessors are the ones line-cli and the NetworkSolver contract use; without
+    // these overrides AUTO answered them with the base class's "not supported by SolverAUTO".
+    @Override
+    public ProbabilityResult getProb(int node, Matrix state) {
+        return (ProbabilityResult) delegate("getProb", 1, node, state)[0];
+    }
+
+    @Override
+    public ProbabilityResult getProb(int node) {
+        return (ProbabilityResult) delegate("getProb", 1, node)[0];
+    }
+
+    @Override
+    public ProbabilityResult getProbAggr(int node, Matrix state_a) {
+        return (ProbabilityResult) delegate("getProbAggr", 1, node, state_a)[0];
+    }
+
+    @Override
+    public ProbabilityResult getProbAggr(int node) {
+        return (ProbabilityResult) delegate("getProbAggr", 1, node)[0];
+    }
+
+    @Override
+    public ProbabilityResult getProbMarg(int node, int jobclass, Matrix state_m) {
+        return (ProbabilityResult) delegate("getProbMarg", 1, node, jobclass, state_m)[0];
+    }
+
+    @Override
+    public ProbabilityResult getProbMarg(int node, int jobclass) {
+        return (ProbabilityResult) delegate("getProbMarg", 1, node, jobclass)[0];
+    }
+
     public ProbabilityResult getProbSys() {
         Object[] results = delegate("getProbSys", 1);
-        return new ProbabilityResult((Double) results[0]);
+        return (ProbabilityResult) results[0];
     }
 
     public ProbabilityResult getProbSysAggr() {
         Object[] results = delegate("getProbSysAggr", 1);
-        return new ProbabilityResult((Double) results[0]);
+        return (ProbabilityResult) results[0];
     }
 
     public ProbabilityResult getProbNormConstAggr() {
         Object[] results = delegate("getProbNormConstAggr", 1);
-        return new ProbabilityResult((Double) results[0]);
+        return (ProbabilityResult) results[0];
     }
 
     // ========== Basic Metric Methods ==========
@@ -2441,48 +4048,56 @@ public class SolverAUTO extends NetworkSolver {
      * Get average queue length table
      */
     public NetworkAvgTable getAvgQLenTable() {
-        Object[] results = delegate("getAvgQLenTable", 1);
-        if (results.length > 0 && results[0] instanceof NetworkAvgTable) {
-            return (NetworkAvgTable) results[0];
-        }
-        return new NetworkAvgTable(new ArrayList<Double>(), new ArrayList<Double>(),
-            new ArrayList<Double>(), new ArrayList<Double>(), new ArrayList<Double>(), new ArrayList<Double>());
+        return (NetworkAvgTable) delegate("getAvgQLenTable", 1)[0];
+    }
+
+    /**
+     * Get average queue length table, keeping all-zero rows when asked
+     */
+    public NetworkAvgTable getAvgQLenTable(boolean keepDisabled) {
+        return (NetworkAvgTable) delegate("getAvgQLenTable", 1, keepDisabled)[0];
     }
 
     /**
      * Get average utilization table
      */
     public NetworkAvgTable getAvgUtilTable() {
-        Object[] results = delegate("getAvgUtilTable", 1);
-        if (results.length > 0 && results[0] instanceof NetworkAvgTable) {
-            return (NetworkAvgTable) results[0];
-        }
-        return new NetworkAvgTable(new ArrayList<Double>(), new ArrayList<Double>(),
-            new ArrayList<Double>(), new ArrayList<Double>(), new ArrayList<Double>(), new ArrayList<Double>());
+        return (NetworkAvgTable) delegate("getAvgUtilTable", 1)[0];
+    }
+
+    /**
+     * Get average utilization table, keeping all-zero rows when asked
+     */
+    public NetworkAvgTable getAvgUtilTable(boolean keepDisabled) {
+        return (NetworkAvgTable) delegate("getAvgUtilTable", 1, keepDisabled)[0];
     }
 
     /**
      * Get average response time table
      */
     public NetworkAvgTable getAvgRespTTable() {
-        Object[] results = delegate("getAvgRespTTable", 1);
-        if (results.length > 0 && results[0] instanceof NetworkAvgTable) {
-            return (NetworkAvgTable) results[0];
-        }
-        return new NetworkAvgTable(new ArrayList<Double>(), new ArrayList<Double>(),
-            new ArrayList<Double>(), new ArrayList<Double>(), new ArrayList<Double>(), new ArrayList<Double>());
+        return (NetworkAvgTable) delegate("getAvgRespTTable", 1)[0];
+    }
+
+    /**
+     * Get average response time table, keeping all-zero rows when asked
+     */
+    public NetworkAvgTable getAvgRespTTable(boolean keepDisabled) {
+        return (NetworkAvgTable) delegate("getAvgRespTTable", 1, keepDisabled)[0];
     }
 
     /**
      * Get average throughput table
      */
     public NetworkAvgTable getAvgTputTable() {
-        Object[] results = delegate("getAvgTputTable", 1);
-        if (results.length > 0 && results[0] instanceof NetworkAvgTable) {
-            return (NetworkAvgTable) results[0];
-        }
-        return new NetworkAvgTable(new ArrayList<Double>(), new ArrayList<Double>(),
-            new ArrayList<Double>(), new ArrayList<Double>(), new ArrayList<Double>(), new ArrayList<Double>());
+        return (NetworkAvgTable) delegate("getAvgTputTable", 1)[0];
+    }
+
+    /**
+     * Get average throughput table, keeping all-zero rows when asked
+     */
+    public NetworkAvgTable getAvgTputTable(boolean keepDisabled) {
+        return (NetworkAvgTable) delegate("getAvgTputTable", 1, keepDisabled)[0];
     }
 
     // ========== Additional Chain Methods ==========

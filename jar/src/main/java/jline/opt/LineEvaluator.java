@@ -13,9 +13,11 @@ import jline.opt.variables.LqnDecisionVariable;
 import jline.solvers.LayeredNetworkAvgTable;
 import jline.solvers.NetworkAvgSysTable;
 import jline.solvers.NetworkAvgTable;
+import jline.solvers.auto.AUTOptions;
 import jline.solvers.auto.SolverAUTO;
 import jline.solvers.ln.SolverLN;
 import jline.util.Pair;
+import jline.VerboseLevel;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -188,7 +190,10 @@ public class LineEvaluator {
                 // Invalidate the cached struct so the solve reflects mutations.
                 net.refreshStruct(true);
 
-                SolverAUTO solver = new SolverAUTO(net);
+                // Quiet AUTO, as makeLqnSolver is quiet SolverLN: one line per solve floods a run.
+                AUTOptions autoOptions = new AUTOptions();
+                autoOptions.verbose = VerboseLevel.SILENT;
+                SolverAUTO solver = new SolverAUTO(net, autoOptions);
                 NetworkAvgTable avgTable = solver.getAvgTable();
                 result.feasible = true;
                 try {

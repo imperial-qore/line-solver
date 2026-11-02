@@ -14,6 +14,7 @@ import jline.util.matrix.Matrix;
 
 import static jline.io.InputOutput.line_error;
 
+import jline.io.ErrorId;
 /**
  * The MAP/G/1/K queue with tail drop: Markovian arrivals, an arbitrary service
  * law F, and a buffer of K packets counting the one in transmission.
@@ -179,8 +180,8 @@ public final class Qsys_mapg1k {
         double md = theta * out.mean;
         double guess = md + 10.0 * Math.sqrt(Math.max(md, 1.0)) + 32.0;
         int n0 = (int) Math.max(32.0, Math.ceil(guess));
-        if (n0 + 1 > nmaxCap) {
-            n0 = Math.max(nmaxCap - 1, 0);
+        if (n0 > nmaxCap) {
+            n0 = nmaxCap;   // reference i_guess: min(cap, ...), so cn may hold nmax+1 terms
         }
 
         double[] cn = new double[n0 + 1];
@@ -226,7 +227,7 @@ public final class Qsys_mapg1k {
                 break;
             }
             default:
-                line_error("qsys_mapg1k", "unsupported service law kind.");
+                line_error(ErrorId.unsupported("Distribution"), "qsys_mapg1k", "unsupported service law kind.");
         }
 
         double total = 0.0;
@@ -396,14 +397,11 @@ public final class Qsys_mapg1k {
             theta = Math.max(theta, b);
         }
 
-        ServiceCoefficients sc = serviceCoefficients(svc, theta, tol, nmaxCap);
+        // a truncated series warns inside qsys_svclaw_coeffs and the solve continues, as in the reference
+        QsysSvclawCoeffsResult sc = Qsys_svclaw_coeffs.qsys_svclaw_coeffs(svc, theta, tol, nmaxCap);
         double[] cn = sc.cn;
-        double Smean = sc.mean;
+        double Smean = sc.Smean;
         int nmax = cn.length - 1;
-        if (sc.residual > 1e-6) {
-            line_error("qsys_mapg1k", "the uniformization series for c_n was truncated with "
-                    + "residual " + sc.residual + "; raise nmax.");
-        }
 
         // d_n = (sum_{k > n} c_k)/theta, the expected time within a service with
         // exactly n arrivals so far; accumulated as a telescoping tail.

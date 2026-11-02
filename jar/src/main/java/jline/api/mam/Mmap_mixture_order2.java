@@ -14,7 +14,7 @@ public final class Mmap_mixture_order2 {
 
     /**
      * Creates a second-order MMAP mixture from a collection of MMAPs.
-     * This function reduces higher-order MMAPs to order 2 and creates a mixture.
+     * Reduces higher-order MMAPs to order 2 and creates a mixture.
      *
      * @param mmaps   List of MMAPs to mix
      * @param weights Mixing weights (must sum to 1)

@@ -10,11 +10,8 @@ if nargin<2 %~exist('R','var')
     R = getAvgRespTHandles(self);
 end
 
-% lang='cpp' takes the tagged-chain law from line-cli (-a cdf). It is the same
-% quantity this function builds below, so the two are comparable curve for
-% curve; recomputing it here would report a MATLAB integration as a C++ one.
-if isfield(self.options,'lang') && strcmp(self.options.lang,'cpp')
-    RD = CPPLINE.cdfRespT(self.name, self.model, self.options);
+[served, RD] = LineBackend.serve(self, 'getCdfRespT');
+if served
     return
 end
 
@@ -24,7 +21,7 @@ M = sn.nstations;
 K = sn.nclasses;
 N = sn.njobs;
 if any(isinf(N))
-    line_error(mfilename,'getCdfRespT is presently supported only for closed models.')
+    line_error('LINE:unsupported:OpenClass', mfilename,'getCdfRespT is presently supported only for closed models.')
 end
 for c=1:sn.nchains
     inchain = sn.inchain{c};

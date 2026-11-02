@@ -34,15 +34,9 @@ classdef SolverMAM < NetworkSolver
             function [allMethods] = listValidMethods(self)
             % allMethods = LISTVALIDMETHODS()
             % List valid methods for this solver
-            sn = self.model.getStruct();
-            % Note: Method order must match expected values in test files.
-            % New methods should be added at the end to preserve index alignment.
-            % SolverMAM.m's own list, MINUS the RCAT names
-            % ('inap','inaprc','inapinf','exact') which moved to SolverAG;
-            % supportsModelMethod redirects a caller that still asks. 'retrial'
-            % names the retrial analyzer that 'default' also resolves to on a
-            % retrial topology; it is dispatched, so it is advertised.
-            allMethods = {'default','dec.source','dec.mmap','dec.poisson','mna','ldqbd','dec.source.mmap','bgchain','retrial'};
+            % The names and their order are this solver's row of the method
+            % registry (doc/line-methods.json, lineMethodRegistry).
+            allMethods = lineMethodRegistry('MAM');
         end
 
         function featSupported = getMethodFeatureSet(self, method) %#ok<INUSL>
@@ -82,6 +76,10 @@ classdef SolverMAM < NetworkSolver
                     featSupported.setFalse({'SetupDelayOff'});
                 case 'bgchain'
                     featSupported.setFalse([{'SetupDelayOff'}, fjNames]);
+                case {'sync.faster', 'sync.slower'}
+                    % one M/G/c/K station; the shape is MAM_SYNC_APPLICABLE's
+                    featSupported.setFalse([{'SetupDelayOff','SchedStrategy_HOL', ...
+                        'SchedStrategy_FCFSPRPRIO','Reneging'}, fjNames]);
                 case 'retrial'
                     % The MAP/M/s+G analyzer of solver_mam_retrial, which
                     % 'default' also resolves to; the shape it needs is
@@ -230,10 +228,31 @@ classdef SolverMAM < NetworkSolver
                     bool = false;
                     reason = sprintf(['This model declares a retrial orbit outside the BMAP/PH/N/N ' ...
                         'bufferless shape (one open class, one bufferless Queue with a RETRIAL drop ' ...
-                        'rule) that the %s method solves through the retrial analyzer; dec.source ' ...
-                        'would ignore the orbit. %s Use SolverCTMC, SolverSSA, SolverJMT or ' ...
-                        'SolverLDES.'], method, retInfo.errorMsg);
+                        'rule, exponential retrial and orbit abandonment, unlimited attempts) that ' ...
+                        'the %s method solves through the retrial analyzer; dec.source ' ...
+                        'would ignore the orbit. %s Use SolverLDES for any retrial law, or ' ...
+                        'SolverCTMC/SolverSSA for an exponential retrial delay with unlimited ' ...
+                        'attempts and no orbit abandonment.'], method, retInfo.errorMsg);
                     return;
+                end
+            end
+            % A BMAP SERVICE is a BULK SERVER (one firing completes several
+            % jobs). No MAM analyzer reads the batch blocks: every route took the
+            % BMAP as the MAP of its firing epochs, one job per firing, and
+            % answered a saturated queue (QLen Inf at a stable station).
+            for ist = 1:sn.nstations
+                if sn.sched(ist) == SchedStrategy.EXT
+                    continue
+                end
+                for r = 1:sn.nclasses
+                    if sn.procid(ist,r) == ProcessType.BMAP || sn.procid(ist,r) == ProcessType.BMMAPT
+                        bool = false;
+                        reason = sprintf(['Station %s serves class %s with a batch (BMAP) process, i.e. ' ...
+                            'a bulk server whose firing completes several jobs. SolverMAM has no ' ...
+                            'bulk-server analysis and would read it as a one-job-per-firing MAP. ' ...
+                            'Use SolverLDES.'], sn.nodenames{sn.stationToNode(ist)}, sn.classnames{r});
+                        return;
+                    end
                 end
             end
             hasSetup = isfield(sn, 'hassetup') && any(sn.hassetup);
@@ -264,7 +283,7 @@ classdef SolverMAM < NetworkSolver
                     % of solver_mam_retrial and nowhere else: dec.source would
                     % serve the patience as if it were absent. Same predicate
                     % the analyzer decides on.
-                    if mam_has_reneging_patience(sn)
+                    if mam_declares_reneging(sn)
                         [renOk, renInfo] = mam_reneging_applicable(sn);
                         if ~renOk
                             bool = false;
@@ -335,6 +354,15 @@ classdef SolverMAM < NetworkSolver
                     if ~retrialOk
                         bool = false;
                         reason = retrialWhy;
+                        return;
+                    end
+                case {'sync.faster', 'sync.slower'}
+                    % One M/G/c/K station of a deterministic or phase-type law:
+                    % MAM_SYNC_APPLICABLE, which the analyzer arm also asks.
+                    [syncOk, syncWhy] = mam_sync_applicable(sn, self.getOptions());
+                    if ~syncOk
+                        bool = false;
+                        reason = syncWhy;
                         return;
                     end
                 case 'bgchain'

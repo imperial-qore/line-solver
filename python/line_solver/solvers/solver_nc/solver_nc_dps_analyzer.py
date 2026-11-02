@@ -26,7 +26,27 @@ import time
 import numpy as np
 
 from ...api.npfqn import npfqn_dps_morrison
-from ...api.io.logging import line_debug, line_warning
+from ...api.io.errors import LineNumericalError
+from ...api.io.logging import line_debug
+
+
+def _dps_refuse_infeasible(Qdps, Npop, Udps, rho, a):
+    """Refuse an expansion result no closed network can produce.
+
+    Off the moderately-heavy regime the two-term expansion can leave [0,N] or imply a DPS
+    utilization above one. Clamping Q used to hide that and still return the impossible
+    throughputs, so the result is refused and the caller (or SolverAUTO) goes elsewhere.
+    """
+    if np.all(np.isfinite(Qdps)) and np.all(Qdps >= 0) and np.all(Qdps <= Npop) \
+            and np.isfinite(Udps) and Udps <= 1.0 + 1e-9:
+        return
+    raise LineNumericalError(
+        "SolverNC method 'morrison': the heavy-usage expansion returned an infeasible result "
+        "(DPS queue lengths %s for populations %s, DPS utilization %g; usage rho=%g, a=%g). "
+        "The model is outside the moderately-heavy regime the expansion assumes; use SolverCTMC, "
+        "SolverJMT or SolverLDES instead." % (np.round(Qdps, 6).tolist(), Npop.tolist(), Udps,
+                                              float(rho), float(a)),
+        error_id='LINE:numerical:Infeasible')
 
 __all__ = ['nc_is_dps_model', 'solver_nc_dps_analyzer']
 
@@ -38,23 +58,20 @@ def _sched_name(sn, ist):
 
 def _visits(sn):
     """Per-class visit matrix, normalized at the reference station; None when unavailable."""
-    try:
-        M, K = int(sn.nstations), int(sn.nclasses)
-        V = np.zeros((M, K))
-        for r in range(K):
-            cols = np.nonzero(np.asarray(sn.chains, dtype=float)[:, r])[0]
-            if cols.size != 1:
-                return None
-            vis = sn.visits[int(cols[0])]
-            for ist in range(M):
-                V[ist, r] = vis[int(sn.stationToStateful[ist]), r]
-            vref = V[int(sn.refstat[r]), r]
-            if not vref > 0:
-                return None
-            V[:, r] /= vref
-        return V
-    except Exception:
-        return None
+    M, K = int(sn.nstations), int(sn.nclasses)
+    V = np.zeros((M, K))
+    for r in range(K):
+        cols = np.nonzero(np.asarray(sn.chains, dtype=float)[:, r])[0]
+        if cols.size != 1:
+            return None
+        vis = sn.visits[int(cols[0])]
+        for ist in range(M):
+            V[ist, r] = vis[int(sn.stationToStateful[ist]), r]
+        vref = V[int(sn.refstat[r]), r]
+        if not vref > 0:
+            return None
+        V[:, r] /= vref
+    return V
 
 
 def nc_is_dps_model(sn) -> bool:
@@ -138,14 +155,11 @@ def solver_nc_dps_analyzer(sn, options):
     res = npfqn_dps_morrison(Npop, Z, S, w)
 
     Qdps = np.asarray(res.Q, dtype=float)
-    if np.any(Qdps < 0) or np.any(Qdps > Npop) or np.any(~np.isfinite(Qdps)):
-        line_warning(
-            "solver_nc_dps_analyzer",
-            "The Morrison expansion returned queue lengths outside [0,N] (usage rho=%g, a=%g). "
-            "The model is outside the moderately-heavy regime the expansion assumes; treat the "
-            "result as unreliable and cross-check with SolverMVA or SolverCTMC." % (res.rho, res.a))
-        Qdps = np.minimum(np.maximum(Qdps, 0.0), Npop)
     X = (Npop - Qdps) / Z
+    c = float(np.asarray(sn.nservers, dtype=float).ravel()[iDps])
+    if not np.isfinite(c) or c <= 0:
+        c = 1.0
+    _dps_refuse_infeasible(Qdps, Npop, float(np.sum(X * S) / c), res.rho, res.a)
 
     V = _visits(sn)
     QN = np.zeros((M, K))
@@ -157,9 +171,6 @@ def solver_nc_dps_analyzer(sn, options):
     for ist in range(M):
         TN[ist, :] = X * V[ist, :]
     UN[iInf, :] = QN[iInf, :]            # INF utilization convention
-    c = float(np.asarray(sn.nservers, dtype=float).ravel()[iDps])
-    if not np.isfinite(c) or c <= 0:
-        c = 1.0
     UN[iDps, :] = X * (V[iDps, :] * S) / c
     with np.errstate(divide='ignore', invalid='ignore'):
         RN = np.where(TN > 0, QN / np.where(TN > 0, TN, 1.0), 0.0)

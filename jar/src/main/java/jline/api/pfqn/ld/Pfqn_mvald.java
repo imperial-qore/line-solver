@@ -89,7 +89,8 @@ public final class Pfqn_mvald {
                 }
                 double p0 = 1 - sumpi;
                 if (p0 < 0) {
-                    if (warn) {
+                    // a p0 within round-off of zero (all servers busy) is clamped without calling the recursion unstable
+                    if (warn && p0 < -jline.GlobalConstants.Zero) {
                         System.err.println("pfqn_mvald: MVA-LD is numerically unstable on this model, "
                                 + "LINE will force all probabilities to be non-negative.");
                         warn = false;

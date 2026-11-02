@@ -35,6 +35,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <iostream>
 #include <limits>
 #include <map>
@@ -341,6 +342,68 @@ bool jmt_metric_enabled(const qn::NetworkStruct<T>& sn, JmtMetricKind kind, std:
     return false;
 }
 
+/**
+ * Port of `jmtDeadlineRefusal.m`: the due date an EDD or EDF station needs and the
+ * model does not carry, as a sentence; empty when every such station can be exported.
+ *
+ * JMT 1.2.x orders an EDD/EDF buffer by softDeadlines(classId) + arrival time, read
+ * from the node's `<classSoftDeadlines>`, and EDDStrategy.put THROWS on a job without
+ * one ("Attempting to schedule job with no soft deadline") instead of serving FCFS.
+ * The `<userClass softDeadline>` attribute feeds the system tardiness only. A class
+ * not served at the station (`sn.disabled`, MATLAB's NaN rate) never enters the
+ * buffer and needs none.
+ *
+ * ONE PREDICATE, TWO CALLERS: `JmtWriter::save_class_soft_deadlines` raises it, and
+ * `jmt::jmt_method_refusal` returns it for the jsim engine.
+ */
+template <class T>
+std::string jmt_deadline_refusal(const qn::NetworkStruct<T>& sn) {
+    for (std::size_t ist = 0; ist < sn.nstations; ++ist) {
+        const SchedStrategy sc = sn.stations[ist].sched;
+        if (sc != SchedStrategy::EDD && sc != SchedStrategy::EDF) continue;
+        for (std::size_t r = 0; r < sn.nclasses; ++r) {
+            if (sn.disabled[ist][r]) continue;  // not served here, never enters this buffer
+            if (std::isfinite(sn.classes[r].deadline)) continue;
+            const std::string& cl = sn.classes[r].name;
+            return "Station " + sn.nodes[sn.station_to_node[ist] - 1].name + " is scheduled " +
+                   (sc == SchedStrategy::EDD ? "EDD" : "EDF") + " but class " + cl +
+                   " carries no deadline. JMT orders an EDD or EDF buffer by a per-station due "
+                   "date it reads from the <classSoftDeadlines> element, and a job that reaches "
+                   "such a buffer without one aborts the run with \"Attempting to schedule job "
+                   "with no soft deadline\" rather than being served FCFS. Give the class a "
+                   "finite deadline, e.g. OpenClass(model, '" + cl + "', prio, 5.0), or use "
+                   "SolverLDES, which sorts a class of infinite deadline last instead of refusing "
+                   "it.";
+        }
+    }
+    return std::string();
+}
+
+/**
+ * MATLAB `num2str` of a real scalar: an integer-valued double has no decimal point ("5", not
+ * "5.0"), anything else is `%.Ng` with N = max(floor(log10|v|)+5, 5) significant digits, capped
+ * at 16 (0.123456 is "0.12346").
+ */
+inline std::string jmt_num2str(double v) {
+    if (std::isnan(v)) return "NaN";
+    if (std::isinf(v)) return v > 0 ? "Inf" : "-Inf";
+    char buf[64];
+    if (v == std::rint(v) && std::fabs(v) < 1e15) {
+        std::snprintf(buf, sizeof(buf), "%lld", static_cast<long long>(v));
+        return buf;
+    }
+    const int e10 = static_cast<int>(std::floor(std::log10(std::fabs(v))));
+    const int digits = std::min(std::max(e10 + 5, 5), 16);
+    std::snprintf(buf, sizeof(buf), "%.*g", digits, v);
+    return buf;
+}
+
+/** saveClasses.m: `num2str` of a finite deadline, `0.0` otherwise: the `<userClass softDeadline>` text. */
+inline std::string jmt_soft_deadline_text(double d) {
+    if (!std::isfinite(d)) return "0.0";
+    return jmt_num2str(d);
+}
+
 /** The classes a Cache switches jobs into; they keep their Tput/ArvR measures. */
 template <class T>
 std::vector<bool> jmt_cache_classes(const qn::NetworkStruct<T>& sn) {
@@ -537,6 +600,30 @@ private:
         return v;
     }
 
+    /**
+     * 1-based (place, transition) pairs with a finite inhibitor threshold but no link. An inhibitor arc is itself a
+     * place -> transition connection in JMT; without it JMT threw a NullPointerException in
+     * TransitionMatrix.getTotal (jmtInhibitorOnlyArcs.m).
+     */
+    std::vector<std::pair<std::size_t, std::size_t>> inhibitor_only_arcs() const {
+        std::vector<std::pair<std::size_t, std::size_t>> arcs;
+        for (const auto& kv : sn_.transparam) {
+            const std::size_t t = kv.first;
+            for (std::size_t p = 1; p <= sn_.nodes.size(); ++p) {
+                if (sn_.nodes[p - 1].nodetype != lang::NodeType::Place || conn_[p - 1][t - 1]) continue;
+                bool finite = false;
+                for (const Matrix<T>& M : kv.second.inhibiting) {
+                    if (p > M.rows()) continue;
+                    for (std::size_t r = 0; r < M.cols() && !finite; ++r)
+                        finite = std::isfinite(num_traits<T>::to_double(M(p - 1, r)));
+                    if (finite) break;
+                }
+                if (finite) arcs.emplace_back(p, t);
+            }
+        }
+        return arcs;
+    }
+
     // -- header and classes ------------------------------------------------
 
     /** Port of `saveXMLHeader`. */
@@ -580,11 +667,10 @@ private:
             uc.set_attr("name", cl.name);
             const bool open = !std::isfinite(cl.population);
             uc.set_attr("type", open ? "open" : "closed");
-            // `sn.classdeadline` has no counterpart in this port's struct, so
-            // the soft deadline is the reference's "no deadline" value. EDD and
-            // EDF therefore export as the put strategies JMT does not yet
-            // implement either, which is the reference's own state.
-            uc.set_attr("softDeadline", "0.0");
+            // saveClasses.m: the class deadline, "0.0" when it has none. This
+            // attribute feeds JMT's SYSTEM tardiness only; an EDD/EDF buffer is
+            // ordered by the per-node <classSoftDeadlines> (save_class_soft_deadlines).
+            uc.set_attr("softDeadline", jmt_soft_deadline_text(cl.deadline));
             uc.set_attr("priority", jmt_int(static_cast<double>(maxprio - cl.prio)));
             const std::size_t refst = cl.refstat;
             const std::string refname = nname(sn_.station_to_node[refst - 1]);
@@ -609,6 +695,8 @@ private:
         const JmtSections<T> sec = jmt_sections(sn_, ind);
         xml::Element& node = sim.add_child("node");
         node.set_attr("name", nname(ind));
+        // Ahead of the sections, as SIMmodeldefinition.xsd sequences <node>.
+        save_class_soft_deadlines(node, ind);
         const std::string parts[3] = {sec.input, sec.server, sec.output};
         for (int k = 0; k < 3; ++k) {
             if (parts[k].empty()) continue;
@@ -721,11 +809,11 @@ private:
             case PollingType::EXHAUSTIVE: return "ExhaustivePollingServer";
             case PollingType::KLIMITED: return "LimitedPollingServer";
             case PollingType::DECREMENTING:
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"SchedStrategy_POLLING"},
                     "SolverJMT: JMT does not support the decrementing (semiexhaustive) polling "
                     "discipline; use the LDES solver");
         }
-        throw UnsupportedError("SolverJMT: unknown polling discipline");
+        throw UnsupportedError(ErrorKind{"SchedStrategy_POLLING"}, "SolverJMT: unknown polling discipline");
     }
 
     /** True when any class of the station declares a retrial orbit. */
@@ -739,12 +827,6 @@ private:
         return false;
     }
 
-    /**
-     * The reference WARNS that a switchover time on a non-polling queue is
-     * dropped; a warning is not available here, and silently dropping a
-     * declared service-order cost would answer a different model, so it is
-     * refused by name.
-     */
     /**
      * Port of the `writeJSIM` guard on a switchover declared away from a
      * polling server: JMT's ordinary Server has no SwitchoverStrategy, so the
@@ -935,7 +1017,7 @@ private:
             const DropStrategy dr = sn_.droprule[ist - 1][r - 1];
             // Unmappable for EITHER class type, so this test precedes the open-class skip
             if (!jmt_reads_drop(dr))
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"FiniteCapacity"},
                     "SolverJMT: station '" + nname(sn_.station_to_node[ist - 1]) +
                     "' applies drop strategy '" + jmt_drop_text(dr) + "' to class '" + cname(r) +
                     "' and carries a finite capacity " + jmt_int(sn_.cap[ist - 1]) +
@@ -949,7 +1031,7 @@ private:
             if (is_bas_destination(ist, r))
                 continue;  // BAS declared on the UPSTREAM station: drop_strategy_text
                            // moves it onto this one, which is where JMT reads it
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"FiniteCapacity"},
                 "SolverJMT: station '" + nname(sn_.station_to_node[ist - 1]) +
                 "' carries a finite capacity " + jmt_int(sn_.cap[ist - 1]) +
                 " that binds for the closed class '" + cname(r) +
@@ -1013,7 +1095,7 @@ private:
                 break;
             }
             case PollingType::DECREMENTING:
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"SchedStrategy_POLLING"},
                     "SolverJMT: JMT does not support the decrementing (semiexhaustive) polling "
                     "discipline; use the LDES solver");
         }
@@ -1810,10 +1892,52 @@ private:
                                         JmtMetricKind::RespT, JmtMetricKind::Tput,
                                         JmtMetricKind::ArvR};
         for (int k = 0; k < 5; ++k) save_metric(sim, kinds[k]);
-        // Tardiness needs a class deadline, which this port's struct does not
-        // carry; the measures are therefore not requested. See save_classes.
+        // saveMetrics.m: the per-station Tardiness handles, then the per-class
+        // System Tardiness ones, which saveMetric.m writes with an empty
+        // nodeType/referenceNode and the handle row index (1) in the name.
+        save_metric(sim, JmtMetricKind::Tard);
+        save_sys_tard_metrics(sim);
         save_fcr_metrics(sim);
+        save_fj_metrics(sim);
         save_cache_hit_rate_metrics(sim);
+    }
+
+    /**
+     * Port of `saveFJMetrics`: 'Fork Join Response Time' and 'Fork Join Number of Customers' at the Fork of
+     * every Fork/Join pair, for each class visiting it. JMT keeps the section list in the Fork's input
+     * section and closes a job's entry when its Join fires, so both measure the whole fork-join section.
+     */
+    void save_fj_metrics(xml::Element& sim) {
+        std::vector<std::size_t> forks;
+        for (const auto& e : sn_.fj)
+            if (e.first != 0 && e.second != 0) forks.push_back(e.first);
+        std::sort(forks.begin(), forks.end());
+        forks.erase(std::unique(forks.begin(), forks.end()), forks.end());
+        static const char* types[2] = {"Fork Join Response Time", "Fork Join Number of Customers"};
+        static const char* tags[2] = {"FJRespT", "FJQLen"};
+        for (std::size_t f : forks)
+            for (std::size_t r = 1; r <= sn_.nclasses; ++r) {
+                if (!keep_[r - 1]) continue;
+                bool visits = false;
+                for (std::size_t c = 0; c < sn_.inchain.size() && c < sn_.nodevisits.size(); ++c) {
+                    const std::vector<std::size_t>& ic = sn_.inchain[c];
+                    if (std::find(ic.begin(), ic.end(), r) == ic.end()) continue;
+                    visits = num_traits<T>::to_double(sn_.nodevisits[c](f - 1, r - 1)) > 0.0;
+                    break;
+                }
+                if (!visits) continue;
+                for (int k = 0; k < 2; ++k) {
+                    xml::Element& m = sim.add_child("measure");
+                    m.set_attr("alpha", jmt_sig2(1.0 - opt_.sim_conf_int));
+                    m.set_attr("name", std::string(tags[k]) + "_" + nname(f) + "_" + cname(r));
+                    m.set_attr("nodeType", "station");
+                    m.set_attr("precision", jmt_sig2(opt_.sim_max_rel_err));
+                    m.set_attr("referenceNode", nname(f));
+                    m.set_attr("referenceUserClass", cname(r));
+                    m.set_attr("type", types[k]);
+                    m.set_attr("verbose", "false");
+                }
+            }
     }
 
     void save_metric(xml::Element& sim, JmtMetricKind kind) {
@@ -1832,6 +1956,49 @@ private:
                 m.set_attr("type", jmt_metric_text(kind));
                 m.set_attr("verbose", "false");
             }
+    }
+
+    /** The `System Tardiness` measures of `saveMetrics.m`, one per exported class. */
+    void save_sys_tard_metrics(xml::Element& sim) {
+        for (std::size_t r = 1; r <= sn_.nclasses; ++r) {
+            if (!keep_[r - 1]) continue;
+            xml::Element& m = sim.add_child("measure");
+            m.set_attr("alpha", jmt_sig2(1.0 - opt_.sim_conf_int));
+            m.set_attr("name", "Performance_1");
+            m.set_attr("nodeType", "");
+            m.set_attr("precision", jmt_sig2(opt_.sim_max_rel_err));
+            m.set_attr("referenceNode", "");
+            m.set_attr("referenceUserClass", cname(r));
+            m.set_attr("type", jmt_metric_text(JmtMetricKind::SysTard));
+            m.set_attr("verbose", "false");
+        }
+    }
+
+    /**
+     * Port of `saveClassSoftDeadlines.m`: the `<classSoftDeadlines>` child of an
+     * EDD or EDF station's `<node>`, one `<softDeadline>` per exported class in
+     * `<userClass>` order (SimLoader parses them positionally into
+     * Queue.setSoftDeadlines). The deadline is RELATIVE to the arrival at the
+     * station, as SolverLDES reads it. A no-op at every other node, since no
+     * other put strategy reads the array.
+     */
+    void save_class_soft_deadlines(xml::Element& node, std::size_t ind) {
+        const std::size_t ist = sn_.nodes[ind - 1].station;
+        if (ist == 0) return;
+        const SchedStrategy sc = sn_.stations[ist - 1].sched;
+        if (sc != SchedStrategy::EDD && sc != SchedStrategy::EDF) return;
+        const std::string reason = jmt_deadline_refusal(sn_);
+        if (!reason.empty()) throw UnsupportedError(ErrorKind{"Structure"}, reason);
+        xml::Element& dl = node.add_child("classSoftDeadlines");
+        for (std::size_t r = 1; r <= sn_.nclasses; ++r) {
+            if (!keep_[r - 1]) continue;
+            // a class without a deadline here is not served at this station (refused
+            // above otherwise), so the engine never reads its slot
+            const double d = sn_.classes[r - 1].deadline;
+            char buf[64];
+            std::snprintf(buf, sizeof(buf), "%.12f", std::isfinite(d) ? d : 0.0);
+            dl.add_text_child("softDeadline", buf);
+        }
     }
 
     /** Port of `saveCacheHitRateMetrics`. */
@@ -1890,6 +2057,11 @@ private:
                 c.set_attr("source", nname(i));
                 c.set_attr("target", nname(j));
             }
+        for (const auto& pt : inhibitor_only_arcs()) {  // inhibitor arcs with no token flow
+            xml::Element& c = sim.add_child("connection");
+            c.set_attr("source", nname(pt.first));
+            c.set_attr("target", nname(pt.second));
+        }
     }
 
     /**
@@ -2101,7 +2273,10 @@ private:
      */
     void save_inhibiting_conditions(xml::Element& section, std::size_t ind) {
         const qn::TransitionParam<T>& tp = transparam(ind);
-        const std::vector<std::size_t> inputs = inputs_of(ind);
+        std::vector<std::size_t> inputs = inputs_of(ind);
+        for (const auto& pt : inhibitor_only_arcs())  // places that only inhibit this transition
+            if (pt.second == ind && std::find(inputs.begin(), inputs.end(), pt.first) == inputs.end())
+                inputs.push_back(pt.first);
         xml::Element& p =
             jmt_param(section, "jmt.engine.NetStrategies.TransitionUtilities.TransitionMatrix",
                       "inhibitingConditions", true);
@@ -2320,7 +2495,7 @@ private:
     void assert_class_cap_exportable(std::size_t ist, std::size_t r) const {
         const std::string sname = nname(sn_.station_to_node[ist - 1]);
         if (std::isfinite(sn_.classes[r - 1].population))
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"FiniteCapacity"},
                 "SolverJMT: station '" + sname + "' carries a finite capacity " +
                 jmt_int(sn_.classcap[ist - 1][r - 1]) + " for the closed class '" + cname(r) +
                 "'. LINE holds a blocked closed job at its upstream station, whereas JMT can "
@@ -2331,7 +2506,7 @@ private:
         const DropStrategy dr = sn_.droprule[ist - 1][r - 1];
         if (dr == DropStrategy::BAS || dr == DropStrategy::BBS || dr == DropStrategy::RSRD ||
             dr == DropStrategy::RETRIAL || dr == DropStrategy::RETRIAL_WITH_LIMIT)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"FiniteCapacity"},
                 "SolverJMT: station '" + sname + "' applies drop strategy '" + jmt_drop_text(dr) +
                 "' to class '" + cname(r) +
                 "' and also carries a finite capacity for it. JMT exports a per-class capacity "
@@ -2374,7 +2549,7 @@ private:
             for (std::size_t r = 1; r <= sn_.nclasses; ++r) {
                 if (!std::isfinite(con[ist - 1][r - 1])) continue;
                 assert_class_cap_exportable(ist, r);  // rejects the non-loss cases first
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"FiniteCapacity"},
                     "SolverJMT: station '" + nname(ind) +
                     "' has both LPS scheduling and a finite capacity for the open class '" +
                     cname(r) +
@@ -2404,7 +2579,7 @@ private:
                 for (std::size_t r = 1; r <= sn_.nclasses; ++r) {
                     if (!std::isfinite(con[ist - 1][r - 1])) continue;
                     if (members.size() > 1)
-                        throw UnsupportedError(
+                        throw UnsupportedError(ErrorKind{"Region"},
                             "SolverJMT: station '" + nname(sn_.station_to_node[ist - 1]) +
                             "' carries a finite capacity for class '" + cname(r) +
                             "' and also belongs to the multi-station region FCRegion" +
@@ -2414,7 +2589,7 @@ private:
                             "be expressed alongside it");
                     assert_class_cap_exportable(ist, r);
                     if (!(r <= rg.rule.size() && rg.rule[r - 1] == DropStrategy::DROP))
-                        throw UnsupportedError(
+                        throw UnsupportedError(ErrorKind{"Region"},
                             "SolverJMT: station '" + nname(sn_.station_to_node[ist - 1]) +
                             "' carries a finite capacity for class '" + cname(r) +
                             "' and also belongs to region FCRegion" +
@@ -2519,10 +2694,17 @@ private:
     /**
      * Port of `saveCacheStrategy`.
      *
-     * THE LIST-TO-LIST MATRIX IS DERIVED FROM THE POLICY, not from `accost`:
-     * LRU promotes an item one list up on a hit and the last list keeps it,
-     * every other policy keeps it where it is. That is what the reference
-     * emits, and JMT's own replacement object does the rest.
+     * THE LIST-TO-LIST MATRIX IS READ FROM THE ACCESS GRAPH (`accost`) FOR EVERY
+     * POLICY (`cache_jmt_promotion`), as the reference does since 2026-10-16. The
+     * old identity for every non-LRU policy pinned an RR or FIFO hit to its list,
+     * so RR(1,2) never promoted anything (JMT hit ratio 0.20 against CTMC 0.60).
+     * Each row is written as its CUMULATIVE distribution: JMT draws u ~ U(0,1)
+     * and takes the first list l2 with u < cell(l1,l2).
+     *
+     * FIFO AND SFIFO ARE EXACT IN JMT ONLY WHEN EVERY LIST AN ITEM CAN STAY IN HAS
+     * CAPACITY 1: JMT re-appends a hit item at the tail of the list it stays in
+     * (removeItemMode 0), which is LRU order, so FIFO on one list of capacity 2
+     * reads LRU's hit ratio exactly. Anything else is refused by name.
      *
      * SFIFO is exported as JMT's FIFO cache and every policy JMT has no object
      * for -- HLRU, CLIMB, QLRU -- is refused by name rather than falling back
@@ -2536,6 +2718,10 @@ private:
             throw InputError("SolverJMT: cache node '" + nname(ind) + "' carries no parameters");
         const qn::CacheParam<T>& cp = it->second;
         const std::size_t K = sn_.nclasses;
+        {
+            const std::string why = cache_refusal(ind);
+            if (!why.empty()) throw UnsupportedError(ErrorKind{"Cache"}, why);
+        }
 
         jmt_param_value(section, "java.lang.Integer", "maxItems",
                         jmt_int(static_cast<double>(cp.nitems)));
@@ -2548,19 +2734,27 @@ private:
         }
 
         const std::size_t nlev = cp.itemcap.size();
-        const bool lru = cp.replacestrat == lang::ReplacementStrategy::LRU;
+        std::vector<std::size_t> readers;  // 0-based classes that read this cache
+        for (std::size_t r = 0; r < K; ++r)
+            if ((r < cp.hitclass.size() && cp.hitclass[r] > 0) ||
+                (r < cp.missclass.size() && cp.missclass[r] > 0))
+                readers.push_back(r);
+        const std::vector<std::vector<double>> promo = cache_jmt_promotion(cp, nlev, readers, ind);
         xml::Element& mat = jmt_param(section, "java.lang.Object", "matrix", true);
-        for (std::size_t a = 1; a <= nlev; ++a) {
+        for (std::size_t a = 0; a < nlev; ++a) {
             xml::Element& row = mat.add_child("subParameter");
             row.set_attr("array", "true");
             row.set_attr("classPath", "java.lang.Float");
             row.set_attr("name", "row");
-            for (std::size_t b = 1; b <= nlev; ++b) {
-                const bool one = lru ? (a < nlev ? b == a + 1 : b == nlev) : a == b;
+            double cum = 0.0;
+            for (std::size_t b = 0; b < nlev; ++b) {
+                cum = std::min(cum + promo[a][b], 1.0);
                 xml::Element& cell = row.add_child("subParameter");
                 cell.set_attr("classPath", "java.lang.Float");
                 cell.set_attr("name", "cell");
-                cell.add_text_child("value", one ? "1.0" : "0.0");
+                char buf[32];
+                std::snprintf(buf, sizeof(buf), "%.12g", cum);
+                cell.add_text_child("value", buf);
             }
         }
 
@@ -2601,11 +2795,8 @@ private:
             case lang::ReplacementStrategy::RR:
                 policy = "jmt.engine.NetStrategies.CacheStrategies.RandomCache";
                 break;
-            default:
-                throw UnsupportedError(
-                    "SolverJMT: cache '" + nname(ind) +
-                    "' uses a replacement policy JMT has no cache object for (HLRU, CLIMB and "
-                    "QLRU); use SolverLDES, which simulates them directly");
+            default:  // HLRU, CLIMB, QLRU: cache_refusal raised it above
+                throw UnsupportedError(ErrorKind{"Cache"}, cache_refusal(ind));
         }
         xml::Element& rp = section.add_child("parameter");
         rp.set_attr("classPath", policy);
@@ -2634,17 +2825,175 @@ private:
                 jmt_scalar(sp, "java.lang.Integer", "numberOfElements",
                            jmt_int(static_cast<double>(kind.n)));
             } else if (reads && kind.type == lang::ProcessType::DISCRETESAMPLER) {
+                // Uniform is the one DiscreteSampler JMT reproduces exactly; cache_refusal refused any other pmf.
                 sp.set_attr("classPath", "jmt.engine.random.discrete.Uniform");
                 sp.set_attr("name", "popularity");
                 jmt_scalar(sp, "java.lang.Integer", "min", "1");
                 jmt_scalar(sp, "java.lang.Integer", "max",
                            jmt_int(static_cast<double>(kind.n == 0 ? cp.nitems : kind.n)));
+            } else if (reads) {  // neither Zipf nor uniform: cache_refusal raised it above
+                throw UnsupportedError(ErrorKind{"Cache"}, cache_refusal(ind));
             } else {
                 sp.set_attr("classPath", "jmt.engine.random.discrete.DiscreteDistribution");
                 sp.set_attr("name", "null");
                 sp.add_text_child("value", "null");
             }
         }
+    }
+
+    /**
+     * Port of `cacheJmtPromotionMatrix`: the list-to-list promotion pmf on a hit.
+     *
+     * `accost[v][k]` is (h+1)x(h+1), row 0 the miss insertion and row l the move of a
+     * hit in list l. JMT has ONE matrix for all classes and items, always inserts a miss
+     * into list 1 and cannot demote an item out of the cache, so a graph is exported only
+     * when it agrees across the reading classes and items and respects both. An absent
+     * graph is the linear chain l -> l+1, the last list keeping its item, for every policy
+     * (RR and FIFO swap the promoted item with a victim of the list above, JMT's
+     * removeItemMode 0). A zero row keeps the item where it is.
+     */
+    std::vector<std::vector<double>> cache_jmt_promotion(const qn::CacheParam<T>& cp,
+                                                         std::size_t h,
+                                                         const std::vector<std::size_t>& readers,
+                                                         std::size_t ind) const {
+        std::vector<std::vector<double>> P;
+        const std::string why = cache_jmt_promotion_reason(cp, h, readers, ind, P);
+        if (!why.empty()) throw UnsupportedError(ErrorKind{"Cache"}, why);
+        return P;
+    }
+
+  public:
+    /**
+     * Everything `save_cache_strategy` refuses for cache node `ind`, as a SENTENCE; empty when JMT
+     * reproduces the cache (MATLAB `jmtCachePromotion`, shared by `saveCacheStrategy` and
+     * `jmtMethodRefusal`).
+     *
+     * ONE PREDICATE, TWO CALLERS: the writer raises it, and `jmt::jmt_method_refusal` returns it through
+     * `jmt_cache_refusal`, so the supports check and findSolver refuse a FIFO list of capacity 2 that the
+     * writer would refuse at run time instead of offering `jmt.jsim` on it. Unlike MATLAB, this port
+     * keeps the popularity KIND on the struct (`CacheParam::preadkind`), so the popularity rules are
+     * visible to the gate as well.
+     */
+    std::string cache_refusal(std::size_t ind) const {
+        const auto it = sn_.nodeparam.find(ind);
+        if (it == sn_.nodeparam.end()) return "SolverJMT: cache node '" + nname(ind) + "' carries no parameters";
+        const qn::CacheParam<T>& cp = it->second;
+        const std::size_t K = sn_.nclasses;
+        if (cp.replacestrat != lang::ReplacementStrategy::LRU && cp.replacestrat != lang::ReplacementStrategy::FIFO &&
+            cp.replacestrat != lang::ReplacementStrategy::SFIFO && cp.replacestrat != lang::ReplacementStrategy::RR)
+            return "SolverJMT: cache '" + nname(ind) +
+                   "' uses a replacement policy JMT has no cache object for (HLRU, CLIMB and "
+                   "QLRU); use SolverLDES, which simulates them directly";
+        const std::size_t nlev = cp.itemcap.size();
+        std::vector<std::size_t> readers;  // 0-based classes that read this cache
+        for (std::size_t r = 0; r < K; ++r)
+            if ((r < cp.hitclass.size() && cp.hitclass[r] > 0) ||
+                (r < cp.missclass.size() && cp.missclass[r] > 0))
+                readers.push_back(r);
+        std::vector<std::vector<double>> promo;
+        {
+            const std::string why = cache_jmt_promotion_reason(cp, nlev, readers, ind, promo);
+            if (!why.empty()) return why;
+        }
+        if (cp.replacestrat == lang::ReplacementStrategy::FIFO ||
+            cp.replacestrat == lang::ReplacementStrategy::SFIFO) {
+            for (std::size_t l = 0; l < nlev; ++l) {
+                if (promo[l][l] > 0.0 && cp.itemcap[l] > 1)
+                    return "SolverJMT: cache '" + nname(ind) + "' uses " +
+                           std::string(cp.replacestrat == lang::ReplacementStrategy::SFIFO ? "SFIFO" : "FIFO") +
+                           " replacement, but JMT moves an item hit in list " + std::to_string(l + 1) +
+                           " (capacity " + std::to_string(cp.itemcap[l]) +
+                           ") to the tail of that list, which is LRU order: the simulation would solve a "
+                           "different policy. JMT is exact for FIFO only when every list an item can stay "
+                           "in has capacity 1. Use SSA, LDES or CTMC.";
+            }
+        }
+        // The popularity is PARAMETRIC in JMT, a Zipf exponent or a uniform range, never a pmf.
+        for (std::size_t r = 1; r <= K; ++r) {
+            const bool reads = r <= cp.pread.size() && !cp.pread[r - 1].empty();
+            if (!reads) continue;
+            const typename qn::CacheParam<T>::Popularity kind =
+                r <= cp.preadkind.size() ? cp.preadkind[r - 1] : typename qn::CacheParam<T>::Popularity();
+            if (kind.type == lang::ProcessType::ZIPF) continue;
+            if (kind.type == lang::ProcessType::DISCRETESAMPLER) {
+                const auto& pm = cp.pread[r - 1];
+                double psum = 0.0;
+                for (const auto& v : pm) psum += static_cast<double>(v);
+                for (const auto& v : pm)
+                    if (std::abs(static_cast<double>(v) / psum - 1.0 / static_cast<double>(pm.size())) > 1e-3)
+                        return "SolverJMT: cache '" + nname(ind) + "' gives class '" + cname(r) +
+                               "' a non-uniform DiscreteSampler popularity, which JMT cannot express: its Cache "
+                               "section takes a parametric popularity (Zipf or uniform) and has no empirical "
+                               "discrete form, so this would be exported as a uniform draw over all " +
+                               std::to_string(cp.nitems) + " items and solved as a different model. Use Zipf, "
+                               "a uniform popularity, or a solver other than JMT (SSA, LDES, CTMC, MVA, NC all take it).";
+                continue;
+            }
+            // A null popularity on a class that READS makes JMT abort mid-run ("Cannot find the
+            // corresponding DiscreteDistribution popularity"), and JMT has no generic empirical law.
+            return "SolverJMT: cache '" + nname(ind) + "' gives class '" + cname(r) +
+                   "' a popularity that is neither Zipf nor uniform; the JMT Cache section takes Zipf "
+                   "or a uniform popularity only. Use SSA, LDES, CTMC, MVA or NC.";
+        }
+        return std::string();
+    }
+
+  private:
+    /** `cache_jmt_promotion` returning its refusal as a sentence (empty when exportable), the matrix in `P`. */
+    std::string cache_jmt_promotion_reason(const qn::CacheParam<T>& cp, std::size_t h,
+                                           const std::vector<std::size_t>& readers, std::size_t ind,
+                                           std::vector<std::vector<double>>& P) const {
+        const double tol = 1e-8;  // GlobalConstants.FineTol
+        std::vector<std::vector<double>> ref;
+        for (const std::size_t r : readers) {
+            if (r >= cp.accost.size()) continue;
+            for (std::size_t k = 0; k < cp.nitems && k < cp.accost[r].size(); ++k) {
+                const Matrix<T>& M = cp.accost[r][k];
+                if (M.empty()) continue;
+                std::vector<std::vector<double>> dm(M.rows(), std::vector<double>(M.cols(), 0.0));
+                for (std::size_t a = 0; a < M.rows(); ++a)
+                    for (std::size_t b = 0; b < M.cols(); ++b) dm[a][b] = static_cast<double>(M(a, b));
+                if (ref.empty()) {
+                    ref = dm;
+                    continue;
+                }
+                bool same = dm.size() == ref.size() && dm[0].size() == ref[0].size();
+                for (std::size_t a = 0; same && a < dm.size(); ++a)
+                    for (std::size_t b = 0; same && b < dm[a].size(); ++b)
+                        if (std::abs(dm[a][b] - ref[a][b]) > tol) same = false;
+                if (!same)
+                    return "SolverJMT: cache '" + nname(ind) + "' has an access graph that differs across "
+                           "classes or items; the JMT Cache section takes one list-promotion matrix for all "
+                           "of them. Use SSA, LDES or CTMC.";
+            }
+        }
+        P.assign(h, std::vector<double>(h, 0.0));
+        if (ref.empty()) {
+            for (std::size_t l = 0; l < h; ++l) P[l][std::min(l + 1, h - 1)] = 1.0;
+            return std::string();
+        }
+        if (ref.size() != h + 1 || ref[0].size() != h + 1)
+            return "SolverJMT: cache '" + nname(ind) + "' has a " + std::to_string(ref.size()) + "x" +
+                   std::to_string(ref[0].size()) + " access graph for " + std::to_string(h) +
+                   " lists; expected " + std::to_string(h + 1) + "x" + std::to_string(h + 1) + ".";
+        double ins_sum = 0.0;
+        for (std::size_t b = 1; b <= h; ++b) ins_sum += ref[0][b];
+        if (ref[0][0] > 0.0 || std::abs(ins_sum - 1.0) > tol || std::abs(ref[0][1] - 1.0) > tol)
+            return "SolverJMT: cache '" + nname(ind) + "' inserts a missed item somewhere other than "
+                   "list 1; JMT always inserts a miss into the first list. Use SSA, LDES or CTMC.";
+        for (std::size_t l = 1; l <= h; ++l) {
+            if (ref[l][0] > 0.0)
+                return "SolverJMT: cache '" + nname(ind) + "' demotes a hit in list " + std::to_string(l) +
+                       " out of the cache; the JMT Cache section has no such move. Use SSA, LDES or CTMC.";
+            double tot = 0.0;
+            for (std::size_t b = 1; b <= h; ++b) tot += ref[l][b];
+            if (tot <= 0.0) {
+                P[l - 1][l - 1] = 1.0;
+            } else {
+                for (std::size_t b = 1; b <= h; ++b) P[l - 1][b - 1] = ref[l][b] / tot;
+            }
+        }
+        return std::string();
     }
 
     // -- impatience, retrials and switchover --------------------------------
@@ -2869,6 +3218,25 @@ template <class T>
 std::string jmt_buffer_capacity_refusal(const qn::NetworkStruct<T>& sn, bool jmva_engine) {
     JmtWriter<T> w(sn, JmtWriteOptions());
     return w.buffer_capacity_refusal(jmva_engine);
+}
+
+/**
+ * `JmtWriter::cache_refusal` over every Cache node, without a document: the writer's own cache verdict, for the
+ * gate in `jmt::jmt_method_refusal`; empty when every cache is exportable.
+ */
+template <class T>
+std::string jmt_cache_refusal(const qn::NetworkStruct<T>& sn) {
+    bool any = false;
+    for (const auto& nd : sn.nodes)
+        if (nd.nodetype == qn::NodeType::Cache) any = true;
+    if (!any) return std::string();
+    JmtWriter<T> w(sn, JmtWriteOptions());
+    for (std::size_t ind = 1; ind <= sn.nodes.size(); ++ind) {
+        if (sn.nodes[ind - 1].nodetype != qn::NodeType::Cache) continue;
+        const std::string why = w.cache_refusal(ind);
+        if (!why.empty()) return why;
+    }
+    return std::string();
 }
 
 }  // namespace io

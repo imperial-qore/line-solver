@@ -233,7 +233,7 @@ private:
     void init() {
         mam_backend = (opt.stage_solver == "mam");
         if (!mam_backend && opt.stage_solver != "ctmc")
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Option"},
                 "SolverENV statevec: stage solver '" + opt.stage_solver +
                 "' is not available; the state-vector coupling needs an EXPLICIT generator over a "
                 "state space it can propagate a distribution across, which SolverCTMC exposes by "
@@ -252,6 +252,8 @@ private:
             "the state-vector coupling propagates a joint distribution over ONE stage "
             "generator, which a layered model does not have -- it decomposes into a network "
             "per layer");
+        envObj.refuse_semi_markov("statevec");
+        envObj.refuse_absorbing("statevec");
         envObj.init();
         const std::size_t E = envObj.nstages();
         M = envObj.stage(0).model.nstations;
@@ -285,7 +287,7 @@ private:
         dvals.assign(E, 0.0);
         if (det_sojourn)
             for (std::size_t e = 0; e < E; ++e)
-                dvals[e] = std::max(mam::map_mean(envObj.hold_time[e].map()),
+                dvals[e] = std::max(envObj.hold_time_mean(e),
                                     std::numeric_limits<double>::epsilon());
     }
 
@@ -457,7 +459,7 @@ private:
         // General phase-type sojourn: the transient on the integrator's own
         // adaptive grid, averaged against the transition and holding-time CDFs.
         if constexpr (!num_traits<T>::has_transcendental) {
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Arithmetic"},
                 "SolverENV statevec: a non-exponential environment sojourn needs the transient "
                 "pi0 exp(Qt) from ctmc_transient, which is an adaptive approximation governed by "
                 "a tolerance and has no exact value in rational arithmetic; rerun with "
@@ -711,7 +713,7 @@ private:
     static void time_average(const std::vector<T>& pi0, const Matrix<T>& Q, double d,
                              std::vector<T>& avg, std::vector<T>& ex) {
         if constexpr (!num_traits<T>::has_transcendental) {
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Arithmetic"},
                 "SolverENV statevec: a deterministic sojourn needs ctmc_timeaverage, whose "
                 "uniformization carries Poisson weights exp(-qt) that are not rational; rerun "
                 "with --arith double");

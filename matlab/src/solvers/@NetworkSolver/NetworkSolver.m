@@ -78,7 +78,7 @@ classdef NetworkSolver < Solver
             % validates inputs, sets options, and prepares performance metric handles.
             self@Solver(model, name);
             if isempty(model)
-                line_error(mfilename,'The model supplied in input is empty');
+                line_error('LINE:input:Model', mfilename,'The model supplied in input is empty');
             end
             if nargin>=3 %exist('options','var'),
                 self.setOptions(options);
@@ -107,7 +107,7 @@ classdef NetworkSolver < Solver
             % Guard for the average-metric entry points: a solver built from a
             % MarkovProcess or a MarkovChain has no stations and no classes.
             if isa(self.model,'MarkovProcess') || isa(self.model,'MarkovChain')
-                line_error(mfilename,['%s requires a Network model. This solver was built from a %s, ', ...
+                line_error('LINE:unsupported:Structure', mfilename,['%s requires a Network model. This solver was built from a %s, ', ...
                     'which has no stations or classes: use getProbSys, getGenerator, getStateSpace, ', ...
                     'getTranProbSys or sampleSys instead.'], callerName, class(self.model));
             end
@@ -244,9 +244,18 @@ classdef NetworkSolver < Solver
                 % left to find the new solver on their own.
                 moved = self.unsupportedMethodReason(options.method);
                 if ~isempty(moved)
-                    line_error(mfilename, moved);
+                    line_error('LINE:unsupported:Method', mfilename, moved);
                 end
-                line_error(mfilename,sprintf('The ''%s'' method is unsupported by this solver.\n',options.method));
+                % a registered name dropped for THIS model is not an unknown name: say why it does not apply
+                regName = regexprep(getName(self), '^Solver', '');
+                if any(strcmp(regName, lineMethodRegistry())) && any(strcmp(options.method, lineMethodRegistry(regName)))
+                    [okm, why] = self.supportsModelMethod(options.method);
+                    if okm || isempty(why)
+                        why = 'listValidMethods names the methods that do.';
+                    end
+                    line_error('LINE:unsupported:Method', mfilename, sprintf('The ''%s'' method does not apply to this model. %s', options.method, why));
+                end
+                line_error('LINE:unsupported:Method', mfilename,sprintf('The ''%s'' method is unsupported by this solver.\n',options.method));
             end
             % opened only once the method name is known to be valid, so that
             % resolveMethod is never called on a name this solver rejects
@@ -254,10 +263,11 @@ classdef NetworkSolver < Solver
             verboseGuard = [GlobalConstants.pushVerbose(options.verbose), consoleGuard];
             [bool, reason, method] = self.supportsResolvedMethod(options);
             if ~bool
+                errId = self.unsupportedRefusalId(method, reason);
                 if strcmp(method, options.method)
-                    line_error(mfilename, sprintf('This model contains features not supported by the solver. %s', reason));
+                    line_error(errId, mfilename, sprintf('This model contains features not supported by the solver. %s', reason));
                 else
-                    line_error(mfilename, sprintf('This model contains features not supported by the solver''s ''%s'' method. %s', method, reason));
+                    line_error(errId, mfilename, sprintf('This model contains features not supported by the solver''s ''%s'' method. %s', method, reason));
                 end
             end
         end
@@ -396,6 +406,29 @@ classdef NetworkSolver < Solver
             % MAP-fed fork-join that the run, resolving to rqna, refused.
             method = self.resolveMethod(options);
             [bool, reason] = self.supportsModelMethod(method);
+        end
+
+        function errId = unsupportedRefusalId(self, method, reason)
+            % ERRID = UNSUPPORTEDREFUSALID(METHOD, REASON)
+            %
+            % The id the feature gate throws when the model is refused for
+            % METHOD: 'LINE:unsupported:<first unsupported feature>' in
+            % SolverFeatureSet.fields order, or 'LINE:unsupported:Structure'
+            % for a structural refusal that names no feature. REASON is the
+            % gate's refusal sentence ('' when it has none).
+            if nargin < 3
+                reason = '';
+            end
+            featSupported = [];
+            featUsed = [];
+            if isa(self.model, 'MNetwork')
+                featSupported = self.getMethodFeatureSet(method);
+                if isempty(featSupported)
+                    [~, featSupported] = self.supports(self.model);
+                end
+                featUsed = self.model.getUsedLangFeatures();
+            end
+            errId = SolverFeatureSet.refusalId(featSupported, featUsed, reason);
         end
 
         function method = resolveMethod(self, options)
@@ -638,7 +671,7 @@ classdef NetworkSolver < Solver
         [QN,UN,RN,TN,AN,WN]       = getAvg(self,Q,U,R,T,A,W);
         [QN,UN,RN,TN,AN,WN]       = getAvgNode(self,Q,U,R,T,A,W);
 
-        [AvgTable,QT,UT,RT,WT,AT,TT] = getAvgTable(self,Q,U,R,T,A,keepDisabled);
+        [AvgTable,QT,UT,RT,WT,AT,TT] = getAvgTable(self,Q,U,R,T,A,W,keepDisabled);
 
         [AvgTable,QT] = getAvgQLenTable(self,Q,keepDisabled);
         [AvgTable,UT] = getAvgUtilTable(self,U,keepDisabled);
@@ -718,11 +751,7 @@ classdef NetworkSolver < Solver
             end
             if getOptions(self).verbose
                 % with the console on this line is held until after DONE
-                try
-                    solvername = erase(self.result.solver,'Solver');
-                catch
-                    solvername = self.result.solver(7:end);
-                end
+                solvername = erase(self.result.solver,'Solver');
                 mtype = line_method_type(solvername, self.result.Avg.method);
                 if isnan(iter) || iter==1 || strcmp(solvername,'LDES') || strcmp(solvername,'SSA')
                     LineConsole.deferPrint('%s analysis [method: %s; type: %s; lang: %s; env: %s] completed in %fs.',solvername,self.result.Avg.method,mtype,self.options.lang,version("-release"),runtime);
@@ -817,35 +846,35 @@ classdef NetworkSolver < Solver
             % [LNORMCONST] = GETPROBNORMCONST()
 
             % Return normalizing constant of state probabilities
-            line_error(mfilename,sprintf('getProbNormConstAggr is not supported by %s',class(self)));
+            line_error('LINE:unsupported:Analysis', mfilename,sprintf('getProbNormConstAggr is not supported by %s',class(self)));
         end
 
         function Pstate = getProb(self, node, state)
             % PSTATE = GETPROBSTATE(NODE, STATE)
 
             % Return marginal state probability for station ist state
-            line_error(mfilename,sprintf('getProb is not supported by %s',class(self)));
+            line_error('LINE:unsupported:Analysis', mfilename,sprintf('getProb is not supported by %s',class(self)));
         end
 
         function Psysstate = getProbSys(self)
             % PSYSSTATE = GETPROBSYSSTATE()
 
             % Return joint state probability
-            line_error(mfilename,sprintf('getProbSys is not supported by %s',class(self)));
+            line_error('LINE:unsupported:Analysis', mfilename,sprintf('getProbSys is not supported by %s',class(self)));
         end
 
         function Pnir = getProbAggr(self, node, state_a)
             % PNIR = GETPROBSTATEAGGR(NODE, STATE_A)
 
             % Return marginal state probability for station ist state
-            line_error(mfilename,sprintf('getProbAggr is not supported by %s',class(self)));
+            line_error('LINE:unsupported:Analysis', mfilename,sprintf('getProbAggr is not supported by %s',class(self)));
         end
 
         function Pnjoint = getProbSysAggr(self)
             % PNJOINT = GETPROBSYSSTATEAGGR()
 
             % Return joint state probability
-            line_error(mfilename,sprintf('getProbSysAggr is not supported by %s',class(self)));
+            line_error('LINE:unsupported:Analysis', mfilename,sprintf('getProbSysAggr is not supported by %s',class(self)));
         end
 
         function [Pn, lPn] = getProbSysMarg(self, nvec, engine) %#ok<STOUT,INUSD>
@@ -855,7 +884,7 @@ classdef NetworkSolver < Solver
             % lengths, all classes summed out. Unlike getProbSysAggr this is
             % not a product form: it sums the per-class joint over every table
             % with these row sums, which SolverNC does through a permanent.
-            line_error(mfilename,sprintf('getProbSysMarg is not supported by %s',class(self)));
+            line_error('LINE:unsupported:Analysis', mfilename,sprintf('getProbSysMarg is not supported by %s',class(self)));
         end
 
         function Pmarg = getProbMarg(self, node, jobclass, state_m)
@@ -864,35 +893,35 @@ classdef NetworkSolver < Solver
             % Return marginalized state probability for station and class
             % This computes probabilities marginalized on a given class, in contrast to
             % getProbAggr which aggregates over all classes.
-            line_error(mfilename,sprintf('getProbMarg is not supported by %s',class(self)));
+            line_error('LINE:unsupported:Analysis', mfilename,sprintf('getProbMarg is not supported by %s',class(self)));
         end
 
         function tstate = sample(self, node, numEvents)
             % TSTATE = SAMPLE(NODE, numEvents)
 
             % Return marginal state probability for station ist state
-            line_error(mfilename,sprintf('sample is not supported by %s',class(self)));
+            line_error('LINE:unsupported:Analysis', mfilename,sprintf('sample is not supported by %s',class(self)));
         end
 
         function tstate = sampleAggr(self, node, numEvents)
             % TSTATE = SAMPLEAGGR(NODE, numEvents)
 
             % Return marginal state probability for station ist state
-            line_error(mfilename,sprintf('sampleAggr is not supported by %s',class(self)));
+            line_error('LINE:unsupported:Analysis', mfilename,sprintf('sampleAggr is not supported by %s',class(self)));
         end
 
         function tstate = sampleSys(self, numEvents)
             % TSTATE = SAMPLESYS(numEvents)
 
             % Return joint state probability
-            line_error(mfilename,sprintf('sampleSys is not supported by %s',class(self)));
+            line_error('LINE:unsupported:Analysis', mfilename,sprintf('sampleSys is not supported by %s',class(self)));
         end
 
         function tstate = sampleSysAggr(self, numEvents)
             % TSTATE = SAMPLESYSAGGR(numEvents)
 
             % Return joint state probability
-            line_error(mfilename,sprintf('sampleSysAggr is not supported by %s',class(self)));
+            line_error('LINE:unsupported:Analysis', mfilename,sprintf('sampleSysAggr is not supported by %s',class(self)));
         end
 
         function RD = getCdfRespT(self, R)
@@ -937,21 +966,21 @@ classdef NetworkSolver < Solver
             % RD = GETTRANCDFRESPT(R)
 
             % Return cumulative distribution of response times during transient
-            line_error(mfilename,sprintf('getTranCdfRespT is not supported by %s',class(self)));
+            line_error('LINE:unsupported:Analysis', mfilename,sprintf('getTranCdfRespT is not supported by %s',class(self)));
         end
 
         function RD = getCdfPassT(self, R)
             % RD = GETCDFPASST(R)
 
             % Return cumulative distribution of passage times at steady-state
-            line_error(mfilename,sprintf('getCdfPassT is not supported by %s',class(self)));
+            line_error('LINE:unsupported:Analysis', mfilename,sprintf('getCdfPassT is not supported by %s',class(self)));
         end
 
         function RD = getTranCdfPassT(self, R)
             % RD = GETTRANCDFPASST(R)
 
             % Return cumulative distribution of passage times during transient
-            line_error(mfilename,sprintf('getTranCdfPassT is not supported by %s',class(self)));
+            line_error('LINE:unsupported:Analysis', mfilename,sprintf('getTranCdfPassT is not supported by %s',class(self)));
         end
         
         % Aliases for getAvg* methods
@@ -1273,6 +1302,18 @@ classdef NetworkSolver < Solver
         function varargout = getAvgRegionLossT(self, varargin)
             % GETAVGREGIONLOSST Alias for getAvgRegionLossTable
             [varargout{1:nargout}] = self.getAvgRegionLossTable(varargin{:});
+        end
+        function varargout = fjAvgT(self, varargin)
+            % FJAVGT Alias for getAvgFJTable
+            [varargout{1:nargout}] = self.getAvgFJTable(varargin{:});
+        end
+        function varargout = aFJT(self, varargin)
+            % AFJT Alias for getAvgFJTable
+            [varargout{1:nargout}] = self.getAvgFJTable(varargin{:});
+        end
+        function varargout = getAvgFJT(self, varargin)
+            % GETAVGFJT Alias for getAvgFJTable
+            [varargout{1:nargout}] = self.getAvgFJTable(varargin{:});
         end
 
         % Aliases for get*Handles methods

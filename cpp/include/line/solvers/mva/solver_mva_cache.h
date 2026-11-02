@@ -147,7 +147,7 @@ CacheResult<T> solver_mva_cache_analyzer(const qn::NetworkStruct<T>& L, const Mv
             method = "exact";
         } else {
             if constexpr (!num_traits<T>::has_transcendental) {
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Arithmetic"},
                     "solver_mva_cache_analyzer: the RR/FIFO fixed-point approximation stops on a "
                     "tolerance and needs a transcendental T; use method 'exact' under Rational");
             } else {
@@ -162,7 +162,7 @@ CacheResult<T> solver_mva_cache_analyzer(const qn::NetworkStruct<T>& L, const Mv
         // the reference's cache_ttl_lrum_map branch, which is not reachable
         // here, so a plain rate stream is the only case.
         if constexpr (!num_traits<T>::has_transcendental) {
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Arithmetic"},
                 "solver_mva_cache_analyzer: the LRU / h-LRU characteristic-time approximation "
                 "solves a fixed point on a tolerance and needs a transcendental T");
         } else {
@@ -194,13 +194,13 @@ CacheResult<T> solver_mva_cache_analyzer(const qn::NetworkStruct<T>& L, const Mv
                 for (std::size_t l = 0; l < ch.itemcap.size(); ++l)
                     mT[l] = num_traits<T>::from_int(ch.itemcap[l]);
                 pij = cache::cache_ttl_lrua(
-                    iso.lambda_cache[0], iso.Rcost[0], mT,
+                    iso.lambda_cache, iso.Rcost, mT,
                     num_traits<T>::from_double(lang::GlobalConstants::FineTol));
                 method = "ttl";
             }
         }
     } else {
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Cache"},
             "solver_mva_cache_analyzer: replacement policy " +
             std::to_string(static_cast<int>(ch.replacestrat)) +
             " has no MVA cache analyzer; RR, FIFO, LRU and h-LRU are supported");

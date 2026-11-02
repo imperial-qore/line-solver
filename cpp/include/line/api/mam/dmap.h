@@ -139,7 +139,7 @@ std::vector<T> dmap_moment(const Dmap<T>& d, const std::vector<unsigned>& orders
                          num_traits<T>::from_int(6) * alAe + m1;
                 break;
             default:
-                throw InputError("dmap_moment: raw moments of order > 3 are not implemented");
+                throw UnsupportedError(ErrorKind{"MomentOrder"}, "dmap_moment: raw moments of order > 3 are not implemented");
         }
     }
     return out;

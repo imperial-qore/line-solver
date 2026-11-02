@@ -8,7 +8,7 @@
  % @brief Builds a MAP approximation of the departure process for a MAP/MAP/1 PS queue
  %
  % @details
- % This function constructs a finite-state MAP {D0, D1} representation of the
+ % Constructs a finite-state MAP {D0, D1} representation of the
  % departure process from a MAP/MAP/1 queue with Processor Sharing (PS)
  % discipline, using ETAQA truncation at QBD level n.
  %

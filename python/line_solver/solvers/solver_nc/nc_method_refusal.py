@@ -72,42 +72,39 @@ def nc_is_lossn_model(sn):
     """
     if sn is None:
         return False, False
-    try:
-        from ...api.sn.predicates import sn_has_closed_classes
-        if int(getattr(sn, 'nregions', 0) or 0) != 1:
-            return False, False
-        if sn_has_closed_classes(sn):
-            return False, False
-        region = getattr(sn, 'region', None)
-        if region is None or len(region) == 0 or region[0] is None:
-            return False, False
-        region_matrix = np.asarray(region[0], dtype=float)
-        K = int(sn.nclasses)
-        members = []
-        for i in range(int(sn.nstations)):
-            per_class = bool(np.any(region_matrix[i, :K] >= 0))
-            aggregate = bool(region_matrix[i, K] >= 0) if region_matrix.shape[1] > K else False
-            if per_class or aggregate:
-                members.append(i)
-        if len(members) != 1 or not np.isinf(np.asarray(sn.nservers, dtype=float).flatten()[members[0]]):
-            return False, False
-        rule = getattr(sn, 'regionrule', None)
-        if rule is None:
-            return False, True
-        rule = np.asarray(rule, dtype=float)
-        # ALL classes, not merely one: a region that discards one class and holds
-        # another back is a mixed system whose blocked class occupies the region
-        # while it waits, so the per-class loss probabilities the Erlang fixed
-        # point returns would not be the ones the model implies.
-        for r in range(K):
-            if rule[0, r] != float(DropStrategy.DROP):
-                return False, True
-        return True, True
-    except Exception:
+    from ...api.sn.predicates import sn_has_closed_classes
+    if int(getattr(sn, 'nregions', 0) or 0) != 1:
         return False, False
+    if sn_has_closed_classes(sn):
+        return False, False
+    region = getattr(sn, 'region', None)
+    if region is None or len(region) == 0 or region[0] is None:
+        return False, False
+    region_matrix = np.asarray(region[0], dtype=float)
+    K = int(sn.nclasses)
+    members = []
+    for i in range(int(sn.nstations)):
+        per_class = bool(np.any(region_matrix[i, :K] >= 0))
+        aggregate = bool(region_matrix[i, K] >= 0) if region_matrix.shape[1] > K else False
+        if per_class or aggregate:
+            members.append(i)
+    if len(members) != 1 or not np.isinf(np.asarray(sn.nservers, dtype=float).flatten()[members[0]]):
+        return False, False
+    rule = getattr(sn, 'regionrule', None)
+    if rule is None:
+        return False, True
+    rule = np.asarray(rule, dtype=float)
+    # ALL classes, not merely one: a region that discards one class and holds
+    # another back is a mixed system whose blocked class occupies the region
+    # while it waits, so the per-class loss probabilities the Erlang fixed
+    # point returns would not be the ones the model implies.
+    for r in range(K):
+        if rule[0, r] != float(DropStrategy.DROP):
+            return False, True
+    return True, True
 
 
-def nc_is_normal_usage(sn) -> bool:
+def nc_is_normal_usage(sn, form='lattice') -> bool:
     """Is the closed model in NORMAL USAGE, the domain of the Mitra-McKenna
     PANACEA asymptotic expansion (J. ACM 33(3), 1986)?
 
@@ -126,7 +123,16 @@ def nc_is_normal_usage(sn) -> bool:
     server, min(n, c) for a finite multiserver (the conversion runAnalyzer
     performs on the 'panald' arm), and the declared lldscaling row when the
     model sets one. An infinite server is a think station and feeds Ztot.
+
+    ``form`` selects which of the two shapes the demands take on the way to the
+    expansion. 'lattice' (default) is the load-dependent one above, what
+    pfqn_panaceald receives. 'seidmann' is the load-INDEPENDENT one of the
+    'pana' arm of pfqn_nc, which solver_nc reaches through Seidmann's
+    approximation: a c-server centre enters as demand L/c with mu_i(n) = 1 and
+    its remainder L(c-1)/c is added to the think demand, so a multiserver model
+    may be in normal usage in one form and not in the other.
     """
+    seidmann = form == 'seidmann'
     if sn is None:
         return True
     njobs = np.asarray(sn.njobs, dtype=float).flatten()
@@ -145,10 +151,10 @@ def nc_is_normal_usage(sn) -> bool:
     M = int(sn.nstations)
     nservers = np.asarray(sn.nservers, dtype=float).flatten()
     lld = sn.lldscaling
-    if lld is None or np.size(lld) == 0:
+    if seidmann or lld is None or np.size(lld) == 0:
         lld = np.ones((M, Nt))
         for i in range(M):
-            if np.isfinite(nservers[i]) and nservers[i] > 1:
+            if not seidmann and np.isfinite(nservers[i]) and nservers[i] > 1:
                 lld[i, :] = np.minimum(np.arange(1, Nt + 1), nservers[i])
     else:
         lld = np.asarray(lld, dtype=float)
@@ -158,12 +164,19 @@ def nc_is_normal_usage(sn) -> bool:
 
     is_is = np.isinf(nservers[:M])
     Ztot = np.sum(Lchain[is_is, :], axis=0) if np.any(is_is) else np.zeros(Lchain.shape[1])
+    Lq = Lchain[~is_is, :].copy()
+    if seidmann:
+        # Seidmann's split, as solver_nc builds Lms and Zms before pfqn_nc
+        cq = nservers[:M][~is_is]
+        for i in range(cq.size):
+            if np.isfinite(cq[i]) and cq[i] > 1:
+                Ztot = Ztot + Lq[i, :] * (cq[i] - 1) / cq[i]
+                Lq[i, :] = Lq[i, :] / cq[i]
     if np.any((Nchain > 0) & (Ztot <= 0)):
         # no think station on the route of a populated chain: the expansion
         # parameter rho_j0 is undefined
         return False
 
-    Lq = Lchain[~is_is, :]
     if Lq.shape[0] == 0:
         return True  # no queueing centre: the delay-only constant is exact
     muq = lld[~is_is, :Nt]
@@ -313,12 +326,41 @@ def nc_method_refusal(sn, method, options=None, for_report=True) -> str:
     # -- caches ------------------------------------------------------------
     # 'rayint' and 'spm' both name the SPM saddle point of a cache (and, on a
     # retrieval model, the ray/WKB delayed-hit expansion), so they are
-    # admissible here and nowhere else.
+    # admissible here and nowhere else. Three cache routes, three name sets
+    # (mirrors matlab/src/solvers/NC/nc_method_refusal.m):
+    #   Source-Cache-Sink     solver_nc_cache_analyzer switches on exact / sampling
+    #                         and sends EVERY other name to the SPM saddle point;
+    #   open retrieval cache  solver_nc_retrieval_analyzer reads 'rayint' and
+    #                         answers every other name with the exact recurrences;
+    #   cache-queueing        da_cacheqn takes exact or SPM for the cache and hands
+    #                         the name to the network solve, where pfqn_nc has no
+    #                         arm for 'rayint'/'spm' and raises on a closed chain.
+    # cache_prob_erec, which 'exact' uses on the first and the third, is exact for
+    # the exchangeable (RR/FIFO) family only.
     if _has_nodetype(sn, NodeType.CACHE):
-        if m == 'exact' and _is_noreentrant_cache(sn):
-            ci = int(np.flatnonzero(_nodetypes(sn) == int(NodeType.CACHE))[0])
-            nodeparam = getattr(sn, 'nodeparam', None)
+        ci = int(np.flatnonzero(_nodetypes(sn) == int(NodeType.CACHE))[0])
+        nodeparam = getattr(sn, 'nodeparam', None)
+        if isinstance(nodeparam, dict):
+            ch = nodeparam.get(ci)
+        else:
             ch = nodeparam[ci] if nodeparam is not None and len(nodeparam) > ci else None
+        has_retrieval = int(_param(ch, 'retrieval_system_capacity', 0) or 0) > 0
+        if _is_noreentrant_cache(sn):
+            if m not in ('default', 'exact', 'sampling', 'rayint', 'spm'):
+                return ("SolverNC: Method '%s' has no route on a Source-Cache-Sink model: "
+                        "solver_nc_cache_analyzer would answer it with the SPM saddle point under that "
+                        "name. Use 'default' (or 'spm'/'rayint'), 'exact' or 'sampling'." % method)
+        elif has_retrieval and _has_nodetype(sn, NodeType.SOURCE):
+            if m not in ('default', 'exact', 'rayint'):
+                return ("SolverNC: Method '%s' has no route on a delayed-hit retrieval cache: "
+                        "solver_nc_retrieval_analyzer would answer it with the exact recurrences under "
+                        "that name. Use 'default', 'exact' or 'rayint'." % method)
+        elif m in ('rayint', 'spm') and int(getattr(sn, 'nclosedjobs', 0) or 0) > 0:
+            return ("SolverNC: Method '%s' names the SPM saddle point of an isolated cache; on an "
+                    "integrated cache-queueing model the name is handed to the network solve, where "
+                    "pfqn_nc has no arm for it. Use 'default' (SPM cache, default network) or 'exact'."
+                    % method)
+        if m == 'exact' and not has_retrieval:
             rs = _param(ch, 'replacestrat', _param(ch, 'replacement', None))
             # cache_prob_erec is exact for the exchangeable (RR/FIFO) family
             # only; anything else has to take the approximate route.
@@ -351,11 +393,8 @@ def nc_method_refusal(sn, method, options=None, for_report=True) -> str:
     # -- single-station M/M/1/K with tail drop -----------------------------
     # Answered exactly by the probability-based qsys_mm1k_loss branch, which
     # reads no method name at all, so no method name gate below applies to it.
-    try:
-        if sn_is_mm1k_loss(sn):
-            return ''
-    except Exception:
-        pass
+    if sn_is_mm1k_loss(sn):
+        return ''
 
     # -- loss networks and finite capacity regions -------------------------
     is_lossn, has_lossn_shape = nc_is_lossn_model(sn)
@@ -375,7 +414,7 @@ def nc_method_refusal(sn, method, options=None, for_report=True) -> str:
         # NC does not enforce an aggregate region limit on queueing stations;
         # refuse rather than silently return the unconstrained answer.
         return ("SolverNC: this model uses a Finite Capacity Region (addRegion) on queueing "
-                "stations, which is not supported by SolverNC. Use SolverJMT, or setCapacity for "
+                "stations, which is not supported by SolverNC. Use SolverCTMC, SolverSSA, SolverLDES or SolverJMT, or setCapacity for "
                 "a single-station limit.")
 
     # -- class- and joint-dependent rates: closed only -----------------------
@@ -434,13 +473,25 @@ def nc_method_refusal(sn, method, options=None, for_report=True) -> str:
                 reason = ("Method 'pana' reaches the load-dependent kernel on this model, "
                           "where pfqn_ncld evaluates it as 'panald'. " + reason)
             return reason
+        # Off the lattice 'pana' is gated for the REPORT ONLY, like 'mmint2':
+        # pfqn_panacea returns NaN outside normal usage and pfqn_nc answers with
+        # an empty constant, so the run renders an empty table under that name.
+        # The question is asked in the Seidmann form solver_nc hands pfqn_nc.
+        if (for_report and not diverted_to_conv and not reaches_ld_kernel
+                and not nc_is_normal_usage(sn, 'seidmann')):
+            return ("The model is not in normal usage, so the 'pana' asymptotic expansion "
+                    "does not apply (pfqn_panacea returns NaN and the analyzer an empty table). "
+                    "Use 'exact', 'clw' or 'default' instead.")
 
     # -- the single-queueing-station recursions ------------------------------
     # Two families are stated for a model with a delay and ONE queueing station,
     # and neither can say so with a feature name: it is a COUNT, and a feature
     # set has no arithmetic. pfqn_nc states it for 'mmint2'/'gleint' in those
     # words and pfqn_comomrm_ld raises 'The solver accepts at most a single
-    # queueing station.'
+    # queueing station.' 'comom' is the same recursion at fixed rates: pfqn_nc
+    # raises for it on a multiclass model with more than one queue, and on a
+    # single-class one the queue-length step augments the model with an auxiliary
+    # class and raises there, so the rule is the station count alone.
     #
     # The count is taken over the CLOSED chains only, and the rule is inactive
     # without a closed population, because pfqn_nc answers an open network with
@@ -451,13 +502,18 @@ def nc_method_refusal(sn, method, options=None, for_report=True) -> str:
     # with an empty constant and the caller renders a table of zeros, which is a
     # pair the report must not offer and a run the reference nonetheless
     # performs. See for_report above.
-    if m == 'comomld' or (for_report and m in ('mmint2', 'gleint')):
+    if m in ('comom', 'comomld') or (for_report and m in ('mmint2', 'gleint')):
         nq = _closed_queueing_stations(sn)
         if nq > 1:
             if m == 'comomld':
                 return ("SolverNC: method 'comomld' is the load-dependent CoMoM recursion, and "
                         "pfqn_comomrm_ld accepts at most a single queueing station; this model "
                         "has %d." % nq)
+            if m == 'comom':
+                return ("SolverNC: method 'comom' is the CoMoM recursion of pfqn_comomrm, which "
+                        "accepts at most a single queueing station; this model has %d. Use "
+                        "'default' or 'ca' for an exact normalizing constant, or SolverJMT with "
+                        "method 'jmva.recal'." % nq)
             return ("SolverNC: the '%s' method requires a model with a delay and a single "
                     "queueing station; this model has %d." % (method, nq))
 
@@ -469,6 +525,12 @@ def nc_method_refusal(sn, method, options=None, for_report=True) -> str:
         if multiserver and np.any(np.isinf(njobs)):
             return ("SolverNC: NC solver cannot provide exact solutions for open or mixed queueing "
                     "networks. Remove the 'exact' option.")
+        # The fork-join fixed point hands the inner NC solve the MMT image, whose parallelism
+        # rides on OPEN auxiliary classes, so the inner model is mixed (nc_method_refusal.m:462).
+        if multiserver and _has_nodetype(sn, NodeType.FORK):
+            return ("SolverNC: NC solver cannot provide exact solutions for a fork-join model with a "
+                    "multiserver station: the fork-join transformation carries the parallelism as "
+                    "open auxiliary classes, so the inner model is mixed. Remove the 'exact' option.")
         scaling = ((sn.lldscaling is not None and np.size(sn.lldscaling) > 0)
                    or bool(getattr(sn, 'cdscaling', None))
                    or bool(getattr(sn, 'jdscaling', None)))

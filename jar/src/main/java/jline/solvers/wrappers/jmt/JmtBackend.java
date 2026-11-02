@@ -1,5 +1,7 @@
 package jline.solvers.wrappers.jmt;
 
+import jline.io.LineExternalException;
+import jline.io.ErrorId;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
@@ -118,9 +120,8 @@ public class JmtBackend {
      * LINE-written model carries the same name attribute, "model.jsim" from
      * getJSIMTempPath and its MATLAB/python/C++ twins, so with a shared /tmp
      * every concurrent run fights over one path, /tmp/res_sim_model.jsim. Two
-     * outcomes, both seen in the 2026-09-11 suite: the other run deletes the
-     * file first and this one dies "FileNotFoundException ... at
-     * jmt.commandline.Jmt.copyFile", or it copies the OTHER run's measures and
+     * outcomes: the other run deletes the file first and this one dies in
+     * jmt.commandline.Jmt.copyFile, or it copies the OTHER run's measures and
      * reports another model's numbers as its own. The model already sits in a
      * directory of its own, so pointing the JVM's temp dir at it makes every
      * scratch file this run creates private to it.
@@ -161,7 +162,7 @@ public class JmtBackend {
 
         String image = resolveDockerImage(options);
         if (image == null || image.isEmpty()) {
-            throw new RuntimeException("SolverJMT requires a Java runtime and JMT.jar. No JVM was "
+            throw new LineExternalException(ErrorId.external("JMT"), "SolverJMT requires a Java runtime and JMT.jar. No JVM was "
                     + "found on the path, and Docker is not usable either. Install Java, or start a "
                     + "JMT REST server and set options.restUrl.");
         }
@@ -225,7 +226,7 @@ public class JmtBackend {
         System.out.println("Pulling " + target + " (this happens once)...");
         if (runQuiet(new String[]{"docker", "pull", target}) != 0) {
             dockerDecision = "no";
-            throw new RuntimeException("Could not pull " + target + ". Install Java, or set "
+            throw new LineExternalException(ErrorId.external("JMT"), "Could not pull " + target + ". Install Java, or set "
                     + "options.restUrl to a running JMT REST server.");
         }
         return target;
@@ -316,15 +317,15 @@ public class JmtBackend {
 
             Path stagedResult = Paths.get(resultPath(staged.toString(), mode));
             if (!Files.exists(stagedResult)) {
-                throw new RuntimeException("JMT produced no result in the container: " + out.trim());
+                throw new LineExternalException(ErrorId.external("JMT"), "JMT produced no result in the container: " + out.trim());
             }
             Files.copy(stagedResult, Paths.get(resultPath(modelPath, mode)),
                     StandardCopyOption.REPLACE_EXISTING);
         } catch (IOException e) {
-            throw new RuntimeException("JMT Docker dispatch failed: " + e.getMessage(), e);
+            throw new LineExternalException(ErrorId.external("JMT"), "JMT Docker dispatch failed: " + e.getMessage(), e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new RuntimeException("JMT Docker dispatch was interrupted", e);
+            throw new LineExternalException(ErrorId.external("JMT"), "JMT Docker dispatch was interrupted", e);
         } finally {
             deleteRecursively(workdir);
         }
@@ -373,20 +374,20 @@ public class JmtBackend {
             if (!"completed".equals(status)) {
                 String message = (response.has("error") && !response.get("error").isJsonNull())
                         ? response.get("error").getAsString() : "unspecified error";
-                throw new RuntimeException("JMT REST solve failed: " + message.trim());
+                throw new LineExternalException(ErrorId.external("JMT"), "JMT REST solve failed: " + message.trim());
             }
             if (!response.has("raw_output") || response.get("raw_output").isJsonNull()) {
-                throw new RuntimeException("JMT REST response carries no raw output. The server was "
+                throw new LineExternalException(ErrorId.external("JMT"), "JMT REST response carries no raw output. The server was "
                         + "asked to include it; check that include_raw_output is not disabled.");
             }
             JsonObject raw = response.getAsJsonObject("raw_output");
             if (!raw.has("result_xml") || raw.get("result_xml").isJsonNull()) {
-                throw new RuntimeException("JMT REST response carries no result document.");
+                throw new LineExternalException(ErrorId.external("JMT"), "JMT REST response carries no result document.");
             }
             Files.write(Paths.get(resultPath(modelPath, mode)),
                     raw.get("result_xml").getAsString().getBytes(StandardCharsets.UTF_8));
         } catch (IOException e) {
-            throw new RuntimeException("JMT REST request to " + url + " failed: " + e.getMessage(), e);
+            throw new LineExternalException(ErrorId.external("JMT"), "JMT REST request to " + url + " failed: " + e.getMessage(), e);
         }
     }
 

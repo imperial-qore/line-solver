@@ -7,8 +7,8 @@ if GlobalConstants.DummyMode
     return
 end
 
-if isfield(self.options,'lang') && strcmp(self.options.lang,'cpp')
-    logNormConst = CPPLINE.normConstAggr(self.name, self.model, self.options);
+[served, logNormConst] = LineBackend.serve(self, 'getProbNormConstAggr');
+if served
     return
 end
 

@@ -1,6 +1,5 @@
 # Use relative imports to avoid circular import issues
 import os
-import random
 import numpy as np
 from .lang import (
     Network, Source, Queue, Sink, Delay, OpenClass, ClosedClass,
@@ -17,7 +16,6 @@ from .distributions import (
 )
 from .constants import SchedStrategy, RoutingStrategy, JoinStrategy
 from .lang.base import ReplacementStrategy
-from .gen import NetworkGenerator, LayeredNetworkGenerator, cyclic_graph
 
 
 def gallery_aphm1():
@@ -35,10 +33,7 @@ def gallery_aphm1():
     queue = Queue(model, 'myQueue', SchedStrategy.FCFS)
     sink = Sink(model, 'mySink')
     oclass = OpenClass(model, 'myClass')
-    alpha = [1, 0]
-    T = [[-2, 1.5], [0, -1]]
-    e = [[0.5], [1]]
-    source.setArrival(oclass, APH(alpha, T, e))
+    source.setArrival(oclass, APH.fit_central(1, 0.99, 1.999))
     queue.setService(oclass, Exp(2))
     model.link(Network.serial_routing(source, queue, sink))
     return model
@@ -52,14 +47,14 @@ def gallery_coxm1():
     and exponential service times. Used for modeling bursty arrival processes.
     
     Returns:
-        Network: Cox/M/1 queueing network model with SCV=4.0 arrivals.
+        Network: Cox/M/1 queueing network model with SCV=0.999 arrivals.
     """
     model = Network('Cox/M/1')
     source = Source(model, 'mySource')
     queue = Queue(model, 'myQueue', SchedStrategy.FCFS)
     sink = Sink(model, 'mySink')
     oclass = OpenClass(model, 'myClass')
-    source.setArrival(oclass, Coxian.fitMeanAndSCV(1.0, 4.0))
+    source.setArrival(oclass, Coxian.fit_central(1, 0.99, 1.999))
     queue.setService(oclass, Exp(2))
     model.link(Network.serial_routing(source, queue, sink))
     return model
@@ -142,10 +137,10 @@ def gallery_gamm1():
         Network: Gamma/M/1 queueing network model.
     """
     model = Network('Gam/M/1')
-    source = Source(model, 'mySource')
-    queue = Queue(model, 'myQueue', SchedStrategy.FCFS)
-    sink = Sink(model, 'mySink')
-    oclass = OpenClass(model, 'myClass')
+    source = Source(model, 'Source')
+    queue = Queue(model, 'Queue', SchedStrategy.FCFS)
+    sink = Sink(model, 'Sink')
+    oclass = OpenClass(model, 'Class1')
     source.setArrival(oclass, Gamma.fitMeanAndSCV(1, 1 / 5))
     queue.setService(oclass, Exp(2))
     model.link(Network.serial_routing(source, queue, sink))
@@ -166,7 +161,7 @@ def gallery_hyperlk(k=2):
     Returns:
         Network: H/Er/k queueing network model.
     """
-    model = Network('H/Er/k')
+    model = Network('Hyper/Erl/k')
     source = Source(model, 'mySource')
     queue = Queue(model, 'myQueue', SchedStrategy.FCFS)
     sink = Sink(model, 'mySink')
@@ -189,7 +184,7 @@ def gallery_hypm1():
     Returns:
         Network: H/M/1 queueing network model with very high-variance arrivals.
     """
-    model = Network('H/M/1')
+    model = Network('H2/M/1')
     source = Source(model, 'mySource')
     queue = Queue(model, 'myQueue', SchedStrategy.FCFS)
     sink = Sink(model, 'mySink')
@@ -207,7 +202,7 @@ def gallery_mhyp1():
     sink = Sink(model, 'mySink')
     oclass = OpenClass(model, 'myClass')
     source.setArrival(oclass, Exp(1))
-    queue.setService(oclass, Coxian.fitMeanAndSCV(0.5, 4))
+    queue.setService(oclass, HyperExp.fitMeanAndSCV(0.5, 4))
     model.link(Network.serial_routing(source, queue, sink))
     return model
 
@@ -330,10 +325,10 @@ def gallery_mpar1():
         Network: M/Par/1 queueing network model with Pareto service times.
     """
     model = Network('M/Par/1')
-    source = Source(model, 'mySource')
-    queue = Queue(model, 'myQueue', SchedStrategy.FCFS)
-    sink = Sink(model, 'mySink')
-    oclass = OpenClass(model, 'myClass')
+    source = Source(model, 'Source')
+    queue = Queue(model, 'Queue', SchedStrategy.FCFS)
+    sink = Sink(model, 'Sink')
+    oclass = OpenClass(model, 'Class1')
     source.setArrival(oclass, Exp(1))
     queue.setService(oclass, Pareto.fitMeanAndSCV(0.5, 64))
     model.link(Network.serial_routing(source, queue, sink))
@@ -352,10 +347,10 @@ def gallery_parm1():
         Network: Par/M/1 queueing network model with Pareto arrivals.
     """
     model = Network('Par/M/1')
-    source = Source(model, 'mySource')
-    queue = Queue(model, 'myQueue', SchedStrategy.FCFS)
-    sink = Sink(model, 'mySink')
-    oclass = OpenClass(model, 'myClass')
+    source = Source(model, 'Source')
+    queue = Queue(model, 'Queue', SchedStrategy.FCFS)
+    sink = Sink(model, 'Sink')
+    oclass = OpenClass(model, 'Class1')
     source.setArrival(oclass, Pareto.fitMeanAndSCV(1, 64))
     queue.setService(oclass, Exp(2))
     model.link(Network.serial_routing(source, queue, sink))
@@ -374,63 +369,54 @@ def gallery_um1():
         Network: U/M/1 queueing network model with uniform arrivals.
     """
     model = Network('U/M/1')
-    source = Source(model, 'mySource')
-    queue = Queue(model, 'myQueue', SchedStrategy.FCFS)
-    sink = Sink(model, 'mySink')
-    oclass = OpenClass(model, 'myClass')
+    source = Source(model, 'Source')
+    queue = Queue(model, 'Queue', SchedStrategy.FCFS)
+    sink = Sink(model, 'Sink')
+    oclass = OpenClass(model, 'Class1')
     source.setArrival(oclass, Uniform(1, 2))
     queue.setService(oclass, Exp(2))
     model.link(Network.serial_routing(source, queue, sink))
     return model
 
 
-def gallery_cqn(M=2, useDelay=False, seed=2300):
+def gallery_cqn(M=2, useDelay=False, seed=23000):
     """
-    Create a closed queueing network (CQN) model.
-    
-    Models a closed network with fixed population, where jobs circulate
-    between service stations. Can use either delay stations (infinite servers)
-    or finite capacity queues depending on the useDelay parameter.
-    
+    Create a single-class closed queueing network (CQN) model.
+
+    Port of MATLAB gallery_cqn.m: M PS queues in series, optionally followed by
+    a delay, holding round(rand*M+2) jobs, queue i serving with mean rand+i.
+    numpy's legacy MT19937 seeding reproduces MATLAB's rng(seed) stream, so the
+    model is the same one MATLAB builds for the same seed.
+
     Args:
-        M (int): Number of stations in the network (default: 2).
-        useDelay (bool): Whether to use delay stations (default: False).
-        seed (int): Random seed for reproducible results (default: 2300).
-        
+        M (int): Number of PS queues (default: 2).
+        useDelay (bool): Whether to add a delay station Delay1 (default: False).
+        seed (int): Random seed, as in MATLAB (default: 23000).
+
     Returns:
         Network: Closed queueing network model.
     """
-    model = Network('CQN')
+    model = Network('Single-class CQN')
+    rng = np.random.RandomState(seed)
 
-    stations = []
-    for i in range(M):
-        station = Queue(model, f'Queue{i+1}', SchedStrategy.PS)
-        stations.append(station)
-
+    station = [Queue(model, f'Queue{i+1}', SchedStrategy.PS) for i in range(M)]
     if useDelay:
-        delay = Delay(model, 'Delay')
-        stations.append(delay)
+        station.append(Delay(model, 'Delay1'))
 
-    refStation = stations[0] if not useDelay else stations[-1]
-    jobclass = ClosedClass(model, 'Jobs', 20, refStation)
+    jobclass = ClosedClass(model, 'Class1', int(round(rng.random_sample() * M + 2)), station[0], 0)
+    for i in range(M):
+        station[i].setService(jobclass, Exp.fit_mean(rng.random_sample() + i + 1))
+    if useDelay:
+        station[M].setService(jobclass, Exp.fit_mean(2.0))
 
-    np.random.seed(seed)
-    for i, station in enumerate(stations):
-        if isinstance(station, Queue):
-            rate = 0.1 + 0.9 * np.random.random()
-            station.setService(jobclass, Exp(rate))
-        elif isinstance(station, Delay):
-            station.setService(jobclass, Exp(0.1))
-
-    if len(stations) == 1:
-        model.link(Network.selfRouting(stations[0]))
-    else:
-        model.link(Network.serial_routing(stations))
+    P = model.init_routing_matrix()
+    P[jobclass, jobclass] = Network.serial_routing(station)
+    model.link(P)
 
     return model
 
 
-def gallery_mm1_feedback(p=0.5):
+def gallery_mm1_feedback(p=1/3):
     """
     Create an M/M/1 queue with probabilistic feedback.
     
@@ -439,19 +425,23 @@ def gallery_mm1_feedback(p=0.5):
     This increases the effective service demand and response time.
     
     Args:
-        p (float): Feedback probability (default: 0.5).
+        p (float): Feedback probability (default: 1/3).
         
     Returns:
         Network: M/M/1 queueing network with probabilistic feedback.
     """
     model = Network('M/M/1-Feedback')
-    source = Source(model, 'mySource')
-    queue = Queue(model, 'myQueue', SchedStrategy.FCFS)
-    sink = Sink(model, 'mySink')
-    oclass = OpenClass(model, 'myClass')
-    source.setArrival(oclass, Exp(1))
-    queue.setService(oclass, Exp(2))
-    model.link(Network.serial_routing(source, queue, sink))
+    source = Source(model, 'Source')
+    queue = Queue(model, 'Queue', SchedStrategy.FCFS)
+    sink = Sink(model, 'Sink')
+    oclass = OpenClass(model, 'Class1')
+    source.setArrival(oclass, Exp.fit_mean(1))
+    queue.setService(oclass, Exp.fit_mean(0.5))
+    P = model.init_routing_matrix()
+    P.set(oclass, oclass, source, queue, 1)
+    P.set(oclass, oclass, queue, queue, p)
+    P.set(oclass, oclass, queue, sink, 1 - p)
+    model.link(P)
     return model
 
 
@@ -488,31 +478,33 @@ def gallery_mm1_prio():
 
 def gallery_mm1_multiclass():
     """
-    Create an M/M/1 queue with multiple job classes.
-    
-    Models a single-server queue with two different job classes arriving
-    from separate sources, each with different arrival rates and service
-    requirements. Demonstrates multi-class queueing behavior.
-    
+    Create an M/M/1 queue with two open job classes (the MATLAB gallery model).
+
+    One Source releases both classes into one FCFS queue: class 1 at rate 1,
+    class 2 at rate 0.5, both served at rate 4. This used to build TWO Sources
+    and call link() twice, the second call replacing the first routing, so
+    class 2 had no rows at all.
+
     Returns:
         Network: M/M/1 multi-class queueing network model.
     """
-    model = Network('M/M/1-MultiClass')
-    source1 = Source(model, 'Source1')
-    source2 = Source(model, 'Source2')
+    model = Network('M[2]/M[2]/1')
+    source = Source(model, 'mySource')
     queue = Queue(model, 'myQueue', SchedStrategy.FCFS)
     sink = Sink(model, 'mySink')
 
-    class1 = OpenClass(model, 'Class1')
-    class2 = OpenClass(model, 'Class2')
+    oclass1 = OpenClass(model, 'myClass1')
+    source.setArrival(oclass1, Exp(1))
+    queue.setService(oclass1, Exp(4))
 
-    source1.setArrival(class1, Exp(0.4))
-    source2.setArrival(class2, Exp(0.6))
-    queue.setService(class1, Exp(1.5))
-    queue.setService(class2, Exp(1.0))
+    oclass2 = OpenClass(model, 'myClass2')
+    source.setArrival(oclass2, Exp(0.5))
+    queue.setService(oclass2, Exp(4))
 
-    model.link(Network.serial_routing(source1, queue, sink))
-    model.link(Network.serial_routing(source2, queue, sink))
+    P = model.init_routing_matrix()
+    P.set(oclass1, Network.serial_routing(source, queue, sink))
+    P.set(oclass2, Network.serial_routing(source, queue, sink))
+    model.link(P)
     return model
 
 
@@ -537,8 +529,8 @@ def gallery_mapm1(map_arrival=None):
     oclass = OpenClass(model, 'myClass')
 
     if map_arrival is None:
-        D0 = [[-2, 0], [0, -1]]
-        D1 = [[1.5, 0.5], [0.8, 0.2]]
+        D0 = [[-0.6984901916396979, 0.45234650636128054], [0.34690024319398277, -0.8194057961021199]]
+        D1 = [[0.2125067546435463, 0.033636930634871165], [0.4441520099524867, 0.028353542955650513]]
         map_arrival = MAP(D0, D1)
 
     source.setArrival(oclass, map_arrival)
@@ -1024,7 +1016,7 @@ def gallery_mm1_tandem_multiclass():
 
 
 def gallery_cqn_multiclass(m=1, r=2, wantdelay=True, seed=23000):
-    random.seed(seed)
+    rng = np.random.RandomState(seed)  # legacy MT19937 reproduces MATLAB rng(seed)
     model = Network('Multi-class CQN')
     node = []
     for i in range(m):
@@ -1036,9 +1028,9 @@ def gallery_cqn_multiclass(m=1, r=2, wantdelay=True, seed=23000):
         jobclass.append(ClosedClass(model, f'Class{s+1}', 5, node[0], 0))
     for s in range(r):
         for i in range(m):
-            node[i].setService(jobclass[s], Exp.fit_mean(round(50 * random.random())))
+            node[i].setService(jobclass[s], Exp.fit_mean(round(50 * rng.random_sample())))
         if wantdelay:
-            node[-1].setService(jobclass[s], Exp.fit_mean(round(100 * random.random())))
+            node[-1].setService(jobclass[s], Exp.fit_mean(round(100 * rng.random_sample())))
     P = model.init_routing_matrix()
     for s in range(r):
         P[jobclass[s], jobclass[s]] = Network.serial_routing(node)
@@ -1049,13 +1041,13 @@ def gallery_cqn_multiclass(m=1, r=2, wantdelay=True, seed=23000):
 def gallery_repairmen(nservers=1, seed=2300):
     model = Network('Finite repairmen CQN')
     M = 1
-    random.seed(seed)
+    rng = np.random.RandomState(seed)  # legacy MT19937 reproduces MATLAB rng(seed)
     node = []
     node.append(Queue(model, 'Queue1', SchedStrategy.PS))
     node[0].setNumberOfServers(nservers)
     node.append(Delay(model, 'Delay1'))
-    jobclass = ClosedClass(model, 'Class1', round(random.random() * 10 * M + 3), node[0], 0)
-    node[0].setService(jobclass, Exp.fit_mean(random.random() + 1))
+    jobclass = ClosedClass(model, 'Class1', round(rng.random_sample() * 10 * M + 3), node[0], 0)
+    node[0].setService(jobclass, Exp.fit_mean(rng.random_sample() + 1))
     node[1].setService(jobclass, Exp.fit_mean(2.0))
     P = model.init_routing_matrix()
     P[jobclass, jobclass] = Network.serial_routing(node)
@@ -1121,6 +1113,10 @@ def gallery_replayerm1(filename=None):
     if filename is None:
         script_dir = os.path.dirname(os.path.abspath(__file__))
         possible_paths = [
+            # inside the package first: a wheel ships the trace under
+            # line_solver/examples/, and '..' from there leaves site-packages
+            os.path.join(script_dir, 'examples', 'gettingstarted', 'example_trace.txt'),
+            os.path.join(script_dir, 'examples', 'basic', 'openQN', 'example_trace.txt'),
             os.path.join(script_dir, '..', 'examples', 'gettingstarted', 'example_trace.txt'),
             os.path.join(script_dir, '..', 'examples', 'basic', 'openQN', 'example_trace.txt'),
         ]
@@ -1565,8 +1561,8 @@ def gallery_qn_random(seed=23000):
     default seed so repeated calls yield the same model. Closed network:
     3 queues, 1 delay, 2 closed classes (always stable / solvable).
     """
-    random.seed(seed)
-    np.random.seed(seed)
+    from .gen import NetworkGenerator, cyclic_graph
+    np.random.seed(seed)  # the generators draw MATLAB's rng(seed) stream from it
     gen = NetworkGenerator(
         sched_strat='fcfs', routing_strat='Probabilities', distribution='Exp',
         cclass_job_load='medium', has_varying_service_rates=False,
@@ -1581,7 +1577,7 @@ def gallery_lqn_random(seed=23000):
     Uses LayeredNetworkGenerator with a fixed default seed so repeated calls
     yield the same model. 1 client, 2 levels, 4 tasks, 2 processors.
     """
-    random.seed(seed)
-    np.random.seed(seed)
+    from .gen import LayeredNetworkGenerator
+    np.random.seed(seed)  # the generators draw MATLAB's rng(seed) stream from it
     gen = LayeredNetworkGenerator()
     return gen.generate(1, 2, 4, 2)

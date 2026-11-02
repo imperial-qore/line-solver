@@ -22,7 +22,7 @@ import pandas as pd
 import sys
 import time
 from typing import Any, Optional, Dict, List, Tuple
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields as dataclass_fields
 from ...constants import default_verbose
 from ...api.io.logging import LineError
 
@@ -41,11 +41,14 @@ from .algorithms import (
 from .utils import (extract_mam_params, check_closed_network, is_fork_join_network,
                     extract_visit_counts)
 from .fj.validator import fj_is_homogeneous
+from .sync import SYNC_METHODS, mam_sync_applicable, solver_mam_sync
 from .fj.solver import FJSolver
 from ...api.sn.transforms import sn_get_residt_from_respt
 from ...api.sn.getters import sn_get_arvr_from_tput
-from ..base import NetworkSolver, method_label, method_type
+from ..base import NetworkSolver, feature_refusal_id, method_label, method_type
 from ..avg_results import AvgResultsMixin
+from ..config_validate import validate_options
+from line_solver.api.io.errors import LineUnsupportedError, LineUnsupportedValueError
 
 
 # The RCAT family, which moved to SolverAG. Kept here only to redirect a caller
@@ -108,27 +111,20 @@ def mam_retrial_applicable(sn):
     gets the identical sentence, which is also the one the api-level
     ``solver_mam_retrial`` raises on its own.
     """
-    from ...api.qsys.retrial import qsys_is_retrial, has_reneging_patience
-    try:
-        is_retrial, ret_info = qsys_is_retrial(sn)
-    except Exception:
-        is_retrial, ret_info = False, None
-    if is_retrial:
+    from ...api.qsys.retrial import qsys_is_retrial, declares_reneging, detect_reneging_topology
+    is_retrial, ret_info = qsys_is_retrial(sn)
+    is_reneging, ren_info = detect_reneging_topology(sn)
+    if is_retrial or is_reneging:
         return True, ''
-    try:
-        if has_reneging_patience(sn):
-            return True, ''
-    except Exception:
-        pass
-    # qsys_is_retrial reports WHICH requirement the model missed (open model,
-    # single class, a bufferless station, a retrial drop rule); carrying it
-    # through is the difference between a bare no and a usable answer. The
-    # wording is solver_mam_retrial's own, so the gate and the run agree.
-    detail = getattr(ret_info, 'error_msg', '') or ''
-    reason = 'No valid impatience configuration detected (retrial or reneging).'
-    if detail:
-        reason = reason + ' ' + detail
-    return False, reason
+    # Each predicate reports WHICH requirement the model missed; the reneging one
+    # wins when a patience is declared (MATLAB mam_retrial_applicable).
+    detail = ''
+    if declares_reneging(sn) and getattr(ren_info, 'error_msg', ''):
+        detail = ' ' + ren_info.error_msg
+    elif getattr(ret_info, 'error_msg', ''):
+        detail = ' ' + ret_info.error_msg
+    # The wording is solver_mam_retrial's own, so the gate and the run agree.
+    return False, 'No valid impatience configuration detected (retrial or reneging).' + detail
 
 
 def mam_mna_applicable(sn):
@@ -217,6 +213,97 @@ def mam_mna_applicable(sn):
                                'method.' % (k + 1, int(vis[0]) + 1))
 
     return True, ''
+
+
+def mam_default_ld_refusal(sn, method):
+    """Why 'default' cannot honour a load-dependent model, or None (MATLAB SolverMAM.supportsModelMethod).
+
+    The default method sends only a single-class closed Delay+Queue to the level-dependent QBD; anything else goes
+    to the dec.source decomposition, which never reads sn.lldscaling and solves every level at the nominal rate: an
+    open queue with alpha = [1, 2, 3] came back with QLen 1e8 instead of the M/M/3 value 1.045.
+    """
+    if str(method).lower() != 'default' or not _has_nontrivial_lld(sn):
+        return None
+    if ldqbd_is_closed_delay_queue(sn) and not _has_setup_station(sn):
+        return None
+    return ("This model uses load-dependent service rates outside the single-class closed Delay+Queue shape that "
+            "the default method routes to the level-dependent QBD (solver_mam_ldqbd); the dec.source decomposition "
+            "it would otherwise use does not read the scaling and would solve every level at the nominal rate. "
+            "Call method 'ldqbd' directly, which refuses by name if the shape still does not fit.")
+
+
+def mam_default_reneging_refusal(sn, method):
+    """Why 'default' cannot honour a reneging patience, or None (MATLAB SolverMAM.supportsModelMethod).
+
+    Reneging reaches 'default' through the MAP/M/s+G analyzer and nowhere else: dec.source would serve the
+    patience as if it were absent. Same predicate the analyzer decides on.
+    """
+    from ...api.qsys.retrial import declares_reneging, detect_reneging_topology
+    # declared, not readable: a non-Markovian patience is refused by name, never ignored
+    if str(method).lower() != 'default' or not declares_reneging(sn):
+        return None
+    ok, info = detect_reneging_topology(sn)
+    if ok:
+        return None
+    return ("This model declares a reneging patience outside the MAP/M/s+G shape (one Source, one FCFS Queue "
+            "with exponential service, one open class) that the default method solves through the reneging "
+            "analyzer; dec.source would ignore the patience. %s Use SolverCTMC, SolverSSA, SolverJMT or "
+            "SolverLDES." % getattr(info, 'error_msg', ''))
+
+
+def mam_bulk_service_refusal(sn):
+    """Why MAM cannot answer a model with a bulk (BMAP) service, or ''.
+
+    A BMAP service process is a BULK SERVER: one firing completes up to b jobs.
+    No MAM analyzer reads the batch blocks; every route took the BMAP as the
+    MAP of its firing epochs, one job per firing, and answered a different,
+    saturated queue (QLen inf at a stable station). ONE PREDICATE, TWO CALLERS:
+    supportsModelMethod reports it and runAnalyzer raises it.
+    """
+    from ...constants import ProcessType
+    procid = getattr(sn, 'procid', None)
+    if procid is None:
+        return ''
+    bulk = {int(ProcessType.BMAP.value)}
+    if hasattr(ProcessType, 'BMMAPT'):
+        bulk.add(int(ProcessType.BMMAPT.value))
+    for i in range(int(sn.nstations)):
+        if getattr(sn.sched[i], 'name', '') == 'EXT':
+            continue
+        for r in range(int(sn.nclasses)):
+            pid = np.asarray(procid)[i, r]
+            if int(getattr(pid, 'value', pid)) in bulk:
+                return ('Station %s serves class %s with a batch (BMAP) process, i.e. a bulk '
+                        'server whose firing completes several jobs. SolverMAM has no bulk-server '
+                        'analysis and would read it as a one-job-per-firing MAP. Use SolverLDES.'
+                        % (sn.nodenames[int(sn.stationToNode[i])], sn.classnames[r]))
+    return ''
+
+
+def mam_retrial_outside_shape_refusal(sn, method):
+    """Why 'default'/'dec.source' cannot answer a model with a retrial orbit, or ''.
+
+    A retrial orbit reaches those methods only through the BMAP/PH/N/N shape that
+    routes them to the retrial analyzer; outside it dec.source reads no
+    sn.retrial* field and would answer with the refused jobs lost. ONE
+    PREDICATE, TWO CALLERS: supportsModelMethod reports it and runAnalyzer
+    raises it (MATLAB SolverMAM.supportsModelMethod).
+    """
+    if method not in ('default', 'dec.source'):
+        return ''
+    rproc = getattr(sn, 'retrialProc', None)
+    if rproc is None or not any(x is not None for row in rproc for x in row):
+        return ''
+    from ...api.qsys.retrial import qsys_is_retrial
+    is_shape, ret_info = qsys_is_retrial(sn)
+    if is_shape:
+        return ''
+    return ('This model declares a retrial orbit outside the BMAP/PH/N/N bufferless shape (one '
+            'open class, one bufferless Queue with a RETRIAL drop rule, exponential retrial and '
+            'orbit abandonment, unlimited attempts) that the %s method solves through the '
+            'retrial analyzer; dec.source would ignore the orbit. %s Use SolverLDES for any retrial '
+            'law, or SolverCTMC/SolverSSA for an exponential retrial delay with unlimited attempts '
+            'and no orbit abandonment.' % (method, getattr(ret_info, 'error_msg', '') or ''))
 
 
 def mam_buffer_refusal(sn):
@@ -349,12 +436,12 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
             if method != 'default':
                 options.method = method
 
-        # Handle verbose kwarg
-        if 'verbose' in kwargs:
-            options.verbose = kwargs['verbose']
-        # Opt-in JAR delegation (lang='java'); default stays native/JVM-free.
-        if 'lang' in kwargs:
-            options.lang = kwargs['lang']
+        # Every keyword naming a SolverMAMOptions field is applied, config= included: it used to be
+        # read for verbose and lang alone, so config={'bgaggr': 2} or tol=... was dropped SILENTLY.
+        _fields = {f.name for f in dataclass_fields(SolverMAMOptions)}
+        for key, value in kwargs.items():
+            if key in _fields and key != 'method':
+                setattr(options, key, dict(value) if isinstance(value, dict) else value)
         # Carry timespan/cutoff (used by the SolverENV state-vector analyzer's
         # MAM/LDQBD backend; harmless for the standard MAM path).
         if 'timespan' in kwargs:
@@ -363,6 +450,7 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
             options.cutoff = kwargs['cutoff']
 
         self.options = options
+        validate_options(self.options, 'MAM')
         self.result = None
         self.runtime = 0.0
 
@@ -474,17 +562,17 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
         # enableChecks=False path, which skips that gate entirely.
         moved = self.unsupportedMethodReason(getattr(self.options, 'method', 'default'))
         if moved:
-            raise RuntimeError(moved)
+            raise LineUnsupportedError(moved, error_id='LINE:unsupported:Method')
 
         # G-network signals belong to the RCAT analyzer alone: no MAM algorithm
         # reads sn.issignal, so every one of them would solve the model with the
         # signals turned into ordinary customers and report that as the answer.
         if getattr(self, 'enableChecks', True) and _has_signal_class(self.sn):
-            raise RuntimeError(
+            raise LineUnsupportedError(
                 'The %s method does not support G-network signals: no MAM algorithm reads '
                 'sn.issignal, so this method would solve the model with every signal turned '
                 'into an ordinary customer. Use SolverAG, whose RCAT methods are the only '
-                'ones that model signals.' % self._select_method())
+                'ones that model signals.' % self._select_method(), error_id='LINE:unsupported:Signal')
 
         # Method-aware feature-set gate (MATLAB @SolverMAM/runAnalyzer.m line 17):
         # reject models using features outside the MAM feature set (e.g.
@@ -504,8 +592,8 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
                 feat_supported.set_true(list(self.getMethodFeatureSet(getattr(self.options, 'method', 'default'))))
                 ok, reason = SolverFeatureSet.supports_with_reason(feat_supported, feat_used)
                 if not ok:
-                    raise LineError('This model contains features not supported by the solver. '
-                                    + (reason or ''))
+                    raise LineUnsupportedError('This model contains features not supported by the solver. '
+                                               + (reason or ''), error_id=feature_refusal_id(reason))
 
         # A binding buffer a CLOSED class can fill: every MAM analyzer models a
         # finite buffer as a LOSS buffer, which is the open-class system, and
@@ -515,15 +603,31 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
         if getattr(self, 'enableChecks', True):
             buffer_reason = mam_buffer_refusal(self.sn)
             if buffer_reason:
-                raise LineError(buffer_reason)
+                raise LineUnsupportedError(buffer_reason, error_id='LINE:unsupported:FiniteCapacity')
+            retrial_reason = mam_retrial_outside_shape_refusal(
+                self.sn, str(getattr(self.options, 'method', 'default')).lower())
+            if retrial_reason:
+                raise LineUnsupportedError(retrial_reason, error_id='LINE:unsupported:Retrial')
+            bulk_reason = mam_bulk_service_refusal(self.sn)
+            if bulk_reason:
+                raise LineUnsupportedError(bulk_reason, error_id='LINE:unsupported:BMAP')
+            ld_reason = mam_default_ld_refusal(self.sn, str(getattr(self.options, 'method', 'default')))
+            if ld_reason:
+                raise LineUnsupportedError(ld_reason, error_id='LINE:unsupported:LoadDependence')
+            # 'default' on a reneging model outside the MAP/M/s+G shape (a non-Markovian patience
+            # among them) raises the gate's sentence, as MATLAB runAnalyzerChecks, the JAR and C++
+            # do, not solver_mam_retrial's "No valid impatience configuration" wording.
+            ren_reason = mam_default_reneging_refusal(self.sn, str(getattr(self.options, 'method', 'default')))
+            if ren_reason:
+                raise LineUnsupportedError(ren_reason, error_id='LINE:unsupported:Structure')
 
         # Finite Capacity Region: MAM does not enforce the aggregate per-region
         # job limit and would silently return the unconstrained answer.
         if getattr(self.sn, 'nregions', 0) > 0:
-            raise RuntimeError('This model uses a Finite Capacity Region (addRegion), which is '
+            raise LineUnsupportedError('This model uses a Finite Capacity Region (addRegion), which is '
                                'not supported by SolverMAM (the region\'s aggregate job limit is '
                                'not enforced). Use SolverCTMC, SolverJMT, SolverSSA or SolverLDES, '
-                               'or setCapacity for a single-station limit.')
+                               'or setCapacity for a single-station limit.', error_id='LINE:unsupported:Region')
 
         method = self._select_method()
 
@@ -543,13 +647,26 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
             self.result = MAMResult(QN=dt_ret.QN, UN=dt_ret.UN, RN=dt_ret.RN, TN=dt_ret.TN,
                                     CN=dt_ret.CN, XN=dt_ret.XN, totiter=dt_ret.totiter,
                                     method=dt_ret.method, runtime=time.time() - start_time)
+            if self.result.TN is not None:
+                self.result.AN = sn_get_arvr_from_tput(self.sn, self.result.TN)
+            self.runtime = time.time() - start_time
+            # the slotted path used to return before the banner, unlike every other MAM path
+            self._print_mam_banner(dt_ret.method or method)
             return self
 
-        # Exact fast-path: single-class single-server open MAP/MAP/1 with a
-        # correlated (non-renewal) MAP arrival or service, which the
-        # decomposition methods only approximate. Uses the raw MAP blocks.
-        from .algorithms.mapmap1_exact import solver_mam_mapmap1_exact
-        self.result = solver_mam_mapmap1_exact(self.sn)
+        # Synchronous approximation of an M/G/c/K station with dual bounds; the shape is mam_sync_applicable's,
+        # which the gate and solver_mam_sync ask. It reads the DECLARED law, so it runs before sn_nonmarkov_toph.
+        if method in SYNC_METHODS:
+            ok, why, _ = mam_sync_applicable(self.sn, self.options)
+            if not ok:
+                raise LineUnsupportedError(why, error_id='LINE:unsupported:Structure')
+            self.result = solver_mam_sync(self.sn, self.options)
+        else:
+            # Exact fast-path: single-class single-server open MAP/MAP/1 with a
+            # correlated (non-renewal) MAP arrival or service, which the
+            # decomposition methods only approximate. Uses the raw MAP blocks.
+            from .algorithms.mapmap1_exact import solver_mam_mapmap1_exact
+            self.result = solver_mam_mapmap1_exact(self.sn)
 
         if self.result is None:
             # Convert non-Markovian distributions (Det, Gamma, Weibull, Lognormal,
@@ -616,9 +733,10 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
                 if getattr(self, 'enableChecks', True):
                     ok, reason = algo_class.supports_network(self.sn)
                     if not ok:
-                        raise RuntimeError(
+                        raise LineUnsupportedError(
                             "This model contains features not supported by the "
-                            "MAM solver's '%s' method. %s" % (method, reason or ''))
+                            "MAM solver's '%s' method. %s" % (method, reason or ''),
+                            error_id=feature_refusal_id(reason))
 
                 algo = algo_class()
                 self.result = algo.solve(self.sn, self.options)
@@ -672,18 +790,22 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
 
         self.runtime = time.time() - start_time
 
-        # Print completion message (matches MATLAB verbose guard)
-        if self.options.verbose:
-            py_version = f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
-            iter_count = self.result.totiter if hasattr(self.result, 'totiter') else 1
-            if iter_count <= 1:
-                from line_solver.solvers.base import print_solver_banner
-                print_solver_banner(f"MAM analysis [method: {method_label(self.options.method, method)}; type: {method_type('MAM', method_label(self.options.method, method))}; lang: python; env: {py_version}] completed in {self.runtime:.6f}s.")
-            else:
-                from line_solver.solvers.base import print_solver_banner
-                print_solver_banner(f"MAM analysis [method: {method_label(self.options.method, method)}; type: {method_type('MAM', method_label(self.options.method, method))}; lang: python; env: {py_version}] completed in {self.runtime:.6f}s. Iterations: {iter_count}.")
-
+        self._print_mam_banner(method)
         return self
+
+    def _print_mam_banner(self, method):
+        """Completion message (matches MATLAB verbose guard)."""
+        if not self.options.verbose:
+            return
+        from line_solver.solvers.base import print_solver_banner
+        py_version = f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
+        iter_count = getattr(self.result, 'totiter', 1) or 1
+        lbl = method_label(self.options.method, method)
+        text = (f"MAM analysis [method: {lbl}; type: {method_type('MAM', lbl)}; lang: python; env: {py_version}] "
+                f"completed in {self.runtime:.6f}s.")
+        if iter_count > 1:
+            text += f" Iterations: {iter_count}."
+        print_solver_banner(text)
 
     def _select_method(self) -> str:
         """Select method based on network type if method='default'.
@@ -704,24 +826,25 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
         # explicit 'dec.source' on a Fork-Join topology to the FJ solver, rather
         # than rejecting. Align to that ground truth here.
         if method in ('default', 'dec.source') and is_fork_join_network(self.sn):
-            return 'fj'
+            # FJ_codes covers only the homogeneous Source->Fork->K identical queues->Join->Sink topology;
+            # any other OPEN fork-join goes to the MMAP decomposition with mmap_max synchronization
+            # (MATLAB solver_mam_analyzer.m: fj_is_homogeneous, else dec.source.mmap), which used to
+            # be refused here with "Not a valid Fork-Join network".
+            if FJSolver(verbose=False).can_solve(self.sn)[0]:
+                return 'fj'
+            if np.all(np.isinf(np.asarray(self.sn.njobs, dtype=float))):  # sn_is_open_model
+                return 'dec.source.mmap'
 
         if method == 'default':
             # Auto-selection logic (Fork-Join already handled above)
             # Check for retrial/reneging topologies before defaulting
-            from ...api.qsys.retrial import qsys_is_retrial, has_reneging_patience
-            try:
-                is_retrial, _ = qsys_is_retrial(self.sn)
-                if is_retrial:
-                    return 'retrial'
-            except Exception:
-                pass
+            from ...api.qsys.retrial import qsys_is_retrial, declares_reneging
+            is_retrial, _ = qsys_is_retrial(self.sn)
+            if is_retrial:
+                return 'retrial'
 
-            try:
-                if has_reneging_patience(self.sn):
-                    return 'reneging'
-            except Exception:
-                pass
+            if declares_reneging(self.sn):
+                return 'reneging'
 
             # Single-class closed Delay+Queue: the LD-QBD is exact (the
             # level-dependent arrival rate (N-n)*lambda captures the population
@@ -953,7 +1076,37 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
                 'response_times': fj_result.response_times,
                 'mean_response_time': fj_result.mean_response_time,
                 'K': fj_result.K,
+                'mean_rt_input': mean_rt,
             }
+            # The Join row carries the synchronization delay, the fork-to-join mean response time minus that of one
+            # branch, with QLen by Little's law (solver_mam_fj.m); it used to be left at 0.
+            from ...api.sn.network_struct import NodeType as _NT
+            nt = [int(getattr(x, 'value', x)) for x in np.asarray(self.sn.nodetype).ravel()]
+            n2s = np.asarray(self.sn.nodeToStation).ravel()
+            qst = [int(n2s[i]) for i, t in enumerate(nt) if t == int(_NT.QUEUE) and n2s[i] >= 0]
+            jst = [int(n2s[i]) for i, t in enumerate(nt) if t == int(_NT.JOIN) and n2s[i] >= 0]
+            # the fork-to-join MEAN from the percentile law, E = int_0^1 Q(p) dp on a dense grid with an
+            # exponential tail fitted to the last two quantiles (solver_mam_fj.m integrates the same law);
+            # mean_response_time above only echoes its input
+            grid = np.concatenate([np.arange(0.25, 99.0, 0.5), [99.25, 99.5, 99.75, 99.9, 99.95, 99.99]])
+            dense = fj_solver.compute_percentiles(self.sn, list(grid), mean_rt)
+            mfj = None
+            if dense is not None:
+                qv = np.asarray(dense.response_times, dtype=float)
+                pv = grid / 100.0
+                mfj = float(np.trapezoid(np.concatenate([[0.0], qv]), np.concatenate([[0.0], pv])))
+                if qv[-1] > qv[-2]:
+                    tau = (qv[-1] - qv[-2]) / np.log((1.0 - pv[-2]) / (1.0 - pv[-1]))
+                    mfj += (1.0 - pv[-1]) * (qv[-1] + tau)
+                result.percentile_results['mean_response_time'] = mfj
+            if qst and jst and mfj is not None and np.isfinite(mfj):
+                lam = float(result.TN[qst[0], 0])
+                sync = float(mfj) - float(np.mean([result.RN[i, 0] for i in qst]))
+                for j in jst:
+                    result.TN[j, 0] = lam
+                    result.UN[j, 0] = 0.0
+                    result.RN[j, 0] = sync
+                    result.QN[j, 0] = lam * sync
 
         result.method = 'fj'
         return result
@@ -986,6 +1139,7 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
             'iter_max': self.options.max_iter,
             'tol': self.options.tol,
             'verbose': self.options.verbose,
+            'config': dict(self.options.config or {}),  # mapmsg_quantization
         }
 
         QN, UN, RN, TN, CN, XN, totiter, _perf = solver_mam_retrial(self.sn, opts)
@@ -1024,8 +1178,10 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
         # the open or closed arm itself and reaches the fork-join route from
         # 'default' -- so they are dispatched but no longer advertised, exactly
         # as the reference does not advertise its own 'qiu' and 'reneging'.
-        return ['default', 'dec.source', 'dec.mmap', 'dec.poisson', 'mna',
-                'ldqbd', 'dec.source.mmap', 'bgchain', 'retrial']
+        # the names and their order are this solver's row of the method registry
+        # (doc/line-methods.json, line_solver.solvers.method_registry)
+        from line_solver.solvers import method_registry
+        return method_registry.methods('MAM')
 
     @staticmethod
     def supports(sn, method: str) -> Tuple[bool, Optional[str]]:
@@ -1049,15 +1205,18 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
             # structural applicability is decided by supportsModelMethod.
             if method in ('default', 'retrial') or method in _RCAT_METHODS:
                 return True, None
+            if method in SYNC_METHODS:
+                ok, why, _ = mam_sync_applicable(sn)
+                return ok, (why or None)
             return False, f"Unknown method: {method}"
 
         return algo_class.supports_network(sn)
 
     def resolveMethod(self, options):
-        """Feature-driven resolution of method='default' via the existing MAM
-        topology router (_select_method). Part of the base NetworkSolver
-        method-aware gating contract."""
-        return self._select_method()
+        """The identity, as MATLAB SolverMAM (which has no override): 'default'
+        is gated as itself, and the topology router (_select_method) picks the
+        algorithm inside the run, where MATLAB's dispatch does."""
+        return getattr(options, 'method', 'default')
 
     def getMethodFeatureSet(self, method):
         """Per-method feature deltas on the base MAM envelope. Only 'mna'
@@ -1094,6 +1253,10 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
         # decomposition would otherwise solve every level at the nominal rate.
         if method in ('default', 'ldqbd'):
             feats.add('LoadDependence')
+        # Reneging reaches 'default' and 'retrial' through the MAP/M/s+G analyzer
+        # only; supportsModelMethod refuses a patience outside that shape.
+        if method in ('default', 'retrial'):
+            feats.add('Reneging')
         # RETRIAL (recorded since 2026-09-05) is served by the BMAP/PH/N/N
         # retrial analyzer alone, which 'default' and 'dec.source' route to on
         # that shape and 'retrial' names. Every other algorithm reads no
@@ -1113,6 +1276,10 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
         # mam_buffer_refusal (a closed job blocks, a loss formula does not).
         if method in ('ldqbd', 'bgchain'):
             feats.discard('FiniteCapacity')
+        if method in SYNC_METHODS:
+            # one M/G/c/K station; the shape is mam_sync_applicable's
+            feats -= {'SetupDelayOff', 'SchedStrategy_HOL', 'SchedStrategy_FCFSPRPRIO', 'Reneging',
+                      'Fork', 'Join', 'Forker', 'Joiner'}
         return feats
 
     get_method_feature_set = getMethodFeatureSet
@@ -1160,6 +1327,22 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
         buffer_reason = mam_buffer_refusal(self.sn)
         if buffer_reason:
             return False, buffer_reason
+        # A retrial orbit reaches 'default' and 'dec.source' only through the
+        # BMAP/PH/N/N shape that routes them to the retrial analyzer; outside it
+        # dec.source reads no sn.retrial* field and would answer with the refused
+        # jobs lost. Refuse by name instead (MATLAB SolverMAM.supportsModelMethod).
+        retrial_reason = mam_retrial_outside_shape_refusal(self.sn, method)
+        if retrial_reason:
+            return False, retrial_reason
+        bulk_reason = mam_bulk_service_refusal(self.sn)
+        if bulk_reason:
+            return False, bulk_reason
+        ld_reason = mam_default_ld_refusal(self.sn, method)
+        if ld_reason:
+            return False, ld_reason
+        reneging_reason = mam_default_reneging_refusal(self.sn, method)
+        if reneging_reason:
+            return False, reneging_reason
         if method == 'retrial':
             # A "must be present" rule, which a feature set cannot state: it
             # says which constructs are ACCEPTED, so it can refuse a model for
@@ -1186,6 +1369,12 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
                            'does not read: it would solve every level at the nominal rate. Use '
                            'method \'ldqbd\', which applies the level-dependent factor in each '
                            'departure block.' % method)
+        if method in SYNC_METHODS:
+            # One M/G/c/K station of a deterministic or phase-type law: mam_sync_applicable, which the
+            # analyzer arm also asks.
+            ok, why, _ = mam_sync_applicable(self.sn, self.options)
+            if not ok:
+                return False, why
         algo_class = SolverMAM.ALGORITHMS.get(method)
         if algo_class is not None:
             ok, reason = algo_class.supports_network(self.sn)
@@ -1285,35 +1474,45 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
                every class at the queue anyway).
 
         Returns:
-            List of dicts with 'station', 'class', 't', 'p' keys; empty, after
-            a warning, on a topology the analysis does not cover.
+            RD[i][r], an (n, 2) array of [F, t] (MATLAB's cell shape,
+            ``cdf_cell``); every entry None, after a warning, on a topology the
+            analysis does not cover.
         """
+        from ..base import solver_cdf_cell
         if getattr(self.options, 'lang', 'python') == 'java':
             from ..jar_dispatch import cdf_respt_via_jar
-            return cdf_respt_via_jar(self)
+            return solver_cdf_cell(self, cdf_respt_via_jar(self))
         if getattr(self.options, 'lang', 'python') == 'cpp':
             from ..cpp_dispatch import mam_cdf_respt_via_cpp
-            return mam_cdf_respt_via_cpp(self)
+            return solver_cdf_cell(self, mam_cdf_respt_via_cpp(self))
         if self.result is None:
-            raise RuntimeError("runAnalyzer() must be called first")
+            self._ensureAvgResults()
 
         from .passage_time import solver_mam_passage_time
-        return solver_mam_passage_time(self.sn, self.options)
+        return solver_cdf_cell(self, solver_mam_passage_time(self.sn, self.options))
 
     def getPerctRespT(
         self,
         percentiles: Optional[List[float]] = None,
-        jobclass: Optional[int] = None
+        jobclass: Optional[int] = None,
+        method: Optional[str] = None
     ) -> Tuple[List[Dict], pd.DataFrame]:
         """Extract percentiles from response time distribution.
 
         Args:
             percentiles: List of percentiles (0-100). Default: [50, 75, 90, 95, 99]
             jobclass: Optional class filter (1-based)
+            method: 'forktail' for the topology-driven fork-join tail approximation, which is not
+                solver-specific (MATLAB hands it back to @NetworkSolver/getPerctRespT.m)
 
         Returns:
             Tuple of (percentile_list, percentile_table)
         """
+        if method is not None and str(method).lower() == 'forktail':
+            from ...api.fjnative import forktail_percentiles
+            if percentiles is None:
+                percentiles = [10, 25, 50, 75, 90, 95, 99]
+            return forktail_percentiles(self, percentiles, jobclass)
         if percentiles is None:
             percentiles = [50, 75, 90, 95, 99]
 
@@ -1322,11 +1521,17 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
         percentiles_normalized = percentiles / 100.0
 
         if self.result is None:
-            raise RuntimeError("runAnalyzer() must be called first")
+            self._ensureAvgResults()
 
         # Check for Fork-Join percentile results
         if hasattr(self.result, 'percentile_results') and self.result.percentile_results:
             fj_percs = self.result.percentile_results
+            req = [float(p) for p in np.ravel(percentiles)]
+            if [float(p) for p in fj_percs['percentiles']] != req:
+                # the solve computed the default list; answer the percentiles actually asked for
+                again = FJSolver(verbose=False).compute_percentiles(self.sn, req, fj_percs.get('mean_rt_input'))
+                if again is not None:
+                    fj_percs = {'percentiles': again.percentiles, 'response_times': again.response_times}
             PercRT = [{
                 'station': 'ForkJoin',
                 'class': 1,
@@ -1337,6 +1542,17 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
             for p, v in zip(fj_percs['percentiles'], fj_percs['response_times']):
                 rows.append({'Percentile': p, 'RespT': v})
             return PercRT, pd.DataFrame(rows)
+
+        # A fork-join that is not the homogeneous FJ_codes topology was solved by dec.source.mmap, which
+        # yields means only, and the passage-time CDF has no fork-join arm: name the reason instead of
+        # returning exponential-of-the-mean percentiles (MATLAB getPerctRespT.m)
+        if is_fork_join_network(self.sn):
+            _, why = FJSolver(verbose=False).can_solve(self.sn)
+            raise LineUnsupportedError(
+                "SolverMAM computes fork-join response-time percentiles only on the "
+                "Source->Fork->K identical queues->Join->Sink topology (Qiu-Perez-Harrison FJ_codes): "
+                "%s. Use get_perct_resp_t(p, None, 'forktail') for the topology-driven approximation."
+                % why, error_id='LINE:unsupported:Fork')
 
         R = self.result.RN
         nstations, nclasses = R.shape
@@ -1351,11 +1567,12 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
 
         # The real passage-time laws, where the analysis covers the model; the
         # exponential of the mean stays only as the fallback for cells with no law
+        from ..base import cdf_cells
         cdf_by_cell = {}
         try:
-            for entry in self.getCdfRespT():
-                cdf_by_cell[(entry['station'], entry['class'])] = entry
-        except Exception:
+            for ci, cr, F, t in cdf_cells(self.getCdfRespT()):
+                cdf_by_cell[(ci + 1, cr + 1)] = {'t': t, 'p': F}
+        except (RuntimeError, ValueError, NotImplementedError):
             cdf_by_cell = {}
 
         for i in range(nstations):
@@ -1408,7 +1625,7 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
         name rather than approximated.
 
         Args:
-            node: node index (0-based)
+            node: node object, or its 0-based node index
             state: [level, phase] pair, or None for the whole matrix
 
         Returns:
@@ -1418,6 +1635,9 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
         from ...api.mam.map_analysis import map_prob
         from ...lang.base import NodeType
 
+        # Accept a node object, as every other solver's getProb does: resolve it to the 0-based node index used below.
+        if not isinstance(node, (int, np.integer)):
+            node = node.get_index0()
         if getattr(self.options, 'lang', 'python') == 'cpp':
             from ..cpp_dispatch import mam_prob_via_cpp
             P = mam_prob_via_cpp(self, int(node) + 1)['joint']
@@ -1439,11 +1659,11 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
         queue_stations = sum(1 for i in range(sn.nstations)
                              if sn.nodetype[int(sn.stationToNode[i])] == NodeType.QUEUE)
         if queue_stations > 1:
-            raise ValueError(
+            raise LineUnsupportedValueError(
                 "getProb is not supported for networks with multiple queues in SolverMAM. "
                 "The MAM solver uses QBD (quasi-birth-death) analysis, which is fundamentally "
                 "a single-queue method. Use SolverCTMC or SolverSSA for state probabilities in "
-                "networks with multiple queues.")
+                "networks with multiple queues.", error_id='LINE:unsupported:Analysis')
         if queue_stations == 0:
             raise ValueError("getProb: model does not contain any queue stations.")
 
@@ -1457,6 +1677,8 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
         if level + 1 > Pstate.shape[0] or phase > Pstate.shape[1] or level < 0 or phase < 1:
             return 0.0
         return float(Pstate[level, phase - 1])
+
+    prob = getProb
 
     def _mam_joint_level_phase(self, ist: int):
         """(levels x phases) joint, as MATLAB @SolverMAM/getProb.m builds it.
@@ -1477,6 +1699,14 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
         from ...lib.thirdparty.butools.queues import MMAPPH1FCFS
 
         sn = self.sn
+        from ...lang.base import NodeType
+        # The QBD describes the one queue of the model, so any other station (e.g. a Delay) is refused by name
+        node = int(np.ravel(sn.stationToNode)[ist])
+        if sn.nodetype[node] != NodeType.QUEUE:
+            raise LineUnsupportedValueError(
+                "getProb in SolverMAM analyzes the queue station of the model; station %s is not a queue. "
+                "Use SolverCTMC or SolverSSA for its probabilities." % sn.nodenames[node],
+                error_id='LINE:unsupported:Topology')
         K = sn.nclasses
         N = np.asarray(sn.njobs, dtype=float).flatten()
         # THE OPEN LEVEL COUNT IS THE REFERENCE'S 100, not an arbitrary 20: an
@@ -1567,6 +1797,11 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
         Returns:
             Marginal probability vector P(n_ir) for n=0,1,2,...
         """
+        # Accept station and class objects, as getProbMarg of MVA and NC does: resolve to the 0-based indices used below.
+        if not isinstance(station, (int, np.integer)):
+            station = station.get_station_index0()
+        if not isinstance(jobclass, (int, np.integer)):
+            jobclass = jobclass.get_index0()
         if getattr(self.options, 'lang', 'python') == 'java':
             from ..jar_dispatch import prob_via_jar
             return prob_via_jar(self, 'prob-marg', ist=station, jclass=jobclass, kind='vector', raw_station=True)
@@ -1575,7 +1810,7 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
             ind = int(np.ravel(self.sn.stationToNode)[int(station)]) + 1
             return mam_prob_via_cpp(self, ind)['marginal'][int(jobclass)]
         if self.result is None:
-            raise RuntimeError("runAnalyzer() must be called first")
+            self._ensureAvgResults()
 
         # THE QBD LEVEL LAW, not a geometric fitted to the mean. The reference
         # (@SolverMAM/getProbMarg.m) takes `pdistr` from MMAPPH1FCFS's ncDistr,
@@ -1596,7 +1831,7 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
         Raises:
             NotImplementedError: MAM is an analytical solver
         """
-        raise NotImplementedError("sample() not supported for analytical MAM solver. Use SSA or CTMC instead.")
+        raise LineUnsupportedError("sample() not supported for analytical MAM solver. Use SSA or CTMC instead.", error_id='LINE:unsupported:Analysis')
 
     def sampleAggr(self, node: int = 0, numEvents: int = 1000) -> np.ndarray:
         """Sample aggregated states (not supported for MAM).
@@ -1604,7 +1839,7 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
         Raises:
             NotImplementedError: MAM is an analytical solver
         """
-        raise NotImplementedError("sampleAggr() not supported for analytical MAM solver. Use SSA or CTMC instead.")
+        raise LineUnsupportedError("sampleAggr() not supported for analytical MAM solver. Use SSA or CTMC instead.", error_id='LINE:unsupported:Analysis')
 
     def sampleSys(self, numEvents: int = 1000) -> np.ndarray:
         """Sample system states (not supported for MAM).
@@ -1612,7 +1847,7 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
         Raises:
             NotImplementedError: MAM is an analytical solver
         """
-        raise NotImplementedError("sampleSys() not supported for analytical MAM solver. Use SSA or CTMC instead.")
+        raise LineUnsupportedError("sampleSys() not supported for analytical MAM solver. Use SSA or CTMC instead.", error_id='LINE:unsupported:Analysis')
 
     def sampleSysAggr(self, numEvents: int = 1000) -> np.ndarray:
         """Sample aggregated system states (not supported for MAM).
@@ -1620,7 +1855,7 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
         Raises:
             NotImplementedError: MAM is an analytical solver
         """
-        raise NotImplementedError("sampleSysAggr() not supported for analytical MAM solver. Use SSA or CTMC instead.")
+        raise LineUnsupportedError("sampleSysAggr() not supported for analytical MAM solver. Use SSA or CTMC instead.", error_id='LINE:unsupported:Analysis')
 
     # =====================================================================
     # TRANSIENT METHODS (Not Supported - Steady-State Solver)
@@ -1632,7 +1867,7 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
         Raises:
             NotImplementedError: MAM computes steady-state only
         """
-        raise NotImplementedError("getTranCdfRespT() not supported for MAM. Use CTMC or simulation.")
+        raise LineUnsupportedError("getTranCdfRespT() not supported for MAM. Use CTMC or simulation.", error_id='LINE:unsupported:Analysis')
 
     def getTranCdfPassT(self) -> List[Dict]:
         """Get transient passage time CDF (not supported for MAM).
@@ -1640,7 +1875,7 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
         Raises:
             NotImplementedError: MAM computes steady-state only
         """
-        raise NotImplementedError("getTranCdfPassT() not supported for MAM. Use FLD or simulation.")
+        raise LineUnsupportedError("getTranCdfPassT() not supported for MAM. Use FLD or simulation.", error_id='LINE:unsupported:Analysis')
 
     def getTranAvg(self, *args):
         """Get transient average metrics via QBD matrix exponentiation.
@@ -1675,10 +1910,7 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
         else:
             # Convert non-Markovian to PH if needed
             from ...api.sn import sn_nonmarkov_toph
-            try:
-                sn = sn_nonmarkov_toph(sn, self.options)
-            except Exception:
-                pass
+            sn = sn_nonmarkov_toph(sn, self.options)
             Qt, Ut, Tt = solver_mam_ldqbd_transient(sn, self.options)
 
         M = sn.nstations
@@ -1737,27 +1969,18 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
         QN, UN, RN, WN, AN, TN = self.getAvgChain()
 
         nstations, nchains = QN.shape
-        rows = []
 
-        station_names = getattr(self.sn, 'nodenames', None) or [f'Station{i}' for i in range(nstations)]
+        raw_station_names = getattr(self.sn, 'nodenames', None) or [f'Station{i}' for i in range(nstations)]
+        station_names = [raw_station_names[i] if i < len(raw_station_names) else f'Station{i}' for i in range(nstations)]
         chain_names = [f'Chain{c}' for c in range(nchains)]
 
-        for i in range(nstations):
-            for c in range(nchains):
-                rows.append({
-                    'Station': station_names[i] if i < len(station_names) else f'Station{i}',
-                    'Chain': chain_names[c],
-                    'QLen': QN[i, c],
-                    'Util': UN[i, c],
-                    'RespT': RN[i, c],
-                    'ResidT': WN[i, c],
-                    'ArvR': AN[i, c],
-                    'Tput': TN[i, c],
-                })
-
-        # five SIGNIFICANT digits like MATLAB's table, not pandas' five decimals
+        from ..base import build_avg_table
         from line_solver.indexed_table import IndexedTable
-        return IndexedTable(pd.DataFrame(rows))
+        df = build_avg_table(
+            station_names, chain_names, QN, UN, RN, WN, AN, TN,
+            col0_name='Station', col1_name='Chain', drop_empty=False,
+        )
+        return IndexedTable(df, copy=False)
 
     # =====================================================================
     # NODE-LEVEL METHODS
@@ -1797,6 +2020,9 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
         # (including setting Source arrival rates to 0)
         ANn = sn_get_node_arvr_from_tput(sn, TN, TH, None)
         TNn = sn_get_node_tput_from_tput(sn, TN, TH, ANn)
+        # MATLAB getAvgNode.m: ClassSwitch/Sink take each cache hit/miss class at the Cache's rate
+        from ...api.sn.getters import _cache_downstream_arvr
+        ANn, TNn = _cache_downstream_arvr(sn, ANn, TNn, TN, TH)
 
         # Initialize other node-level metrics
         QNn = np.zeros((I, R))
@@ -1828,70 +2054,15 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
         QNn, UNn, RNn, WNn, ANn, TNn = self.getAvgNode()
 
         sn = self.sn
-        nodenames = list(sn.nodenames) if hasattr(sn, 'nodenames') and sn.nodenames else []
         class_names = list(sn.classnames) if hasattr(sn, 'classnames') and sn.classnames else []
 
-        rows = []
-        for node_idx in range(sn.nnodes):
-            node_name = nodenames[node_idx] if node_idx < len(nodenames) else f'Node{node_idx}'
-
-            for r in range(sn.nclasses):
-                class_name = class_names[r] if r < len(class_names) else f'Class{r}'
-
-                # Filter out all-zero rows
-                if abs(QNn[node_idx, r]) < 1e-10 and abs(UNn[node_idx, r]) < 1e-10 and \
-                   abs(RNn[node_idx, r]) < 1e-10 and abs(ANn[node_idx, r]) < 1e-10 and abs(TNn[node_idx, r]) < 1e-10:
-                    continue
-
-                rows.append({
-                    'Node': node_name,
-                    'JobClass': class_name,
-                    'QLen': QNn[node_idx, r],
-                    'Util': UNn[node_idx, r],
-                    'RespT': RNn[node_idx, r],
-                    'ResidT': WNn[node_idx, r],
-                    'ArvR': ANn[node_idx, r],
-                    'Tput': TNn[node_idx, r],
-                })
-
-        df = pd.DataFrame(rows)
+        from ..base import build_node_avg_table
+        df = build_node_avg_table(sn, class_names, QNn, UNn, RNn, WNn, ANn, TNn)
 
         if not self._table_silent:
             print(df.to_string(index=False))
 
         return df
-
-    def getAvgNodeChain(self) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-        """Get average metrics by node and chain."""
-        return self.getAvgChain()
-
-    def getAvgNodeChainTable(self) -> pd.DataFrame:
-        """Get average metrics by node and chain as DataFrame."""
-        return self.getAvgChainTable()
-
-    def getAvgNodeQLenChain(self) -> np.ndarray:
-        """Get average queue lengths by node aggregated by chain."""
-        return self.getAvgQLenChain()
-
-    def getAvgNodeUtilChain(self) -> np.ndarray:
-        """Get average utilizations by node aggregated by chain."""
-        return self.getAvgUtilChain()
-
-    def getAvgNodeRespTChain(self) -> np.ndarray:
-        """Get average response times by node aggregated by chain."""
-        return self.getAvgRespTChain()
-
-    def getAvgNodeResidTChain(self) -> np.ndarray:
-        """Get average residence times by node aggregated by chain."""
-        return self.getAvgResidTChain()
-
-    def getAvgNodeTputChain(self) -> np.ndarray:
-        """Get average throughputs by node aggregated by chain."""
-        return self.getAvgTputChain()
-
-    def getAvgNodeArvRChain(self) -> np.ndarray:
-        """Get average arrival rates by node aggregated by chain."""
-        return self.getAvgArvRChain()
 
     # getAvgSys comes from AvgResultsMixin, which owns both halves of the pair.
     getAvgSysTable = NetworkSolver.getAvgSysTable  # chain-level shared layout
@@ -1943,13 +2114,13 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
                     raise ValueError('getMAMResult exposes the matrix-analytic '
                                      'internals of a single-queue model only.')
         if source_idx is None or queue_idx is None:
-            raise ValueError('getMAMResult requires an open model with one '
-                             'Source and one Queue.')
+            raise LineUnsupportedValueError('getMAMResult requires an open model with one '
+                             'Source and one Queue.', error_id='LINE:unsupported:Structure')
         if sn.nclasses > 1:
-            raise ValueError('getMAMResult exposes the matrix-analytic internals '
-                             'of a single-class model only.')
+            raise LineUnsupportedValueError('getMAMResult exposes the matrix-analytic internals '
+                             'of a single-class model only.', error_id='LINE:unsupported:MultiClass')
         if int(sn.nservers[queue_idx]) != 1:
-            raise ValueError('getMAMResult requires a single-server queue.')
+            raise LineUnsupportedValueError('getMAMResult requires a single-server queue.', error_id='LINE:unsupported:MultiServer')
 
         from ...api.qsys.retrial import _proc_to_d0d1
         arrival_proc = sn.proc[source_idx][0]
@@ -1981,8 +2152,6 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
     GetAvgChainTable = getAvgChainTable
     GetAvgNode = getAvgNode
     GetAvgNodeTable = getAvgNodeTable
-    GetAvgNodeChain = getAvgNodeChain
-    GetAvgNodeChainTable = getAvgNodeChainTable
     GetAvgSysTable = getAvgSysTable  # GetAvgSys comes from AvgResultsMixin
     GetCdfRespT = getCdfRespT
     GetPerctRespT = getPerctRespT
@@ -1991,27 +2160,18 @@ class SolverMAM(AvgResultsMixin, NetworkSolver):
     GetTranAvg = getTranAvg
 
     # Node-chain specific aliases
-    GetAvgNodeQLenChain = getAvgNodeQLenChain
-    GetAvgNodeUtilChain = getAvgNodeUtilChain
-    GetAvgNodeRespTChain = getAvgNodeRespTChain
-    GetAvgNodeResidTChain = getAvgNodeResidTChain
-    GetAvgNodeTputChain = getAvgNodeTputChain
-    GetAvgNodeArvRChain = getAvgNodeArvRChain
 
     # Short aliases (MATLAB compatibility)
     aNT = getAvgNodeTable
     aCT = getAvgChainTable
-    aNCT = getAvgNodeChainTable
     aST = getAvgSysTable
     nodeAvgT = getAvgNodeTable
     chainAvgT = getAvgChainTable
-    nodeChainAvgT = getAvgNodeChainTable
     sysAvgT = getAvgSysTable
 
     # Snake case aliases
     avg_node_table = getAvgNodeTable
     avg_chain_table = getAvgChainTable
-    avg_node_chain_table = getAvgNodeChainTable
     avg_sys_table = getAvgSysTable
     run_analyzer = runAnalyzer
     cdf_resp_t = getCdfRespT

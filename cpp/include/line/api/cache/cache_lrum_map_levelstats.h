@@ -146,7 +146,7 @@ CacheLrumMapLevelStats<T> cache_lrum_map_levelstats(const Matrix<T>& D0, const M
             if (e > res) res = e;
         }
         if (num_traits<T>::to_double(res) > 1e-8)
-            throw NumericError(
+            throw NumericError(ErrorKind{"Degenerate"},
                 "cache_lrum_map_levelstats: R_1 exp(D0 T_1) has no unit Perron root, so the "
                 "level-0 balance equation has no stochastic solution");
     }
@@ -166,7 +166,7 @@ CacheLrumMapLevelStats<T> cache_lrum_map_levelstats(const Matrix<T>& D0, const M
     }
     T denom = zero;
     for (std::size_t l = 0; l <= h; ++l) denom += holding[l];
-    if (denom == zero) throw NumericError("cache_lrum_map_levelstats: zero total holding time");
+    if (denom == zero) throw NumericError(ErrorKind{"Degenerate"}, "cache_lrum_map_levelstats: zero total holding time");
 
     CacheLrumMapLevelStats<T> out;
     out.prob.resize(h + 1);

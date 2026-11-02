@@ -94,32 +94,30 @@ T hefit_quantile(Ccdf&& ccdf, const T& prob) {
 }  // namespace detail
 
 /**
- * The recursion at a fixed component count.
+ * The recursion on GIVEN fitting arguments, the reference's
+ * hyperexp_fit_longtail_core with its `points` input: cs strictly decreasing,
+ * one component per argument.
  *
  * @param ccdf   F^c(t) = P(X > t)
- * @param k      number of exponential components
- * @param c1     the largest fitting argument
- * @param b      the within-scale spacing, 1 < b < decade
- * @param decade the ratio between successive fitting arguments
+ * @param cs     the fitting arguments c_1 > c_2 > ... > c_k
+ * @param b      the within-scale spacing, b > 1
  */
 template <class T, class Ccdf>
-HyperexpLongtailResult<T> hyperexp_fit_longtail_k(Ccdf&& ccdf, std::size_t k, const T& c1,
-                                                  const T& b, const T& decade) {
+HyperexpLongtailResult<T> hyperexp_fit_longtail_points(Ccdf&& ccdf, const std::vector<T>& cs,
+                                                       const T& b) {
     static_assert(num_traits<T>::has_transcendental,
                   "hyperexp_fit_longtail needs logarithms and exponentials");
     using std::exp;
     using std::log;
     const T zero = num_traits<T>::from_int(0);
     const T one = num_traits<T>::from_int(1);
+    const std::size_t k = cs.size();
     if (k < 1) throw InputError("hyperexp_fit_longtail: at least one component is required");
     if (b <= one) throw InputError("hyperexp_fit_longtail: the spacing b must exceed 1");
-    if (decade <= b)
-        throw InputError("hyperexp_fit_longtail: the decade ratio must exceed the spacing b, or "
-                         "the fitting arguments would interleave");
-
-    std::vector<T> cs(k);
-    cs[0] = c1;
-    for (std::size_t i = 1; i < k; ++i) cs[i] = cs[i - 1] / decade;
+    for (std::size_t i = 1; i < k; ++i)
+        if (!(cs[i] < cs[i - 1]))
+            throw InputError("hyperexp_fit_longtail: the fitting arguments must be strictly "
+                             "decreasing");
 
     std::vector<T> p(k, zero), lam(k, zero);
     for (std::size_t i = 0; i < k; ++i) {
@@ -204,20 +202,66 @@ HyperexpLongtailResult<T> hyperexp_fit_longtail_k(Ccdf&& ccdf, std::size_t k, co
 }
 
 /**
+ * The recursion at a fixed component count.
+ *
+ * @param ccdf   F^c(t) = P(X > t)
+ * @param k      number of exponential components
+ * @param c1     the largest fitting argument
+ * @param b      the within-scale spacing, 1 < b < decade
+ * @param decade the ratio between successive fitting arguments
+ */
+template <class T, class Ccdf>
+HyperexpLongtailResult<T> hyperexp_fit_longtail_k(Ccdf&& ccdf, std::size_t k, const T& c1,
+                                                  const T& b, const T& decade) {
+    const T one = num_traits<T>::from_int(1);
+    if (k < 1) throw InputError("hyperexp_fit_longtail: at least one component is required");
+    if (b <= one) throw InputError("hyperexp_fit_longtail: the spacing b must exceed 1");
+    if (decade <= b)
+        throw InputError("hyperexp_fit_longtail: the decade ratio must exceed the spacing b, or "
+                         "the fitting arguments would interleave");
+    std::vector<T> cs(k);
+    cs[0] = c1;
+    for (std::size_t i = 1; i < k; ++i) cs[i] = cs[i - 1] / decade;
+    return hyperexp_fit_longtail_points<T>(ccdf, cs, b);
+}
+
+/**
+ * The recursion at a fixed component count with the reference's default c1,
+ * the 1e-6 quantile of the ccdf (an empty 'c1' option).
+ */
+template <class T, class Ccdf>
+HyperexpLongtailResult<T> hyperexp_fit_longtail_k(Ccdf&& ccdf, std::size_t k,
+                                                  const T& b = num_traits<T>::from_rational(3, 2),
+                                                  const T& decade = num_traits<T>::from_int(4)) {
+    const T c1 = detail::hefit_quantile<T>(ccdf, num_traits<T>::from_double(1e-6));
+    return hyperexp_fit_longtail_k<T>(ccdf, k, c1, b, decade);
+}
+
+/**
  * The fit with the component count chosen automatically: one per decade between
- * the 0.9 quantile and the 1e-6 quantile, retrying with fewer when the
- * recursion runs out of probability near the body.
+ * the 0.9 quantile and the top argument c1 (the 1e-6 quantile unless given),
+ * retrying with fewer when the recursion runs out of probability near the body.
  *
  * @param ccdf   F^c(t) = P(X > t)
  * @param b      the within-scale spacing
  * @param decade the ratio between successive fitting arguments
+ * @param c1     the largest fitting argument; non-positive selects the 1e-6
+ *               quantile, the reference's empty 'c1' option
  */
 template <class T, class Ccdf>
 HyperexpLongtailResult<T> hyperexp_fit_longtail(Ccdf&& ccdf,
                                                 const T& b = num_traits<T>::from_rational(3, 2),
-                                                const T& decade = num_traits<T>::from_int(4)) {
+                                                const T& decade = num_traits<T>::from_int(4),
+                                                const T& c1 = num_traits<T>::from_int(0)) {
     using std::log;
-    const T top = detail::hefit_quantile<T>(ccdf, num_traits<T>::from_double(1e-6));
+    const T one = num_traits<T>::from_int(1);
+    if (b <= one) throw InputError("hyperexp_fit_longtail: the spacing b must exceed 1");
+    if (decade <= b)
+        throw InputError("hyperexp_fit_longtail: the decade ratio must exceed the spacing b, or "
+                         "the fitting arguments would interleave");
+    const T top = c1 > num_traits<T>::from_int(0)
+                      ? c1
+                      : detail::hefit_quantile<T>(ccdf, num_traits<T>::from_double(1e-6));
     const T body = detail::hefit_quantile<T>(ccdf, num_traits<T>::from_rational(9, 10));
     if (body <= num_traits<T>::from_int(0) || top <= body)
         throw InputError("hyperexp_fit_longtail: the ccdf gives no usable range of time scales");
@@ -235,6 +279,38 @@ HyperexpLongtailResult<T> hyperexp_fit_longtail(Ccdf&& ccdf,
     }
     throw InputError("hyperexp_fit_longtail: no component count admits the recursion; the ccdf may "
                      "not be long-tailed enough for this scheme");
+}
+
+/** The reference's name-value options: k, c1, b, decade, points (empty = unset). */
+template <class T>
+struct HyperexpLongtailOptions {
+    std::size_t k = 0;                           ///< 'k': component count, 0 = automatic
+    T c1 = num_traits<T>::from_int(0);           ///< 'c1': largest argument, <= 0 = 1e-6 quantile
+    T b = num_traits<T>::from_rational(3, 2);    ///< 'b'
+    T decade = num_traits<T>::from_int(4);       ///< 'decade'
+    std::vector<T> points;                       ///< 'points': explicit fitting arguments
+};
+
+/**
+ * hyperexp_fit_longtail(ccdf, 'name', value, ...): 'points' fixes the fitting
+ * arguments (and k); else 'k' fixes the count with c1 the 1e-6 quantile unless
+ * given; else the automatic path, with 'c1' overriding its top argument.
+ */
+template <class T, class Ccdf>
+HyperexpLongtailResult<T> hyperexp_fit_longtail(Ccdf&& ccdf, const HyperexpLongtailOptions<T>& opt) {
+    const T one = num_traits<T>::from_int(1);
+    if (opt.b <= one) throw InputError("hyperexp_fit_longtail: the spacing b must exceed 1");
+    if (opt.decade <= opt.b)
+        throw InputError("hyperexp_fit_longtail: the decade ratio must exceed the spacing b, or "
+                         "the fitting arguments would interleave");
+    if (!opt.points.empty()) return hyperexp_fit_longtail_points<T>(ccdf, opt.points, opt.b);
+    if (opt.k > 0) {
+        const T c1 = opt.c1 > num_traits<T>::from_int(0)
+                         ? opt.c1
+                         : detail::hefit_quantile<T>(ccdf, num_traits<T>::from_double(1e-6));
+        return hyperexp_fit_longtail_k<T>(ccdf, opt.k, c1, opt.b, opt.decade);
+    }
+    return hyperexp_fit_longtail<T>(ccdf, opt.b, opt.decade, opt.c1);
 }
 
 }  // namespace mam

@@ -55,6 +55,8 @@ import org.ejml.interfaces.decomposition.EigenDecomposition_F64;
 import jline.io.Ret;
 import jline.util.matrix.Matrix;
 
+import jline.io.ErrorId;
+import jline.io.LineNumericalException;
 public final class Qbd_rap {
     private Qbd_rap() {}
 
@@ -116,7 +118,7 @@ public final class Qbd_rap {
         try {
             R = A0.mult(U.scale(-1.0).inv());
         } catch (RuntimeException ex) {
-            throw new RuntimeException("The matrix U = A1 + A0*G is singular, R = A0*inv(-U) does not exist.");
+            throw new LineNumericalException(ErrorId.numerical("Singular"), "The matrix U = A1 + A0*G is singular, R = A0*inv(-U) does not exist.");
         }
 
         // Corollary 8(i): positive recurrence.
@@ -136,7 +138,7 @@ public final class Qbd_rap {
         double nullTol = 1e-8 * Math.max(svMax, 1.0);
         double svMin = sv.get(sv.getNumRows() - 1, 0);
         if (svMin > nullTol) {
-            throw new RuntimeException("The boundary equation x*(B1 + R*A2) = 0 has no nontrivial solution "
+            throw new LineNumericalException(ErrorId.numerical("Instability"), "The boundary equation x*(B1 + R*A2) = 0 has no nontrivial solution "
                     + "(smallest singular value " + svMin + " against tolerance " + nullTol
                     + "), so the process is not positive recurrent (Corollary 8(ii) of Bean and Nielsen, 2010).");
         }
@@ -236,7 +238,7 @@ public final class Qbd_rap {
         try {
             mA1inv = A1.scale(-1.0).inv();
         } catch (RuntimeException ex) {
-            throw new RuntimeException("The local block A1 is singular, the iteration for G cannot be started.");
+            throw new LineNumericalException(ErrorId.numerical("Singular"), "The local block A1 is singular, the iteration for G cannot be started.");
         }
         Matrix G = new Matrix(m, m);
         for (int it = 0; it < 200; it++) {
@@ -271,7 +273,7 @@ public final class Qbd_rap {
             Matrix sol = new Matrix(m * m, 1);
             try {
                 Matrix.solve(J, rhs.toDense(), sol);
-            } catch (RuntimeException ex) {
+            } catch (jline.io.LineNumericalException ex) {
                 break;
             }
             Matrix H = new Matrix(m, m);
@@ -293,7 +295,7 @@ public final class Qbd_rap {
             geErr = normInf(G.mult(e).sub(e));
         }
         if (!(res <= resTol) || geErr > 1e-8) {
-            throw new RuntimeException("Could not compute the matrix G for this QBD with RAP components: "
+            throw new LineNumericalException(ErrorId.numerical("NonConvergence"), "Could not compute the matrix G for this QBD with RAP components: "
                     + "residual ||A0*G^2 + A1*G + A2||_F = " + res + " against a tolerance of " + resTol
                     + ", and ||G*e-e||_inf = " + geErr + ". The blocks are not nonnegative, so neither the "
                     + "functional iteration nor Newton's method is guaranteed to converge, and the "

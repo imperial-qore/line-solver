@@ -116,9 +116,11 @@ function X = envTputSum(env, T)
 % Solve an LQN-in-ENV and return the finite aggregate throughput sum.
 fldFactory = @(mm) SolverFLD(mm, 'verbose', false);
 lnFactory  = @(m)  SolverLN(m, fldFactory, 'timespan', [0, T], 'verbose', false);
-opt = SolverENV.defaultOptions;
-opt.iter_max = 10; opt.iter_tol = 0.03; opt.verbose = false;
-s = SolverENV(env, lnFactory, opt);
+envOptions = SolverENV.defaultOptions;
+% 10 iterations stopped short of the 0.03 tolerance at a=1.0/b=0.2 and at
+% a=0.2/b=1.0 (non-convergence warning, R48); both settle well within 30
+envOptions.iter_max = 30; envOptions.iter_tol = 0.03; envOptions.verbose = false;
+s = SolverENV(env, lnFactory, envOptions);
 [~,~,~,TN] = s.getAvg();
 X = sum(TN(isfinite(TN)));
 end

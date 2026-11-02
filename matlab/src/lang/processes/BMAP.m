@@ -285,7 +285,7 @@ classdef BMAP < MarkedMAP
             D = cell(1, maxBatchSize + 1);
             D{1} = mmap.D(0);  % D0
             for k = 1:maxBatchSize
-                D{1+k} = mmap.D(1, k-1);  % Dk
+                D{1+k} = mmap.D(1, k);  % Dk = marked block D1k (process{2+k}); D(1,0) is the aggregate D1
             end
 
             bmap = BMAP(D);

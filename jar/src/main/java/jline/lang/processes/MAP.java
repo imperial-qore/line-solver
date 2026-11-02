@@ -78,22 +78,14 @@ public class MAP extends MarkovModulated implements Serializable {
             return 0.0;
         }
 
-        try {
-            // see _kb/01-model-classes.md (Java process-construction notes) for rationale
-            Matrix pie = jline.api.mam.Map_pie.map_pie(D(0), D(1));
-            Matrix T = D(0);
-            Matrix Tt = Matrix.scaleMult(T, t);
-            Matrix expT = Maths.matrixExp(Tt);
-            Matrix ones = Matrix.ones(T.getNumRows(), 1);
-            Matrix result = pie.mult(expT).mult(ones);
-            return 1.0 - result.get(0, 0);
-        } catch (Exception e) {
-            // Fallback: approximate using moments
-            double mean = getMean();
-            double scv = getSCV();
-            // Simple exponential approximation
-            return 1.0 - Math.exp(-t / mean);
-        }
+        // see _kb/01-model-classes.md (Java process-construction notes) for rationale
+        Matrix pie = jline.api.mam.Map_pie.map_pie(D(0), D(1));
+        Matrix T = D(0);
+        Matrix Tt = Matrix.scaleMult(T, t);
+        Matrix expT = Maths.matrixExp(Tt);
+        Matrix ones = Matrix.ones(T.getNumRows(), 1);
+        Matrix result = pie.mult(expT).mult(ones);
+        return 1.0 - result.get(0, 0);
     }
 
     /**
@@ -110,29 +102,23 @@ public class MAP extends MarkovModulated implements Serializable {
             throw new IllegalArgumentException("LST parameter s must be non-negative");
         }
 
-        try {
-            Matrix pie = jline.api.mam.Map_pie.map_pie(D(0), D(1));
-            Matrix T = D(0);
-            Matrix D1 = D(1);
-            Matrix I = Matrix.eye(T.getNumRows());
+        Matrix pie = jline.api.mam.Map_pie.map_pie(D(0), D(1));
+        Matrix T = D(0);
+        Matrix D1 = D(1);
+        Matrix I = Matrix.eye(T.getNumRows());
 
-            // Compute (-T + s*I)^(-1)
-            Matrix negT = Matrix.scaleMult(T, -1.0);
-            Matrix sI = Matrix.scaleMult(I, s);
-            Matrix resolvent = negT.add(1.0, sI).inv();
+        // Compute (-T + s*I)^(-1)
+        Matrix negT = Matrix.scaleMult(T, -1.0);
+        Matrix sI = Matrix.scaleMult(I, s);
+        Matrix resolvent = negT.add(1.0, sI).inv();
 
-            // Compute exit rate vector: t = D1 * e (sum of D1 rows)
-            Matrix ones = Matrix.ones(D1.getNumCols(), 1);
-            Matrix t = D1.mult(ones);
+        // Compute exit rate vector: t = D1 * e (sum of D1 rows)
+        Matrix ones = Matrix.ones(D1.getNumCols(), 1);
+        Matrix t = D1.mult(ones);
 
-            // LST = alpha * resolvent * t
-            Matrix result = pie.mult(resolvent).mult(t);
-            return result.get(0, 0);
-        } catch (Exception e) {
-            // Fallback: use mean approximation
-            double mean = getMean();
-            return 1.0 / (1.0 + s * mean); // Exponential approximation
-        }
+        // LST = alpha * resolvent * t
+        Matrix result = pie.mult(resolvent).mult(t);
+        return result.get(0, 0);
     }
 
     public double getMean() {
@@ -202,20 +188,14 @@ public class MAP extends MarkovModulated implements Serializable {
             return 0.0;
         }
         
-        try {
-            // For MAP, the mean rate is given by the equilibrium rate
-            Matrix pie = jline.api.mam.Map_pie.map_pie(D(0), D(1));
-            Matrix D1 = D(1);
-            Matrix ones = Matrix.ones(D1.getNumCols(), 1);
-            Matrix exitRate = D1.mult(ones);
-            
-            double rate = pie.mult(exitRate).get(0, 0);
-            return rate * t;
-        } catch (Exception e) {
-            // Fallback: use mean inter-arrival time
-            double mean = getMean();
-            return t / mean;
-        }
+        // For MAP, the mean rate is given by the equilibrium rate
+        Matrix pie = jline.api.mam.Map_pie.map_pie(D(0), D(1));
+        Matrix D1 = D(1);
+        Matrix ones = Matrix.ones(D1.getNumCols(), 1);
+        Matrix exitRate = D1.mult(ones);
+        
+        double rate = pie.mult(exitRate).get(0, 0);
+        return rate * t;
     }
 
     /**
@@ -230,16 +210,11 @@ public class MAP extends MarkovModulated implements Serializable {
             return 0.0;
         }
         
-        try {
-            // For MAP, variance includes both the mean and correlation terms
-            double mean = evalMeanT(t);
-            double scv = getSCV();
-            double var = mean * (1.0 + scv * mean);
-            return var;
-        } catch (Exception e) {
-            // Fallback: Poisson approximation
-            return evalMeanT(t);
-        }
+        // For MAP, variance includes both the mean and correlation terms
+        double mean = evalMeanT(t);
+        double scv = getSCV();
+        double var = mean * (1.0 + scv * mean);
+        return var;
     }
 
     /**
@@ -247,7 +222,6 @@ public class MAP extends MarkovModulated implements Serializable {
      * For MAP, this measures the correlation between arrivals at different times.
      *
      * @param lags array of lag values
-     * @param timescale the timescale parameter
      * @return matrix of autocorrelation values
      */
     public Matrix evalACFT(int[] lags, double timescale) {
@@ -266,22 +240,16 @@ public class MAP extends MarkovModulated implements Serializable {
             return 0.0;
         }
         
-        try {
-            // For MAP, PDF(t) = alpha * exp(T*t) * (-T) * e
-            Matrix pie = jline.api.mam.Map_pie.map_pie(D(0), D(1));
-            Matrix T = D(0);
-            Matrix Tt = Matrix.scaleMult(T, t);
-            Matrix expT = Maths.matrixExp(Tt);
-            Matrix negT = Matrix.scaleMult(T, -1.0);
-            Matrix ones = Matrix.ones(T.getNumRows(), 1);
-            
-            Matrix result = pie.mult(expT).mult(negT).mult(ones);
-            return result.get(0, 0);
-        } catch (Exception e) {
-            // Fallback: exponential approximation
-            double mean = getMean();
-            return (1.0 / mean) * Math.exp(-t / mean);
-        }
+        // For MAP, PDF(t) = alpha * exp(T*t) * (-T) * e
+        Matrix pie = jline.api.mam.Map_pie.map_pie(D(0), D(1));
+        Matrix T = D(0);
+        Matrix Tt = Matrix.scaleMult(T, t);
+        Matrix expT = Maths.matrixExp(Tt);
+        Matrix negT = Matrix.scaleMult(T, -1.0);
+        Matrix ones = Matrix.ones(T.getNumRows(), 1);
+        
+        Matrix result = pie.mult(expT).mult(negT).mult(ones);
+        return result.get(0, 0);
     }
 
     /**

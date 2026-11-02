@@ -5,6 +5,9 @@
 
 package jline.util.matrix;
 
+import jline.io.ErrorId;
+import jline.io.LineException;
+import jline.io.LineNumericalException;
 import static jline.GlobalConstants.Inf;
 import static jline.GlobalConstants.NegInf;
 
@@ -326,10 +329,10 @@ public final class Matrix implements Serializable {
     }
 
     /**
-     * Parse matrix from string in MATLAB or Python formats MATLAB format assumes commas between row
-     * elements and semicolon between rows
+     * Parse matrix from string in MATLAB or Python formats. MATLAB format separates row elements by
+     * commas or whitespace and rows by semicolons, as MATLAB itself does.
      *
-     * @param matrixString input string, e.g., "[10,4;5,9]" or "[[10,4],[4,9]]"
+     * @param matrixString input string, e.g., "[10,4;5,9]", "[10 4; 5 9]" or "[[10,4],[4,9]]"
      */
     public Matrix(String matrixString) {
         if (matrixString.isEmpty()) {
@@ -337,8 +340,8 @@ public final class Matrix implements Serializable {
             return;
         }
 
-        // Remove spaces
-        matrixString = matrixString.replaceAll("\\s", "");
+        // Whitespace next to a delimiter is padding; whitespace between two entries separates them, as in MATLAB
+        matrixString = matrixString.trim().replaceAll("\\s*([,;\\[\\]])\\s*", "$1").replaceAll("\\s+", ",");
 
         // Determine if the string is in NumPy (Python) style based on the presence of "[["
         boolean isNumPyStyle = matrixString.startsWith("[[");
@@ -692,13 +695,6 @@ public final class Matrix implements Serializable {
     }
 
     /**
-     * Creates a new empty matrix with the same shape and internal structure as the given matrix.
-     * The contents are uninitialized and all values are implicitly zero (sparse).
-     *
-     * @param B The matrix to copy the structure from
-     * @return A new matrix with the same dimensions and sparsity structure as {@code B}
-     */
-    /**
      * Creates a zeroed matrix backed by DENSE storage.
      *
      * <p>{@code new Matrix(r,c)} is sparse (CSC), whose {@code set} is O(nnz)
@@ -716,6 +712,13 @@ public final class Matrix implements Serializable {
         return new Matrix(new DMatrixRMaj(numRows, numCols));
     }
 
+    /**
+     * Creates a new empty matrix with the same shape and internal structure as the given matrix.
+     * The contents are uninitialized and all values are implicitly zero (sparse).
+     *
+     * @param B The matrix to copy the structure from
+     * @return A new matrix with the same dimensions and sparsity structure as {@code B}
+     */
     public static Matrix createLike(Matrix B) {
         Matrix m = new Matrix(B.getNumRows(), B.getNumCols());
         if (B.isDense()) {
@@ -837,7 +840,6 @@ public final class Matrix implements Serializable {
      * Returns the smallest non-zero positive element in the given matrix.
      * If no such element exists, returns 0.
      *
-     * @param matrix The input matrix
      * @return The minimum strictly positive element, or 0 if all elements are zero or negative
      */
     public static double elementMinNonZero(Matrix matrix) {
@@ -1177,7 +1179,6 @@ public final class Matrix implements Serializable {
      * Extracts a submatrix from the source matrix using zero-based index ranges.
      * The submatrix spans rows [x0:x1) and columns [y0:y1).
      *
-     * @param sourceMatrix The source matrix
      * @param x0           Starting row index (inclusive)
      * @param x1           Ending row index (exclusive)
      * @param y0           Starting column index (inclusive)
@@ -1290,7 +1291,6 @@ public final class Matrix implements Serializable {
     /**
      * Computes the sum of the natural logarithms of all elements in the matrix.
      *
-     * @param matrix The input matrix
      * @return The sum of log(x) over all elements x in the matrix
      * @throws ArithmeticException if any element is ≤ 0
      */
@@ -1411,7 +1411,6 @@ public final class Matrix implements Serializable {
     /**
      * Adds a vector to each row or column of the matrix, depending on the vector's orientation.
      *
-     * @param matrix The input matrix
      * @param vector A column vector (adds to each row) or a row vector (adds to each column)
      * @return A new matrix with the vector added
      * @throws RuntimeException if the vector shape is incompatible with the matrix
@@ -1473,7 +1472,6 @@ public final class Matrix implements Serializable {
      * Computes the matrix 1 - A, where diagonal entries become 1 - A(i, i)
      * and off-diagonal entries become -A(i, j).
      *
-     * @param matrix The input matrix
      * @return A matrix where each element is replaced by (1 - A(i, i)) on the diagonal and -A(i, j) elsewhere
      */
     public static Matrix oneMinusMatrix(Matrix matrix) {
@@ -1666,7 +1664,7 @@ public final class Matrix implements Serializable {
         // singularity from the factorization, not det(): see _kb/11-conventions-and-gotchas.md
         boolean ok = solveDispatch(a, b, x);
         if (!ok || (x.hasNaN() || x.hasInfinite()) && a.isFinite() && b.isFinite()) {
-            throw new RuntimeException("Matrix is singular and system cannot be solved");
+            throw new LineNumericalException(ErrorId.numerical("Singular"), "Matrix is singular and system cannot be solved");
         }
         return true;
     }
@@ -1689,7 +1687,7 @@ public final class Matrix implements Serializable {
 
     /**
      * Solves the linear system Ax = b for x, handling singular matrices gracefully.
-     * This method does not throw exceptions for singular matrices, instead returning false
+     * Does not throw exceptions for singular matrices, instead returning false
      * and filling the result matrix with NaN values to match MATLAB behavior.
      *
      * @param a The coefficient matrix A
@@ -1797,27 +1795,22 @@ public final class Matrix implements Serializable {
             MatrixCell projectors = new MatrixCell(ret.values.length());
 
             for (int k = 0; k < Math.min(A.getNumRows(), ret.values.length()); k++) {
-                try {
-                    // Create a simple projector: outer product of normalized eigenvector with itself
-                    Matrix eigenvec = V.getColumn(k);
-                    double norm = 0;
-                    for (int i = 0; i < eigenvec.getNumRows(); i++) {
-                        norm += eigenvec.get(i, 0) * eigenvec.get(i, 0);
-                    }
-                    norm = Math.sqrt(norm);
+                // Create a simple projector: outer product of normalized eigenvector with itself
+                Matrix eigenvec = V.getColumn(k);
+                double norm = 0;
+                for (int i = 0; i < eigenvec.getNumRows(); i++) {
+                    norm += eigenvec.get(i, 0) * eigenvec.get(i, 0);
+                }
+                norm = Math.sqrt(norm);
 
-                    if (norm > 1e-12) {
-                        // Normalize the eigenvector
-                        Matrix normalizedVec = Matrix.scaleMult(eigenvec, 1.0 / norm);
-                        // Create projector as v * v^T
-                        Matrix proj = normalizedVec.mult(normalizedVec.transpose());
-                        projectors.set(k, proj);
-                    } else {
-                        // Create zero projector for degenerate case
-                        projectors.set(k, Matrix.zeros(A.getNumRows(), A.getNumCols()));
-                    }
-                } catch (Exception innerE) {
-                    // If calculation fails, create zero projector
+                if (norm > 1e-12) {
+                    // Normalize the eigenvector
+                    Matrix normalizedVec = Matrix.scaleMult(eigenvec, 1.0 / norm);
+                    // Create projector as v * v^T
+                    Matrix proj = normalizedVec.mult(normalizedVec.transpose());
+                    projectors.set(k, proj);
+                } else {
+                    // Create zero projector for degenerate case
                     projectors.set(k, Matrix.zeros(A.getNumRows(), A.getNumCols()));
                 }
             }
@@ -1857,7 +1850,7 @@ public final class Matrix implements Serializable {
             return A.leftMatrixDivide(B);
         } catch (RuntimeException e) {
             // If singular, use pseudo-inverse via SVD
-            if (e.getMessage() != null && e.getMessage().contains("singular")) {
+            if (ErrorId.numerical("Singular").equals(LineException.errorIdOf(e))) {
                 // Compute pseudo-inverse using SVD
                 Ret.SVD svd = A.svd();
                 Matrix U = svd.u;
@@ -1966,7 +1959,6 @@ public final class Matrix implements Serializable {
     /**
      * Returns the lower triangular part of a matrix (zeroing elements above the main diagonal).
      *
-     * @param matrix The input matrix
      * @return A lower triangular matrix with upper entries set to zero
      */
     public static Matrix tril(Matrix matrix) {
@@ -1979,7 +1971,6 @@ public final class Matrix implements Serializable {
      * For k = -1, returns only below the main diagonal (strict lower triangular).
      * For k = 1, returns the main diagonal, below, and first superdiagonal.
      *
-     * @param matrix the input matrix
      * @param k the diagonal offset (0 = main diagonal, -1 = below main, 1 = above main)
      * @return matrix with elements on and below the kth diagonal, others set to zero
      */
@@ -2396,7 +2387,7 @@ public final class Matrix implements Serializable {
      * <p>
      * Supported operations include: "equal", "notequal", "great", "greatequal", "less", "lessequal".
      * <p>
-     * This method safely handles special cases like zero, NaN, and Infinity.
+     * Safely handles special cases like zero, NaN, and Infinity.
      *
      * @param source The reference value for the comparison
      * @param target The value to assign if the condition holds
@@ -4388,15 +4379,16 @@ public final class Matrix implements Serializable {
             boolean ok = CommonOps_DDRM.invert(asRMaj().copy(), inverse);
             Matrix result = new Matrix(inverse);
             if (!ok || (result.hasNaN() || result.hasInfinite()) && this.isFinite()) {
-                throw new RuntimeException("Matrix is singular and cannot be inverted");
+                throw new LineNumericalException(ErrorId.numerical("Singular"), "Matrix is singular and cannot be inverted");
             }
             return result;
         }
         Matrix thisinverse = new Matrix(this.getNumRows(), this.getNumCols());
         boolean ok = SparseMatrix.invertStatic(this.asCSC(), inverse);
-        DConvertMatrixStruct.convert(inverse, thisinverse.asCSC());
+        // bulk dense->CSC fill; the 2-argument generic convert inserts element by element, quadratic in nnz (F66)
+        DConvertMatrixStruct.convert(inverse, thisinverse.asCSC(), 0.0);
         if (!ok || (thisinverse.hasNaN() || thisinverse.hasInfinite()) && this.isFinite()) {
-            throw new RuntimeException("Matrix is singular and cannot be inverted");
+            throw new LineNumericalException(ErrorId.numerical("Singular"), "Matrix is singular and cannot be inverted");
         }
         return thisinverse;
     }
@@ -4653,7 +4645,7 @@ public final class Matrix implements Serializable {
                 return x;
             } catch (RuntimeException e) {
                 // If singular, use pseudo-inverse via SVD
-                if (e.getMessage() != null && e.getMessage().contains("singular")) {
+                if (ErrorId.numerical("Singular").equals(LineException.errorIdOf(e))) {
                     return pseudoInverseSolve(this, b);
                 }
                 throw e;
@@ -5682,7 +5674,16 @@ public final class Matrix implements Serializable {
             }
             result.put("T", T);
             result.put("U", U);
-        } catch (Exception e) {
+        } catch (ReflectiveOperationException e) {
+            // InvocationTargetException wraps the non-convergence; other reflective failures also fall back.
+            // SchurTransformer gives up (MaxCountExceeded) on some structured matrices, e.g. the
+            // MMAPPH1FCFS age generator of a lifted carried-phase MMAP whose marks repeat one PH
+            // block. A fixed random orthogonal similarity Q'AQ = P S P' breaks that structure and
+            // still yields an exact Schur form of A, with U = Q P.
+            Map<String, Matrix> rotated = schurRotated(n);
+            if (rotated != null) {
+                return rotated;
+            }
             // Fallback to QR iteration if reflection fails
             int it = (iter != null) ? iter : 200 * n;
             Matrix A = copy();
@@ -5698,6 +5699,52 @@ public final class Matrix implements Serializable {
             result.put("U", U);
         }
         return result;
+    }
+
+    /**
+     * Schur form through SchurTransformer applied to Q'AQ for a fixed-seed random orthogonal Q,
+     * so that A = (QP) S (QP)'. Returns null when every attempted rotation also fails.
+     */
+    private Map<String, Matrix> schurRotated(int n) {
+        for (long seed = 1; seed <= 3; seed++) {
+            try {
+                java.util.Random rnd = new java.util.Random(seed);
+                double[][] g = new double[n][n];
+                for (int i = 0; i < n; i++) {
+                    for (int j = 0; j < n; j++) g[i][j] = rnd.nextGaussian();
+                }
+                RealMatrix Q = new org.apache.commons.math3.linear.QRDecomposition(
+                        MatrixUtils.createRealMatrix(g)).getQ();
+                RealMatrix rot = Q.transpose().multiply(MatrixUtils.createRealMatrix(this.toArray2D())).multiply(Q);
+                Class<?> stClass = Class.forName("org.apache.commons.math3.linear.SchurTransformer");
+                java.lang.reflect.Constructor<?> ctor = stClass.getDeclaredConstructor(RealMatrix.class);
+                ctor.setAccessible(true);
+                Object st = ctor.newInstance(rot);
+                java.lang.reflect.Method getT = stClass.getMethod("getT");
+                java.lang.reflect.Method getP = stClass.getMethod("getP");
+                getT.setAccessible(true);
+                getP.setAccessible(true);
+                RealMatrix tMat = (RealMatrix) getT.invoke(st);
+                RealMatrix uMat = Q.multiply((RealMatrix) getP.invoke(st));
+                Matrix T = new Matrix(n, n);
+                Matrix U = new Matrix(n, n);
+                for (int i = 0; i < n; i++) {
+                    for (int j = 0; j < n; j++) {
+                        double tv = tMat.getEntry(i, j);
+                        if (tv != 0.0) T.set(i, j, tv);
+                        double uv = uMat.getEntry(i, j);
+                        if (uv != 0.0) U.set(i, j, uv);
+                    }
+                }
+                Map<String, Matrix> result = new HashMap<>();
+                result.put("T", T);
+                result.put("U", U);
+                return result;
+            } catch (ReflectiveOperationException e) {
+                // InvocationTargetException wrapping MaxCountExceeded: try the next rotation
+            }
+        }
+        return null;
     }
 
     /**
@@ -5891,7 +5938,7 @@ public final class Matrix implements Serializable {
         while (k < n - 1) {
             double subdiag = Tr.get(k + 1, k);
             if (Math.abs(subdiag) > 1e-14) {
-                // Found a 2x2 block at rows/cols [k, k+1] with complex eigenvalue pair
+                // Found a 2x2 block at rows/cols [k, k+1]
                 double a = Tr.get(k, k);
                 double b = Tr.get(k, k + 1);
                 double c = Tr.get(k + 1, k);
@@ -5902,15 +5949,37 @@ public final class Matrix implements Serializable {
                 double trace = a + d;
                 double disc = (a - d) * (a - d) + 4.0 * b * c;
 
-                // Complex eigenvalue: lambda = trace/2 + i*sqrt(-disc)/2
+                // Complex pair: lambda = trace/2 +/- i*sqrt(-disc)/2. A subdiagonal above the cutoff with
+                // disc >= 0 is an unsplit REAL pair, which needs a real rotation and real eigenvalues.
                 double realPart = trace / 2.0;
-                double imagPart = Math.sqrt(Math.abs(disc)) / 2.0;
-
-                // unitary G diagonalizing the complex-eigenvalue 2x2 block: see _kb/03-api-layer.md ("Matrix.schurComplex")
-                double vRe0 = b;
+                double imagPart = 0.0;
+                double lambda1 = realPart;
+                double lambda2 = realPart;
+                double vRe0;
                 double vIm0 = 0.0;
-                double vRe1 = realPart - a;
-                double vIm1 = imagPart;
+                double vRe1;
+                double vIm1 = 0.0;
+                if (disc < 0) {
+                    imagPart = Math.sqrt(-disc) / 2.0;
+                    // unitary G diagonalizing the complex-eigenvalue 2x2 block: see _kb/03-api-layer.md ("Matrix.schurComplex")
+                    vRe0 = b;
+                    vRe1 = realPart - a;
+                    vIm1 = imagPart;
+                } else {
+                    // eigenvector [b, lambda-a] for the root that keeps it best conditioned; [lambda-d, c] if both vanish
+                    double half = Math.sqrt(disc) / 2.0;
+                    double lp = realPart + half;
+                    double lm = realPart - half;
+                    boolean usePlus = Math.hypot(b, lp - a) >= Math.hypot(b, lm - a);
+                    lambda1 = usePlus ? lp : lm;
+                    lambda2 = usePlus ? lm : lp;
+                    vRe0 = b;
+                    vRe1 = lambda1 - a;
+                    if (Math.hypot(vRe0, vRe1) == 0.0) {
+                        vRe0 = lambda1 - d;
+                        vRe1 = c;
+                    }
+                }
                 double norm = Math.sqrt(vRe0 * vRe0 + vIm0 * vIm0 + vRe1 * vRe1 + vIm1 * vIm1);
                 vRe0 /= norm;
                 vIm0 /= norm;
@@ -5975,8 +6044,8 @@ public final class Matrix implements Serializable {
 
                 // Clean up: force subdiagonal to zero and set diagonal to exact eigenvalues
                 T.set(k + 1, k, new org.apache.commons.math3.complex.Complex(0.0, 0.0));
-                T.set(k, k, new org.apache.commons.math3.complex.Complex(realPart, imagPart));
-                T.set(k + 1, k + 1, new org.apache.commons.math3.complex.Complex(realPart, -imagPart));
+                T.set(k, k, new org.apache.commons.math3.complex.Complex(lambda1, imagPart));
+                T.set(k + 1, k + 1, new org.apache.commons.math3.complex.Complex(lambda2, -imagPart));
 
                 k += 2;  // Skip past the 2x2 block
             } else {

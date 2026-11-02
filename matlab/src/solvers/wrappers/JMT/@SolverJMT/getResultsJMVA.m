@@ -11,10 +11,10 @@ try
         Pref.Str2Num = 'always';
         parsed = xml_read(filePath,Pref);
     else
-        line_error(mfilename,'JMT did not output a result file, the analysis has likely failed.');
+        line_error('LINE:external:JMT', mfilename,'JMT did not output a result file, the analysis has likely failed.');
     end
 catch ME
-    line_error(mfilename,'Unknown error upon parsing JMT result file. ');
+    line_error('LINE:external:JMT', mfilename, sprintf('Error upon parsing JMT result file: %s', ME.message));
 end
 self.result.('solver') = getName(self);
 self.result.('model') = parsed.ATTRIBUTE;
@@ -185,7 +185,7 @@ for i=1:length(statres)
                 switch classres(c).measure(m).ATTRIBUTE.measureType
                     case 'Utilization'
                         if isnan(chainTput)
-                            line_error(mfilename,sprintf('The JMVA result file reports a Utilization at station %s with no Throughput measure alongside it; utilization is derived from the chain throughput and cannot be recovered from the reported value.',sn.nodenames{sn.stationToNode(i)}));
+                            line_error('LINE:external:JMT', mfilename,sprintf('The JMVA result file reports a Utilization at station %s with no Throughput measure alongside it; utilization is derived from the chain throughput and cannot be recovered from the reported value.',sn.nodenames{sn.stationToNode(i)}));
                         end
                         s.meanValue = ST(i,k) * chainTput / Vchain(sn.refstat(k),c) * alpha(i,k);
                         % The divisor is the capacity WRITEJMVA exported, which is

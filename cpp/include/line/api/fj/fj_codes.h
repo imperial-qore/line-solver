@@ -103,9 +103,11 @@ enum class FjTMode { Nare, Sylvester };
 
 /** Parse the reference's `T_Mode` string, whose default is 'NARE'. */
 inline FjTMode fj_parse_tmode(const std::string& s) {
-    // The reference tests `strfind(T_Mode, 'Sylvest') > 0` and defaults to NARE
-    // for everything else, including an empty string and a misspelling.
-    if (s.find("Sylvest") != std::string::npos) return FjTMode::Sylvester;
+    // The reference tests `contains(T_Mode, 'Sylvest', 'IgnoreCase', true)` and defaults
+    // to NARE for everything else, including an empty string.
+    std::string lower(s);
+    for (char& c : lower) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    if (lower.find("sylvest") != std::string::npos) return FjTMode::Sylvester;
     return FjTMode::Nare;
 }
 
@@ -264,7 +266,7 @@ inline Matrix<double> fj_compute_t_nare(const Matrix<double>& D0, const Matrix<d
     for (std::size_t i = 0; i < m; ++i) key[order[i]] = 1.0;
     for (std::size_t i = 0; i + 1 < n; ++i)
         if (blk[i] == 2 && key[i] != key[i + 1])
-            throw NumericError(
+            throw NumericError(ErrorKind{"Degenerate"},
                 "fj_compute_t_nare: the m eigenvalues of smallest real part split a complex "
                 "conjugate pair, so the stable invariant subspace of the Riccati pencil is not "
                 "real and the T matrix of this model is not defined");
@@ -318,7 +320,7 @@ inline FjCodesT fj_compute_t(const FjDist<double>& arrival, const FjDist<double>
         std::size_t it = 0;
         while (fjdetail::max_abs_diff(Told, Tnew) > 1e-10) {
             if (++it > max_iter)
-                throw NumericError(
+                throw NumericError(ErrorKind{"NonConvergence"},
                     "fj_compute_t: the Sylvester iteration of computeT.m did not reach 1e-10 in " +
                     std::to_string(max_iter) +
                     " steps; solve this model with the NARE route (config.fj_tmode = 'NARE')");
@@ -398,7 +400,7 @@ inline FjCodesPi fj_compute_pi(const Matrix<double>& T, const FjDist<double>& ar
         const Matrix<double> S_notallbusy = fj_construct_not_all_busy(C, service, h);
         const Matrix<double> Q0 = mam::krons(S_notallbusy, arrival.lambda0);
         if (Q0.rows() != ms * da)
-            throw NumericError(
+            throw NumericError(ErrorKind{"Degenerate"},
                 "fj_compute_pi: the not-all-busy space and the all-busy space have different "
                 "dimensions, which the exponential branch of computePi.m assumes they do not");
         const Matrix<double> Igral =
@@ -519,13 +521,13 @@ inline std::vector<double> fj_return_per(const std::vector<double>& vec, const M
     double meanRT = 0.0;
     for (double v : negvA) meanRT += v;
     if (!(meanRT > 0.0))
-        throw NumericError("fj_return_per: the phase-type law has a non-positive mean, so its "
+        throw NumericError(ErrorKind{"Degenerate"}, "fj_return_per: the phase-type law has a non-positive mean, so its "
                            "percentiles are not defined");
 
     double c = 0.0;
     for (std::size_t i = 0; i < m; ++i) c = std::max(c, -A(i, i));
     if (!(c > 0.0))
-        throw NumericError("fj_return_per: the phase-type generator has no negative diagonal");
+        throw NumericError(ErrorKind{"Degenerate"}, "fj_return_per: the phase-type generator has no negative diagonal");
     Matrix<double> P(m, m, 0.0);
     for (std::size_t i = 0; i < m; ++i)
         for (std::size_t j = 0; j < m; ++j) P(i, j) = A(i, j) / c + (i == j ? 1.0 : 0.0);
@@ -554,7 +556,7 @@ inline std::vector<double> fj_return_per(const std::vector<double>& vec, const M
         sum_a += t;
         vP = mulvec(P, vP);
         if (ak.size() > 2000000)
-            throw NumericError("fj_return_per: the uniformized Poisson series did not reach the "
+            throw NumericError(ErrorKind{"NonConvergence"}, "fj_return_per: the uniformized Poisson series did not reach the "
                                "total absorption mass, so the percentile scan cannot terminate");
     }
     const std::size_t K1 = ak.size();
@@ -592,7 +594,7 @@ inline std::vector<double> fj_return_per(const std::vector<double>& vec, const M
                 }
             }
             if (!found)
-                throw NumericError(
+                throw NumericError(ErrorKind{"Degenerate"},
                     "fj_return_per: the downward scan reached t = 0 without the response-time CDF "
                     "falling below " + std::to_string(pers[p]) +
                     ", so this percentile has no bracket; the reference silently reports the "
@@ -621,7 +623,7 @@ inline std::vector<double> fj_return_rt1(const FjDist<double>& arrival,
 
     const std::vector<mam::StDistrPh<double>> ph = mam::mmapph1fcfs_stdistr_ph(mm, svc);
     if (ph.empty())
-        throw NumericError("fj_return_rt1: MMAPPH1FCFS returned no sojourn-time law");
+        throw NumericError(ErrorKind{"Degenerate"}, "fj_return_rt1: MMAPPH1FCFS returned no sojourn-time law");
     return fj_return_per(ph[0].alpha, ph[0].A, pers);
 }
 
@@ -678,7 +680,7 @@ inline FjCodesRT2 fj_return_rt2(const FjDist<double>& arrival, const FjDist<doub
     const std::size_t Tr = ST.rows();
     const std::size_t Sc = w.wait_Smat.cols();
     if (Tr != dim_service)
-        throw NumericError("fj_return_rt2: the tagged-job service space and the phase blocks "
+        throw NumericError(ErrorKind{"Degenerate"}, "fj_return_rt2: the tagged-job service space and the phase blocks "
                            "disagree in size");
 
     std::vector<double> notbusy_start(dim_service, 0.0);
@@ -692,7 +694,7 @@ inline FjCodesRT2 fj_return_rt2(const FjDist<double>& arrival, const FjDist<doub
     {
         const std::vector<double> aTS = vecmul(w.alfa, TS);
         if (aTS.size() != dim)
-            throw NumericError("fj_return_rt2: the all-busy phase space and the tagged job's "
+            throw NumericError(ErrorKind{"Degenerate"}, "fj_return_rt2: the all-busy phase space and the tagged job's "
                                "all-busy service block have different sizes");
         double s = 0.0;
         for (double v : aTS) s += v;

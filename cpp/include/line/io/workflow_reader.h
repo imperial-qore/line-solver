@@ -72,7 +72,7 @@ inline lang::PrecedenceType precedence_type_from_str(const std::string& s) {
     if (s == "post-OR") return lang::PrecedenceType::POST_OR;
     if (s == "post-LOOP") return lang::PrecedenceType::POST_LOOP;
     if (s == "post-CACHE") return lang::PrecedenceType::POST_CACHE;
-    throw UnsupportedError("workflow_reader: unsupported precedence type '" + s +
+    throw UnsupportedError(ErrorKind{"Import"}, "workflow_reader: unsupported precedence type '" + s +
                            "'; the wire spells one of pre, pre-AND, pre-OR, post, post-AND, "
                            "post-OR, post-LOOP, post-CACHE");
 }
@@ -80,13 +80,13 @@ inline lang::PrecedenceType precedence_type_from_str(const std::string& s) {
 /** Read a `preActs` / `postActs` array as a list of activity names. */
 inline std::vector<std::string> activity_names_from_json(const json& arr, const char* key) {
     if (!arr.is_array())
-        throw InputError(std::string("workflow_reader: '") + key + "' must be an array of "
+        throw InputError(ErrorKind{"Format"}, std::string("workflow_reader: '") + key + "' must be an array of "
                          "activity names");
     std::vector<std::string> out;
     out.reserve(arr.size());
     for (const json& v : arr) {
         if (!v.is_string())
-            throw InputError(std::string("workflow_reader: '") + key +
+            throw InputError(ErrorKind{"Format"}, std::string("workflow_reader: '") + key +
                              "' must hold activity NAMES, not objects; the wire references an "
                              "activity by the name its 'activities' entry declares");
         out.push_back(v.get<std::string>());
@@ -107,7 +107,7 @@ std::vector<T> params_from_json(const json& obj, const char* key) {
         return out;
     }
     if (!arr.is_array())
-        throw InputError(std::string("workflow_reader: '") + key +
+        throw InputError(ErrorKind{"Format"}, std::string("workflow_reader: '") + key +
                          "' must be a number or an array of numbers");
     for (const json& v : arr) out.push_back(num_traits<T>::from_double(num_from_json(v)));
     return out;
@@ -135,19 +135,19 @@ inline void reject_unknown_workflow_keys(const json& model) {
         "for a different workflow";
     for (auto it = model.begin(); it != model.end(); ++it)
         if (!known(kModelKeys, sizeof(kModelKeys) / sizeof(*kModelKeys), it.key()))
-            throw UnsupportedError("workflow_reader: the model carries '" + it.key() + why);
+            throw UnsupportedError(ErrorKind{"Import"}, "workflow_reader: the model carries '" + it.key() + why);
     if (model.contains("activities"))
         for (const json& act : model.at("activities"))
             for (auto it = act.begin(); it != act.end(); ++it)
                 if (!known(kActKeys, sizeof(kActKeys) / sizeof(*kActKeys), it.key()))
-                    throw UnsupportedError("workflow_reader: activity '" +
+                    throw UnsupportedError(ErrorKind{"Import"}, "workflow_reader: activity '" +
                                            act.value("name", std::string("?")) + "' carries '" +
                                            it.key() + why);
     if (model.contains("precedences"))
         for (const json& prec : model.at("precedences"))
             for (auto it = prec.begin(); it != prec.end(); ++it)
                 if (!known(kPrecKeys, sizeof(kPrecKeys) / sizeof(*kPrecKeys), it.key()))
-                    throw UnsupportedError("workflow_reader: a precedence carries '" + it.key() +
+                    throw UnsupportedError(ErrorKind{"Import"}, "workflow_reader: a precedence carries '" + it.key() +
                                            why);
 }
 
@@ -167,7 +167,7 @@ workflow::Workflow<T> build_workflow_from_json(const detail::json& root) {
     const json& model = root.contains("model") ? root.at("model") : root;
     const std::string mtype = model.value("type", std::string("Workflow"));
     if (mtype != "Workflow")
-        throw UnsupportedError("workflow_reader: model type '" + mtype +
+        throw UnsupportedError(ErrorKind{"Import"}, "workflow_reader: model type '" + mtype +
                                "' is not a Workflow; a Network is read by network_reader.h and an "
                                "Environment by environment_reader.h");
 
@@ -178,7 +178,7 @@ workflow::Workflow<T> build_workflow_from_json(const detail::json& root) {
     if (model.contains("activities")) {
         for (const json& act : model.at("activities")) {
             if (!act.contains("name"))
-                throw InputError("workflow_reader: every activity needs a 'name'");
+                throw InputError(ErrorKind{"Format"}, "workflow_reader: every activity needs a 'name'");
             const std::string name = act.at("name").get<std::string>();
             if (act.contains("hostDemand"))
                 wf.add_activity(name, detail::dist_from_json<T>(act.at("hostDemand")));
@@ -193,7 +193,7 @@ workflow::Workflow<T> build_workflow_from_json(const detail::json& root) {
     if (model.contains("precedences")) {
         for (const json& prec : model.at("precedences")) {
             if (!prec.contains("preActs") || !prec.contains("postActs"))
-                throw InputError("workflow_reader: every precedence needs 'preActs' and "
+                throw InputError(ErrorKind{"Format"}, "workflow_reader: every precedence needs 'preActs' and "
                                  "'postActs'");
             workflow::Precedence<T> p;
             p.pre_acts = detail::activity_names_from_json(prec.at("preActs"), "preActs");
@@ -216,7 +216,7 @@ template <class T>
 workflow::Workflow<T> read_workflow_json(const std::string& path) {
     std::ifstream in(path.c_str());
     if (!in)
-        throw InputError("workflow_reader: cannot open '" + path + "'");
+        throw InputError(ErrorKind{"File"}, "workflow_reader: cannot open '" + path + "'");
     detail::json root;
     in >> root;
     return build_workflow_from_json<T>(root);

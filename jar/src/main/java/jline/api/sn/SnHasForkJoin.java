@@ -9,7 +9,6 @@ public final class SnHasForkJoin {
      * Checks if the network uses fork and/or join nodes
      *
      * @param sn - NetworkStruct object for the queueing network model
-     * @return boolean
      */
     public static boolean snHasForkJoin(NetworkStruct sn) {
         for (int i = 0; i < sn.fj.getNumRows(); i++) {

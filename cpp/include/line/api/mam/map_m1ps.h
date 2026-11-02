@@ -195,7 +195,7 @@ Matrix<T> map_compute_R_quadratic(const Matrix<T>& C, const Matrix<T>& D, const 
     if (m == 1) {
         const T a = mu, b = T(C(0, 0) - mu), c = D(0, 0);
         const T disc = b * b - num_traits<T>::from_int(4) * a * c;
-        if (disc < zero) throw NumericError("map_compute_R: no real solution for R");
+        if (disc < zero) throw NumericError(ErrorKind{"Infeasible"}, "map_compute_R: no real solution for R");
         using std::sqrt;
         const T sd = T(sqrt(disc));
         const T r1 = T((-b - sd) / (num_traits<T>::from_int(2) * a));
@@ -205,7 +205,7 @@ Matrix<T> map_compute_R_quadratic(const Matrix<T>& C, const Matrix<T>& D, const 
         else if (r2 >= zero && r2 < one)
             R(0, 0) = r2;
         else
-            throw NumericError("map_compute_R: no valid solution in [0,1) for R");
+            throw NumericError(ErrorKind{"Infeasible"}, "map_compute_R: no valid solution in [0,1) for R");
         return R;
     }
 
@@ -268,7 +268,7 @@ std::vector<std::vector<std::vector<T>>> map_m1ps_h_recursive(const Matrix<T>& C
         if (a > theta) theta = a;
     }
     const T theta_plus_mu = theta + mu;
-    if (theta_plus_mu == zero) throw NumericError("map_m1ps_h_recursive: theta + mu is zero");
+    if (theta_plus_mu == zero) throw NumericError(ErrorKind{"Degenerate"}, "map_m1ps_h_recursive: theta + mu is zero");
     Matrix<T> thetaIplusC = C;
     for (std::size_t i = 0; i < M; ++i) thetaIplusC(i, i) += theta;
 
@@ -384,9 +384,9 @@ MapM1psResult<T> map_m1ps_sojourn(const Matrix<T>& C, const Matrix<T>& D, const 
         const std::vector<T> t = vecmul(pi, D);
         for (const T& v : t) lambda += v;
     }
-    if (!(lambda > zero)) throw NumericError("map_m1ps_sojourn: zero arrival rate");
+    if (!(lambda > zero)) throw NumericError(ErrorKind{"Degenerate"}, "map_m1ps_sojourn: zero arrival rate");
     if (!(T(lambda / mu) < one))
-        throw NumericError("map_m1ps_sojourn: the system is unstable, rho >= 1");
+        throw NumericError(ErrorKind{"Instability"}, "map_m1ps_sojourn: the system is unstable, rho >= 1");
 
     const Matrix<T> R = map_compute_R(C, D, mu);
     std::vector<T> pi0 = pi;
@@ -510,9 +510,9 @@ MapM1psResult<T> map_m1ps_cdfrespt(const Matrix<T>& C, const Matrix<T>& D, const
         const std::vector<T> t = vecmul(pi, D);
         for (const T& v : t) lambda += v;
     }
-    if (!(lambda > zero)) throw NumericError("map_m1ps_cdfrespt: zero arrival rate");
+    if (!(lambda > zero)) throw NumericError(ErrorKind{"Degenerate"}, "map_m1ps_cdfrespt: zero arrival rate");
     if (!(T(lambda / mu) < one))
-        throw NumericError("map_m1ps_cdfrespt: the system is unstable, rho >= 1");
+        throw NumericError(ErrorKind{"Instability"}, "map_m1ps_cdfrespt: the system is unstable, rho >= 1");
 
     const Matrix<T> R = map_compute_R_quadratic(C, D, mu);
     std::vector<T> pi0(M);
@@ -523,7 +523,7 @@ MapM1psResult<T> map_m1ps_cdfrespt(const Matrix<T>& C, const Matrix<T>& D, const
 
     const T rho_R = qbd_caudal(R);
     if (!(rho_R < one))
-        throw NumericError("map_m1ps_cdfrespt: R has spectral radius >= 1");
+        throw NumericError(ErrorKind{"Instability"}, "map_m1ps_cdfrespt: R has spectral radius >= 1");
 
     std::size_t N_epsilon;
     if (rho_R > zero) {

@@ -9,7 +9,6 @@ public final class SnHasPriorities {
      * Checks if the network uses class priorities
      *
      * @param sn - NetworkStruct object for the queueing network model
-     * @return boolean
      */
     public static boolean snHasPriorities(NetworkStruct sn) {
         for (int i = 0; i < sn.classprio.getNumRows(); i++) {

@@ -17,51 +17,26 @@ if GlobalConstants.DummyMode
     probSysStateAggr = NaN;
     return
 end
-% lang='cpp' answers this from `-s jmt -a prob`; see getProbAggr for why the
-% delegation is the same estimator and still the C++ engine's number.
-if isfield(self.options,'lang') && strcmp(self.options.lang,'cpp')
-    CPPLINE.assertSingleState(self.name, 'getProbSysAggr', self.model);
-    payload = CPPLINE.analysisViaCpp(self.name, self.model, self.options, 'prob');
-    if ~isfield(payload, 'ProbSysAggr')
-        CPPLINE.cppUnsupported(self.name, 'getProbSysAggr', ...
-            'line-cli''s -a prob answer for this solver carries no ProbSysAggr field');
-    end
-    probSysStateAggr = CPPLINE.jsonNumericScalar(payload.ProbSysAggr);
-    % The reference warns when the state never occurred, because on a simulation
-    % a zero is far more often the run length than the model; line-cli reports
-    % that fact beside the number, so the warning can be the same one.
-    if isfield(payload, 'SysStateSeen') && ~payload.SysStateSeen
-        line_warning(mfilename,'The state was not seen during the simulation.\n');
-    end
+% lang='cpp' answers from `-s jmt -a prob` and lang='java' from the JAR's own
+% log-based estimator; see CppBackend/JavaBackend.jmtGetProbSysAggr.
+[served, probSysStateAggr] = LineBackend.serve(self, 'jmtGetProbSysAggr');
+if served
     return
 end
 
-% lang='java' answers this from the JAR's OWN log-based estimator, which is the
-% same estimator this file builds: jline SolverJMT does its own linkAndLog, runs
-% jsim, parses the per-node CSVs back into a trajectory and weighs the time the
-% declared state is held. setLang already built that solver on self.obj, and the
-% state crosses WITH THE MODEL (line_to_jline copies each node's state), which is
-% what the JAR matches against. The model is rebuilt first for the same reason
-% getAvg rebuilds it: these getters are called after setState, so a stale Java
-% copy would be matched against the wrong state.
-if isfield(self.options,'lang') && strcmp(self.options.lang,'java')
-    if ~self.model.isJavaNative()
-        self.model.obj = [];
-        self.setLang();
-    end
-    probSysStateAggr = double(self.obj.getProbSysAggr().getScalarProbability());
-    return
-end
 
-sn = self.getStruct;
+sn = self.model.getStruct(true); % sync node states into sn.state
 TranSysStateAggr = self.sampleSysAggr;
-TSS = cell2mat([TranSysStateAggr.t,TranSysStateAggr.state(:)']);
+% sampleSysAggr holds one block per STATION, and a Source's block is a placeholder [Inf] with
+% one row: concatenating it failed on every open model, so the Source stations are left out.
+keep = find(sn.nodetype(sn.stationToNode) ~= NodeType.Source);
+TSS = cell2mat([{TranSysStateAggr.t}, TranSysStateAggr.state(keep(:)')]);
 TSS(:,1)=[diff(TSS(:,1));0];
 state = sn.state;
-nir = zeros(sn.nstateful,sn.nclasses);
-for isf=1:sn.nstateful
-    ind = sn.statefulToNode(isf);
-    [~,nir(isf,:)] = State.toMarginal(sn, ind, state{isf});
+nir = zeros(numel(keep),sn.nclasses);
+for k=1:numel(keep)
+    ist = keep(k);
+    [~,nir(k,:)] = State.toMarginal(sn, sn.stationToNode(ist), state{sn.stationToStateful(ist)});
 end
 nir = nir';
 rows = findrows(TSS(:,2:end), nir(:)');

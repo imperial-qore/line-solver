@@ -597,9 +597,19 @@ public class CacheRMF {
     public DimensionReduction dimensionReduction(double[][] Fp) {
         int dim = modelDimension;
 
-        // Compute rank of Fp using Matrix
+        // Rank at 1e-8 relative to the largest singular value, as the C++ port and
+        // MATLAB: an eps-scale threshold flips on the ~1e-10 singular value that a
+        // fixed point located to 1e-10 leaves in an exact null direction, which
+        // accepted or discarded the 1/N refinement on ULP-level input changes (BUG-102)
         Matrix FpMat = arrayToMatrix(Fp);
-        int rank = FpMat.rank();
+        Ret.SVD svdResult = FpMat.svd();
+        double sigmaMax = svdResult.s.getNumElements() > 0 ? svdResult.s.get(0, 0) : 0.0;
+        int rank = 0;
+        for (int k = 0; k < svdResult.s.getNumElements(); k++) {
+            if (svdResult.s.get(k, 0) > 1e-8 * sigmaMax) {
+                rank++;
+            }
+        }
 
         // Build change-of-basis: first rank rows are independent coordinates,
         // remaining rows span the null space of Fp
@@ -612,8 +622,6 @@ public class CacheRMF {
             }
         }
 
-        // SVD of Fp
-        Ret.SVD svdResult = FpMat.svd();
         Matrix U = svdResult.u;
 
         // C[rank:, :] = U.T[rank:, :]

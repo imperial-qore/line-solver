@@ -71,17 +71,35 @@ KERNEL_NAME = 'line_solver_test_kernel_' + hashlib.sha1(
 # the install itself fails and that worker silently falls back to the `python3`
 # kernel, which is the system interpreter and not the venv the suite is pinned
 # to. The lock is per-interpreter (the same digest that names the kernel), taken
-# for the install only, and the spec is idempotent, so the first worker through
-# does the work and the rest re-do it harmlessly, one at a time.
+# for the install only, and the first worker through does the work.
+#
+# THE REST MUST NOT RE-INSTALL, because the lock serializes installs only, not
+# the workers READING the spec to start a kernel: a re-install's rmtree window
+# still hands one of those NoSuchKernel. Under xdist that happens mid-run, since
+# a worker replacing a crashed one imports this module while its siblings are
+# launching kernels (picard05 reproduced it with 8 concurrent sessions). So a
+# spec that already exists and runs THIS interpreter is left alone.
 _KERNEL_LOCK = os.path.join(tempfile.gettempdir(), KERNEL_NAME + '.lock')
+
+
+def _kernel_spec_is_current():
+    from jupyter_client.kernelspec import KernelSpecManager, NoSuchKernel
+    try:
+        argv = KernelSpecManager().get_kernel_spec(KERNEL_NAME).argv
+    except NoSuchKernel:
+        return False
+    return bool(argv) and argv[0] == sys.executable
+
+
 try:
     with open(_KERNEL_LOCK, 'w') as _lockf:
         fcntl.flock(_lockf, fcntl.LOCK_EX)
-        subprocess.run(
-            [sys.executable, '-m', 'ipykernel', 'install', '--user',
-             '--name', KERNEL_NAME, '--display-name', 'LINE Test Kernel'],
-            check=True, capture_output=True
-        )
+        if not _kernel_spec_is_current():
+            subprocess.run(
+                [sys.executable, '-m', 'ipykernel', 'install', '--user',
+                 '--name', KERNEL_NAME, '--display-name', 'LINE Test Kernel'],
+                check=True, capture_output=True
+            )
 except (subprocess.CalledProcessError, OSError):
     # Fall back to default python3 kernel if installation fails
     KERNEL_NAME = 'python3'

@@ -118,7 +118,7 @@ classdef Activity < LayeredNetworkElement
             if ~isempty(obj.parent)
                 switch SchedStrategy.fromText(obj.parent.scheduling)
                     case SchedStrategy.REF
-                        line_error(mfilename,'Activities in reference tasks cannot reply.');
+                        line_error('LINE:input:Model', mfilename,'Activities in reference tasks cannot reply.');
                     otherwise
                         entry.replyActivity{end+1} = obj.name;
                 end

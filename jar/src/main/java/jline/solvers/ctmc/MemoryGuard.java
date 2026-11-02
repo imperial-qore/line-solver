@@ -11,6 +11,7 @@ import java.util.Properties;
 
 import jline.lang.JobClass;
 import jline.lang.NetworkStruct;
+import jline.lang.nodeparam.CacheNodeParam;
 import jline.lang.constant.NodeType;
 import jline.lang.constant.RoutingStrategy;
 import jline.lang.constant.SchedStrategy;
@@ -114,12 +115,12 @@ public final class MemoryGuard {
                             return (double) lv;
                         }
                     }
-                } catch (Throwable ignore) {
-                    // try next candidate
+                } catch (ReflectiveOperationException | RuntimeException ignore) {
+                    // getter absent on this JVM, or module-inaccessible (InaccessibleObjectException): try the next one
                 }
             }
-        } catch (Throwable ignore) {
-            // fall through
+        } catch (SecurityException ignore) {
+            // no management bean under this security manager: -1 means "unknown"
         }
         return -1;
     }
@@ -140,7 +141,8 @@ public final class MemoryGuard {
      * Worst-case log-size of the CTMC state space induced by sn: stars-and-bars
      * job placements per class over the stations that keep no ordered buffer
      * (open classes truncated at the cutoff), times the class-sequence
-     * multiplicity of every order-preserving buffer, times the service-phase
+     * multiplicity of every order-preserving buffer (taken per priority level at
+     * FCFSPRIO and LCFSPRIO, whose buffers are priority-canonical), times the service-phase
      * multiplicity at each station, times one routing pointer per (node,class)
      * doing RROBIN or WRROBIN. Mirrors MATLAB ctmc_state_space_logsize.m and
      * Python state_space_log_size.
@@ -186,16 +188,16 @@ public final class MemoryGuard {
                 Kb++;
             }
         }
+        // PREEMPT FAMILY. A preempt-family station stores the phase of EVERY job it
+        // holds, the buffered ones as [class, phase] pairs (State.fromMarginal), so a
+        // class-k job there is phasessz(i,k) states on its own. Pricing only the jobs
+        // in service let a FCFSPRPRIO queue with an Erlang-2 class be read as 6862
+        // states at cutoff 6 against 148863 enumerated. Such a station enters the
+        // ordered DP even with a single buffered class, carrying the per-job phase
+        // weight there.
         int nOrd = 0;
-        if (Kb > 1) {
-            for (int i = 0; i < M; i++) {
-                SchedStrategy schedI = null;
-                if (sn.stations != null && i < sn.stations.size() && sn.sched != null) {
-                    schedI = sn.sched.get(sn.stations.get(i));
-                }
-                if (schedI == SchedStrategy.EXT || isShareScheduling(schedI)) {
-                    continue;
-                }
+        for (int i = 0; i < M; i++) {
+            if (isOrderedStation(sn, i, Kb)) {
                 nOrd++;
             }
         }
@@ -213,91 +215,138 @@ public final class MemoryGuard {
             }
         }
 
-        if (nOrd == 0) {
-            for (int k = 0; k < K; k++) {
-                double mk = Math.max(admittingStations(sn, never, k, 0, M), 1);
-                logNstates += Maths.factln(nkEff[k] + mk - 1) - Maths.factln(mk - 1)
-                        - Maths.factln(nkEff[k]);
+        // CLOSED CHAINS THAT SWITCH CLASS. Their population is conserved per CHAIN, not per class: LINE gives the reference
+        // class all N jobs and the switch targets none, so per-class terms placed N jobs over the reference class's stations
+        // and NONE over the targets' (closed cache loop 2880 against 4320, switching tandem N=3 4 against 10). Such a chain
+        // is ONE population unit: its N jobs spread over every (station, class) pair it can occupy, and at an ordered station
+        // the DP sums over the chain's class mixes there. Each class of the chain may hold up to N jobs, which also bounds
+        // its phase and capacity terms (python memory_guard, MATLAB ctmc_state_space_logsize; rule in _kb/06).
+        int[] unitOf = new int[K];
+        java.util.Arrays.fill(unitOf, -1);
+        java.util.List<int[]> unitCls = new java.util.ArrayList<int[]>();
+        if (sn.chains != null && !sn.chains.isEmpty()) {
+            for (int c = 0; c < sn.chains.getNumRows(); c++) {
+                java.util.List<Integer> cl = new java.util.ArrayList<Integer>();
+                for (int k = 0; k < Math.min(K, sn.chains.getNumCols()); k++) {
+                    if (sn.chains.get(c, k) != 0 && Double.isFinite(NK.get(k))
+                            && admittingStations(sn, never, k, 0, M) > 0) {
+                        cl.add(k);
+                    }
+                }
+                if (cl.size() > 1) {
+                    double tot = 0;
+                    int[] arr = new int[cl.size()];
+                    for (int j = 0; j < arr.length; j++) {
+                        arr[j] = cl.get(j);
+                        tot += NK.get(arr[j]);
+                    }
+                    for (int k : arr) {
+                        nkEff[k] = tot;
+                        unitOf[k] = unitCls.size();
+                    }
+                    unitCls.add(arr);
+                }
+            }
+        }
+        for (int k = 0; k < K; k++) {
+            if (unitOf[k] < 0) {
+                unitOf[k] = unitCls.size();
+                unitCls.add(new int[]{k});
+            }
+        }
+        PlacementCtx x = new PlacementCtx();
+        x.sn = sn;
+        x.never = never;
+        x.M = M;
+        x.K = K;
+        x.NK = NK;
+        x.isBuffered = isBuffered;
+        x.Kb = Kb;
+        x.nOrd = nOrd;
+        x.unitOf = unitOf;
+        x.unitCls = unitCls;
+
+        // A CACHE'S IN-TRANSIT SLOT holds no job or one job of any class visiting the cache. A closed job held there is NOT
+        // at a station, so it is taken out of its chain's population; multiplying the placements by (1 + nin) counted that
+        // job twice and read the closed cache loop at 2x truth. An open job's truncated population is not reduced.
+        java.util.List<int[]> transit = cacheTransitClasses(sn, K);
+        int nt = transit.size();
+        int[][] optUnit = new int[nt][];
+        double[][] optWeight = new double[nt][];
+        double combos = 1;
+        for (int t = 0; t < nt; t++) {
+            java.util.List<Integer> us = new java.util.ArrayList<Integer>();
+            java.util.List<Double> ws = new java.util.ArrayList<Double>();
+            us.add(-1); // the empty slot
+            ws.add(1.0);
+            for (int k : transit.get(t)) {
+                int u = unitOf[k];
+                int at = us.indexOf(u);
+                if (at < 0) {
+                    us.add(u);
+                    ws.add(1.0);
+                } else {
+                    ws.set(at, ws.get(at) + 1.0);
+                }
+            }
+            optUnit[t] = new int[us.size()];
+            optWeight[t] = new double[us.size()];
+            for (int j = 0; j < us.size(); j++) {
+                optUnit[t][j] = us.get(j);
+                optWeight[t][j] = ws.get(j);
+            }
+            combos *= us.size();
+        }
+        if (nt == 0 || combos > 4096) {
+            logNstates += placementBlock(x, nkEff);
+            for (int t = 0; t < nt; t++) {
+                logNstates += Math.log(1 + transit.get(t).length);
             }
         } else {
-            int mRem = M - nOrd;
-            for (int k = 0; k < K; k++) {
-                if (!isBuffered[k]) {
-                    double mk = Math.max(admittingStations(sn, never, k, 0, M), 1);
-                    logNstates += Maths.factln(nkEff[k] + mk - 1) - Maths.factln(mk - 1)
-                            - Maths.factln(nkEff[k]);
-                }
-            }
-            int[] caps = new int[Kb];
-            int ci = 0;
-            double grid = 1.0;
-            for (int k = 0; k < K; k++) {
-                if (isBuffered[k]) {
-                    caps[ci++] = (int) Math.floor(nkEff[k]);
-                    grid *= (Math.floor(nkEff[k]) + 1);
-                }
-            }
-            if (grid <= ORDER_GRID_MAX) {
-                java.util.List<int[]> capsList = new java.util.ArrayList<int[]>();
-                java.util.List<Double> capTotList = new java.util.ArrayList<Double>();
-                for (int i2 = 0; i2 < M; i2++) {
-                    SchedStrategy sc = null;
-                    if (sn.stations != null && i2 < sn.stations.size() && sn.sched != null) {
-                        sc = sn.sched.get(sn.stations.get(i2));
-                    }
-                    if (sc == SchedStrategy.EXT || isShareScheduling(sc)) {
+            java.util.List<Double> vals = new java.util.ArrayList<Double>();
+            int[] pick = new int[nt];
+            while (true) {
+                double[] nk = nkEff.clone();
+                double lw = 0;
+                boolean ok = true;
+                for (int t = 0; t < nt; t++) {
+                    int u = optUnit[t][pick[t]];
+                    if (u < 0) {
                         continue;
                     }
-                    int[] per = new int[caps.length];
-                    int bk = 0;
-                    for (int k = 0; k < K && bk < caps.length; k++) {
-                        if (!isBuffered[k]) {
-                            continue;
+                    lw += Math.log(optWeight[t][pick[t]]);
+                    int[] cls = unitCls.get(u);
+                    if (Double.isFinite(NK.get(cls[0]))) {
+                        for (int k : cls) {
+                            nk[k] -= 1;
                         }
-                        int c = caps[bk];
-                        if (sn.classcap != null && i2 < sn.classcap.getNumRows()
-                                && k < sn.classcap.getNumCols()
-                                && Double.isFinite(sn.classcap.get(i2, k))) {
-                            c = Math.min(c, (int) Math.floor(sn.classcap.get(i2, k)));
-                        }
-                        if (!admits(sn, never, i2, k)) {
-                            c = 0;
-                        }
-                        per[bk++] = c;
-                    }
-                    capsList.add(per);
-                    double ct = Double.POSITIVE_INFINITY;
-                    if (sn.cap != null && i2 < sn.cap.getNumElements()
-                            && Double.isFinite(sn.cap.get(i2)) && sn.cap.get(i2) >= 0) {
-                        ct = Math.floor(sn.cap.get(i2));
-                    }
-                    capTotList.add(ct);
-                }
-                int[][] capsPer = new int[capsList.size()][];
-                double[] capTot = new double[capTotList.size()];
-                for (int a2 = 0; a2 < capsList.size(); a2++) {
-                    capsPer[a2] = capsList.get(a2);
-                    capTot[a2] = capTotList.get(a2);
-                }
-                logNstates += logOrderedJoint(capsPer, capTot, caps, mRem);
-            } else {
-                double total = 0;
-                for (int c : caps) {
-                    total += c;
-                }
-                double logKb = Math.log(Kb);
-                logNstates += nOrd * ((total + 1) * logKb - Math.log(Kb - 1)
-                        + Math.log1p(-Math.exp(-(total + 1) * logKb)));
-                for (int k = 0; k < K; k++) {
-                    if (isBuffered[k]) {
-                        double mk = admittingRemaining(sn, never, k, M);
-                        if (mk >= 1) {
-                            logNstates += Maths.factln(nkEff[k] + mk - 1)
-                                    - Maths.factln(mk - 1) - Maths.factln(nkEff[k]);
+                        if (nk[cls[0]] < 0) {
+                            ok = false;
                         }
                     }
                 }
+                if (ok) {
+                    vals.add(lw + placementBlock(x, nk));
+                }
+                int pos = 0;
+                while (pos < nt && pick[pos] == optUnit[pos].length - 1) {
+                    pick[pos] = 0;
+                    pos++;
+                }
+                if (pos == nt) {
+                    break;
+                }
+                pick[pos]++;
             }
+            double top = Double.NEGATIVE_INFINITY;
+            for (double v : vals) {
+                top = Math.max(top, v);
+            }
+            double acc = 0;
+            for (double v : vals) {
+                acc += Math.exp(v - top);
+            }
+            logNstates += top + Math.log(acc);
         }
 
         if (sn.phasessz != null && !sn.phasessz.isEmpty()) {
@@ -306,10 +355,13 @@ public final class MemoryGuard {
                 if (sn.stations != null && i < sn.stations.size() && sn.sched != null) {
                     sched = sn.sched.get(sn.stations.get(i));
                 }
+                if (isPreemptFamily(sched)) {
+                    continue; // every job's phase is already in the ordered term
+                }
                 for (int k = 0; k < Math.min(K, sn.phasessz.getNumCols()); k++) {
                     double p = sn.phasessz.get(i, k);
-                    if (!Double.isFinite(p) || p <= 1) {
-                        continue;
+                    if (!Double.isFinite(p) || p <= 1 || !admits(sn, never, i, k)) {
+                        continue; // a pair the class never occupies has no phase to keep
                     }
                     double m;
                     if (sched == SchedStrategy.EXT) {
@@ -356,7 +408,320 @@ public final class MemoryGuard {
                 }
             }
         }
+        logNstates += cacheContentLogSize(sn, K);
         return logNstates;
+    }
+
+    /** Model-level context of {@link #placementBlock}: the struct, admission flags, ordered-station count and population units. */
+    private static final class PlacementCtx {
+        NetworkStruct sn;
+        boolean[][] never;
+        int M;
+        int K;
+        Matrix NK;
+        boolean[] isBuffered;
+        int Kb;
+        int nOrd;
+        int[] unitOf;
+        java.util.List<int[]> unitCls;
+    }
+
+    /**
+     * Log count of the job placements (and buffer orderings) with per-class populations nkEff (MATLAB ctmc_placement_block).
+     * A class of a switching closed chain carries the chain's population, and the chain is placed as one unit.
+     */
+    private static double placementBlock(PlacementCtx x, double[] nkEff) {
+        NetworkStruct sn = x.sn;
+        boolean[][] never = x.never;
+        int M = x.M;
+        int K = x.K;
+        Matrix NK = x.NK;
+        boolean[] isBuffered = x.isBuffered;
+        int Kb = x.Kb;
+        int nOrd = x.nOrd;
+        double logNstates = 0;
+        if (nOrd == 0) {
+            for (int u = 0; u < x.unitCls.size(); u++) {
+                logNstates += unitPlacement(x, u, nkEff);
+            }
+        } else {
+            for (int k = 0; k < K; k++) {
+                if (!isBuffered[k]) {
+                    logNstates += placementTerm(sn, never, k, M, nkEff[k], Double.isInfinite(NK.get(k)));
+                }
+            }
+            int[] caps = new int[Kb];
+            int[] bufIdx = new int[Kb];
+            int ci = 0;
+            for (int k = 0; k < K; k++) {
+                if (isBuffered[k]) {
+                    bufIdx[ci] = k;
+                    caps[ci++] = (int) Math.floor(nkEff[k]);
+                }
+            }
+            // population units of the buffered classes; each spreads its leftovers over the share (station, class) pairs it
+            // can occupy, a switching chain over all its classes'
+            java.util.List<Integer> bunits = new java.util.ArrayList<Integer>();
+            int[] bUnitOf = new int[Kb];
+            for (int bi = 0; bi < Kb; bi++) {
+                int u = x.unitOf[bufIdx[bi]];
+                int at = bunits.indexOf(u);
+                if (at < 0) {
+                    at = bunits.size();
+                    bunits.add(u);
+                }
+                bUnitOf[bi] = at;
+            }
+            int nU = bunits.size();
+            int[] njU = new int[nU];
+            int[] mRemU = new int[nU];
+            double grid = 1.0;
+            for (int j = 0; j < nU; j++) {
+                int[] cls = x.unitCls.get(bunits.get(j));
+                njU[j] = (int) Math.floor(nkEff[cls[0]]);
+                for (int k : cls) {
+                    mRemU[j] += admittingRemaining(sn, never, k, M, Kb);
+                }
+                grid *= njU[j] + 1;
+            }
+            if (grid <= ORDER_GRID_MAX) {
+                java.util.List<int[]> capsList = new java.util.ArrayList<int[]>();
+                java.util.List<Double> capTotList = new java.util.ArrayList<Double>();
+                java.util.List<double[]> logPhList = new java.util.ArrayList<double[]>();
+                java.util.List<int[]> levelList = new java.util.ArrayList<int[]>();
+                for (int i2 = 0; i2 < M; i2++) {
+                    if (!isOrderedStation(sn, i2, Kb)) {
+                        continue;
+                    }
+                    levelList.add(isPriorityOrdered(schedOf(sn, i2)) ? priorityLevels(sn, isBuffered, caps.length) : null);
+                    double[] lph = new double[caps.length];
+                    if (isPreemptFamily(schedOf(sn, i2))) {
+                        int bp = 0;
+                        for (int k = 0; k < K && bp < caps.length; k++) {
+                            if (isBuffered[k]) {
+                                lph[bp++] = logPhases(sn, i2, k);
+                            }
+                        }
+                    }
+                    logPhList.add(lph);
+                    int[] per = new int[caps.length];
+                    int bk = 0;
+                    for (int k = 0; k < K && bk < caps.length; k++) {
+                        if (!isBuffered[k]) {
+                            continue;
+                        }
+                        int c = caps[bk];
+                        if (sn.classcap != null && i2 < sn.classcap.getNumRows()
+                                && k < sn.classcap.getNumCols()
+                                && Double.isFinite(sn.classcap.get(i2, k))) {
+                            c = Math.min(c, (int) Math.floor(sn.classcap.get(i2, k)));
+                        }
+                        if (!admits(sn, never, i2, k)) {
+                            c = 0;
+                        }
+                        per[bk++] = c;
+                    }
+                    capsList.add(per);
+                    double ct = Double.POSITIVE_INFINITY;
+                    if (sn.cap != null && i2 < sn.cap.getNumElements()
+                            && Double.isFinite(sn.cap.get(i2)) && sn.cap.get(i2) >= 0) {
+                        ct = Math.floor(sn.cap.get(i2));
+                    }
+                    capTotList.add(ct);
+                }
+                int[][] capsPer = new int[capsList.size()][];
+                double[] capTot = new double[capTotList.size()];
+                double[][] logPhPer = new double[capsList.size()][];
+                int[][] levelPer = new int[capsList.size()][];
+                int[] serversPer = new int[capsList.size()];
+                for (int a2 = 0, i3 = 0; i3 < M; i3++) {
+                    if (isOrderedStation(sn, i3, Kb)) {
+                        double c = (sn.nservers != null && i3 < sn.nservers.getNumElements()) ? sn.nservers.get(i3) : 1;
+                        serversPer[a2++] = Double.isFinite(c) ? (int) c : Integer.MAX_VALUE;
+                    }
+                }
+                for (int a2 = 0; a2 < capsList.size(); a2++) {
+                    capsPer[a2] = capsList.get(a2);
+                    capTot[a2] = capTotList.get(a2);
+                    logPhPer[a2] = logPhList.get(a2);
+                    levelPer[a2] = levelList.get(a2);
+                }
+                logNstates += logOrderedJoint(capsPer, capTot, njU, bUnitOf, mRemU, logPhPer, levelPer, serversPer);
+            } else {
+                double total = 0;
+                for (int c : caps) {
+                    total += c;
+                }
+                for (int i2 = 0; i2 < M; i2++) {
+                    if (!isOrderedStation(sn, i2, Kb)) {
+                        continue;
+                    }
+                    // a priority-ordered station orders each level on its own: one geometric
+                    // sequence term per level of 2+ buffered classes
+                    int[] lev = isPriorityOrdered(schedOf(sn, i2)) ? priorityLevels(sn, isBuffered, Kb) : null;
+                    int nlev = lev == null ? 1 : 0;
+                    if (lev != null) {
+                        for (int l : lev) {
+                            nlev = Math.max(nlev, l + 1);
+                        }
+                    }
+                    for (int l = 0; l < nlev; l++) {
+                        int kbl = 0;
+                        for (int k = 0; k < Kb; k++) {
+                            if (lev == null || lev[k] == l) {
+                                kbl++;
+                            }
+                        }
+                        if (kbl > 1) { // one class has a single sequence; only a preempt station gets here with it
+                            double logKb = Math.log(kbl);
+                            logNstates += (total + 1) * logKb - Math.log(kbl - 1)
+                                    + Math.log1p(-Math.exp(-(total + 1) * logKb));
+                        }
+                    }
+                }
+                for (int k = 0; k < K; k++) {
+                    if (isBuffered[k]) {
+                        double mk = admittingRemaining(sn, never, k, M, Kb);
+                        if (mk >= 1) {
+                            logNstates += Maths.factln(nkEff[k] + mk - 1)
+                                    - Maths.factln(mk - 1) - Maths.factln(nkEff[k]);
+                        }
+                    }
+                }
+                for (int i2 = 0; i2 < M; i2++) {
+                    if (isPreemptFamily(schedOf(sn, i2))) {
+                        for (int k = 0; k < K; k++) {
+                            if (isBuffered[k]) {
+                                logNstates += nkEff[k] * logPhases(sn, i2, k);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        return logNstates;
+    }
+
+    /**
+     * Log placements of population unit u: one class as {@link #placementTerm}, or a switching closed chain's N jobs over
+     * its P admitted (station, class) pairs, C(N+P-1, P-1).
+     */
+    private static double unitPlacement(PlacementCtx x, int u, double[] nk) {
+        int[] cls = x.unitCls.get(u);
+        if (cls.length == 1) {
+            int k = cls[0];
+            return placementTerm(x.sn, x.never, k, x.M, nk[k], Double.isInfinite(x.NK.get(k)));
+        }
+        double n = nk[cls[0]];
+        double P = 0;
+        for (int k : cls) {
+            P += admittingStations(x.sn, x.never, k, 0, x.M);
+        }
+        P = Math.max(P, 1);
+        return Maths.factln(n + P - 1) - Maths.factln(P - 1) - Maths.factln(n);
+    }
+
+    /**
+     * Per Cache node with an item count, the classes that visit it, i.e. the classes its in-transit job slot can hold
+     * (State.spaceCache).
+     */
+    private static java.util.List<int[]> cacheTransitClasses(NetworkStruct sn, int K) {
+        java.util.List<int[]> transit = new java.util.ArrayList<int[]>();
+        if (sn.nodetype == null || sn.nodeparam == null || sn.nodes == null) {
+            return transit;
+        }
+        for (int ind = 0; ind < sn.nodetype.size(); ind++) {
+            if (sn.nodetype.get(ind) != NodeType.Cache || ind >= sn.nodes.size()
+                    || !(sn.nodeparam.get(sn.nodes.get(ind)) instanceof CacheNodeParam)) {
+                continue;
+            }
+            java.util.List<Integer> cl = new java.util.ArrayList<Integer>();
+            if (sn.visits != null && sn.nodeToStateful != null && sn.chains != null) {
+                int isf = (int) sn.nodeToStateful.get(ind);
+                for (int k = 0; k < K; k++) {
+                    int c = -1;
+                    for (int ch = 0; ch < sn.chains.getNumRows(); ch++) {
+                        if (sn.chains.get(ch, k) > 0) {
+                            c = ch;
+                            break;
+                        }
+                    }
+                    Matrix v = c >= 0 ? sn.visits.get(c) : null;
+                    if (v != null && isf >= 0 && isf < v.getNumRows() && v.get(isf, k) > 1e-12) {
+                        cl.add(k);
+                    }
+                }
+            }
+            int[] arr = new int[cl.size()];
+            for (int j = 0; j < arr.length; j++) {
+                arr[j] = cl.get(j);
+            }
+            transit.add(arr);
+        }
+        return transit;
+    }
+
+    /**
+     * Log stars-and-bars placements of one class: AT MOST n open jobs over the non-Source stations admitting it, or
+     * EXACTLY n closed jobs over max(admitting, 1) stations (MATLAB ctmc_placement_term).
+     */
+    private static double placementTerm(NetworkStruct sn, boolean[][] never, int k, int M, double n, boolean isOpen) {
+        if (isOpen) {
+            int mOpen = 0;
+            for (int i = 0; i < M; i++) {
+                if (schedOf(sn, i) != SchedStrategy.EXT && admits(sn, never, i, k)) {
+                    mOpen++;
+                }
+            }
+            return Maths.factln(n + mOpen) - Maths.factln(mOpen) - Maths.factln(n);
+        }
+        double mk = Math.max(admittingStations(sn, never, k, 0, M), 1);
+        return Maths.factln(n + mk - 1) - Maths.factln(mk - 1) - Maths.factln(n);
+    }
+
+    /**
+     * Cache content: a Cache keeps the ORDERED placement of C = sum(itemcap) distinct items out of n (State.spaceCache),
+     * n!/(n-C)! local states (its in-transit job slot is summed with the placements in stateSpaceLogSize), times the
+     * subsets of at most retrievalSystemCapacity of the other n-C items. Leaving it out priced an open LRU cache
+     * (10 items, capacity 3) as one local state (MATLAB ctmc_state_space_logsize, factor 5).
+     */
+    private static double cacheContentLogSize(NetworkStruct sn, int K) {
+        double lg = 0;
+        if (sn.nodetype == null || sn.nodeparam == null || sn.nodes == null) {
+            return lg;
+        }
+        for (int ind = 0; ind < sn.nodetype.size(); ind++) {
+            if (sn.nodetype.get(ind) != NodeType.Cache || ind >= sn.nodes.size()) {
+                continue;
+            }
+            Object np = sn.nodeparam.get(sn.nodes.get(ind));
+            if (!(np instanceof CacheNodeParam)) {
+                continue;
+            }
+            CacheNodeParam cp = (CacheNodeParam) np;
+            int n = cp.nitems;
+            double capSum = cp.itemcap == null ? 0 : cp.itemcap.elementSum();
+            int C = (int) Math.min(capSum, n);
+            lg += Maths.factln(n) - Maths.factln(n - C);
+            // the job in transit is priced with the placements, see cacheTransitClasses
+            if (cp.retrievalSystemCapacity > 0) {
+                int rest = n - C;
+                int smax = Math.min(cp.retrievalSystemCapacity, rest);
+                double[] lt = new double[smax + 1];
+                double top = Double.NEGATIVE_INFINITY;
+                for (int sz = 0; sz <= smax; sz++) {
+                    lt[sz] = Maths.factln(rest) - Maths.factln(sz) - Maths.factln(rest - sz);
+                    top = Math.max(top, lt[sz]);
+                }
+                double acc = 0;
+                for (double x : lt) {
+                    acc += Math.exp(x - top);
+                }
+                lg += top + Math.log(acc);
+            }
+        }
+        return lg;
     }
 
     /**
@@ -382,14 +747,10 @@ public final class MemoryGuard {
     }
 
     /** As {@link #admittingStations}, restricted to the NON-ordered stations. */
-    private static int admittingRemaining(NetworkStruct sn, boolean[][] never, int k, int M) {
+    private static int admittingRemaining(NetworkStruct sn, boolean[][] never, int k, int M, int Kb) {
         int n = 0;
         for (int i = 0; i < M; i++) {
-            SchedStrategy sc = null;
-            if (sn.stations != null && i < sn.stations.size() && sn.sched != null) {
-                sc = sn.sched.get(sn.stations.get(i));
-            }
-            if (!(sc == SchedStrategy.EXT || isShareScheduling(sc))) {
+            if (isOrderedStation(sn, i, Kb)) {
                 continue;
             }
             if (!admits(sn, never, i, k)) {
@@ -490,23 +851,79 @@ public final class MemoryGuard {
      * Log count of (placement, ordering) configurations over ALL order-preserving
      * stations at once, POPULATION CONSERVED. capsPer[a][k] bounds class k at
      * ordered station a; capTot[a] bounds the buffer TOTAL there, because a finite
-     * station capacity is a slot count and not a per-class bound; njobs is the
-     * population to share out and mRem share stations take the leftovers.
+     * station capacity is a slot count and not a per-class bound; njU is the per-unit
+     * population to share out and unit u leaves its rest on mRemU[u] share pairs.
      *
      * Cutoff truncates an OPEN class's population IN THE NETWORK, exactly as the
      * plain stars-and-bars term treats it, so open classes are conserved too.
      */
-    private static double logOrderedJoint(int[][] capsPer, double[] capTot, int[] njobs, int mRem) {
-        int kb = njobs.length;
-        int[] dims = new int[kb];
+    /**
+     * Log number of priority-canonical layouts of occupancy m at an LCFSPRIO station with nsrv servers: the servers hold
+     * any split s with sum(s) = min(nsrv, sum(m)), and the buffer m - s is ordered only within each priority level.
+     */
+    private static double lcfsprioLogOrderings(int[] m, int[] lev, int nsrv) {
+        int kb = m.length;
+        int t = 0;
+        for (int x : m) {
+            t += x;
+        }
+        int ns = Math.min(nsrv, t);
+        java.util.List<Double> terms = new java.util.ArrayList<Double>();
+        int[] sp = new int[kb];
+        while (true) {
+            int ssum = 0;
+            for (int x : sp) {
+                ssum += x;
+            }
+            if (ssum == ns) {
+                double[] tl = new double[kb];
+                double lt = 0;
+                for (int k = 0; k < kb; k++) {
+                    int b = m[k] - sp[k];
+                    tl[lev[k]] += b;
+                    lt -= Maths.factln(b);
+                }
+                for (int l = 0; l < kb; l++) {
+                    lt += Maths.factln(tl[l]);
+                }
+                terms.add(lt);
+            }
+            int pos = 0;
+            while (pos < kb && sp[pos] == m[pos]) {
+                sp[pos] = 0;
+                pos++;
+            }
+            if (pos == kb) {
+                break;
+            }
+            sp[pos]++;
+        }
+        double top = Double.NEGATIVE_INFINITY;
+        for (double x : terms) {
+            top = Math.max(top, x);
+        }
+        double acc = 0;
+        for (double x : terms) {
+            acc += Math.exp(x - top);
+        }
+        return top + Math.log(acc);
+    }
+
+    private static double logOrderedJoint(int[][] capsPer, double[] capTot, int[] njU, int[] bUnitOf, int[] mRemU,
+                                          double[][] logPhPer, int[][] levelPer, int[] serversPer) {
+        // the DP state is the per-UNIT population still to place (a switching closed chain is one unit), the stations
+        // enumerate per-CLASS occupancy: bUnitOf[k] is the unit of buffered class k, unit u leaves its rest on mRemU[u] pairs
+        int kb = bUnitOf.length;
+        int nU = njU.length;
+        int[] dims = new int[nU];
         int nstate = 1;
-        for (int k = 0; k < kb; k++) {
-            dims[k] = njobs[k] + 1;
-            nstate *= dims[k];
+        for (int u = 0; u < nU; u++) {
+            dims[u] = njU[u] + 1;
+            nstate *= dims[u];
         }
         double[] L = new double[nstate];
         java.util.Arrays.fill(L, Double.NEGATIVE_INFINITY);
-        L[idxOf(njobs, dims)] = 0.0;
+        L[idxOf(njU, dims)] = 0.0;
         for (int a = 0; a < capsPer.length; a++) {
             double[] ln = new double[nstate];
             java.util.Arrays.fill(ln, Double.NEGATIVE_INFINITY);
@@ -517,7 +934,7 @@ public final class MemoryGuard {
                 int[] rem = subOf(si, dims);
                 int[] av = new int[kb];
                 for (int k = 0; k < kb; k++) {
-                    av[k] = Math.min(capsPer[a][k], rem[k]);
+                    av[k] = Math.min(capsPer[a][k], rem[bUnitOf[k]]);
                 }
                 int[] m = new int[kb];
                 while (true) {
@@ -525,14 +942,35 @@ public final class MemoryGuard {
                     for (int k = 0; k < kb; k++) {
                         t += m[k];
                     }
-                    if (!(capTot[a] < Double.POSITIVE_INFINITY && t > capTot[a])) {
-                        double v = L[si] + Maths.factln(t);
-                        for (int k = 0; k < kb; k++) {
-                            v -= Maths.factln(m[k]);
+                    int[] used = new int[nU];
+                    for (int k = 0; k < kb; k++) {
+                        used[bUnitOf[k]] += m[k];
+                    }
+                    boolean fits = true;
+                    for (int u = 0; u < nU; u++) {
+                        if (used[u] > rem[u]) {
+                            fits = false;
                         }
-                        int[] nx = new int[kb];
+                    }
+                    if (fits && !(capTot[a] < Double.POSITIVE_INFINITY && t > capTot[a])) {
+                        double v = L[si];
+                        if (levelPer[a] == null) {
+                            v += Maths.factln(t);
+                            for (int k = 0; k < kb; k++) {
+                                v -= Maths.factln(m[k]);
+                            }
+                        } else {
+                            // LCFSPRIO keeps the order only WITHIN each priority level of the WAITING jobs, and its servers may
+                            // hold any class mix: sum over the in-service splits of the per-level multinomials of the buffer
+                            // (MATLAB/python memory guard; counting the whole occupancy as buffer read 676 against 1301 states)
+                            v += lcfsprioLogOrderings(m, levelPer[a], serversPer[a]);
+                        }
                         for (int k = 0; k < kb; k++) {
-                            nx[k] = rem[k] - m[k];
+                            v += m[k] * logPhPer[a][k];
+                        }
+                        int[] nx = new int[nU];
+                        for (int u = 0; u < nU; u++) {
+                            nx[u] = rem[u] - used[u];
                         }
                         int di = idxOf(nx, dims);
                         if (Double.isInfinite(ln[di]) && ln[di] < 0) {
@@ -563,20 +1001,16 @@ public final class MemoryGuard {
             }
             int[] rem = subOf(si, dims);
             double v = L[si];
-            if (mRem >= 1) {
-                for (int k = 0; k < kb; k++) {
-                    v += Maths.factln(rem[k] + mRem - 1) - Maths.factln(rem[k]) - Maths.factln(mRem - 1);
+            boolean leftover = false;
+            for (int u = 0; u < nU; u++) {
+                if (mRemU[u] >= 1) {
+                    v += Maths.factln(rem[u] + mRemU[u] - 1) - Maths.factln(rem[u]) - Maths.factln(mRemU[u] - 1);
+                } else if (rem[u] > 0) {
+                    leftover = true;
                 }
-            } else {
-                boolean leftover = false;
-                for (int k = 0; k < kb; k++) {
-                    if (rem[k] > 0) {
-                        leftover = true;
-                    }
-                }
-                if (leftover) {
-                    continue;
-                }
+            }
+            if (leftover) {
+                continue;
             }
             terms.add(v);
             if (v > top) {
@@ -613,6 +1047,62 @@ public final class MemoryGuard {
         return v;
     }
 
+    private static SchedStrategy schedOf(NetworkStruct sn, int i) {
+        if (sn.stations != null && i < sn.stations.size() && sn.sched != null) {
+            return sn.sched.get(sn.stations.get(i));
+        }
+        return null;
+    }
+
+    /** The preempt family, whose state carries the phase of every job held (FCFS/LCFS x PR/PI, +PRIO). */
+    private static boolean isPreemptFamily(SchedStrategy sched) {
+        return sched == SchedStrategy.FCFSPR || sched == SchedStrategy.FCFSPI
+                || sched == SchedStrategy.LCFSPR || sched == SchedStrategy.LCFSPI
+                || sched == SchedStrategy.FCFSPRPRIO || sched == SchedStrategy.FCFSPIPRIO
+                || sched == SchedStrategy.LCFSPRPRIO || sched == SchedStrategy.LCFSPIPRIO;
+    }
+
+    /** FCFSPRIO and LCFSPRIO keep the buffer priority-canonical (FromMarginal.priorityCanonicalBuffers). */
+    private static boolean isPriorityOrdered(SchedStrategy sched) {
+        return sched == SchedStrategy.FCFSPRIO || sched == SchedStrategy.LCFSPRIO;
+    }
+
+    /** Dense priority-level index (0..) of each buffered class, in buffered-class order. */
+    private static int[] priorityLevels(NetworkStruct sn, boolean[] isBuffered, int kb) {
+        java.util.List<Double> seen = new java.util.ArrayList<Double>();
+        int[] lev = new int[kb];
+        int b = 0;
+        for (int k = 0; k < isBuffered.length && b < kb; k++) {
+            if (!isBuffered[k]) {
+                continue;
+            }
+            double p = (sn.classprio != null && k < sn.classprio.getNumElements()) ? sn.classprio.get(k) : 0;
+            if (!seen.contains(p)) {
+                seen.add(p);
+            }
+            lev[b++] = seen.indexOf(p);
+        }
+        return lev;
+    }
+
+    /** Whether station i enters the ordered-buffer DP: always for the preempt family, else with 2+ buffered classes. */
+    private static boolean isOrderedStation(NetworkStruct sn, int i, int Kb) {
+        SchedStrategy sc = schedOf(sn, i);
+        if (isPreemptFamily(sc)) {
+            return true;
+        }
+        return Kb > 1 && !(sc == SchedStrategy.EXT || isShareScheduling(sc));
+    }
+
+    private static double logPhases(NetworkStruct sn, int i, int k) {
+        if (sn.phasessz == null || sn.phasessz.isEmpty() || i >= sn.phasessz.getNumRows()
+                || k >= sn.phasessz.getNumCols()) {
+            return 0.0;
+        }
+        double p = sn.phasessz.get(i, k);
+        return (Double.isFinite(p) && p > 1) ? Math.log(p) : 0.0;
+    }
+
     private static boolean isShareScheduling(SchedStrategy sched) {
         return sched == SchedStrategy.INF || sched == SchedStrategy.PS
                 || sched == SchedStrategy.DPS || sched == SchedStrategy.GPS
@@ -645,8 +1135,8 @@ public final class MemoryGuard {
             String msg = String.format(
                     "CTMC predicted peak memory ~%.2f GB exceeds the safe budget "
                     + "~%.2f GB (%.0f%% of %.2f GB available). Reduce the state "
-                    + "space (e.g. lower 'cutoff'), use another solver (MVA/NC/FLD), "
-                    + "or set force=true to override.",
+                    + "space (e.g. lower 'cutoff'), use the 'mdd' method, "
+                    + "use another solver (MVA/NC/FLD), or set force=true to override.",
                     predGB, budgetGB, 100 * safetyFraction,
                     avail / (1024.0 * 1024 * 1024));
             if (!force) {
@@ -795,11 +1285,12 @@ public final class MemoryGuard {
             c.alphaT = Double.parseDouble(props.getProperty("alpha_t", "0"));
             c.betaT = Double.parseDouble(props.getProperty("beta_t", "1"));
             return c;
-        } catch (Throwable ignore) {
+        } catch (java.io.IOException | NumberFormatException | NullPointerException ignore) {
+            // unreadable or stale cache file (parseDouble(null) is an NPE): recalibrate instead
             return null;
         } finally {
             if (br != null) {
-                try { br.close(); } catch (Throwable ignore) { }
+                try { br.close(); } catch (java.io.IOException ignore) { /* read already finished */ }
             }
         }
     }
@@ -816,11 +1307,11 @@ public final class MemoryGuard {
             props.setProperty("timestamp", Long.toString(System.currentTimeMillis()));
             fw = new FileWriter(cacheFile());
             props.store(fw, "LINE CTMC memory-guard calibration");
-        } catch (Throwable ignore) {
-            // caching is best-effort
+        } catch (java.io.IOException ignore) {
+            // caching is best-effort: an unwritable cache only costs a recalibration next run
         } finally {
             if (fw != null) {
-                try { fw.close(); } catch (Throwable ignore) { }
+                try { fw.close(); } catch (java.io.IOException ignore) { /* same best-effort cache write */ }
             }
         }
     }

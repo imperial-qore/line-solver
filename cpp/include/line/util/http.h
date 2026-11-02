@@ -51,9 +51,9 @@ namespace line {
 namespace http {
 
 /** Transport-level failure: unresolvable host, refused connection, timeout. */
-class HttpError : public Error {
+class HttpError : public ExternalError {
 public:
-    explicit HttpError(const std::string& what) : Error(what) {}
+    explicit HttpError(const std::string& what) : ExternalError(ErrorKind{"Http"}, what) {}
 };
 
 /** An HTTP response, with the body already de-chunked. */
@@ -72,12 +72,11 @@ struct Url {
 /**
  * Splits an http:// URL. Supports host, host:port and [v6addr]:port forms.
  *
- * @param url the URL
  * @return its host, port and path
  */
 inline Url parse_url(const std::string& url) {
     if (url.compare(0, 8, "https://") == 0)
-        throw UnsupportedError(
+        throw ExternalError(ErrorKind{"Http"},
             "line::http: https is not supported by this client, which has no TLS; point the "
             "service URL at an http:// endpoint (a local container is the usual case) or "
             "terminate TLS in front of it");

@@ -54,4 +54,4 @@ installed by the user.
 
 ## Acknowledgement
 
-LINE has been partially funded by the European Commission grants FP7-318484 (MODAClouds), H2020-644869 (DICE), H2020-825040 (RADON), and by the EPSRC grant EP/M009211/1 (OptiMAM).
+LINE has been partially funded by the European Commission grants FP7-318484 (MODAClouds), H2020-644869 (DICE), H2020-825040 (RADON), the Horizon Europe grants 101299128 (EuroFMX) and 101298393 (f-inference), and by the EPSRC grant EP/M009211/1 (OptiMAM).

@@ -601,6 +601,9 @@ public class LineModelIO {
                     transObj.addProperty("from", i);
                     transObj.addProperty("to", j);
                     transObj.add("distribution", serializeDistribution(env.env[i][j]));
+                    if (env.isKernelStage(i)) {
+                        transObj.addProperty("probability", env.kernelProb[i][j]); // kernel arc (addKernelTransition)
+                    }
                     transArr.add(transObj);
                 }
             }
@@ -891,8 +894,17 @@ public class LineModelIO {
                     } else if (queue.hasFiniteCap()) {
                         rateObj = oiRateSimplex(oiMu, Math.max((int) Math.floor(queue.getCap()), 1), Koi);
                     } else {
-                        // Unbounded mu and no buffer: Python and every LDES path refuse it, but the writer still saves over
-                        // the population box, exact for closed classes and clamped at 10 for open ones.
+                        // Unbounded mu and no buffer: saved over the population box, which is exact only when every class is
+                        // closed with a finite population. An open class would be clamped at 10 and read back wrong, so it
+                        // is refused with Python save_model's message.
+                        for (int r = 0; r < Koi; r++) {
+                            JobClass jc = model.getClasses().get(r);
+                            if (!(jc instanceof ClosedClass) || !Double.isFinite(((ClosedClass) jc).getPopulation())) {
+                                throw new IllegalArgumentException("PAS station '" + queue.getName()
+                                        + "' has an unbounded order-independent service rate (mu does not saturate)"
+                                        + " and no finite buffer; call setCap(N) on the station.");
+                            }
+                        }
                         cutoffs = classDependenceCutoffs(model, Koi);
                         rateObj = oiRateBox(oiMu, cutoffs);
                     }
@@ -982,6 +994,16 @@ public class LineModelIO {
                         JsonObject rjc = new JsonObject();
                         rjc.add("delay", serializeDistribution(delayDist));
                         rjc.addProperty("maxAttempts", maxAttempts);
+                        // setOrbit's policy and orbit bound, written only when not the
+                        // classical unbounded per-customer orbit of a plain setRetrial
+                        int policy = queue.getRetrialPolicy(jc);
+                        if (policy != jline.lang.constant.RetrialPolicy.LINEAR) {
+                            rjc.addProperty("policy", jline.lang.constant.RetrialPolicy.toText(policy));
+                        }
+                        int maxOrbit = queue.getOrbitMaxJobs(jc);
+                        if (maxOrbit >= 0) {
+                            rjc.addProperty("maxOrbit", maxOrbit);
+                        }
                         retObj.add(jc.getName(), rjc);
                     }
                 }
@@ -1364,6 +1386,16 @@ public class LineModelIO {
                     }
                     nodeObj.add("initialState", stArr);
                 }
+                // A fluid place (FSPN) holds one level instead of tokens.
+                if (place.isFluid()) {
+                    nodeObj.addProperty("fluid", true);
+                    if (Double.isFinite(place.getFluidCapacity())) {
+                        nodeObj.addProperty("fluidCapacity", place.getFluidCapacity());
+                    }
+                    if (place.getFluidLevel() > 0) {
+                        nodeObj.addProperty("fluidLevel", place.getFluidLevel());
+                    }
+                }
 
             } else if (node instanceof Transition) {
                 Transition trans = (Transition) node;
@@ -1527,6 +1559,7 @@ public class LineModelIO {
                                 modeObj.add("firingOutcomes", foArr);
                             }
                         }
+                        encodeFluidArcs(model, trans, mode, allNodes, modeObj);
                         modesArr.add(modeObj);
                     }
                     nodeObj.add("modes", modesArr);
@@ -1711,7 +1744,9 @@ public class LineModelIO {
         List<JobClass> rtClasses = model.getClasses();
         int Kcls = rtClasses.size();
         Set<Integer> csMatrixSwitchIndices = new HashSet<Integer>();
-        for (int i = 0; i < M; i++) {
+        // a DECLARED table (link() was called) is replayed by link() on load, so it is written verbatim: collapsing a
+        // cross-class row leaving an explicit ClassSwitch would apply the switch twice on reload
+        for (int i = 0; i < M && model.isLinkedRoutingDerived(); i++) {
             Node n = nodeList.get(i);
             if (n instanceof ClassSwitch && !((ClassSwitch) n).autoAdded
                     && n.getServer() instanceof ClassSwitcher) {
@@ -1926,6 +1961,10 @@ public class LineModelIO {
             if (hostRows.size() > 0) {
                 hostObj.add("admissionConstraints", hostRows);
             }
+            JsonArray hostPools = serializeServerPools(host);
+            if (hostPools.size() > 0) {
+                hostObj.add("serverTypes", hostPools);
+            }
             hostsArr.add(hostObj);
         }
         return hostsArr;
@@ -2026,6 +2065,10 @@ public class LineModelIO {
             if (taskRows.size() > 0) {
                 taskObj.add("admissionConstraints", taskRows);
             }
+            JsonArray taskPools = serializeServerPools(task);
+            if (taskPools.size() > 0) {
+                taskObj.add("serverTypes", taskPools);
+            }
 
             tasksArr.add(taskObj);
         }
@@ -2102,6 +2145,54 @@ public class LineModelIO {
      * @param elem the Task or Host to configure
      * @param rows the wire rows, may be null
      */
+    /**
+     * Heterogeneous server pools of a host or task as the {@code serverTypes} wire list:
+     * one object per pool in declaration order, operands BY NAME (tasks of a host,
+     * entries of a task) as {@code admissionConstraints} carries them, {@code rate}
+     * only when not 1.
+     */
+    private static JsonArray serializeServerPools(LayeredNetworkElement elem) {
+        JsonArray arr = new JsonArray();
+        for (LayeredNetworkElement.ServerPool pool : elem.getServerTypes()) {
+            JsonObject pj = new JsonObject();
+            pj.addProperty("name", pool.name);
+            pj.addProperty("count", (int) Math.round(pool.count));
+            if (pool.rate != 1.0) {
+                pj.addProperty("rate", pool.rate);
+            }
+            JsonArray ops = new JsonArray();
+            for (String op : pool.compatible) {
+                ops.add(op);
+            }
+            pj.add("operands", ops);
+            arr.add(pj);
+        }
+        return arr;
+    }
+
+    /** Replays {@code serverTypes} from the wire; the operand names resolve in getStruct. */
+    private static void applyServerPools(LayeredNetworkElement elem, JsonArray pools) {
+        if (pools == null) {
+            return;
+        }
+        for (int k = 0; k < pools.size(); k++) {
+            JsonObject pj = pools.get(k).getAsJsonObject();
+            List<String> names = new ArrayList<String>();
+            JsonElement opsEl = pj.get("operands");
+            if (opsEl.isJsonArray()) {
+                JsonArray ops = opsEl.getAsJsonArray();
+                for (int j = 0; j < ops.size(); j++) {
+                    names.add(ops.get(j).getAsString());
+                }
+            } else {
+                names.add(opsEl.getAsString());
+            }
+            double rate = pj.has("rate") ? pj.get("rate").getAsDouble() : 1.0;
+            elem.addServerType(new ServerType(pj.get("name").getAsString(),
+                    pj.get("count").getAsInt(), rate, names));
+        }
+    }
+
     private static void applyLincon(LayeredNetworkElement elem, JsonArray rows) {
         if (rows == null) {
             return;
@@ -2221,6 +2312,10 @@ public class LineModelIO {
                     actObj.add("thinkTime", serializeDistribution(thinkDist));
                 }
             }
+            // post-reply phase; omitted at the default 1
+            if (act.getPhase() != 1) {
+                actObj.addProperty("phase", act.getPhase());
+            }
 
             // Synchronous calls
             Map<Integer, String> syncDests = act.getSyncCallDests();
@@ -2260,6 +2355,22 @@ public class LineModelIO {
                 actObj.add("asynchCalls", asyncArr);
             }
 
+            // Routed call groups: which of the synchCalls above one dispatcher issues (the .lqnx <call-group>)
+            if (!act.getSyncCallGroups().isEmpty()) {
+                JsonArray groupsArr = new JsonArray();
+                for (Activity.CallGroup grp : act.getSyncCallGroups()) {
+                    JsonObject grpObj = new JsonObject();
+                    grpObj.addProperty("strategy", callGroupStrategyName(grp.strategy, act.getName()));
+                    JsonArray destsArr = new JsonArray();
+                    for (String dest : grp.dests) {
+                        destsArr.add(dest);
+                    }
+                    grpObj.add("dests", destsArr);
+                    groupsArr.add(grpObj);
+                }
+                actObj.add("callGroups", groupsArr);
+            }
+
             // Call order
             String callOrder = act.getCallOrder();
             if (callOrder != null && !"STOCHASTIC".equals(callOrder)) {
@@ -2269,6 +2380,31 @@ public class LineModelIO {
             actsArr.add(actObj);
         }
         return actsArr;
+    }
+
+    /** RoutingStrategy of a call group -> its wire name; a group carries RROBIN or JSQ only. */
+    private static String callGroupStrategyName(RoutingStrategy strategy, String actName) {
+        if (strategy == RoutingStrategy.RROBIN) {
+            return "RROBIN";
+        }
+        if (strategy == RoutingStrategy.JSQ) {
+            return "JSQ";
+        }
+        throw new LineUnsupportedException(ErrorId.unsupported("Export"), "linemodel_save: activity '" + actName
+                + "' declares a call group with routing strategy " + strategy + "; call groups carry RROBIN or JSQ");
+    }
+
+    /** Wire name -> RoutingStrategy of a call group, the inverse of callGroupStrategyName. */
+    private static RoutingStrategy callGroupStrategyOf(String name, String actName) {
+        String key = name == null ? "" : name.trim().toUpperCase();
+        if (key.equals("RROBIN")) {
+            return RoutingStrategy.RROBIN;
+        }
+        if (key.equals("JSQ")) {
+            return RoutingStrategy.JSQ;
+        }
+        throw new LineInputException(ErrorId.input("Format"), "Activity \"" + actName + "\" declares a call group"
+                + " with an unrecognized strategy \"" + name + "\"; call groups carry RROBIN or JSQ");
     }
 
     private static JsonArray serializePrecedences(LayeredNetwork model) {
@@ -2884,6 +3020,17 @@ public class LineModelIO {
         return el.getAsJsonObject();
     }
 
+    /** The called entry of a call object: "dest" as every writer emits it, else the schema's legacy "entry". */
+    private static String callDest(JsonObject callObj) {
+        if (callObj.has("dest")) {
+            return callObj.get("dest").getAsString();
+        }
+        if (callObj.has("entry")) {
+            return callObj.get("entry").getAsString();
+        }
+        throw new IllegalArgumentException("A call object needs a \"dest\" (or legacy \"entry\") key: " + callObj);
+    }
+
     private static Distribution deserializeDistribution(JsonObject obj) {
         String type = obj.get("type").getAsString();
 
@@ -3486,6 +3633,18 @@ public class LineModelIO {
                     node = new Place(model, nodeName, parseSchedStrategy(pSchedStr));
                 } else {
                     node = new Place(model, nodeName);
+                }
+                // A fluid place (FSPN) holds one level instead of tokens.
+                if (nodeObj.has("fluid") && !nodeObj.get("fluid").isJsonNull()
+                        && nodeObj.get("fluid").getAsBoolean()) {
+                    Place fp = (Place) node;
+                    fp.setFluid(true);
+                    if (nodeObj.has("fluidCapacity") && !nodeObj.get("fluidCapacity").isJsonNull()) {
+                        fp.setFluidCapacity(nodeObj.get("fluidCapacity").getAsDouble());
+                    }
+                    if (nodeObj.has("fluidLevel") && !nodeObj.get("fluidLevel").isJsonNull()) {
+                        fp.setFluidLevel(nodeObj.get("fluidLevel").getAsDouble());
+                    }
                 }
             } else if ("Transition".equals(nodeType)) {
                 node = new Transition(model, nodeName);
@@ -4163,7 +4322,16 @@ public class LineModelIO {
                         if (rjc.has("maxAttempts")) {
                             maxAttempts = rjc.get("maxAttempts").getAsInt();
                         }
-                        queue.setRetrial(jc, delayDist, maxAttempts);
+                        if (rjc.has("policy") || rjc.has("maxOrbit")) {
+                            // a setOrbit declaration: it carries no attempt cap
+                            int policy = rjc.has("policy")
+                                    ? jline.lang.constant.RetrialPolicy.fromText(rjc.get("policy").getAsString())
+                                    : jline.lang.constant.RetrialPolicy.LINEAR;
+                            int maxOrbit = rjc.has("maxOrbit") ? rjc.get("maxOrbit").getAsInt() : -1;
+                            queue.setOrbit(jc, delayDist, policy, maxOrbit);
+                        } else {
+                            queue.setRetrial(jc, delayDist, maxAttempts);
+                        }
                     }
                 }
 
@@ -4592,6 +4760,8 @@ public class LineModelIO {
                         }
                     }
                 }
+                // Fluid arcs (FSPN), after timing and distribution so the rate-dependence setter sees the final mode.
+                decodeFluidArcs(tnode, mode, md, nodeMap, classMap);
                 // Marking-dependent firing-rate multiplier (after enabling/timing/
                 // distribution are set so the setter guard sees the final state).
                 if (md.has("firingRateDependence")) {
@@ -4660,6 +4830,20 @@ public class LineModelIO {
                 prior.set(k, 0, priorArr.get(k).getAsDouble());
             }
             sfNode.setStatePrior(prior);
+            // A document that carries the pair WITHOUT `initialState` (the C++
+            // writer's spelling of a declared station state) still declares the
+            // node's state: the first row the prior weighs, as initFromMarginal
+            // sets it. Leaving it unset read the model as uninitialized and
+            // initDefault discarded the pair.
+            Matrix space = sfNode.getStateSpace();
+            if (!nodeObj.has("initialState") && space != null && space.getNumRows() == prior.getNumRows()) {
+                for (int k = 0; k < prior.getNumRows(); k++) {
+                    if (prior.get(k, 0) > 0) {
+                        sfNode.setState(Matrix.extractRows(space, k, k + 1, null));
+                        break;
+                    }
+                }
+            }
         }
 
         // Phase 4: Build routing matrix and link
@@ -4964,6 +5148,9 @@ public class LineModelIO {
                 if (hostObj.has("admissionConstraints")) {
                     applyLincon(host, hostObj.getAsJsonArray("admissionConstraints"));
                 }
+                if (hostObj.has("serverTypes")) {
+                    applyServerPools(host, hostObj.getAsJsonArray("serverTypes"));
+                }
                 hostMap.put(hostName, host);
             }
         }
@@ -5046,6 +5233,9 @@ public class LineModelIO {
                 }
                 if (taskObj.has("admissionConstraints")) {
                     applyLincon(task, taskObj.getAsJsonArray("admissionConstraints"));
+                }
+                if (taskObj.has("serverTypes")) {
+                    applyServerPools(task, taskObj.getAsJsonArray("serverTypes"));
                 }
                 taskMap.put(taskName, task);
             }
@@ -5153,6 +5343,9 @@ public class LineModelIO {
                     Distribution thinkDist = deserializeDistribution(actObj.getAsJsonObject("thinkTime"));
                     activity.setThinkTime(thinkDist);
                 }
+                if (actObj.has("phase")) {
+                    activity.setPhase(actObj.get("phase").getAsInt());
+                }
                 if (actObj.has("callOrder")) {
                     activity.setCallOrder(actObj.get("callOrder").getAsString());
                 }
@@ -5160,7 +5353,7 @@ public class LineModelIO {
                     JsonArray syncArr = actObj.getAsJsonArray("synchCalls");
                     for (JsonElement callEl : syncArr) {
                         JsonObject callObj = callEl.getAsJsonObject();
-                        String destName = callObj.get("dest").getAsString();
+                        String destName = callDest(callObj);
                         double mean = callObj.has("mean") ? callObj.get("mean").getAsDouble() : 1.0;
                         Entry destEntry = entryMap.get(destName);
                         if (destEntry != null) {
@@ -5174,7 +5367,7 @@ public class LineModelIO {
                     JsonArray asyncArr = actObj.getAsJsonArray("asynchCalls");
                     for (JsonElement callEl : asyncArr) {
                         JsonObject callObj = callEl.getAsJsonObject();
-                        String destName = callObj.get("dest").getAsString();
+                        String destName = callDest(callObj);
                         double mean = callObj.has("mean") ? callObj.get("mean").getAsDouble() : 1.0;
                         Entry destEntry = entryMap.get(destName);
                         if (destEntry != null) {
@@ -5182,6 +5375,24 @@ public class LineModelIO {
                         } else {
                             activity.asynchCall(destName, mean);
                         }
+                    }
+                }
+                // Routed call groups: the member calls are the synchCalls read above, so only the grouping is recorded
+                if (actObj.has("callGroups")) {
+                    for (JsonElement grpEl : actObj.getAsJsonArray("callGroups")) {
+                        JsonObject grpObj = grpEl.getAsJsonObject();
+                        RoutingStrategy strategy = callGroupStrategyOf(
+                                grpObj.has("strategy") ? grpObj.get("strategy").getAsString() : null, actName);
+                        List<String> dests = new ArrayList<String>();
+                        for (JsonElement destEl : grpObj.getAsJsonArray("dests")) {
+                            String destName = destEl.getAsString();
+                            if (!entryMap.containsKey(destName)) {
+                                throw new LineInputException(ErrorId.input("Format"), "Activity \"" + actName
+                                        + "\" dispatches a call group to unknown entry \"" + destName + "\"");
+                            }
+                            dests.add(destName);
+                        }
+                        activity.recordCallGroup(strategy, dests);
                     }
                 }
                 activityMap.put(actName, activity);
@@ -5497,8 +5708,13 @@ public class LineModelIO {
                     int from = transObj.get("from").getAsInt();
                     int to = transObj.get("to").getAsInt();
                     Distribution dist = deserializeDistribution(transObj.getAsJsonObject("distribution"));
-                    if (dist instanceof Markovian) {
-                        env.addTransition(from, to, (Markovian) dist);
+                    if (dist != null && !(dist instanceof jline.lang.processes.Disabled)) {
+                        if (transObj.has("probability") && !transObj.get("probability").isJsonNull()) {
+                            // a kernel arc: drawn with this probability on entry
+                            env.addKernelTransition(from, to, transObj.get("probability").getAsDouble(), dist);
+                        } else {
+                            env.addTransition(from, to, dist);
+                        }
                     }
                 }
             }
@@ -5560,10 +5776,6 @@ public class LineModelIO {
     // ========================================================================
 
     /**
-     * Converts a Matrix to a JSON array. If the matrix is a row vector (1 row),
-     * returns a flat array. Otherwise returns a 2D array.
-     */
-    /**
      * A list of per-segment matrices as a JSON array of matrices.
      *
      * <p>Each segment keeps its own nesting, so a single-segment schedule does not collapse
@@ -5577,6 +5789,10 @@ public class LineModelIO {
         return out;
     }
 
+    /**
+     * Converts a Matrix to a JSON array. If the matrix is a row vector (1 row),
+     * returns a flat array. Otherwise returns a 2D array.
+     */
     private static JsonArray matrixToJsonArray(Matrix m) {
         if (m == null) {
             return new JsonArray();
@@ -5673,11 +5889,6 @@ public class LineModelIO {
     }
 
     /**
-     * Lenient 2-D matrix parser: accepts a bare scalar (1x1), a 1-D array
-     * (single row) or a 2-D array-of-arrays. The MATLAB linemodel_save
-     * encoder emits 1x1 matrices as bare scalars.
-     */
-    /**
      * A block array that may sit under "params" (what linemodel_save.m and
      * linemodel_io.py write) or at the top level (what this class wrote before
      * 2026-08-01). BMAP and MarkedMMPP were unreachable across codebases while
@@ -5692,6 +5903,11 @@ public class LineModelIO {
         return obj.getAsJsonArray(key);
     }
 
+    /**
+     * Lenient 2-D matrix parser: accepts a bare scalar (1x1), a 1-D array
+     * (single row) or a 2-D array-of-arrays. The MATLAB linemodel_save
+     * encoder emits 1x1 matrices as bare scalars.
+     */
     private static Matrix jsonToMatrix2DLenient(JsonElement el) {
         if (el == null || el.isJsonNull()) {
             return new Matrix(0, 0);
@@ -6496,6 +6712,295 @@ public class LineModelIO {
             }
         }
         return maxc;
+    }
+
+    /**
+     * Write the fluid arcs (FSPN) of one transition mode, each naming its fluid
+     * place: fluidRates [{node, rate}], fluidGuards [{node, op, threshold}],
+     * fluidImpulses [{node, delta}] and fluidRateDependence [{node, levels, values}],
+     * the last tabulated on 201 points over fluidTableRange. Mirrors TransitionCodec.m.
+     */
+    private static void encodeFluidArcs(Network model, Transition trans, Mode mode,
+                                        List<Node> allNodes, JsonObject modeObj) {
+        Matrix A = trans.getFluidRates(mode);
+        if (A != null && A.getNumRows() > 0) {
+            JsonArray lst = new JsonArray();
+            for (int t = 0; t < A.getNumRows(); t++) {
+                JsonObject e = new JsonObject();
+                e.addProperty("node", allNodes.get((int) A.get(t, 0)).getName());
+                e.addProperty("rate", A.get(t, 1));
+                lst.add(e);
+            }
+            modeObj.add("fluidRates", lst);
+        }
+        A = trans.getFluidGuards(mode);
+        if (A != null && A.getNumRows() > 0) {
+            JsonArray lst = new JsonArray();
+            for (int t = 0; t < A.getNumRows(); t++) {
+                JsonObject e = new JsonObject();
+                e.addProperty("node", allNodes.get((int) A.get(t, 0)).getName());
+                e.addProperty("op", A.get(t, 1) > 0 ? ">=" : "<=");
+                e.addProperty("threshold", A.get(t, 2));
+                lst.add(e);
+            }
+            modeObj.add("fluidGuards", lst);
+        }
+        A = trans.getFluidImpulses(mode);
+        if (A != null && A.getNumRows() > 0) {
+            JsonArray lst = new JsonArray();
+            for (int t = 0; t < A.getNumRows(); t++) {
+                JsonObject e = new JsonObject();
+                e.addProperty("node", allNodes.get((int) A.get(t, 0)).getName());
+                e.addProperty("delta", A.get(t, 1));
+                lst.add(e);
+            }
+            modeObj.add("fluidImpulses", lst);
+        }
+        List<FluidRateDependence> fd = trans.getFluidRateDependence(mode);
+        if (fd != null && !fd.isEmpty()) {
+            JsonArray lst = new JsonArray();
+            for (FluidRateDependence d : fd) {
+                Place place = (Place) allNodes.get(d.node);
+                double L = fluidTableRange(model, place);
+                int npts = 201;
+                JsonArray levels = new JsonArray();
+                JsonArray values = new JsonArray();
+                for (int i = 0; i < npts; i++) {
+                    double f = L * i / (npts - 1);
+                    levels.add(f);
+                    values.add(d.fun.apply(f));
+                }
+                JsonObject e = new JsonObject();
+                e.addProperty("node", place.getName());
+                e.add("levels", levels);
+                e.add("values", values);
+                lst.add(e);
+            }
+            modeObj.add("fluidRateDependence", lst);
+        }
+        // Marking-dependent flow multipliers, materialized over the box lattice of the (read place, class)
+        // slots like the firing one.
+        List<FluidFlowDependence> ffd = trans.getFluidFlowDependence(mode);
+        if (ffd != null && !ffd.isEmpty()) {
+            List<JobClass> classes = model.getClasses();
+            JsonArray lst = new JsonArray();
+            for (FluidFlowDependence d : ffd) {
+                int[] read = d.read;
+                if (read.length == 0) {
+                    Matrix en = trans.enablingConditions.get(mode);
+                    List<Integer> inputs = new ArrayList<Integer>();
+                    for (int ni = 0; ni < en.getNumRows(); ni++) {
+                        for (int ci = 0; ci < en.getNumCols(); ci++) {
+                            if (en.get(ni, ci) > 0) {
+                                inputs.add(ni);
+                                break;
+                            }
+                        }
+                    }
+                    read = new int[inputs.size()];
+                    for (int q = 0; q < read.length; q++) {
+                        read[q] = inputs.get(q);
+                    }
+                }
+                // every class of every read place, place-major; a slot is cut off at the place capacity, at the
+                // population of a closed class, and at 10 tokens for an open class
+                List<int[]> slotIdx = new ArrayList<int[]>();
+                List<Integer> caps = new ArrayList<Integer>();
+                JsonArray slots = new JsonArray();
+                JsonArray cutoffs = new JsonArray();
+                JsonArray readNames = new JsonArray();
+                for (int ni : read) {
+                    readNames.add(allNodes.get(ni).getName());
+                    double pcap = allNodes.get(ni).getCap();
+                    if (!Double.isFinite(pcap) || pcap >= Integer.MAX_VALUE) {
+                        pcap = Double.POSITIVE_INFINITY;
+                    }
+                    for (int ci = 0; ci < classes.size(); ci++) {
+                        JsonObject sm = new JsonObject();
+                        sm.addProperty("node", allNodes.get(ni).getName());
+                        sm.addProperty("class", classes.get(ci).getName());
+                        slots.add(sm);
+                        slotIdx.add(new int[]{ni, ci});
+                        double cc = (classes.get(ci) instanceof ClosedClass)
+                                ? ((ClosedClass) classes.get(ci)).getPopulation() : 10;
+                        int cap = (int) Math.round(Math.min(pcap, cc));
+                        caps.add(cap);
+                        cutoffs.add(cap);
+                    }
+                }
+                JsonObject e = new JsonObject();
+                e.addProperty("node", allNodes.get(d.node).getName());
+                e.add("read", readNames);
+                e.add("slots", slots);
+                e.add("cutoffs", cutoffs);
+                e.add("scaling", markingScalingTable(d.fun, slotIdx, caps, allNodes.size(), classes.size()));
+                lst.add(e);
+            }
+            modeObj.add("fluidFlowDependence", lst);
+        }
+    }
+
+    /**
+     * The scaling table of a marking function over the box lattice of the given (node, class) slots: key the
+     * comma-joined counts, slot 0 fastest-varying, value fun(M) (0 when not finite). Mirrors
+     * firingdep_scaling_table.m.
+     */
+    private static JsonObject markingScalingTable(SerializableFunction<Matrix, Double> fun, List<int[]> slotIdx,
+                                                  List<Integer> caps, int nnodes, int nclasses) {
+        int P = slotIdx.size();
+        long total = 1;
+        for (int s = 0; s < P; s++) {
+            total *= caps.get(s) + 1;
+        }
+        JsonObject tbl = new JsonObject();
+        for (long li = 0; li < total; li++) {
+            long rem = li;
+            int[] c = new int[P];
+            for (int s = 0; s < P; s++) {
+                c[s] = (int) (rem % (caps.get(s) + 1));
+                rem /= caps.get(s) + 1;
+            }
+            Matrix mm = new Matrix(nnodes, nclasses);
+            mm.zero();
+            for (int s = 0; s < P; s++) {
+                mm.set(slotIdx.get(s)[0], slotIdx.get(s)[1], c[s]);
+            }
+            double v = fun.apply(mm);
+            StringBuilder sb = new StringBuilder();
+            for (int s = 0; s < P; s++) {
+                if (s > 0) {
+                    sb.append(",");
+                }
+                sb.append(c[s]);
+            }
+            tbl.addProperty(sb.toString(), Double.isFinite(v) ? v : 0.0);
+        }
+        return tbl;
+    }
+
+    /**
+     * The level range a fluid rate dependence is tabulated over: the capacity of a
+     * bounded place, otherwise ten times the largest level the model names on it
+     * (initial level or guard threshold), at least 10.
+     */
+    private static double fluidTableRange(Network model, Place place) {
+        double L = place.getFluidCapacity();
+        if (Double.isFinite(L)) {
+            return L;
+        }
+        L = Math.max(1, place.getFluidLevel());
+        int pidx = place.getNodeIndex();
+        for (Node n : model.getNodes()) {
+            if (!(n instanceof Transition)) continue;
+            Transition tr = (Transition) n;
+            for (Mode m : tr.getModes()) {
+                Matrix G = tr.getFluidGuards(m);
+                if (G == null) continue;
+                for (int t = 0; t < G.getNumRows(); t++) {
+                    if ((int) G.get(t, 0) == pidx) {
+                        L = Math.max(L, Math.abs(G.get(t, 2)));
+                    }
+                }
+            }
+        }
+        return Math.max(10, 10 * L);
+    }
+
+    /** Read back the fluid arcs of one transition mode written by encodeFluidArcs. */
+    private static void decodeFluidArcs(Transition tnode, Mode mode, JsonObject md,
+                                        Map<String, Node> nodeMap, Map<String, JobClass> classMap) {
+        if (md.has("fluidRates")) {
+            for (JsonElement el : md.getAsJsonArray("fluidRates")) {
+                JsonObject e = el.getAsJsonObject();
+                tnode.setFluidRate(mode, (Place) nodeMap.get(e.get("node").getAsString()),
+                        e.get("rate").getAsDouble());
+            }
+        }
+        if (md.has("fluidGuards")) {
+            for (JsonElement el : md.getAsJsonArray("fluidGuards")) {
+                JsonObject e = el.getAsJsonObject();
+                tnode.setFluidGuard(mode, (Place) nodeMap.get(e.get("node").getAsString()),
+                        e.get("op").getAsString(), e.get("threshold").getAsDouble());
+            }
+        }
+        if (md.has("fluidImpulses")) {
+            for (JsonElement el : md.getAsJsonArray("fluidImpulses")) {
+                JsonObject e = el.getAsJsonObject();
+                tnode.setFluidImpulse(mode, (Place) nodeMap.get(e.get("node").getAsString()),
+                        e.get("delta").getAsDouble());
+            }
+        }
+        if (md.has("fluidRateDependence")) {
+            for (JsonElement el : md.getAsJsonArray("fluidRateDependence")) {
+                JsonObject e = el.getAsJsonObject();
+                tnode.setFluidRateDependence(mode, (Place) nodeMap.get(e.get("node").getAsString()),
+                        fluidDepTableToHandle(jsonToDoubles(e.get("levels")), jsonToDoubles(e.get("values"))));
+            }
+        }
+        if (md.has("fluidFlowDependence")) {
+            for (JsonElement el : md.getAsJsonArray("fluidFlowDependence")) {
+                JsonObject e = el.getAsJsonObject();
+                List<Place> readPlaces = new ArrayList<Place>();
+                if (e.has("read")) {
+                    JsonElement rd = e.get("read");
+                    if (rd.isJsonArray()) {
+                        for (JsonElement r : rd.getAsJsonArray()) {
+                            readPlaces.add((Place) nodeMap.get(r.getAsString()));
+                        }
+                    } else {
+                        readPlaces.add((Place) nodeMap.get(rd.getAsString()));
+                    }
+                }
+                tnode.setFluidFlowDependence(mode, (Place) nodeMap.get(e.get("node").getAsString()),
+                        firingDepTableToHandle(e, nodeMap, classMap), readPlaces);
+            }
+        }
+    }
+
+    private static double[] jsonToDoubles(JsonElement el) {
+        if (el.isJsonArray()) {
+            JsonArray a = el.getAsJsonArray();
+            double[] v = new double[a.size()];
+            for (int i = 0; i < v.length; i++) {
+                v[i] = a.get(i).getAsDouble();
+            }
+            return v;
+        }
+        return new double[]{el.getAsDouble()};
+    }
+
+    /**
+     * A tabulated fluid rate dependence as a handle: piecewise-linear interpolation
+     * clamped to [levels[0], levels[end]]; a single point is a constant. Mirrors
+     * fluiddep_table_to_handle.m.
+     */
+    private static SerializableFunction<Double, Double> fluidDepTableToHandle(
+            final double[] levels, final double[] values) {
+        if (levels.length == 1) {
+            final double v = values[0];
+            return new SerializableFunction<Double, Double>() {
+                @Override
+                public Double apply(Double f) {
+                    return v;
+                }
+            };
+        }
+        return new SerializableFunction<Double, Double>() {
+            @Override
+            public Double apply(Double f) {
+                int n = levels.length;
+                double x = Math.min(Math.max(f, levels[0]), levels[n - 1]);
+                int k = 0;
+                while (k < n - 2 && x > levels[k + 1]) {
+                    k++;
+                }
+                double dx = levels[k + 1] - levels[k];
+                if (dx <= 0) {
+                    return values[k];
+                }
+                return values[k] + (values[k + 1] - values[k]) * (x - levels[k]) / dx;
+            }
+        };
     }
 
     /**

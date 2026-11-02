@@ -4,6 +4,9 @@
  */
 package jline.solvers.ba.analyzers;
 
+import jline.io.LineInputException;
+import jline.io.LineUnsupportedException;
+import jline.io.ErrorId;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -180,7 +183,7 @@ public final class Solver_ba_snc_analyzer {
         // ---- model gates ----
         for (int r = 0; r < sn.njobs.length(); r++) {
             if (Double.isFinite(sn.njobs.get(r))) {
-                throw new RuntimeException(
+                throw new LineUnsupportedException(ErrorId.unsupported("ClosedClass"), 
                         "Method 'snc.upper' supports fully open networks only (no closed classes).");
             }
         }
@@ -196,18 +199,18 @@ public final class Solver_ba_snc_analyzer {
             }
         }
         if (srcList.isEmpty()) {
-            throw new RuntimeException(
+            throw new LineUnsupportedException(ErrorId.unsupported("Structure"), 
                     "Method 'snc.upper' requires an open network with a Source station.");
         }
         for (int a = 0; a < qstat.size(); a++) {
             int i = qstat.get(a);
             if (sn.sched.get(sn.stations.get(i)) == SchedStrategy.INF) {
-                throw new RuntimeException("Method 'snc.upper' does not support delay "
+                throw new LineUnsupportedException(ErrorId.unsupported("DelayStation"), "Method 'snc.upper' does not support delay "
                         + "(infinite-server) stations: the service envelope is that of a single "
                         + "busy server.");
             }
             if (sn.nservers.get(i, 0) > 1) {
-                throw new RuntimeException(
+                throw new LineUnsupportedException(ErrorId.unsupported("MultiServer"), 
                         "Method 'snc.upper' does not support multi-server stations.");
             }
         }
@@ -290,7 +293,7 @@ public final class Solver_ba_snc_analyzer {
             }
         }
         if (keep.isEmpty()) {
-            throw new RuntimeException("The model carries no open traffic.");
+            throw new LineUnsupportedException(ErrorId.unsupported("Structure"), "The model carries no open traffic.");
         }
 
         final int nk = keep.size();
@@ -316,12 +319,12 @@ public final class Solver_ba_snc_analyzer {
             }
             mu[a] = sn.rates.get(statk[a], clsk[a]);
             if (!Double.isFinite(mu[a]) || mu[a] <= 0) {
-                throw new RuntimeException("Station " + (statk[a] + 1) + " has no service rate for "
+                throw new LineInputException(ErrorId.input("Model"), "Station " + (statk[a] + 1) + " has no service rate for "
                         + "class " + (clsk[a] + 1) + " but carries its traffic.");
             }
             ProcessType pt = sn.procid.get(sn.stations.get(statk[a])).get(sn.jobclasses.get(clsk[a]));
             if (pt != ProcessType.EXP) {
-                throw new RuntimeException("Method 'snc.upper' requires exponential service: "
+                throw new LineUnsupportedException(ErrorId.unsupported("NonExponential"), "Method 'snc.upper' requires exponential service: "
                         + "station " + (statk[a] + 1) + " class " + (clsk[a] + 1) + " is " + pt + ".");
             }
         }
@@ -337,12 +340,12 @@ public final class Solver_ba_snc_analyzer {
                 }
             }
             if (nsucc > 1) {
-                throw new RuntimeException("Method 'snc.upper' requires deterministic routing "
+                throw new LineUnsupportedException(ErrorId.unsupported("Routing"), "Method 'snc.upper' requires deterministic routing "
                         + "downstream of the Source: station " + (statk[a] + 1) + " class "
                         + (clsk[a] + 1) + " splits its flow over " + nsucc + " destinations.");
             }
             if (nsucc == 1 && Math.abs(Pk.get(a, succ) - 1.0) > 1e-8) {
-                throw new RuntimeException("Method 'snc.upper' requires deterministic routing "
+                throw new LineUnsupportedException(ErrorId.unsupported("Routing"), "Method 'snc.upper' requires deterministic routing "
                         + "downstream of the Source: station " + (statk[a] + 1) + " class "
                         + (clsk[a] + 1) + " routes onward with probability " + Pk.get(a, succ) + ".");
             }
@@ -363,7 +366,7 @@ public final class Solver_ba_snc_analyzer {
             int r0 = clsOfCol[c];
             ProcessType pt = sn.procid.get(sn.stations.get(s)).get(sn.jobclasses.get(r0));
             if (pt != ProcessType.EXP) {
-                throw new RuntimeException("Method 'snc.upper' can split only a Poisson Source: "
+                throw new LineUnsupportedException(ErrorId.unsupported("NonExponential"), "Method 'snc.upper' can split only a Poisson Source: "
                         + "source " + (s + 1) + " class " + (r0 + 1) + " is " + pt + " and feeds "
                         + ndest + " stations.");
             }
@@ -387,7 +390,7 @@ public final class Solver_ba_snc_analyzer {
                 }
             }
             if (hi - lo > 1e-8 * Math.max(1.0, hi)) {
-                throw new RuntimeException("Method 'snc.upper' requires the classes sharing a "
+                throw new LineUnsupportedException(ErrorId.unsupported("Structure"), "Method 'snc.upper' requires the classes sharing a "
                         + "station to have equal service rates: station " + (i + 1)
                         + " carries rates in [" + lo + ", " + hi + "].");
             }
@@ -404,7 +407,7 @@ public final class Solver_ba_snc_analyzer {
         }
         int[] order = topoOrder(adj);
         if (order == null) {
-            throw new RuntimeException("Method 'snc.upper' requires a feed-forward network: the "
+            throw new LineUnsupportedException(ErrorId.unsupported("Routing"), "Method 'snc.upper' requires a feed-forward network: the "
                     + "station graph has a cycle, so a station's cross traffic is not determined "
                     + "upstream of it.");
         }

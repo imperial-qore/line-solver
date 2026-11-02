@@ -23,7 +23,9 @@
  *   H_rs = delta_rs N_r/u_r^2 + sum_k L_kr L_ks/(1 - U_k)^2
  *
  * and u* the solution of N_r = u_r (Z_r + sum_k L_kr/(1 - U_k)), found by
- * damped Newton from the AMVA throughput.
+ * damped Newton from the closed-form start 0.5 N_r / sum_k L_kr, with the AMVA
+ * throughput (pfqn_bs/pfqn_aql) as a second start only if that fails. The X and
+ * Q outputs are the saddle values X_r = u*_r, Q_kr = u*_r L_kr/(1-U_k).
  *
  * SELF-LOOPING CLASSES. A class that visits exactly one station and has no
  * think time would drive U_k to 1. Extracting u_r^N_r from 1/(1-U_ist) is exact
@@ -51,13 +53,112 @@
 namespace line {
 namespace pfqn {
 
+namespace detail {
+
+/**
+ * Damped Newton on the saddle-point equations g_r(u) = u_r (Z_r + sum_k
+ * L_kr/(1-U_k)) - N_r = 0 from the start u0 (MATLAB pfqn_kt_newton). Returns
+ * true only if the residual also passes the outer 1e-8 check, so a start that
+ * stalls is reported rather than silently used; u receives the final iterate.
+ */
+template <class T>
+bool pfqn_kt_newton(const Matrix<T>& L, const std::vector<T>& Z, const std::vector<T>& N,
+                    const std::vector<T>& u0, const T& Ntot, std::vector<T>& u) {
+    using std::sqrt;
+    const T zero = num_traits<T>::from_int(0), one = num_traits<T>::from_int(1);
+    const std::size_t M = L.rows(), R = L.cols();
+    u = u0;
+    // Keep the saddle point inside the domain U_k < 1.
+    T Umax = zero;
+    for (std::size_t k = 0; k < M; ++k) {
+        T s = zero;
+        for (std::size_t r = 0; r < R; ++r) s += L(k, r) * u[r];
+        if (s > Umax) Umax = s;
+    }
+    if (Umax >= one) {
+        const T f = T(T(one - num_traits<T>::from_double(1e-6)) / Umax);
+        for (std::size_t r = 0; r < R; ++r) u[r] = T(u[r] * f);
+    }
+
+    bool converged = false;
+    for (int it = 0; it < 200; ++it) {
+        std::vector<T> D(M);
+        for (std::size_t k = 0; k < M; ++k) {
+            T s = zero;
+            for (std::size_t r = 0; r < R; ++r) s += L(k, r) * u[r];
+            D[k] = T(one / T(one - s));
+        }
+        std::vector<T> g(R);
+        T gn = zero;
+        for (std::size_t r = 0; r < R; ++r) {
+            T s = zero;
+            for (std::size_t k = 0; k < M; ++k) s += L(k, r) * D[k];
+            g[r] = T(u[r] * T(Z[r] + s) - N[r]);
+            gn += g[r] * g[r];
+        }
+        if (sqrt(gn) <= T(num_traits<T>::from_double(1e-12) * Ntot)) {
+            converged = true;
+            break;
+        }
+        Matrix<T> J(R, R, zero);
+        for (std::size_t r = 0; r < R; ++r) {
+            T s = zero;
+            for (std::size_t k = 0; k < M; ++k) s += L(k, r) * D[k];
+            J(r, r) = T(Z[r] + s);
+            for (std::size_t sIdx = 0; sIdx < R; ++sIdx) {
+                T acc = zero;
+                for (std::size_t k = 0; k < M; ++k) acc += L(k, r) * T(D[k] * D[k]) * L(k, sIdx);
+                J(r, sIdx) += u[r] * acc;
+            }
+        }
+        std::vector<T> rhs(R);
+        for (std::size_t r = 0; r < R; ++r) rhs[r] = T(-g[r]);
+        const std::vector<T> du = solve(J, rhs);
+        T alpha = one;
+        for (int b = 0; b < 60; ++b) {
+            bool ok = true;
+            for (std::size_t r = 0; r < R && ok; ++r)
+                if (T(u[r] + alpha * du[r]) <= zero) ok = false;
+            if (ok) {
+                for (std::size_t k = 0; k < M && ok; ++k) {
+                    T s = zero;
+                    for (std::size_t r = 0; r < R; ++r) s += L(k, r) * T(u[r] + alpha * du[r]);
+                    if (s >= one) ok = false;
+                }
+            }
+            if (ok) break;
+            alpha = T(alpha / num_traits<T>::from_int(2));
+        }
+        if (num_traits<T>::to_double(alpha) < 1e-12) break;
+        for (std::size_t r = 0; r < R; ++r) u[r] = T(u[r] + alpha * du[r]);
+    }
+    if (!converged) return false;
+    // Second acceptance test of the reference, on the residual at u.
+    std::vector<T> D(M);
+    for (std::size_t k = 0; k < M; ++k) {
+        T s = zero;
+        for (std::size_t r = 0; r < R; ++r) s += L(k, r) * u[r];
+        D[k] = T(one / T(one - s));
+    }
+    T gn = zero;
+    for (std::size_t r = 0; r < R; ++r) {
+        T s = zero;
+        for (std::size_t k = 0; k < M; ++k) s += L(k, r) * D[k];
+        const T gr = T(u[r] * T(Z[r] + s) - N[r]);
+        gn += gr * gr;
+    }
+    return sqrt(gn) <= T(num_traits<T>::from_double(1e-8) * Ntot);
+}
+
+}  // namespace detail
+
 /** Return value of pfqn_kt, mirroring [G, lG, X, Q]. */
 template <class T>
 struct KtResult {
     T G;
     T lG;
-    std::vector<T> X;  ///< AMVA throughput used to seed the saddle point
-    Matrix<T> Q;       ///< AMVA queue lengths
+    std::vector<T> X;  ///< saddle-point throughput X_r = u*_r
+    Matrix<T> Q;       ///< saddle-point queue lengths Q_kr = u*_r L_kr/(1-U_k)
 };
 
 /**
@@ -181,97 +282,35 @@ KtResult<T> pfqn_kt(const Matrix<T>& L0, const std::vector<T>& N0, const std::ve
         return res;
     }
 
-    // AMVA seed.
-    const AmvaResult<T> amva =
-        (num_traits<T>::to_double(Ntot) <= 4.0) ? pfqn_bs(L, N, Z) : pfqn_aql(L, N, Z);
-    res.X = amva.XN;
-    res.Q = amva.QN;
-
-    std::vector<T> u = amva.XN;
-    // Keep the saddle point inside the domain U_k < 1.
-    T Umax = zero;
+    // Solve the saddle-point equations by damped Newton from the closed-form
+    // start 0.5*N./max(sum(L,1),eps); pfqn_bs/pfqn_aql are consulted lazily,
+    // only if that fails, as a second start and as the last resort (MATLAB).
+    std::vector<T> u0(R);
+    const T epsT = num_traits<T>::from_double(2.220446049250313e-16);
+    for (std::size_t r = 0; r < R; ++r) {
+        T colsum = zero;
+        for (std::size_t k = 0; k < M; ++k) colsum += L(k, r);
+        if (colsum < epsT) colsum = epsT;
+        u0[r] = T(num_traits<T>::from_rational(1, 2) * N[r] / colsum);
+    }
+    std::vector<T> us;
+    if (!detail::pfqn_kt_newton(L, Z, N, u0, Ntot, us)) {
+        const AmvaResult<T> amva =
+            (num_traits<T>::to_double(Ntot) <= 4.0) ? pfqn_bs(L, N, Z) : pfqn_aql(L, N, Z);
+        if (!detail::pfqn_kt_newton(L, Z, N, amva.XN, Ntot, us))
+            us = amva.XN;  // fallback: AQL/BS throughput (stationarity limits the damage)
+    }
+    // X and Q come from the saddle rather than from the approximate MVA solve:
+    // u* is the asymptotic MVA fixed point, so X_r = u*_r and
+    // Q_kr = u*_r L_kr / max(FineTol, 1-U_k).
+    res.X = us;
+    res.Q = Matrix<T>(M, R, zero);
     for (std::size_t k = 0; k < M; ++k) {
         T s = zero;
-        for (std::size_t r = 0; r < R; ++r) s += L(k, r) * u[r];
-        if (s > Umax) Umax = s;
-    }
-    if (Umax >= one) {
-        const T f = T(T(one - num_traits<T>::from_double(1e-6)) / Umax);
-        for (std::size_t r = 0; r < R; ++r) u[r] = T(u[r] * f);
-    }
-
-    bool converged = false;
-    for (int it = 0; it < 200; ++it) {
-        std::vector<T> D(M);
-        for (std::size_t k = 0; k < M; ++k) {
-            T s = zero;
-            for (std::size_t r = 0; r < R; ++r) s += L(k, r) * u[r];
-            D[k] = T(one / T(one - s));
-        }
-        std::vector<T> g(R);
-        T gn = zero;
-        for (std::size_t r = 0; r < R; ++r) {
-            T s = zero;
-            for (std::size_t k = 0; k < M; ++k) s += L(k, r) * D[k];
-            g[r] = T(u[r] * T(Z[r] + s) - N[r]);
-            gn += g[r] * g[r];
-        }
-        using std::sqrt;
-        if (sqrt(gn) <= T(num_traits<T>::from_double(1e-12) * Ntot)) {
-            converged = true;
-            break;
-        }
-        Matrix<T> J(R, R, zero);
-        for (std::size_t r = 0; r < R; ++r) {
-            T s = zero;
-            for (std::size_t k = 0; k < M; ++k) s += L(k, r) * D[k];
-            J(r, r) = T(Z[r] + s);
-            for (std::size_t sIdx = 0; sIdx < R; ++sIdx) {
-                T acc = zero;
-                for (std::size_t k = 0; k < M; ++k) acc += L(k, r) * T(D[k] * D[k]) * L(k, sIdx);
-                J(r, sIdx) += u[r] * acc;
-            }
-        }
-        std::vector<T> rhs(R);
-        for (std::size_t r = 0; r < R; ++r) rhs[r] = T(-g[r]);
-        const std::vector<T> du = solve(J, rhs);
-        T alpha = one;
-        for (int b = 0; b < 60; ++b) {
-            bool ok = true;
-            for (std::size_t r = 0; r < R && ok; ++r)
-                if (T(u[r] + alpha * du[r]) <= zero) ok = false;
-            if (ok) {
-                for (std::size_t k = 0; k < M && ok; ++k) {
-                    T s = zero;
-                    for (std::size_t r = 0; r < R; ++r) s += L(k, r) * T(u[r] + alpha * du[r]);
-                    if (s >= one) ok = false;
-                }
-            }
-            if (ok) break;
-            alpha = T(alpha / num_traits<T>::from_int(2));
-        }
-        if (num_traits<T>::to_double(alpha) < 1e-12) break;
-        for (std::size_t r = 0; r < R; ++r) u[r] = T(u[r] + alpha * du[r]);
-    }
-
-    std::vector<T> us = converged ? u : amva.XN;
-    if (converged) {
-        // Second acceptance test of the reference, on the residual at u.
-        std::vector<T> D(M);
-        for (std::size_t k = 0; k < M; ++k) {
-            T s = zero;
-            for (std::size_t r = 0; r < R; ++r) s += L(k, r) * u[r];
-            D[k] = T(one / T(one - s));
-        }
-        T gn = zero;
-        for (std::size_t r = 0; r < R; ++r) {
-            T s = zero;
-            for (std::size_t k = 0; k < M; ++k) s += L(k, r) * D[k];
-            const T gr = T(u[r] * T(Z[r] + s) - N[r]);
-            gn += gr * gr;
-        }
-        using std::sqrt;
-        if (!(sqrt(gn) <= T(num_traits<T>::from_double(1e-8) * Ntot))) us = amva.XN;
+        for (std::size_t r = 0; r < R; ++r) s += L(k, r) * us[r];
+        T den = T(one - s);
+        if (den < fineTol) den = fineTol;
+        for (std::size_t r = 0; r < R; ++r) res.Q(k, r) = T(L(k, r) * us[r] / den);
     }
 
     // Assemble the expansion at us.
@@ -286,7 +325,7 @@ KtResult<T> pfqn_kt(const Matrix<T>& L0, const std::vector<T>& N0, const std::ve
     }
     Matrix<T> H(R, R, zero);
     for (std::size_t r = 0; r < R; ++r) {
-        if (us[r] == zero) throw NumericError("pfqn_kt: zero saddle-point coordinate");
+        if (us[r] == zero) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_kt: zero saddle-point coordinate");
         H(r, r) = T(N[r] / T(us[r] * us[r]));
         for (std::size_t s = 0; s < R; ++s) {
             T acc = zero;

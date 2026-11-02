@@ -184,11 +184,11 @@ public final class Rodas {
     }
 
     /** Raised for an input rodas.f itself rejects before integrating. */
-    public static class RodasInputException extends RuntimeException {
+    public static class RodasInputException extends jline.io.LineInputException {
         private static final long serialVersionUID = 1L;
 
         public RodasInputException(String msg) {
-            super(msg);
+            super(jline.io.ErrorId.input("Option"), msg);
         }
     }
 

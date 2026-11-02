@@ -8,7 +8,7 @@
  % @brief Computes cache miss rates using Mean Value Analysis
  %
  % @details
- % This function computes global and per-item miss rates for cache models
+ % Computes global and per-item miss rates for cache models
  % using Mean Value Analysis with given item popularities and routing.
  %
  % @par Syntax:

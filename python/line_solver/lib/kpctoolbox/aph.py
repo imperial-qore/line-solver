@@ -278,11 +278,8 @@ def _map_renewal(MAP: Dict[str, np.ndarray]) -> Dict[str, np.ndarray]:
     # Compute map_pie: steady-state of embedded DTMC at departure instants
     # map_prob: stationary distribution of underlying CTMC Q = D0 + D1
     Q = D0 + D1
-    try:
-        from .mc import ctmc_solve as _ctmc_solve
-        pi_q = _ctmc_solve(Q)
-    except Exception:
-        pi_q = np.ones(n) / n
+    from .mc import ctmc_solve as _ctmc_solve
+    pi_q = _ctmc_solve(Q)
 
     # map_pie: A = pi_q * D1, PIE = A / (A * ones(n,1))
     if pi_q.ndim == 1:
@@ -340,6 +337,13 @@ def aph_fit(e1: float, e2: float, e3: float, nmax: int = 10
         D0 = np.array([[-1.0 / e1]])
         D1 = np.array([[1.0 / e1]])
         return {'D0': D0, 'D1': D1}, True
+
+    # an exponential is returned as such, as aph_fit.m does (MAPH/MAMAP fitters then
+    # refuse it as not second-order instead of marking a spurious APH(2))
+    from line_solver.constants import GlobalConstants
+    scv = (e2 - e1 ** 2) / e1 ** 2
+    if abs(scv - 1) < GlobalConstants.FineTol and abs(e3 - 6 * e1 ** 3) < GlobalConstants.FineTol:
+        return {'D0': np.array([[-1.0 / e1]]), 'D1': np.array([[1.0 / e1]])}, True
 
     n2 = e2 / (e1 * e1)
     n3 = e3 / (e1 * e2)
@@ -541,11 +545,8 @@ def _map_scale(MAP: Dict[str, np.ndarray], target_mean: float
     # Compute current mean = 1 / map_lambda
     # map_lambda = pi_q * D1 * ones(n,1) where pi_q = ctmc_solve(D0+D1)
     Q = D0 + D1
-    try:
-        from .mc import ctmc_solve as _ctmc_solve
-        pi_q = _ctmc_solve(Q)
-    except Exception:
-        pi_q = np.ones(n) / n
+    from .mc import ctmc_solve as _ctmc_solve
+    pi_q = _ctmc_solve(Q)
 
     if pi_q.ndim == 1:
         pi_q = pi_q.reshape(1, -1)

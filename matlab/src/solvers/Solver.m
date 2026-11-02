@@ -112,7 +112,10 @@ classdef Solver < handle
 
         function self = setOptions(self, options)
             % SELF = SETOPTIONS(OPTIONS)
-            % Set a new options data structure
+            % Set a new options data structure, refusing a config key the
+            % target lang would silently ignore (lineConfigValidate).
+            % A handle, so the defaults (and SolverOptions' randi seed draw) are built only if needed.
+            lineConfigValidate(options, @() self.defaultOptions, self.name);
             self.options = options;
         end
 
@@ -235,6 +238,12 @@ classdef Solver < handle
                 end
                 [optList, allOpt] = Solver.listValidOptions();
                 allMethodsList = setdiff(allOpt, optList);
+                % A leading name followed by name/value pairs is the method, whether or not the list above knows it:
+                % SolverAUTO(model,'ldes','seed',5) otherwise dropped 'ldes' silently and ran the default selection.
+                if mod(numel(varargin),2) == 1 && ~any(strcmp(varargin{1}, optList))
+                    options.method = varargin{1};
+                    varargin(1) = [];
+                end
                 while ~isempty(varargin)
                     % REMOVED OPTIONS ARE NAMED, NOT IGNORED. An unknown option
                     % is dropped silently below (the warning is commented out),
@@ -243,12 +252,12 @@ classdef Solver < handle
                     % VALUE to be read as the next option name, and fail
                     % somewhere unrelated. Say what replaced it instead.
                     if ischar(varargin{1}) && strcmpi(varargin{1},'console')
-                        line_error(mfilename, ['The ''console'' option was removed: the solver console IS ' ...
+                        line_error('LINE:input:Option', mfilename, ['The ''console'' option was removed: the solver console IS ' ...
                             'VerboseLevel.DEBUG. Use ''verbose'',VerboseLevel.DEBUG for one run, or ' ...
                             'line_verbosity(VerboseLevel.DEBUG) for the session.']);
                     end
                     if ischar(varargin{1}) && strcmpi(varargin{1},'replication')
-                        line_error(mfilename, ['The SolverJMT ''replication'' method was removed: a finite ' ...
+                        line_error('LINE:unsupported:Method', mfilename, ['The SolverJMT ''replication'' method was removed: a finite ' ...
                             'timespan under the default method runs the transient ensemble, sized by ' ...
                             '''config.replications'' (default 10).']);
                     end
@@ -259,20 +268,6 @@ classdef Solver < handle
                                 varargin(1) = [];
                             otherwise
                                 switch varargin{1}
-                                    case 'config.eventcache'
-                                        options.config.eventcache = varargin{2};
-                                    case 'config.warmupfrac'
-                                        options.config.warmupfrac = varargin{2};
-                                    case 'config.highvar'
-                                        options.config.highvar = varargin{2};
-                                    case 'config.multiserver'
-                                        options.config.multiserver = varargin{2};
-                                    case 'config.np_priority'
-                                        options.config.np_priority = varargin{2};
-                                    case 'config.replications'
-                                        options.config.replications = varargin{2};
-                                    case 'config.fork_join'
-                                        options.config.fork_join = varargin{2};
                                     case 'fork_join'
                                         options.config.fork_join = varargin{2};
                                     case 'verbose'
@@ -292,19 +287,36 @@ classdef Solver < handle
                                             options.verbose = varargin{2};
                                         end
                                     otherwise
-                                        options.(varargin{1}) = varargin{2};
+                                        if startsWith(varargin{1},'config.')
+                                            % Any 'config.X' sets options.config.X; lineConfigValidate below vets X.
+                                            options.config.(varargin{1}(8:end)) = varargin{2};
+                                        else
+                                            options.(varargin{1}) = varargin{2};
+                                        end
                                 end
                                 varargin(1) = [];
                                 varargin(1) = [];
                         end
+                    elseif ischar(varargin{1}) && isfield(defaultOptions, varargin{1}) && numel(varargin) >= 2
+                        % a field this solver's own defaults carry (e.g. an LDES-only option)
+                        options.(varargin{1}) = varargin{2};
+                        varargin(1:2) = [];
                     else
-                        %line_warning(mfilename,sprintf('Option "%s" does not exist. Ignoring.',varargin{1}));
-                        varargin(1) = [];
+                        % An unknown name used to be dropped ALONE, so a typo ('sample' for 'samples') ran on the
+                        % default and its value was then read as the next option name. Refuse it instead.
+                        if ischar(varargin{1}) || isstring(varargin{1})
+                            line_error('LINE:input:Option', mfilename, sprintf(['Unknown solver option ''%s''. Valid options are: %s, ' ...
+                                'plus any ''config.<key>'' listed in doc/line-config.schema.json.'], char(varargin{1}), strjoin(optList, ', ')));
+                        else
+                            line_error('LINE:input:Option', mfilename, 'Solver options must be given as name/value pairs.');
+                        end
                     end
                 end
             else
-                line_error(mfilename,'Invalid parameter.');
+                line_error('LINE:input:Argument', mfilename,'Invalid parameter.');
             end
+            % Every input form ends here: refuse a config key the target lang would silently ignore.
+            lineConfigValidate(options, defaultOptions, '');
         end
 
     end

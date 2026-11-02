@@ -33,6 +33,8 @@ public final class Q_CT_PH_PH_1 {
         if (S.getNumRows() != ms || S.getNumCols() != ms) {
             throw new IllegalArgumentException("S matrix dimensions must match beta");
         }
+        Q_ParsePara.ctPh(alpha, "alpha", T, "T");
+        Q_ParsePara.ctPh(beta, "beta", S, "S");
 
         // Arrival process
         Matrix t = T.mult(Matrix.ones(ma, 1)).scale(-1.0);
@@ -129,7 +131,9 @@ public final class Q_CT_PH_PH_1 {
             }
             itT = itT.mult(itB0);
 
-            check = Matrix.ones(1, ms).mult(Gamma).mult(Matrix.ones(ma, 1)).sub(Matrix.singleton(1.0)).infinityNorm();
+            // MATLAB: check = norm(ones(ms,1)-Gamma*ones(ma,1)), the 2-norm of the row-sum defect of Gamma
+            Matrix defect = Matrix.ones(ms, 1).sub(Gamma.mult(Matrix.ones(ma, 1)));
+            check = Math.sqrt(defect.transpose().mult(defect).get(0, 0));
             numit++;
         }
 
@@ -187,13 +191,14 @@ public final class Q_CT_PH_PH_1 {
 
         // Compute wait_alpha
         Matrix sigrho = sigtilde.scale(rho);
-        Matrix theta = s.transpose().mult(Delta).scale(-1.0 / beta.mult(invNegS).mult(Matrix.ones(ms, 1)).get(0, 0));
+        Matrix theta = s.transpose().mult(Delta).scale(avgS); // MATLAB: (-beta*inv(S)*ones(ms,1))*s'*Delta
         Matrix D = DeltaInv.mult(RGam.transpose()).mult(Delta);
         Matrix thetaD = theta.mult(D);
         double thetaDOnes = thetaD.mult(Matrix.ones(ms, 1)).get(0, 0);
 
         double prob0 = beta.mult(Matrix.eye(ms).sub(RGam).inv()).mult(Matrix.ones(ms, 1)).get(0, 0);
-        Matrix waitAlpha = thetaD.scale((1 - 1.0 / prob0) / thetaDOnes);
+        double betaMass = beta.mult(Matrix.ones(ms, 1)).get(0, 0);
+        Matrix waitAlpha = thetaD.scale((1 - betaMass / prob0) / thetaDOnes);
 
         return new PHPH1Result(ql, waitAlpha, waitT);
     }

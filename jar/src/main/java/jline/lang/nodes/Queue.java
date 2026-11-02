@@ -5,6 +5,8 @@
 
 package jline.lang.nodes;
 
+import jline.io.ErrorId;
+import jline.io.LineUnsupportedException;
 import jline.lang.JobClass;
 import jline.lang.Network;
 import jline.lang.NetworkStruct;
@@ -166,7 +168,10 @@ public class Queue extends ServiceStation implements Serializable {
 
         this.setModel(model);
         this.model.addNode(this);
-        this.schedStrategy = schedStrategy;
+        // FCFSPRIO is HOL under another name (one value in MATLAB); kept as its own constant, it fell off every HOL test
+        if (schedStrategy == SchedStrategy.FCFSPRIO) {
+            schedStrategy = SchedStrategy.HOL;
+        }
         this.input = new Buffer(model.getClasses());
         this.output = new Dispatcher(model.getClasses());
 
@@ -237,7 +242,7 @@ public class Queue extends ServiceStation implements Serializable {
                 this.server = new PollingServer(model.getClasses());
                 break;
             default:
-                throw new RuntimeException("Routing Strategy is not supported in JLINE");
+                throw new LineUnsupportedException(ErrorId.unsupported("RoutingStrategy"), "Routing Strategy is not supported in JLINE");
         }
 
         // schedPolicy is NOT decided here: SchedStrategyType.getTypeId owns the
@@ -826,7 +831,7 @@ public class Queue extends ServiceStation implements Serializable {
                 this.setLimitedClassDependence(beta, peakRatePerClass);
                 break;
             default:
-                throw new RuntimeException("Class-dependence supported only for processor sharing (PS) and first-come first-serve (FCFS) stations.");
+                throw new LineUnsupportedException(ErrorId.unsupported("ClassDependence"), "Class-dependence supported only for processor sharing (PS) and first-come first-serve (FCFS) stations.");
 
         }
     }
@@ -853,7 +858,7 @@ public class Queue extends ServiceStation implements Serializable {
                 this.setLimitedJointDependence(eta, peakRatePerClass);
                 break;
             default:
-                throw new RuntimeException("Joint-dependence supported only for processor sharing (PS) and first-come first-serve (FCFS) stations.");
+                throw new LineUnsupportedException(ErrorId.unsupported("JointDependence"), "Joint-dependence supported only for processor sharing (PS) and first-come first-serve (FCFS) stations.");
 
         }
     }
@@ -872,10 +877,11 @@ public class Queue extends ServiceStation implements Serializable {
         switch (this.schedStrategy) {
             case PS:
             case FCFS:
+            case DPS:
                 this.setLimitedLoadDependence(alpha);
                 break;
             default:
-                throw new RuntimeException("Load-dependence supported only for processor sharing (PS) and first-come first-serve (FCFS) stations.");
+                throw new LineUnsupportedException(ErrorId.unsupported("LoadDependence"), "Load-dependence supported only for processor sharing (PS), discriminatory processor sharing (DPS) and first-come first-serve (FCFS) stations.");
         }
     }
 
@@ -936,7 +942,7 @@ public class Queue extends ServiceStation implements Serializable {
             throw new IllegalArgumentException("setBreakdown requires a failure and a repair Distribution.");
         }
         if (!(failureDistribution instanceof Exp) || !(repairDistribution instanceof Exp)) {
-            throw new RuntimeException("Station '" + this.getName() + "': only exponential failure and repair "
+            throw new LineUnsupportedException(ErrorId.unsupported("Breakdown"), "Station '" + this.getName() + "': only exponential failure and repair "
                     + "distributions are supported by setBreakdown. A non-exponential failure or repair process "
                     + "needs its own phase in the joint chain, which is not implemented; use an Environment "
                     + "ensemble for that case.");
@@ -969,7 +975,6 @@ public class Queue extends ServiceStation implements Serializable {
      * Sets the degraded service distribution used for one class while the server is
      * down. Overrides the class-independent distribution given to setBreakdown.
      *
-     * @param jobClass                the job class
      * @param downServiceDistribution the degraded service distribution
      */
     public void setDownService(JobClass jobClass, Distribution downServiceDistribution) {
@@ -1000,7 +1005,6 @@ public class Queue extends ServiceStation implements Serializable {
      * Service distribution used for a class while the server is down, or null when
      * the server does not serve at all while down.
      *
-     * @param jobClass the job class
      * @return the degraded service distribution
      */
     public Distribution getDownService(JobClass jobClass) {
@@ -1097,7 +1101,6 @@ public class Queue extends ServiceStation implements Serializable {
     /**
      * Sets the switchover time for a job class (only valid for POLLING scheduling strategy).
      *
-     * @param jobClass the job class
      * @param switchoverTime the switchover time distribution
      */
     public void setSwitchover(JobClass jobClass, Distribution switchoverTime) {
@@ -1201,7 +1204,6 @@ public class Queue extends ServiceStation implements Serializable {
     /**
      * Gets the switchover time for a job class (POLLING scheduling strategy).
      *
-     * @param jobClass the job class
      * @return the switchover time distribution, or null if not set
      */
     public Distribution getSwitchover(JobClass jobClass) {
@@ -1215,7 +1217,6 @@ public class Queue extends ServiceStation implements Serializable {
      * Sets the setup time and delay off time for a job class.
      * This is typically used for function-based tasks that have initialization overhead.
      *
-     * @param jobClass the job class
      * @param setupTime the setup time distribution
      * @param delayoffTime the delay off time distribution
      */
@@ -1248,7 +1249,6 @@ public class Queue extends ServiceStation implements Serializable {
     /**
      * Gets the setup time distribution for a job class.
      *
-     * @param jobClass the job class
      * @return the setup time distribution, or null if not set
      */
     public Distribution getSetupTime(JobClass jobClass) {
@@ -1258,7 +1258,6 @@ public class Queue extends ServiceStation implements Serializable {
     /**
      * Gets the delay-off time distribution for a job class.
      *
-     * @param jobClass the job class
      * @return the delay-off time distribution, or null if not set
      */
     public Distribution getDelayOffTime(JobClass jobClass) {
@@ -1344,7 +1343,6 @@ public class Queue extends ServiceStation implements Serializable {
      * until it completes, so the station serves at most floor(c/n) such jobs at a
      * time. The default is 1.
      *
-     * @param jobClass the job class
      * @param n the number of servers required, an integer in [1, c]
      * @throws IllegalArgumentException if n is below 1 or above the server count
      */
@@ -1365,7 +1363,6 @@ public class Queue extends ServiceStation implements Serializable {
     /**
      * Gets the number of servers seized by a job of the given class.
      *
-     * @param jobClass the job class
      * @return the number of servers required, 1 if unset
      */
     public int getServerParallelism(JobClass jobClass) {
@@ -1435,11 +1432,9 @@ public class Queue extends ServiceStation implements Serializable {
     /**
      * Sets the service time distribution for a specific job class and server type.
      * <p>
-     * This method is used for heterogeneous multiserver queues where different
+     * Used for heterogeneous multiserver queues where different
      * server types may have different service rates for the same job class.
      *
-     * @param jobClass the job class
-     * @param serverType the server type
      * @param distribution the service time distribution
      * @throws IllegalArgumentException if any parameter is null or serverType is not in this queue
      */
@@ -1479,8 +1474,6 @@ public class Queue extends ServiceStation implements Serializable {
     /**
      * Gets the service time distribution for a specific job class and server type.
      *
-     * @param jobClass the job class
-     * @param serverType the server type
      * @return the service time distribution, or null if not set
      */
     public Distribution getService(JobClass jobClass, ServerType serverType) {

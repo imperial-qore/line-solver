@@ -10,10 +10,11 @@ import numpy as np
 import pandas as pd
 import copy
 from dataclasses import dataclass, field
-from ...constants import default_verbose
+from ...constants import default_verbose, VerboseLevel
 from typing import Optional, Dict, Any, List, Tuple, Callable, Union
 
 from ..base import EnsembleSolver, avg_table_drop_empty_rows
+from line_solver.api.io.errors import LineInputError, LineUnsupportedError
 
 
 @dataclass
@@ -265,10 +266,7 @@ class SolverUQ(EnsembleSolver):
         # Fallback: Check struct
         sn = None
         if hasattr(self.model, 'getStruct'):
-            try:
-                sn = self.model.getStruct()
-            except Exception:
-                pass
+            sn = self.model.getStruct()
         elif hasattr(self.model, 'proc'):
             # Direct struct
             sn = self.model
@@ -438,7 +436,7 @@ class SolverUQ(EnsembleSolver):
                 from .solver_mva import SolverMVA
                 return SolverMVA(model)
         except ImportError as e:
-            raise RuntimeError(f"Cannot import solver type '{solver_type}': {e}")
+            raise LineInputError(f"Cannot import solver type '{solver_type}': {e}", error_id='LINE:input:Argument')
 
     def _create_alternative_model(self, alt_idx: int):
         """
@@ -562,6 +560,13 @@ class SolverUQ(EnsembleSolver):
             solver = self._create_solver(alt_model)
             self.solvers.append(solver)
 
+        # an alternative's solver prints a completion banner per solve, one per design point: keep them for DEBUG
+        v = self.options.verbose
+        if not (v == VerboseLevel.DEBUG or (not isinstance(v, VerboseLevel) and v == 2)):
+            for s in self.solvers:
+                if s is not None and getattr(s, 'options', None) is not None:
+                    s.options.verbose = False
+
     def _solve_alternative(self, alt_idx: int) -> Dict[str, np.ndarray]:
         """
         Solve a single alternative and return results.
@@ -615,10 +620,7 @@ class SolverUQ(EnsembleSolver):
             # attribute found nothing and every alternative aggregated to
             # nothing -- leaving _result None and getAvgTable failing on it.
             # getAvg is the public tuple every LINE solver returns.
-            try:
-                qn, un, rn, tn, an, wn = solver.getAvg()
-            except Exception:
-                return result
+            qn, un, rn, tn, an, wn = solver.getAvg()
             for key, val in (('QN', qn), ('UN', un), ('RN', rn),
                              ('TN', tn), ('AN', an), ('WN', wn)):
                 result[key] = np.asarray(val) if val is not None else np.array([])
@@ -706,7 +708,7 @@ class SolverUQ(EnsembleSolver):
         # Solve each alternative
         self.alternative_results = []
         for i in range(len(self.prior_info.alternatives)):
-            if self.options.verbose:
+            if self.options.verbose == VerboseLevel.DEBUG:
                 print(f"Solving alternative {i + 1}/{len(self.prior_info.alternatives)}...")
             result = self._solve_alternative(i)
             self.alternative_results.append(result)
@@ -750,45 +752,46 @@ class SolverUQ(EnsembleSolver):
         # Get station and class names from model struct
         station_names = None
         class_names = None
-        try:
-            sn = self.model.getStruct() if hasattr(self.model, 'getStruct') else self.model
-            if hasattr(sn, 'nodenames') and sn.nodenames is not None:
-                station_names = []
-                if hasattr(sn, 'stationToNode') and sn.stationToNode is not None:
-                    for i in range(M):
-                        node_idx = int(sn.stationToNode[i])
-                        if node_idx < len(sn.nodenames):
-                            station_names.append(sn.nodenames[node_idx])
-                        else:
-                            station_names.append(f'Station{i + 1}')
-                else:
-                    station_names = [sn.nodenames[i] if i < len(sn.nodenames) else f'Station{i + 1}' for i in range(M)]
-            if hasattr(sn, 'classnames') and sn.classnames is not None:
-                class_names = [sn.classnames[k] if k < len(sn.classnames) else f'Class{k + 1}' for k in range(K)]
-        except Exception:
-            pass
+        sn = self.model.getStruct() if hasattr(self.model, 'getStruct') else self.model
+        if hasattr(sn, 'nodenames') and sn.nodenames is not None:
+            station_names = []
+            if hasattr(sn, 'stationToNode') and sn.stationToNode is not None:
+                for i in range(M):
+                    node_idx = int(sn.stationToNode[i])
+                    if node_idx < len(sn.nodenames):
+                        station_names.append(sn.nodenames[node_idx])
+                    else:
+                        station_names.append(f'Station{i + 1}')
+            else:
+                station_names = [sn.nodenames[i] if i < len(sn.nodenames) else f'Station{i + 1}' for i in range(M)]
+        if hasattr(sn, 'classnames') and sn.classnames is not None:
+            class_names = [sn.classnames[k] if k < len(sn.classnames) else f'Class{k + 1}' for k in range(K)]
 
-        for i in range(M):
-            for k in range(K):
-                qlen = self._result.QN[i, k] if self._result.QN.ndim == 2 else self._result.QN[i] if self._result.QN.size > 0 else 0
-                util = self._result.UN[i, k] if self._result.UN.ndim == 2 else self._result.UN[i] if self._result.UN.size > 0 else 0
-                respt = self._result.RN[i, k] if self._result.RN.ndim == 2 else self._result.RN[i] if self._result.RN.size > 0 else 0
-                arvr = self._result.AN[i, k] if self._result.AN.ndim == 2 else self._result.AN[i] if self._result.AN.size > 0 else 0
-                tput = self._result.TN[i, k] if self._result.TN.ndim == 2 else self._result.TN[i] if self._result.TN.size > 0 else 0
+        station_labels = [
+            station_names[i] if station_names and i < len(station_names) else f'Station{i + 1}'
+            for i in range(M)
+        ]
+        class_labels = [
+            class_names[k] if class_names and k < len(class_names) else f'Class{k + 1}'
+            for k in range(K)
+        ]
 
-                # Filter out rows where all metrics are zero (matching MATLAB behavior)
-                rows.append({
-                    'Station': station_names[i] if station_names and i < len(station_names) else f'Station{i + 1}',
-                    'Class': class_names[k] if class_names and k < len(class_names) else f'Class{k + 1}',
-                    'QLen': qlen,
-                    'Util': util,
-                    'RespT': respt,
-                    'ResidT': respt,
-                    'ArvR': arvr,
-                    'Tput': tput,
-                })
+        if M > 0 and K > 0:
+            def _to_2d(arr, fallback=None):
+                if arr is None or arr.size == 0:
+                    return fallback if fallback is not None else np.zeros((M, K), dtype=float)
+                return arr[:M, :K] if arr.ndim == 2 else arr[:M].reshape(M, 1)
 
-        df = avg_table_drop_empty_rows(pd.DataFrame(rows))
+            QN = _to_2d(self._result.QN)
+            UN = _to_2d(self._result.UN)
+            RN = _to_2d(self._result.RN)
+            AN = _to_2d(self._result.AN)
+            TN = _to_2d(self._result.TN)
+            WN = _to_2d(self._result.WN, fallback=RN)
+            from ..base import build_avg_table
+            df = build_avg_table(station_labels, class_labels, QN, UN, RN, WN, AN, TN)
+        else:
+            df = pd.DataFrame()
 
         if not self._table_silent and not df.empty:
             print(df.to_string(index=False))
@@ -800,7 +803,8 @@ class SolverUQ(EnsembleSolver):
         Get table with per-alternative results and probabilities.
 
         Returns:
-            pandas.DataFrame with columns: Alternative, Probability, Station, Class, Q, U, R, T, A
+            pandas.DataFrame with columns: Alternative, Probability, Station, JobClass, QLen, Util, RespT, Tput
+            (the MATLAB getPosteriorTable layout; all-zero rows are dropped, as there)
         """
         if not self.alternative_results:
             self.runAnalyzer()
@@ -814,14 +818,11 @@ class SolverUQ(EnsembleSolver):
         # Get station and class names from model struct
         station_names = None
         class_names = None
-        try:
-            sn = self.model.getStruct() if hasattr(self.model, 'getStruct') else self.model
-            if hasattr(sn, 'nodenames') and sn.nodenames is not None and hasattr(sn, 'stationToNode') and sn.stationToNode is not None:
-                station_names = [sn.nodenames[int(sn.stationToNode[i])] if int(sn.stationToNode[i]) < len(sn.nodenames) else f'Station{i + 1}' for i in range(sn.nstations)]
-            if hasattr(sn, 'classnames') and sn.classnames is not None:
-                class_names = list(sn.classnames)
-        except Exception:
-            pass
+        sn = self.model.getStruct() if hasattr(self.model, 'getStruct') else self.model
+        if hasattr(sn, 'nodenames') and sn.nodenames is not None and hasattr(sn, 'stationToNode') and sn.stationToNode is not None:
+            station_names = [sn.nodenames[int(sn.stationToNode[i])] if int(sn.stationToNode[i]) < len(sn.nodenames) else f'Station{i + 1}' for i in range(sn.nstations)]
+        if hasattr(sn, 'classnames') and sn.classnames is not None:
+            class_names = list(sn.classnames)
 
         for alt_idx, alt_result in enumerate(self.alternative_results):
             prob = probs[alt_idx]
@@ -841,7 +842,7 @@ class SolverUQ(EnsembleSolver):
                         'Alternative': alt_idx,
                         'Probability': prob,
                         'Station': station_names[i] if station_names and i < len(station_names) else f'Station{i + 1}',
-                        'Class': class_names[k] if class_names and k < len(class_names) else f'Class{k + 1}',
+                        'JobClass': class_names[k] if class_names and k < len(class_names) else f'Class{k + 1}',
                     }
 
                     def get_val(arr, i, k):
@@ -851,13 +852,13 @@ class SolverUQ(EnsembleSolver):
                             return arr[i, k]
                         return arr[i]
 
-                    row['Q'] = get_val(alt_result.get('QN', np.array([])), i, k)
-                    row['U'] = get_val(alt_result.get('UN', np.array([])), i, k)
-                    row['R'] = get_val(alt_result.get('RN', np.array([])), i, k)
-                    row['T'] = get_val(alt_result.get('TN', np.array([])), i, k)
-                    row['A'] = get_val(alt_result.get('AN', np.array([])), i, k)
+                    row['QLen'] = get_val(alt_result.get('QN', np.array([])), i, k)
+                    row['Util'] = get_val(alt_result.get('UN', np.array([])), i, k)
+                    row['RespT'] = get_val(alt_result.get('RN', np.array([])), i, k)
+                    row['Tput'] = get_val(alt_result.get('TN', np.array([])), i, k)
 
-                    rows.append(row)
+                    if row['QLen'] > 0 or row['Util'] > 0 or row['Tput'] > 0:
+                        rows.append(row)
 
         df = pd.DataFrame(rows)
         return df
@@ -1158,7 +1159,7 @@ class SolverUQ(EnsembleSolver):
             return 'quad'
         if m == 'mc':
             return 'mc'
-        raise RuntimeError("Unknown UQ method: %s" % m)
+        raise LineUnsupportedError("Unknown UQ method: %s" % m, error_id='LINE:unsupported:Method')
 
     get_uq_method = getUQMethod
 
@@ -1212,7 +1213,10 @@ class SolverUQ(EnsembleSolver):
         options.method -- so no name this returned was a method the solver
         accepted.
         """
-        return ['default', 'dd', 'quad', 'mc']
+        # the names and their order are this solver's row of the method registry
+        # (doc/line-methods.json, line_solver.solvers.method_registry)
+        from line_solver.solvers import method_registry
+        return method_registry.methods('UQ')
 
     @staticmethod
     def listValidSolverTypes() -> List[str]:

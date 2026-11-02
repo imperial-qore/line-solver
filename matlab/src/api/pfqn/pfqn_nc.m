@@ -381,20 +381,11 @@ switch options.method
         if R>1
             % see _kb/03-api-layer.md (pfqn_nc dispatch notes) for rationale
             if M>1
-                line_error(mfilename,'The ''comom'' method supports a single queueing station, but this model has %d. Use ''default'' or ''ca'' for an exact normalizing constant, or SolverJMT with method ''jmva.recal''.', M);
+                line_error('LINE:unsupported:Topology', mfilename,'The ''comom'' method supports a single queueing station, but this model has %d. Use ''default'' or ''ca'' for an exact normalizing constant, or SolverJMT with method ''jmva.recal''.', M);
             end
-            try
-                % comom has a bug in computing X, sometimes the
-                % order is switched
-                [lG] = pfqn_comomrm(L,N,Z,1,options.tol);
-            catch ME
-                getReport(ME,'basic')
-                % java exception, probably singular linear system
-                %if options.verbose
-                %line_warning(mfilename,'Numerical problems.');
-                %end
-                lG = [];
-            end
+            % comom has a bug in computing X, sometimes the order is switched.
+            % No catch: a failed solve used to return lG = [] as if it had answered.
+            [lG] = pfqn_comomrm(L,N,Z,1,options.tol);
         else
             [~,lG] = pfqn_ca(L,N,sum(Z,1));
             method = 'ca';
@@ -454,6 +445,6 @@ switch options.method
         % An unrecognized token must not degrade into an empty normalizing
         % constant: the caller reports the analysis as completed and hands
         % back an empty table, so the refusal is invisible.
-        line_error(mfilename,sprintf('Unrecognized method: %s',options.method));
+        line_error('LINE:unsupported:Method', mfilename,sprintf('Unrecognized method: %s',options.method));
 end
 end

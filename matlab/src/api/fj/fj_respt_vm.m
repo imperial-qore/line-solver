@@ -54,7 +54,7 @@ end
 rho = lambda / mu;
 
 if rho >= 1
-    line_error(mfilename, 'System is unstable: rho = lambda/mu = %.4f >= 1. Require lambda < mu.', rho);
+    line_error('LINE:numerical:Instability', mfilename, 'System is unstable: rho = lambda/mu = %.4f >= 1. Require lambda < mu.', rho);
 end
 
 % Compute harmonic number H_K

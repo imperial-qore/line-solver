@@ -17,6 +17,7 @@ References:
 import numpy as np
 from typing import Tuple, Callable, Optional
 from scipy.integrate import quad
+from line_solver.api.io.errors import LineNumericalError, LineNumericalValueError
 
 
 def qsys_mm1k_loss(lambda_val: float, mu: float, K: int) -> Tuple[float, float]:
@@ -252,7 +253,7 @@ def qsys_mxm1(lambda_batch: float, mu: float,
     rho = lambda_eff / mu
 
     if rho >= 1:
-        raise ValueError(f"System is unstable: rho = {rho:.6f} >= 1")
+        raise LineNumericalValueError(f"System is unstable: rho = {rho:.6f} >= 1", error_id='LINE:numerical:Instability')
 
     # Mean waiting time in queue (MATLAB formula):
     # Wq = rho/(mu*(1-rho)) + (E[X^2] - E[X])/(2*mu*E[X]*(1-rho))

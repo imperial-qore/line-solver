@@ -52,8 +52,10 @@ if (min(min(D)) < -10^(-14))
         'The matrix %s contains negative data',D_name);
 end    
     
-% check zero row sum
-if (max(sum(C+D,2)) > 10^(-14)) || (min(sum(C+D,2)) < -10^(-14))
+% check zero row sum, relative to the row's own rate: an absolute 1e-14 rejects a
+% valid MAP whose rates are in the hundreds on rounding alone
+rowScale = max(1, abs(diag(C)));
+if (max(abs(sum(C+D,2))./rowScale) > 10^(-14))
     error('MATLAB:Q_CT_MAP_ParsePara:InvalidInput',...
         'The matrix %s+%s must have zero row sum',C_name,D_name);
 end 

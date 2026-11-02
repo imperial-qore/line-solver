@@ -73,7 +73,7 @@ Mamap2mCoefficients<T> mamap2m_can1_coefficients(const T& h1, const T& h2, const
     const T A = T(r2 * (r1 - one) + one);   // the reference's r2*(r1-1)+1
     const T B = T(r1 * r2 - r2 + one);      // and r1*r2 - r2 + 1
     if (A == zero || B == zero)
-        throw NumericError(
+        throw NumericError(ErrorKind{"Degenerate"},
             "mamap2m_can1_coefficients: the canonical denominators vanish at this (r1, r2); the "
             "marking coefficients are undefined there");
 
@@ -137,7 +137,7 @@ Mamap2mCoefficients<T> mamap2m_can2_coefficients(const T& h1, const T& h2, const
     const T B = T(r1 * (r2 - one) - r2 + two);
     const T C = T(r1 + r2 - r1 * r2 - two);
     if (A == zero || B == zero || C == zero)
-        throw NumericError(
+        throw NumericError(ErrorKind{"Degenerate"},
             "mamap2m_can2_coefficients: the canonical denominators vanish at this (r1, r2); the "
             "marking coefficients are undefined there");
 

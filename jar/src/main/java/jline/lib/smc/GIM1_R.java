@@ -9,6 +9,11 @@
  */
 package jline.lib.smc;
 
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
 import jline.io.InputOutput;
 import jline.util.matrix.Matrix;
 
@@ -106,7 +111,8 @@ public final class GIM1_R {
 
     /**
      * R of a GI/M/1-type chain through the G of its DUAL. Port of GIM1_R.m for
-     * Dual 'A', 'R', 'B' and Algor 'FI', 'CR'.
+     * Dual 'A', 'R', 'B' and every Algor: 'FI', 'CR', 'NI', 'RR', 'IS'. The optional
+     * name/value pairs are handed to the G solver, as the reference passes varargin on.
      *
      * There is no cyclic reduction for R directly, so the chain is transposed
      * into an M/G/1-type one whose G carries the same information: the
@@ -118,7 +124,7 @@ public final class GIM1_R {
      * This is what GIM1_R_ETAQA asks for. The `gim1_R` above iterates on R
      * itself, which is a DIFFERENT algorithm, and is kept for its own callers.
      */
-    public static Matrix gim1_R_dual(Matrix A, String dual, String algor) {
+    public static Matrix gim1_R_dual(Matrix A, String dual, String algor, Object... optParams) {
         int m = A.getNumRows();
         int dega = A.getNumCols() / m - 1;
 
@@ -174,13 +180,17 @@ public final class GIM1_R {
 
         Matrix G;
         if ("FI".equals(algor)) {
-            G = MG1_FI.mg1_fi(work);
+            G = MG1_FI.mg1_fi(work, fiOptions(optParams));
         } else if ("CR".equals(algor)) {
-            G = MG1_pi.mg1_cr(work);
+            G = MG1_pi.mg1_cr(work, crOptions(optParams));
+        } else if ("NI".equals(algor)) {
+            G = MG1_NI.mg1_ni(work, optParams);
+        } else if ("RR".equals(algor)) {
+            G = MG1_RR.mg1_rr(work, optParams);
+        } else if ("IS".equals(algor)) {
+            G = MG1_IS.mg1_is(work, optParams);
         } else {
-            throw new UnsupportedOperationException(
-                    "GIM1_R: Algor '" + algor + "' is not ported; 'FI' (what GIM1_R_ETAQA asks "
-                            + "for) and 'CR' are available");
+            throw new IllegalArgumentException("GIM1_R: Algorithm '" + algor + "' is not supported");
         }
 
         Matrix R = new Matrix(m, m);
@@ -193,5 +203,54 @@ public final class GIM1_R {
             R = R.scale(eta);
         }
         return R;
+    }
+
+    /** MG1_FI's name/value pairs (Mode, MaxNumIt, Verbose, ShiftType, StartValue, NonZeroBlocks). */
+    static MG1FIOptions fiOptions(Object... optParams) {
+        Map<String, Object> d = new HashMap<String, Object>();
+        d.put("Mode", "U-Based");
+        d.put("MaxNumIt", 10000);
+        d.put("Verbose", 0);
+        d.put("ShiftType", "one");
+        d.put("StartValue", null);
+        d.put("NonZeroBlocks", null);
+        Map<String, String> t = new HashMap<String, String>();
+        t.put("Mode", "char");
+        t.put("MaxNumIt", "numeric");
+        t.put("Verbose", "numeric");
+        t.put("ShiftType", "char");
+        Map<String, List<String>> v = new HashMap<String, List<String>>();
+        v.put("Mode", Arrays.asList("Traditional", "Natural", "U-Based", "ShiftTraditional",
+                "ShiftNatural", "ShiftU-Based"));
+        v.put("ShiftType", MG1_NI.SHIFT_TYPES);
+        Map<String, Object> o = ParseOptPara.parse(d, optParams, t, v);
+        return new MG1FIOptions((String) o.get("Mode"), ((Number) o.get("MaxNumIt")).intValue(),
+                ((Number) o.get("Verbose")).intValue(), (String) o.get("ShiftType"),
+                (Matrix) o.get("StartValue"), (int[]) o.get("NonZeroBlocks"));
+    }
+
+    /** MG1_CR's name/value pairs (Mode, MaxNumIt, ShiftType, MaxNumRoot, EpsilonValue, Verbose). */
+    static MG1CROptions crOptions(Object... optParams) {
+        Map<String, Object> d = new HashMap<String, Object>();
+        d.put("Mode", "ShiftPWCR");
+        d.put("MaxNumIt", 50);
+        d.put("ShiftType", "one");
+        d.put("MaxNumRoot", 2048);
+        d.put("EpsilonValue", 1e-16);
+        d.put("Verbose", 0);
+        Map<String, String> t = new HashMap<String, String>();
+        t.put("Mode", "char");
+        t.put("MaxNumIt", "numeric");
+        t.put("ShiftType", "char");
+        t.put("MaxNumRoot", "numeric");
+        t.put("EpsilonValue", "numeric");
+        t.put("Verbose", "numeric");
+        Map<String, List<String>> v = new HashMap<String, List<String>>();
+        v.put("Mode", Arrays.asList("PWCR", "ShiftPWCR"));
+        v.put("ShiftType", MG1_NI.SHIFT_TYPES);
+        Map<String, Object> o = ParseOptPara.parse(d, optParams, t, v);
+        return new MG1CROptions((String) o.get("Mode"), ((Number) o.get("MaxNumIt")).intValue(),
+                ((Number) o.get("MaxNumRoot")).intValue(), ((Number) o.get("EpsilonValue")).doubleValue(),
+                ((Number) o.get("Verbose")).intValue(), (String) o.get("ShiftType"));
     }
 }

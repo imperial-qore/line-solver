@@ -5,6 +5,10 @@
 
 package jline.solvers.wrappers.lqns;
 
+import jline.io.LineException;
+import jline.io.LineUnsupportedException;
+import jline.io.LineExternalException;
+import jline.io.ErrorId;
 import jline.lang.FeatureSet;
 import jline.lang.Network;
 import jline.lang.NetworkStruct;
@@ -91,6 +95,16 @@ public class SolverLQNS extends NetworkSolver {
         this(lqnmodel, new SolverOptions(SolverType.LQNS));
     }
 
+    /** A layered solver run with the given method, e.g. {@code new SolverLQNS(lqn, "lqsim")}. */
+    public SolverLQNS(LayeredNetwork lqnmodel, String method) {
+        this(lqnmodel, Solver.parseOptions(new SolverOptions(SolverType.LQNS), "method", method));
+    }
+
+    /** Name/value options, as every Network solver takes them: {@code new SolverLQNS(lqn, "method", "srvn")}. */
+    public SolverLQNS(LayeredNetwork lqnmodel, Object... varargin) {
+        this(lqnmodel, Solver.parseOptions(new SolverOptions(SolverType.LQNS), varargin));
+    }
+
     public SolverLQNS(LayeredNetwork lqnmodel, SolverOptions options) {
         super(null, "SolverLQNS", options);
         this.lnModel = lqnmodel;
@@ -98,7 +112,7 @@ public class SolverLQNS extends NetworkSolver {
         ((Solver) this).model = lqnmodel;
         //setOptions(Solver.parseOptions(varargin, defaultOptions()));
         if (!isAvailable() && !options.config.remote) {
-            throw new RuntimeException(
+            throw new LineExternalException(ErrorId.external("LQNS"), 
                     "SolverLQNS requires the 'lqns' and 'lqsim' commands to be available in your system PATH.\n" +
                             "Obtain them from their authors at: http://www.sce.carleton.ca/rads/lqns/\n" +
                             "LINE ships no LQNS binary and does not redistribute one.\n\n" +
@@ -189,8 +203,25 @@ public class SolverLQNS extends NetworkSolver {
      * multiserver approximation to the default, "qns.NAME" selects NAME.
      */
     public static List<String> qnsMethods() {
-        return Arrays.asList("default", "qns", "qns.conway", "qns.rolia", "qns.zhou",
-                "qns.suri", "qns.reiser", "qns.schmidt");
+        // read off SolverLQNS's row of the method registry (MethodRegistry)
+        List<String> names = new java.util.ArrayList<String>();
+        for (String m : MethodRegistry.methods("LQNS")) {
+            if ("default".equals(m) || isQnsMethod(m)) {
+                names.add(m);
+            }
+        }
+        return names;
+    }
+
+    /** The method names on a LayeredNetwork: the registry row without the qnsolver names. */
+    public static List<String> lqnMethods() {
+        List<String> names = new java.util.ArrayList<String>();
+        for (String m : MethodRegistry.methods("LQNS")) {
+            if (!isQnsMethod(m)) {
+                names.add(m);
+            }
+        }
+        return names;
     }
 
     /** True for "qns" and every "qns.NAME". */
@@ -428,7 +459,7 @@ public class SolverLQNS extends NetworkSolver {
     @Override
     public NetworkAvgTable getAvgTable() {
         if (this.lnModel != null) {
-            throw new RuntimeException("getAvgTable is indexed by station and this SolverLQNS holds a "
+            throw new LineUnsupportedException(ErrorId.unsupported("Analysis"), "getAvgTable is indexed by station and this SolverLQNS holds a "
                     + "LayeredNetwork; use getLNAvgTable() for the layered table.");
         }
         return super.getAvgTable();
@@ -437,7 +468,7 @@ public class SolverLQNS extends NetworkSolver {
     /** The per-element table of a LayeredNetwork. */
     public final LayeredNetworkAvgTable getLNAvgTable() {
         if (this.lnModel == null) {
-            throw new RuntimeException("getLNAvgTable needs a LayeredNetwork and this SolverLQNS holds a "
+            throw new LineUnsupportedException(ErrorId.unsupported("Analysis"), "getLNAvgTable needs a LayeredNetwork and this SolverLQNS holds a "
                     + "flat Network; use getAvgTable().");
         }
         return jline.io.LineResultRecorder.around(this, "layered", () -> getLNAvgTableImpl());
@@ -496,17 +527,21 @@ public class SolverLQNS extends NetworkSolver {
         lqnsResult.UN = ((LayeredSolverResult) this.result).PN.copy();
         lqnsResult.RN = ((LayeredSolverResult) this.result).SN.copy();
 
-        // UN is lqns' proc-utilization, verbatim for hosts, tasks and activities
-        // and aggregated over the activity graph for entries, which lqns itself
-        // reports as 0 in the activity-graph form. Both lqns and SolverLN report
-        // the processor utilization summed over the host's servers, so no
-        // rescaling by the host multiplicity applies.
+        // UN is lqns' proc-utilization, aggregated over the activity graph for
+        // entries, which lqns itself reports as 0 in the activity-graph form.
+        // lqns sums it over the host's busy servers; it is divided by the servers
+        // the work can reach (lsn.hostReachMult), the divisor of SolverLN and
+        // SolverLDES, so the three Util columns agree (P150).
+        LayeredNetworkStruct lsn = this.lnModel.getStruct();
+        for (int i = 0; i < Math.min(lqnsResult.UN.length(), lsn.nidx); i++) {
+            lqnsResult.UN.set(i, lqnsResult.UN.get(i) / lsn.hostReachMult(i));
+        }
         return lqnsResult;
     }
 
     public LayeredNetworkStruct getStruct() {
         if (this.lnModel == null) {
-            throw new RuntimeException("getStruct returns the LayeredNetworkStruct and this SolverLQNS holds a "
+            throw new LineUnsupportedException(ErrorId.unsupported("Analysis"), "getStruct returns the LayeredNetworkStruct and this SolverLQNS holds a "
                     + "flat Network; read its NetworkStruct from the model.");
         }
         return this.lnModel.getStruct();
@@ -525,7 +560,7 @@ public class SolverLQNS extends NetworkSolver {
         if (model != null || this.lnModel == null) {
             return qnsMethods();
         }
-        return Arrays.asList("default", "lqns", "srvn", "exactmva", "srvn.exactmva", "sim", "lqsim", "lqns.default");
+        return lqnMethods();
     }
 
     /**
@@ -557,6 +592,25 @@ public class SolverLQNS extends NetworkSolver {
         return found;
     }
 
+    /**
+     * Host residence of one execution of an activity: its host-demand-mean plus
+     * the wait for the host. NaN when lqns left either unreported. proc-waiting is
+     * a part of service-time, so one that is negative or exceeds it is not a
+     * measurement: lqns 6.2.31 writes uninitialised values there for some phase
+     * activities (6.96e+252 in its own 76-distributions model, 1.44e+161 in
+     * 94-5101-a2-q2b1) while service-time stays sane. Such a row reports NaN.
+     */
+    private static double activityResidVisit(Element actElement, double procWaiting, double serviceTime) {
+        String hdStr = actElement.getAttribute("host-demand-mean");
+        if (hdStr == null || hdStr.isEmpty()) {
+            return Double.NaN;
+        }
+        if (procWaiting < 0 || (!Double.isNaN(serviceTime) && procWaiting > serviceTime)) {
+            return Double.NaN;
+        }
+        return Double.parseDouble(hdStr) + procWaiting;
+    }
+
     public SolverResult parseXMLResults(String filename) throws IOException {
         SolverResult result = null;
         LayeredNetworkStruct lqn = this.getStruct();
@@ -580,6 +634,9 @@ public class SolverLQNS extends NetworkSolver {
         AvgNodesProcUtilization.fill(Double.NaN);
         Matrix AvgEdgesWaiting = new Matrix(numOfCalls, 1);
         AvgEdgesWaiting.fill(Double.NaN);
+        // host residence of ONE execution of an activity, input to ResidT below
+        Matrix residVisit = new Matrix(numOfNodes, 1);
+        residVisit.fill(Double.NaN);
 
         DocumentBuilderFactory dbFactory = DocumentBuilderFactory.newInstance();
         DocumentBuilder dBuilder = null;
@@ -600,11 +657,11 @@ public class SolverLQNS extends NetworkSolver {
         }
         Document doc = null;
         try {
-            while (!fXmlFile.exists()) {
-                TimeUnit.MILLISECONDS.sleep(1);
+            if (!fXmlFile.exists()) {
+                throw new LineExternalException(ErrorId.external("LQNS"), "The LQNS result file " + resultFilename + " does not exist.");
             }
             doc = dBuilder.parse(fXmlFile.toURI().toString());
-        } catch (SAXException | InterruptedException e) {
+        } catch (SAXException e) {
             throw new RuntimeException(e);
         }
         doc.getDocumentElement().normalize();
@@ -799,6 +856,7 @@ public class SolverLQNS extends NetworkSolver {
                                 AvgNodesThroughput.set(actPos, tRes);
                                 AvgNodesProcWaiting.set(actPos, pwRes);
                                 AvgNodesProcUtilization.set(actPos, mypuRes);
+                                residVisit.set(actPos, activityResidVisit(actElement, pwRes, stRes));
 
                                 String actID = lqn.names.get(actPos);
                                 // Synchronous calls
@@ -899,6 +957,8 @@ public class SolverLQNS extends NetworkSolver {
                         }
                         String pwResStr = resultEl.getAttribute("proc-waiting");
                         if (pwResStr != null && !pwResStr.isEmpty()) AvgNodesProcWaiting.set(actPos, Double.parseDouble(pwResStr));
+                        residVisit.set(actPos, activityResidVisit(actElement, AvgNodesProcWaiting.get(actPos),
+                                AvgNodesPhase1ServiceTime.get(actPos)));
                         String puResStr = resultEl.getAttribute("proc-utilization");
                         String hdStr = actElement.getAttribute("host-demand-mean");
                         if (!puResStr.isEmpty()) {
@@ -1014,6 +1074,49 @@ public class SolverLQNS extends NetworkSolver {
             }
         }
 
+        // Residence time, on SolverLN's definition (its residt): the time an
+        // activity holds its host per cycle of its task, i.e. one execution's
+        // host-demand-mean + proc-waiting (no think time, as in SolverLN) weighted
+        // by the executions per task cycle X_a/X_t, and for a task the sum over its activities. lqns
+        // reports no such column, but the .lqxo carries every term of it. A task
+        // lqns never invoked (X_t = 0) holds its host for no time. Entries and
+        // processors have no ResidT in any solver and stay NaN, as does any row
+        // with a term unreported.
+        Matrix residT = new Matrix(numOfNodes, 1);
+        residT.fill(Double.NaN);
+        for (int aoff = 0; aoff < lqn.nacts; aoff++) {
+            int aidx = lqn.ashift + aoff;
+            int tidx = (int) lqn.parent.get(aidx);
+            double xa = AvgNodesThroughput.get(aidx);
+            double xt = AvgNodesThroughput.get(tidx);
+            double rv = residVisit.get(aidx);
+            if (Double.isNaN(rv) || Double.isNaN(xa) || Double.isNaN(xt)) {
+                continue;
+            }
+            residT.set(aidx, xt > GlobalConstants.FineTol ? xa / xt * rv : 0.0);
+        }
+        for (int toff = 0; toff < lqn.ntasks; toff++) {
+            int tidx = lqn.tshift + toff;
+            double sum = 0;
+            boolean any = false;
+            boolean complete = true;
+            for (int aoff = 0; aoff < lqn.nacts; aoff++) {
+                int aidx = lqn.ashift + aoff;
+                if ((int) lqn.parent.get(aidx) != tidx) {
+                    continue;
+                }
+                any = true;
+                if (Double.isNaN(residT.get(aidx))) {
+                    complete = false;
+                    break;
+                }
+                sum += residT.get(aidx);
+            }
+            if (any && complete) {
+                residT.set(tidx, sum);
+            }
+        }
+
         ((LayeredSolverResult) this.result).PN = new Matrix(AvgNodesProcUtilization);
         ((LayeredSolverResult) this.result).SN = new Matrix(AvgNodesPhase1ServiceTime);
         this.result.TN = new Matrix(AvgNodesThroughput);
@@ -1024,8 +1127,7 @@ public class SolverLQNS extends NetworkSolver {
         this.result.QN.fill(Double.NaN);
         this.result.AN = new Matrix(lqn.nidx, 1);
         this.result.AN.fill(Double.NaN);
-        this.result.WN = new Matrix(lqn.nidx, 1);
-        this.result.WN.fill(Double.NaN);
+        this.result.WN = residT;
 
         // Store raw metrics for getRawAvgTables (aligned with MATLAB RawAvg structure)
         LayeredSolverResult layeredResult = (LayeredSolverResult) this.result;
@@ -1063,6 +1165,11 @@ public class SolverLQNS extends NetworkSolver {
             GlobalConstants.Verbose = options.verbose;
         }
         jline.io.InputOutput.line_ack(options.verbose, "LQNS");
+        // LINE's own sentence before the .lqnx is written, not the binary's parse error
+        String refusal = lqnsMethodRefusal(this.lnModel, options.method);
+        if (!refusal.isEmpty()) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Structure"), refusal);
+        }
         // Solver console: on a LayeredNetwork getAvg goes to getEnsembleAvg, so
         // the run never reaches NetworkSolver.getAvg where every other solver's
         // run is opened. It opens its own here and closes it in the finally below.
@@ -1088,7 +1195,8 @@ public class SolverLQNS extends NetworkSolver {
         }
         String fileName = dirPath + File.separator + "model.lqnx";
         jline.io.LineConsole.step("writing the LQN model to %s", fileName);
-        this.lnModel.writeXML(fileName, false);
+        // lqns/lqsim reject the LINE dialect <call-group>; they read the ungrouped twin
+        this.lnModel.writeXML(fileName, false, true);
         jline.io.LineConsole.step("running the lqns binary as a subprocess");
 
         resetRandomGeneratorSeed(options.seed);
@@ -1116,11 +1224,11 @@ public class SolverLQNS extends NetworkSolver {
                 line_debug(options.verbose, "LQNS: using SRVN layering method");
                 break;
             case "exactmva":
-                cmd = "lqns " + common + " -Pmva=exact";
+                cmd = "lqns " + common + " -Pmva=exact-mva";
                 line_debug(options.verbose, "LQNS: using exact MVA method");
                 break;
             case "srvn.exactmva":
-                cmd = "lqns " + common + " -Playering=srvn -Pmva=exact";
+                cmd = "lqns " + common + " -Playering=srvn -Pmva=exact-mva";
                 line_debug(options.verbose, "LQNS: using SRVN layering with exact MVA");
                 break;
             case "sim":
@@ -1202,17 +1310,13 @@ public class SolverLQNS extends NetworkSolver {
                             "LQNS/LQSIM exceeded the wall-clock time budget (options.timeout=" + options.timeout + "s) and was terminated; returning an empty result.");
                     return;
                 }
-                if (status != 0) {
-                    // Log captured output as error
-                    String[] lines = output.toString().split("\n");
-                    for (String errLine : lines) {
-                        if (!errLine.isEmpty()) {
-                            line_error(mfilename(new Object(){}), errLine);
-                        }
-                    }
-                    line_error(mfilename(new Object() {
+                // a model lqns rejects may still exit 0 and leave no .lqxo; report lqns's own message either way
+                String lqxo = fileName.substring(0, fileName.lastIndexOf('.')) + ".lqxo";
+                if (status != 0 || !new File(lqxo).exists()) {
+                    line_error(ErrorId.external("LQNS"), mfilename(new Object() {
                             }),
-                            "LQNS/LQSIM did not terminate correctly.");
+                            "The LQNS binary (exit status " + status + ") produced no results for this model. Its output was:\n"
+                                    + output.toString().trim());
                 }
             } catch (IOException | InterruptedException e) {
                 throw new RuntimeException(e);
@@ -1236,6 +1340,15 @@ public class SolverLQNS extends NetworkSolver {
 
         long t1 = System.nanoTime();
         result.runtime = (t1 - t0) / 1000000000.0;
+        // A layered run never reaches setAvgResults, so it prints the standard banner here;
+        // deferPrint holds it until runAnalyzer's closeRun has written DONE
+        if (options.verbose != VerboseLevel.SILENT) {
+            String method = options.method == null || options.method.isEmpty() ? "default" : options.method;
+            jline.io.LineConsole.deferPrint(
+                    "LQNS analysis [method: %s; type: %s; lang: java; env: %s] completed in %fs.\n",
+                    method, MethodType.of(this.getName(), method), System.getProperty("java.version"),
+                    result.runtime);
+        }
     }
 
 
@@ -1322,7 +1435,7 @@ public class SolverLQNS extends NetworkSolver {
                     errorResponse.append(line);
                 }
                 br.close();
-                throw new RuntimeException("Remote LQNS returned error: " + responseCode + " - " + errorResponse);
+                throw new LineExternalException(ErrorId.external("LQNS"), "Remote LQNS returned error: " + responseCode + " - " + errorResponse);
             }
 
             // Read response
@@ -1346,13 +1459,13 @@ public class SolverLQNS extends NetworkSolver {
                 // Check for error in response
                 if (jsonResponse.contains("\"status\":\"error\"") || jsonResponse.contains("\"status\":\"failed\"")) {
                     String error = extractErrorFromJson(jsonResponse);
-                    throw new RuntimeException("Remote solver returned error: " + error);
+                    throw new LineExternalException(ErrorId.external("LQNS"), "Remote solver returned error: " + error);
                 }
-                throw new RuntimeException("Remote solver did not return LQXO output");
+                throw new LineExternalException(ErrorId.external("LQNS"), "Remote solver did not return LQXO output");
             }
 
         } catch (IOException e) {
-            throw new RuntimeException("Remote LQNS execution failed: " + e.getMessage(), e);
+            throw new LineExternalException(ErrorId.external("LQNS"), "Remote LQNS execution failed: " + e.getMessage(), e);
         }
     }
 
@@ -1525,15 +1638,136 @@ public class SolverLQNS extends NetworkSolver {
      * @param method the concrete method name
      * @return empty string if supported, else the offending reason
      */
+    /**
+     * The LQN-level constructs neither lqns nor lqsim models, named one by one. The .lqnx writer carries them in the
+     * LINE dialect, so lqns would otherwise stop at its own parse error for a modelling limit of the binary. Mirrors
+     * MATLAB SolverLQNS.unsupportedLNConstructs.
+     */
+    public static List<String> unsupportedLNConstructs(LayeredNetwork model) {
+        List<String> reasons = new ArrayList<String>();
+        List<LayeredNetworkElement> servers = new ArrayList<LayeredNetworkElement>(model.getHosts().values());
+        for (jline.lang.layered.Task task : model.getTasks().values()) {
+            servers.add(task);
+            if (task instanceof jline.lang.layered.CacheTask) {
+                reasons.add("task '" + task.getName() + "' is a CacheTask, and neither lqns nor lqsim models a cache");
+            }
+            for (jline.lang.layered.Entry entry : task.getEntries()) {
+                if (entry instanceof jline.lang.layered.ItemEntry) {
+                    reasons.add("entry '" + entry.getName() + "' on task '" + task.getName() + "' is an ItemEntry, and "
+                            + "neither lqns nor lqsim models an item reference stream");
+                }
+            }
+            if (task.getSetupTimeMean() > GlobalConstants.FineTol) {
+                reasons.add("task '" + task.getName() + "' declares a setup time (" + fmtG(task.getSetupTimeMean())
+                        + "), which neither lqns nor lqsim charges");
+            }
+            if (task.getDelayOffTimeMean() > GlobalConstants.FineTol) {
+                reasons.add("task '" + task.getName() + "' declares a delay-off time (" + fmtG(task.getDelayOffTimeMean())
+                        + "), which neither lqns nor lqsim charges");
+            }
+            // the schema takes think-time on reference tasks only, so writeXML drops it here with a warning
+            if (task.getScheduling() != SchedStrategy.REF && task.getThinkTimeMean() > GlobalConstants.FineTol) {
+                reasons.add("task '" + task.getName() + "' is not a reference task and declares a think time ("
+                        + fmtG(task.getThinkTimeMean()) + "), which the LQN XML schema accepts on reference tasks only");
+            }
+        }
+        for (LayeredNetworkElement elem : servers) {
+            if (elem.hasServerPools()) {
+                reasons.add("'" + elem.getName() + "' declares heterogeneous server pools with a class-compatibility "
+                        + "graph, which neither lqns nor lqsim models: their multiserver is homogeneous");
+            }
+            if (elem.lldScaling != null && !elem.lldScaling.isEmpty()) {
+                reasons.add("'" + elem.getName() + "' declares a load-dependent service rate, which neither lqns nor lqsim models");
+            }
+            if (elem.lcdScaling != null) {
+                reasons.add("'" + elem.getName() + "' declares a class-dependent service rate, which neither lqns nor lqsim models");
+            }
+            if (elem.ljdScaling != null) {
+                reasons.add("'" + elem.getName() + "' declares a joint-dependent service rate, which neither lqns nor lqsim models");
+            }
+        }
+        return reasons;
+    }
+
+    /** MATLAB's %g: up to six significant digits with no trailing zeros, so the refusal reads the same. */
+    private static String fmtG(double v) {
+        String t = String.format(java.util.Locale.ROOT, "%.6g", v);
+        if (t.contains("e") || t.contains("E")) {
+            return t;
+        }
+        return t.contains(".") ? t.replaceAll("0+$", "").replaceAll("\\.$", "") : t;
+    }
+
+    /**
+     * Whether lqns or lqsim can serve this LayeredNetwork under the method: empty when it can, else the reason. One
+     * predicate for supportsModelMethod and runAnalyzer. Mirrors MATLAB lqns_method_refusal. A qns* method is refused
+     * first: it reaches qnsolver, which takes a flat Network.
+     */
+    public static String lqnsMethodRefusal(LayeredNetwork model, String method) {
+        if (isQnsMethod(method)) {
+            return "SolverLQNS: the method '" + method + "' reaches qnsolver, which takes a flat "
+                    + "Network; on a LayeredNetwork use default, lqns, srvn, exactmva, srvn.exactmva, "
+                    + "sim, lqsim or lqns.default.";
+        }
+        List<String> reasons = unsupportedLNConstructs(model);
+        if (!reasons.isEmpty()) {
+            return "SolverLQNS cannot serve this model: " + String.join("; ", reasons)
+                    + ". Use SolverLN (the native layered solver), which models these constructs.";
+        }
+        List<String> lqnxSched = Arrays.asList("fcfs", "ps", "inf", "hol", "pri", "ref");
+        List<Object[]> elems = new ArrayList<Object[]>();
+        for (jline.lang.layered.Host h : model.getHosts().values()) {
+            elems.add(new Object[]{h.getName(), h.getScheduling(), h.getReplication()});
+        }
+        for (jline.lang.layered.Task t : model.getTasks().values()) {
+            elems.add(new Object[]{t.getName(), t.getScheduling(), t.getReplication()});
+        }
+        for (Object[] e : elems) {
+            SchedStrategy sched = (SchedStrategy) e[1];
+            if (sched == null) {
+                continue;
+            }
+            String text = sched == SchedStrategy.FCFSPRPRIO ? "pri" : SchedStrategy.toText(sched).toLowerCase();
+            if (!lqnxSched.contains(text)) {
+                return "'" + e[0] + "' is scheduled " + text.toUpperCase() + ", which the LQN XML schema does not name: "
+                        + "lqns and lqsim accept fcfs, ps, inf, hol, pri (preemptive priority) and ref only. Use "
+                        + "SolverLN or SolverLDES.";
+            }
+        }
+        boolean simMethod = method != null && (method.equalsIgnoreCase("sim") || method.equalsIgnoreCase("lqsim"));
+        if (!simMethod) {
+            // lqns stops at "The quorum feature is not supported in this version"; lqsim honours the quorum
+            for (jline.lang.layered.Task t : model.getTasks().values()) {
+                for (jline.lang.layered.ActivityPrecedence ap : t.getPrecedences()) {
+                    int npre = ap.getPreActs().size();
+                    if (!jline.lang.constant.ActivityPrecedenceType.PRE_AND.equals(ap.getPreType()) || npre < 2) {
+                        continue;
+                    }
+                    int quorum = jline.lang.layered.ActivityPrecedence.getQuorumCount(ap.getPreParams(), npre);
+                    if (quorum < npre) {
+                        return "task '" + t.getName() + "' declares a quorum AND-join (" + quorum + " of " + npre
+                                + "), which lqns does not support. Use method sim (lqsim), SolverLN or SolverLDES.";
+                    }
+                }
+            }
+        }
+        if (simMethod) {
+            for (Object[] e : elems) {
+                if ((Integer) e[2] > 1) {
+                    return "'" + e[0] + "' is replicated " + e[2] + " times, which lqsim refuses to simulate. Use an "
+                            + "lqns method, SolverLN or SolverLDES, which materialise the replicas.";
+                }
+            }
+        }
+        return "";
+    }
+
     @Override
     public String supportsModelMethod(String method) {
         if (this.lnModel != null) {
-            if (isQnsMethod(method)) {
-                return "SolverLQNS: the method '" + method + "' reaches qnsolver, which takes a flat "
-                        + "Network; on a LayeredNetwork use default, lqns, srvn, exactmva, srvn.exactmva, "
-                        + "sim, lqsim or lqns.default.";
-            }
-            return supports((Network) null) ? "" : "Some features are not supported by the chosen solver.";
+            // the whole LQN gate, as MATLAB supportsModelMethod asks it: the per-layer feature comparison that
+            // supports((Network) null) made refused every layered model, since it has no Network to inspect
+            return lqnsMethodRefusal(this.lnModel, method);
         }
         // A BINDING FINITE BUFFER FIRST, ahead of the base gate. Nothing under
         // the qnsolver path reads sn.cap or sn.classcap -- neither the JMVA document
@@ -1657,7 +1891,7 @@ public class SolverLQNS extends NetworkSolver {
 
     /**
      * Get raw average tables with detailed metrics for nodes and calls.
-     * This method provides more detailed metrics than getAvgTable(), including
+     * Provides more detailed metrics than getAvgTable(), including
      * phase-specific utilization and service times, processor metrics, and call waiting times.
      * Returns two tables aligned with MATLAB's getRawAvgTables:
      * - NodeAvgTable: Node, NodeType, Utilization, Phase1Utilization, Phase2Utilization,
@@ -1672,7 +1906,7 @@ public class SolverLQNS extends NetworkSolver {
             try {
                 this.runAnalyzer();
             } catch (IllegalAccessException | ParserConfigurationException e) {
-                throw new RuntimeException("Failed to run analyzer for raw average tables", e);
+                throw LineException.create(LineException.errorIdOf(e), "Failed to run analyzer for raw average tables", e);
             }
         }
 
@@ -1912,7 +2146,7 @@ public class SolverLQNS extends NetworkSolver {
         // neither path can keep a self-looping job on its server.
         String immfeedReason = qnsImmfeedRefusal(this.sn);
         if (!immfeedReason.isEmpty()) {
-            throw new RuntimeException(immfeedReason);
+            throw new LineUnsupportedException(ErrorId.unsupported("ImmediateFeedback"), immfeedReason);
         }
         jline.io.InputOutput.line_ack(options.verbose, "QNS");
         line_debug(options.verbose, String.format("SolverLQNS qns starting: method=%s, multiserver=%s, nstations=%d, nclasses=%d",
@@ -1929,19 +2163,25 @@ public class SolverLQNS extends NetworkSolver {
         } finally {
             this.options.method = requested;
         }
-        // Report the engine's label under the qns names: qns.NAME, default/qns.NAME
-        String label = this.result.method;
-        if (label != null) {
-            String prefix = "";
-            if (label.startsWith("default/")) {
-                prefix = "default/";
-                label = label.substring(prefix.length());
-            }
-            if (!label.equals("default")) {
-                label = "qns." + label;
-            }
-            this.result.method = prefix + label;
+    }
+
+    /**
+     * The engine's label under the qns names, qns.NAME or default/qns.NAME. Applied before
+     * setAvgResults, which prints the banner, so the banner and result.method agree.
+     */
+    private static String qnsLabel(String label) {
+        if (label == null) {
+            return null;
         }
+        String prefix = "";
+        if (label.startsWith("default/")) {
+            prefix = "default/";
+            label = label.substring(prefix.length());
+        }
+        if (!label.equals("default")) {
+            label = "qns." + label;
+        }
+        return prefix + label;
     }
 
     private void runQnsEngine(String method, long startTime) {
@@ -1975,7 +2215,7 @@ public class SolverLQNS extends NetworkSolver {
         if (isProductForm || isOpen) {
             // Product-form or open: use qnsolver directly (QN2LQN does not support Source/Sink)
             if (!Solver_qns_analyzer.isQNSolverAvailable()) {
-                throw new RuntimeException("SolverLQNS qns methods require the external 'qnsolver' tool for product-form and open networks. "
+                throw new LineExternalException(ErrorId.external("LQNS"), "SolverLQNS qns methods require the external 'qnsolver' tool for product-form and open networks. "
                         + "Obtain it from its authors at http://www.sce.carleton.ca/rads/lqns/; LINE ships no copy and "
                         + "runs none from a container image.");
             }
@@ -1985,7 +2225,7 @@ public class SolverLQNS extends NetworkSolver {
 
             this.setAvgResults(result.QN, result.UN, result.RN, result.TN,
                     result.AN, result.WN, result.CN, result.XN,
-                    result.runtime, result.method, result.iter);
+                    result.runtime, qnsLabel(result.method), result.iter);
         } else {
             // Non-product-form closed: convert to LQN and solve via SolverLQNS
             line_debug(options.verbose, "SolverLQNS qns: non-product-form closed model, converting to LQN and solving with lqns");
@@ -2021,7 +2261,7 @@ public class SolverLQNS extends NetworkSolver {
             }
 
             LayeredNetworkAvgTable avgTable = new SolverLQNS(lqnmodel, lqnsoptions).getLNAvgTable();
-            LayeredNetworkStruct lqn = lqnmodel.getStruct();
+            LayeredNetworkStruct lqnsn = lqnmodel.getStruct();
 
             int M = this.sn.nstations;
             int K = this.sn.nclasses;
@@ -2037,28 +2277,38 @@ public class SolverLQNS extends NetworkSolver {
             List<Double> residTList = avgTable.getResidT();
             List<Double> tputList = avgTable.getTput();
 
-            // see _kb/12-interfaces-and-docs.md (Wrappers: JAR subprocess-bridge notes: LQNS entry-phase utilization fallback)
-            int entryOffset = lqn.eshift + sn.nchains;
+            // QN2LQN creates the activity Q<node>_<class> and entry E<node>_<class> only for a
+            // visited (node, class), so the rows are found by NAME: a positional index assumed one
+            // per station and class and read a neighbour's row on any model with unvisited pairs.
+            List<String> rowNames = avgTable.getNodeNames();
+            Map<String, Integer> rowOf = new HashMap<String, Integer>();
+            for (int k = 0; k < rowNames.size(); k++) {
+                rowOf.put(rowNames.get(k), k);
+            }
 
             for (int r = 0; r < K; r++) {
                 for (int i = 0; i < M; i++) {
-                    // MATLAB: t = lqn.ashift + r + (i-1)*nclasses (1-based)
-                    // Java: ashift is 0-based count of hosts+tasks+entries, list is 0-based
-                    int t = lqn.ashift + r + i * K;
-                    int e = entryOffset + r + i * K;
-                    if (t < qlenList.size()) {
+                    int nd = (int) this.sn.stationToNode.get(i) + 1;
+                    Integer ti = rowOf.get("Q" + nd + "_" + (r + 1));
+                    Integer ei = rowOf.get("E" + nd + "_" + (r + 1));
+                    if (ti != null) {
+                        int t = ti;
+                        int e = ei == null ? -1 : ei;
                         QN.set(i, r, qlenList.get(t));
                         // Use entry-level Util/Tput when activity-level values are NaN
                         double util = utilList.get(t);
                         double tput = tputList.get(t);
-                        if (Double.isNaN(util) && e < utilList.size()) {
+                        // see _kb/12-interfaces-and-docs.md (Wrappers: JAR subprocess-bridge notes: LQNS entry-phase utilization fallback)
+                        if (Double.isNaN(util) && e >= 0) {
                             util = utilList.get(e);
                         }
-                        if (Double.isNaN(tput) && e < tputList.size()) {
+                        if (Double.isNaN(tput) && e >= 0) {
                             tput = tputList.get(e);
                         }
                         // see _kb/12-interfaces-and-docs.md (Wrappers: JAR subprocess-bridge notes: LQNS entry-phase utilization fallback)
-                        // lqns sums the utilization over the host's servers, a Network station reports it per server
+                        // SolverLQNS reports busy servers over the host servers the work can reach (hostReachMult),
+                        // a Network station reports it per server: restore the busy count first
+                        util = util * lqnsn.hostReachMult(t);
                         double nservers = this.sn.nservers.get(i);
                         if (!Double.isInfinite(nservers) && nservers > 0) {
                             util = util / nservers;
@@ -2090,7 +2340,7 @@ public class SolverLQNS extends NetworkSolver {
             Matrix CN = new Matrix(1, C);
             Matrix XN = new Matrix(1, C);
             this.setAvgResults(QN, UN, RN, TN, AN, WN, CN, XN,
-                    runtime, actualMethod, 0);
+                    runtime, qnsLabel(actualMethod), 0);
         }
     }
 
@@ -2098,59 +2348,59 @@ public class SolverLQNS extends NetworkSolver {
 
     @Override
     public ProbabilityResult getProbNormConstAggr() {
-        throw new RuntimeException("getProbNormConstAggr not supported by SolverLQNS");
+        throw new LineUnsupportedException(ErrorId.unsupported("Analysis"), "getProbNormConstAggr not supported by SolverLQNS");
     }
 
     @Override
     public ProbabilityResult getProb(int node, Matrix state) {
-        throw new RuntimeException("getProb not supported by SolverLQNS");
+        throw new LineUnsupportedException(ErrorId.unsupported("Analysis"), "getProb not supported by SolverLQNS");
     }
 
     @Override
     public ProbabilityResult getProb(int node) {
-        throw new RuntimeException("getProb not supported by SolverLQNS");
+        throw new LineUnsupportedException(ErrorId.unsupported("Analysis"), "getProb not supported by SolverLQNS");
     }
 
     @Override
     public ProbabilityResult getProbSys() {
-        throw new RuntimeException("getProbSys not supported by SolverLQNS");
+        throw new LineUnsupportedException(ErrorId.unsupported("Analysis"), "getProbSys not supported by SolverLQNS");
     }
 
     @Override
     public ProbabilityResult getProbAggr(int node, Matrix state_a) {
-        throw new RuntimeException("getProbAggr not supported by SolverLQNS");
+        throw new LineUnsupportedException(ErrorId.unsupported("Analysis"), "getProbAggr not supported by SolverLQNS");
     }
 
     @Override
     public ProbabilityResult getProbAggr(int node) {
-        throw new RuntimeException("getProbAggr not supported by SolverLQNS");
+        throw new LineUnsupportedException(ErrorId.unsupported("Analysis"), "getProbAggr not supported by SolverLQNS");
     }
 
     @Override
     public ProbabilityResult getProbSysAggr() {
-        throw new RuntimeException("getProbSysAggr not supported by SolverLQNS");
+        throw new LineUnsupportedException(ErrorId.unsupported("Analysis"), "getProbSysAggr not supported by SolverLQNS");
     }
 
     // Sampling methods - SolverLQNS does not support sampling
 
     @Override
     public SampleResult sample(int node, int numEvents) {
-        throw new RuntimeException("sample not supported by SolverLQNS");
+        throw new LineUnsupportedException(ErrorId.unsupported("Analysis"), "sample not supported by SolverLQNS");
     }
 
     @Override
     public SampleResult sampleAggr(int node, int numEvents) {
-        throw new RuntimeException("sampleAggr not supported by SolverLQNS");
+        throw new LineUnsupportedException(ErrorId.unsupported("Analysis"), "sampleAggr not supported by SolverLQNS");
     }
 
     @Override
     public SampleResult sampleSys(int numEvents) {
-        throw new RuntimeException("sampleSys not supported by SolverLQNS");
+        throw new LineUnsupportedException(ErrorId.unsupported("Analysis"), "sampleSys not supported by SolverLQNS");
     }
 
     @Override
     public SampleResult sampleSysAggr(int numEvents) {
-        throw new RuntimeException("sampleSysAggr not supported by SolverLQNS");
+        throw new LineUnsupportedException(ErrorId.unsupported("Analysis"), "sampleSysAggr not supported by SolverLQNS");
     }
 
     // Distribution methods are NOT overridden: the reference SolverLQNS declares

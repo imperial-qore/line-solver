@@ -2,6 +2,7 @@ package jline.examples.java.advanced;
 
 import jline.lang.Network;
 import jline.solvers.NetworkSolver;
+import jline.solvers.ldes.LDES;
 import jline.solvers.wrappers.jmt.JMT;
 import jline.solvers.mva.MVA;
 import jline.solvers.SolverOptions;
@@ -10,7 +11,7 @@ import java.util.Scanner;
 /**
  * Examples demonstrating cyclic polling systems.
  * 
- * This class provides Java implementations corresponding to the example notebooks
+ * Provides Java implementations corresponding to the example notebooks
  * in jline.examples.java.advanced.cyclicPolling package.
  */
 public class CyclicPollingExamples {
@@ -49,16 +50,16 @@ public class CyclicPollingExamples {
     public static void polling_exhaustive_det() throws Exception {
         Network model = CyclicPollingModel.polling_exhaustive_det();
 
-        // The reference runs MVA first and JMT second, at this seed and run length.
+        // The reference runs MVA first and LDES second (JMT refuses EXHAUSTIVE polling), at this seed and run length.
         try {
             new MVA(model).getAvgTable().print();
         } catch (Exception e) {
             System.out.println("MVA failed: " + e.getMessage());
         }
         try {
-            new JMT(model, "seed", 23000, "samples", 100000).getAvgTable().print();
+            new LDES(model, "seed", 23000, "samples", 100000).getAvgTable().print();
         } catch (Exception e) {
-            System.out.println("JMT failed: " + e.getMessage());
+            System.out.println("LDES failed: " + e.getMessage());
         }
 
         pauseForUser();
@@ -82,16 +83,16 @@ public class CyclicPollingExamples {
     public static void polling_exhaustive_exp() throws Exception {
         Network model = CyclicPollingModel.polling_exhaustive_exp();
 
-        // The reference runs MVA first and JMT second, at this seed and run length.
+        // The reference runs MVA first and LDES second (JMT refuses EXHAUSTIVE polling), at this seed and run length.
         try {
             new MVA(model).getAvgTable().print();
         } catch (Exception e) {
             System.out.println("MVA failed: " + e.getMessage());
         }
         try {
-            new JMT(model, "seed", 23000).getAvgTable().print();
+            new LDES(model, "seed", 23000, "samples", 100000).getAvgTable().print();
         } catch (Exception e) {
-            System.out.println("JMT failed: " + e.getMessage());
+            System.out.println("LDES failed: " + e.getMessage());
         }
 
         pauseForUser();
@@ -148,16 +149,16 @@ public class CyclicPollingExamples {
     public static void polling_klimited() throws Exception {
         Network model = CyclicPollingModel.polling_klimited();
 
-        // The reference runs MVA first and JMT second, at this seed and run length.
+        // The reference runs MVA first and LDES second (JMT refuses K-limited polling), at this seed and run length.
         try {
             new MVA(model).getAvgTable().print();
         } catch (Exception e) {
             System.out.println("MVA failed: " + e.getMessage());
         }
         try {
-            new JMT(model, "seed", 23000, "samples", 100000).getAvgTable().print();
+            new LDES(model, "seed", 23000, "samples", 100000).getAvgTable().print();
         } catch (Exception e) {
-            System.out.println("JMT failed: " + e.getMessage());
+            System.out.println("LDES failed: " + e.getMessage());
         }
 
         pauseForUser();

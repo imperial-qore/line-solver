@@ -21,11 +21,8 @@
  * with lambda_k = theta Dk e. The phase process is shared across classes, so
  * the exponential is computed once and reused for every class.
  *
- * ARITHMETIC: transcendental, as map_count_var.
- *
- * This function was previously out of reach of the port for want of expm only;
- * the other MMAP counting descriptors (mmap_count_mean, mmap_count_lambda) are
- * rational and are already in mmap_lambda.h.
+ * ARITHMETIC: transcendental, as map_count_var. The rational MMAP counting
+ * descriptors (mmap_count_mean, mmap_count_lambda) are in mmap_lambda.h.
  */
 
 #include <cstddef>

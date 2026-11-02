@@ -37,7 +37,7 @@ classdef LINE < SolverAuto
  % Usage 1: Load a model from file.
  %    model = LINE.load(filename)
  %    model = LINE.load(filename, verbose)
- % Supported formats: .jsim, .jsimg, .jsimw (JMT), .jmva (JMVA), .xml/lqn/lqnx (LQN), .mat (MATLAB).
+ % Supported formats: .jsim, .jsimg, .jsimw (JMT), .jmva (JMVA), .xml/lqn/lqnx (LQN XML or SRVN text), .in (SRVN), .mat (MATLAB).
  %
  % Usage 2: Instantiate a solver with a specific method.
  %    solver = LINE.load(method, model, options...)
@@ -60,7 +60,7 @@ classdef LINE < SolverAuto
             if nargin >= 1 && nargin <= 2 && ischar(varargin{1}) && contains(varargin{1}, '.')
                 % Check if this is actually a filename with a supported extension
                 [~, ~, ext] = fileparts(varargin{1});
-                supported_extensions = {'.jsim', '.jsimg', '.jsimw', '.jmva', '.xml', '.lqn', '.lqnx', '.mat'};
+                supported_extensions = {'.jsim', '.jsimg', '.jsimw', '.jmva', '.xml', '.lqn', '.lqnx', '.in', '.mat'};
 
                 if ismember(lower(ext), supported_extensions)
                     filename = varargin{1};
@@ -77,13 +77,20 @@ classdef LINE < SolverAuto
                     case {'.jmva'}
                         % Load JMVA model
                         result = JMVA2LINE(filename);
+                    case '.in'
+                        % SRVN text (the LQNS .in grammar); its errors already carry a LINE id
+                        result = LayeredNetwork.parseSRVN(filename, verbose);
                     case {'.xml', '.lqn', '.lqnx'}
-                        % Try to load as LQN model
+                        % Try to load as LQN model: SRVN text when the file does not open with '<'
+                        if exist(filename, 'file') == 2 && srvn_is_file(filename)
+                            result = LayeredNetwork.parseSRVN(filename, verbose);
+                            return;
+                        end
                         try
                             result = LQN2MATLAB(filename);
-                        catch
-                            % If LQN fails, try as generic XML
-                            error('LINE:load', 'Unsupported XML format. Only LQN XML files are supported.');
+                        catch ME
+                            % keep the parser's reason: a broken LQN file is not an unsupported format
+                            error('LINE:input:Format', 'Could not load %s as an LQN XML model (the only XML format supported): %s', filename, ME.message);
                         end
                     case '.mat'
                         % Load MATLAB saved model
@@ -104,7 +111,7 @@ classdef LINE < SolverAuto
                                 end
                             end
                             if ~found
-                                error('LINE:load', 'No Network model found in MAT file.');
+                                error('LINE:input:Format', 'No Network model found in MAT file.');
                             end
                         end
 
@@ -112,7 +119,7 @@ classdef LINE < SolverAuto
                             fprintf('Loaded model "%s" from %s\n', result.name, filename);
                         end
                     otherwise
-                        error('LINE:load', 'Unsupported file format: %s', ext);
+                        error('LINE:unsupported:Format', 'Unsupported file format: %s', ext);
                     end
 
                     return;
@@ -123,7 +130,7 @@ classdef LINE < SolverAuto
 
             % Otherwise, this is solver loading (legacy behavior)
             if nargin < 2
-                error('LINE:load', 'Solver loading requires at least method and model arguments.');
+                error('LINE:input:Argument', 'Solver loading requires at least method and model arguments.');
             end
 
             chosenmethod = varargin{1};
@@ -203,7 +210,7 @@ classdef LINE < SolverAuto
                     if strcmp(options.method,'auto'), options.method='default'; end
                     [~, allOpt] = Solver.listValidOptions();
                     if ~any(strcmp(options.method, allOpt))
-                        error('LINE:load', 'The ''%s'' method is unsupported by this solver.', options.method);
+                        error('LINE:unsupported:Method', 'The ''%s'' method is unsupported by this solver.', options.method);
                     end
                     result = LINE(model, options);
             end

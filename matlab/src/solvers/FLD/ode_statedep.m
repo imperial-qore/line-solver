@@ -50,7 +50,7 @@ for i = 1:M
             end
         case SchedStrategy.EXT  %EXT
             % todo
-            line_error(mfilename,'State dependent ODE method does not support open models. Try with the ''closing'' method.');
+            line_error('LINE:unsupported:OpenClass', mfilename,'State dependent ODE method does not support open models. Try with the ''closing'' method.');
         case SchedStrategy.PS
             idxIni = q_indices(i,1);
             idxEnd = q_indices(i,K) + Kic(i,K) - 1;

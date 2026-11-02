@@ -281,9 +281,10 @@ public class FCRegionModel {
         Queue queue2 = new Queue(model, "Queue2", SchedStrategy.FCFS);
         Sink sink = new Sink(model, "Sink");
 
-        // Two classes with different priorities
-        OpenClass highPriority = new OpenClass(model, "HighPriority", 0);
-        OpenClass lowPriority = new OpenClass(model, "LowPriority", 1);
+        // Two classes. The names are labels only: both queues are FCFS, so the
+        // classes keep the default priority and differ only in their region limits.
+        OpenClass highPriority = new OpenClass(model, "HighPriority");
+        OpenClass lowPriority = new OpenClass(model, "LowPriority");
 
         // Arrival and service rates
         source.setArrival(highPriority, Exp.fitRate(0.3));

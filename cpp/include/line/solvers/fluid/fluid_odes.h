@@ -136,7 +136,6 @@ struct FluidClosure {
     }
 };
 
-/** The assembled drift: the layout, the events, and the per-station schedule. */
 /**
  * Port of `solver_fluid_ratemult.m`'s output: a per-event MULTIPLIER on a time
  * grid, evaluated by `fluid_interpcols`.
@@ -192,6 +191,7 @@ inline void fluid_interpcols(const std::vector<double>& tg, const Matrix<double>
     for (std::size_t i = 0; i < nr; ++i) out[i] = (1.0 - w) * B(i, j) + w * B(i, j + 1);
 }
 
+/** The assembled drift: the layout, the events, and the per-station schedule. */
 struct FluidOdeSystem {
     FluidLayout layout;
     std::vector<FluidEvent> events;
@@ -605,7 +605,7 @@ inline void fluid_rates_closing_factors(const FluidOdeSystem& sys, const double*
                 // 1 - P(station empty) by design.
                 if (K == 0) break;
                 if (sys.nservers[i] > 1.0)
-                    throw UnsupportedError(
+                    throw UnsupportedError(ErrorKind{"MultiServer"},
                         "ode_rates_closing_factors: multi-server GPS stations are not supported, as "
                         "in the reference: the backlog closure splits ONE server by weight");
                 std::vector<double> xk(K, 0.0), vk(K, 0.0), wk(K, 0.0);

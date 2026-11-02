@@ -84,7 +84,7 @@ for ind=1:I
                 if sn.nodetype(ind) == NodeType.Source
                     nir(r) = 1;
                 else
-                    line_error(mfilename, 'Infinite population error.');
+                    line_error('LINE:unsupported:OpenClass', mfilename, 'Infinite population error.');
                 end
             end
             nvec0((ind-1)*R + r,1) = nir(r);
@@ -212,15 +212,23 @@ end
 % Empirical state probabilities ----------------------------------------
 % ---------------------------------------------------------------------
 dt  = diff(t);
-% Find unique states keyed on both the aggregate state and the buffers
-numIntervals = size(nvecsim,2) - 1;
-stateKeys = cell(numIntervals,1);
-for i = 1:numIntervals
-    stateKeys{i} = hashfun(nvecsim(:,i), bufferStates{i});
+% Warmup discard (ssa_warmupfrac): the first floor(warmupfrac*samples) sojourns
+% enter no probability; options.config.warmupfrac is resolved by the analyzer.
+wf = 0;
+if isfield(options, 'config') && isfield(options.config, 'warmupfrac') && ~isempty(options.config.warmupfrac)
+    wf = max(0.0, min(0.99, options.config.warmupfrac));
 end
+numIntervals = size(nvecsim,2) - 1;
+first = min(floor(wf * samples), numIntervals - 1) + 1;
+% Find unique states keyed on both the aggregate state and the buffers
+stateKeys = cell(numIntervals - first + 1, 1);
+for i = first:numIntervals
+    stateKeys{i - first + 1} = hashfun(nvecsim(:,i), bufferStates{i});
+end
+dt = dt(first:numIntervals);
 [~, ia, ic] = unique(stateKeys, 'stable');
-outspace        = nvecsim(:, ia).';
-outspaceBuffers = bufferStates(ia);
+outspace        = nvecsim(:, ia + first - 1).';
+outspaceBuffers = bufferStates(ia + first - 1);
 timeAccum    = accumarray(ic, dt(:));
 pi           = timeAccum / sum(timeAccum);
 
@@ -242,7 +250,7 @@ end
 % preempts, so the PREEMPT rate it would report is identically zero and is left
 % to the caller to fill in as such.
 StartN = zeros(sn.nstations, R);
-Ttot = t(end) - t(1);
+Ttot = t(end) - t(1); % startCount is tallied over the whole run, so is its time
 if Ttot > 0
     for ist = 1:sn.nstations
         ind = sn.stationToNode(ist);
@@ -301,7 +309,7 @@ n = 1;
 while n <= samples
     [dt, kfire] = min(tau);
     kfires(n) = kfire;
-    if isinf(dt), line_error(mfilename,'Deadlock. Quitting nrm method.'); end
+    if isinf(dt), line_error('LINE:numerical:Deadlock', mfilename,'Deadlock. Quitting nrm method.'); end
 
     t  = t + dt;
 

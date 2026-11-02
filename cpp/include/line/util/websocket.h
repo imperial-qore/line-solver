@@ -51,9 +51,9 @@ namespace line {
 namespace ws {
 
 /** Transport-level failure: the port is taken, the peer vanished, a bad frame. */
-class WsError : public Error {
+class WsError : public ExternalError {
   public:
-    explicit WsError(const std::string& what) : Error(what) {}
+    explicit WsError(const std::string& what) : ExternalError(ErrorKind{"WebSocket"}, what) {}
 };
 
 namespace detail {

@@ -104,7 +104,6 @@ public class NetworkBoundsTable extends AvgTable {
     /**
      * Sets the job class names, one per row.
      *
-     * @param classNames the class names
      */
     public void setClassNames(List<String> classNames) {
         this.classNames = classNames;
@@ -122,7 +121,6 @@ public class NetworkBoundsTable extends AvgTable {
     /**
      * Sets the station names, one per row.
      *
-     * @param stationNames the station names
      */
     public void setStationNames(List<String> stationNames) {
         this.stationNames = stationNames;

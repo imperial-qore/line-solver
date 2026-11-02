@@ -79,7 +79,7 @@ if isstring(metric)
 end
 group = SolverAUTO.metricGroupOf(metric);
 if isempty(group) && ~isempty(metric) && ~any(strcmpi(metric,{'any','all'}))
-    line_error(mfilename, sprintf(['''%s'' names no measure. Pass a group (%s) ' ...
+    line_error('LINE:input:Argument', mfilename, sprintf(['''%s'' names no measure. Pass a group (%s) ' ...
         'or the accessor that returns it, e.g. ''getCdfRespT''.'], ...
         metric, strjoin(SolverAUTO.metricGroups(), ', ')));
 end
@@ -141,6 +141,8 @@ for f = 1:length(families)
     famFeatureReason = featureReason(probe, self.model);
     for m = 1:length(declared)
         name = declared{m};
+        % MLMC has a dedicated reward-estimation getter, outside AUTO's metric catalog.
+        if strcmp(family,'ssa') && strcmp(name,'mlmc'), continue; end
         if length(name) > length(family) && strncmp(name, [family,'.'], length(family)+1)
             % A spelling already qualified with its own family. SolverFLD
             % declares both 'dae' and 'fld.dae' so that its own gate takes

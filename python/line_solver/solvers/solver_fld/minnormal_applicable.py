@@ -87,7 +87,7 @@ def fluid_minnormal_applicable(sn, options) -> Tuple[bool, str]:
 
     # the Lyapunov solve is cubic in the phase-resolved state, so the same cap
     # MinNormalSolver enforces decides selection rather than being hit later
-    maxstate = getattr(options, 'moment_maxstate', None) or 200
+    maxstate = moment_maxstate(options)
     nstate = int(phases.sum())
     if nstate > maxstate:
         return False, ('the phase-resolved state has %d coordinates, above the '
@@ -102,3 +102,12 @@ def fluid_minnormal_applicable(sn, options) -> Tuple[bool, str]:
             return False, 'options.config.nhpp_sched makes the drift time-varying'
 
     return True, ''
+
+
+def moment_maxstate(options) -> int:
+    """The moment-closure state cap: options.config['moment_maxstate'] as in MATLAB, else the attribute, else 200."""
+    cfg = getattr(options, 'config', None)
+    val = cfg.get('moment_maxstate') if isinstance(cfg, dict) else None
+    if val is None:
+        val = getattr(options, 'moment_maxstate', None)
+    return int(val) if val else 200

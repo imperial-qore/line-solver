@@ -88,50 +88,50 @@ namespace tag_detail {
 template <class T>
 void tag_chain_check(const NetworkStruct<T>& sn) {
     if (!sn.nodeparam.empty())
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Cache"},
             "tag_chain: the model has a Cache node, whose item access costs and hit/miss routing "
             "are indexed by class; a tagged twin of a read class has no entry in them");
     if (!sn.transparam.empty())
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Transition"},
             "tag_chain: the model has a Transition (SPN) node, whose enabling and firing arcs are "
             "indexed by class and mode; the transform has no rule for the tagged twin's arcs");
     if (sn.has_fork() || !sn.fj.empty())
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Fork"},
             "tag_chain: the model has a Fork/Join, where the tagged job becomes several sibling "
             "tasks and the response time is no longer the passage of one job");
     if (!sn.regions.empty())
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Region"},
             "tag_chain: the model has a finite capacity region, whose per-class caps and drop "
             "rules are declared over the original class set and cannot be widened");
     if (!sn.retrialparam.empty())
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Retrial"},
             "tag_chain: the model has a retrial station, whose orbit process is declared per "
             "class");
     if (!sn.pollingparam.empty())
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"SchedStrategy_POLLING"},
             "tag_chain: the model has a polling station, whose switchover walks are declared per "
             "buffer, one buffer per class");
     if (!sn.pasparam.empty())
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"SchedStrategy_PAS"},
             "tag_chain: the model has a pass-and-swap / order-independent station, whose service "
             "rate function and swap graph are indexed by class");
     for (std::size_t r = 0; r < sn.issignal.size(); ++r)
         if (sn.issignal[r])
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Signal"},
                 "tag_chain: the model has a G-network signal class, which can annihilate the "
                 "tagged job without a departure and leaves its passage undefined");
     for (std::size_t r = 0; r < sn.syncreply.size(); ++r)
         if (sn.syncreply[r] != 0)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"SyncCall"},
                 "tag_chain: the model has synchronous call/reply blocking, whose reply class is "
                 "declared per calling class and has no tagged twin");
     for (std::size_t i = 0; i < sn.stations.size(); ++i) {
         if (sn.stations[i].cdscaling || sn.stations[i].jdscaling)
-            throw UnsupportedError("tag_chain: station '" + sn.stations[i].name +
+            throw UnsupportedError(ErrorKind{"ClassDependence"}, "tag_chain: station '" + sn.stations[i].name +
                                    "' is class dependent; its scaling is a function of the "
                                    "per-class population vector, whose width the tagging changes");
         if (sn.stations[i].svc_rate_fun)
-            throw UnsupportedError("tag_chain: station '" + sn.stations[i].name +
+            throw UnsupportedError(ErrorKind{"SchedStrategy_OI"}, "tag_chain: station '" + sn.stations[i].name +
                                    "' carries a service rate function over ordered class lists, "
                                    "which has no value at the tagged twin");
     }
@@ -162,7 +162,7 @@ TaggedChain<T> tag_chain(const NetworkStruct<T>& sn, std::size_t chain, std::siz
     if (!member) throw InputError("tag_chain: the class to tag does not belong to the given chain");
     for (std::size_t a = 0; a < ic.size(); ++a)
         if (!std::isfinite(sn.classes[ic[a] - 1].population))
-            throw UnsupportedError("tag_chain: class '" + sn.classes[ic[a] - 1].name +
+            throw UnsupportedError(ErrorKind{"OpenClass"}, "tag_chain: class '" + sn.classes[ic[a] - 1].name +
                                    "' of the chain to tag is open; tagging moves one job out of a "
                                    "finite population and an open chain has none");
     if (sn.classes[jobclass - 1].population < 1.0)

@@ -437,7 +437,7 @@ def mmap_scale(D0: np.ndarray, D_list: List[np.ndarray],
         for k in range(m):
             try:
                 lambdas[k] = map_lambda(D0, D_list[k])
-            except:
+            except (ValueError, np.linalg.LinAlgError):  # singular D0: neutral starting rate
                 lambdas[k] = 1.0
 
         # Initial scaling factors
@@ -475,7 +475,7 @@ def mmap_scale(D0: np.ndarray, D_list: List[np.ndarray],
                     if lambdas_new[k] > 0:
                         x[k] = x[k] * (1.0 / M_vec[k]) / lambdas_new[k]
                     x[k] = np.clip(x[k], 1e-6, 1e6)
-            except:
+            except (ValueError, np.linalg.LinAlgError):  # scaled D0 went singular: keep the last scaling
                 break
 
         # Final scaling
@@ -557,9 +557,14 @@ def mmap_compress(D0: np.ndarray, D_list: List[np.ndarray],
         D0: Hidden transition matrix
         D_list: [D1, D11, ..., D1C], the aggregate followed by the per-class
             marking matrices
-        method: Compression method. Options:
+        method: Compression method (same strings as mmap_compress.m). Options:
                 - "default", "mixture", "mixture.order1": order-1 mixture fitting
-                - "exponential": Fit to single-state Poisson
+                - "mixture.order2": order-2 mixture (mmap_mixture_fit_mmap)
+                - "mamap2": MAMAP(2,m) fit (mamap2m_fit_mmap)
+                - "mamap2.fb": MAMAP(2,m) forward/backward fit (mamap2m_fit_gamma_fb_mmap)
+                - "m3pp.approx_cov", "m3pp.approx_ag", "m3pp.exact_delta",
+                  "m3pp.approx_delta": M3PP(2,m) count fits (m3pp2m_fitc_theoretical)
+                - "exponential": Fit to single-state Poisson (Python-only extra)
         target_order: If given, skip compression when the MMAP order is already
                 at most this value. There is no implicit size guard: the
                 order-1 mixture is a lossy approximation with a contract (see
@@ -578,11 +583,118 @@ def mmap_compress(D0: np.ndarray, D_list: List[np.ndarray],
         return D0.copy(), [D.copy() for D in D_list]
 
     if method in ["default", "mixture", "mixture.order1"]:
-        return _compress_mixture_order1(D0, D_list)
+        D0c, D_list_c = _compress_mixture_order1(D0, D_list)
+    elif method == "mixture.order2":
+        res = mmap_mixture_fit_mmap([D0] + list(D_list))
+        D0c, D_list_c = res[0], list(res[1:])
+    elif method == "mamap2":
+        from line_solver.lib.m3a.mamap2m import mamap2m_fit_mmap
+        D0n, D_list_n = mmap_normalize(D0, D_list)
+        res = mamap2m_fit_mmap([D0n] + list(D_list_n))
+        D0c, D_list_c = res[0], list(res[1:])
+    elif method == "mamap2.fb":
+        from line_solver.lib.m3a.mamap2m import mamap2m_fit_gamma_fb_mmap
+        D0n, D_list_n = mmap_normalize(D0, D_list)
+        res = mamap2m_fit_gamma_fb_mmap([D0n] + list(D_list_n))
+        D0c, D_list_c = res[0], list(res[1:])
+    elif method in ["m3pp.approx_cov", "m3pp.approx_ag", "m3pp.exact_delta", "m3pp.approx_delta"]:
+        from line_solver.lib.m3a.m3pp import m3pp2m_fitc_theoretical
+        res = m3pp2m_fitc_theoretical([D0] + list(D_list), method[len("m3pp."):], 1, 1e6)
+        D0c, D_list_c = res[0], list(res[1:])
     elif method == "exponential":
-        return _compress_exponential(D0, D_list)
+        D0c, D_list_c = _compress_exponential(D0, D_list)
     else:
         raise ValueError(f"Unknown compression method: {method}")
+
+    # MATLAB: MMAP = mmap_normalize(MMAP) for every method
+    return mmap_normalize(D0c, D_list_c)
+
+
+def mmap_mixture_fit(P2: np.ndarray, M1: np.ndarray, M2: np.ndarray,
+                     M3: np.ndarray) -> Tuple[List[np.ndarray], List[List[List[np.ndarray]]]]:
+    """
+    Fit an MMAP with m classes using a mixture of m^2 APH(2) distributions, one
+    per (last class i, next class j) pair. Port of m3a mmap_mixture_fit.m.
+
+    Args:
+        P2: two-step class transition probabilities (mmap_sigma2), m x m x m
+        M1, M2, M3: m x m matrices of cross moments of order 1, 2, 3
+
+    Returns:
+        Tuple (MMAP, PHs): the fitted MMAP as [D0, D1, D11, ..., D1m] and the
+        m x m nested list of fitted PH distributions (each as [D0, D1]).
+    """
+    from .aph2_fitting import aph2_fit
+
+    M1 = np.asarray(M1, dtype=np.float64)
+    M2 = np.asarray(M2, dtype=np.float64)
+    M3 = np.asarray(M3, dtype=np.float64)
+    P2 = np.asarray(P2, dtype=np.float64)
+    m = M1.shape[0]
+
+    PHs = [[None] * m for _ in range(m)]
+    for i in range(m):
+        for j in range(m):
+            # approximate fitting of second and third moments
+            PHs[i][j] = aph2_fit(M1[i, j], M2[i, j], M3[i, j])
+
+    n = 2 * m * m
+    D0 = np.zeros((n, n))
+    D1 = np.zeros((n, n))
+    Dc = [np.zeros((n, n)) for _ in range(m)]
+    k = 0
+    for i in range(m):
+        for j in range(m):
+            D0[2 * k:2 * k + 2, 2 * k:2 * k + 2] = np.asarray(PHs[i][j][0], dtype=np.float64)
+            k += 1
+    k1 = 0
+    for i1 in range(m):
+        for j1 in range(m):
+            k2 = 0
+            for i2 in range(m):
+                for j2 in range(m):
+                    if j1 == i2:
+                        PH0 = np.asarray(PHs[i1][j1][0], dtype=np.float64)
+                        pie2 = map_pie(np.asarray(PHs[i2][j2][0], dtype=np.float64),
+                                       np.asarray(PHs[i2][j2][1], dtype=np.float64))
+                        Q = np.outer((-PH0) @ np.ones(2), np.asarray(pie2).flatten())
+                        p = P2[i1, i2, j2] / np.sum(P2[i1, i2, :])
+                    else:
+                        Q = np.zeros((2, 2))
+                        p = 0.0
+                    D1[2 * k1:2 * k1 + 2, 2 * k2:2 * k2 + 2] = p * Q
+                    Dc[j1][2 * k1:2 * k1 + 2, 2 * k2:2 * k2 + 2] = p * Q
+                    k2 += 1
+            k1 += 1
+
+    # normalize diagonal (all 2*m^2 rows; mmap_compress normalizes again anyway)
+    for i in range(n):
+        D0[i, i] = 0.0
+        D0[i, i] = -(np.sum(D0[i, :]) + np.sum(D1[i, :]))
+
+    return [D0, D1] + Dc, PHs
+
+
+def mmap_mixture_fit_mmap(mmap: List[np.ndarray]) -> List[np.ndarray]:
+    """
+    Fit an MMAP with a mixture of m^2 PH distributions conditioned on the
+    (last, next) class pair. Port of m3a mmap_mixture_fit_mmap.m.
+
+    Args:
+        mmap: the MMAP as [D0, D1, D11, ..., D1m]
+
+    Returns:
+        The fitted MMAP as [D0, D1, D11, ..., D1m].
+    """
+    mmap = [np.asarray(D, dtype=np.float64) for D in mmap]
+    # two-step transition probabilities
+    P2 = mmap_sigma2(mmap)
+    # cross moments of order 1, 2 and 3
+    M1 = mmap_cross_moment(mmap, 1)
+    M2 = mmap_cross_moment(mmap, 2)
+    M3 = mmap_cross_moment(mmap, 3)
+    MMAP, _ = mmap_mixture_fit(P2, M1, M2, M3)
+    return MMAP
 
 
 def _compress_mixture_order1(D0: np.ndarray,
@@ -1788,9 +1900,8 @@ def mmap_cross_moment(mmap: List[np.ndarray], k: int) -> np.ndarray:
     TG = np.zeros(C)
 
     # Compute steady-state
-    D1_total = np.zeros_like(D0)
-    for k_idx in range(1, len(mmap)):
-        D1_total = D1_total + np.asarray(mmap[k_idx], dtype=np.float64)
+    # mmap[1] IS the aggregate D1 (= sum_c mmap[2+c]); summing mmap[1:] double-counts it.
+    D1_total = np.asarray(mmap[1], dtype=np.float64)
 
     pie = map_pie(D0, D1_total)
     D0_inv = np.linalg.inv(-D0)

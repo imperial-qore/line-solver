@@ -187,7 +187,7 @@ inline FluidDaeConstraints fluid_dae_constraints(const qn::NetworkStruct<T>& sn,
 
         for (std::size_t k = 0; k < K && k < R.rule.size(); ++k)
             if (R.rule[k] != lang::DropStrategy::WAITQ)
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Region"},
                     "fluid_dae_constraints: region " + std::to_string(f + 1) +
                     " applies a drop rule other than a waiting queue to class " +
                     std::to_string(k + 1) +
@@ -195,7 +195,7 @@ inline FluidDaeConstraints fluid_dae_constraints(const qn::NetworkStruct<T>& sn,
                     "flow, which is what an algebraic equation on this drift can express.");
         for (std::size_t k = 0; k < K && k < R.weight.size(); ++k)
             if (std::fabs(static_cast<double>(R.weight[k]) - 1.0) > 1e-12)
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Region"},
                     "fluid_dae_constraints: region " + std::to_string(f + 1) +
                     " sets per-class admission weights, which decide WHICH blocked class enters "
                     "when capacity frees up. The throttle carries no such priority and would "
@@ -430,7 +430,7 @@ inline FluidDaeConstraints fluid_dae_constraints(const qn::NetworkStruct<T>& sn,
             if (!weighs) continue;
             const lang::DropStrategy rule = sn.droprule[i][k];
             if (rule != lang::DropStrategy::WAITQ && rule != lang::DropStrategy::DROP)
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"FiniteCapacity"},
                     "fluid_dae_constraints: station " + std::to_string(i + 1) +
                     " applies a blocking or retrial rule to class " + std::to_string(k + 1) +
                     ", and its buffer binds. Only a waiting queue or a drop is a constraint on "
@@ -512,7 +512,7 @@ inline FluidDaeGates fluid_dae_gates(const qn::NetworkStruct<T>& sn, const Fluid
             g.held[c][e] = !isopen;
         }
         if (!any)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Model"},
                 "fluid_dae_gates: no event increases " + con.label[c] +
                 ", so the cap can never be approached and there is no admission flow for the "
                 "constraint to throttle. This is a malformed limit rather than a solvable one.");
@@ -1668,7 +1668,7 @@ inline std::vector<std::vector<double> > fluid_dae_integrate(
             if (taken) continue;
             if (x0[s] > bestv) { bestv = x0[s]; best = s; }
         }
-        if (best == n) throw NumericError("fluid_dae_integrate: a chain has no free coordinate");
+        if (best == n) throw NumericError(ErrorKind{"Degenerate"}, "fluid_dae_integrate: a chain has no free coordinate");
         S.alg_row.push_back(best);
     }
     if (grid.empty()) throw InputError("fluid_dae_integrate: the output grid is empty");
@@ -1727,13 +1727,13 @@ inline std::vector<std::vector<double> > fluid_dae_integrate(
     detail::fluid_dae_active() = nullptr;
 
     if (idid != 1)
-        throw NumericError("fluid_dae_integrate: RODAS returned idid=" + std::to_string(idid));
+        throw NumericError(ErrorKind{"NonConvergence"}, "fluid_dae_integrate: RODAS returned idid=" + std::to_string(idid));
     // The horizon itself is filled from `y` rather than from the interpolant:
     // RODAS lands exactly on XEND, and the last accepted step's dense output is
     // evaluated at its own right endpoint, where the two agree to rounding.
     if (S.out.size() + 1 == grid.size()) S.out.push_back(std::vector<double>(y.begin(), y.end()));
     if (S.out.size() != grid.size())
-        throw NumericError("fluid_dae_integrate: RODAS reported " + std::to_string(S.out.size()) +
+        throw NumericError(ErrorKind{"NonConvergence"}, "fluid_dae_integrate: RODAS reported " + std::to_string(S.out.size()) +
                            " of the " + std::to_string(grid.size()) + " requested output points");
     S.out.back().assign(y.begin(), y.end());
     return S.out;
@@ -1966,7 +1966,7 @@ inline std::vector<std::vector<double> > fluid_dae_integrate_hybrid(
             if (x0[s] > bestv) { bestv = x0[s]; best = s; }
         }
         if (best == n)
-            throw NumericError("fluid_dae_integrate_hybrid: a chain has no free coordinate");
+            throw NumericError(ErrorKind{"Degenerate"}, "fluid_dae_integrate_hybrid: a chain has no free coordinate");
         S.alg_row.push_back(best);
     }
     if (grid.empty()) throw InputError("fluid_dae_integrate_hybrid: the output grid is empty");
@@ -2017,7 +2017,7 @@ inline std::vector<std::vector<double> > fluid_dae_integrate_hybrid(
         }
         detail::fluid_dae_active() = nullptr;
         if (idid != 1 && idid != 2 && S.hit < 0)
-            throw NumericError("fluid_dae_integrate_hybrid: RODAS returned idid=" +
+            throw NumericError(ErrorKind{"NonConvergence"}, "fluid_dae_integrate_hybrid: RODAS returned idid=" +
                                std::to_string(static_cast<long>(idid)));
         if (S.hit < 0) break;   // the horizon was reached with this set binding
 
@@ -2159,7 +2159,7 @@ FluidSolution solver_fluid_dae(const qn::NetworkStruct<T>& sn, const FluidOption
     const std::size_t K = M ? terms.class_block[0].size() : 0;
 
     if (n > dopt.maxstate)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"StateSpace"},
             "solver_fluid_dae: the dae method solves a " + std::to_string(n) +
             "-unknown algebraic system with a finite-difference Jacobian, above the limit of " +
             std::to_string(dopt.maxstate) +
@@ -2172,7 +2172,7 @@ FluidSolution solver_fluid_dae(const qn::NetworkStruct<T>& sn, const FluidOption
     for (std::size_t i = 0; i < M; ++i)
         if (terms.sys.sched[i] == lang::SchedStrategy::DPS ||
             terms.sys.sched[i] == lang::SchedStrategy::GPS)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"SchedStrategy_DPS"},
                 "solver_fluid_dae: the dae method closes on the per-station variance only, and "
                 "DPS/GPS close on the covariance between their class coordinates. Use "
                 "options.method='minnormal'.");
@@ -2195,7 +2195,7 @@ FluidSolution solver_fluid_dae(const qn::NetworkStruct<T>& sn, const FluidOption
             double acc = 0.0;
             for (std::size_t s = 0; s < n; ++s) acc += cons.C(c, s) * terms.D(s, e);
             if (std::fabs(acc) > 1e-7)
-                throw NumericError(
+                throw NumericError(ErrorKind{"Degenerate"},
                     "solver_fluid_dae: the event set does not conserve a closed chain");
         }
 
@@ -2360,7 +2360,7 @@ FluidSolution solver_fluid_dae(const qn::NetworkStruct<T>& sn, const FluidOption
             }
             if (seeded_from_failure || cand.empty()) {
                 if (nohyp_typed) throw FluidNonHyperbolicError(nohyp_what);
-                throw NumericError(nohyp_what);
+                throw NumericError(ErrorKind{"NonConvergence"}, nohyp_what);
             }
             for (std::size_t ci = 0; ci < cand.size(); ++ci) {
                 const std::size_t c = cand[ci];
@@ -2389,7 +2389,7 @@ FluidSolution solver_fluid_dae(const qn::NetworkStruct<T>& sn, const FluidOption
             seeded_from_failure = true;
             continue;
         }
-        if (!solved) throw NumericError("solver_fluid_dae: the closure could not be evaluated");
+        if (!solved) throw NumericError(ErrorKind{"Degenerate"}, "solver_fluid_dae: the closure could not be evaluated");
         xcur.assign(u.begin(), u.begin() + n);
         sgv.assign(u.begin() + n, u.begin() + n + stg.n);
         for (std::size_t j = 0; j < sysd.cidx.size(); ++j)
@@ -2466,7 +2466,7 @@ FluidSolution solver_fluid_dae(const qn::NetworkStruct<T>& sn, const FluidOption
         // point beside a warning naming the caps it exceeds. Returning a
         // cap-violating point silently is the one option none of them takes.
         if (!best_feasible)
-            throw NumericError(
+            throw NumericError(ErrorKind{"Infeasible"},
                 "solver_fluid_dae: no fixed point of the closure satisfies every cap. The closure "
                 "wants more jobs there than the cap allows and no admission multiplier holds it. "
                 "Use SolverCTMC, SolverJMT, SolverSSA or SolverLDES for this model.");

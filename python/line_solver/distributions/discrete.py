@@ -7,10 +7,21 @@ Poisson, geometric, binomial, and other common distributions.
 
 from typing import Optional, Tuple, Union
 import numpy as np
-from scipy import stats
 from scipy.special import factorial
 
+
+class _LazyStats:
+    def __getattr__(self, name):
+        from scipy import stats as _scipy_stats
+        globals()['stats'] = _scipy_stats
+        return getattr(_scipy_stats, name)
+
+
+stats = _LazyStats()
+
 from .base import DiscreteDistribution
+from line_solver.api.io.errors import LineInputError
+
 
 
 class Poisson(DiscreteDistribution):
@@ -80,8 +91,9 @@ class Geometric(DiscreteDistribution):
     """
     Geometric distribution.
 
-    The geometric distribution models the number of failures before
-    the first success in a sequence of Bernoulli trials.
+    The geometric distribution models the number of trials up to and
+    including the first success in a sequence of Bernoulli trials, so its
+    support is {1, 2, ...}.
 
     Args:
         p: Probability of success on each trial (0 < p <= 1).
@@ -659,12 +671,13 @@ class EmpiricalCdf(DiscreteDistribution):
     """
     Empirical distribution from CDF data.
 
-    Creates a distribution from specified CDF points (values and
-    cumulative probabilities).
+    The law is piecewise linear through the points (x_i, F_i), with an atom of
+    mass F_1 at x_1, matching MATLAB, the JAR and C++ (see
+    _kb/07-cross-language-parity.md, EmpiricalCDF semantics).
 
     Args:
-        values: Sorted array of values.
-        cdf: Cumulative probabilities at each value (must end with 1.0).
+        values: Nondecreasing support points x_i.
+        cdf: Cumulative probabilities F_i in [0, 1], nondecreasing, ending at 1.
     """
 
     def __init__(self, values: Union[list, np.ndarray],
@@ -673,22 +686,25 @@ class EmpiricalCdf(DiscreteDistribution):
         # see _kb/07-cross-language-parity.md (EmpiricalCdf naming) for rationale
         self._name = 'EmpiricalCdf'
 
-        self._values = np.array(values, dtype=float)
-        self._cdf = np.array(cdf, dtype=float)
-
-        if len(self._values) != len(self._cdf):
-            raise ValueError("values and cdf must have the same length")
-
-        # Verify CDF is monotonically increasing
-        if not np.all(np.diff(self._cdf) >= -1e-10):
-            raise ValueError("CDF must be monotonically non-decreasing")
-
-        # Normalize CDF to end at 1.0
-        if self._cdf[-1] > 0:
-            self._cdf = self._cdf / self._cdf[-1]
-
-        # Compute PMF from CDF
-        self._probs = np.diff(np.concatenate([[0], self._cdf]))
+        x = np.asarray(values, dtype=float).ravel()
+        F = np.asarray(cdf, dtype=float).ravel()
+        if len(x) != len(F):
+            raise LineInputError("EmpiricalCdf: values and cdf must have the same length")
+        if len(x) == 0:
+            raise LineInputError("EmpiricalCdf: at least one point is required")
+        # Sort by (F, x) and drop duplicate rows, as MATLAB unique(...,'rows') does.
+        rows = np.unique(np.column_stack([F, x]), axis=0)
+        F, x = rows[:, 0], rows[:, 1]
+        tol = 1e-8
+        if np.any(F < 0) or np.any(F > 1 + tol):
+            raise LineInputError("EmpiricalCdf: cdf values must lie in [0, 1]; "
+                                 "the call is EmpiricalCdf(values, cdf)")
+        if np.any(np.diff(x) < 0):
+            raise LineInputError("EmpiricalCdf: values must be nondecreasing in the cdf")
+        if abs(F[-1] - 1.0) > tol:
+            raise LineInputError("EmpiricalCdf: the last cdf value must be 1")
+        self._values = x
+        self._cdf = F
 
     @property
     def values(self) -> np.ndarray:
@@ -700,40 +716,70 @@ class EmpiricalCdf(DiscreteDistribution):
         """Get the CDF values."""
         return self._cdf.copy()
 
+    def _raw_moment(self, k: int) -> float:
+        """E[X^k]: the atom F_1 x_1^k plus the midpoint rule over each linear segment."""
+        x, F = self._values, self._cdf
+        mid = (x[1:] + x[:-1]) / 2.0
+        return float(F[0] * x[0] ** k + np.sum(np.diff(F) * mid ** k))
+
     def getMean(self) -> float:
         """Get the mean."""
-        return float(np.sum(self._values * self._probs))
+        return self._raw_moment(1)
 
     def getVar(self) -> float:
         """Get the variance."""
-        mean = self.getMean()
-        return float(np.sum(self._probs * (self._values - mean) ** 2))
+        m1 = self._raw_moment(1)
+        return self._raw_moment(2) - m1 ** 2
+
+    def getMoments(self):
+        """Return (m1, m2, m3, scv, skew)."""
+        m1, m2, m3 = self._raw_moment(1), self._raw_moment(2), self._raw_moment(3)
+        var = m2 - m1 ** 2
+        scv = var / m1 ** 2 if m1 != 0 else float('inf')
+        skew = (m3 - 3 * m1 * var - m1 ** 3) / var ** 1.5 if var > 0 else 0.0
+        return m1, m2, m3, scv, skew
 
     def getSupport(self) -> Tuple[float, float]:
         """Get the support [min, max]."""
         return (float(self._values[0]), float(self._values[-1]))
 
     def evalPMF(self, x: float) -> float:
-        """Evaluate the PMF at point x."""
-        idx = np.where(np.isclose(self._values, x))[0]
-        if len(idx) == 0:
-            return 0.0
-        return float(self._probs[idx[0]])
+        """Probability mass at x: only the atom F_1 at x_1 carries mass."""
+        return float(self._cdf[0]) if np.isclose(x, self._values[0]) else 0.0
 
     def evalCDF(self, x: float) -> float:
-        """Evaluate the CDF at point x."""
-        if x < self._values[0]:
+        """Evaluate the CDF at point x by linear interpolation."""
+        xs, F = self._values, self._cdf
+        if x < xs[0]:
             return 0.0
-        idx = np.searchsorted(self._values, x, side='right') - 1
-        return float(self._cdf[min(idx, len(self._cdf) - 1)])
+        if x >= xs[-1]:
+            return 1.0
+        i = int(np.searchsorted(xs, x, side='right')) - 1
+        if xs[i + 1] == xs[i]:
+            return float(F[i + 1])
+        return float(F[i] + (F[i + 1] - F[i]) * (x - xs[i]) / (xs[i + 1] - xs[i]))
+
+    def evalLST(self, s: float) -> float:
+        """Laplace-Stieltjes transform, consistent with the midpoint moments."""
+        x, F = self._values, self._cdf
+        mid = (x[1:] + x[:-1]) / 2.0
+        return float(F[0] * np.exp(-s * x[0]) + np.sum(np.diff(F) * np.exp(-s * mid)))
 
     def sample(self, n: int = 1, rng: Optional[np.random.Generator] = None) -> np.ndarray:
-        """Generate random samples using inverse transform."""
+        """Generate random samples by inverting the piecewise-linear CDF."""
         if rng is None:
             rng = np.random.default_rng()
         u = rng.random(size=n)
-        indices = np.searchsorted(self._cdf, u)
-        return self._values[np.minimum(indices, len(self._values) - 1)]
+        xs, F = self._values, self._cdf
+        out = np.empty(n)
+        i = np.searchsorted(F, u, side='left')
+        atom = i == 0
+        out[atom] = xs[0]
+        j = np.minimum(i[~atom], len(F) - 1)
+        dF = F[j] - F[j - 1]
+        w = np.where(dF > 0, (u[~atom] - F[j - 1]) / np.where(dF > 0, dF, 1.0), 1.0)
+        out[~atom] = xs[j - 1] + w * (xs[j] - xs[j - 1])
+        return out
 
 
 # see _kb/07-cross-language-parity.md (EmpiricalCdf naming) for rationale
@@ -886,7 +932,7 @@ class Replayer(DiscreteDistribution):
         from ..api.infer import infer_nhpp_ks
         ia = np.asarray(self.trace, dtype=float).ravel()
         if ia.size < 2:
-            raise RuntimeError('the trace needs at least two inter-arrival times to test')
+            raise LineInputError('the trace needs at least two inter-arrival times to test', error_id='LINE:input:Argument')
         epochs = np.cumsum(ia)
         return infer_nhpp_ks(epochs, float(epochs[-1]), **kwargs)
 
@@ -956,7 +1002,7 @@ class Replayer(DiscreteDistribution):
             alpha = np.asarray(alpha).flatten()
             T = np.asarray(T)
             return APH(alpha, T)
-        except Exception:
+        except (ValueError, ArithmeticError):
             # Fall back to 2-moment matching if 3-moment fails
             return APH(mean=mean, scv=scv)
 
@@ -1064,7 +1110,7 @@ class Replayer(DiscreteDistribution):
                         if i < n - 1:
                             A[i, i + 1] = mu.real
                     return (alpha, A)
-        raise Exception("No APH found for the given 3 moments!")
+        raise ValueError("No APH found for the given 3 moments!")
 
 
 class Trace(Replayer):

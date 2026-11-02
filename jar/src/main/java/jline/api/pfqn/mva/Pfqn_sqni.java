@@ -53,8 +53,8 @@ public final class Pfqn_sqni {
         int queueIdx = 0;
         int C = L.length();
         double Nt = N.elementSum();
-        Matrix Q = new Matrix(2, C);
-        Matrix U = new Matrix(2, C);
+        Matrix Q = new Matrix(1, C);
+        Matrix U = new Matrix(1, C);
         Matrix X = new Matrix(1, C);
 
         if (Nt <= 0) {
@@ -120,9 +120,12 @@ public final class Pfqn_sqni {
                 if (Lr == 0.0) {
                     Xr = Nr / Zr;
                 } else {
-                    double sqrtTerm = Math.sqrt(Br * Br - 2 * Br * Lr * Nt - 2 * Br * Zr
-                            + Lr * Lr * Nt * Nt + 2 * Lr * Nt * Zr - 4 * Nr * Lr * Zr + Zr * Zr);
-                    Xr = (Zr - sqrtTerm - Br + Lr * Nt) / (2 * Lr * Zr);
+                    double discriminant = Br * Br - 2 * Br * Lr * Nt - 2 * Br * Zr
+                            + Lr * Lr * Nt * Nt + 2 * Lr * Nt * Zr - 4 * Nr * Lr * Zr + Zr * Zr;
+                    if (discriminant < 0) {
+                        discriminant = 0;
+                    }
+                    Xr = (Zr - Math.sqrt(discriminant) - Br + Lr * Nt) / (2 * Lr * Zr);
                 }
 
                 X.set(0, r, Xr);

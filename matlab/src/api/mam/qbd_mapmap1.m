@@ -8,7 +8,7 @@
  % @brief Analyzes MAP/MAP/1 queue using Quasi-Birth-Death process
  %
  % @details
- % This function solves a MAP/MAP/1 queue using QBD (Quasi-Birth-Death)
+ % Solves a MAP/MAP/1 queue using QBD (Quasi-Birth-Death)
  % methods, computing throughput, queue length, utilization, and other
  % performance metrics.
  %

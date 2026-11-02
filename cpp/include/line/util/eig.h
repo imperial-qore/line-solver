@@ -59,7 +59,7 @@ namespace line {
 inline std::vector<std::complex<double>> eig_values(const Matrix<double>& A) {
 #ifndef LINE_MP_HAVE_LAPACK
     (void)A;
-    throw UnsupportedError(
+    throw ExternalError(ErrorKind{"LAPACK"},
         "eig_values requires LAPACK: reconfigure with -DLINE_MP_USE_LAPACK=ON and liblapack "
         "available");
 #else
@@ -80,12 +80,12 @@ inline std::vector<std::complex<double>> eig_values(const Matrix<double>& A) {
     const int one = 1;
     dgeev_("N", "N", &ni, a.data(), &ni, wr.data(), wi.data(), &vdummy, &one, &vdummy, &one, &wopt,
            &lwork, &info);
-    if (info != 0) throw NumericError("eig_values: LAPACK workspace query failed");
+    if (info != 0) throw NumericError(ErrorKind{"Lapack"}, "eig_values: LAPACK workspace query failed");
     lwork = static_cast<int>(wopt);
     std::vector<double> work(static_cast<std::size_t>(lwork));
     dgeev_("N", "N", &ni, a.data(), &ni, wr.data(), wi.data(), &vdummy, &one, &vdummy, &one,
            work.data(), &lwork, &info);
-    if (info != 0) throw NumericError("eig_values: LAPACK dgeev failed to converge");
+    if (info != 0) throw NumericError(ErrorKind{"NonConvergence"}, "eig_values: LAPACK dgeev failed to converge");
 
     std::vector<std::complex<double>> out(n);
     for (std::size_t i = 0; i < n; ++i) out[i] = std::complex<double>(wr[i], wi[i]);
@@ -128,7 +128,7 @@ inline double subdominant_modulus(const Matrix<double>& A) {
 inline std::vector<double> svd_values(const Matrix<double>& A) {
 #ifndef LINE_MP_HAVE_LAPACK
     (void)A;
-    throw UnsupportedError(
+    throw ExternalError(ErrorKind{"LAPACK"},
         "svd_values requires LAPACK: reconfigure with -DLINE_MP_USE_LAPACK=ON and liblapack "
         "available");
 #else
@@ -147,12 +147,12 @@ inline std::vector<double> svd_values(const Matrix<double>& A) {
     const int one = 1;
     dgesvd_("N", "N", &mi, &nj, a.data(), &mi, s.data(), &udummy, &one, &vtdummy, &one, &wopt,
             &lwork, &info);
-    if (info != 0) throw NumericError("svd_values: LAPACK workspace query failed");
+    if (info != 0) throw NumericError(ErrorKind{"Lapack"}, "svd_values: LAPACK workspace query failed");
     lwork = static_cast<int>(wopt);
     std::vector<double> work(static_cast<std::size_t>(lwork));
     dgesvd_("N", "N", &mi, &nj, a.data(), &mi, s.data(), &udummy, &one, &vtdummy, &one, work.data(),
             &lwork, &info);
-    if (info != 0) throw NumericError("svd_values: LAPACK dgesvd failed to converge");
+    if (info != 0) throw NumericError(ErrorKind{"NonConvergence"}, "svd_values: LAPACK dgesvd failed to converge");
     return s;  // dgesvd returns them descending
 #endif
 }
@@ -182,7 +182,7 @@ struct RealSchur {
 inline RealSchur schur_decomposition(const Matrix<double>& A) {
 #ifndef LINE_MP_HAVE_LAPACK
     (void)A;
-    throw UnsupportedError(
+    throw ExternalError(ErrorKind{"LAPACK"},
         "schur_decomposition requires LAPACK: reconfigure with -DLINE_MP_USE_LAPACK=ON and "
         "liblapack available");
 #else
@@ -203,12 +203,12 @@ inline RealSchur schur_decomposition(const Matrix<double>& A) {
     double wopt = 0.0;
     dgees_("V", "N", nullptr, &ni, a.data(), &ni, &sdim, wr.data(), wi.data(), vs.data(), &ni,
            &wopt, &lwork, nullptr, &info);
-    if (info != 0) throw NumericError("schur_decomposition: LAPACK workspace query failed");
+    if (info != 0) throw NumericError(ErrorKind{"Lapack"}, "schur_decomposition: LAPACK workspace query failed");
     lwork = static_cast<int>(wopt);
     std::vector<double> work(static_cast<std::size_t>(lwork));
     dgees_("V", "N", nullptr, &ni, a.data(), &ni, &sdim, wr.data(), wi.data(), vs.data(), &ni,
            work.data(), &lwork, nullptr, &info);
-    if (info != 0) throw NumericError("schur_decomposition: LAPACK dgees failed to converge");
+    if (info != 0) throw NumericError(ErrorKind{"NonConvergence"}, "schur_decomposition: LAPACK dgees failed to converge");
 
     for (std::size_t i = 0; i < n; ++i)
         for (std::size_t j = 0; j < n; ++j) {
@@ -249,7 +249,7 @@ inline RealSchur schur_reorder(const RealSchur& s, const std::vector<double>& ke
 #ifndef LINE_MP_HAVE_LAPACK
     (void)s;
     (void)key;
-    throw UnsupportedError(
+    throw ExternalError(ErrorKind{"LAPACK"},
         "schur_reorder requires LAPACK: reconfigure with -DLINE_MP_USE_LAPACK=ON and liblapack "
         "available");
 #else
@@ -301,10 +301,10 @@ inline RealSchur schur_reorder(const RealSchur& s, const std::vector<double>& ke
             int info = 0;
             dtrexc_("V", &ni, t.data(), &ni, q.data(), &ni, &ifst, &ilst, work.data(), &info);
             if (info == 1)
-                throw NumericError(
+                throw NumericError(ErrorKind{"Singular"},
                     "schur_reorder: dtrexc could not separate two eigenvalues that are too close; "
                     "the requested ordering splits a 2 x 2 block");
-            if (info != 0) throw NumericError("schur_reorder: LAPACK dtrexc failed");
+            if (info != 0) throw NumericError(ErrorKind{"Lapack"}, "schur_reorder: LAPACK dtrexc failed");
             // Move the key with the block: erase it from its old position and
             // reinsert it at the new one, exactly as dtrexc permuted the rows.
             const std::vector<double> moved(k.begin() + static_cast<long>(best),

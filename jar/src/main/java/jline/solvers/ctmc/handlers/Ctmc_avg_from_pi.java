@@ -173,8 +173,9 @@ public final class Ctmc_avg_from_pi {
                     }
                 }
                 boolean[] signalLossy = CtmcSignalLossy.signalLossyClasses(sn, arvAtStation);
+                boolean[] reneging = CtmcSignalLossy.renegingClasses(sn, i);
                 for (int r = 0; r < K; r++) {
-                    canDropClass[r] = canDropClass[r] || signalLossy[r];
+                    canDropClass[r] = canDropClass[r] || signalLossy[r] || reneging[r];
                 }
                 SchedStrategy schedStrategy = schedid.get(sn.stations.get(i));
                 if (schedStrategy == SchedStrategy.INF) {

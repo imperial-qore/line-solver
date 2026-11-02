@@ -29,6 +29,16 @@ function con = fluid_petri_constraints(sn, terms)
 % ergodic (the M/M/1/K place) has no conserved quantity to lose in the first
 % place, since its arrivals already broke them.
 %
+% A FLUID PLACE HAS TWO BOUNDS, and the lower one is new. Its capacity B is a row
+% of the same kind, throttling the inflow legs (flows into it and positive
+% impulses) while it binds. Its EMPTY level is a row the token places never
+% needed: a token drain slows down with the marking through min(), so a place
+% empties asymptotically, but a fluid drain runs at its full rate down to zero.
+% The row -f <= 0 throttles the OUTFLOW legs (flows out of it and negative
+% impulses) while it binds -- an empty place supplies no more than its inflow,
+% and a firing is never blocked, only its withdrawal truncated. LOWER marks
+% those rows: their multiplier gates the negative part of the drift.
+%
 % Parameters:
 %   sn    - NetworkStruct
 %   terms - FLUID_PETRI_TERMS output
@@ -39,7 +49,11 @@ function con = fluid_petri_constraints(sn, terms)
 %           b     - (ncon x 1) right-hand sides
 %           label - one description per row
 %           cover - (ncon x nstate) logical, the coordinates the row caps, i.e.
-%                   the deposits its multiplier throttles
+%                   the deposits (or, for a LOWER row, the withdrawals) its
+%                   multiplier throttles
+%           lower - (ncon x 1) logical, true for the empty-level row of a fluid
+%                   place, whose multiplier gates the withdrawals
+%           fluid - (ncon x 1) logical, true for a bound of a fluid place
 %
 % See also SOLVER_FLUID_PETRI, FLUID_CAPACITY_CONSTRAINTS.
 
@@ -100,6 +114,29 @@ for c = 1:size(A,1)
     end
 end
 A = A(keep,:); b = b(keep); label = label(keep);
+lower = false(size(A,1),1);
+fluid = false(size(A,1),1);
 
-con = struct('A', A, 'b', b, 'label', {label}, 'cover', A > 0);
+for q = 1:terms.nf
+    slot = terms.fluidSlot(q);
+    ind = terms.fluidPlaces(q);
+    if isfinite(terms.fluidCap(q))
+        row = zeros(1, terms.nstate);
+        row(slot) = 1;
+        A(end+1,:) = row; %#ok<AGROW>
+        b(end+1,1) = terms.fluidCap(q); %#ok<AGROW>
+        label{end+1} = sprintf('fluid capacity %g of place %s', terms.fluidCap(q), sn.nodenames{ind}); %#ok<AGROW>
+        lower(end+1,1) = false; %#ok<AGROW>
+        fluid(end+1,1) = true; %#ok<AGROW>
+    end
+    row = zeros(1, terms.nstate);
+    row(slot) = -1;
+    A(end+1,:) = row; %#ok<AGROW>
+    b(end+1,1) = 0; %#ok<AGROW>
+    label{end+1} = sprintf('empty level of fluid place %s', sn.nodenames{ind}); %#ok<AGROW>
+    lower(end+1,1) = true; %#ok<AGROW>
+    fluid(end+1,1) = true; %#ok<AGROW>
+end
+
+con = struct('A', A, 'b', b, 'label', {label}, 'cover', A ~= 0, 'lower', lower, 'fluid', fluid);
 end

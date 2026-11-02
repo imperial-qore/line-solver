@@ -15,6 +15,7 @@ from typing import List, Tuple, Union
 
 # Import MAP functions from our native MAM module
 from ..mam import map_lambda, map_mean, map_moment, map_var
+from line_solver.api.io.errors import LineNumericalError, LineUnsupportedError, LineUnsupportedValueError, LineNumericalValueError
 
 
 def polling_qsys_exhaustive(
@@ -116,7 +117,7 @@ def polling_qsys_exhaustive(
 
     try:
         x = linalg.lstsq(A, B)[0]
-    except:
+    except linalg.LinAlgError:  # SVD did not converge
         x = np.zeros(n * n)
 
     # Compute waiting times
@@ -237,7 +238,7 @@ def polling_qsys_gated(
 
     try:
         x = linalg.lstsq(A, B)[0]
-    except:
+    except linalg.LinAlgError:  # SVD did not converge
         x = np.zeros(n * n)
 
     # Compute waiting times
@@ -318,6 +319,10 @@ def polling_qsys_1limited(
     sum_product = np.sum(lambda_arr * b2)
 
     for i in range(n):
+        # Queue i is stable while rho + lambda_i r < 1. Past the boundary the formula turns negative, but the wait diverges.
+        if 1 - rho - lambda_arr[i] * r <= 0:
+            W[i] = np.inf
+            continue
         W[i] = (1 - rho + rho1[i]) / (1 - rho - lambda_arr[i] * r)
         W[i] *= (1 - rho) / ((1 - rho) * rho + sum_of_squares)
         W[i] *= (rho / (2 * (1 - rho)) * sum_product +
@@ -382,10 +387,10 @@ def polling_qsys_decrementing(
                 _reldiff(b2[i], b2[0]) > tol or
                 _reldiff(r1[i], r1[0]) > tol or
                 _reldiff(delta2[i], delta2[0]) > tol):
-            raise ValueError(
+            raise LineUnsupportedValueError(
                 "MVA analysis for decrementing polling is only available for "
                 "symmetric systems (identical arrival, service and switchover "
-                "parameters across all queues).")
+                "parameters across all queues).", error_id='LINE:unsupported:Structure')
 
     N = float(n)
     lam = lambda_arr[0]
@@ -396,9 +401,9 @@ def polling_qsys_decrementing(
 
     denom = 2.0 * (1.0 - rho - lam * r * (N - rho))
     if denom <= 0.0:
-        raise ValueError(
+        raise LineNumericalValueError(
             "Decrementing polling system is unstable: "
-            "rho + lambda*r*(N-rho) >= 1.")
+            "rho + lambda*r*(N-rho) >= 1.", error_id='LINE:numerical:Instability')
 
     residual_switchover = d2 / (2.0 * r) if r > 0.0 else 0.0
     Wval = residual_switchover + (

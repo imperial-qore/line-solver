@@ -208,7 +208,7 @@ void mvac_part1(std::size_t k0, const MvacSetup<T>& st, std::vector<Matrix<T>>& 
             for (std::size_t j = 0; j < J; ++j) den += st.a(j, k - 1);  // a_k over ALL centers
             for (std::size_t j = 0; j < J1; ++j)
                 den += (Lp(j, vi) + num_traits<T>::from_int(st.Vlist[vi][j])) * st.a(j, k - 1);
-            if (den <= zero) throw NumericError("pfqn_mvac: a chain has zero total demand");
+            if (den <= zero) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_mvac: a chain has zero total demand");
             const T lam = one / den;
             for (std::size_t j = 0; j < J1; ++j)
                 Ljk(j, vi) = lam * (one + Lp(j, vi) + num_traits<T>::from_int(st.Vlist[vi][j])) *
@@ -219,7 +219,7 @@ void mvac_part1(std::size_t k0, const MvacSetup<T>& st, std::vector<Matrix<T>>& 
                 T s = Ljk(i, vi);
                 for (std::size_t j = 0; j < J; ++j) {
                     const long sj = st.succ(vi, j);
-                    if (sj < 0) throw NumericError("pfqn_mvac: multiplicity vector out of range");
+                    if (sj < 0) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_mvac: multiplicity vector out of range");
                     s += Ljk(j, vi) * Lp(i, static_cast<std::size_t>(sj));
                 }
                 Lk(i, vi) = s;
@@ -245,7 +245,9 @@ void mvac_part1(std::size_t k0, const MvacSetup<T>& st, std::vector<Matrix<T>>& 
 template <class T>
 MvacResult<T> pfqn_mvac(const Matrix<T>& L, const std::vector<int>& N, const Matrix<T>& Z) {
     const std::size_t M = L.rows(), R = L.cols();
-    if (M == 0 || R == 0) throw InputError("pfqn_mvac: empty demand matrix");
+    // M == 0 is a network of IS centers only (pfqn_mvac.m answers it: J1 = 0 and the
+    // recursion runs on the Z rows alone); only a zero class count is malformed.
+    if (R == 0) throw InputError("pfqn_mvac: empty demand matrix");
     if (N.size() != R) throw InputError("pfqn_mvac: L and N disagree on the class count");
     if (!Z.empty() && Z.cols() != R)
         throw InputError("pfqn_mvac: the think time matrix and the demand matrix disagree");
@@ -316,7 +318,7 @@ MvacResult<T> pfqn_mvac(const Matrix<T>& L, const std::vector<int>& N, const Mat
                     if (static_cast<std::size_t>(st.vsum[vi]) != K - k) continue;
                     for (std::size_t j = 0; j < J; ++j) {
                         const long sj = st.succ(vi, j);
-                        if (sj < 0) throw NumericError("pfqn_mvac: multiplicity vector out of range");
+                        if (sj < 0) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_mvac: multiplicity vector out of range");
                         const Matrix<T>& prev =
                             (l == static_cast<long>(k) - 1) ? Ljkall[k - 1] : L2prev[l];
                         for (std::size_t i = 0; i < J; ++i)
@@ -335,7 +337,7 @@ MvacResult<T> pfqn_mvac(const Matrix<T>& L, const std::vector<int>& N, const Mat
                             jIS = j;
                             break;
                         }
-                    if (jIS == J) throw NumericError("pfqn_mvac: chain has no IS center");
+                    if (jIS == J) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_mvac: chain has no IS center");
                     lamChain[static_cast<std::size_t>(l) - 1] =
                         Lchain(jIS, static_cast<std::size_t>(l) - 1) /
                         st.a(jIS, static_cast<std::size_t>(l) - 1);

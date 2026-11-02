@@ -8,7 +8,7 @@
  % @brief Computes cache hit probabilities recursively
  %
  % @details
- % This function computes cache hit probability distribution using a
+ % Computes cache hit probability distribution using a
  % recursive method based on normalizing constants.
  %
  % @par Syntax:

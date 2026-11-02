@@ -78,13 +78,11 @@ switch class(this_model)
                 return
             catch ME
                 lastError = ME;
-                if ~isempty(strfind(ME.message,'Unrecognized method'))
-                    if self.options.verbose
-                        line_printf('Method unsupported by %s.\n',proposedSolvers{s}.getName);
-                    end
-                else
-                    %keyboard
-                    line_warning(mfilename,[ME.message,'\n']);
+                if strcmp(ME.identifier, 'MATLAB:noSuchMethodOrField') && self.options.verbose
+                    line_printf('Method unsupported by %s.\n',proposedSolvers{s}.getName);
+                end
+                if numel(proposedSolvers) > 1 % a single forced solver's failure is rethrown below
+                    self.candidateFailed(ME, proposedSolvers{s}.getName);
                 end
             end
         end
@@ -166,6 +164,9 @@ switch class(this_model)
                 if self.options.verbose
                     line_printf('Switching %s.\n',proposedSolvers{s}.getName);
                 end
+                if numel(proposedSolvers) > 1 % a single forced solver's failure is rethrown below
+                    self.candidateFailed(ME, proposedSolvers{s}.getName);
+                end
             end
         end
 end
@@ -176,8 +177,13 @@ if ~isempty(lastError)
     if numel(proposedSolvers) == 1
         rethrow(lastError);
     end
-    line_error(mfilename, 'All candidate solvers failed to execute method ''%s''. Last error: %s', ...
+    % the last failure's category is the run's: input/internal never get here, candidateFailed rethrows them
+    if isempty(regexp(lastError.identifier, '^LINE:[a-z]+:', 'once'))
+        line_error(mfilename, 'All candidate solvers failed to execute method ''%s''. Last error: %s', ...
+            method, lastError.message);
+    end
+    line_error(lastError.identifier, mfilename, 'All candidate solvers failed to execute method ''%s''. Last error: %s', ...
         method, lastError.message);
 end
-line_error(mfilename, 'All candidate solvers failed to execute method ''%s''.', method);
+line_error('LINE:unsupported:Structure', mfilename, 'All candidate solvers failed to execute method ''%s''.', method);
 end

@@ -63,12 +63,12 @@
  * to each layer's own sensitivity table; every derivative in it is a partial
  * WITHIN its layer, not a total derivative of the layered model.
  *
- * THE LAYER ENGINE is `layer_solver`: `mva`, `nc`, `fluid` or `ssa`, the C++
- * spelling of the reference's solver FACTORY. They converge to DIFFERENT fixed
- * points, because each feeds different demands back into the next outer sweep.
- * `ssa` is noisy, so the deterministic convergence test is replaced by
+ * THE LAYER ENGINE is `layer_solver`: `mva`, `nc`, `fluid`, `ssa`, `mam`,
+ * `ctmc`, `ldes` or `jmt`, the C++ spelling of the reference's solver FACTORY. They converge to
+ * DIFFERENT fixed points, because each feeds different demands back into the next outer sweep.
+ * `ssa`, `ldes` and `jmt` are noisy, so the deterministic convergence test is replaced by
  * LnStochController (Robbins-Monro relaxation, Polyak-Ruppert reporting);
- * running it under the deterministic test would simply reach iter_max.
+ * running them under the deterministic test would simply reach iter_max.
  *
  * PHASE-2 ACTIVITIES ARE SOLVED, not refused. `servt` keeps both phases, so the
  * server's utilization is unchanged, while `residt` carries the CALLER's view:
@@ -94,15 +94,19 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "line/api/fj/fj_branch_members.h"
 #include "line/api/fj/fj_quorum_moments.h"
 #include "line/api/lqn/lqn_boxbounds.h"
+#include "line/api/lqn/lqn_export_nlp.h"
+#include "line/api/lqn/lqn_mol.h"
 #include "line/api/lqn/lqn_ref_routes.h"
 #include "line/api/mam/aph_convseq.h"
 #include "line/api/mam/aph_fit.h"
 #include "line/api/mam/aph_simplify.h"
+#include "line/api/mam/qbd_setupdelayoff_mmk.h"
 #include "line/api/sn/sn_fj_nodevisits_mmt.h"
 #include "line/api/sn/sn_compat_rate.h"
 #include "line/lang/distribution.h"
@@ -114,6 +118,8 @@
 #include "line/solvers/fluid/solver_fluid.h"
 #include "line/solvers/mam/mam_dispatch.h"
 #include "line/api/lqn/lqn_ph.h"
+#include "line/lang/lqn/lqn_reader.h"
+#include "line/solvers/ln/ln_zero_capacity.h"
 #include "line/solvers/ln/lqn_helpers.h"
 #include "line/solvers/mva/fj_driver.h"
 #include "line/solvers/mva/fj_mmt.h"
@@ -123,10 +129,13 @@
 #include "line/solvers/nc/solver_nc_runner.h"
 #include "line/solvers/sens/solver_sens_table.h"
 #include "line/solvers/ssa/ssa_dispatch.h"
+#include "line/solvers/ldes/ldes_engine.h"
+#include "line/solvers/wrappers/jmt/solver_jmt.h"
 #include "line/util/error.h"
 #include "line/util/expm.h"
 #include "line/util/linalg.h"
 #include "line/util/matrix.h"
+#include "line/solvers/method_registry.h"
 
 namespace line {
 namespace ln {
@@ -185,7 +194,7 @@ inline void ln_fluid_solve(const qn::NetworkStruct<double>& L, const fluid::Flui
 template <class T>
 void ln_fluid_solve(const qn::NetworkStruct<T>&, const fluid::FluidOptions&,
                     mva::MvaSolution<T>&) {
-    throw UnsupportedError(
+    throw UnsupportedError(ErrorKind{"Arithmetic"},
         "SolverLN: a fluid layer integrates its drift with LSODA, whose coefficients assume "
         "double precision; rerun with --arith double or use layer_solver 'mva'");
 }
@@ -207,14 +216,14 @@ void ln_fluid_solve(const qn::NetworkStruct<T>&, const fluid::FluidOptions&,
 inline std::vector<std::vector<fluid::FluidPassage>> ln_fluid_cdf_respt(
     const qn::NetworkStruct<double>& L, const fluid::FluidOptions& fo) {
     fluid::FluidOptions o = fo;
-    // THE SWITCH HERE, DELIBERATELY, unlike ln_fluid_solve above. By the same
-    // argument this should be the runner, but the reference for `moment3` on
-    // this path is the JAR (MATLAB does not finish the method on the model the
-    // golden was taken from), and the JAR's entry response times agree with the
-    // first-order switch to 5e-3 and not with the resolved method, which moves
-    // E:e0 from 2.2748 to 2.4964. Switching it blind would replace a measured
-    // agreement with an unmeasured one; it needs a JAR-side reading first.
-    const fluid::FluidSolution s = fluid::solver_fluid(L, o);
+    // THE RUNNER, as in ln_fluid_solve: @SolverFLD/getCdfRespT takes the fixed
+    // point and its closure variance from the RESOLVED method. The first-order
+    // switch charges no queueing below the server count, so on a single-server
+    // PS host at 0.88 jobs it returned the bare Exp(1) demand as the activity's
+    // law (mean 1.001 against MATLAB's 1.546) and the entry 8.09 against 8.637.
+    // With the runner the randomLQN model of test_ln_methods.cpp reads E:e0
+    // 2.2752 against MATLAB's 2.2750 (once MATLAB's APH.evalCDF stopped hanging).
+    const fluid::FluidSolution s = fluid::solver_fluid_run_analyzer(L, o);
     std::vector<std::vector<fluid::FluidPassage>> out(
         L.nstations, std::vector<fluid::FluidPassage>(L.nclasses));
     for (std::size_t i = 1; i <= L.nstations; ++i) {
@@ -229,7 +238,7 @@ inline std::vector<std::vector<fluid::FluidPassage>> ln_fluid_cdf_respt(
 template <class T>
 std::vector<std::vector<fluid::FluidPassage>> ln_fluid_cdf_respt(const qn::NetworkStruct<T>&,
                                                                  const fluid::FluidOptions&) {
-    throw UnsupportedError(
+    throw UnsupportedError(ErrorKind{"Arithmetic"},
         "SolverLN: the response-time CDF a layer contributes to the 'moment3' update is a fluid "
         "passage time, integrated by LSODA in double precision; rerun with --arith double");
 }
@@ -255,7 +264,7 @@ std::vector<fluid::FluidTranPoint> ln_fluid_transient(const qn::NetworkStruct<T>
                                                       std::size_t,
                                                       const std::vector<double>& =
                                                           std::vector<double>()) {
-    throw UnsupportedError(
+    throw UnsupportedError(ErrorKind{"Arithmetic"},
         "SolverLN: the layered transient integrates each layer's drift with LSODA, which is "
         "double precision by construction; rerun with --arith double");
 }
@@ -291,7 +300,8 @@ struct LnOptions {
     /** Options handed to each layer solver; SolverMVA defaults. */
     mva::MvaOptions layer;
     /**
-     * Which solver runs each layer: `mva`, `nc`, `fluid` or `ssa`.
+     * Which solver runs each layer: `mva`, `nc`, `fluid`, `ssa`, `mam`, `ctmc`,
+     * `ldes` (the native in-process LDES engine) or `jmt` (JSIM, as a subprocess).
      *
      * The reference names this by passing a solver FACTORY,
      * `LN(model, @(m) Fluid(m, opt))`, so the choice is per-ensemble and not
@@ -312,6 +322,21 @@ struct LnOptions {
     nc::NcSolverOptions layer_nc;
     /** Options handed to each layer when `layer_solver` is `ssa`. */
     ssa::SsaOptions layer_ssa;
+    /** Options handed to each layer when `layer_solver` is `mam` (SolverMAM's own default method). */
+    mam::MamOptions layer_mam;
+    /**
+     * Options handed to each layer when `layer_solver` is `ctmc`, and to a
+     * Region layer, which goes to CTMC whatever the layer solver is.
+     */
+    ctmc::CtmcOptions layer_ctmc;
+    /**
+     * Options handed to each layer when `layer_solver` is `ldes`. `seed` is the BASE of the
+     * reference's Robbins-Monro schedule: layer e (1-based) of iteration it runs at
+     * `seed + (it-1)*nlayers + e`, as SolverLN.pre does for every stochastic layer.
+     */
+    ldes::LdesOptions layer_ldes;
+    /** Options handed to each layer when `layer_solver` is `jmt` (JSIM); `seed` as for `layer_ldes`. */
+    jmt::JmtOptions layer_jmt;
     /**
      * `options.method`, which selects WHAT is reported and not merely how:
      *
@@ -358,6 +383,30 @@ struct LnOptions {
      * The grid must be increasing and start at zero; LSODA takes it as given.
      */
     std::vector<double> tran_grid;
+    /**
+     * `options.config.lld`: a smooth queue-dependent rate multiplier per
+     * station, `{processor or task name: expression in n}`, read by
+     * method='nlp' and by warmstart='nlp' only. See lqn_export_nlp.h.
+     */
+    std::map<std::string, ::line::lqn::NlpLld> lld;
+    /** `options.config.nlp_alpha`: sharpness of the softmin standing in for min(n, m). */
+    double nlp_alpha = 20.0;
+    /** `options.config.nlp_warm`: the warm-start sweeps the program's Newton ladder begins from. */
+    int nlp_warm = 0;
+    /** `options.config.nlp_maxiter`: budget of the descent the root-find falls back to. */
+    int nlp_maxiter = 3000;
+    /** `options.config.nlp_fork`: 'refuse' an AND-fork block, or price it at E[max] of exponentials ('exp'). */
+    std::string nlp_fork = "refuse";
+    /**
+     * `options.config.warmstart`: empty for a cold start, or 'nlp' / 'mol' to
+     * seed a LAYERED method's fixed point with the QD-AMVA program's solution or
+     * the Method of Layers'. Refused with method='nlp', which runs no iteration.
+     */
+    std::string warmstart;
+    /** `options.config.mol_iter_max`, `mol_iter_tol`, `mol_relax_factor`: lqn_mol's own settings for warmstart='mol'. */
+    std::size_t mol_iter_max = 200;
+    double mol_iter_tol = 1e-6;
+    double mol_relax_factor = 0.5;
 };
 
 /** Per-layer results of one iteration, the [QN,UN,RN,TN,AN,WN] of getAvg. */
@@ -380,6 +429,8 @@ struct LnSolution {
      * undefined; reporting zeros there would be a claim.
      */
     bool is_bound = false;
+    /** A warning the analysis raised, verbatim, empty when it raised none (method='nlp' off a root). */
+    std::string warning;
 };
 
 /** A CDF sampled on a grid, the [F, t] pair MATLAB's evalCDF returns. */
@@ -500,7 +551,8 @@ public:
      * the list unambiguous, exactly as the reference does.
      */
     static std::vector<std::string> list_valid_methods() {
-        return {"srvn", "srvn.ph", "srvn.cs", "flat", "flat.cs", "flat.ph", "moment3", "default"};
+        // the names and their order are this solver's row of the method registry (doc/line-methods.json)
+        return ::line::method_registry::methods("LN");
     }
 
     SolverLN(const LqnStruct<T>& lqn_in, const LnOptions& options) : lqn(lqn_in), opt(options) {
@@ -521,7 +573,27 @@ public:
                              opt.interlock_refpath_scope + "', use 'merging' or 'all'.");
         if (std::isnan(opt.interlock_maxpaths) || opt.interlock_maxpaths < 0.0)
             throw InputError("config.interlock_maxpaths must be a non-negative number.");
+        validate_nlp_options();
         construct();
+    }
+
+    /** True once init() seeded the iterate from config.warmstart; converged() then drops iter_min. */
+    bool warmstarted() const { return warmstarted_; }
+    /** method='nlp': the program's solution, clipped at zero, in the program's variable order. */
+    const std::vector<double>& nlp_solution() const { return nlp_solution_; }
+    /** method='nlp': the program's objective at nlp_solution(). */
+    double nlp_objective() const { return nlp_objective_; }
+
+    /**
+     * The QD-AMVA program of this model under the solver's nlp options, the
+     * program method='nlp' roots and warmstart='nlp' seeds from.
+     */
+    ::line::lqn::NlpProgram nlp_program() const {
+        ::line::lqn::NlpOptions o;
+        o.lld = opt.lld;
+        o.alpha = opt.nlp_alpha;
+        o.fork = opt.nlp_fork;
+        return ::line::lqn::lqn_nlp_program(lqn, o);
     }
 
     /** Port of getEnsembleAvg: run the iteration and aggregate onto LQN elements. */
@@ -531,10 +603,55 @@ public:
         // not about an iterate, so solving first and discarding the answer would
         // only cost time and invite the two to be confused.
         if (opt.method == "mw.upper" || opt.method == "mw.lower") return box_bounds();
+        // method='nlp' builds no layers and runs no fixed point: the model is one program
+        if (lnmethod == "nlp") return nlp_analyzer();
+        // with every reference task trapped at a zero-capacity element there is nothing to layer
+        if (!zerocap.live) return trapped_overlay(aggregate());
         iterate();
         // the layers of "srvn.ph" carry one class per caller task, so the
         // per-element results are rebuilt analytically -- see aggregate_ph
-        return is_ph_encoding() ? aggregate_ph() : aggregate();
+        return trapped_overlay(is_ph_encoding() ? aggregate_ph() : aggregate());
+    }
+
+    /**
+     * Nested blocking of the reference tasks trapped at a zero-capacity element
+     * (ln_zero_capacity): every element on a blocked call path holds the requests
+     * stuck below it and never completes one. A processor keeps its undefined
+     * queue length. Port of trappedOverlay in @SolverLN/getEnsembleAvg.m.
+     */
+    LnSolution<T> trapped_overlay(LnSolution<T> s) const {
+        if (!zerocap.any_trapped()) return s;
+        const T inf = num_traits<T>::from_double(std::numeric_limits<double>::infinity());
+        for (std::size_t idx = 1; idx <= lqn.nidx; ++idx) {
+            if (!zerocap.onroute[idx]) continue;
+            const T held = num_traits<T>::from_double(zerocap.held[idx]);
+            switch (lqn.type[idx]) {
+                case LqnElement::TASK:
+                    // a task the live part also reaches keeps its own requests and rate
+                    if (ignore[idx] || !s.defined_Q[idx]) s.QN[idx] = Tzero();
+                    s.QN[idx] = T(s.QN[idx] + held);
+                    s.defined_Q[idx] = true;
+                    if (ignore[idx] && !lqn.isref[idx]) {
+                        s.WN[idx] = inf;
+                        s.defined_W[idx] = true;
+                    }
+                    break;
+                case LqnElement::ENTRY:
+                case LqnElement::ACTIVITY:
+                    s.QN[idx] = held;
+                    s.RN[idx] = inf;
+                    s.TN[idx] = Tzero();
+                    s.defined_Q[idx] = s.defined_R[idx] = s.defined_T[idx] = true;
+                    if (lqn.type[idx] == LqnElement::ACTIVITY) {
+                        s.WN[idx] = inf;
+                        s.defined_W[idx] = true;
+                    }
+                    break;
+                default:
+                    break;
+            }
+        }
+        return s;
     }
 
     /**
@@ -550,6 +667,10 @@ public:
      * `entrycdfrespt{eidx - (nhosts+ntasks)}` is.
      */
     std::vector<LnCdf> get_cdf_respt() {
+        if (lnmethod == "nlp")
+            throw UnsupportedError(ErrorKind{"Analysis"},
+                "method='nlp' solves for means only and builds no layers, so there is no response-time "
+                "distribution to report. Use method='moment3' for getCdfRespT.");
         if (lqn.nentries == 0) return entrycdfrespt;
         if (entrycdfrespt.size() <= lqn.nentries || entrycdfrespt[1].empty()) {
             // The distribution pass reads the ROUTING encoding of the activity
@@ -559,7 +680,7 @@ public:
             // distribution at all. Refuse by name, as the reference does
             // (@SolverLN/getCdfRespT).
             if (is_ph_encoding())
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Method"},
                     "getCdfRespT needs the routing encoding of the activity graph, which "
                     "method='srvn.ph' does not build. Rebuild the solver with "
                     "method='srvn.cs' or method='moment3'.");
@@ -589,6 +710,10 @@ public:
      * answer.
      */
     LnTranSolution get_tran_avg() {
+        if (lnmethod == "nlp")
+            throw UnsupportedError(ErrorKind{"Analysis"},
+                "method='nlp' states the steady state as one program and builds no layers, so there is "
+                "no layer transient to integrate. Use a layered method ('srvn.cs', 'flat.cs') for getTranAvg.");
         if (opt.ln_transient == "decoupled") return tran_avg_decoupled();
         if (opt.ln_transient == "coupled") return tran_avg_coupled();
         throw InputError("SolverLN: unknown ln_transient mode '" + opt.ln_transient +
@@ -608,13 +733,19 @@ public:
      * effect of a parameter change on the solved layered model.
      */
     LnSensTable<T> get_sensitivity_table(const sens::SensOptions& sopt) {
+        // the derivatives are each layer solver's own, and an empty table would read as "none here"
+        if (lnmethod == "nlp")
+            throw UnsupportedError(ErrorKind{"Analysis"},
+                "method='nlp' states the model as one program and builds no layers, so there are no "
+                "per-layer sensitivities to report. Use a layered method ('srvn', 'srvn.ph', 'flat.cs') "
+                "for getSensitivityTable.");
         if (results.empty()) iterate();
         LnSensTable<T> out;
         out.layer_methods.assign(ensemble.size(), std::string());
         out.layer_tables.resize(ensemble.size());
         for (std::size_t e = 0; e < ensemble.size(); ++e) {
             sens::SensOptions so = sopt;
-            so.simulation = opt.layer_solver == "ssa";
+            so.simulation = layer_solver_is_stochastic();
             const bool exact_available =
                 opt.layer_solver == "mva" || opt.layer_solver == "nc";
             sens::SensTable<T> t = sens::solver_sensitivity_table<T>(
@@ -712,6 +843,38 @@ public:
             b.K += b.ksz[e];
         }
         return b;
+    }
+
+    /**
+     * Port of `getBlockAvg`: the layers' own STEADY averages, in the
+     * block-diagonal layout of `layer_blocks` (each off-block cell 0).
+     *
+     * This is not `get_ensemble_avg`, whose answer is indexed by LQN element and
+     * carries no station or class meaning. It reads the last iterate of the
+     * fixed point and does NOT run it, so `get_ensemble_avg` must have run. A
+     * non-finite cell is an ABSENT station-class pair and is returned as 0.
+     */
+    void get_block_avg(Matrix<T>& QN, Matrix<T>& UN, Matrix<T>& TN) const {
+        if (results.empty() || results.back().size() < ensemble.size())
+            throw InputError("SolverLN::get_block_avg reads the layer averages of the last fixed-point "
+                             "iterate; call get_ensemble_avg first");
+        const LnLayerBlocks b = layer_blocks();
+        const T zero = num_traits<T>::from_double(0.0);
+        QN = Matrix<T>(b.M, b.K, zero);
+        UN = Matrix<T>(b.M, b.K, zero);
+        TN = Matrix<T>(b.M, b.K, zero);
+        auto put = [&](Matrix<T>& D, const Matrix<T>& S, std::size_t e) {
+            for (std::size_t i = 0; i < b.msz[e] && i < S.rows(); ++i)
+                for (std::size_t r = 0; r < b.ksz[e] && r < S.cols(); ++r)
+                    if (std::isfinite(num_traits<T>::to_double(S(i, r))))
+                        D(b.roff[e] + i, b.coff[e] + r) = S(i, r);
+        };
+        for (std::size_t e = 0; e < ensemble.size(); ++e) {
+            const LayerResult<T>& r = results.back()[e];
+            put(QN, r.QN, e);
+            put(UN, r.UN, e);
+            put(TN, r.TN, e);
+        }
     }
 
     /**
@@ -813,6 +976,7 @@ private:
     std::vector<qn::Layer<T>> ensemble;   ///< compacted, layer e is ensemble[e]
     std::vector<long> idxhash;            ///< (nidx+1) element -> layer index, -1 if none
     std::vector<bool> ignore;             ///< (nidx+1) element in a component with no ref task
+    LnZeroCapacity zerocap;               ///< reference tasks trapped at a zero-capacity element
 
     // update maps, rows of [layerElement, elementOrCall, node, class]
     struct UpdRow {
@@ -883,8 +1047,16 @@ private:
     std::vector<T> servt_ph1, servt_ph2, prOvertake;
     /** Last entry service and its phase-2 part, resolve_entry_service -> overtaking split. */
     std::vector<T> entry_servt_last, entry_servt_ph2;
+    std::vector<T> join_tail;  // straggler time after a quorum join replies, a phase-2 tail
     /** Tasks whose own layer was collapsed to one representative replica. */
     std::set<std::size_t> single_replica_tasks;
+    /**
+     * Replicated tasks whose host layer holds ALL their replicas in one class (the
+     * host has fewer replicas than the task, or is shared unevenly), mapped to that
+     * layer's server replicas: the client row read there is already the total over
+     * the task's replicas, one server station holds 1/nreplicas of it (BUG-110).
+     */
+    std::map<std::size_t, std::size_t> host_all_replica_tasks;
     std::vector<Distrib<T>> servtproc, thinkproc, thinktproc, tputproc, callservtproc;
     /**
      * `moment3` state: the response-time CDF of each activity (by element) and
@@ -913,6 +1085,8 @@ private:
     std::vector<double> il_num_sources;
 
     std::vector<std::vector<LayerResult<T>>> results;  ///< [iteration][layer]
+    /** The outer iteration analyze() is running, 1-based; 0 before the first sweep. Seeds stochastic layers. */
+    long cur_it = 0;
     /**
      * The newest iterate as the layers returned it, before `converged` folded the moving
      * average into it. MATLAB averages a copy (iterate.m keeps its own raw history and
@@ -946,6 +1120,11 @@ private:
     std::shared_ptr<LnStochController<T>> stoch_ctl;
     long averagingstart = -1;
     bool hasconverged = false;
+    /** init() seeded the iterate from config.warmstart, so converged() drops iter_min from its stop test. */
+    bool warmstarted_ = false;
+    /** method='nlp': the program's root (clipped at zero) and its objective there. */
+    std::vector<double> nlp_solution_;
+    double nlp_objective_ = std::numeric_limits<double>::quiet_NaN();
     /** method='moment3': true once the distribution pass has formed the entry laws. */
     bool moment_pass_done = false;
     std::vector<double> maxitererr;
@@ -1006,6 +1185,29 @@ private:
             for (std::size_t v = 1; v <= N; ++v)
                 if (!has_ref[comp[v]]) ignore[v] = true;
         }
+        // A reference task trapped at a zero-capacity processor or task is answered
+        // structurally; the elements only it reaches are dropped from the layers
+        zerocap = ln_zero_capacity(lqn);
+        if (!zerocap.reason.empty()) throw UnsupportedError(ErrorKind{"Structure"}, zerocap.reason);
+        if (zerocap.any_trapped()) {
+            if (ln_requested_method(opt.method) == "nlp")
+                throw UnsupportedError(ErrorKind{"Method"},
+                    "method='nlp' cannot solve a model whose reference task is trapped at a "
+                    "zero-capacity element; use a layered method.");
+            if (num_traits<T>::is_exact)
+                throw UnsupportedError(ErrorKind{"Structure"},
+                    "A reference task trapped at a zero-capacity element has infinite response "
+                    "times, which exact arithmetic cannot represent; solve it in double precision.");
+        }
+        for (std::size_t v = 1; v <= N; ++v)
+            if (zerocap.ignore[v]) ignore[v] = true;
+        if (zerocap.any_trapped()) {
+            // size the thread pools as if the trapped reference tasks were absent
+            std::vector<double> liveMult = lqn.mult;
+            for (std::size_t i = 1; i < liveMult.size(); ++i)
+                if (zerocap.trapped[i]) liveMult[i] = 0.0;
+            lqn.maxmult = lqn::lqn_sustainable_mult(lqn, liveMult);
+        }
 
         servtproc.assign(N + 1, Distrib<T>::disabled_dist());
         thinkproc.assign(N + 1, Distrib<T>::disabled_dist());
@@ -1026,6 +1228,14 @@ private:
         layer_normclass.clear();
 
         njobs = Matrix<double>(NT() + 1, NT() + 1, 0.0);
+        // method 'nlp' solves the model as ONE program and never decomposes it:
+        // everything above is bookkeeping the analyzer reads (`ignore`), and
+        // everything below is layer machinery no one would solve. Nor is there
+        // when every reference task is trapped at a zero-capacity element.
+        if (ln_requested_method(opt.method) == "nlp" || !zerocap.live) {
+            if (zerocap.live) lnmethod = "nlp";
+            return;
+        }
         build_layers();
 
         // layers whose routing or service must be re-derived after an update
@@ -1086,6 +1296,19 @@ private:
         has_phase2 = false;
         for (std::size_t a = 1; a <= lqn.nacts; ++a)
             if (lqn.actphase[a] > 1) has_phase2 = true;
+        // A quorum join replies after k of its n branches, but the n-k stragglers still run on
+        // the thread, which stays busy after the reply as in a second phase (ln_has_quorum_tail.m).
+        // The layer's Join waits for ALL branches; the caller's quorum wait comes back via residt.
+        for (std::size_t aidx = 1; aidx <= lqn.nidx && aidx < lqn.actquorum.size(); ++aidx) {
+            if (lqn.actquorum[aidx] < 1) continue;
+            std::size_t nbranches = 0;
+            for (std::size_t tail = 1; tail <= lqn.nidx; ++tail) {
+                if (tail == aidx || lqn.actpretype[tail] != PrecedenceType::PRE_AND) continue;
+                for (std::size_t sx : lqn.graph.succ(tail))
+                    if (sx == aidx) ++nbranches;
+            }
+            if (lqn.actquorum[aidx] < nbranches) has_phase2 = true;
+        }
     }
 
     /**
@@ -1128,6 +1351,37 @@ private:
             if (std::isfinite(m) && m > GlobalConstants::FineTol) rate += 1.0 / m;
         }
         return rate;
+    }
+
+    /**
+     * Residence time of the synchronous calls the activities `acts` make. A thread of a
+     * chain closed on a known rate cycles through these calls as well as its host
+     * demand, so its think time must leave room for them; leaving them out throttled
+     * the chain below the rate it is closed on: lqns 0.1 against LN 0.0870 for an open
+     * stream into an entry with one call (BUG-103).
+     */
+    T sync_call_residt_of(const std::vector<std::size_t>& acts) const {
+        T total = Tzero();
+        for (std::size_t aidx : acts)
+            for (std::size_t cidx : lqn.callsof[aidx])
+                if (lqn.calltype[cidx] == CallType::SYNC && cidx < callresidt.size() &&
+                    std::isfinite(dbl(callresidt[cidx])))
+                    total += callresidt[cidx];
+        return total;
+    }
+
+    /** sync_call_residt_of per arriving request of `tidx`, by each entry's arrival share. */
+    T open_arrival_call_residt(std::size_t tidx, double arvrate) const {
+        T total = Tzero();
+        if (!(arvrate > 0.0)) return total;
+        for (std::size_t e : lqn.entriesof[tidx]) {
+            if (!lqn.has_arrival[e]) continue;
+            const double m = dbl(lqn.arrival[e].mean);
+            if (std::isfinite(m) && m > GlobalConstants::FineTol)
+                total += T(num_traits<T>::from_double(1.0 / m / arvrate) *
+                           sync_call_residt_of(lqn.actsof[e]));
+        }
+        return total;
     }
 
     /** True when layer `e` carries a Cache node. */
@@ -1197,13 +1451,16 @@ private:
             // single submodel carries -- see ph_flat_server_set.
             ph_laws_ready = false;
             lnmethod = "flat.ph";
+            assert_warmstart_encoding();
             build_layers_ph(true);
             return;
         }
         if (requested == "srvn.ph" || requested == "srvn") {
             ph_laws_ready = false;
-            if (requested == "srvn.ph" || probe_srvn_ph()) {
+            // srvn.ph switches the interlock correction off; see has_interlock
+            if (requested == "srvn.ph" || (!has_interlock() && probe_srvn_ph())) {
                 lnmethod = "srvn.ph";
+                assert_warmstart_encoding();
                 build_layers_ph();
                 return;
             }
@@ -1215,7 +1472,10 @@ private:
 
         for (std::size_t hidx = 1; hidx <= lqn.nhosts; ++hidx) {
             if (ignore[hidx]) continue;
-            build_layer(raw[hidx], {hidx}, lqn.tasksof[hidx], true, false);
+            std::vector<std::size_t> hcallers;  // a task only a trapped reference task reaches is dropped
+            for (std::size_t c : lqn.tasksof[hidx])
+                if (!ignore[c]) hcallers.push_back(c);
+            build_layer(raw[hidx], {hidx}, hcallers, true, false);
             present[hidx] = true;
         }
         for (std::size_t t = 1; t <= lqn.ntasks; ++t) {
@@ -1227,6 +1487,7 @@ private:
             std::vector<std::size_t> callers;
             for (std::size_t ct = 1; ct <= lqn.ntasks; ++ct) {
                 const std::size_t c = lqn.tshift + ct;
+                if (ignore[c]) continue;
                 bool calls = false;
                 for (std::size_t e : lqn.entriesof[tidx])
                     if (lqn.iscaller.get(c, e)) calls = true;
@@ -1249,15 +1510,6 @@ private:
     }
 
     /**
-     * The processors and called tasks that become stations of the flat layer.
-     *
-     * Squashing is refused rather than approximated where an element carries
-     * state that only a submodel of its own can hold: a REPLICATED element
-     * would need one station per copy inside a layer whose routing addresses it
-     * once, a CACHE task needs the Cache node in the host layer its reads queue
-     * at, and a SETUP task's delay-off belongs to the station that powers down.
-     */
-    /**
      * Reject a routed call group under any layering or layer solver that cannot
      * carry it.
      *
@@ -1269,36 +1521,46 @@ private:
      * strategy from the STATE is needed because `refresh_routing` expands
      * RROBIN and JSQ into a uniform probability split for the matrix solvers,
      * and returning that split under a round-robin label misreports a
-     * deterministic policy as a coin. In this port only `ssa` resolves them.
+     * deterministic policy as a coin. In this port `ssa`, `ldes` and `jmt`
+     * resolve them, the simulators of the reference's CTMC/SSA/LDES/JMT list.
      */
     void assert_call_groups(bool flat) const {
         if (lqn.callgroups.empty()) return;
         if (!flat)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"CallGroup"},
                 "Call groups routed by a routing strategy require the squashed layering; use "
                 "method='flat'. Under srvn the targets never share a submodel, so the dispatch "
                 "order cannot be represented.");
-        if (opt.layer_solver != "ssa")
-            throw UnsupportedError(
+        if (!layer_solver_is_stochastic())
+            throw UnsupportedError(ErrorKind{"CallGroup"},
                 "Routed call groups need a layer solver that resolves the strategy from the "
-                "state; set layer_solver='ssa'. MVA, NC and FLD read the routing matrix, into "
+                "state; set layer_solver='ssa', 'ldes' or 'jmt'. MVA, NC and FLD read the routing matrix, into "
                 "which refresh_routing has expanded the strategy as a uniform split, and would "
                 "return that split under a round-robin or JSQ label.");
     }
 
+    /**
+     * The processors and called tasks that become stations of the flat layer.
+     *
+     * Squashing is refused rather than approximated where an element carries
+     * state that only a submodel of its own can hold: a REPLICATED element
+     * would need one station per copy inside a layer whose routing addresses it
+     * once, a CACHE task needs the Cache node in the host layer its reads queue
+     * at, and a SETUP task's delay-off belongs to the station that powers down.
+     */
     std::vector<std::size_t> flat_server_set() const {
         std::vector<std::size_t> servers;
         for (std::size_t i = 1; i <= NT(); ++i) {
             if (lqn.repl[i] > 1.0)
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Replication"},
                     "Flat layering does not support replicated processors or tasks, use the "
                     "default 'srvn' layering.");
             if (lqn.iscache[i])
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"CacheTask"},
                     "Flat layering does not support cache tasks, use the default 'srvn' "
                     "layering.");
             if (lqn.hassetup[i])
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"SetupDelayOff"},
                     "Flat layering does not support setup tasks, use the default 'srvn' "
                     "layering.");
         }
@@ -1361,7 +1623,7 @@ private:
             // incompatible sizes" (checked 2026-07-29 on a fork+async model).
             // Refusing by name is the better answer, so this stays.
             if (ensemble[e].sourceIdx != 0)
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Fork"},
                     "SolverLN: layer '" + ensemble[e].name +
                     "' carries both an AND fork and an open stream (an async call or an entry "
                     "arrival); the fork-join transform needs a Source of its own");
@@ -1738,9 +2000,11 @@ private:
          * which compares it against the chain population before any class exists.
          */
         auto caller_pool = [&](std::size_t tidx_) -> double {
-            if (njobs(tidx_, idx) != 0.0) return njobs(tidx_, idx);
             // representative-replica scaling rationale: see _kb/06-solver-catalog.md (cpp port notes: solver_ln.h)
             const bool single_replica = reduce_fanout || single_replica_tasks.count(tidx_) > 0;
+            if (ishostlayer && !single_replica && lqn.repl[tidx_] > 1.0)
+                host_all_replica_tasks[tidx_] = nreplicas;
+            if (njobs(tidx_, idx) != 0.0) return njobs(tidx_, idx);
             double nj = single_replica ? mult[tidx_] : mult[tidx_] * lqn.repl[tidx_];
             if (std::isinf(nj)) {
                 double s = 0.0;
@@ -2416,6 +2680,13 @@ private:
                                          : st.jobpos == atCache ? cacheNode
                                                                 : st.curnodes[0];
                 // the node a job continues to after this successor is served
+                // Routes INTO the replica stations share the probability among them,
+                // as the reference's routing does (BUG-110); a route from replica r
+                // to replica r is not split.
+                const T split = actAtServer ? T(Tone() / num_traits<T>::from_double(double(nreplicas)))
+                                            : Tone();
+                const bool oneToOne = st.jobpos != atClient && st.jobpos != atCache &&
+                                      st.curnodes.size() == nreplicas;
                 for (std::size_t r = 0; r < nreplicas; ++r) {
                     const std::size_t fromNode =
                         st.jobpos == atClient   ? clientNode
@@ -2428,7 +2699,7 @@ private:
                         m.set_route(st.curclass, st.curclass, forkNode, forkRouter[fbranch - 1],
                                     Tone());
                         m.set_route(st.curclass, cls[nextaidx], forkRouter[fbranch - 1], toNode,
-                                    Tone());
+                                    T(Tone() * split));
                     } else if (is_and_join_tail) {
                         // rejoin the class the branch was forked from, then
                         // leave the Join in the successor's class
@@ -2438,9 +2709,12 @@ private:
                         const std::size_t forkClass = forkClassStack.back();
                         if (r + 1 == nreplicas) forkClassStack.pop_back();
                         m.set_route(st.curclass, forkClass, fromNode, joinNode, Tone());
-                        m.set_route(forkClass, cls[nextaidx], joinNode, toNode, Tone());
+                        m.set_route(forkClass, cls[nextaidx], joinNode, toNode, T(Tone() * split));
                     } else {
-                        m.set_route(st.curclass, cls[nextaidx], fromNode, toNode, w);
+                        // replica r stays on replica r; a job arriving from one node
+                        // spreads over the replicas (BUG-110)
+                        m.set_route(st.curclass, cls[nextaidx], fromNode, toNode,
+                                    oneToOne ? w : T(w * split));
                     }
                     if (actAtServer)
                         m.set_service(actStations[r], cls[nextaidx], lqn.hostdem[nextaidx]);
@@ -2886,7 +3160,24 @@ private:
      * and SSA declare Region, MVA does not.
      */
     bool layer_solver_declares_region() const {
-        return opt.layer_solver == "nc" || opt.layer_solver == "fluid" || opt.layer_solver == "ssa";
+        // SolverCTMC, SolverLDES and SolverJMT declare Region in the reference's feature set; SolverMAM does not.
+        return opt.layer_solver == "nc" || opt.layer_solver == "fluid" || opt.layer_solver == "ssa" ||
+               opt.layer_solver == "ctmc" || opt.layer_solver == "ldes" || opt.layer_solver == "jmt";
+    }
+
+    /** True when the layer engine is a simulator, i.e. `isStochastic()` of the reference's layer solver. */
+    bool layer_solver_is_stochastic() const {
+        return opt.layer_solver == "ssa" || opt.layer_solver == "ldes" || opt.layer_solver == "jmt";
+    }
+
+    /**
+     * The seed SolverLN.pre gives stochastic layer e (0-based here) in Robbins-Monro mode:
+     * `seed + (it-1)*nlayers + e`, with e 1-based there. `cur_it` is the outer iteration
+     * analyze() is running; a solve outside the sweep (sensitivity, transient) reuses the last.
+     */
+    long layer_seed(long base, std::size_t e) const {
+        const long it = cur_it > 0 ? cur_it : 1;
+        return base + (it - 1) * static_cast<long>(ensemble.size()) + static_cast<long>(e) + 1;
     }
 
     /**
@@ -3187,6 +3478,24 @@ private:
     // -----------------------------------------------------------------------
 
     /** Port of initInterlock: the LQNS V5 static interlock analysis. */
+    /**
+     * True when the interlock correction would act on this model: some server has
+     * interlocked sources (il_num_sources > 0 with common parent entries). The tables
+     * only read lqn, so they are built here when absent. Read by the 'srvn' alias:
+     * srvn.ph builds no call classes and switches the correction off, which reported the
+     * uncorrected answer on an interlocked model (10-interlock 0.2236 against lqns's
+     * 0.25), so the alias takes srvn.cs there. Port of SolverLN.hasInterlock.
+     */
+    bool has_interlock() {
+        if (!opt.interlocking) return false;
+        if (il_num_sources.empty()) init_interlock();
+        for (std::size_t s = 0; s < il_num_sources.size(); ++s)
+            if (il_num_sources[s] > 0.0 && s < il_common_entries.size() &&
+                !il_common_entries[s].empty())
+                return true;
+        return false;
+    }
+
     void init_interlock() {
         const std::size_t NE = lqn.nentries;
         il_all = Matrix<T>(NE + 1, NE + 1, Tzero());
@@ -3349,6 +3658,17 @@ private:
             }
         if (pairs.size() < 2) return;
 
+        // A client entry that reaches the server only from its own phase 2 has REPLIED by then, so a
+        // parent above it runs concurrently with that request and can meet it at the server: that branch
+        // is not interlocked. The tracer in init_interlock cuts a nested phase 2 for the same reason.
+        std::vector<bool> reach_ph1(lqn.nentries + 1, false);
+        for (const auto& p : pairs)
+            for (std::size_t se : sen)
+                if (il_ph1(p.second, se) > Tzero()) {
+                    reach_ph1[p.second] = true;
+                    break;
+                }
+
         std::vector<std::size_t> common;
         for (std::size_t i = 0; i < pairs.size(); ++i)
             for (std::size_t j = i + 1; j < pairs.size(); ++j) {
@@ -3361,6 +3681,7 @@ private:
                             const std::size_t xn = ex - lqn.eshift, yn = ey - lqn.eshift;
                             if (xn < 1 || yn < 1 || xn > lqn.nentries || yn > lqn.nentries) continue;
                             if (il_all(xn, eA) > Tzero() && il_all(yn, eC) > Tzero() &&
+                                (reach_ph1[eA] || xn == eA) && (reach_ph1[eC] || yn == eC) &&
                                 is_branch_point(ex, eA + lqn.eshift, ey, eC + lqn.eshift))
                                 common.push_back(ex);
                         }
@@ -3468,6 +3789,15 @@ private:
         entrycdfrespt.assign(lqn.nentries + 1, LnCdf());
         entryproc.assign(lqn.nentries + 1, mam::AphPair<T>());
         cdf_repo.assign(ensemble.size(), std::vector<std::vector<fluid::FluidPassage>>());
+
+        // warmstart replaces the starting point, and comes LAST so it wins over
+        // everything above that writes the iterate
+        warmstarted_ = false;
+        if (opt.warmstart == "nlp") {
+            nlp_warm_start();
+        } else if (opt.warmstart == "mol") {
+            mol_warm_start();
+        }
     }
 
     /**
@@ -3481,7 +3811,7 @@ private:
      */
     void iterate() {
         init();
-        const bool stoch = opt.layer_solver == "ssa";
+        const bool stoch = layer_solver_is_stochastic();
         if (stoch) {
             LnStochConfig cfg;
             cfg.iter_tol = opt.iter_tol;
@@ -3577,54 +3907,25 @@ private:
     }
 
     /**
-     * Solve one layer, running the fork-join fixed point when it has a fork.
+     * Solve one layer with CTMC and report it in the shape the MVA path returns:
+     * the reference's `LN(model, @(m) CTMC(m))`, and the engine a layer carrying
+     * a Region is forced onto whatever the layer solver is.
      *
-     * The driver itself is shared (fj_driver.h); the layer path supplies
-     * solver_mva_analyzer as the inner solve. The auxiliary arrival rates
-     * fj_lambda are warm-started across outer iterations, per the reference.
-     *
-     * `default` becomes `amva` on a fork layer, which is what mvaDispatch.m does
-     * for any model whose BASE has a fork: the transformed layer is mixed with
-     * auxiliary near-zero-rate open classes, and the exact mixed MVA the default
-     * ladder would otherwise pick degenerates on them.
-     */
-    /**
-     * Run one layer through the fluid analyzer instead of MVA.
-     *
-     * WHAT MAKES THIS SOUND AT ALL. The layer handed to a solver is an ordinary
-     * closed queueing network -- the layering has already replaced every call
-     * by a class with a service demand -- so any NetworkSolver can solve it,
-     * and the reference says exactly that by taking a solver factory. The outer
-     * Picard iteration only ever reads [QN, UN, RN, TN] back, so the fluid
-     * result maps onto the same shape MVA returns.
-     *
-     * WHAT CHANGES, and it is not nothing: the fluid limit is exact only as the
-     * populations grow, so on a layer of a few jobs it is a genuinely different
-     * approximation, not a slower route to the same fixed point. It also feeds
-     * DIFFERENT service demands back into the next outer iteration, so the two
-     * ensembles converge to different fixed points rather than to the same one
-     * by different paths.
-     *
-     * REFUSED BY NAME: a non-double backend (LSODA is double-only, see
-     * solver_fluid.h) and a fork layer (`fj_fixed_point` supplies MVA as its
-     * inner solve, and the auxiliary near-zero-rate open classes it introduces
-     * are not something the fluid drift represents).
-     */
-    /**
-     * Solve one layer with CTMC and report it in the shape the MVA path returns.
-     *
-     * Only reached for a layer carrying a Region. `qn::Layer<T>` derives from
-     * NetworkStruct, so the layer goes to the analyzer as it stands; the
-     * generator needs the routing matrix, which the layer does not build until
-     * asked (see solve_layer_fluid).
+     * `qn::Layer<T>` derives from NetworkStruct, so the layer goes to the
+     * analyzer as it stands; the generator needs the routing matrix, which the
+     * layer does not build until asked (see solve_layer_fluid). A layer is a
+     * closed network of the LQN's own small populations, so its state space is
+     * finite without a cutoff; how large it grows is this engine's real limit.
+     * A fork layer is refused, as under NC and SSA.
      */
     mva::MvaSolution<T> solve_layer_ctmc(std::size_t e) {
+        refuse_fork_layer(e);
         qn::Layer<T>& L = ensemble[e];
         L.refresh_rt();
         // The capacities the WAITQ generator reads to bound each station's
         // marginal are filled by solve_layer, for every engine; the routing
         // matrix is not, because only this path and the fluid one need it.
-        ctmc::CtmcOptions co;
+        const ctmc::CtmcOptions& co = opt.layer_ctmc;
         // _run_any, not _run: the plain generator implements DROP only, and a
         // region built from an LQN admission constraint carries the WAITQ
         // default, whose per-region token FIFO lives in the waitq generator.
@@ -3642,22 +3943,32 @@ private:
     }
 
     /**
-     * Solve one layer with SolverMAM's `dec.poisson`, for a setup/delay-off.
+     * Solve one layer with SolverMAM, the reference's `LN(model, @(m) MAM(m))`.
      *
-     * The method matters: `dec.poisson` caps the arrival superposition at one
-     * phase AND skips the fork-join / retrial / ldqbd diversions, so the station
-     * reaches the setup branch of solver_mam_basic rather than being taken by a
-     * shape-matching special case. It is what SolverLN.m:183 asks for.
+     * The layer goes through the full `mam_dispatch` ladder under
+     * `opt.layer_mam`, whose method is SolverMAM's own `default` unless the
+     * caller set one, exactly as the factory builds a default SolverMAM. On a
+     * closed layer that resolves to the `dec.source` decomposition; MAM is a
+     * deterministic engine, so the ordinary convergence test stays in force. A
+     * fork layer is refused, as under NC and SSA.
      */
     mva::MvaSolution<T> solve_layer_mam(std::size_t e) {
+        refuse_fork_layer(e);
         qn::Layer<T>& L = ensemble[e];
         L.refresh_rt();
         L.refresh_capacity();
-        mam::MamOptions mo;
-        mo.method = "dec.poisson";
-        mva::MvaSolution<T> out = mam::mam_dispatch(L, mo).sol;
+        mva::MvaSolution<T> out = mam::mam_dispatch(L, opt.layer_mam).sol;
         out.method = "mam";
         return out;
+    }
+
+    /** A fork layer's fixed point is driven by MVA in this port; any other engine refuses it by name. */
+    void refuse_fork_layer(std::size_t e) const {
+        if (fj_tr[e].active())
+            throw UnsupportedError(ErrorKind{"Fork"},
+                "SolverLN: layer '" + ensemble[e].name +
+                "' carries a fork, whose fixed point is driven by MVA in this port; solve this "
+                "model with layer_solver 'mva'");
     }
 
     /**
@@ -3672,7 +3983,7 @@ private:
      */
     mva::MvaSolution<T> solve_layer_nc(std::size_t e) {
         if (fj_tr[e].active())
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Fork"},
                 "SolverLN: layer '" + ensemble[e].name +
                 "' carries a fork, whose fixed point is driven by MVA in this port; solve this "
                 "model with layer_solver 'mva'");
@@ -3708,7 +4019,7 @@ private:
      */
     mva::MvaSolution<T> solve_layer_ssa(std::size_t e) {
         if (fj_tr[e].active())
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Fork"},
                 "SolverLN: layer '" + ensemble[e].name +
                 "' carries a fork, whose fixed point is driven by MVA in this port; solve this "
                 "model with layer_solver 'mva'");
@@ -3738,9 +4049,129 @@ private:
         return out;
     }
 
+    /**
+     * Solve one layer with the native LDES engine, the reference's `LN(model, @(m) LDES(m))`.
+     *
+     * IN PROCESS, not through `solver_ldes`'s subprocess client: the layer is a
+     * NetworkStruct this port built itself, so there is no model.json whose
+     * bytes would have to be forwarded losslessly, and one process per layer per
+     * iteration would dominate the run. The engine is the one `common/ldes`
+     * runs (ldes_engine.h). Noisy like `ssa`, so `iterate` runs the stochastic
+     * controller; each solve gets the Robbins-Monro seed of SolverLN.pre. A
+     * fork layer is refused, as under NC and SSA.
+     */
+    mva::MvaSolution<T> solve_layer_ldes(std::size_t e) {
+        refuse_fork_layer(e);
+        qn::Layer<T>& L = ensemble[e];
+        // The engine samples in double precision (its fork and clock state are
+        // double), so a higher arithmetic has nothing to carry: refuse it.
+        if constexpr (!std::is_same<T, double>::value) {
+            throw UnsupportedError(ErrorKind{"Arithmetic"},
+                                   "SolverLN: the ldes layer engine simulates in double precision; "
+                                   "rerun with --arith double");
+        } else {
+            L.refresh_rt();
+            ldes::LdesOptions lo = opt.layer_ldes;
+            lo.seed = layer_seed(opt.layer_ldes.seed, e);
+            const ldes::LdesResult s = ldes::ldes_engine_solve(L, lo);
+            mva::MvaSolution<T> out = sim_layer_solution(L, s.QN, s.UN, s.RN, s.TN, "ldes");
+            for (std::size_t r = 0; r < L.nclasses && r < s.XN.cols(); ++r) {
+                out.X[r] = s.XN(0, r);
+                out.C[r] = s.CN(0, r);
+            }
+            return out;
+        }
+    }
+
+    /**
+     * Solve one layer with JSIM, the reference's `LN(model, @(m) JMT(m))`.
+     *
+     * One JMT subprocess per layer per iteration, exactly as the reference's
+     * factory runs one. A layer carrying immediate feedback is refused up front
+     * with the reference's own sentence (assertLayerSolverSupportsModel):
+     * JSIM re-queues a job the layer means to keep in service. Seeded and
+     * driven as `ldes` is; a fork layer is refused, as under NC and SSA.
+     */
+    mva::MvaSolution<T> solve_layer_jmt(std::size_t e) {
+        refuse_fork_layer(e);
+        qn::Layer<T>& L = ensemble[e];
+        for (std::size_t i = 0; i < L.immfeed.size(); ++i)
+            for (std::size_t r = 0; r < L.immfeed[i].size(); ++r)
+                if (L.immfeed[i][r])
+                    throw UnsupportedError(ErrorKind{"Structure"},
+                        "SolverJMT cannot solve LN layer " + std::to_string(e + 1) +
+                        ": the layer carries immediate feedback (sn.immfeed), which SolverJMT does "
+                        "not support, so LN would fail at the first iteration. Use the default layer "
+                        "factory (MVA/NC) or another layer solver that supports immediate feedback.");
+        L.refresh_rt();
+        jmt::JmtOptions jo = opt.layer_jmt;
+        jo.seed = layer_seed(opt.layer_jmt.seed, e);
+        jo.verbose = false;
+        const jmt::JmtResult<T> s = jmt::solver_jmt_run_analyzer(L, jo);
+        Matrix<double> Q(L.nstations, L.nclasses, 0.0), U = Q, R = Q, X = Q;
+        for (std::size_t i = 0; i < L.nstations; ++i)
+            for (std::size_t r = 0; r < L.nclasses; ++r) {
+                Q(i, r) = num_traits<T>::to_double(s.avg.QN(i, r));
+                U(i, r) = num_traits<T>::to_double(s.avg.UN(i, r));
+                R(i, r) = num_traits<T>::to_double(s.avg.RN(i, r));
+                X(i, r) = num_traits<T>::to_double(s.avg.TN(i, r));
+            }
+        mva::MvaSolution<T> out = sim_layer_solution(L, Q, U, R, X, "jmt");
+        for (std::size_t r = 0; r < L.nclasses; ++r) {
+            if (r < s.avg.XN.size()) out.X[r] = s.avg.XN[r];
+            if (r < s.avg.CN.size()) out.C[r] = s.avg.CN[r];
+        }
+        return out;
+    }
+
+    /** A simulator's station tables (the first nstations rows) in the shape the MVA path returns. */
+    static mva::MvaSolution<T> sim_layer_solution(const qn::Layer<T>& L, const Matrix<double>& Q,
+                                                  const Matrix<double>& U, const Matrix<double>& R,
+                                                  const Matrix<double>& X, const char* method) {
+        mva::MvaSolution<T> out;
+        out.method = method;
+        out.iter = 1;
+        out.Q = Matrix<T>(L.nstations, L.nclasses, Tzero());
+        out.U = Matrix<T>(L.nstations, L.nclasses, Tzero());
+        out.R = Matrix<T>(L.nstations, L.nclasses, Tzero());
+        out.Tp = Matrix<T>(L.nstations, L.nclasses, Tzero());
+        for (std::size_t i = 0; i < L.nstations; ++i)
+            for (std::size_t r = 0; r < L.nclasses; ++r) {
+                out.Q(i, r) = num_traits<T>::from_double(Q(i, r));
+                out.U(i, r) = num_traits<T>::from_double(U(i, r));
+                out.R(i, r) = num_traits<T>::from_double(R(i, r));
+                out.Tp(i, r) = num_traits<T>::from_double(X(i, r));
+            }
+        out.C.assign(L.nclasses, Tzero());
+        out.X.assign(L.nclasses, Tzero());
+        return out;
+    }
+
+    /**
+     * Run one layer through the fluid analyzer instead of MVA.
+     *
+     * WHAT MAKES THIS SOUND AT ALL. The layer handed to a solver is an ordinary
+     * closed queueing network -- the layering has already replaced every call
+     * by a class with a service demand -- so any NetworkSolver can solve it,
+     * and the reference says exactly that by taking a solver factory. The outer
+     * Picard iteration only ever reads [QN, UN, RN, TN] back, so the fluid
+     * result maps onto the same shape MVA returns.
+     *
+     * WHAT CHANGES, and it is not nothing: the fluid limit is exact only as the
+     * populations grow, so on a layer of a few jobs it is a genuinely different
+     * approximation, not a slower route to the same fixed point. It also feeds
+     * DIFFERENT service demands back into the next outer iteration, so the two
+     * ensembles converge to different fixed points rather than to the same one
+     * by different paths.
+     *
+     * REFUSED BY NAME: a non-double backend (LSODA is double-only, see
+     * solver_fluid.h) and a fork layer (`fj_fixed_point` supplies MVA as its
+     * inner solve, and the auxiliary near-zero-rate open classes it introduces
+     * are not something the fluid drift represents).
+     */
     mva::MvaSolution<T> solve_layer_fluid(std::size_t e) {
         if (fj_tr[e].active())
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Fork"},
                 "SolverLN: layer '" + std::to_string(e) +
                 "' carries a fork, whose fixed point is driven by MVA in this port; solve this "
                 "model with layer_solver 'mva'");
@@ -3767,6 +4198,18 @@ private:
         return out;
     }
 
+    /**
+     * Solve one layer, running the fork-join fixed point when it has a fork.
+     *
+     * The driver itself is shared (fj_driver.h); the layer path supplies
+     * solver_mva_analyzer as the inner solve. The auxiliary arrival rates
+     * fj_lambda are warm-started across outer iterations, per the reference.
+     *
+     * `default` becomes `amva` on a fork layer, which is what mvaDispatch.m does
+     * for any model whose BASE has a fork: the transformed layer is mixed with
+     * auxiliary near-zero-rate open classes, and the exact mixed MVA the default
+     * ladder would otherwise pick degenerates on them.
+     */
     mva::MvaSolution<T> solve_layer(std::size_t e) {
         // BEFORE ANY ENGINE, AND FOR EVERY ONE OF THEM. `build_layer` stops at
         // refresh_chains, so a layer reaches this point with `cap` and
@@ -3785,7 +4228,10 @@ private:
         // reference then falls back to LDES and SSA; neither is reachable here
         // (there is no cpp LDES, and cpp SSA refuses regions), so CTMC is the
         // only path and its state-space bound is this port's real limit.
-        if (!ensemble[e].regions.empty()) return solve_layer_ctmc(e);
+        // An explicit LDES or JMT factory keeps the layer: both declare Region,
+        // so the reference's assertLayerSolverSupportsModel admits them as given.
+        if (!ensemble[e].regions.empty() && opt.layer_solver != "ldes" && opt.layer_solver != "jmt")
+            return solve_layer_ctmc(e);
         // A setup no longer forces the MAM decomposition on the layer
         // (SolverLN.m, 2026-08-11): the cold start is charged to the entry by
         // setup_charge(), not wired into the station, so the layer is an
@@ -3802,9 +4248,14 @@ private:
         if (opt.layer_solver == "fluid") return solve_layer_fluid(e);
         if (opt.layer_solver == "nc") return solve_layer_nc(e);
         if (opt.layer_solver == "ssa") return solve_layer_ssa(e);
+        if (opt.layer_solver == "mam") return solve_layer_mam(e);
+        if (opt.layer_solver == "ctmc") return solve_layer_ctmc(e);
+        if (opt.layer_solver == "ldes") return solve_layer_ldes(e);
+        if (opt.layer_solver == "jmt") return solve_layer_jmt(e);
         if (opt.layer_solver != "mva")
-            throw UnsupportedError("SolverLN: layer_solver '" + opt.layer_solver +
-                                   "' is not available; use 'mva', 'nc', 'fluid' or 'ssa'");
+            throw UnsupportedError(ErrorKind{"Option"}, "SolverLN: layer_solver '" + opt.layer_solver +
+                                   "' is not available; use 'mva', 'nc', 'fluid', 'ssa', 'mam', 'ctmc', "
+                                   "'ldes' or 'jmt'");
         // Route each layer through the full mva_dispatch ladder, as MATLAB's
         // SolverLN does by handing every layer to SolverMVA.runAnalyzer: a plain
         // closed layer still lands on branch 13 (solver_mva_analyzer), but a
@@ -3826,6 +4277,7 @@ private:
 
     void analyze(int it, std::size_t e) {
         qn::Layer<T>& L = ensemble[e];
+        cur_it = it;
         const mva::MvaSolution<T> s = solve_layer(e);
         LayerResult<T>& r = results[it - 1][e];
         r.RN = filter_metric(L, s.R, nullptr);
@@ -3967,7 +4419,11 @@ private:
             }
         }
 
-        if (it > iter_min && maxitererr[it] < opt.iter_tol && maxitererr[it - 1] < opt.iter_tol &&
+        // ITER_MIN DOES NOT FLOOR THE STOP TEST OF A WARM-STARTED RUN: the floor keeps a cold iterate from
+        // reading its early plateau as convergence, and a seeded one starts past it. It still sizes the
+        // averaging window above, so both arms iterate the same map. Three computed errors are still needed.
+        const int stop_floor = warmstarted_ ? 3 : iter_min;
+        if (it > stop_floor && maxitererr[it] < opt.iter_tol && maxitererr[it - 1] < opt.iter_tol &&
             maxitererr[it - 2] < opt.iter_tol) {
             if (!hasconverged) {
                 hasconverged = true;
@@ -4039,9 +4495,305 @@ private:
         if (m == "flat.cs" || m == "flatcs" || m == "flat" || m == "squashed") return "flat.cs";
         if (m == "flat.ph" || m == "flatph" || m == "squashed.ph") return "flat.ph";
         if (m == "moment3") return "moment3";
+        // 'nlp' names NO layering: the whole model is one program over the QD-AMVA laws
+        if (m == "nlp" || m == "qdamva" || m == "qd-amva") return "nlp";
         // An unrecognised token takes the routing encoding, which is what every
         // name other than "moment3" resolved to before the alias existed.
         return "srvn.cs";
+    }
+
+    /**
+     * Refuse a warm start the composed phase-type layers cannot take: both seeds
+     * solve for means, so there is no phase distribution in either to start them from.
+     */
+    void assert_warmstart_encoding() const {
+        if (!is_ph_encoding() || opt.warmstart.empty()) return;
+        throw InputError("config['warmstart']='" + opt.warmstart + "' cannot seed method='" + lnmethod +
+                         "': its layers carry a COMPOSED PHASE-TYPE service law and the seed solves for "
+                         "means, so there is no phase distribution to start it from. Use method='srvn.cs' "
+                         "for the same layering under the routing encoding, which those means do "
+                         "parameterize.");
+    }
+
+    /**
+     * config.warmstart and the nlp keys, validated before anything is built.
+     * The program and lqn_mol are double precision by construction, so another
+     * arithmetic is refused rather than handed a double answer under its name.
+     */
+    void validate_nlp_options() const {
+        const bool nlp = ln_requested_method(opt.method) == "nlp";
+        if (!opt.warmstart.empty()) {
+            if (opt.warmstart != "nlp" && opt.warmstart != "mol")
+                throw InputError("config['warmstart'] takes 'nlp', 'mol' or None, got '" + opt.warmstart +
+                                 "'. 'nlp' seeds the layered fixed point with the QD-AMVA program's solution "
+                                 "and 'mol' with the Method of Layers'; None starts it from the model's own "
+                                 "host demands.");
+            if (nlp)
+                throw InputError("config['warmstart']='" + opt.warmstart +
+                                 "' is a starting point for a LAYERED method, and method='nlp' runs no "
+                                 "iteration to start. Drop one of the two.");
+        }
+        if ((nlp || !opt.warmstart.empty()) && !std::is_same<T, double>::value)
+            throw UnsupportedError(ErrorKind{"Arithmetic"},
+                std::string(nlp ? "SolverLN: method='nlp'" : "SolverLN: config.warmstart") +
+                " roots a double-precision program, so it has no exact answer to give; rerun with "
+                "--arith double");
+    }
+
+    /** The double value of v as T. */
+    static T fromd(double v) { return num_traits<T>::from_double(v); }
+
+    /** The program's root under the solver's nlp options, and the program itself; python ns['solve']. */
+    std::vector<double> nlp_root(::line::lqn::NlpProgram& P) const {
+        P = nlp_program();
+        std::vector<double> x = P.solve(opt.nlp_warm, opt.nlp_maxiter).x;
+        for (double& v : x) v = std::max(v, 0.0);
+        return x;
+    }
+
+    /** The share of its host an activity holds: busy servers at a delay, a busy fraction otherwise. */
+    static std::vector<double> nlp_act_util(const ::line::lqn::NlpProgram& P, const std::vector<double>& Xa) {
+        std::vector<double> u(P.NA, 0.0);
+        for (std::size_t a = 0; a < P.NA; ++a) {
+            const std::size_t h = P.task_host[P.act_task[a]];
+            const double busy = P.act_demand[a] * Xa[a];
+            u[a] = P.host_delay[h] ? busy : busy / P.host_maxmult[h];
+        }
+        return u;
+    }
+
+    /**
+     * method='nlp', python solver_ln_nlp_analyzer: root the program and place its
+     * blocks on the LQN index space. A processor reports Util only, a task Tput,
+     * QLen, Util and ResidT, an entry Tput, RespT, QLen and Util, an activity all
+     * but ArvR; what stays undefined is what the layered path leaves undefined.
+     */
+    LnSolution<T> nlp_analyzer() {
+        using P_ = ::line::lqn::NlpProgram;
+        P_ P;
+        const std::vector<double> x = nlp_root(P);
+        const double obj = P.objective(x);
+        nlp_solution_ = x;
+        nlp_objective_ = obj;
+        hasconverged = P.solved(x);
+        did_converge = hasconverged;
+
+        LnSolution<T> s;
+        const std::size_t N = lqn.nidx;
+        auto blank = [&](std::vector<T>& v, std::vector<bool>& d) {
+            v.assign(N + 1, Tzero());
+            d.assign(N + 1, false);
+        };
+        blank(s.QN, s.defined_Q);
+        blank(s.UN, s.defined_U);
+        blank(s.RN, s.defined_R);
+        blank(s.TN, s.defined_T);
+        blank(s.AN, s.defined_A);
+        blank(s.WN, s.defined_W);
+        auto put = [&](std::vector<T>& v, std::vector<bool>& d, std::size_t i, double val) {
+            v[i] = fromd(val);
+            d[i] = true;
+        };
+        const std::vector<double> Xe = P.block(x, P_::XE), Xa = P.block(x, P_::XA), W = P.block(x, P_::W),
+                                  S = P.block(x, P_::S), R = P.block(x, P_::R);
+        const std::vector<double> util_a = nlp_act_util(P, Xa);
+        for (std::size_t a = 0; a < P.NA; ++a) {
+            double resp = W[a];
+            for (std::size_t c : P.calls_of_act[a]) resp += P.call_mean[c] * R[c];
+            const std::size_t aidx = lqn.ashift + a + 1;
+            put(s.TN, s.defined_T, aidx, Xa[a]);
+            put(s.RN, s.defined_R, aidx, resp);
+            put(s.QN, s.defined_Q, aidx, Xa[a] * resp);
+            put(s.UN, s.defined_U, aidx, util_a[a]);
+            put(s.WN, s.defined_W, aidx, P.act_visits[a] * W[a]);
+        }
+        for (std::size_t e = 0; e < P.NE; ++e) {
+            const std::size_t eidx = lqn.eshift + e + 1;
+            double u = 0.0;
+            for (std::size_t a = 0; a < P.NA; ++a)
+                if (P.act_entry[a] == e) u += util_a[a];
+            put(s.TN, s.defined_T, eidx, Xe[e]);
+            put(s.RN, s.defined_R, eidx, S[e]);
+            put(s.QN, s.defined_Q, eidx, Xe[e] * S[e]);
+            put(s.UN, s.defined_U, eidx, u);
+        }
+        for (std::size_t t = 0; t < P.NT; ++t) {
+            double tn = 0.0, qn = 0.0, un = 0.0, wn = 0.0;
+            for (std::size_t e = 0; e < P.NE; ++e)
+                if (P.entry_task[e] == t) {
+                    tn += Xe[e];
+                    qn += Xe[e] * S[e];
+                }
+            for (std::size_t a = 0; a < P.NA; ++a)
+                if (P.act_task[a] == t) {
+                    un += util_a[a];
+                    wn += P.act_visits[a] * W[a];
+                }
+            const std::size_t tidx = lqn.tshift + t + 1;
+            put(s.TN, s.defined_T, tidx, tn);
+            put(s.QN, s.defined_Q, tidx, qn);
+            put(s.UN, s.defined_U, tidx, un);
+            put(s.WN, s.defined_W, tidx, wn);
+        }
+        for (std::size_t h = 0; h < P.NH; ++h) {
+            double un = 0.0;
+            for (std::size_t a : P.acts_of_host[h]) un += util_a[a];
+            put(s.UN, s.defined_U, lqn.hshift + h + 1, un);
+        }
+        for (std::size_t i = 1; i <= N; ++i)
+            if (ignore[i]) {
+                put(s.QN, s.defined_Q, i, 0.0);
+                put(s.UN, s.defined_U, i, 0.0);
+                put(s.RN, s.defined_R, i, 0.0);
+                put(s.TN, s.defined_T, i, 0.0);
+                put(s.AN, s.defined_A, i, 0.0);
+                put(s.WN, s.defined_W, i, 0.0);
+            }
+        s.iterations = 0;
+        s.converged = hasconverged;
+        if (!hasconverged)
+            s.warning = "method='nlp' did not reach a root of the QD-AMVA laws (objective " +
+                        ::line::lqn::nlp_detail::fmt("%.3e", obj) + " over " + std::to_string(P.NRES) +
+                        " residuals); the reported means satisfy the linear relations but not every congestion "
+                        "law. solve() already escalated the warm start to 100 sweeps, so raise "
+                        "config['nlp_warm'] past that to start it further along.";
+        return s;
+    }
+
+    /** The surrogate client delay law of update_think_times, at a given busy-thread count. */
+    void seed_think_time(std::size_t tidx, double X, double busy, double z, bool inf, double mult) {
+        double nj = 0.0;
+        for (std::size_t c = 1; c <= NT(); ++c) nj = std::max(nj, njobs(tidx, c));
+        const double val = inf ? (nj - busy) / X - z : nj * std::fabs(1.0 - busy / mult) / X - z;
+        const double th = std::max(GlobalConstants::Zero, std::max(0.0, val) + setup_charge(tidx));
+        thinkt[tidx] = fromd(th);
+        if (th + z > 0) thinktproc[tidx] = Distrib<T>::exp_mean(fromd(th + z));
+    }
+
+    /** Fit the seeded means as exponential laws, as both python seeds do. */
+    void seed_processes() {
+        for (std::size_t i = 1; i <= lqn.nidx; ++i)
+            if (dbl(servt[i]) > 0) servtproc[i] = Distrib<T>::exp_mean(servt[i]);
+        for (std::size_t c = 1; c <= lqn.ncalls; ++c)
+            if (dbl(callservt[c]) > 0) callservtproc[c] = Distrib<T>::exp_mean(callservt[c]);
+    }
+
+    /** Carry the seeded laws into the layers, the tail of post() without an iteration's results. */
+    void seed_layers() {
+        update_layers(0);
+        for (std::size_t e : svc_reset) ensemble[e].refresh_rates();
+        warmstarted_ = true;
+    }
+
+    /**
+     * warmstart='nlp', python ln_nlp_warm_start: seed the LAYERED iterate with
+     * the program's service, residence, throughput and surrogate delays. The
+     * iteration then runs normally and converges to its own fixed point.
+     */
+    void nlp_warm_start() {
+        using P_ = ::line::lqn::NlpProgram;
+        P_ P;
+        const std::vector<double> x = nlp_root(P);
+        const std::vector<double> Xe = P.block(x, P_::XE), Xa = P.block(x, P_::XA), W = P.block(x, P_::W),
+                                  S = P.block(x, P_::S), R = P.block(x, P_::R), BC = P.block(x, P_::BC),
+                                  BR = P.block(x, P_::BR);
+        const std::vector<double> util_a = nlp_act_util(P, Xa);
+        for (std::size_t a = 0; a < P.NA; ++a) {
+            const std::size_t idx = lqn.ashift + a + 1;
+            double st = W[a];
+            for (std::size_t c : P.calls_of_act[a]) st += P.call_mean[c] * R[c];
+            servt[idx] = fromd(st);
+            residt[idx] = fromd(P.act_visits[a] * W[a]);
+            tput[idx] = fromd(Xa[a]);
+            util[idx] = fromd(util_a[a]);
+        }
+        for (std::size_t e = 0; e < P.NE; ++e) {
+            const std::size_t idx = lqn.eshift + e + 1;
+            servt[idx] = residt[idx] = fromd(S[e]);
+            tput[idx] = fromd(Xe[e]);
+        }
+        for (std::size_t t = 0; t < P.NT; ++t) {
+            double x_t = 0.0;
+            for (std::size_t e = 0; e < P.NE; ++e)
+                if (P.entry_task[e] == t) x_t += Xe[e];
+            tput[lqn.tshift + t + 1] = fromd(x_t);
+        }
+        for (std::size_t c = 0; c < P.NC; ++c) {
+            callservt[c + 1] = fromd(R[c]);
+            callresidt[c + 1] = fromd(P.call_mean[c] * R[c]);
+        }
+        seed_processes();
+        // the surrogate delays: BC(c) is call c's hold on its callee, BR(r) the threads of reference task r held
+        for (std::size_t t = 0; t < P.NT; ++t) {
+            const std::size_t idx = lqn.tshift + t + 1;
+            const double X = dbl(tput[idx]);
+            if (X <= GlobalConstants::Zero) continue;
+            const auto r = std::find(P.ref_tasks.begin(), P.ref_tasks.end(), t);
+            double busy = 0.0;
+            if (r != P.ref_tasks.end()) {
+                busy = BR[std::size_t(r - P.ref_tasks.begin())];
+            } else {
+                for (std::size_t c : P.calls_into_task[t]) busy += BC[c];
+            }
+            const double mult = P.task_mult[t];
+            seed_think_time(idx, X, busy, P.task_think[t],
+                            lqn.sched[idx] == SchedStrategy::INF || std::isinf(mult), mult);
+        }
+        seed_layers();
+    }
+
+    /**
+     * warmstart='mol', python ln_mol_warm_start: seed the LAYERED iterate with
+     * lqn_mol's converged state. lqn_mol serves entry-only models, so each
+     * entry's single activity takes the entry's whole execution.
+     */
+    void mol_warm_start() {
+        if constexpr (num_traits<T>::has_transcendental) {
+            ::line::lqn::LqnMolOptions mo;
+            mo.iter_max = opt.mol_iter_max;
+            mo.iter_tol = opt.mol_iter_tol;
+            mo.relax_factor = opt.mol_relax_factor;
+            const ::line::lqn::LqnMolResult<T> m = ::line::lqn::lqn_mol(lqn, mo);
+            for (std::size_t e = 1; e <= lqn.nentries; ++e) {
+                const std::size_t eidx = lqn.eshift + e;
+                const std::size_t aidx = lqn.actsof[eidx].at(0);
+                servt[eidx] = residt[eidx] = m.info.servt[eidx];
+                tput[eidx] = m.TN[eidx];
+                servt[aidx] = m.info.servt[eidx];
+                residt[aidx] = m.info.residt[eidx];
+                tput[aidx] = m.TN[eidx];
+                util[aidx] = m.UN[eidx];
+            }
+            for (std::size_t t = 1; t <= lqn.ntasks; ++t) tput[lqn.tshift + t] = m.TN[lqn.tshift + t];
+            for (std::size_t c = 1; c <= lqn.ncalls; ++c) {
+                double y = dbl(lqn.callproc_mean[c]);
+                if (std::isnan(y)) y = 0.0;
+                callservt[c] = m.info.callservt[c];
+                callresidt[c] = T(fromd(y) * m.info.callservt[c]);
+            }
+            seed_processes();
+            // lqn_mol's own thinkt is a submodel's Z, so SolverLN's law is applied to its busy threads instead
+            for (std::size_t t = 1; t <= lqn.ntasks; ++t) {
+                const std::size_t tidx = lqn.tshift + t;
+                const double X = dbl(m.TN[tidx]);
+                if (X <= GlobalConstants::Zero) continue;
+                double z = 0.0;
+                if (tidx < lqn.think.size() && !lqn.think[tidx].disabled) {
+                    z = dbl(lqn.think[tidx].mean);
+                    if (!std::isfinite(z) || z < 0.0) z = 0.0;
+                }
+                double mult = tidx < lqn.mult.size() ? lqn.mult[tidx] : 1.0;
+                if (mult == 0.0) mult = 1.0;
+                seed_think_time(tidx, X, dbl(m.QN[tidx]), z,
+                                lqn.sched[tidx] == SchedStrategy::INF || !std::isfinite(mult),
+                                std::max(1.0, mult));
+            }
+            seed_layers();
+        } else {
+            // validate_nlp_options refuses this arithmetic before anything is built
+            throw UnsupportedError(ErrorKind{"Arithmetic"},
+                "SolverLN: config.warmstart='mol' needs transcendental arithmetic; rerun with --arith double");
+        }
     }
 
     /** True when the layers are the collapsed phase-type ones of "srvn.ph". */
@@ -4054,6 +4806,9 @@ private:
      * run, so every such dispatch asks this and not for one method name.
      */
     bool is_ph_encoding() const { return lnmethod == "srvn.ph" || lnmethod == "flat.ph"; }
+
+    /** True under the flat (squashed) layering, whichever encoding it carries. */
+    bool is_flat_layering() const { return lnmethod == "flat.cs" || lnmethod == "flat.ph"; }
 
     /**
      * Station of layer L that stands for LQN element ELEM, falling back to the
@@ -4132,6 +4887,8 @@ private:
     std::vector<T> ph_share, ph_overlap, ph_setupshare, ph_xdemand;
     Matrix<T> ph_ncalls, ph_calltime;
     std::vector<T> ph_procresid, ph_actthinkt, ph_calltotal;
+    std::vector<T> ph_procsave;   ///< overlap an AND fork saves on the processor
+    Matrix<T> ph_callsave;        ///< [caller task, called task] overlap saved on a callee
     std::vector<PHLayer> ph_layers;   ///< by element index, empty where absent
     std::vector<bool> ph_has_layer;
 
@@ -4143,25 +4900,44 @@ private:
         return lqn.actthink[aidx].mean;
     }
 
+    /** SetupTask cold-start charge per task, as last computed by setup_charge(tidx, S). */
+    std::unordered_map<std::size_t, double> setupcharge;
+
     /**
-     * Mean cold start one request of task TIDX pays, 0 when it declares none.
+     * Mean extra time one request of task TIDX spends because threads power
+     * down, 0 when it declares no setup.
      *
-     * A SetupTask powers a thread down when it goes idle and pays a setup before
-     * it can serve again. The thread is released at a reply and starts a
-     * delay-off countdown D of mean d; it powers off only if D expires before
-     * the next request arrives, and a request arriving first cancels the
-     * countdown and pays nothing. With the idle interval I seen by one thread
-     * and exponential D, p = P(D < I) = E[I]/(E[I]+d) and the charge is p*s.
+     * A SetupTask powers a thread down when its delay-off countdown expires while
+     * it is idle, and a request that finds no warm thread waits for a setup. The
+     * task's thread pool is therefore an M/M/k queue with setup and delayed-off
+     * servers (Gandhi, Harchol-Balter and Adan, Performance Evaluation 67(11),
+     * 2010), with k the multiplicity and the admission rules of the LDES engine,
+     * and it is solved EXACTLY by mam::qbd_setupdelayoff_mmk, at the callers'
+     * population N and complementary delay Z = (N - Q)/X of the layer where TIDX
+     * is the server (or at its arrival rate X when a visiting class is open), and
+     * at the base service time S of a request, i.e. the entry service before any
+     * charge. The layer serves the pool as a plain M/M/k, so the charge is the
+     * EQUIVALENT extra service,
      *
-     * Admission takes an ACTIVE idle thread before it wakes a sleeping one, so
-     * the pool that actually cycles is only as large as the load needs: with
-     * offered load b = X*S = rho*mult threads, about max(1,b) stay hot, giving
-     * E[I] = (max(1,b) - b)/X. Exact at mult = 1; above it the exact answer is
-     * matrix-analytic (Gandhi, Harchol-Balter and Adan, Performance Evaluation
-     * 67(11), 2010). Twin of MATLAB lqn_setup_charge.m, the JAR
-     * SolverLN.setupCharge and the Python SolverLN._setup_charge.
+     *   charge = S' - S,  with  R_M/M/k(S') = QN/X (setup, delay-off),
+     *
+     * S' found by bisection. Subtracting the two response times instead counted
+     * the queueing behind a setup twice, once in the chain and again in the
+     * layer, and ran the one-thread model of test_ln_setup 5.6% below LDES. The
+     * result is continuous in the load and exact at any thread count; it
+     * replaces a closure that assumed max(1, b) hot threads at offered load b,
+     * which dropped the charge to zero above one busy thread and oscillated at
+     * the kink (BUG-78).
+     *
+     * Called with S, it computes the charge from the current layer solution and
+     * stores it, as the metric update does once per iteration; called with NaN,
+     * it returns the stored value, so every consumer of one iteration charges
+     * the same cold start. Before anything has been computed the thread is down
+     * when the first request arrives, and the charge is the setup mean. Twin of
+     * MATLAB lqn_setup_charge.m, the JAR SolverLN.setupCharge and the Python
+     * SolverLN._setup_charge.
      */
-    double setup_charge(std::size_t tidx) const {
+    double setup_charge(std::size_t tidx, double S = std::numeric_limits<double>::quiet_NaN()) {
         if (tidx >= lqn.hassetup.size() || !lqn.hassetup[tidx]) return 0.0;
         const double s = tidx < lqn.setuptime.size() && !lqn.setuptime[tidx].disabled
                              ? dbl(lqn.setuptime[tidx].mean) : 0.0;
@@ -4170,24 +4946,136 @@ private:
         if (!(s > GlobalConstants::FineTol) || !(d > GlobalConstants::FineTol)) return 0.0;
         const double mult = lqn.mult[tidx];
         if (!std::isfinite(mult) || mult <= 0.0) return 0.0;
-        if (tidx >= tput.size() || tidx >= util.size()) return s;
-        const double X = dbl(tput[tidx]);
+        if (std::isnan(S)) {
+            const auto it = setupcharge.find(tidx);
+            return it == setupcharge.end() ? s : it->second;
+        }
+        const double c = setup_charge_exact(tidx, static_cast<int>(std::llround(mult)), S, s, d);
+        setupcharge[tidx] = c;
+        return c;
+    }
+
+    /** The charge of setup_charge from the layer where TIDX is the server. */
+    double setup_charge_exact(std::size_t tidx, int k, double S, double s, double d) const {
+        // nothing has arrived yet, so the thread is down when the first does
+        if (!(S > GlobalConstants::FineTol) || tidx >= idxhash.size() || idxhash[tidx] < 0
+            || results.empty() || std::size_t(idxhash[tidx]) >= results.back().size())
+            return s;
+        const std::size_t e = std::size_t(idxhash[tidx]);
+        const qn::Layer<T>& L = ensemble[e];
+        const LayerResult<T>& r = results.back()[e];
+        if (r.TN.rows() == 0 || r.QN.rows() == 0) return s;
+        const std::size_t ts = station_idx_of(L, tidx) - 1;
+        // per replica: the layer's station is one representative replica
+        double X = 0.0, Q = 0.0;
+        for (std::size_t c = 0; c < L.nclasses && c < r.TN.cols(); ++c) {
+            const double tn = dbl(r.TN(ts, c)), qn = dbl(r.QN(ts, c));
+            if (!std::isnan(tn)) X += tn;
+            if (!std::isnan(qn)) Q += qn;
+        }
         if (!std::isfinite(X) || X <= GlobalConstants::FineTol) return s;
-        double rho = dbl(util[tidx]);
-        if (!std::isfinite(rho) || rho < 0.0) rho = 0.0;
-        rho = std::min(rho, 1.0 - GlobalConstants::FineTol);
-        const double b = rho * mult;                     // offered load, in threads
-        const double EI = (std::max(1.0, b) - b) / X;    // idle interval of a hot thread
-        return s * EI / (EI + d);
+        // N is the population of every CHAIN that visits the station: under
+        // 'srvn.cs' a caller's jobs sit in a class of the chain other than the
+        // one served here
+        double N = 0.0;
+        bool isopen = false;
+        for (std::size_t ch = 0; ch < L.inchain.size(); ++ch) {
+            bool visits = false;
+            double pop = 0.0;
+            for (std::size_t c1 : L.inchain[ch]) {
+                if (c1 < 1 || c1 > L.nclasses || c1 > r.TN.cols()) continue;
+                if (dbl(r.TN(ts, c1 - 1)) > 0.0) visits = true;
+                pop += L.classes[c1 - 1].population;
+            }
+            if (!visits) continue;
+            if (std::isfinite(pop)) N += pop;
+            else isopen = true;
+        }
+        const double mu = 1.0 / S;
+        auto scv_of = [](const std::vector<Distrib<T>>& procs, std::size_t i) {
+            if (i >= procs.size() || procs[i].disabled) return 1.0;
+            const double v = dbl(procs[i].scv);
+            return (std::isfinite(v) && v > 0.0) ? v : 1.0;
+        };
+        const double ascv = scv_of(lqn.setuptime, tidx);
+        const double bscv = scv_of(lqn.delayofftime, tidx);
+        // the layer serves the pool as a plain M/M/k, so the charge is what that
+        // station needs on top of S to answer in the setup pool's response time
+        if (isopen || N <= 0.0) {
+            if (X >= k * mu) return 0.0;  // a saturated pool never idles, so no thread powers down
+            const mam::SetupDelayoffMMk<double> res = mam::qbd_setupdelayoff_mmk<double>(
+                k, std::numeric_limits<double>::infinity(), X, mu, 1.0 / s, ascv, 1.0 / d, bscv);
+            if (!(res.XN > GlobalConstants::FineTol)) return s;
+            return mmk_equiv_service([&](double Sp) { return mmk_open_resp(k, X, 1.0 / Sp); }, S,
+                                     res.QN / res.XN, k / X) - S;
+        }
+        const int pop = static_cast<int>(std::llround(N));
+        const double Z = std::max((pop - std::min(Q, double(pop))) / X, GlobalConstants::FineTol);
+        const mam::SetupDelayoffMMk<double> res =
+            mam::qbd_setupdelayoff_mmk<double>(k, pop, Z, mu, 1.0 / s, ascv, 1.0 / d, bscv);
+        if (!(res.XN > GlobalConstants::FineTol)) return s;
+        return mmk_equiv_service([&](double Sp) { return mmk_closed_resp(k, pop, Z, 1.0 / Sp); }, S,
+                                 res.QN / res.XN, res.QN / res.XN) - S;
+    }
+
+    /**
+     * Service time S' >= S at which the M/M/k response time RESP(S') equals Rs,
+     * found by bisection on [S, hi]; S itself when the pool already answers in Rs.
+     */
+    template <class F>
+    static double mmk_equiv_service(const F& resp, double S, double Rs, double hi) {
+        double lo = S;
+        if (resp(lo) >= Rs) return S;
+        for (int it = 0; it < 200; ++it) {
+            const double mid = 0.5 * (lo + hi);
+            if (resp(mid) < Rs) lo = mid;
+            else hi = mid;
+            if (hi - lo <= 1e-12 * hi) break;
+        }
+        return 0.5 * (lo + hi);
+    }
+
+    /**
+     * Mean response time of an M/M/k station visited by N customers that spend
+     * a mean Z elsewhere: the birth-death chain of the machine-repairman model.
+     */
+    static double mmk_closed_resp(int k, int N, double Z, double mu) {
+        std::vector<double> p(std::size_t(N) + 1, 0.0);
+        p[0] = 1.0;
+        for (int n = 1; n <= N; ++n) {
+            p[n] = p[n - 1] * ((N - n + 1) / Z) / (std::min(n, k) * mu);
+            if (p[n] > 1e250)
+                for (int i = 0; i <= n; ++i) p[i] /= p[n];
+        }
+        double tot = 0.0, Qs = 0.0, Xs = 0.0;
+        for (int n = 0; n <= N; ++n) tot += p[n];
+        for (int n = 0; n <= N; ++n) {
+            Qs += n * p[n] / tot;
+            Xs += (N - n) / Z * p[n] / tot;
+        }
+        return Qs / Xs;
+    }
+
+    /** Mean response time of an open M/M/k queue (Erlang C). */
+    static double mmk_open_resp(int k, double lam, double mu) {
+        const double a = lam / mu, rho = a / k;
+        double term = 1.0, acc = 1.0;
+        for (int i = 1; i < k; ++i) {
+            term *= a / i;
+            acc += term;
+        }
+        const double tk = term * a / k;
+        const double C = tk / (1.0 - rho) / (acc + tk / (1.0 - rho));
+        return 1.0 / mu + C / (k * mu - lam);
     }
 
     /**
      * Probability that a request for entry EIDX finds its task's thread off.
      * ONE closure for both methods: setup_charge returns p*s, so p is that over
-     * s. It also answers p = 1 during construction, before the first solve has
-     * sized tput or util.
+     * s, evaluated at M1, the mean of the composed entry law before any setup.
+     * It also answers p = 1 during construction, before the first layer solve.
      */
-    double ph_setup_prob(std::size_t eidx) const {
+    double ph_setup_prob(std::size_t eidx, double m1) {
         const std::size_t tidx = lqn.parent[eidx];
         if (tidx >= lqn.hassetup.size() || !lqn.hassetup[tidx]) return 0.0;
         const double s = tidx < lqn.setuptime.size() && !lqn.setuptime[tidx].disabled
@@ -4195,7 +5083,7 @@ private:
         const double d = tidx < lqn.delayofftime.size() && !lqn.delayofftime[tidx].disabled
                              ? dbl(lqn.delayofftime[tidx].mean) : 0.0;
         if (!(s > GlobalConstants::FineTol) || !(d > GlobalConstants::FineTol)) return 0.0;
-        return std::min(1.0, std::max(0.0, setup_charge(tidx) / s));
+        return std::min(1.0, std::max(0.0, setup_charge(tidx, m1) / s));
     }
 
     /** Divisor that scales a processor utilization into [0,1]. */
@@ -4247,7 +5135,7 @@ private:
         // layering rather than being a property of the model, so the report twin
         // below cannot ask it; every other rule is shared with it.
         if (has_phase2)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Activity"},
                 "method='" + mname + "' does not support second-phase activities: the composed "
                 "entry law has no reply point. Use method='default'.");
         // ONE RULE LIST, TWO CALLERS: this throws what `ph_method_refusal`
@@ -4256,7 +5144,7 @@ private:
         // for `flat.ph` are the ones `ph_flat_server_set` raises, which runs
         // before this on that path, so the message a caller sees is unchanged.
         const std::string why = ph_method_refusal(mname);
-        if (!why.empty()) throw UnsupportedError(why);
+        if (!why.empty()) throw UnsupportedError(ErrorKind{"Model"}, why);
     }
 
     /**
@@ -4344,6 +5232,8 @@ private:
         ph_procresid.assign(N + 1, Tzero());
         ph_actthinkt.assign(N + 1, Tzero());
         ph_calltotal.assign(N + 1, Tzero());
+        ph_procsave.assign(N + 1, Tzero());
+        ph_callsave = Matrix<T>(N + 1, N + 1, Tzero());
         ph_layers.assign(NT() + 1, PHLayer());
         ph_has_layer.assign(NT() + 1, false);
 
@@ -4422,6 +5312,25 @@ private:
         return out;
     }
 
+    /** True when an activity of entry EIDX opens an AND fork, the only place the branches can overlap. */
+    bool ph_has_and_fork(std::size_t eidx) const {
+        for (std::size_t aidx : lqn.actsof[eidx])
+            if (aidx < lqn.actposttype.size() && lqn.actposttype[aidx] == PrecedenceType::POST_AND) return true;
+        return false;
+    }
+
+    /**
+     * True when the processor of entry EIDX's task serves one job at a time, so the
+     * branches of an AND fork cannot run on it concurrently. Declared multiplicity,
+     * not maxmult: maxmult caps a host by its tasks' threads, and a fork adds threads.
+     */
+    bool ph_single_server_host(std::size_t eidx) const {
+        const std::size_t hidx = lqn.parent[lqn.parent[eidx]];
+        if (lqn.sched[hidx] == SchedStrategy::INF) return false;
+        const double m = lqn.mult[hidx];
+        return std::isfinite(m) && m <= 1.0;
+    }
+
     /**
      * Recompose the entry service laws from the current fixed-point iterate.
      *
@@ -4435,17 +5344,19 @@ private:
         const std::size_t N = lqn.nidx;
         std::vector<T> entry_setup_share(N + 1, Tzero());
         ph_overlap.assign(N + 1, Tone());
+        std::vector<bool> hostserial(N + 1, false);
 
         for (std::size_t e = 1; e <= lqn.nentries; ++e) {
             const std::size_t eidx = lqn.eshift + e;
             if (!ph_has_wf[eidx]) continue;
             workflow::Workflow<T>& w = ph_wf[eidx];
             const std::unordered_map<std::size_t, T>& ex = ph_execs[eidx];
-            T entrysum = Tzero(), procsum = Tzero();
+            T entrysum = Tzero(), procsum = Tzero(), pres = Tzero();
             for (std::size_t aidx : lqn.actsof[eidx]) {
                 T m = T(residt[aidx] + act_think_time(aidx));
                 const T xa = ex.at(aidx);
                 procsum += T(xa * m);
+                pres += T(xa * residt[aidx]);
                 const double md = dbl(m);
                 w.set_activity_demand_mean(
                     lqn.names[aidx],
@@ -4472,13 +5383,30 @@ private:
                     for (std::size_t j = 0; j < law.S.cols(); ++j) law.S(i, j) = T(law.S(i, j) * f);
                 m1 = procsum;
             }
+            // On a SINGLE-SERVER host that bound is not enough: the branches queue for
+            // the one server, so their host demand is not overlapped at all and only the
+            // rest of the entry is. The law is stretched in time by the overlap the host
+            // lost, and every layer then charges the host serially (see the aggregates).
+            if (ph_has_and_fork(eidx) && ph_single_server_host(eidx)) {
+                hostserial[eidx] = true;
+                if (dbl(entrysum) > GlobalConstants::FineTol) {
+                    const T add = T((Tone() - num_traits<T>::from_double(
+                                                  std::min(1.0, dbl(m1) / dbl(entrysum)))) * pres);
+                    if (dbl(add) > GlobalConstants::FineTol) {
+                        const T f = T(m1 / (m1 + add));
+                        for (std::size_t i = 0; i < law.S.rows(); ++i)
+                            for (std::size_t j = 0; j < law.S.cols(); ++j) law.S(i, j) = T(law.S(i, j) * f);
+                        m1 = T(m1 + add);
+                    }
+                }
+            }
             // A SetupTask powers a thread down when it goes idle, so a request may
             // find it off and pay a cold start before the entry runs at all. The
             // setup is not part of the activity graph and never enters the
             // series-parallel reduction: it is prefixed to the composed law
             // afterwards as the mixture p*(setup THEN entry) + (1-p)*entry, which
             // is again phase-type.
-            const double p = ph_setup_prob(eidx);
+            const double p = ph_setup_prob(eidx, dbl(m1));
             if (p > GlobalConstants::FineTol) {
                 const std::size_t tidx = lqn.parent[eidx];
                 const double sm = dbl(lqn.setuptime[tidx].mean);
@@ -4508,7 +5436,14 @@ private:
             ph_entrylaw[eidx] = law;
             ph_entrymean[eidx] = m1;
             ph_entryscv[eidx] = scv;
-            if (dbl(entrysum) > GlobalConstants::FineTol) {
+            if (hostserial[eidx]) {
+                // only the non-host part of the entry overlaps: pres + r*(entrysum-pres) = m1
+                const double rest = dbl(entrysum) - dbl(pres);
+                if (rest > GlobalConstants::FineTol) {
+                    const double r = std::min(1.0, std::max(0.0, (dbl(m1) - dbl(pres)) / rest));
+                    ph_overlap[eidx] = num_traits<T>::from_double(r);
+                }
+            } else if (dbl(entrysum) > GlobalConstants::FineTol) {
                 const double r = std::min(1.0, dbl(m1) / dbl(entrysum));
                 ph_overlap[eidx] = num_traits<T>::from_double(r);
             }
@@ -4530,6 +5465,13 @@ private:
         ph_procresid.assign(N + 1, Tzero());
         ph_actthinkt.assign(N + 1, Tzero());
         ph_calltotal.assign(N + 1, Tzero());
+        // The overlap SAVED on the processor and on each callee: a station charges its
+        // demand in full, serial, so the layer holding it must take the saving back out
+        // of the delay, or that layer's cycle is the serial sum and not the composed law.
+        // Only an entry with an AND fork can save anything, so only those carry it: a
+        // ratio of 1-eps elsewhere would subtract eps*calltime and cancel, see ph_delay_mean.
+        ph_procsave.assign(N + 1, Tzero());
+        ph_callsave = Matrix<T>(N + 1, N + 1, Tzero());
         for (std::size_t t = 1; t <= lqn.ntasks; ++t) {
             const std::size_t tidx = lqn.tshift + t;
             if (ignore[tidx]) continue;
@@ -4539,9 +5481,14 @@ private:
                 if (!(dbl(w) > 0.0)) continue;
                 const std::unordered_map<std::size_t, T>& ex = ph_execs[eidx];
                 const T r = ph_overlap[eidx];
+                const T sv = ph_has_and_fork(eidx) ? T(Tone() - r) : Tzero();
+                // a single-server host is charged serially, so it neither overlaps nor saves
+                const T rp = hostserial[eidx] ? Tone() : r;
+                const T svp = hostserial[eidx] ? Tzero() : sv;
                 for (std::size_t aidx : lqn.actsof[eidx]) {
                     const T xa = ex.at(aidx);
-                    ph_procresid[tidx] = T(ph_procresid[tidx] + w * r * xa * residt[aidx]);
+                    ph_procresid[tidx] = T(ph_procresid[tidx] + w * rp * xa * residt[aidx]);
+                    ph_procsave[tidx] = T(ph_procsave[tidx] + w * svp * xa * residt[aidx]);
                     ph_actthinkt[tidx] = T(ph_actthinkt[tidx] + w * r * xa * act_think_time(aidx));
                     for (std::size_t cidx : lqn.callsof[aidx]) {
                         if (lqn.calltype[cidx] != CallType::SYNC) continue;
@@ -4554,6 +5501,8 @@ private:
                         ph_calltime(tidx, tgtt) =
                             T(ph_calltime(tidx, tgtt) + w * r * xa * callservt[cidx]);
                         ph_calltotal[tidx] = T(ph_calltotal[tidx] + w * r * xa * callservt[cidx]);
+                        ph_callsave(tidx, tgtt) =
+                            T(ph_callsave(tidx, tgtt) + w * sv * xa * callservt[cidx]);
                     }
                 }
             }
@@ -4597,6 +5546,7 @@ private:
             util.assign(N + 1, Tzero());
             thinkt.assign(N + 1, Tzero());
             update_layers_ph(0);
+            for (qn::Layer<T>& e : ensemble) e.refresh_chains();
             return;
         }
 
@@ -4650,6 +5600,10 @@ private:
         util.assign(N + 1, Tzero());
         thinkt.assign(N + 1, Tzero());
         update_layers_ph(0);
+        // update_layers_ph only rebuilds rt; the cached rates still hold the build-time
+        // placeholders (an async Source seeded Immediate, rate 1e8, saturates iteration 1)
+        // until post() refreshes them, so refresh here as MATLAB's setService invalidation does
+        for (qn::Layer<T>& e : ensemble) e.refresh_chains();
     }
 
     /**
@@ -4934,14 +5888,14 @@ private:
     std::vector<std::size_t> ph_flat_server_set() const {
         for (std::size_t i = 1; i <= NT(); ++i) {
             if (lqn.repl[i] > 1.0)
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Replication"},
                     "method='flat.ph' does not support replicated processors or tasks, whose "
                     "replicas need a submodel each. Use method='srvn.ph'.");
             if (lqn.iscache[i])
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"CacheTask"},
                     "method='flat.ph' does not support cache tasks. Use method='default'.");
             if (lqn.hassetup[i])
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"SetupDelayOff"},
                     "method='flat.ph' does not support setup tasks, whose powered-down threads "
                     "are per-layer state. Use method='srvn.ph'.");
         }
@@ -5225,10 +6179,16 @@ private:
         if (!std::isfinite(dbl(z)) || dbl(z) < 0.0) z = Tzero();
         z = T(z + ph_actthinkt[c]);
         const std::size_t hidx = lqn.parent[c];
+        // A station held here charges its demand SERIAL, while the cycle holds it only
+        // at the overlap ratio of the AND forks it sits in, so the saving comes back out
+        // of the delay. Every layer then cycles in z + the composed entry mean, and flow
+        // balances across the call (lqn_workflows, _kb/06-solver-catalog.md).
         if (!ph_served_here(idx, hidx)) z = T(z + ph_procresid[c]);
+        else z = T(z - ph_procsave[c]);
         for (std::size_t t = 1; t <= lqn.ntasks; ++t) {
             const std::size_t tidx = lqn.tshift + t;
             if (!ph_served_here(idx, tidx)) z = T(z + ph_calltime(c, tidx));
+            else z = T(z - ph_callsave(c, tidx));
         }
         if (!std::isfinite(dbl(z)) || dbl(z) < 0.0)
             z = num_traits<T>::from_double(GlobalConstants::FineTol);
@@ -5378,7 +6338,11 @@ private:
                 // rate and the element's own rate is REPL times it. The matching
                 // per-replica quantity is ph_xdemand, which the think-time closure
                 // divides down for the same reason.
-                taskTput[c] = T(taskTput[c] + num_traits<T>::from_double(lqn.repl[c]) * X);
+                // A host with fewer replicas than C holds ALL of C's threads in the
+                // one class, so X is already the total (BUG-110).
+                double rc = lqn.repl[c];
+                if (rc > 1.0 && njobs(c, hidx) >= lqn.maxmult[c] * rc) rc = 1.0;
+                taskTput[c] = T(taskTput[c] + num_traits<T>::from_double(rc) * X);
                 for (std::size_t eidx : lqn.entriesof[c]) {
                     const T sh = dbl(ph_share[eidx]) > 0.0 ? ph_share[eidx] : Tzero();
                     const T w = T(sh * X);
@@ -5562,6 +6526,42 @@ private:
     }
 
     /**
+     * Busy fraction of a task's threads, read from its own layer (ln_thread_busy_fraction.m).
+     *
+     * The think-time closure Z = njobs*(1-U)/X conserves throughput across a call only when
+     * njobs*U is the mean number of HELD threads, sum_r T_r*S_r over c servers with S_r the
+     * nominal service mean at the task station. Without a rate dependence that is the reported
+     * Util. A load-, class- or joint-dependent station (server pools lower to the joint form)
+     * reports Util normalized by its declared peak instead, so a 5-thread task with
+     * class-dependence peak [2 1] read U = 1.35 and flow balance broke (T0 1.43412 against
+     * E1/E2 1.94888). For such a station the fraction is computed from the definition; an
+     * infinite server, or one with no dependence, returns the plain row sum; `skipnan` keeps
+     * the srvn.ph closure's habit of dropping NaN entries from that sum.
+     */
+    T thread_busy_fraction(const qn::Layer<T>& L, std::size_t ts, const LayerResult<T>& r,
+                           bool skipnan) const {
+        const qn::Station<T>& st = L.stations[ts - 1];
+        const double c = st.nservers;
+        const bool hasdep = !st.lldscaling.empty() || bool(st.cdscaling) || bool(st.jdscaling);
+        T u = Tzero();
+        if (!hasdep || std::isinf(c) || c <= 0.0) {
+            for (std::size_t k = 0; k < L.nclasses; ++k) {
+                const T v = r.UN(ts - 1, k);
+                if (!skipnan || !std::isnan(dbl(v))) u = T(u + v);
+            }
+            return u;
+        }
+        for (std::size_t k = 0; k < L.nclasses; ++k) {
+            const T x = r.TN(ts - 1, k);
+            if (std::isnan(dbl(x)) || !(dbl(x) > 0.0)) continue;
+            const Distrib<T>& d = L.service[ts - 1][k];
+            if (d.disabled) continue;
+            if (std::isfinite(dbl(d.mean))) u = T(u + x * d.mean);
+        }
+        return T(u / num_traits<T>::from_double(c));
+    }
+
+    /**
      * Surrogate delay of every caller.
      *
      * Same closure as update_think_times -- a thread of the task is idle for
@@ -5600,6 +6600,7 @@ private:
                         const T rr = hr.RN(HL.qstations[0] - 1, HL.class_of_caller[tidx] - 1);
                         if (!std::isnan(dbl(rr))) hres = rr;
                     }
+                    hres += open_arrival_call_residt(tidx, arvrate);
                     T za = T(num_traits<T>::from_double(nja / arvrate) - hres - ztask);
                     if (za < floorv) za = floorv;
                     if (relax_omega < 1.0 && it > 1 && !std::isnan(thinkt_prev[tidx])) {
@@ -5623,11 +6624,8 @@ private:
             const PHLayer& L = ph_layers[tidx];
             const qn::Layer<T>& m = ensemble[std::size_t(idxhash[tidx])];
             const LayerResult<T>& r = results.back()[std::size_t(idxhash[tidx])];
-            T U = Tzero();
-            for (std::size_t k = 0; k < m.nclasses; ++k) {
-                const T v = r.UN(L.qstations[0] - 1, k);
-                if (!std::isnan(dbl(v))) U = T(U + v);
-            }
+            // the thread busy fraction, not a dependent station's peak-normalized Util
+            T U = thread_busy_fraction(m, L.qstations[0], r, true);
             util[tidx] = U;
             // The closure below measures a thread's cycle in WORK: it is idle for
             // whatever of the cycle its station does not hold it working. A
@@ -5862,6 +6860,18 @@ private:
             residt[row.aidx] = rs;
             tput[row.aidx] = tp;
 
+            // A host layer holding every replica of the task spreads its class evenly
+            // over the host's identical replica stations, and what was read is one of
+            // them: the residence and rate are the sum over all (BUG-110)
+            if (lqn.parent[lqn.parent[row.aidx]] == row.idx) {
+                const auto hr = host_all_replica_tasks.find(lqn.parent[row.aidx]);
+                if (hr != host_all_replica_tasks.end() && hr->second > 1) {
+                    const T h = num_traits<T>::from_double(double(hr->second));
+                    residt[row.aidx] = T(h * residt[row.aidx]);
+                    tput[row.aidx] = T(h * tput[row.aidx]);
+                }
+            }
+
             // an activity think time is in series with the host demand
             const Distrib<T>& at = lqn.actthink[row.aidx];
             if (!at.disabled && dbl(at.mean) > GlobalConstants::FineTol) {
@@ -5931,7 +6941,23 @@ private:
         // call service and residence times
         callservt.assign(lqn.ncalls + 1, Tzero());
         callresidt.assign(lqn.ncalls + 1, Tzero());
-        for (const UpdRow& row : call_map) {
+        // A call into a replicated callee registers ONE ROW PER REPLICA STATION, each
+        // rewriting the same entry, so a Little residence read off one station keeps one
+        // replica's share. The replicas are symmetric, so the whole call is that share
+        // times the number of DISTINCT stations (rows would also count a call reached from
+        // several graph positions). Without it 51-replication's B1 read a response time of
+        // 44.2 against the reference's 99.9 (BUG-103; updateMetricsDefault.m callRowsPerLayer).
+        std::vector<std::size_t> call_rows(call_map.size(), 1);
+        for (std::size_t q = 0; q < call_map.size(); ++q) {
+            std::vector<std::size_t> st;
+            for (const UpdRow& o : call_map)
+                if (o.idx == call_map[q].idx && o.aidx == call_map[q].aidx && o.node > 1 &&
+                    std::find(st.begin(), st.end(), o.node) == st.end())
+                    st.push_back(o.node);
+            call_rows[q] = std::max<std::size_t>(1, st.size());
+        }
+        for (std::size_t q = 0; q < call_map.size(); ++q) {
+            const UpdRow& row = call_map[q];
             if (row.node <= 1) continue;  // a client-side call class contributes none
             const std::size_t e = std::size_t(idxhash[row.idx]);
             const LayerResult<T>& r = results.back()[e];
@@ -5948,7 +6974,8 @@ private:
                 const std::size_t refstat_k = L.classes[k].refstat;
                 const T TN_ref = (refclass_c > 0 && refstat_k > 0) ? r.TN(refstat_k - 1, refclass_c - 1) : Tzero();
                 callresidt[row.aidx] = dbl(TN_ref) > GlobalConstants::FineTol
-                                           ? T(r.QN(row.node - 1, k) / TN_ref)
+                                           ? T(num_traits<T>::from_int(int(call_rows[q])) *
+                                               r.QN(row.node - 1, k) / TN_ref)
                                            : r.WN(row.node - 1, k);
             }
             const T rw = region_wait(e, row.cls);
@@ -6027,8 +7054,12 @@ private:
         // What a synchronous CALLER waits for at a phase-2 target is residt,
         // not servt (updateMetricsDefault.m:384-400): the loop just above set it
         // from the target's full service, which would charge the caller for
-        // phase 2 it never waits through.
-        if (has_phase2) {
+        // phase 2 it never waits through. Under srvn layering the callee's layer
+        // already serves residt (update_layers), so the response read from it is
+        // residt plus the callee's queueing and must stand after the first pass:
+        // overriding it with a residt computed before update_populations charges
+        // the caller a value the callee no longer serves (BUGS.md BUG-103).
+        if (has_phase2 && (is_flat_layering() || it == 1)) {
             for (std::size_t cidx = 1; cidx <= lqn.ncalls; ++cidx) {
                 if (lqn.calltype[cidx] != CallType::SYNC) continue;
                 const std::size_t target = lqn.callpair_dst[cidx];
@@ -6333,7 +7364,7 @@ private:
      */
     void moment3_distribution_pass(int it) {
         if constexpr (!num_traits<T>::has_transcendental) {
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Arithmetic"},
                 "SolverLN: the 'moment3' method fits an APH to a response-time CDF, which needs "
                 "square roots and a matrix exponential; rerun with --arith double or real");
         } else {
@@ -6523,8 +7554,9 @@ private:
      * the mean; that is the reference's assumption, not an approximation added
      * here.
      */
-    std::vector<T> join_excess() const {
+    std::vector<T> join_excess() {
         std::vector<T> excess(lqn.nidx + 1, Tzero());
+        join_tail.assign(lqn.nidx + 1, Tzero());
         std::vector<std::size_t> joined;
         for (std::size_t tail = 1; tail <= lqn.nidx; ++tail) {
             if (lqn.actpretype[tail] != PrecedenceType::PRE_AND) continue;
@@ -6575,8 +7607,13 @@ private:
             if constexpr (num_traits<T>::has_transcendental) {
                 const fj::FJQuorumMomentsResult<T> q = fj::fj_quorum_moments(means, vars, quorum);
                 excess[aidx] = T(q.m - serial);
+                if (quorum < means.size()) {
+                    // The n-k stragglers still hold the thread until the LAST branch ends.
+                    const fj::FJQuorumMomentsResult<T> all = fj::fj_quorum_moments(means, vars, means.size());
+                    if (all.m > q.m) join_tail[aidx] = T(all.m - q.m);
+                }
             } else {
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Arithmetic"},
                     "SolverLN: the AND-join completion time is a k-th order statistic fitted "
                     "through a three-point distribution, which needs a square root; use the "
                     "double or real backend for a model with an AND join");
@@ -6610,18 +7647,31 @@ private:
                     entry_servt[eidx] = T(entry_servt[eidx] + excess[aidx]);
             }
             if (entry_servt[eidx] < Tzero()) entry_servt[eidx] = Tzero();
+            // The quorum tail lengthens the thread's holding time but not the caller's wait
+            for (std::size_t aidx = 1; aidx <= lqn.nidx; ++aidx)
+                if (join_tail[aidx] > Tzero() && servtmatrix(eidx, aidx) > Tzero())
+                    entry_servt[eidx] = T(entry_servt[eidx] + join_tail[aidx]);
         }
 
-        // A SetupTask's cold start is charged HERE, to the entry, and with the
-        // probability that the thread was actually found powered down. It is not
-        // host demand, so it belongs to no activity's residence -- reporting it
-        // there put RespT(A2) at 1.29479 against 0.333178 from LDES on lqn_setup,
-        // the bare demand. The probability is the one 'srvn.ph' uses through
-        // ph_setup_prob, so the two encodings charge the same thing
-        // (updateMetricsDefault.m, lqn_setup_charge.m).
+        // A SetupTask's cold start is charged HERE, to the entry. It is not host
+        // demand, so it belongs to no activity's residence -- reporting it there
+        // put RespT(A2) at 1.29479 against 0.333178 from LDES on lqn_setup, the
+        // bare demand. The charge is computed ONCE per task from the base service
+        // of a request, the sum of its entries' services before any charge, and
+        // ph_setup_prob reads the same closure (updateMetricsDefault.m,
+        // lqn_setup_charge.m).
+        std::unordered_map<std::size_t, double> charge_su;
+        for (std::size_t e = 1; e <= lqn.nentries; ++e) {
+            const std::size_t tidx = lqn.parent[lqn.eshift + e];
+            if (charge_su.count(tidx)) continue;
+            double S = 0.0;
+            for (std::size_t e2 = 1; e2 <= lqn.nentries; ++e2)
+                if (lqn.parent[lqn.eshift + e2] == tidx) S += dbl(entry_servt[lqn.eshift + e2]);
+            charge_su[tidx] = setup_charge(tidx, S);
+        }
         for (std::size_t e = 1; e <= lqn.nentries; ++e) {
             const std::size_t eidx = lqn.eshift + e;
-            const double c = setup_charge(lqn.parent[eidx]);
+            const double c = charge_su[lqn.parent[eidx]];
             if (c != 0.0)
                 entry_servt[eidx] = T(entry_servt[eidx] + num_traits<T>::from_double(c));
         }
@@ -6643,6 +7693,13 @@ private:
                 for (std::size_t j = 1; j <= dim; ++j)
                     if (servtmatrix(i, j) != Tzero()) s2 += servtmatrix(i, j) * x2[j];
                 entry_servt_ph2[i] = s2;
+            }
+            // and the quorum tail is all phase 2, see join_excess
+            for (std::size_t e = 1; e <= lqn.nentries; ++e) {
+                const std::size_t eidx = lqn.eshift + e;
+                for (std::size_t aidx = 1; aidx <= lqn.nidx; ++aidx)
+                    if (join_tail[aidx] > Tzero() && servtmatrix(eidx, aidx) > Tzero())
+                        entry_servt_ph2[eidx] = T(entry_servt_ph2[eidx] + join_tail[aidx]);
             }
             entry_servt_last = entry_servt;
         }
@@ -6815,6 +7872,39 @@ private:
         const std::vector<T> callresidt_orig = callresidt;
         bool adjusted = false;
 
+        // Every layer starts the pass without a matrix, so a server that stops being
+        // interlocked does not keep the previous iteration's correction alive.
+        layer_interlock.assign(ensemble.size(), {});
+
+        // Pass 0: a TASK layer whose MVA carries Eq. (4.7) takes the interlock as a class
+        // matrix, as a host layer does below. Correcting its calls after the solve (pass 1)
+        // shortens the callers' residence while the layer's own throughput keeps the full
+        // waiting, so the server's throughput stops matching the sum of its callers'
+        // (BUGS.md BUG-103).
+        std::vector<bool> il_in_layer(lqn.nidx + 1, false);
+        for (std::size_t t = 1; t <= lqn.ntasks; ++t) {
+            const std::size_t server_tidx = lqn.tshift + t;
+            if (server_tidx >= il_common_entries.size() || il_common_entries[server_tidx].empty()) continue;
+            if (!(idxhash[server_tidx] >= 0) || !layer_takes_interlock(std::size_t(idxhash[server_tidx])))
+                continue;
+            const std::size_t e = std::size_t(idxhash[server_tidx]);
+            std::vector<std::size_t> cts;
+            for (std::size_t cidx = 1; cidx <= lqn.ncalls; ++cidx) {
+                if (lqn.calltype[cidx] != CallType::SYNC) continue;
+                if (lqn.parent[lqn.callpair_dst[cidx]] != server_tidx) continue;
+                const std::size_t ctidx = lqn.parent[lqn.callpair_src[cidx]];
+                if (std::find(cts.begin(), cts.end(), ctidx) == cts.end()) cts.push_back(ctidx);
+            }
+            std::vector<T> prIL(cts.size(), Tzero()), PrIL(cts.size(), Tzero());
+            for (std::size_t i = 0; i < cts.size(); ++i) {
+                const std::pair<T, T> ilp = interlock_prob(cts[i], server_tidx, false);
+                prIL[i] = ilp.first;
+                PrIL[i] = ilp.second;
+            }
+            il_in_layer[server_tidx] = true;
+            layer_interlock[e] = build_layer_interlock(e, cts, prIL, PrIL);
+        }
+
         for (std::size_t cidx = 1; cidx <= lqn.ncalls; ++cidx) {
             if (lqn.calltype[cidx] != CallType::SYNC) continue;
             const std::size_t dst = lqn.callpair_dst[cidx];
@@ -6826,7 +7916,15 @@ private:
                 const std::size_t h = lqn.parent[server_tidx];
                 if (h >= 1 && h <= NT() && !il_common_entries[h].empty()) server = h;
             }
-            if (server == 0) continue;
+            if (server == 0 || il_in_layer[server]) continue;
+            // A HOST whose layer carries Eq. (4.7) in its own MVA (Pass 2 hands it the matrix)
+            // has already discounted the processor queueing this call's residence reads, so
+            // scaling the call again removes the same waiting twice and shortens the caller's
+            // cycle while the callee's layer keeps the full wait: flow stopped balancing across
+            // the call, above the demand bound lqsim sits on (BUGS.md BUG-107).
+            if (server <= lqn.nhosts && idxhash[server] >= 0 &&
+                layer_takes_interlock(std::size_t(idxhash[server])))
+                continue;
             const std::size_t client_tidx = lqn.parent[lqn.callpair_src[cidx]];
             // This path serves a TASK, not a processor, so the m' rule of Li/lqns leaves the
             // source population alone; the product IR*Pr(IL) reproduces the scalar this
@@ -6849,9 +7947,6 @@ private:
             adjusted = true;
         }
 
-        // Every layer starts the pass without a matrix, so a host that stops being
-        // interlocked does not keep the previous iteration's correction alive.
-        layer_interlock.assign(ensemble.size(), {});
         for (std::size_t h = 1; h <= lqn.nhosts; ++h) {
             if (il_common_entries[h].empty()) continue;
             const std::vector<std::size_t>& hts = lqn.tasksof[h];
@@ -6897,9 +7992,13 @@ private:
                 const T eff = T(prIL[i] * PrIL[i] * frac);
                 for (std::size_t e : lqn.entriesof[hts[i]])
                     for (std::size_t a : lqn.actsof[e]) {
+                        // D is per VISIT and residt per CYCLE (visits times response): take the
+                        // waiting from the per-visit servt and apply the cut as a ratio, as pass 1
+                        // does for a call. Subtracting D from residt dropped a loop's visit count.
                         const T D = lqn.hostdem[a].mean;
-                        if (D > Tzero() && dbl(residt[a] - D) > GlobalConstants::FineTol) {
-                            residt[a] = T(D + (Tone() - eff) * (residt[a] - D));
+                        const T R = servt[a];
+                        if (D > Tzero() && dbl(R - D) > GlobalConstants::FineTol) {
+                            residt[a] = T(residt[a] * (D + (Tone() - eff) * (R - D)) / R);
                             adjusted = true;
                         }
                     }
@@ -6916,11 +8015,53 @@ private:
             }
             return s;
         };
+        // The split update_metrics uses: phase-2 activities and the calls they make. A
+        // correction landing in phase 2 must not shrink phase 1, and the caller-visible
+        // residt is rebuilt from the two parts rather than scaled with the whole entry
+        // (BUGS.md BUG-103).
+        std::vector<bool> isph2(dim + 1, false);
+        if (has_phase2) {
+            for (std::size_t a = 1; a <= lqn.nacts; ++a)
+                if (lqn.actphase[a] > 1) isph2[lqn.ashift + a] = true;
+            for (std::size_t c = 1; c <= lqn.ncalls; ++c) {
+                const std::size_t src = lqn.callpair_src[c];
+                if (src > lqn.ashift && src <= lqn.ashift + lqn.nacts && lqn.actphase[src - lqn.ashift] > 1)
+                    isph2[lqn.nidx + c] = true;
+            }
+        }
+        auto esum2 = [&](const std::vector<T>& rs, const std::vector<T>& cr, std::size_t i) {
+            T s = Tzero();
+            for (std::size_t j = 1; j <= dim; ++j) {
+                if (!isph2[j] || servtmatrix(i, j) == Tzero()) continue;
+                s += servtmatrix(i, j) * (j <= lqn.nidx ? rs[j] : cr[j - lqn.nidx]);
+            }
+            return s;
+        };
         for (std::size_t e = 1; e <= lqn.nentries; ++e) {
             const std::size_t eidx = lqn.eshift + e;
             const T oldv = esum(residt_orig, callresidt_orig, eidx);
             if (!(dbl(oldv) > GlobalConstants::FineTol)) continue;
             const T ratio = T(esum(residt, callresidt, eidx) / oldv);
+            if (has_phase2 && !moment_pass_done && dbl(servt_ph2[eidx]) > GlobalConstants::FineTol) {
+                const T old2 = esum2(residt_orig, callresidt_orig, eidx);
+                const T new2 = esum2(residt, callresidt, eidx);
+                const T old1 = T(oldv - old2);
+                const T new1 = T(esum(residt, callresidt, eidx) - new2);
+                const T r1 = dbl(old1) > GlobalConstants::FineTol ? T(new1 / old1) : Tone();
+                const T r2 = dbl(old2) > GlobalConstants::FineTol ? T(new2 / old2) : Tone();
+                servt_ph1[eidx] = T(servt_ph1[eidx] * r1);
+                servt_ph2[eidx] = T(servt_ph2[eidx] * r2);
+                servt[eidx] = T(servt_ph1[eidx] + servt_ph2[eidx]);
+                if (servt[eidx] > Tzero()) servtproc[eidx] = Distrib<T>::exp_mean(servt[eidx]);
+                // residt as update_metrics builds it: the full servt for a reference task or an
+                // entry with no synchronous caller, else phase 1 plus the overtaken share of phase 2
+                const std::size_t tidx = lqn.parent[eidx];
+                if (lqn.isref[tidx] || !lqn.issynccaller.any_col(eidx))
+                    residt[eidx] = servt[eidx];
+                else
+                    residt[eidx] = T(servt_ph1[eidx] + prOvertake[e] * servt_ph2[eidx]);
+                continue;
+            }
             // The entry servt is rescaled only when it was itself assembled from
             // these residence times, which is the mean-based path. After the
             // moment3 distribution pass it is the mean of an APH convolution of
@@ -7000,9 +8141,11 @@ private:
                     for (std::size_t c = 1; c <= NT(); ++c) nja = std::max(nja, njobs(tidx, c));
                     if (!(nja > 0.0)) nja = lqn.maxmult[tidx];
                     T hres = Tzero();
-                    for (std::size_t eidx : lqn.entriesof[tidx])
+                    for (std::size_t eidx : lqn.entriesof[tidx]) {
                         for (std::size_t aidx : lqn.actsof[eidx])
                             if (!std::isnan(dbl(residt[aidx]))) hres += residt[aidx];
+                        hres += sync_call_residt_of(lqn.actsof[eidx]);
+                    }
                     const T floora = num_traits<T>::from_double(GlobalConstants::Zero);
                     T za = T(num_traits<T>::from_double(nja / arvrate) - hres - ztask);
                     if (za < floora) za = floora;
@@ -7029,13 +8172,11 @@ private:
             for (std::size_t c = 1; c <= NT(); ++c) nj = std::max(nj, njobs(tidx, c));
             // the task's OWN station, which under `flat.cs` is one of many
             const std::size_t ts = station_idx_of(L, tidx);
-            T tp = Tzero(), ut = Tzero();
-            for (std::size_t k = 0; k < L.nclasses; ++k) {
-                tp += r.TN(ts - 1, k);
-                ut += r.UN(ts - 1, k);
-            }
+            T tp = Tzero();
+            for (std::size_t k = 0; k < L.nclasses; ++k) tp += r.TN(ts - 1, k);
             tput[tidx] = T(num_traits<T>::from_double(lqn.repl[tidx]) * tp);
-            util[tidx] = ut;
+            // the thread busy fraction, not a dependent station's peak-normalized Util
+            util[tidx] = thread_busy_fraction(L, ts, r, false);
             // The closure is a cycle of ONE replica's threads, so both sides are per replica: the rate is the
             // total divided back down, and the pool is maxmult, since njobs keeps whichever convention the
             // caller's layer used. Inert at repl 1 (updateThinkTimes.m).
@@ -7336,7 +8477,7 @@ private:
      */
     void require_transient_ready() const {
         if (opt.layer_solver != "fluid")
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Analysis"},
                 "SolverLN: the layered transient is the transient OF EACH LAYER, which only the "
                 "fluid layer solver has; rebuild the ensemble with layer_solver 'fluid'");
     }
@@ -7616,6 +8757,13 @@ private:
         return out;
     }
 
+    /// First activity bound to entry EIDX, or 0 when it has none.
+    std::size_t bound_activity_of(std::size_t eidx) const {
+        for (std::size_t sx : lqn.graph.succ(eidx))
+            if (sx > lqn.ashift) return sx;
+        return 0;
+    }
+
     // -----------------------------------------------------------------------
     // getEnsembleAvg
     // -----------------------------------------------------------------------
@@ -7663,6 +8811,23 @@ private:
                         PN[aidx] = T(PN[aidx] + r.UN(hs - 1, k));
                         PN[tidx] = T(PN[tidx] + r.UN(hs - 1, k));
                         PN[hidx] = T(PN[hidx] + r.UN(hs - 1, k));
+                    } else if (L.classes[k].attr_kind == int(LqnElement::ENTRY)
+                               && L.classes[k].type == JobClassType::OPEN) {
+                        // an entry's own open stream is served here for its bound
+                        // activity's demand, so its busy time belongs to that activity,
+                        // its task and this processor like any other
+                        if (station_idx_of_class(L, k) != hs) continue;
+                        const std::size_t eidx = L.classes[k].attr_idx;
+                        const std::size_t tidx = lqn.parent[eidx];
+                        const std::size_t aidx = bound_activity_of(eidx);
+                        const T uo = r.UN(hs - 1, k);
+                        if (aidx != 0) {
+                            dP[aidx] = true;
+                            PN[aidx] = T(PN[aidx] + uo);
+                        }
+                        dP[tidx] = true;
+                        PN[tidx] = T(PN[tidx] + uo);
+                        PN[hidx] = T(PN[hidx] + uo);
                     }
                 }
                 dT[hidx] = false;  // NaN in the reference, for consistency with LQNS
@@ -7679,6 +8844,17 @@ private:
                     if (has_host_server && !dT[tidx]) {
                         dT[tidx] = true;
                         TN[tidx] = r.TN(clientIdx - 1, k);
+                    }
+                } else if (kind == int(LqnElement::ENTRY) && L.classes[k].type == JobClassType::OPEN) {
+                    // the entry's own open stream, on top of what its callers send: it
+                    // rides a class of its own in the host layer, so its rate adds to the
+                    // entry, its task and its bound activity
+                    const std::size_t eidx = L.classes[k].attr_idx;
+                    const T to = r.TN(L.classes[k].refstat - 1, k);
+                    for (std::size_t idx : {eidx, lqn.parent[eidx], bound_activity_of(eidx)}) {
+                        if (idx == 0) continue;
+                        dT[idx] = true;
+                        TN[idx] = T(TN[idx] + to);
                     }
                 } else if (kind == int(LqnElement::ENTRY)) {
                     const std::size_t eidx = L.classes[k].attr_idx;
@@ -7732,13 +8908,21 @@ private:
             const std::size_t tidx = lqn.tshift + t;
             const double nrep = lqn.repl[tidx];
             if (!(nrep > 1.0)) continue;
-            const T scale = num_traits<T>::from_double(nrep);
             std::vector<std::size_t> scaleIdx{tidx};
             scaleIdx.insert(scaleIdx.end(), lqn.entriesof[tidx].begin(), lqn.entriesof[tidx].end());
             scaleIdx.insert(scaleIdx.end(), lqn.actsof[tidx].begin(), lqn.actsof[tidx].end());
+            // read from a host layer that held every replica (BUG-110): the client row
+            // is already the total, a server station holds one host replica's share
+            const auto hr = host_all_replica_tasks.find(tidx);
+            const bool hall = hr != host_all_replica_tasks.end();
+            const T pscale = num_traits<T>::from_double(hall ? double(hr->second) : nrep);
             for (std::size_t idx : scaleIdx) {
-                if (dT[idx]) TN[idx] = T(scale * TN[idx]);
-                if (dP[idx]) PN[idx] = T(scale * PN[idx]);
+                const bool isact = std::find(lqn.actsof[tidx].begin(), lqn.actsof[tidx].end(), idx) !=
+                                   lqn.actsof[tidx].end();
+                const T tscale = !hall ? num_traits<T>::from_double(nrep)
+                                 : isact ? pscale : Tone();
+                if (dT[idx]) TN[idx] = T(tscale * TN[idx]);
+                if (dP[idx]) PN[idx] = T(pscale * PN[idx]);
             }
         }
         for (std::size_t hidx = 1; hidx <= lqn.nhosts; ++hidx)

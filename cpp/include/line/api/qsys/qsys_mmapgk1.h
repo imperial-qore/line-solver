@@ -67,9 +67,12 @@
  *   Queueing Systems 38(4):397-418, 2001.
  */
 
+#include <algorithm>
 #include <cmath>
 #include <complex>
+#include <functional>
 #include <limits>
+#include <string>
 #include <cstddef>
 #include <vector>
 
@@ -101,7 +104,37 @@ struct MmapGk1Result {
     std::vector<T> waitPoints;              ///< the requested points
 };
 
+/**
+ * A service law given by its transform, the reference's struct form
+ * `struct('lst', @(s) ..., 'moments', [m1 m2 ...])`: the LST at a complex
+ * argument and its raw moments, of which at least numWMoms + 1 are needed.
+ */
+template <class T>
+struct MmapGk1Transform {
+    std::function<std::complex<double>(std::complex<double>)> lst;
+    std::vector<T> moments;
+};
+
+/**
+ * One marked type's service law, in any of the three forms the reference
+ * accepts: a Distribution object, a (D0, D1) MAP pair, or a transform struct.
+ */
+template <class T>
+struct MmapGk1Service {
+    enum Kind { DISTRIB, MAP, TRANSFORM };
+    Kind kind = DISTRIB;
+    lang::Distrib<T> dist;
+    mam::Map<T> map;
+    MmapGk1Transform<T> transform;
+    MmapGk1Service() {}
+    MmapGk1Service(const lang::Distrib<T>& d) : kind(DISTRIB), dist(d) {}
+    MmapGk1Service(const mam::Map<T>& m) : kind(MAP), map(m) {}
+    MmapGk1Service(const MmapGk1Transform<T>& t) : kind(TRANSFORM), transform(t) {}
+};
+
 namespace mmapgk1detail {
+
+typedef std::complex<double> cdbl;
 
 /** Binomial coefficient; declared ahead of the complex block that uses it. */
 inline double binom(std::size_t n, std::size_t k);
@@ -122,8 +155,10 @@ std::vector<T> stat_left_null(const Matrix<T>& G) {
 
 /** Midpoint nodes and true CDF increments over the support of the law. */
 template <class T>
-void stieltjes_nodes(const lang::Distrib<T>& law, std::vector<T>& x, std::vector<T>& w) {
-    const std::size_t n_grid = 2400;
+void stieltjes_nodes(const lang::Distrib<T>& law, std::vector<T>& x, std::vector<T>& w,
+                     std::size_t quad_nodes = 120) {
+    // nGrid = max(quadNodes, 20) * 20 in the reference
+    const std::size_t n_grid = (quad_nodes > 20 ? quad_nodes : 20) * 20;
     const T zero = num_traits<T>::from_int(0);
     const double mean = num_traits<T>::to_double(lang::dist_moment(law, 1u));
     double hi = mean * 60.0;
@@ -164,6 +199,24 @@ T raw_moment(const lang::Distrib<T>& law, std::size_t j) {
     }
 }
 
+/** Raw moment E[S^j] of a service law in any of its three forms. */
+template <class T>
+T raw_moment(const MmapGk1Service<T>& svc, std::size_t j) {
+    switch (svc.kind) {
+        case MmapGk1Service<T>::MAP:
+            return mam::map_moment(svc.map, static_cast<unsigned>(j));
+        case MmapGk1Service<T>::TRANSFORM:
+            if (j > svc.transform.moments.size())
+                throw InputError("qsys_mmapgk1: The service law was given as a transform with " +
+                                 std::to_string(svc.transform.moments.size()) +
+                                 " moments, but order " + std::to_string(j) +
+                                 " is needed. Supply at least numWMoms+1 moments.");
+            return svc.transform.moments[j - 1];
+        default:
+            return raw_moment(svc.dist, j);
+    }
+}
+
 /** Kronecker product; C++ has no shared templated kron. */
 template <class T>
 Matrix<T> gk_kron(const Matrix<T>& A, const Matrix<T>& B) {
@@ -176,41 +229,170 @@ Matrix<T> gk_kron(const Matrix<T>& A, const Matrix<T>& B) {
     return C;
 }
 
-/** The matrix transform int_0^inf exp(U t) dF(t). */
+/** Gaussian elimination with partial pivoting over the complex field. */
+inline std::vector<cdbl> complex_solve(std::vector<std::vector<cdbl> > A, std::vector<cdbl> b);
+
+/**
+ * The matrix transform int_0^inf exp(U t) dF(t) for a Markovian (D0, D1)
+ * service law. The density is the SCALAR beta exp(St) s0, so the integral is
+ * exact on the Kronecker sum: int exp(Ut) x exp(St) dt = -(U (+) S)^-1.
+ */
 template <class T>
-Matrix<T> matrix_lst(const lang::Distrib<T>& law, const Matrix<T>& U) {
-    const T zero = num_traits<T>::from_int(0), one = num_traits<T>::from_int(1);
+Matrix<T> matrix_lst_map(const mam::Map<T>& rep, const Matrix<T>& U) {
+    const T zero = num_traits<T>::from_int(0);
     const std::size_t n = U.rows();
-    if (lang::process_is_markovian(law.type)) {
-        // The density is the SCALAR beta exp(St) s0, so the integral is exact on
-        // the Kronecker sum: int exp(Ut) x exp(St) dt = -(U (+) S)^-1.
-        const mam::Map<T> rep = lang::dist_to_map(law);
-        const Matrix<T>& S = rep.D0;
-        const std::size_t ms = S.rows();
-        const std::vector<T> beta = mam::map_pie(rep);
-        std::vector<T> s0(ms, zero);
-        for (std::size_t i = 0; i < ms; ++i) {
-            T r = zero;
-            for (std::size_t j = 0; j < ms; ++j) r += S(i, j);
-            s0[i] = -r;
-        }
-        Matrix<T> Ims = eye<T>(ms);
-        Matrix<T> KS = gk_kron(U, Ims);
-        const Matrix<T> In = eye<T>(n);
-        const Matrix<T> IkS = gk_kron(In, S);
-        for (std::size_t i = 0; i < KS.rows(); ++i)
-            for (std::size_t j = 0; j < KS.cols(); ++j) KS(i, j) += IkS(i, j);
-        Matrix<T> betaM(1, ms, zero);
-        for (std::size_t i = 0; i < ms; ++i) betaM(0, i) = beta[i];
-        Matrix<T> s0M(ms, 1, zero);
-        for (std::size_t i = 0; i < ms; ++i) s0M(i, 0) = s0[i];
-        const Matrix<T> L = gk_kron(In, betaM);
-        Matrix<T> R = gk_kron(In, s0M);
-        Matrix<T> X = matmul(inverse(KS), R);
-        for (std::size_t i = 0; i < X.rows(); ++i)
-            for (std::size_t j = 0; j < X.cols(); ++j) X(i, j) = -X(i, j);
-        return matmul(L, X);
+    const Matrix<T>& S = rep.D0;
+    const std::size_t ms = S.rows();
+    const std::vector<T> beta = mam::map_pie(rep);
+    std::vector<T> s0(ms, zero);
+    for (std::size_t i = 0; i < ms; ++i) {
+        T r = zero;
+        for (std::size_t j = 0; j < ms; ++j) r += S(i, j);
+        s0[i] = -r;
     }
+    Matrix<T> Ims = eye<T>(ms);
+    Matrix<T> KS = gk_kron(U, Ims);
+    const Matrix<T> In = eye<T>(n);
+    const Matrix<T> IkS = gk_kron(In, S);
+    for (std::size_t i = 0; i < KS.rows(); ++i)
+        for (std::size_t j = 0; j < KS.cols(); ++j) KS(i, j) += IkS(i, j);
+    Matrix<T> betaM(1, ms, zero);
+    for (std::size_t i = 0; i < ms; ++i) betaM(0, i) = beta[i];
+    Matrix<T> s0M(ms, 1, zero);
+    for (std::size_t i = 0; i < ms; ++i) s0M(i, 0) = s0[i];
+    const Matrix<T> L = gk_kron(In, betaM);
+    Matrix<T> R = gk_kron(In, s0M);
+    Matrix<T> X = matmul(inverse(KS), R);
+    for (std::size_t i = 0; i < X.rows(); ++i)
+        for (std::size_t j = 0; j < X.cols(); ++j) X(i, j) = -X(i, j);
+    return matmul(L, X);
+}
+
+/**
+ * Complex eigen-decomposition U = V diag(ev) V^-1 of a small real matrix, the
+ * reference's `[Vd, Dd] = eig(U)`. LAPACK-free: the eigenvalues are the roots
+ * of the characteristic polynomial (Faddeev-LeVerrier, then Durand-Kerner),
+ * the eigenvectors come from inverse iteration. `rcond` is the reciprocal
+ * 1-norm condition number of V, which is what MATLAB's rcond(Vd) estimates;
+ * it is 0 when V could not be inverted.
+ */
+inline void eig_decomp(const std::vector<std::vector<double> >& U, std::vector<cdbl>& ev,
+                       std::vector<std::vector<cdbl> >& V, std::vector<std::vector<cdbl> >& Vinv,
+                       double& rcond) {
+    const std::size_t n = U.size();
+    ev.assign(n, cdbl(0.0, 0.0));
+    V.assign(n, std::vector<cdbl>(n, cdbl(0.0, 0.0)));
+    Vinv.assign(n, std::vector<cdbl>(n, cdbl(0.0, 0.0)));
+    rcond = 0.0;
+    if (n == 0) return;
+    // characteristic polynomial det(tau I - U) = tau^n + c1 tau^(n-1) + ... + cn
+    std::vector<double> c(n + 1, 0.0);
+    c[0] = 1.0;
+    std::vector<std::vector<double> > Mk(n, std::vector<double>(n, 0.0));
+    for (std::size_t i = 0; i < n; ++i) Mk[i][i] = 1.0;
+    for (std::size_t k = 1; k <= n; ++k) {
+        std::vector<std::vector<double> > TM(n, std::vector<double>(n, 0.0));
+        double tr = 0.0;
+        for (std::size_t i = 0; i < n; ++i)
+            for (std::size_t j = 0; j < n; ++j) {
+                double acc = 0.0;
+                for (std::size_t l = 0; l < n; ++l) acc += U[i][l] * Mk[l][j];
+                TM[i][j] = acc;
+                if (i == j) tr += acc;
+            }
+        c[k] = -tr / static_cast<double>(k);
+        Mk = TM;
+        for (std::size_t i = 0; i < n; ++i) Mk[i][i] += c[k];
+    }
+    // Durand-Kerner
+    {
+        const cdbl seed(0.4, 0.9);
+        cdbl pw(1.0, 0.0);
+        for (std::size_t i = 0; i < n; ++i) {
+            ev[i] = pw;
+            pw *= seed;
+        }
+        double scale = 0.0;
+        for (std::size_t i = 0; i < n; ++i)
+            for (std::size_t j = 0; j < n; ++j) scale = std::max(scale, std::fabs(U[i][j]));
+        if (scale > 0.0)
+            for (std::size_t i = 0; i < n; ++i) ev[i] *= scale;
+        for (int it = 0; it < 2000; ++it) {
+            double move = 0.0;
+            for (std::size_t i = 0; i < n; ++i) {
+                cdbl den(1.0, 0.0);
+                for (std::size_t j = 0; j < n; ++j)
+                    if (j != i) den *= (ev[i] - ev[j]);
+                if (std::abs(den) < 1e-300) continue;
+                cdbl pv(0.0, 0.0);
+                for (std::size_t q = 0; q <= n; ++q) pv = pv * ev[i] + c[q];
+                const cdbl step = pv / den;
+                ev[i] -= step;
+                move = std::max(move, std::abs(step));
+            }
+            if (move < 1e-15 * std::max(1.0, scale)) break;
+        }
+    }
+    // eigenvectors by inverse iteration on the slightly shifted eigenvalue
+    double umax = 0.0;
+    for (std::size_t i = 0; i < n; ++i) umax = std::max(umax, std::abs(ev[i]));
+    for (std::size_t i = 0; i < n; ++i) {
+        const cdbl shift = ev[i] + cdbl(1e-10 * std::max(1.0, umax), 1e-10 * std::max(1.0, umax));
+        std::vector<cdbl> v(n);
+        for (std::size_t q = 0; q < n; ++q) v[q] = cdbl(1.0 / std::sqrt(static_cast<double>(n)), 0.0);
+        for (int it = 0; it < 3; ++it) {
+            std::vector<std::vector<cdbl> > A(n, std::vector<cdbl>(n, cdbl(0.0, 0.0)));
+            for (std::size_t p = 0; p < n; ++p) {
+                for (std::size_t q = 0; q < n; ++q) A[p][q] = cdbl(U[p][q], 0.0);
+                A[p][p] -= shift;
+            }
+            std::vector<cdbl> w = complex_solve(A, v);
+            double nrm = 0.0;
+            for (std::size_t q = 0; q < n; ++q) nrm += std::norm(w[q]);
+            nrm = std::sqrt(nrm);
+            if (!(nrm > 0.0) || !std::isfinite(nrm)) break;
+            for (std::size_t q = 0; q < n; ++q) v[q] = w[q] / nrm;
+        }
+        for (std::size_t q = 0; q < n; ++q) V[q][i] = v[q];
+    }
+    // V^-1 column by column, and rcond = 1 / (||V||_1 ||V^-1||_1)
+    double normV = 0.0, normW = 0.0;
+    for (std::size_t j = 0; j < n; ++j) {
+        std::vector<cdbl> ej(n, cdbl(0.0, 0.0));
+        ej[j] = cdbl(1.0, 0.0);
+        const std::vector<cdbl> col = complex_solve(V, ej);
+        double cs = 0.0, vs = 0.0;
+        for (std::size_t i = 0; i < n; ++i) {
+            Vinv[i][j] = col[i];
+            cs += std::abs(col[i]);
+            vs += std::abs(V[i][j]);
+        }
+        normW = std::max(normW, cs);
+        normV = std::max(normV, vs);
+    }
+    if (std::isfinite(normW) && normW > 0.0 && normV > 0.0) rcond = 1.0 / (normV * normW);
+}
+
+/** real(V diag(g) V^-1), the eigen route of the matrix transform. */
+template <class T>
+Matrix<T> matrix_lst_eig(std::size_t n, const std::vector<std::vector<cdbl> >& V,
+                         const std::vector<std::vector<cdbl> >& Vinv, const std::vector<cdbl>& g) {
+    Matrix<T> F(n, n, num_traits<T>::from_int(0));
+    for (std::size_t i = 0; i < n; ++i)
+        for (std::size_t j = 0; j < n; ++j) {
+            cdbl acc(0.0, 0.0);
+            for (std::size_t q = 0; q < n; ++q) acc += V[i][q] * g[q] * Vinv[q][j];
+            F(i, j) = num_traits<T>::from_double(acc.real());
+        }
+    return F;
+}
+
+/** The matrix transform int_0^inf exp(U t) dF(t), for a Distribution object. */
+template <class T>
+Matrix<T> matrix_lst(const lang::Distrib<T>& law, const Matrix<T>& U, std::size_t quad_nodes = 120) {
+    const T zero = num_traits<T>::from_int(0);
+    const std::size_t n = U.rows();
+    if (lang::process_is_markovian(law.type)) return matrix_lst_map(lang::dist_to_map(law), U);
     if (law.type == lang::ProcessType::DET) {
         Matrix<T> Ud = U;
         const T d = lang::dist_moment(law, 1u);
@@ -218,8 +400,37 @@ Matrix<T> matrix_lst(const lang::Distrib<T>& law, const Matrix<T>& U) {
             for (std::size_t j = 0; j < n; ++j) Ud(i, j) = Ud(i, j) * d;
         return line::expm(Ud);
     }
+    // The reference's eigen-decomposition route: F = real(V diag(lst(-u)) V^-1)
+    // when V is well conditioned and every transform value is finite, else the
+    // Stieltjes sum over the CDF increments.
+    {
+        std::vector<std::vector<double> > Ud(n, std::vector<double>(n, 0.0));
+        for (std::size_t i = 0; i < n; ++i)
+            for (std::size_t j = 0; j < n; ++j) Ud[i][j] = num_traits<T>::to_double(U(i, j));
+        std::vector<cdbl> ev;
+        std::vector<std::vector<cdbl> > V, Vinv;
+        double rcond = 0.0;
+        eig_decomp(Ud, ev, V, Vinv, rcond);
+        bool ok = rcond > 1e-12;
+        std::vector<cdbl> g(n, cdbl(0.0, 0.0));
+        if (ok) {
+            for (std::size_t i = 0; i < n; ++i) {
+                try {
+                    g[i] = lang::dist_lst(law, -ev[i]);
+                } catch (const Error&) {
+                    ok = false;
+                    break;
+                }
+                if (!std::isfinite(g[i].real()) || !std::isfinite(g[i].imag())) {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        if (ok) return matrix_lst_eig<T>(n, V, Vinv, g);
+    }
     std::vector<T> x, w;
-    stieltjes_nodes(law, x, w);
+    stieltjes_nodes(law, x, w, quad_nodes);
     Matrix<T> F(n, n, zero);
     for (std::size_t i = 0; i < x.size(); ++i) {
         Matrix<T> Ut = U;
@@ -229,11 +440,33 @@ Matrix<T> matrix_lst(const lang::Distrib<T>& law, const Matrix<T>& U) {
         for (std::size_t p = 0; p < n; ++p)
             for (std::size_t q = 0; q < n; ++q) F(p, q) += w[i] * E(p, q);
     }
-    (void)one;
     return F;
 }
 
-typedef std::complex<double> cdbl;
+/** The matrix transform for a service law in any of its three forms. */
+template <class T>
+Matrix<T> matrix_lst(const MmapGk1Service<T>& svc, const Matrix<T>& U, std::size_t quad_nodes) {
+    switch (svc.kind) {
+        case MmapGk1Service<T>::MAP:
+            return matrix_lst_map(svc.map, U);
+        case MmapGk1Service<T>::TRANSFORM: {
+            // F = real(V diag(lst(-u)) V^-1), as the reference does for a struct law
+            const std::size_t n = U.rows();
+            std::vector<std::vector<double> > Ud(n, std::vector<double>(n, 0.0));
+            for (std::size_t i = 0; i < n; ++i)
+                for (std::size_t j = 0; j < n; ++j) Ud[i][j] = num_traits<T>::to_double(U(i, j));
+            std::vector<cdbl> ev;
+            std::vector<std::vector<cdbl> > V, Vinv;
+            double rcond = 0.0;
+            eig_decomp(Ud, ev, V, Vinv, rcond);
+            std::vector<cdbl> g(n);
+            for (std::size_t i = 0; i < n; ++i) g[i] = svc.transform.lst(-ev[i]);
+            return matrix_lst_eig<T>(n, V, Vinv, g);
+        }
+        default:
+            return matrix_lst(svc.dist, U, quad_nodes);
+    }
+}
 
 /** Gaussian elimination with partial pivoting over the complex field. */
 inline std::vector<cdbl> complex_solve(std::vector<std::vector<cdbl> > A, std::vector<cdbl> b) {
@@ -273,11 +506,43 @@ cdbl scalar_lst(const lang::Distrib<T>& law, cdbl s) {
     return lang::dist_lst(law, s);
 }
 
+/** Scalar LST of a service law in any of its three forms. */
+template <class T>
+cdbl scalar_lst(const MmapGk1Service<T>& svc, cdbl s) {
+    switch (svc.kind) {
+        case MmapGk1Service<T>::MAP: {
+            // alpha (s I - D0)^-1 (-D0 e), with alpha = map_pie
+            const Matrix<T>& D0s = svc.map.D0;
+            const std::size_t n = D0s.rows();
+            const std::vector<T> alpha = mam::map_pie(svc.map);
+            std::vector<std::vector<cdbl> > A(n, std::vector<cdbl>(n, cdbl(0.0, 0.0)));
+            std::vector<cdbl> b(n, cdbl(0.0, 0.0));
+            for (std::size_t i = 0; i < n; ++i) {
+                double rs = 0.0;
+                for (std::size_t j = 0; j < n; ++j) {
+                    A[i][j] = cdbl(-num_traits<T>::to_double(D0s(i, j)), 0.0);
+                    rs += num_traits<T>::to_double(D0s(i, j));
+                }
+                A[i][i] += s;
+                b[i] = cdbl(-rs, 0.0);
+            }
+            const std::vector<cdbl> x = complex_solve(A, b);
+            cdbl g(0.0, 0.0);
+            for (std::size_t i = 0; i < n; ++i) g += num_traits<T>::to_double(alpha[i]) * x[i];
+            return g;
+        }
+        case MmapGk1Service<T>::TRANSFORM:
+            return svc.transform.lst(s);
+        default:
+            return lang::dist_lst(svc.dist, s);
+    }
+}
+
 
 /** E[exp(-s Wk)] at a complex argument. */
 template <class T>
 cdbl wait_lst(const Matrix<T>& D0, const std::vector<Matrix<T> >& Dk,
-              const std::vector<lang::Distrib<T> >& svc, const std::vector<T>& v0,
+              const std::vector<MmapGk1Service<T> >& svc, const std::vector<T>& v0,
               const std::vector<T>& lambdas, std::size_t k, cdbl s) {
     const std::size_t ma = D0.rows();
     std::vector<std::vector<cdbl> > M(ma, std::vector<cdbl>(ma, cdbl(0.0, 0.0)));
@@ -310,7 +575,7 @@ cdbl wait_lst(const Matrix<T>& D0, const std::vector<Matrix<T> >& Dk,
 /** Abate-Whitt Euler inversion of the type-k waiting time CDF. */
 template <class T>
 double euler_invert(const Matrix<T>& D0, const std::vector<Matrix<T> >& Dk,
-                    const std::vector<lang::Distrib<T> >& svc, const std::vector<T>& v0,
+                    const std::vector<MmapGk1Service<T> >& svc, const std::vector<T>& v0,
                     const std::vector<T>& lambdas, std::size_t k, double t) {
     if (t <= 0.0) return wait_lst(D0, Dk, svc, v0, lambdas, k, cdbl(1e12, 0.0)).real();
     const double A = 18.4;
@@ -345,17 +610,20 @@ inline double binom(std::size_t n, std::size_t k) {
  * MMAP[K]/G[K]/1 FCFS, per type.
  *
  * @param MMAP       LINE convention {D0, D1, D^(1), ..., D^(K)}, D1 = sum_k D^(k)
- * @param svc        K service laws, one per marked type; families may differ
+ * @param svc        K service laws, one per marked type, each a Distribution
+ *                   object, a (D0, D1) MAP pair or a transform struct
  * @param w_points   times at which to evaluate the per-type waiting time CDF
  * @param num_w_moms how many per-type waiting time moments to return
  * @param tol        fixed point tolerance on U
- * @param iter_max   fixed point iteration cap
+ * @param iter_max   fixed point iteration cap (the reference's 10000)
+ * @param quad_nodes the reference's quadNodes (default 120): the Stieltjes
+ *                   fallback uses max(quadNodes, 20) * 20 CDF increments
  */
 template <class T>
 MmapGk1Result<T> qsys_mmapgk1(const std::vector<Matrix<T> >& MMAP,
-                              const std::vector<lang::Distrib<T> >& svc,
+                              const std::vector<MmapGk1Service<T> >& svc,
                               const std::vector<T>& w_points, std::size_t num_w_moms,
-                              double tol, std::size_t iter_max) {
+                              double tol, std::size_t iter_max, std::size_t quad_nodes) {
     static_assert(num_traits<T>::has_transcendental,
                   "qsys_mmapgk1 requires transcendental arithmetic");
     using namespace mmapgk1detail;
@@ -381,7 +649,7 @@ MmapGk1Result<T> qsys_mmapgk1(const std::vector<Matrix<T> >& MMAP,
         for (std::size_t i = 0; i < ma; ++i)
             for (std::size_t j = 0; j < ma; ++j) lam += theta[i] * Dk[k](i, j);
         lambdas[k] = lam;
-        mean_s[k] = lang::dist_moment(svc[k], 1u);
+        mean_s[k] = raw_moment(svc[k], 1);
         rho += lam * mean_s[k];
     }
     if (rho >= one) throw InputError("qsys_mmapgk1: load rho must be strictly less than 1");
@@ -390,7 +658,7 @@ MmapGk1Result<T> qsys_mmapgk1(const std::vector<Matrix<T> >& MMAP,
     for (std::size_t it = 0; it < iter_max; ++it) {
         Matrix<T> Unew = D0;
         for (std::size_t k = 0; k < K; ++k) {
-            const Matrix<T> Fk = matrix_lst(svc[k], U);
+            const Matrix<T> Fk = matrix_lst(svc[k], U, quad_nodes);
             const Matrix<T> P = matmul(Dk[k], Fk);
             for (std::size_t i = 0; i < ma; ++i)
                 for (std::size_t j = 0; j < ma; ++j) Unew(i, j) += P(i, j);
@@ -532,11 +800,43 @@ MmapGk1Result<T> qsys_mmapgk1(const std::vector<Matrix<T> >& MMAP,
 }
 
 
+/** qsys_mmapgk1 on service variants with the reference's quadNodes = 120. */
+template <class T>
+MmapGk1Result<T> qsys_mmapgk1(const std::vector<Matrix<T> >& MMAP,
+                              const std::vector<MmapGk1Service<T> >& svc,
+                              const std::vector<T>& w_points, std::size_t num_w_moms,
+                              double tol, std::size_t iter_max) {
+    return qsys_mmapgk1(MMAP, svc, w_points, num_w_moms, tol, iter_max,
+                        static_cast<std::size_t>(120));
+}
+
+/** qsys_mmapgk1 on Distribution objects. */
+template <class T>
+MmapGk1Result<T> qsys_mmapgk1(const std::vector<Matrix<T> >& MMAP,
+                              const std::vector<lang::Distrib<T> >& svc,
+                              const std::vector<T>& w_points, std::size_t num_w_moms,
+                              double tol, std::size_t iter_max) {
+    std::vector<MmapGk1Service<T> > laws;
+    laws.reserve(svc.size());
+    for (std::size_t k = 0; k < svc.size(); ++k) laws.push_back(MmapGk1Service<T>(svc[k]));
+    return qsys_mmapgk1(MMAP, laws, w_points, num_w_moms, tol, iter_max,
+                        static_cast<std::size_t>(120));
+}
+
+/** qsys_mmapgk1 on Distribution objects with the reference's defaults. */
 template <class T>
 MmapGk1Result<T> qsys_mmapgk1(const std::vector<Matrix<T> >& MMAP,
                               const std::vector<lang::Distrib<T> >& svc) {
     return qsys_mmapgk1(MMAP, svc, std::vector<T>(), static_cast<std::size_t>(3), 1e-12,
                         static_cast<std::size_t>(10000));
+}
+
+/** qsys_mmapgk1 on service variants with the reference's defaults. */
+template <class T>
+MmapGk1Result<T> qsys_mmapgk1(const std::vector<Matrix<T> >& MMAP,
+                              const std::vector<MmapGk1Service<T> >& svc) {
+    return qsys_mmapgk1(MMAP, svc, std::vector<T>(), static_cast<std::size_t>(3), 1e-12,
+                        static_cast<std::size_t>(10000), static_cast<std::size_t>(120));
 }
 
 }  // namespace qsys

@@ -4,6 +4,9 @@
  */
 package jline.solvers.ba.analyzers;
 
+import jline.io.LineInputException;
+import jline.io.LineUnsupportedException;
+import jline.io.ErrorId;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -73,7 +76,7 @@ public final class Solver_ba_bpt_analyzer {
         // ---- model gates ----
         for (int r = 0; r < sn.njobs.length(); r++) {
             if (Double.isFinite(sn.njobs.get(r))) {
-                throw new RuntimeException(
+                throw new LineUnsupportedException(ErrorId.unsupported("ClosedClass"), 
                         "Method 'bpt.lower' supports fully open networks only (no closed classes).");
             }
         }
@@ -89,18 +92,18 @@ public final class Solver_ba_bpt_analyzer {
             }
         }
         if (srcList.isEmpty()) {
-            throw new RuntimeException(
+            throw new LineUnsupportedException(ErrorId.unsupported("Structure"), 
                     "Method 'bpt.lower' requires an open network with a Source station.");
         }
         for (int a = 0; a < qstat.size(); a++) {
             int i = qstat.get(a);
             if (sn.sched.get(sn.stations.get(i)) == SchedStrategy.INF) {
-                throw new RuntimeException("Method 'bpt.lower' does not support delay "
+                throw new LineUnsupportedException(ErrorId.unsupported("DelayStation"), "Method 'bpt.lower' does not support delay "
                         + "(infinite-server) stations: the achievable region is derived for one "
                         + "server per station.");
             }
             if (sn.nservers.get(i, 0) > 1) {
-                throw new RuntimeException(
+                throw new LineUnsupportedException(ErrorId.unsupported("MultiServer"), 
                         "Method 'bpt.lower' does not support multi-server stations.");
             }
         }
@@ -175,7 +178,7 @@ public final class Solver_ba_bpt_analyzer {
             }
         }
         if (keep.isEmpty()) {
-            throw new RuntimeException("The model carries no open traffic.");
+            throw new LineUnsupportedException(ErrorId.unsupported("Structure"), "The model carries no open traffic.");
         }
 
         final int nk = keep.size();
@@ -198,12 +201,12 @@ public final class Solver_ba_bpt_analyzer {
             }
             muk[a] = sn.rates.get(statk[a], clsk[a]);
             if (!Double.isFinite(muk[a]) || muk[a] <= 0) {
-                throw new RuntimeException("Station " + (statk[a] + 1) + " has no service rate for "
+                throw new LineInputException(ErrorId.input("Model"), "Station " + (statk[a] + 1) + " has no service rate for "
                         + "class " + (clsk[a] + 1) + " but carries its traffic.");
             }
             ProcessType pt = sn.procid.get(sn.stations.get(statk[a])).get(sn.jobclasses.get(clsk[a]));
             if (pt != ProcessType.EXP) {
-                throw new RuntimeException("Method 'bpt.lower' requires exponential service: "
+                throw new LineUnsupportedException(ErrorId.unsupported("NonExponential"), "Method 'bpt.lower' requires exponential service: "
                         + "station " + (statk[a] + 1) + " class " + (clsk[a] + 1) + " is " + pt + ".");
             }
             if (!ustat.contains(statk[a])) {

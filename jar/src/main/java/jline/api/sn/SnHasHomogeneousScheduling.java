@@ -11,7 +11,6 @@ public final class SnHasHomogeneousScheduling {
      *
      * @param sn       - NetworkStruct object for the queueing network model
      * @param strategy - Scheduling strategy
-     * @return boolean
      */
     public static boolean snHasHomogeneousScheduling(NetworkStruct sn, SchedStrategy strategy) {
         int stratCount = 0;

@@ -92,14 +92,6 @@ public class SnCompatRate {
     }
 
     /**
-     * Rate with every pool active, {@code sum_t counts[t]*rates[t]}.
-     *
-     * <p>Utilization at a rate-scaled station is reported as U = T*S/peak, and
-     * the peak is a property of the DECLARATION rather than of a state, so it is
-     * computed once and handed to the solver beside the rate handle rather than
-     * recovered from {@link #snCompatRate} at a guessed state.
-     */
-    /**
      * Rate scaling eta(n) a compatibility declaration imposes on its station.
      *
      * <p>This is what SolverLN carries onto the layer station, and it is NOT
@@ -157,6 +149,14 @@ public class SnCompatRate {
         return snCompatRate(compat, counts, rates, n) / ref;
     }
 
+    /**
+     * Rate with every pool active, {@code sum_t counts[t]*rates[t]}.
+     *
+     * <p>Utilization at a rate-scaled station is reported as U = T*S/peak, and
+     * the peak is a property of the DECLARATION rather than of a state, so it is
+     * computed once and handed to the solver beside the rate handle rather than
+     * recovered from {@link #snCompatRate} at a guessed state.
+     */
     public static double snCompatPeak(double[] counts, double[] rates) {
         if (rates.length != counts.length) {
             throw new IllegalArgumentException("sn_compat_peak: one rate per pool is required");

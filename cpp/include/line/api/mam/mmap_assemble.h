@@ -49,7 +49,7 @@ Mmap<T> compress_order2(const Mmap<T>& m) {
     if constexpr (num_traits<T>::has_transcendental) {
         return mamap2m_fit_gamma_fb_mmap(m);
     } else {
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "mmap_super_safe: the order budget calls for the reference's MAMAP(2,m) compression "
             "(mamap2m_fit_gamma_fb_mmap), which needs transcendental arithmetic; rerun with "
             "--arith double or --arith real");
@@ -211,9 +211,8 @@ Mmap<T> mmap_super_safe(const std::vector<Mmap<T>>& in, std::size_t maxorder) {
     std::stable_sort(order.begin(), order.end(),
                      [&scv](std::size_t a, std::size_t b) { return scv[a] < scv[b]; });
 
-    // Mark provenance: a zero-rate component sorts last (SCV +inf above), so a
-    // chain that never visits the station used to push its marks ahead of one
-    // that does, renaming both chains' classes.
+    // Mark provenance: marks follow the input order, not the SCV order, or a
+    // zero-rate component sorting last would rename both chains' classes.
     std::vector<std::size_t> markbase(parts.size() + 1, 0);
     for (std::size_t i = 0; i < parts.size(); ++i)
         markbase[i + 1] = markbase[i] + parts[i].classes();

@@ -47,9 +47,9 @@ namespace snc {
  *              value selects the default 1e-2*min(rho1,rho2)
  */
 inline Env snc_conv(const Env& s1, const Env& s2, double theta, double delta = -1.0) {
-    if (theta <= 0) throw UnsupportedError("snc_conv: theta must be positive");
+    if (theta <= 0) throw InputError(ErrorKind{"Argument"}, "snc_conv: theta must be positive");
     if (delta <= 0) delta = 1e-2 * std::min(s1.rho, s2.rho);
-    if (delta <= 0) throw UnsupportedError("snc_conv: delta must be positive");
+    if (delta <= 0) throw InputError(ErrorKind{"Argument"}, "snc_conv: delta must be positive");
     if (!std::isfinite(s1.rho) || !std::isfinite(s2.rho))
         return Env{std::numeric_limits<double>::infinity(), std::min(s1.rho, s2.rho)};
     double gap = std::fabs(s1.rho - s2.rho);

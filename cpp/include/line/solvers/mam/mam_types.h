@@ -55,6 +55,11 @@ struct MamOptions {
      */
     std::size_t nonmkv_order = 20;
     /**
+     * `options.config.nonmkv`: 'bernstein' (default) runs `sn_nonmarkov_toph`,
+     * 'none' skips it; any other name is refused (`api::nonmkv_enabled`).
+     */
+    std::string nonmkv = "bernstein";
+    /**
      * `options.config.phfit`: true selects the two-moment concentrated-ME fit
      * (the reference default), false the Bernstein density fit. MAM consumes a
      * matrix exponential happily, so the default stands here.
@@ -104,10 +109,23 @@ struct MamOptions {
     std::size_t fj_accuracy = 100;
     /**
      * `options.config.fj_tmode`: which route `computeT.m` takes to the T
-     * matrix, 'NARE' (Riccati, the reference default) or 'Sylves' (the
+     * matrix, 'NARE' (Riccati, the reference default) or 'Sylvester' (the
      * fixed-point iteration of Section 5.1).
      */
     std::string fj_tmode = "NARE";
+    /**
+     * `options.config.sync_phases`: the synchronous phase expansion of the
+     * 'sync.faster' / 'sync.slower' methods. 0 (the default) solves the
+     * synchronous approximation without expansion; N >= 1 splits a
+     * deterministic service into N phases and tightens both bounds.
+     */
+    std::size_t sync_phases = 0;
+    /**
+     * `options.config.mapmsg_quantization`: the number of regimes the MAP/M/s+G
+     * reneging analyzer quantizes the patience CDF into (solver_mam_reneging.h).
+     * The reference default is 81; fewer than 2 leaves no grid and is refused.
+     */
+    std::size_t mapmsg_quantization = 81;
     /**
      * `options.config.timescale`: "auto", "discrete" or "continuous". "auto"
      * lets the distributions decide whether the model is slotted; the other two

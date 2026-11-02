@@ -217,7 +217,7 @@ classdef Cache < StatefulNode
             % NORMALISING HERE, NOT AT EACH ANALYZER, is what makes the
             % invariant hold for all of them at once, and it is also what
             % keeps the MISS side right: an analyzer computes 1-hitprob on its
-            % own SHORT vector, so the complement is taken BEFORE the zero
+            % own SHORT vector, so the complement is taken BEFORE the NaN
             % padding is appended and a non-reading class never acquires a
             % miss probability of 1. Padding inside the analyzers would have
             % to reorder that subtraction at every site.
@@ -225,9 +225,14 @@ classdef Cache < StatefulNode
             % EMPTY IS LEFT EMPTY: [] is the "this solver wrote nothing"
             % sentinel that clears an earlier solve's value (see
             % PYLINE.restoreCacheResults), and padding it would resurrect a
-            % result no solver produced. A vector already at least nclasses
-            % long is returned untouched, so the NaN that CTMC and SSA write
-            % for a non-reading class survives.
+            % result no solver produced.
+            %
+            % A CLASS THAT DOES NOT READ THE CACHE READS NaN, in every solver
+            % and every codebase (BUG-101): NaN is the "not applicable"
+            % sentinel sn_get_node_tput_from_tput branches on, while 0 would
+            % claim a measured hit ratio of zero. The fill keys on
+            % readsCache, never on the value, so a reading class whose hit
+            % ratio is genuinely 0 keeps it.
             if isempty(v)
                 return
             end
@@ -237,7 +242,25 @@ classdef Cache < StatefulNode
             end
             R = self.model.getNumberOfClasses();
             if numel(v) < R
-                v(numel(v)+1:R) = 0;
+                v(numel(v)+1:R) = NaN;
+            end
+            v(~self.readsCache(numel(v))) = NaN;
+        end
+
+        function tf = readsCache(self, R)
+            % TF = READSCACHE(R)  1 x R logical: class r reads this cache, i.e.
+            % it has a read (popularity) distribution other than Disabled, which
+            % sanitize writes for every non-reading class, or a hit/miss class.
+            tf = false(1, R);
+            reads = @(d) ~isempty(d) && ~isa(d, 'Disabled');
+            for r = 1:R
+                if size(self.popularity, 2) >= r && any(cellfun(reads, self.popularity(:, r)))
+                    tf(r) = true;
+                elseif numel(self.server.hitClass) >= r && self.server.hitClass(r) > 0
+                    tf(r) = true;
+                elseif numel(self.server.missClass) >= r && self.server.missClass(r) > 0
+                    tf(r) = true;
+                end
             end
         end
 
@@ -432,7 +455,7 @@ classdef Cache < StatefulNode
                 line_error(mfilename,'Storage cost caps must be non-negative integers.');
             end
             if self.replacestrategy == ReplacementStrategy.CLIMB
-                line_error(mfilename,'Storage cost caps are not supported with the CLIMB replacement strategy.');
+                line_error('LINE:unsupported:Cache', mfilename,'Storage cost caps are not supported with the CLIMB replacement strategy.');
             end
             self.costCap = caps;
             if self.model.isJavaNative()

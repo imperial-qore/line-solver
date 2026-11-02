@@ -26,6 +26,12 @@
  * multiplicity is never lost to rounding and two invariants that differ only by
  * a positive scale are the same row.
  *
+ * ONE LEVEL PER (PLACE, CLASS), place-major, as in the reference: the arcs
+ * are read per class off `TransitionParam::enabling / firing`, so a multiclass
+ * net gets P*R levels and the finest invariant basis, and `init` / `m0` / the
+ * columns of `S` are laid out as `(pp - 1) * R + k`. (This port used to
+ * class-sum the arcs onto P levels; a single-class net is unchanged.)
+ *
  * ARC MULTIPLICITIES MUST BE INTEGRAL. A fractional arc has no Petri-net
  * meaning and would make the gcd normalisation and the ILP-free convolution
  * both wrong, so it is refused rather than rounded.
@@ -47,16 +53,23 @@
 namespace line {
 namespace spn {
 
-/** The invariant basis of a net, in place-level coordinates. */
+/**
+ * The invariant basis of a net, in PLACE-LEVEL coordinates: one level per
+ * (place, class) pair, place-major, level l = pp * nclasses + k for place pp
+ * and class k (both 0-based), exactly the `(pp - 1) * R + k` layout of the
+ * reference. A single-class net has one level per place.
+ */
 struct SpnInvariants {
     /** 1-based node indices of the places, in level order. */
     std::vector<std::size_t> places;
-    /** S[i][p]: weight of place p in minimal-support invariant i. */
+    /** S[i][l]: weight of place level l in minimal-support invariant i. */
     std::vector<std::vector<long long>> S;
     /** V = S m0, the load vector. */
     std::vector<long long> V;
-    /** The initial marking the load vector was taken against. */
+    /** The initial marking the load vector was taken against, per level. */
     std::vector<long long> m0;
+    /** The class count R the levels are laid out with (a port-only helper). */
+    std::size_t nclasses = 1;
 };
 
 namespace detail {
@@ -103,8 +116,9 @@ inline bool spn_support_equal(const std::vector<long long>& a, const std::vector
  * Minimal-support S-invariants and the load vector of a net.
  *
  * @param sn a NetworkStruct holding Places and Transitions
- * @param init initial marking per place level; empty takes it from the
- *        reference station of each closed class, as `spn_mdd` does
+ * @param init initial marking per place level (P * R entries, place-major);
+ *        empty takes it from the reference station of each closed class, as
+ *        `spn_mdd` does
  */
 template <class T>
 SpnInvariants spn_sinvariants(const qn::NetworkStruct<T>& sn,
@@ -116,33 +130,35 @@ SpnInvariants spn_sinvariants(const qn::NetworkStruct<T>& sn,
     }
     if (places.empty() || transitions.empty())
         throw InputError("spn_sinvariants: the model holds no Place or no Transition node");
-    const std::size_t n = places.size();
+    const std::size_t R = sn.nclasses;
+    const std::size_t P = places.size();
+    const std::size_t n = P * R;  // one level per (place, class), place-major
 
-    // ---- incidence matrix C[p][mode] = post - pre, one column per (transition, mode)
+    // ---- incidence matrix C[l][mode] = post - pre, one column per (transition,
+    // mode) and one row per (place, class) level, read straight off the
+    // per-class arc matrices as the reference's reshape(param.enabling{m},
+    // nnodes, R) does
     std::vector<std::vector<long long>> C(n);
     std::size_t ncols = 0;
-    for (std::size_t p = 0; p < n; ++p) C[p].clear();
     for (std::size_t t = 0; t < transitions.size(); ++t) {
         const typename std::map<std::size_t, qn::TransitionParam<T>>::const_iterator it =
             sn.transparam.find(transitions[t]);
         if (it == sn.transparam.end()) continue;
         const qn::TransitionParam<T>& tp = it->second;
         for (std::size_t m = 0; m < tp.nmodes; ++m) {
-            // THE INCIDENCE IS OVER PLACES, so the arcs are summed over classes:
-            // an S-invariant of the class-summed net is a genuine invariant of
-            // the coloured one (every colour moves along the same arc), it is
-            // just not the finest one -- the per-(place, class) invariants
-            // refine it. Stated here rather than refused, because a weaker
-            // invariant is still an invariant.
-            const std::vector<T> en_t = qn::TransitionParam<T>::arc_total(tp.enabling, m);
-            const std::vector<T> fi_t = qn::TransitionParam<T>::arc_total(tp.firing, m);
-            for (std::size_t p = 0; p < n; ++p) {
-                const std::size_t q = places[p] - 1;
-                double pre = 0, post = 0;
-                if (q < en_t.size()) pre = num_traits<T>::to_double(en_t[q]);
-                if (q < fi_t.size()) post = num_traits<T>::to_double(fi_t[q]);
-                C[p].push_back(detail::spn_as_integer(post, "a firing arc") -
-                               detail::spn_as_integer(pre, "an enabling arc"));
+            const Matrix<T>* en = m < tp.enabling.size() ? &tp.enabling[m] : nullptr;
+            const Matrix<T>* fi = m < tp.firing.size() ? &tp.firing[m] : nullptr;
+            for (std::size_t pp = 0; pp < P; ++pp) {
+                const std::size_t q = places[pp] - 1;  // arcs are indexed by node
+                for (std::size_t k = 0; k < R; ++k) {
+                    double pre = 0, post = 0;
+                    if (en && q < en->rows() && k < en->cols())
+                        pre = std::max(0.0, num_traits<T>::to_double((*en)(q, k)));
+                    if (fi && q < fi->rows() && k < fi->cols())
+                        post = std::max(0.0, num_traits<T>::to_double((*fi)(q, k)));
+                    C[pp * R + k].push_back(detail::spn_as_integer(post, "a firing arc") -
+                                            detail::spn_as_integer(pre, "an enabling arc"));
+                }
             }
             ++ncols;
         }
@@ -207,22 +223,23 @@ SpnInvariants spn_sinvariants(const qn::NetworkStruct<T>& sn,
     }
 
     // ---- initial marking and the load vector V = S m0
+    out.nclasses = R;
     out.m0.assign(n, 0);
     if (!init.empty()) {
         if (init.size() != n)
-            throw InputError("spn_sinvariants: init must hold one token count per place");
-        for (std::size_t p = 0; p < n; ++p)
-            out.m0[p] = detail::spn_as_integer(init[p], "an initial marking");
+            throw InputError("spn_sinvariants: init must hold one token count per place level");
+        for (std::size_t l = 0; l < n; ++l)
+            out.m0[l] = detail::spn_as_integer(init[l], "an initial marking");
     } else {
-        for (std::size_t r = 0; r < sn.classes.size(); ++r) {
-            const double njobs = sn.classes[r].population;
+        for (std::size_t k = 0; k < R; ++k) {
+            const double njobs = sn.classes[k].population;
             if (!std::isfinite(njobs))
-                throw UnsupportedError("spn_sinvariants: class " + std::to_string(r + 1) +
+                throw UnsupportedError(ErrorKind{"OpenClass"}, "spn_sinvariants: class " + std::to_string(k + 1) +
                                        " is open, so the net has no finite load vector");
-            const std::size_t ref_node = sn.station_to_node[sn.classes[r].refstat - 1];
-            for (std::size_t p = 0; p < n; ++p)
-                if (places[p] == ref_node)
-                    out.m0[p] += detail::spn_as_integer(njobs, "a class population");
+            const std::size_t ref_node = sn.station_to_node[sn.classes[k].refstat - 1];
+            for (std::size_t pp = 0; pp < P; ++pp)
+                if (places[pp] == ref_node)
+                    out.m0[pp * R + k] += detail::spn_as_integer(njobs, "a class population");
         }
     }
     out.V.assign(out.S.size(), 0);

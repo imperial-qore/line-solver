@@ -134,26 +134,13 @@ void amap2_gamma_bounds(const T& M1, const T& M2a, const T& M3a, const T& tol, T
  * third-moment bounds, whose form differs on either side of N2 = 2; rows 4 and
  * 5 are the GAMMA interval.
  *
- * REFERENCE DEFECT (matlab/lib/m3a/m3a/amap2/amap2_adjust_gamma.m,
- * nonlcon_theoretical): the third-moment rows are written as
- *     if 3/2 <= n2 && n2 < 2   ... elseif n2 > 2 ...
- * with no else, and c is preallocated to zeros(5,1). For n2 BELOW 3/2, and at
- * n2 EXACTLY 2, neither branch runs and rows 2 and 3 stay at zero -- that is,
- * the third moment is left completely unconstrained. Row 1 (3/2 - n2 <= 0) is
- * the only thing pushing n2 up, and it is satisfied as soon as the deficit is
- * below the solver's constraint tolerance, at which point any n3 whatsoever is
- * declared feasible. Reproduction with this port's optimizer, before the
- * repair below: minimizing the weighted deviation from
- * (M1, M2, M3, GAMMA) = (1, 1.3, 2, 0.5) returns
- * (M2a, M3a, GAMMAa) = (1.4999999999870, 1.19265, 0.49871) with objective
- * 1.591 -- n2 is 1.3e-11 short of 3/2, so rows 2 and 3 vanish and the third
- * moment settles at n3 = 0.795 where the only APH(2) with n2 = 3/2 has
- * n3 = 2 exactly. The objective beats every genuinely feasible point.
- *
- * The repair is to evaluate the third-moment bounds at n2 CLAMPED into the
- * region, max(n2, 3/2), and to use the n2 > 2 form at n2 = 2 as well, so that
- * the rows are defined everywhere and continuous across both junctions. Row 1
- * still carries the n2 >= 3/2 requirement itself. MATLAB was NOT edited.
+ * The third-moment bounds are evaluated at n2 CLAMPED into the region,
+ * max(n2, 3/2), with the n2 > 2 form used at n2 = 2 as well, so the rows are
+ * defined everywhere and continuous across both junctions; row 1 still
+ * carries n2 >= 3/2 itself. Do not leave rows 2 and 3 at zero outside
+ * 3/2 <= n2 < 2: the third moment is then unconstrained once row 1 is met to
+ * solver tolerance, and the search returns n2 = 3/2 - 1.3e-11 with n3 = 0.795
+ * where the only admissible n3 is 2.
  */
 template <class T>
 std::vector<T> amap2_feasibility(const T& M1, const T& xM2, const T& xM3, const T& xGAMMA) {
@@ -265,7 +252,7 @@ Amap2AdjustGammaResult<T> amap2_adjust_gamma(const T& M1, const T& M2, const T& 
     if (M1 <= zero) throw InputError("amap2_adjust_gamma: non-positive first moment");
     if (weights.size() != 3) throw InputError("amap2_adjust_gamma: three weights are required");
     if (constraints == 1)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Option"},
             "amap2_adjust_gamma: constraints = 1 uses a 0/1 feasibility indicator that only a "
             "direct-search poll can exploit; not ported");
     if (constraints != 2) throw InputError("amap2_adjust_gamma: constraints must be 1 or 2");
@@ -342,7 +329,7 @@ Amap2AdjustGammaResult<T> amap2_adjust_gamma(const T& M1, const T& M2, const T& 
     } else if (method == 2) {
         // M2 forced feasible in closed form, then a search over (M3, GAMMA)
         r.M2a = M2 > threehalf * M1 * M1 ? M2 : T(threehalf * M1 * M1);
-        // REFERENCE DEFECT (method 2 interval): see _kb/03-api-layer.md (cpp port notes: mam)
+        // The M3 interval comes from the ADJUSTED M2a: the unadjusted M2 can invert it.
         const T n2 = r.M2a / (M1 * M1);
         T M3_LB, M3_UB, FM3;
         bool ub_finite = true;

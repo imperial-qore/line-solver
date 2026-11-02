@@ -8,7 +8,7 @@
  % @brief Prints comprehensive information about a NetworkStruct object
  %
  % @details
- % This function displays all fields, matrices, lists, and maps in a formatted
+ % Displays all fields, matrices, lists, and maps in a formatted
  % manner useful for debugging and inspection of network structures.
  %
  % @par Syntax:

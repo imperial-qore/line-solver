@@ -102,7 +102,7 @@ def cache_erec_aux(gamma: np.ndarray, m: np.ndarray, k: int) -> float:
     Auxiliary method for computing cache normalizing constant using
     exact recursive method.
 
-    This method performs the core computation recursively, adjusting
+    Performs the core computation recursively, adjusting
     the size of the input matrix.
 
     Args:
@@ -151,7 +151,7 @@ def cache_prob_erec(gamma: np.ndarray, m: np.ndarray,
     """
     Compute cache state probabilities using exact recursive method.
 
-    This method calculates the probabilities of the cache being in
+    Calculates the probabilities of the cache being in
     different states based on the cache access factors and capacity. With
     item sizes and per-list storage cost caps it evaluates
     pi_ij = m_j gamma_ij E_i(m-1_j, k-sigma_i 1_j) / E(m,k).
@@ -219,47 +219,68 @@ def cache_mva(gamma: np.ndarray, m: np.ndarray
               ) -> Tuple[np.ndarray, np.ndarray, np.ndarray,
                          np.ndarray, np.ndarray, float]:
     """
-    Mean Value Analysis for cache systems.
+    Exact Mean Value Analysis for cache systems (port of cache_mva.m).
 
-    Computes cache performance metrics using MVA approach.
+    Sweeps the capacity lattice {0..m(1)} x ... x {0..m(h)} and, for every
+    capacity vector mcur, computes the per-list throughput
+        x(l) = mcur(l) / (gamma(:,l)' * (1 - pi(mcur - e_l)))
+    and the per-item hit probabilities pij(:,l) = gamma(:,l) .* (1 - pi(mcur-e_l)) * x(l),
+    with pi = sum_l pij the per-item hit probability.
 
     Args:
-        gamma: Request rate matrix (n x h).
-        m: Cache size parameters (h,).
+        gamma: Item popularity probabilities or arrival rates (n x h).
+        m: Cache capacity vector (h,).
 
     Returns:
         Tuple of (pi, pi0, pij, x, u, E) containing:
-            - pi: Steady-state probabilities
-            - pi0: Miss probabilities per item
-            - pij: Hit probabilities per item per level (n x h)
-            - x: Throughput vector
-            - u: Utilization vector
-            - E: Normalizing constant
+            - pi: Per-item hit probability (n,)
+            - pi0: Per-item miss probability (n,) = 1 - pi
+            - pij: Hit probabilities per item per list (n x h)
+            - x: Per-list throughput (h,)
+            - u: Utilization per item per list (n x h), u(k,l) = x(l)*gamma(k,l)
+            - E: Normalizing constant (literal 1, as in MATLAB)
     """
+    import itertools
+
     gamma = np.asarray(gamma, dtype=np.float64)
     m = np.asarray(m, dtype=np.float64).ravel()
 
     n = gamma.shape[0]  # Number of items
     h = gamma.shape[1]  # Number of cache levels
 
-    # Compute normalizing constant
-    E = cache_erec(gamma, m)
+    # State space: all capacity vectors 0..m(l) per list. Lexicographic order
+    # guarantees that mcur - e_l precedes mcur, as required by the sweep.
+    SS = np.array(list(itertools.product(*[range(int(m[l]) + 1) for l in range(h)])),
+                  dtype=np.float64).reshape(-1, h)
+    index = {tuple(row): s for s, row in enumerate(SS.tolist())}
 
-    # Compute state probabilities
-    prob = cache_prob_erec(gamma, m)
+    nS = SS.shape[0]
+    pi = np.zeros((nS, n))
+    pij = np.zeros((nS, n, h))
+    x = np.zeros(h)
+    E = 1.0
+    for s in range(nS):
+        mcur = SS[s, :]
+        for l in range(h):
+            mcur_l = mcur.copy()
+            mcur_l[l] = mcur_l[l] - 1
+            s_l = index.get(tuple(mcur_l.tolist()), -1)
+            if s_l >= 0:
+                x[l] = mcur[l] / np.dot(gamma[:, l], 1 - pi[s_l, :])
+                pij[s, :, l] = gamma[:, l] * (1 - pi[s_l, :]) * x[l]
+                pi[s, :] = pi[s, :] + pij[s, :, l]
 
-    pi0 = prob[:, 0]  # Miss probabilities
-    pij = prob[:, 1:]  # Hit probabilities
+    s = index[tuple(m.tolist())]
+    pi_out = pi[s, :].copy()
+    pij_out = pij[s, :, :].reshape(n, h)
+    pi0 = 1 - pi_out
 
-    # Compute throughputs and utilizations
-    total_rates = np.sum(gamma, axis=1)
-    x = total_rates * (1 - pi0)  # Throughput (hit rate)
-    u = x / (np.sum(x) + 1e-10) if np.sum(x) > 0 else np.zeros(n)
+    u = np.zeros((n, h))
+    for l in range(h):
+        for k in range(n):
+            u[k, l] = x[l] * gamma[k, l]
 
-    # pi is the full probability vector
-    pi = prob
-
-    return pi, pi0, pij, x, u, E
+    return pi_out, pi0, pij_out, x, u, E
 
 
 def cache_cost(gamma: np.ndarray, m: np.ndarray, sigma: np.ndarray,

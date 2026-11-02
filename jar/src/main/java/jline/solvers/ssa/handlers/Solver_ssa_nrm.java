@@ -1,9 +1,12 @@
 package jline.solvers.ssa.handlers;
 
+import jline.io.LineUnsupportedException;
+import jline.io.ErrorId;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import jline.util.SerializableFunction;
 import java.util.Set;
 import java.util.function.BiFunction;
 
@@ -816,12 +819,6 @@ public final class Solver_ssa_nrm {
     }
 
     /**
-     * Share of the routing draw the regions currently admit. A reaction with no
-     * destination (self-looping class) moves no job across a region boundary and
-     * is never gated.
-     */
-
-    /**
      * Balking (QUEUE_LENGTH strategy).
      * <p>
      * An arrival that balks is lost: it has left its source but never joins the
@@ -959,19 +956,17 @@ public final class Solver_ssa_nrm {
      * <p>
      * {@link #capacityLoss} answers the OPEN half of the same question and
      * returns false for a closed class precisely because a closed network's
-     * population is an invariant. Nothing then stopped the reaction, so the NRM
-     * fired into the full station anyway and reported the UNCONSTRAINED answer
-     * (BUG-81): on a closed 3-queue tandem, N=6, Q2 capped at 2 it gave QLen
-     * [1.96 2.07 1.97] against the exact [3.609 0.971 1.420] -- a mean of 2.07
-     * at a station that holds 2 -- while the serial engine, whose producer
-     * already implements the contract, gave the exact answer.
+     * population is an invariant. Without this gate nothing stops the reaction,
+     * so the NRM fires into the full station anyway and reports the
+     * UNCONSTRAINED answer (BUG-81), while the serial engine, whose producer
+     * implements the contract, gives the exact one.
      * </p><p>
      * Blocking is the third outcome. The departure does not occur, the source is
      * not decremented, no buffer moves; only the reaction's own clock is redrawn,
      * which is exact by memorylessness (the residual of an exponential, or of the
      * current PH phase, is that same exponential). It is what SolverCTMC does
      * when its state lookup cannot find the over-capacity target and drops the
-     * arc, which is why the two now agree.
+     * arc, so the two agree.
      * </p><p>
      * The gate is deliberately NARROWER than AfterEventStation's: it fires only
      * for a CLOSED class, so every open-class drop path -- M/M/1/K included --
@@ -1517,7 +1512,7 @@ public final class Solver_ssa_nrm {
                     || s == SchedStrategy.DPSPRIO || s == SchedStrategy.GPSPRIO) {
                 wnorm[ist] = schedWeights(sn, ist, R);
                 if (sn.nservers.get(ist) > 1) {
-                    throw new RuntimeException("Multi-server " + s + " stations are not supported yet.");
+                    throw new LineUnsupportedException(ErrorId.unsupported("MultiServer"), "Multi-server " + s + " stations are not supported yet.");
                 }
             }
         }
@@ -1628,7 +1623,7 @@ public final class Solver_ssa_nrm {
         // The state vector counts jobs per (node, class, PHASE) rather than per
         // (node, class), so that phase-type service is represented exactly instead
         // of being collapsed onto its mean rate. With nph == 1 everywhere the slot
-        // map is the old flat (node,class) layout, so an exponential model is
+        // map is the flat (node,class) layout, so an exponential model is
         // unaffected -- buildSmap asserts that reduction.
         final Smap sm = buildSmap(sn, I, R);
         final int NS = sm.NS;
@@ -1734,7 +1729,7 @@ public final class Solver_ssa_nrm {
             anyPollTmp = true;
             for (int r = 0; r < R; r++) {
                 if (sm.nph[ind][r] > 1) {
-                    throw new RuntimeException("NRM polling supports exponential service only; station "
+                    throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("Distribution"), "NRM polling supports exponential service only; station "
                             + istP + " class " + r + " has phase-type service. Use method=serial.");
                 }
             }
@@ -1865,6 +1860,15 @@ public final class Solver_ssa_nrm {
                                     }
                                 }
                             }
+                        }
+                        // A class routed back to its own slot with probability one
+                        // (a closed class that self-loops at a node without being a
+                        // SelfLoopingClass) nets to a zero column, which drops the
+                        // reaction out of its own dependency set: its firing time
+                        // never advances and every sample is spent on it at one
+                        // instant. Mark it like the isslc self-loop above.
+                        if (Srow[fromIdx.get(k - 1)] >= 0.0) {
+                            Srow[fromIdx.get(k - 1)] = GlobalConstants.NegInf;
                         }
                     }
                     if (k > S.getNumRows()) {
@@ -2189,7 +2193,7 @@ phaseFlag.add(Boolean.FALSE);
                     // the initial state carries is per class, not per phase, so the
                     // entry distribution pie is the natural allocation: it is the
                     // phase a job starts service in. A single-phase class puts
-                    // everything in its sole slot, reproducing the old flat layout.
+                    // everything in its sole slot, reproducing the flat layout.
                     if (sm.nph[ind][r] <= 1 || bufPHClass[ind][r]) {
                         // A buffered-PH class keeps its whole population in slot 0
                         // (nvec is the class total there); the in-service phase
@@ -2388,8 +2392,8 @@ phaseFlag.add(Boolean.FALSE);
                     // share, which the helpers below still read off the class-level
                     // counts, nor the class-level counts themselves: it only splits
                     // the share across a class's phases in the ratio kir/nir. For a
-                    // single-phase class kirFrac is 1 and classPop is the old slot
-                    // value, so every rate is exactly the pre-expansion one.
+                    // single-phase class kirFrac is 1 and classPop is its sole slot
+                    // value, so every rate is exactly the unexpanded one.
                     double base = rateOf[jj] * kirFrac(X, sm, fromIdx.get(jj), ind, rr);
                     if (sn.isstation.get(ind) == 0.0) {
                         return base * Math.min(1.0, classPop(X, sm, ind, rr));
@@ -2578,8 +2582,8 @@ phaseFlag.add(Boolean.FALSE);
         // and one that diverges as soon as the source is a real queue rather
         // than a Source node (an interior region makes the upstream queue grow
         // without bound while nothing is ever lost). The two coincide only at a
-        // Source, whose population is fictitious, which is why every FCR fixture
-        // placed a region on a Source-fed station and never saw the difference.
+        // Source, whose population is fictitious, so a fixture with a region
+        // only on a Source-fed station cannot tell them apart.
         // Refusal is applied at firing time on the drawn destination instead,
         // exactly as a balk is (see fireReaction), matching SOLVER_SSA and the
         // exact CTMC.
@@ -2631,7 +2635,7 @@ phaseFlag.add(Boolean.FALSE);
                 Set<Integer> vecsUnique = new java.util.LinkedHashSet<Integer>();
                 for (Integer u : vecdUnique) {
                     for (int kk2 = 0; kk2 < S.getNumCols(); kk2++) {
-                        // No fcr.on widening: regions no longer gate the
+                        // No fcr.on widening: regions do not gate the
                         // propensities (see the FCR note above), so a
                         // departure's rate depends only on its own station's
                         // populations, as in the unregulated case. Admission is
@@ -2779,6 +2783,32 @@ phaseFlag.add(Boolean.FALSE);
         double nservers;     // mode servers (MaxInt for infinite)
         double weight;       // firing weight (immediate conflict resolution)
         double prio;         // firing priority (immediate conflict resolution)
+        // Fluid arcs (FSPN), each place named by its fluid index q: flows per running server, guards, impulses on
+        // firing and level-dependent rate multipliers. Empty for a mode without fluid arcs and for an arrival.
+        int[] flowQ = new int[0];
+        double[] flowRate = new double[0];
+        int[] guardQ = new int[0];
+        double[] guardSgn = new double[0];
+        double[] guardThr = new double[0];
+        int[] impQ = new int[0];
+        double[] impD = new double[0];
+        int[] fdepQ = new int[0];
+        List<SerializableFunction<Double, Double>> fdepFun = new ArrayList<SerializableFunction<Double, Double>>();
+        // Marking-dependent flow multipliers aligned with flowQ (null entry: none) and the token places each reads;
+        // the marking-dependent firing multiplier g and the input places it reads (null: none).
+        List<SerializableFunction<Matrix, Double>> flowFun = new ArrayList<SerializableFunction<Matrix, Double>>();
+        List<int[]> flowRead = new ArrayList<int[]>();
+        SerializableFunction<Matrix, Double> gdep = null;
+        int[] gdepRead = new int[0];
+    }
+
+    /** The fluid places of an FSPN: node, station, capacity and initial level, indexed by fluid index q. */
+    private static final class SpnFluid {
+        int nf;
+        int[] node;
+        int[] ist;
+        double[] cap;
+        double[] f0;
     }
 
     public static SolverSSAResultNRM nrm_spn(NetworkStruct sn, SolverOptions options, Smap sm, int samples) {
@@ -2794,11 +2824,38 @@ phaseFlag.add(Boolean.FALSE);
         // ind, class c. Place throughput is their aggregate firing rate (once per
         // firing, unweighted -- the depRates the CTMC accumulates from PRE events).
         Map<Integer, List<Integer>> consumers = new java.util.HashMap<Integer, List<Integer>>();
+        // A marking-dependent firing rate has no constant propensity: refused here as well as in
+        // the analyzer, so a caller reaching this builder directly never gets the nominal rate.
+        jline.solvers.ssa.analyzers.Solver_ssa_analyzer.assertNrmFiringDependence(sn);
+        // Fluid places (FSPN): one real level each, indexed q = fq[node] (-1 for any other node).
+        int[] fq = new int[I];
+        java.util.Arrays.fill(fq, -1);
+        List<Integer> flNodes = new ArrayList<Integer>();
+        for (int ind = 0; ind < I; ind++) {
+            if (jline.api.sn.SnIsFluidPlace.snIsFluidPlace(sn, ind)) {
+                fq[ind] = flNodes.size();
+                flNodes.add(ind);
+            }
+        }
+        SpnFluid fl = new SpnFluid();
+        fl.nf = flNodes.size();
+        fl.node = new int[fl.nf];
+        fl.ist = new int[fl.nf];
+        fl.cap = new double[fl.nf];
+        fl.f0 = new double[fl.nf];
+        for (int q = 0; q < fl.nf; q++) {
+            int ind = flNodes.get(q);
+            jline.lang.nodeparam.PlaceNodeParam pp = (jline.lang.nodeparam.PlaceNodeParam) sn.nodeparam.get(sn.nodes.get(ind));
+            fl.node[q] = ind;
+            fl.ist[q] = (int) sn.nodeToStation.get(ind);
+            fl.cap[q] = pp.fluidcap;
+            fl.f0[q] = pp.fluidinit;
+        }
         for (int ind = 0; ind < I; ind++) {
             if (sn.nodetype.get(ind) != NodeType.Transition) continue;
             TransitionNodeParam tp = (TransitionNodeParam) sn.nodeparam.get(sn.nodes.get(ind));
             for (int m = 0; m < tp.nmodes; m++) {
-                SpnRx rec = spnBuildMode(sn, sm, ind, m, tp, NS);
+                SpnRx rec = spnBuildMode(sn, sm, ind, m, tp, NS, fq);
                 if (tp.timing.get(m) == TimingStrategy.IMMEDIATE) {
                     imm.add(rec);
                 } else {
@@ -2835,7 +2892,7 @@ phaseFlag.add(Boolean.FALSE);
                 Map<JobClass, ProcessType> pmap = sn.procid.get(sn.stations.get(ist));
                 ProcessType pt = (pmap != null) ? pmap.get(sn.jobclasses.get(r)) : null;
                 if (pt != null && pt != ProcessType.EXP) {
-                    throw new RuntimeException("Source node " + ind + " class " + r
+                    throw new LineUnsupportedException(ErrorId.unsupported("NonExponential"), "Source node " + ind + " class " + r
                             + " has a non-exponential arrival, which the NRM SPN path does not support.");
                 }
                 boolean foundPlace = false;
@@ -2889,7 +2946,7 @@ phaseFlag.add(Boolean.FALSE);
             for (int c = 0; c < R; c++) {
                 double nir = aggr.nir.get(c);
                 if (Double.isInfinite(nir)) {
-                    throw new RuntimeException("Infinite marking at a Place is not supported.");
+                    throw new LineUnsupportedException(ErrorId.unsupported("InfiniteMarking"), "Infinite marking at a Place is not supported.");
                 }
                 nvec.set(sm.slot(ind, c, 0), 0, nir);
             }
@@ -2948,6 +3005,12 @@ phaseFlag.add(Boolean.FALSE);
         int[] allSlots = new int[NS];
         for (int s = 0; s < NS; s++) allSlots[s] = s;
 
+        // A fluid net runs the piecewise-deterministic loop instead (spnFluidRun).
+        if (fl.nf > 0) {
+            return spnFluidRun(sn, options, sm, samples, rx, imm, consumers, producers, nvec, fl,
+                    pcapSlot, placeTotalCap, placeTotalSlots, hasPlaceCaps, depSlots, allSlots, maxImmSteps);
+        }
+
         // ------------------------------------------------------------------
         // Next-Reaction Method run loop
         // ------------------------------------------------------------------
@@ -2971,7 +3034,11 @@ phaseFlag.add(Boolean.FALSE);
         double totalTime = 0.0;
 
         int n = 0;
+        final int nWarm = ssaNrmWarmup(options, samples); // warmup discard, see Solver_ssa_analyzer.ssaWarmupFrac
         while (n < samples) {
+            if (n == nWarm && nWarm > 0) {
+                QN.fill(0.0); UN.fill(0.0); TN.fill(0.0); totalTime = 0.0;
+            }
             int kfire = -1;
             double dt = Double.POSITIVE_INFINITY;
             for (int k = 0; k < nR; k++) {
@@ -3041,7 +3108,8 @@ phaseFlag.add(Boolean.FALSE);
         return new SolverSSAResultNRM(QN, UN, RN, TN, CN, XN, sn);
     }
 
-    private static SpnRx spnBuildMode(NetworkStruct sn, Smap sm, int ind, int m, TransitionNodeParam tp, int NS) {
+    private static SpnRx spnBuildMode(NetworkStruct sn, Smap sm, int ind, int m, TransitionNodeParam tp, int NS,
+                                      int[] fq) {
         final int R = sn.nclasses;
         final int I = sn.nnodes;
         SpnRx rec = new SpnRx();
@@ -3091,7 +3159,7 @@ phaseFlag.add(Boolean.FALSE);
             jline.lang.Mode modeObj = ((jline.lang.nodes.Transition) sn.nodes.get(ind)).getModes().get(m);
             MatrixCell proc = tp.firingproc.get(modeObj);
             if (Double.isNaN(fK) || fK != 1.0 || proc == null || proc.isEmpty()) {
-                throw new RuntimeException("Transition node " + ind + " mode " + m
+                throw new LineUnsupportedException(ErrorId.unsupported("NonExponential"), "Transition node " + ind + " mode " + m
                         + " has non-exponential firing, which the NRM SPN path does not support.");
             }
             rec.baseRate = proc.get(1).elementSum();
@@ -3101,6 +3169,70 @@ phaseFlag.add(Boolean.FALSE);
         rec.nservers = ns;
         rec.weight = tp.fireweight.get(0, m);
         rec.prio = tp.firingprio.get(0, m);
+        // Fluid arcs, with each place named by its fluid index q = fq[node].
+        if (tp.fluidrate != null && tp.fluidrate.size() > m) {
+            Matrix fr = tp.fluidrate.get(m);
+            rec.flowQ = new int[fr.getNumRows()];
+            rec.flowRate = new double[fr.getNumRows()];
+            for (int t = 0; t < fr.getNumRows(); t++) {
+                rec.flowQ[t] = fq[(int) fr.get(t, 0)];
+                rec.flowRate[t] = fr.get(t, 1);
+            }
+            Matrix gd = tp.fluidguard.get(m);
+            rec.guardQ = new int[gd.getNumRows()];
+            rec.guardSgn = new double[gd.getNumRows()];
+            rec.guardThr = new double[gd.getNumRows()];
+            for (int t = 0; t < gd.getNumRows(); t++) {
+                rec.guardQ[t] = fq[(int) gd.get(t, 0)];
+                rec.guardSgn[t] = gd.get(t, 1);
+                rec.guardThr[t] = gd.get(t, 2);
+            }
+            Matrix im = tp.fluidimpulse.get(m);
+            rec.impQ = new int[im.getNumRows()];
+            rec.impD = new double[im.getNumRows()];
+            for (int t = 0; t < im.getNumRows(); t++) {
+                rec.impQ[t] = fq[(int) im.get(t, 0)];
+                rec.impD[t] = im.get(t, 1);
+            }
+            List<jline.lang.FluidRateDependence> fd = tp.fluiddep.get(m);
+            rec.fdepQ = new int[fd.size()];
+            for (int t = 0; t < fd.size(); t++) {
+                rec.fdepQ[t] = fq[fd.get(t).node];
+                rec.fdepFun.add(fd.get(t).fun);
+            }
+            // marking-dependent flow multipliers, aligned with flowQ
+            for (int t = 0; t < fr.getNumRows(); t++) {
+                rec.flowFun.add(null);
+                rec.flowRead.add(new int[0]);
+            }
+            if (tp.fluidflowdep != null && tp.fluidflowdep.size() > m) {
+                for (jline.lang.FluidFlowDependence d : tp.fluidflowdep.get(m)) {
+                    for (int t = 0; t < fr.getNumRows(); t++) {
+                        if ((int) fr.get(t, 0) == d.node) {
+                            rec.flowFun.set(t, d.fun);
+                            rec.flowRead.set(t, d.read);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        // the marking-dependent firing multiplier, read on the input places as the serial engine reads it
+        // (State.afterGlobalEvent's ep_space)
+        if (tp.timing.get(m) != TimingStrategy.IMMEDIATE && tp.firingdep != null && tp.firingdep.size() > m
+                && tp.firingdep.get(m) != null) {
+            rec.gdep = tp.firingdep.get(m);
+            List<Integer> rd = new ArrayList<Integer>();
+            for (int p = 0; p < I; p++) {
+                for (int c = 0; c < R; c++) {
+                    if (en.get(p, c) > 0) {
+                        rd.add(p);
+                        break;
+                    }
+                }
+            }
+            rec.gdepRead = toIntArray(rd);
+        }
         return rec;
     }
 
@@ -3235,6 +3367,538 @@ phaseFlag.add(Boolean.FALSE);
     }
 
     // ======================================================================
+    // Fluid stochastic Petri net: the piecewise-deterministic loop
+    //
+    // Between two firings the marking is constant, so every fluid level moves LINEARLY at the slope its running
+    // flows give it: a flow of a timed mode counts once per running server, min(enabling degree, servers), and
+    // only while every guard of the mode holds. Three things end a segment, and the first one wins:
+    //
+    //   a FIRING  the Gibson-Bruck clock of a timed mode runs out. A mode whose rate depends on a level has a
+    //             hazard that varies along the segment; its clock is integrated by quadrature and the firing
+    //             epoch is a root of the cumulative hazard.
+    //   a GUARD   a level reaches the threshold of a guard. Nothing fires; the guards are re-read and the
+    //             immediate modes the crossing enabled fire in zero time, as after a firing.
+    //   a BOUND   a level reaches 0 or its capacity. Nothing fires; from then on the slope that would carry it
+    //             out is cut, so an empty place passes on exactly what it receives and a full one admits
+    //             exactly what it releases.
+    //
+    // A firing applies the token stoichiometry and then the mode's IMPULSES, each clipped at the bounds: what an
+    // impulse would carry past them is lost, as a token past a place capacity is. A guard is inclusive ('>='
+    // holds at the threshold) and is read with a LOOKAHEAD at the threshold itself: it holds there only if the
+    // slope keeps it holding, which is what makes a crossing switch the guard at the instant of the crossing.
+    // A guarded flow that pushes its own level back across its own guard has no such answer (a sliding mode)
+    // and is refused by name.
+    //
+    // The level reported is its time average; the outflow (TN) is everything that leaves the place: running
+    // outflows, cut at the empty level to the inflow, plus the part of each negative impulse that was there.
+    // Mirrors solver_ssa_nrm.m spnFluidRun.
+    // ======================================================================
+    private static SolverSSAResultNRM spnFluidRun(NetworkStruct sn, SolverOptions options, Smap sm, int samples,
+                                                  List<SpnRx> rx, List<SpnRx> imm,
+                                                  Map<Integer, List<Integer>> consumers,
+                                                  Map<Integer, List<Integer>> producers, Matrix nvec, SpnFluid fl,
+                                                  double[] pcapSlot, List<Double> placeTotalCap,
+                                                  List<int[]> placeTotalSlots, boolean hasPlaceCaps,
+                                                  int[][] depSlots, int[] allSlots, int maxImmSteps) {
+        final int M = sn.nstations;
+        final int K = sn.nclasses;
+        final int R = sn.nclasses;
+        final int nR = rx.size();
+        final int nf = fl.nf;
+        boolean[] isFluidSt = new boolean[M];
+        for (int q = 0; q < nf; q++) {
+            if (fl.ist[q] >= 0 && fl.ist[q] < M) {
+                isFluidSt[fl.ist[q]] = true;
+            }
+        }
+        int nWarm = ssaNrmWarmup(options, samples);
+
+        double[] f = fl.f0.clone();
+        double[] QF = new double[nf];
+        double[] OF = new double[nf];
+        spnCollapseFluid(nvec, f, new double[nf], imm, fl, maxImmSteps, new double[nf]);
+        if (hasPlaceCaps) applyPlaceCaps(nvec, allSlots, pcapSlot, placeTotalCap, placeTotalSlots);
+        double[] Pk = new double[nR];
+        for (int k = 0; k < nR; k++) Pk[k] = -Math.log(Maths.rand());
+        double[] Tk = new double[nR];
+
+        Matrix QN = new Matrix(M, K); QN.fill(0.0);
+        Matrix UN = new Matrix(M, K); UN.fill(0.0);
+        Matrix RN = new Matrix(M, K); RN.fill(0.0);
+        Matrix TN = new Matrix(M, K); TN.fill(0.0);
+        Matrix CN = new Matrix(1, K); CN.fill(0.0);
+        Matrix XN = new Matrix(1, K); XN.fill(0.0);
+        Matrix NK = sn.njobs.transpose();
+        double totalTime = 0.0;
+        int zeroRun = 0;
+        long ndet = 0;
+        double[] gk = new double[nR];
+        java.util.Arrays.fill(gk, 1.0);
+        double[][] fm = new double[nR][];
+        boolean hasMarkDep = false;
+        for (int k = 0; k < nR; k++) {
+            SpnRx rk = rx.get(k);
+            hasMarkDep = hasMarkDep || rk.gdep != null;
+            for (SerializableFunction<Matrix, Double> ff : rk.flowFun) {
+                hasMarkDep = hasMarkDep || ff != null;
+            }
+        }
+
+        int n = 0;
+        while (n < samples) {
+            if (n == nWarm && nWarm > 0) {
+                QN.fill(0.0); UN.fill(0.0); TN.fill(0.0);
+                java.util.Arrays.fill(QF, 0.0);
+                java.util.Arrays.fill(OF, 0.0);
+                totalTime = 0.0;
+                nWarm = 0;
+            }
+            // the marking multipliers hold for the whole segment: only a firing or an immediate collapse changes the
+            // marking, and either ends the segment
+            if (hasMarkDep) {
+                spnFluidMarkMul(nvec, sm, rx, sn.nnodes, K, gk, fm);
+            }
+            double[][] res = spnFluidResolve(nvec, f, rx, fl, fm);
+            double[] eff = res[0];
+            double[] v = res[1];
+            double[] vin = res[2];
+            double[] vout = res[3];
+            double[] a0 = new double[nR];
+            for (int k = 0; k < nR; k++) a0[k] = rx.get(k).baseRate * eff[k] * gk[k];
+
+            // the next scheduled non-firing event
+            double[] det = spnFluidNextDet(f, v, rx, imm, fl);
+            double tdet = det[0];
+            int qdet = (int) det[1];
+            double fdet = det[2];
+
+            // the next firing, from each clock's remaining unit-rate time
+            int kfire = -1;
+            double dtR = Double.POSITIVE_INFINITY;
+            for (int k = 0; k < nR; k++) {
+                if (a0[k] <= 0) continue;
+                double tk = spnFluidFireTime(rx.get(k), a0[k], f, v, Pk[k] - Tk[k], tdet);
+                if (tk < dtR) { dtR = tk; kfire = k; }
+            }
+            boolean fire = kfire >= 0 && dtR <= tdet;
+            double dt = fire ? dtR : tdet;
+            if (Double.isInfinite(dt)) {
+                throw new RuntimeException("Deadlock: no transition is enabled and no fluid level is moving. "
+                        + "Quitting nrm method.");
+            }
+
+            // tallies over the segment
+            double[] Ik = new double[nR];
+            for (int k = 0; k < nR; k++) {
+                if (a0[k] > 0) Ik[k] = spnFluidHazardIntegral(rx.get(k), a0[k], f, v, dt);
+            }
+            totalTime += dt;
+            for (int ist = 0; ist < M; ist++) {
+                if (isFluidSt[ist]) continue;
+                int ind = (int) sn.stationToNode.get(ist);
+                for (int c = 0; c < K; c++) {
+                    double tokens = classPop(nvec, sm, ind, c);
+                    QN.set(ist, c, QN.get(ist, c) + tokens * dt);
+                    UN.set(ist, c, UN.get(ist, c) + tokens * dt);
+                    double depr = 0.0;
+                    List<Integer> cons = consumers.get(ind * R + c);
+                    if (cons != null) {
+                        for (int a = 0; a < cons.size(); a++) depr += Ik[cons.get(a)];
+                    }
+                    List<Integer> prod = producers.get(ind * R + c);
+                    if (prod != null) {
+                        for (int a = 0; a < prod.size(); a++) depr += Ik[prod.get(a)];
+                    }
+                    TN.set(ist, c, TN.get(ist, c) + depr);
+                }
+            }
+            for (int q = 0; q < nf; q++) {
+                QF[q] += f[q] * dt + 0.5 * v[q] * dt * dt;
+                if (v[q] == 0 && vin[q] < vout[q] && f[q] <= 0) {
+                    OF[q] += vin[q] * dt;
+                } else {
+                    OF[q] += vout[q] * dt;
+                }
+            }
+            for (int k = 0; k < nR; k++) Tk[k] += Ik[k];
+            for (int q = 0; q < nf; q++) {
+                f[q] = Math.min(Math.max(f[q] + v[q] * dt, 0.0), fl.cap[q]);
+            }
+
+            if (!fire) {
+                f[qdet] = fdet;
+                ndet++;
+                if (dt <= 0) {
+                    zeroRun++;
+                    if (zeroRun > 1000) {
+                        throw new RuntimeException(String.format("The fluid level of place %s keeps re-crossing a "
+                                + "guard at the same instant: a guarded flow drives its own level back across its "
+                                + "own guard (a sliding mode), which a sample path has no value for.",
+                                sn.nodenames.get(fl.node[qdet])));
+                    }
+                } else {
+                    zeroRun = 0;
+                }
+                spnCollapseFluid(nvec, f, v, imm, fl, maxImmSteps, OF);
+                if (ndet > 1000L * Math.max(samples, 1)) {
+                    throw new RuntimeException("More than 1000 guard or bound events per firing: the fluid levels "
+                            + "chatter. Check the guards against the flows they gate.");
+                }
+                continue;
+            }
+            zeroRun = 0;
+
+            SpnRx rf = rx.get(kfire);
+            for (int s = 0; s < rf.Svec.length; s++) {
+                if (rf.Svec[s] != 0.0) nvec.set(s, 0, nvec.get(s, 0) + rf.Svec[s]);
+            }
+            if (hasPlaceCaps) applyPlaceCaps(nvec, depSlots[kfire], pcapSlot, placeTotalCap, placeTotalSlots);
+            spnFluidImpulse(f, rf, fl, OF);
+            spnCollapseFluid(nvec, f, v, imm, fl, maxImmSteps, OF);
+            Pk[kfire] -= Math.log(Maths.rand());
+            n++;
+        }
+
+        if (totalTime > 0.0) {
+            for (int ist = 0; ist < M; ist++) {
+                for (int c = 0; c < K; c++) {
+                    QN.set(ist, c, QN.get(ist, c) / totalTime);
+                    UN.set(ist, c, UN.get(ist, c) / totalTime);
+                    TN.set(ist, c, TN.get(ist, c) / totalTime);
+                }
+            }
+            for (int q = 0; q < nf; q++) {
+                QF[q] /= totalTime;
+                OF[q] /= totalTime;
+            }
+        }
+        for (int q = 0; q < nf; q++) {
+            int ist = fl.ist[q];
+            if (ist < 0 || ist >= M) continue;
+            for (int c = 0; c < K; c++) {
+                QN.set(ist, c, 0.0); UN.set(ist, c, 0.0); TN.set(ist, c, 0.0);
+            }
+            QN.set(ist, 0, QF[q]);
+            UN.set(ist, 0, Double.isFinite(fl.cap[q]) ? QF[q] / fl.cap[q] : QF[q]);
+            TN.set(ist, 0, OF[q]);
+        }
+        for (int c = 0; c < K; c++) {
+            XN.set(0, c, TN.get((int) sn.refstat.get(c), c));
+            for (int ist = 0; ist < M; ist++) {
+                if (TN.get(ist, c) > 0.0) RN.set(ist, c, QN.get(ist, c) / TN.get(ist, c));
+            }
+            if (XN.get(0, c) > 0.0) CN.set(0, c, NK.get(c) / XN.get(0, c));
+        }
+        return new SolverSSAResultNRM(QN, UN, RN, TN, CN, XN, sn);
+    }
+
+    /**
+     * The running servers of every timed mode and the slope of every level, solved together: a guard is read
+     * with the lookahead of the slope, and the slope sums the flows of the modes whose guards hold. Starting
+     * from the inclusive reading, the two are iterated to agreement; a pair that never agrees is a sliding mode.
+     *
+     * @return {eff, v, vin, vout}
+     */
+    /**
+     * The marking-dependent multipliers of the current marking: gk[k] the firing multiplier g(m) of reaction k,
+     * fm[k] the multiplier of each of its flows (null when none of them carries one). Each function reads the
+     * (I x K) marking matrix with only its declared token places filled in.
+     */
+    private static void spnFluidMarkMul(Matrix nvec, Smap sm, List<SpnRx> rx, int I, int K, double[] gk,
+                                        double[][] fm) {
+        for (int k = 0; k < rx.size(); k++) {
+            SpnRx rec = rx.get(k);
+            gk[k] = 1.0;
+            fm[k] = null;
+            if (rec.gdep != null) {
+                gk[k] = rec.gdep.apply(spnMarkMat(nvec, sm, rec.gdepRead, I, K));
+            }
+            for (int t = 0; t < rec.flowFun.size(); t++) {
+                if (rec.flowFun.get(t) == null) {
+                    continue;
+                }
+                if (fm[k] == null) {
+                    fm[k] = new double[rec.flowQ.length];
+                    java.util.Arrays.fill(fm[k], 1.0);
+                }
+                fm[k][t] = rec.flowFun.get(t).apply(spnMarkMat(nvec, sm, rec.flowRead.get(t), I, K));
+            }
+        }
+    }
+
+    /** The node-indexed marking matrix with the token counts of the given rows, zero elsewhere. */
+    private static Matrix spnMarkMat(Matrix nvec, Smap sm, int[] rows, int I, int K) {
+        Matrix Mk = new Matrix(I, K);
+        for (int p : rows) {
+            for (int c = 0; c < K; c++) {
+                Mk.set(p, c, classPop(nvec, sm, p, c));
+            }
+        }
+        return Mk;
+    }
+
+    private static double[][] spnFluidResolve(Matrix nvec, double[] f, List<SpnRx> rx, SpnFluid fl,
+                                              double[][] fm) {
+        final int nR = rx.size();
+        double[] deg = new double[nR];
+        for (int k = 0; k < nR; k++) {
+            deg[k] = Math.min(spnEnDegree(nvec, rx.get(k)), rx.get(k).nservers);
+        }
+        boolean[] gok = new boolean[nR];
+        double[] zero = new double[fl.nf];
+        for (int k = 0; k < nR; k++) gok[k] = spnGuardHolds(rx.get(k), f, zero);
+        for (int it = 0; it < 20; it++) {
+            double[] eff = new double[nR];
+            for (int k = 0; k < nR; k++) eff[k] = gok[k] ? deg[k] : 0.0;
+            double[][] sl = spnFluidSlope(f, eff, rx, fl, fm);
+            boolean same = true;
+            boolean[] gnew = new boolean[nR];
+            for (int k = 0; k < nR; k++) {
+                gnew[k] = spnGuardHolds(rx.get(k), f, sl[0]);
+                if (gnew[k] != gok[k]) same = false;
+            }
+            if (same) {
+                return new double[][]{eff, sl[0], sl[1], sl[2]};
+            }
+            gok = gnew;
+        }
+        throw new RuntimeException("A guarded fluid flow switches its own guard on and off at the threshold "
+                + "(a sliding mode), which a sample path has no value for.");
+    }
+
+    /**
+     * The slope of every level: running inflows minus running outflows, each scaled by its marking multiplier
+     * fm, cut to zero where a bound stops the level.
+     */
+    private static double[][] spnFluidSlope(double[] f, double[] eff, List<SpnRx> rx, SpnFluid fl,
+                                            double[][] fm) {
+        final int nf = fl.nf;
+        double[] vin = new double[nf];
+        double[] vout = new double[nf];
+        for (int k = 0; k < rx.size(); k++) {
+            if (eff[k] <= 0) continue;
+            SpnRx rec = rx.get(k);
+            for (int t = 0; t < rec.flowQ.length; t++) {
+                int q = rec.flowQ[t];
+                double rt = rec.flowRate[t] * eff[k];
+                if (fm[k] != null) {
+                    rt *= fm[k][t];
+                }
+                if (rt > 0) {
+                    vin[q] += rt;
+                } else {
+                    vout[q] -= rt;
+                }
+            }
+        }
+        double[] v = new double[nf];
+        for (int q = 0; q < nf; q++) {
+            v[q] = vin[q] - vout[q];
+            if ((f[q] <= 0 && v[q] < 0) || (f[q] >= fl.cap[q] && v[q] > 0)) {
+                v[q] = 0.0;
+            }
+        }
+        return new double[][]{v, vin, vout};
+    }
+
+    /** Every guard of a mode, inclusive, with the lookahead of the slope v at the threshold itself. */
+    private static boolean spnGuardHolds(SpnRx rec, double[] f, double[] v) {
+        for (int g = 0; g < rec.guardQ.length; g++) {
+            int q = rec.guardQ[g];
+            double sg = rec.guardSgn[g];
+            double thr = rec.guardThr[g];
+            double tolf = 1e-12 * Math.max(1.0, Math.abs(thr));
+            double d = sg * (f[q] - thr);
+            if (d > tolf) {
+                continue;
+            } else if (d >= -tolf && sg * v[q] >= 0) {
+                continue;
+            }
+            return false;
+        }
+        return true;
+    }
+
+    /** The first guard threshold or bound a moving level reaches, as {time, fluid index, level there}. */
+    private static double[] spnFluidNextDet(double[] f, double[] v, List<SpnRx> rx, List<SpnRx> imm, SpnFluid fl) {
+        double tdet = Double.POSITIVE_INFINITY;
+        int qdet = 0;
+        double fdet = 0.0;
+        for (int q = 0; q < fl.nf; q++) {
+            if (v[q] > 0 && Double.isFinite(fl.cap[q])) {
+                double t = (fl.cap[q] - f[q]) / v[q];
+                if (t < tdet) { tdet = t; qdet = q; fdet = fl.cap[q]; }
+            } else if (v[q] < 0) {
+                double t = f[q] / (-v[q]);
+                if (t < tdet) { tdet = t; qdet = q; fdet = 0.0; }
+            }
+        }
+        List<SpnRx> recs = new ArrayList<SpnRx>(rx);
+        recs.addAll(imm);
+        for (SpnRx rec : recs) {
+            for (int g = 0; g < rec.guardQ.length; g++) {
+                int q = rec.guardQ[g];
+                double thr = rec.guardThr[g];
+                if (v[q] == 0 || Math.abs(f[q] - thr) <= 1e-12 * Math.max(1.0, Math.abs(thr))) {
+                    continue;
+                }
+                double t = (thr - f[q]) / v[q];
+                if (t > 0 && t < tdet) { tdet = t; qdet = q; fdet = thr; }
+            }
+        }
+        return new double[]{Math.max(tdet, 0.0), qdet, fdet};
+    }
+
+    /** The level-dependent multiplier of a mode at time t into the segment. */
+    private static double spnFluidDep(SpnRx rec, double[] f, double[] v, double t) {
+        double h = 1.0;
+        for (int i = 0; i < rec.fdepQ.length; i++) {
+            int q = rec.fdepQ[i];
+            h *= rec.fdepFun.get(i).apply(Math.max(0.0, f[q] + v[q] * t)).doubleValue();
+        }
+        return h;
+    }
+
+    private static boolean spnFluidVarying(SpnRx rec, double[] v) {
+        for (int i = 0; i < rec.fdepQ.length; i++) {
+            if (v[rec.fdepQ[i]] != 0) return true;
+        }
+        return false;
+    }
+
+    /** The cumulative hazard of a mode over [0, dt] of the segment. */
+    private static double spnFluidHazardIntegral(final SpnRx rec, double a0, final double[] f, final double[] v,
+                                                 double dt) {
+        if (dt <= 0) {
+            return 0.0;
+        }
+        if (!spnFluidVarying(rec, v)) {
+            return a0 * spnFluidDep(rec, f, v, 0.0) * dt;
+        }
+        org.apache.commons.math3.analysis.UnivariateFunction h = new org.apache.commons.math3.analysis.UnivariateFunction() {
+            @Override
+            public double value(double t) {
+                return spnFluidDep(rec, f, v, t);
+            }
+        };
+        org.apache.commons.math3.analysis.integration.IterativeLegendreGaussIntegrator quad =
+                new org.apache.commons.math3.analysis.integration.IterativeLegendreGaussIntegrator(5, 1e-10, 1e-12);
+        return a0 * quad.integrate(Integer.MAX_VALUE, h, 0.0, dt);
+    }
+
+    /** When the cumulative hazard of a mode reaches need, or +Inf if not before horizon. */
+    private static double spnFluidFireTime(final SpnRx rec, final double a0, final double[] f, final double[] v,
+                                           final double need, double horizon) {
+        if (!spnFluidVarying(rec, v)) {
+            double a = a0 * spnFluidDep(rec, f, v, 0.0);
+            return (a <= 0) ? Double.POSITIVE_INFINITY : need / a;
+        }
+        double hi;
+        if (Double.isFinite(horizon)) {
+            hi = horizon;
+            if (spnFluidHazardIntegral(rec, a0, f, v, hi) < need) {
+                return Double.POSITIVE_INFINITY;
+            }
+        } else {
+            double a = Math.max(a0 * spnFluidDep(rec, f, v, 0.0), Double.MIN_NORMAL);
+            hi = need / a;
+            int grow = 0;
+            while (spnFluidHazardIntegral(rec, a0, f, v, hi) < need) {
+                hi = 2 * hi;
+                grow++;
+                if (grow > 200) {
+                    return Double.POSITIVE_INFINITY;
+                }
+            }
+        }
+        org.apache.commons.math3.analysis.UnivariateFunction g = new org.apache.commons.math3.analysis.UnivariateFunction() {
+            @Override
+            public double value(double t) {
+                return spnFluidHazardIntegral(rec, a0, f, v, t) - need;
+            }
+        };
+        org.apache.commons.math3.analysis.solvers.BrentSolver brent =
+                new org.apache.commons.math3.analysis.solvers.BrentSolver(1e-14, 1e-12);
+        return brent.solve(Integer.MAX_VALUE, g, 0.0, hi);
+    }
+
+    /**
+     * The impulses of a firing, each clipped at the bounds of its place; the part of a negative impulse that was
+     * there to remove is outflow.
+     */
+    private static void spnFluidImpulse(double[] f, SpnRx rec, SpnFluid fl, double[] OF) {
+        for (int t = 0; t < rec.impQ.length; t++) {
+            int q = rec.impQ[t];
+            double fnew = Math.min(Math.max(f[q] + rec.impD[t], 0.0), fl.cap[q]);
+            if (fnew < f[q]) {
+                OF[q] += f[q] - fnew;
+            }
+            f[q] = fnew;
+        }
+    }
+
+    /**
+     * spnCollapse with the guards and impulses of the immediate modes: a guard is read with the lookahead of the
+     * slope the level had coming in.
+     */
+    private static void spnCollapseFluid(Matrix nvec, double[] f, double[] v, List<SpnRx> imm, SpnFluid fl,
+                                         int maxsteps, double[] OF) {
+        if (imm.isEmpty()) return;
+        int steps = 0;
+        while (true) {
+            List<Integer> enabled = new ArrayList<Integer>();
+            for (int m = 0; m < imm.size(); m++) {
+                if (spnEnDegree(nvec, imm.get(m)) >= 1.0 && spnGuardHolds(imm.get(m), f, v)) enabled.add(m);
+            }
+            if (enabled.isEmpty()) return;
+            double maxprio = Double.NEGATIVE_INFINITY;
+            for (int i = 0; i < enabled.size(); i++) {
+                maxprio = Math.max(maxprio, imm.get(enabled.get(i)).prio);
+            }
+            List<Integer> top = new ArrayList<Integer>();
+            for (int i = 0; i < enabled.size(); i++) {
+                if (imm.get(enabled.get(i)).prio == maxprio) top.add(enabled.get(i));
+            }
+            int pick;
+            if (top.size() == 1) {
+                pick = top.get(0);
+            } else {
+                double tot = 0.0;
+                for (int i = 0; i < top.size(); i++) tot += imm.get(top.get(i)).weight;
+                double u = Maths.rand() * tot;
+                double acc = 0.0;
+                pick = top.get(top.size() - 1);
+                for (int i = 0; i < top.size(); i++) {
+                    acc += imm.get(top.get(i)).weight;
+                    if (u < acc) { pick = top.get(i); break; }
+                }
+            }
+            SpnRx rf = imm.get(pick);
+            for (int s = 0; s < rf.Svec.length; s++) {
+                if (rf.Svec[s] != 0.0) nvec.set(s, 0, nvec.get(s, 0) + rf.Svec[s]);
+            }
+            spnFluidImpulse(f, rf, fl, OF);
+            steps++;
+            if (steps > maxsteps) {
+                throw new RuntimeException("Immediate-transition livelock: the vanishing-marking collapse did not reach a tangible marking.");
+            }
+        }
+    }
+
+    /**
+     * Firings whose tallies are discarded: floor(warmupfrac * samples), with
+     * {@code options.config.warmupfrac} already resolved by
+     * {@link jline.solvers.ssa.analyzers.Solver_ssa_analyzer#ssaWarmupFrac} (unset reads as 0).
+     */
+    static int ssaNrmWarmup(SolverOptions options, int samples) {
+        if (options == null || options.config == null || options.config.warmupfrac == null) {
+            return 0;
+        }
+        double wf = Math.max(0.0, Math.min(0.99, options.config.warmupfrac));
+        return (int) Math.floor(wf * samples);
+    }
+
+    // ======================================================================
     // Next-Reaction Method (Gibson & Bruck original) with priority queue
     // ======================================================================
     public static void nrm_direct(
@@ -3349,9 +4013,8 @@ phaseFlag.add(Boolean.FALSE);
         double[][] preemptCount = new double[sn.nnodes][R];
         // Departures that were BLOCKED, per (node, class). TN integrates the
         // PROPENSITY, which counts a departure the station never makes once its
-        // successor is full (0.744 against the exact 0.652 on the BUG-81
-        // tandem), so the blocked firings are subtracted from that integral
-        // before it is normalized. In expectation the count IS the integral of
+        // successor is full (BUG-81), so the blocked firings are subtracted
+        // from that integral before it is normalized. In expectation the count IS the integral of
         // the blocked share of the rate, so the difference is unbiased -- and
         // unlike recomputing that share it needs no second evaluation of a
         // state-dependent dispatcher, whose draw would have to be replayed.
@@ -3359,7 +4022,18 @@ phaseFlag.add(Boolean.FALSE);
         int n = 0;
 
         long tmoStart = System.nanoTime();
+        // Warmup discard (Solver_ssa_analyzer.ssaWarmupFrac): the tallies restart once nWarm firings
+        // have been drawn, so the initial transient enters no estimate. The path itself runs on.
+        final int nWarm = ssaNrmWarmup(options, samples);
         while (n < samples && !Solver.timeExceeded(tmoStart, options.timeout)) {
+            if (n == nWarm && nWarm > 0) {
+                QN.fill(0.0); UN.fill(0.0); TN.fill(0.0); totalTime = 0.0;
+                for (double[] row : startCount) java.util.Arrays.fill(row, 0.0);
+                for (double[] row : preemptCount) java.util.Arrays.fill(row, 0.0);
+                for (double[] row : blockCount) java.util.Arrays.fill(row, 0.0);
+                for (long[] row : cacheProd) if (row != null) java.util.Arrays.fill(row, 0L);
+                for (long[] row : cacheDly) if (row != null) java.util.Arrays.fill(row, 0L);
+            }
             int kfire = pq.peekMin();
             double tauFire = pq.peekMinKey();
             if (tauFire == Double.POSITIVE_INFINITY) break; // absorbing state
@@ -3831,9 +4505,17 @@ phaseFlag.add(Boolean.FALSE);
                     contents[cposC(m, inew, 1)] = k;
                 }
             } else if (rep == jline.lang.constant.ReplacementStrategy.RR) {
-                int rpos = 1 + (int) (Maths.rand() * m[inew - 1]);
-                contents[cposC(m, i, j)] = orig[cposC(m, inew, rpos)];
-                contents[cposC(m, inew, rpos)] = k;
+                if (inew != i) {  // staying in list i is a leaf hit: no change
+                    int rpos = 1 + (int) (Maths.rand() * m[inew - 1]);
+                    contents[cposC(m, i, j)] = orig[cposC(m, inew, rpos)];
+                    contents[cposC(m, inew, rpos)] = k;
+                }
+            } else if (inew == i) {
+                // Staying in list i is a leaf hit (Gast-Van Houdt LRU(m)): LRU moves the item to position 1, SFIFO changes nothing.
+                if (rep != jline.lang.constant.ReplacementStrategy.SFIFO) {
+                    for (int x = 2; x <= j; x++) contents[cposC(m, i, x)] = orig[cposC(m, i, x - 1)];
+                    contents[cposC(m, i, 1)] = k;
+                }
             } else if (rep == jline.lang.constant.ReplacementStrategy.LRU
                     || rep == jline.lang.constant.ReplacementStrategy.SFIFO
                     || rep == jline.lang.constant.ReplacementStrategy.HLRU
@@ -3920,9 +4602,8 @@ phaseFlag.add(Boolean.FALSE);
         double[][] preemptCount = new double[sn.nnodes][R];
         // Departures that were BLOCKED, per (node, class). TN integrates the
         // PROPENSITY, which counts a departure the station never makes once its
-        // successor is full (0.744 against the exact 0.652 on the BUG-81
-        // tandem), so the blocked firings are subtracted from that integral
-        // before it is normalized. In expectation the count IS the integral of
+        // successor is full (BUG-81), so the blocked firings are subtracted
+        // from that integral before it is normalized. In expectation the count IS the integral of
         // the blocked share of the rate, so the difference is unbiased -- and
         // unlike recomputing that share it needs no second evaluation of a
         // state-dependent dispatcher, whose draw would have to be replayed.
@@ -3939,7 +4620,14 @@ phaseFlag.add(Boolean.FALSE);
 
         int n = 0;
         long tmoStart = System.nanoTime();
+        final int nWarm = ssaNrmWarmup(options, samples); // warmup discard, as in nrm_direct
         while (n < samples && !Solver.timeExceeded(tmoStart, options.timeout)) {
+            if (n == nWarm && nWarm > 0) {
+                QN.fill(0.0); UN.fill(0.0); TN.fill(0.0); totalTime = 0.0;
+                for (double[] row : startCount) java.util.Arrays.fill(row, 0.0);
+                for (double[] row : preemptCount) java.util.Arrays.fill(row, 0.0);
+                for (double[] row : blockCount) java.util.Arrays.fill(row, 0.0);
+            }
             double[] tau = new double[numReactions];
             for (int i = 0; i < numReactions; i++) {
                 tau[i] = (Ak[i] > 0) ? (Pk[i] - Tk[i]) / Ak[i] : GlobalConstants.Inf;
@@ -4682,10 +5370,10 @@ phaseFlag.add(Boolean.FALSE);
             // reaction is early-returned at the top of this method, so it never
             // reaches here. Do not "tidy" that early return away -- it is what
             // keeps a phase change out of the balking and capacity gates, whose
-            // destination for such a firing is the job's OWN station. MATLAB
-            // and Python lacked it and destroyed the job they were serving
-            // (16.5% throughput error at the capacity gate, 32% at balking);
-            // both were guarded explicitly on 2026-07-25 to match this file.
+            // destination for such a firing is the job's OWN station; without
+            // it the gates destroy the job being served. MATLAB and Python have
+            // no such early return and guard the gates explicitly instead
+            // (isPhaseFire / phase_fire).
             int destPos = rt.destRow[kfire][0];
             // Same closed-class block as above (a phase change never reaches here).
             if (capacityBlock(blk, nvec, destPos, fromIdx.get(kfire), R, sm)) {
@@ -5066,7 +5754,7 @@ phaseFlag.add(Boolean.FALSE);
                 if (!Double.isNaN(rate) && rate == best) return i;
             }
         }
-        throw new RuntimeException("pickFromBuffer: unsupported buffered policy " + sched);
+        throw new LineUnsupportedException(ErrorId.unsupported("SchedStrategy_" + sched.name()), "pickFromBuffer: unsupported buffered policy " + sched);
     }
 
     /**

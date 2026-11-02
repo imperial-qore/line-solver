@@ -21,16 +21,11 @@
  * which is what the reference's call to matlab/util/sprod.m enumerates. The
  * point (2b+1)/c_i is barycentric by construction, since sum_m (2b_m+1) = c_i.
  *
- * REFERENCE DEFECT, reproduced as a rejection rather than as a wrong number.
- * pfqn_grnmol.m sets S = ceil(sum(N)-1)/2, which MATLAB parses as
- * (ceil(sum(N)-1))/2 and NOT as ceil((sum(N)-1)/2), the value pfqn_cub.m uses.
- * For an EVEN total population S is therefore a half-integer, c_i is a
- * half-integer, and the weight calls factorial(i + c_i) on a non-integer,
- * which MATLAB rejects outright ("N must be a matrix of non-negative
- * integers"). pfqn_grnmol is thus callable only for an ODD total population,
- * and the port throws InputError for an even one instead of silently choosing
- * one of the two readings of the expression. Use pfqn_cub for even
- * populations; it computes the same integral with the correct degree.
+ * DEGREE. pfqn_grnmol.m sets S = ceil((sum(N)-1)/2), the value pfqn_cub.m
+ * uses, so the rule is exact for every total population, odd or even. (An
+ * earlier reference wrote ceil(sum(N)-1)/2, a half-integer S for even sum(N)
+ * that made the function uncallable there; MATLAB has been corrected and this
+ * port follows it, accepting even populations.)
  *
  * ARITHMETIC. Every ingredient -- the barycentric points, the binomial-like
  * weights, the integer powers -- is rational, and the factorial prefactor is
@@ -80,7 +75,7 @@ inline bool next_composition(std::vector<long>& b, long total) {
 /**
  * @brief Normalizing constant by the closed-form Grundmann-Moeller rule.
  *
- * @param L (M x R) demands, @param N (R) population with an ODD total
+ * @param L (M x R) demands, @param N (R) population
  * @return  the normalizing constant
  */
 template <class T>
@@ -94,11 +89,8 @@ T pfqn_grnmol(const Matrix<T>& L, const std::vector<int>& N) {
         Nt += v;
     }
     if (Nt == 0) return num_traits<T>::from_int(1);
-    if (Nt % 2 == 0)
-        throw InputError(
-            "pfqn_grnmol: the reference is only callable for an odd total population "
-            "(S = ceil(sum(N)-1)/2 is a half-integer otherwise); use pfqn_cub");
-    const long S = (Nt - 1) / 2;
+    // S = ceil((sum(N)-1)/2), i.e. floor(Nt/2): (Nt-1)/2 for odd Nt, Nt/2 for even Nt
+    const long S = Nt / 2;
     const T zero = num_traits<T>::from_int(0), one = num_traits<T>::from_int(1);
 
     T G = zero;

@@ -29,6 +29,7 @@ import time
 import numpy as np
 
 from ...api.pfqn import pfqn_ncoi, pfqn_oi_fnc, pfqn_oi_insvc
+from line_solver.api.io.errors import LineInputError, LineUnsupportedError
 
 _BCMP_SCHED = ('PS', 'LCFSPR', 'FCFS', 'SIRO')
 
@@ -94,9 +95,9 @@ def solver_nc_oi_analyzer(sn, options):
     # ---- reject class switching (OI rank rates are per raw class) ----------
     for c in range(sn.nchains):
         if len(np.atleast_1d(sn.inchain[c])) > 1:
-            raise RuntimeError('solver_nc_oi requires one class per chain (no class switching).')
+            raise LineUnsupportedError('solver_nc_oi requires one class per chain (no class switching).', error_id='LINE:unsupported:ClassSwitch')
     if np.any(np.isinf(np.asarray(sn.njobs, dtype=float))):
-        raise RuntimeError('solver_nc_oi requires a closed queueing network.')
+        raise LineUnsupportedError('solver_nc_oi requires a closed queueing network.', error_id='LINE:unsupported:OpenClass')
     N = np.round(np.asarray(sn.njobs, dtype=float)).astype(int).ravel()
 
     # OI: rank-rate balanced-fairness station. INF: aggregated into delay Z.
@@ -114,17 +115,17 @@ def solver_nc_oi_analyzer(sn, options):
             npar = sn.nodeparam[ind] if (sn.nodeparam is not None and ind in sn.nodeparam) else None
             sg = npar.get('swapGraph') if isinstance(npar, dict) else None
             if sg is None or np.any(np.asarray(sg, dtype=float) != 0):
-                raise RuntimeError('solver_nc_oi supports OI stations only (PAS with a non-empty swap graph is not order-independent).')
+                raise LineUnsupportedError('solver_nc_oi supports OI stations only (PAS with a non-empty swap graph is not order-independent).', error_id='LINE:unsupported:SchedStrategy_PAS')
             isOI[ist] = True
             svc[ist] = npar.get('svcRateFun') if isinstance(npar, dict) else None
             if svc[ist] is None:
-                raise RuntimeError('OI station %d has no service rate function; set it via setService(lambda c: ...).' % ist)
+                raise LineInputError('OI station %d has no service rate function; set it via setService(lambda c: ...).' % ist, error_id='LINE:input:Model')
         elif name in _BCMP_SCHED:
             isQ[ist] = True
             if name in ('FCFS', 'SIRO') and not _fcfs_rate_ok(sn, ist):
-                raise RuntimeError('Station %d has class-dependent FCFS/SIRO rates and is not product form; solver_nc_oi requires class-independent rates.' % ist)
+                raise LineUnsupportedError('Station %d has class-dependent FCFS/SIRO rates and is not product form; solver_nc_oi requires class-independent rates.' % ist, error_id='LINE:unsupported:NonProductForm')
         else:
-            raise RuntimeError('solver_nc_oi supports only INF (delay), OI, PS, LCFS-PR, SIRO and class-independent FCFS stations.')
+            raise LineUnsupportedError('solver_nc_oi supports only INF (delay), OI, PS, LCFS-PR, SIRO and class-independent FCFS stations.', error_id='LINE:unsupported:Scheduling')
 
     # ---- per-class visits (chain == class); normalize to reference station -
     V = np.zeros((M, K))

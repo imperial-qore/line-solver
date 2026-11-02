@@ -19,12 +19,17 @@
  * between the namespaces meets no second spelling. MATLAB spells the same pair
  * `LayeredNetwork.parseXML` / `writeXML`, which name methods of a class this
  * port does not have.
+ *
+ * The SRVN text grammar (`.in`) goes through this XML both ways: `read_srvn_model`
+ * / `srvn2lqnx` read it, `write_srvn` / `lqnx2srvn` write it, keeping the `lqn::` names.
  */
 
 #include <string>
 
 #include "line/lang/lqn/lqn_reader.h"
 #include "line/lang/lqn/lqn_writer.h"
+#include "line/lang/lqn/srvn_reader.h"
+#include "line/lang/lqn/srvn_writer.h"
 
 namespace line {
 namespace io {
@@ -45,6 +50,31 @@ lqn::LqnWriteReport write_lqnx(const lqn::LqnModel<T>& m, const std::string& pat
                                const std::string& model_name = std::string("LQN"),
                                bool use_abstract_names = false, std::string* out_text = NULL) {
     return lqn::write_lqnx(m, path, model_name, use_abstract_names, out_text);
+}
+
+/**
+ * Read an SRVN file (the LQNS `.in` text grammar, or a `.lqn` that is not XML) into the
+ * model-level `LqnModel`; forwards to `lqn::read_srvn_model`.
+ */
+template <class T>
+lqn::LqnModel<T> read_srvn_model(const std::string& path) {
+    return lqn::read_srvn_model<T>(path);
+}
+
+/** Translate SRVN text into a `.lqnx` document; forwards to `lqn::srvn2lqnx`. */
+inline std::string srvn2lqnx(const std::string& src, const std::string& name = std::string("model")) {
+    return lqn::srvn2lqnx(src, name);
+}
+
+/** Translate a `.lqnx` document into SRVN text; forwards to `lqn::lqnx2srvn`. */
+inline std::string lqnx2srvn(const std::string& xml_text, const std::string& name = std::string()) {
+    return lqn::lqnx2srvn(xml_text, name);
+}
+
+/** Write an `LqnModel` as SRVN text (`write_lqnx`, then `lqnx2srvn`); forwards to `lqn::write_srvn`. */
+template <class T>
+void write_srvn(const lqn::LqnModel<T>& m, const std::string& path, bool use_abstract_names = false) {
+    lqn::write_srvn(m, path, use_abstract_names);
 }
 
 }  // namespace io

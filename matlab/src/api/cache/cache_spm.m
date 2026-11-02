@@ -8,7 +8,7 @@
  % @brief Computes normalizing constant using saddle-point approximation
  %
  % @details
- % This function computes the normalizing constant for cache models using
+ % Computes the normalizing constant for cache models using
  % the saddle-point method (SPM) for approximation.
  %
  % @par Syntax:

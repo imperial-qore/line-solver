@@ -106,9 +106,8 @@ D = ode_jumps_new(M, K, enabled, q_indices, rt, Kic);
 [rateBase, eventIdx] = ode_rate_base(sn, Phi, Mu, PH, M, K, enabled, q_indices, rt, Kic, sched, D);
 
 % THE MOMENT CLOSURE READS THE SAME REDUCED EVENT SET AS EVERY OTHER ROUTE.
-% It used to refuse the reduction, on the grounds that it needs the untransformed
-% event set; what it actually needs is to be able to say which (station,class)
-% each event is a completion of, and EMAP carries exactly that across the
+% It does not need the untransformed event set, only to say which
+% (station,class) each event is a completion of, and EMAP carries exactly that across the
 % composition -- an event folded through an immediate coordinate keeps a row with
 % weight on every original event it stands for, including the two completions a
 % pass-through realises at once. The diffusion D*diag(r)*D' is then the diffusion
@@ -130,7 +129,7 @@ end
 % process has no stationary covariance to solve for
 [~, rt_Mmat] = solver_fluid_ratemult(numel(rateBase), M, K, enabled, q_indices, Kic, Mu, eventIdx, options);
 if ~isempty(rt_Mmat)
-    line_error(mfilename,'Moment-closure methods require an autonomous drift, but options.config.rate_traj/nhpp_sched make the rates time-varying. Use options.method=''closing'' or ''matrix''.');
+    line_error('LINE:unsupported:Method', mfilename,'Moment-closure methods require an autonomous drift, but options.config.rate_traj/nhpp_sched make the rates time-varying. Use options.method=''closing'' or ''matrix''.');
 end
 
 nstate = sum(Kic(:));
@@ -164,7 +163,7 @@ for i = 1:M
     for c = 1:K
         if Kic(i,c) > 0
             if Kic(i,c) > 1
-                line_error(mfilename,sprintf(['The moment-closure methods need a Poisson arrival stream, but the ' ...
+                line_error('LINE:unsupported:Distribution', mfilename,sprintf(['The moment-closure methods need a Poisson arrival stream, but the ' ...
                     'source of class %d is a %d-phase process. Those coordinates track the phase of a single ' ...
                     'arrival process rather than a population, so they carry no linear noise approximation. Use ' ...
                     'an exponential inter-arrival time, or options.method=''matrix''.'], c, Kic(i,c)));

@@ -1,5 +1,14 @@
-function [S,Q11,Q12,Q21,Q22,T]=ctmc_stochcomp(Q,I)
-% [S,Q11,Q12,Q21,Q22,T] = CTMC_STOCHCOMP(Q,I)
+function [S,Q11,Q12,Q21,Q22,T,X]=ctmc_stochcomp(Q,I)
+% [S,Q11,Q12,Q21,Q22,T,X] = CTMC_STOCHCOMP(Q,I)
+%
+% Stochastic complement S = Q11 + Q12*(-Q22)^{-1}*Q21 of the generator Q on the
+% kept states I, with T = Q12*(-Q22)^{-1}*Q21.
+%
+% X = (-Q22)^{-1}*Q21 is the EXIT-PROBABILITY MATRIX of the eliminated states:
+% X(i,j) is the probability that the chain, started in the i-th eliminated
+% state, first re-enters the kept set at I(j). Its rows sum to one only when
+% every eliminated state is certain to leave the eliminated set.
+%
 % Copyright (c) 2012-2026, Imperial College London
 % All rights reserved.
 if nargin==1
@@ -43,6 +52,7 @@ if isempty(T)
         T = lsqminnorm(full(-Q22), full(Q21));
     end
 end
+X = T;
 T = Q12*T;
 S = Q11+T;
 end

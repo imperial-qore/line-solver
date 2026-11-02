@@ -423,9 +423,11 @@ if ~use_pnorm && ~ode_failed && ~isempty(xvec_t)
                 xvec_t = xvec_c;
                 line_printf('Fluid: the first-order fixed point is not isolated (two or more saturated stations), so the drift was re-integrated with a closed saturation term.\n');
             end
-        catch
+        catch ME
             % A failed repair leaves the unrepaired answer standing rather than
-            % turning a wrong number into no number.
+            % turning a wrong number into no number, but says so.
+            line_warning(mfilename, ['Fluid: re-integrating the non-isolated fixed point failed (%s); ' ...
+                'the reported solution is the unrepaired one.\n'], ME.message);
         end
     end
 end
@@ -576,7 +578,12 @@ for i = 1:length(x)
     cVal = Sa(i);
     pVal = pQa(i);
     if cVal > 0 && pVal > 0
-        ghatVal = 1.0 / (1 + (xVal / cVal)^pVal)^(1/pVal);
+        r = xVal / cVal;
+        if r > 1 % same value; r^pVal overflows to Inf (and ghat to 0) for large pVal
+            ghatVal = (1/r) / (1 + (1/r)^pVal)^(1/pVal);
+        else
+            ghatVal = 1.0 / (1 + r^pVal)^(1/pVal);
+        end
         if isnan(ghatVal)
             ghat(i) = 0;
         else

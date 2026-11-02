@@ -104,8 +104,9 @@ public class RandomEnvExamplesTest {
         double[] expectedQLen = {0.55552531791372340, 0.44447468208627583};
         double[] expectedUtil = {0.55552531791372340, 0.44447468208627583};
         double[] expectedRespT = {0.80359532011849380, 0.64287063057591070};
-        double[] expectedResidT = {0.0, 0.0};
-        double[] expectedArvR = {0.0, 0.0};
+        // ENV computes neither ResidT nor ArvR and reports NaN, as MATLAB getEnsembleAvg does
+        double[] expectedResidT = {Double.NaN, Double.NaN};
+        double[] expectedArvR = {Double.NaN, Double.NaN};
         double[] expectedTput = {0.69129984210436750, 0.69139055502986140};
         
         // Verify table size
@@ -308,8 +309,9 @@ public class RandomEnvExamplesTest {
         double[] expectedQLen = {0.43981813634160316, 29.560181863658520};
         double[] expectedUtil = {0.43981813634160316, 1.0};
         double[] expectedRespT = {0.45265641920570404, 29.560181863658520};
-        double[] expectedResidT = {0.0, 0.0};
-        double[] expectedArvR = {0.0, 0.0};
+        // ENV computes neither ResidT nor ArvR and reports NaN, as MATLAB getEnsembleAvg does
+        double[] expectedResidT = {Double.NaN, Double.NaN};
+        double[] expectedArvR = {Double.NaN, Double.NaN};
         double[] expectedTput = {0.97163790831326600, 1.0};
         
         // Verify table size

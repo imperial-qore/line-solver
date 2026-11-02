@@ -45,9 +45,13 @@
 #include "line/solvers/mva/fj_mmt.h"
 #include "line/solvers/mva/solver_mva_sjn.h"
 #include "line/api/sn/sn_has_bursty_arrival.h"
+#include "line/api/sn/sn_node_metrics.h"
+#include "line/api/sn/sn_pn_firing_rates.h"
 #include "line/api/sn/sn_patience_handles.h"
 #include "line/solvers/cache_metrics.h"
 #include "line/solvers/mva/mva_dispatch.h"
+#include "line/solvers/method_registry.h"
+#include <set>
 
 namespace line {
 namespace mva {
@@ -126,6 +130,12 @@ struct AvgResult {
      * Cache/Router/Sink hit and miss read 1/1 off the base struct against 0.8/1.2.
      */
     std::shared_ptr<qn::NetworkStruct<T>> refreshed_struct;
+    /**
+     * `self.result.FJ`: the fork-join section metrics FJQLen, FJRespT and FJTput,
+     * filled by the solvers the fork-join fixed point drives (MVA, NC, Fluid) and
+     * EMPTY for every other solver and every model without a Fork/Join pair.
+     */
+    solvers::FjMetrics<T> fj;
 };
 
 /**
@@ -139,28 +149,14 @@ struct AvgResult {
  */
 template <class T>
 std::vector<std::string> list_valid_methods(const qn::NetworkStruct<T>& L) {
-    std::vector<std::string> m{"default", "mva",   "exact",       "amva",
-                               "sum",     "esum",  "qdlin",       "amva.qdlin",
-                               "bs",      "amva.bs", "sqni",      "qd",
-                               "amva.qd", "qli",   "amva.qli",    "fli",
-                               "amva.fli", "ab",   "amva.ab",     "schmidt",
-                               "amva.schmidt", "schmidt-ext", "amva.schmidt-ext",
-                               "scat", "amva.scat",
-                               "lcp", "amva.lcp", "chow", "amva.chow",
-                               "pamb", "amva.pamb", "pami", "amva.pami",
-                               "pamt", "amva.pamt", "clust", "amva.clust",
-                               "dmlin", "amva.dmlin"};
+    // The names and their order are SolverMVA's row of the method registry
+    // (doc/line-methods.json); the gates below only drop names, and the
+    // per-name reasons after them drop more.
+    std::vector<std::string> m = ::line::method_registry::methods("MVA");
+    std::set<std::string> drop;
 
-    // AQL (pfqn_aql), QSA (pfqn_qsa) and Tay (pfqn_tay) reject multiserver
-    // stations in solver_amva, exactly as MATLAB SolverMVA.listValidMethods
-    // does, so all three are advertised for single-server models only.
-    if (!L.has_multi_server()) {
-        m.push_back("aql");
-        m.push_back("amva.aql");
-        m.push_back("qsa");
-        m.push_back("amva.qsa");
-        m.push_back("tay");
-        m.push_back("amva.tay");
+    if (L.has_multi_server()) {
+        drop.insert({"aql", "amva.aql", "qsa", "amva.qsa", "tay", "amva.tay", "sqni"});
     }
 
     bool open = true, closed = false;
@@ -171,51 +167,27 @@ std::vector<std::string> list_valid_methods(const qn::NetworkStruct<T>& L) {
         }
     }
     (void)closed;
-    // SQD is the Smith queue-decomposition handler for a closed single-class
-    // Blocking-After-Service model; mva_is_bas_model advertises it only there --
-    // a closed single class with a BAS drop rule -- not for every single-chain
-    // closed model, which would let check_method accept 'sqd' where MATLAB
-    // rejects it by name.
     bool has_bas = false;
     for (const qn::Station<T>& st : L.stations)
         for (int dr : st.droprule)
             if (dr == static_cast<int>(lang::DropStrategy::BAS)) has_bas = true;
-    if (L.nclasses == 1 && !open && has_bas) m.push_back("sqd");
+    if (!(L.nclasses == 1 && !open && has_bas)) drop.insert("sqd");
+    if (!(sn_is_bas_model(L) && mvablo_scope_reason(L).first.empty())) drop.insert("mvablo");
 
-    // MVAC recurs on the chains and has no population to remove from an open
-    // one, so SolverMVA.m:80 advertises it on ~any(isinf(njobs)) -- FULLY
-    // closed, not merely "has a closed class": a mixed model would otherwise
-    // pass the gate here and be refused again by solver_mvac_analyzer.
     bool any_open_class = false;
     for (const qn::JobClass& c : L.classes)
         if (std::isinf(c.population)) any_open_class = true;
-    if (!any_open_class) m.push_back("mvac");
+    if (any_open_class) drop.insert("mvac");
 
-    // SJN (shortest-job-next, pfqn_mvasjn / pfqn_amvasjn): the conditional
-    // waiting time equation is a population recursion, so the family runs on a
-    // CLOSED model with an SJF station and nowhere else -- mva_dispatch rejects
-    // an open one by name. Advertised only there, for the reason 'sqni' is
-    // gated: a listed name must actually run, and an unlisted one that IS
-    // dispatched is refused by check_method before the analyzer sees it.
-    if (!any_open_class && sn_has_sjn(L)) {
-        m.push_back("sjn.mva");
-        m.push_back("sjn.amva");
+    if (!(!any_open_class && sn_has_sjn(L))) {
+        drop.insert({"sjn.mva", "sjn.amva"});
     }
 
+    bool classdep_routing = false;
     if (open) {
-        // QNA and RQNA are open-network decomposition analyzers; on a model with
-        // closed chains they have no fixed point and the reference advertises
-        // them only for a fully open model.
-        m.insert(m.begin() + 4, "rqt");
-        m.insert(m.begin() + 4, "rqna");
-        m.insert(m.begin() + 4, "qna");
+        drop.insert({"marie", "amva.marie"});
     } else {
-        // Marie is a closed-network method, and is withheld when the classes
-        // are not routed alike: measured against CTMC it is exact for a single
-        // class and for classes routed identically, and 6.2 off once they visit
-        // different queues, so the reference withholds it rather than let it
-        // answer wrongly.
-        bool classdep_routing = false;
+        drop.insert({"qna", "rqna", "rqt"});
         for (std::size_t r = 0; r + 1 < L.nclasses; ++r)
             for (std::size_t i = 1; i <= L.nof_nodes() && !classdep_routing; ++i)
                 for (std::size_t j = 1; j <= L.nof_nodes(); ++j)
@@ -223,60 +195,38 @@ std::vector<std::string> list_valid_methods(const qn::NetworkStruct<T>& L) {
                         classdep_routing = true;
                         break;
                     }
-        if (!classdep_routing) {
-            m.push_back("marie");
-            m.push_back("amva.marie");
-        }
+        if (classdep_routing) drop.insert({"marie", "amva.marie"});
     }
-    // priomva: preemptive-resume priority arm (Chandy-Lakshmi [ChaL83]), offered
-    // only when a station actually uses FCFSPRPRIO. The arm itself lives in
-    // solver_amvald's forward step. Mirrors SolverMVA.m.
+    bool has_prio = false;
     for (const qn::Station<T>& st : L.stations)
-        if (st.sched == qn::SchedStrategy::FCFSPRPRIO) {
-            m.push_back("priomva");
-            m.push_back("amva.priomva");
-            break;
-        }
-        // amva.mapqn: the horizontal-cut MVA for one exponential delay and one FCFS MAP
-        // queue (mapqn_amva); offered only on that shape, which mva_mapqn_reason
-        // judges for the list and the run alike.
-        if (mva_mapqn_reason(L, "mapqn").empty()) {
-            m.push_back("amva.mapqn");
-        }
+        if (st.sched == qn::SchedStrategy::FCFSPRPRIO) has_prio = true;
+    if (!has_prio) drop.insert({"priomva", "amva.priomva"});
+    if (!mva_mapqn_reason(L, "mapqn").empty()) drop.insert("amva.mapqn");
 
-    m.push_back("lin");
-    m.push_back("egflin");
-    m.push_back("gflin");
-    m.push_back("amva.lin");
-
-    // The queueing-system closed forms, for an open single-class two-station
-    // model, which is exactly the shape the qsys analyzer serves.
-    if (open && L.nstations == 2 && L.nclasses == 1) {
-        const char* qsys[] = {"mm1",        "mmk",           "mg1",
-                              "mgi1",       "gm1",           "gig1",
-                              "gim1",       "gig1.kingman",  "gigk",
-                              "gigk.kingman_approx",         "gig1.gelenbe",
-                              "gig1.heyman", "gig1.kimura",  "gig1.allen",
-                              "gig1.kobayashi", "gig1.klb",  "gig1.marchal",
-                              "gigk.whitt", "qed", "gig1.extremal", "gigk.diffusion"};
-        for (const char* q : qsys) m.push_back(q);
-        // The two abandonment methods are listed only when the station actually
-        // reneges: they have nothing to say about a queue nobody walks away
-        // from, and listing them there would name a method that cannot run.
+    const std::set<std::string> qsys = {"mm1", "mmk", "mg1", "mgi1", "gm1", "gig1", "gim1",
+                                        "gig1.kingman", "gigk", "gigk.kingman_approx",
+                                        "gig1.gelenbe", "gig1.heyman", "gig1.kimura", "gig1.allen",
+                                        "gig1.kobayashi", "gig1.klb", "gig1.marchal",
+                                        "gigk.whitt", "qed", "gig1.extremal", "gigk.diffusion"};
+    if (!(open && L.nstations == 2 && L.nclasses == 1)) {
+        drop.insert(qsys.begin(), qsys.end());
+        drop.insert({"erlanga", "mgisrgi"});
+    } else {
         const std::size_t qi = detail::station_of_type(L, qn::NodeType::Queue);
-        if (qi != 0 && api::sn_patience_handles(L, qi - 1, 0).present) {
-            m.push_back("erlanga");
-            m.push_back("mgisrgi");
+        if (!(qi != 0 && api::sn_patience_handles(L, qi - 1, 0).present)) {
+            drop.insert({"erlanga", "mgisrgi"});
+        } else if (!mva_erlanga_patience_reason(L).empty()) {
+            drop.insert("erlanga");  // Erlang A needs an exponential patience
         }
     }
+    {
+        std::vector<std::string> kept;
+        kept.reserve(m.size());
+        for (const std::string& name : m)
+            if (drop.count(name) == 0) kept.push_back(name);
+        m.swap(kept);
+    }
 
-    // A LISTED NAME MUST ACTUALLY RUN, and the rules the feature registry cannot
-    // express have to be applied HERE: a product form, a class count and a server
-    // count have no registry name, and `auto_family_refusal` reaches them only
-    // through this list. Each predicate is the one the analyzer itself raises on,
-    // so a listed row is a row that runs and a withheld one is one that would have
-    // errored -- or, for the closed-population family on an open model, answered
-    // with a table of zeros.
     std::size_t n_inf = 0;
     for (const qn::Station<T>& st : L.stations)
         if (st.sched == qn::SchedStrategy::INF) ++n_inf;
@@ -320,9 +270,24 @@ std::vector<std::string> list_valid_methods(const qn::NetworkStruct<T>& L) {
  */
 template <class T>
 void check_method(const qn::NetworkStruct<T>& L, const std::string& method) {
+    // SolverMVA.supportsMvablo runs ahead of the list, so the refusal names the construct
+    if (method == "mvablo") {
+        const std::pair<std::string, std::string> why = mvablo_scope_reason(L);
+        if (!why.first.empty()) throw UnsupportedError(ErrorKind{"Method"}, "SolverMVA: " + why.first);
+    }
+    // 'erlanga' is dropped from the list on a non-exponential patience: name the law, not the list
+    if (method == "erlanga") {
+        const std::string why = mva_erlanga_patience_reason(L);
+        if (!why.empty()) throw UnsupportedError(ErrorKind{"Structure"}, "SolverMVA: " + why);
+    }
     const std::vector<std::string> valid = list_valid_methods(L);
     if (std::find(valid.begin(), valid.end(), method) != valid.end()) return;
-    throw UnsupportedError("SolverMVA: the '" + method + "' method is unsupported by this solver");
+    // a registered name dropped for THIS model is not an unknown name: say so
+    const std::vector<std::string> all = ::line::method_registry::methods("MVA");
+    if (std::find(all.begin(), all.end(), method) != all.end())
+        throw UnsupportedError(ErrorKind{"Method"}, "SolverMVA: the '" + method +
+                               "' method does not apply to this model. list_valid_methods names the methods that do.");
+    throw UnsupportedError(ErrorKind{"Method"}, "SolverMVA: the '" + method + "' method is unsupported by this solver");
 }
 
 /**
@@ -433,23 +398,6 @@ Matrix<T> sn_get_residt_from_respt(const qn::NetworkStruct<T>& L, const Matrix<T
 }
 
 /**
- * Port of `sn_get_arvr_from_tput`: the arrival rate each station sees, from the
- * throughputs and the class-expanded routing `sn.rt`.
- *
- * A Source's row is left as the routing computes it and zeroed by the caller's
- * mask, which is where `getAvg` does it.
- *
- * A NON-STATION STATEFUL NODE (Router, Cache) has no throughput of its own, so
- * the throughput routed into it is found by solving the flow balance over all
- * of them at once. The hit/miss split rides in the effective routing as a
- * SELF-LOOP at the cache node (`set_route_effective(r, hitclass[r], ci, ci,
- * hitprob)`), which is one more term of that system. A sweep in node order,
- * as this used to be, left a node at zero whenever its feeder came later: a
- * Router ahead of the Cache zeroed both Delay stations of
- * cache_replc_routing (ArvR 0 against the reference's 0.4 and 0.6), and a
- * Router fed by a later-declared Router zeroed the Delay after it.
- */
-/**
  * A Join reports the PER-SIBLING waiting time, QLen over the SIBLING ARRIVAL
  * RATE, and not QLen over its own firing rate.
  *
@@ -476,6 +424,32 @@ void sn_apply_join_respt(const qn::NetworkStruct<T>& L, const Matrix<T>& QN, con
     }
 }
 
+/**
+ * Port of `sn_get_arvr_from_tput`: the arrival rate each station sees, from the
+ * throughputs and the class-expanded routing `sn.rt`.
+ *
+ * A Source's row is zero, as the reference writes it (`AN(ist,:) = 0`); the
+ * caller's mask in `getAvg` zeroes it again, harmlessly.
+ *
+ * A NON-STATION STATEFUL NODE (Router, Cache) has no throughput of its own, so
+ * the throughput routed into it is found by solving the flow balance over all
+ * of them at once. The hit/miss split rides in the effective routing as a
+ * SELF-LOOP at the cache node (`set_route_effective(r, hitclass[r], ci, ci,
+ * hitprob)`), which is one more term of that system. The reference instead
+ * reads the solver-written `nodeparam{ind}.actualhitprob` and builds the hit
+ * and miss class throughputs of the Cache from the chain's reference throughput;
+ * this struct carries no such field, and the self-loop term is the same split
+ * expressed in the routing, so that is where it is taken from here.
+ *
+ * After the routing pass the reference applies two overrides, both ported: a
+ * fork-join model takes the NODE arrival rates of `sn_get_node_arvr_from_tput`
+ * at its stations, and a Petri net takes the token production rates of
+ * `sn_pn_firing_rates` at its Places. A sweep in node order,
+ * as this used to be, left a node at zero whenever its feeder came later: a
+ * Router ahead of the Cache zeroed both Delay stations of
+ * cache_replc_routing (ArvR 0 against the reference's 0.4 and 0.6), and a
+ * Router fed by a later-declared Router zeroed the Delay after it.
+ */
 template <class T>
 Matrix<T> sn_get_arvr_from_tput(const qn::NetworkStruct<T>& L, const Matrix<T>& TN) {
     const T zero = num_traits<T>::from_int(0);
@@ -483,6 +457,10 @@ Matrix<T> sn_get_arvr_from_tput(const qn::NetworkStruct<T>& L, const Matrix<T>& 
     const std::size_t S = L.nof_stateful();
     Matrix<T> AN(M, R, zero);
     if (L.rt.rows() != S * R) return AN;  // no routing was refreshed
+    // The reference's `if ~isempty(TH) && ~isempty(TN)` guard: this overload is
+    // the one every analyzer calls with its own throughput table, so TN is what
+    // decides; the (L, TN, TH) overload below honours TH as well.
+    if (TN.rows() == 0) return AN;
 
     // Throughput per stateful node: a station contributes its own, and any
     // other stateful node inherits what the routing carries into it.
@@ -521,6 +499,8 @@ Matrix<T> sn_get_arvr_from_tput(const qn::NetworkStruct<T>& L, const Matrix<T>& 
         for (std::size_t j = 0; j < nU; ++j) TS(ucols[j] / R, ucols[j] % R) = xu[j];
     }
     for (std::size_t ist = 0; ist < M; ++ist) {
+        // MATLAB: a Source's row is zero
+        if (L.stations[ist].nodetype == qn::NodeType::Source) continue;
         const std::size_t sf_i = L.stateful_of_station(ist + 1) - 1;
         for (std::size_t k = 0; k < R; ++k) {
             T acc = zero;
@@ -530,7 +510,82 @@ Matrix<T> sn_get_arvr_from_tput(const qn::NetworkStruct<T>& L, const Matrix<T>& 
             AN(ist, k) = acc;
         }
     }
+
+    // MATLAB: `if any(sn.fj(:))` the station rows are overridden by the node
+    // arrival rates of sn_get_node_arvr_from_tput.
+    if (!L.fj.empty()) {
+        const Matrix<T> ANn = api::sn_get_node_arvr_from_tput(L, TN, AN);
+        for (std::size_t ist = 0; ist < M; ++ist) {
+            const std::size_t ind = L.station_to_node[ist];
+            if (ind == 0 || ind > ANn.rows()) continue;
+            for (std::size_t k = 0; k < R; ++k) AN(ist, k) = ANn(ind - 1, k);
+        }
+    }
+
+    // MATLAB: a Petri net's Place rows are the token production rates,
+    // AN(ist, k) = produced(:, pp, k)' * x, from sn_pn_firing_rates(sn, TN, true).
+    bool any_place = false;
+    for (std::size_t a = 0; a < L.nodes.size() && !any_place; ++a)
+        any_place = L.nodes[a].nodetype == qn::NodeType::Place;
+    if (any_place) {
+        const api::SnPnFiringRates fr = api::sn_pn_firing_rates(L, TN, true);
+        if (!fr.x.empty()) {
+            for (std::size_t pp = 0; pp < fr.place_nodes.size(); ++pp) {
+                const std::size_t ist = L.nodes[fr.place_nodes[pp] - 1].station;
+                if (ist == 0) continue;
+                for (std::size_t k = 0; k < R; ++k) {
+                    double acc = 0.0;
+                    for (std::size_t mm = 0; mm < fr.x.size(); ++mm) {
+                        const std::size_t col = pp * fr.nclasses + k;
+                        if (mm < fr.produced.size() && col < fr.produced[mm].size())
+                            acc += fr.produced[mm][col] * fr.x[mm];
+                    }
+                    AN(ist - 1, k) = num_traits<T>::from_double(acc);
+                }
+            }
+        }
+    }
     return AN;
+}
+
+/**
+ * Overwrite the routing-derived arrival rates with those an analyzer supplied (`MvaSolution::AN`, NaN = not set),
+ * as runAnalyzer.m does for the open retrieval analyzers: their fetches are booked to the read class, which sn.rt
+ * does not route from the Cache, so the routing pass alone leaves a fetch station fed by the Cache at zero.
+ */
+template <class T>
+void apply_analyzer_arvr(Matrix<T>& AN, const Matrix<T>& supplied) {
+    if (supplied.rows() != AN.rows() || supplied.cols() != AN.cols()) return;
+    for (std::size_t i = 0; i < AN.rows(); ++i)
+        for (std::size_t k = 0; k < AN.cols(); ++k)
+            if (!std::isnan(num_traits<T>::to_double(supplied(i, k)))) AN(i, k) = supplied(i, k);
+}
+
+/**
+ * The reference's full signature `sn_get_arvr_from_tput(sn, TN, TH)`: with an
+ * empty TN or TH the routing pass is skipped and AN is empty (`AN = []`), after
+ * which only the fork-join override can still fill it.
+ */
+template <class T>
+Matrix<T> sn_get_arvr_from_tput(const qn::NetworkStruct<T>& L, const Matrix<T>& TN,
+                                const Matrix<T>& TH) {
+    if (TH.rows() == 0 || TN.rows() == 0) {
+        Matrix<T> AN;
+        if (!L.fj.empty()) {
+            const std::size_t M = L.nstations, R = L.nclasses;
+            const Matrix<T> ANn = api::sn_get_node_arvr_from_tput(L, TN, AN);
+            if (ANn.rows() > 0) {
+                AN = Matrix<T>(M, R, num_traits<T>::from_int(0));
+                for (std::size_t ist = 0; ist < M; ++ist) {
+                    const std::size_t ind = L.station_to_node[ist];
+                    if (ind == 0 || ind > ANn.rows()) continue;
+                    for (std::size_t k = 0; k < R; ++k) AN(ist, k) = ANn(ind - 1, k);
+                }
+            }
+        }
+        return AN;
+    }
+    return sn_get_arvr_from_tput(L, TN);
 }
 
 /**
@@ -827,15 +882,20 @@ void mva_check_finite_capacity(const qn::NetworkStruct<T>& L, const std::string&
 template <class T>
 AvgResult<T> solver_mva_run_analyzer(const qn::NetworkStruct<T>& L, const MvaOptions& opt_in,
                             const Matrix<T>& init_sol) {
+    // a non-Markovian reneging patience is refused by name for every method, ahead of the method list
+    {
+        const std::string patWhy = api::sn_patience_refusal(L);
+        if (!patWhy.empty()) throw UnsupportedError(ErrorKind{"Structure"}, "SolverMVA: " + patWhy);
+    }
     check_method(L, opt_in.method);
 
     // Finite Capacity Region: MVA does not enforce the aggregate per-region job
     // limit and would otherwise silently return the unconstrained product-form
     // answer. Port of `runAnalyzer.m:21-25`.
     if (!L.regions.empty())
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Region"},
             "SolverMVA: this model uses a Finite Capacity Region (addRegion), which is not "
-            "supported by SolverMVA. Use SolverJMT, or setCapacity for a single-station limit.");
+            "supported by SolverMVA. Use SolverCTMC, SolverSSA, SolverLDES or SolverJMT, or setCapacity for a single-station limit.");
 
     // resolveMethod (SolverMVA.resolveMethod) computes the bursty default->rqna
     // upgrade only for the feature gate; the reference never writes it back to
@@ -868,6 +928,17 @@ AvgResult<T> solver_mva_run_analyzer(const qn::NetworkStruct<T>& L, const MvaOpt
     // What a cache branch measured; see AvgResult::cache. Left empty on the
     // fork-join path, whose inner solves are of a TRANSFORMED network.
     solvers::CacheMetrics<T> cache;
+    // SolverMVA.supportsExactness on the USER model: a fork-join has no product form, so 'exact' is refused
+    // before the transform below hides the fork from the inner solve. OI/PAS stations are exempt, as in the reference.
+    if (opt.method == "exact" && L.has_fork() && !L.has_product_form()) {
+        bool oi = false;
+        for (const qn::Station<T>& st : L.stations)
+            if (st.sched == qn::SchedStrategy::OI || st.sched == qn::SchedStrategy::PAS) oi = true;
+        if (!oi)
+            throw UnsupportedError(ErrorKind{"Structure"},
+                "SolverMVA: method 'exact' requires a product-form solution; use 'mva' for the "
+                "approximation based on the exact MVA algorithm");
+    }
     if (L.has_fork()) {
         // The transform turns the fork into a router, the join into a delay and
         // the branches into auxiliary open classes; the driver iterates the
@@ -879,16 +950,17 @@ AvgResult<T> solver_mva_run_analyzer(const qn::NetworkStruct<T>& L, const MvaOpt
                            num_traits<T>::from_double(GlobalConstants::FineTol));
         MvaOptions inner = opt;
         inner.base_has_fork = true;  // the transform removes the fork; see MvaOptions
-        std::string am, wn;
+        std::string am, wn, fjw;
         s = fj_fixed_point(L, tr, lam, opt, [&inner, &am, &wn](qn::NetworkStruct<T>& V) {
             const DispatchResult<T> d = mva_dispatch(V, inner, Matrix<T>());
             am = d.actualmethod;
             // the last inner solve is the one the returned metrics came from
             wn = d.warning;
             return d.sol;
-        });
+        }, &fjw);
         actualmethod = am;
         warning = wn;
+        if (!fjw.empty()) warning = warning.empty() ? fjw : warning + " " + fjw;
     } else {
         const DispatchResult<T> dr = mva_dispatch(L, opt, init_sol);
         s = dr.sol;
@@ -933,6 +1005,7 @@ AvgResult<T> solver_mva_run_analyzer(const qn::NetworkStruct<T>& L, const MvaOpt
     // inflation. filter_metric still keys on the base L for its topology masking.
     out.WN = filter_metric(L, sn_get_residt_from_respt(refL, out.RN), MetricKind::ResidT, nullptr);
     out.AN = filter_metric(L, sn_get_arvr_from_tput(refL, out.TN), MetricKind::ArvR, &srcmask);
+    apply_analyzer_arvr(out.AN, s.AN);
 
     // The saturated open-station rule, applied AFTER out.WN so the residence
     // times keep their pre-saturation value, exactly as getAvg.m orders it.
@@ -961,6 +1034,7 @@ AvgResult<T> solver_mva_run_analyzer(const qn::NetworkStruct<T>& L, const MvaOpt
     out.warning = warning;
     out.iter = s.iter;
     out.converged = s.converged;
+    out.fj = s.fj;  // fork-join section metrics, see getAvgFJ
     return out;
 }
 

@@ -13,7 +13,6 @@ Reference:
 """
 
 import numpy as np
-from scipy.integrate import solve_ivp
 from scipy.linalg import solve_lyapunov, svd
 
 __all__ = ['cache_miss_rmf']
@@ -132,6 +131,7 @@ def _linear_graph(h):
 
 
 def _fixed_point_graph(x0, p, G, m, n, h, dim, tmax=20000.0):
+    from scipy.integrate import solve_ivp
     sol = solve_ivp(lambda t, x: _drift_graph(x, p, G, m, n, h, dim), (0.0, tmax), x0,
                     method='LSODA', rtol=1e-8, atol=1e-10)
     return sol.y[:, -1]
@@ -194,20 +194,25 @@ def _noise_matrix(x, p, m, n, h, dim):
 
 
 def _fixed_point(x0, p, m, n, h, dim, tmax=10000.0):
+    from scipy.integrate import solve_ivp
     sol = solve_ivp(lambda t, x: _drift(x, p, m, n, h, dim), (0.0, tmax), x0,
                     method='LSODA', rtol=1e-8, atol=1e-10)
     return sol.y[:, -1]
 
 
+
 def _dimension_reduction(Fp, n, h, dim):
-    rk = int(np.linalg.matrix_rank(Fp))
+    # Rank at 1e-8 relative, as the C++ port and MATLAB: the eps threshold of
+    # matrix_rank flipped on the ~1e-10 singular value a fixed point located to
+    # 1e-10 leaves in an exact null direction (BUG-102)
+    U, sv, _ = svd(Fp)
+    rk = int(np.sum(sv > 1e-8 * sv[0]))
     C = np.zeros((dim, dim))
     d = 0
     for l_idx in range(h + 1):
         for i in range(n - 1):
             C[d, _idx(i, l_idx, n)] = 1.0
             d += 1
-    U, _, _ = svd(Fp)
     C[rk:dim, :] = U[:, rk:dim].T
     Cinv = np.linalg.inv(C)
     return C, Cinv, rk
@@ -288,7 +293,7 @@ def cache_rmf_lna(x, p, m, n, h, dim):
 
 
 def cache_miss_rmf(gamma, m, lambd, tspan=None, x0init=None, accost=None,
-                   return_state=False, sojourn_clock=None):
+                   return_state=False, sojourn_clock=None, return_cov=False):
     """
     RMF (1/N-accurate) miss rates for RANDOM(m) caches.
 
@@ -317,6 +322,11 @@ def cache_miss_rmf(gamma, m, lambd, tspan=None, x0init=None, accost=None,
             integrated WITH the drift (``sojourn.cache_sojourn_ode``) so it does
             not depend on the output grid, and MU the per-user miss rate of xbar,
             which is the weighted average of MU_t because MU_t is affine in x.
+        return_cov: append Wcov (dim x dim) as the LAST trailing element: the
+            stationary covariance of the occupancy under the linear noise
+            approximation (``cache_rmf_lna`` at xss, MATLAB's Wcov output). It
+            is None when the refinement did not run (non-linear access graph)
+            or when the reduced linear system was singular/unstable.
 
     Returns:
         Tuple (M, MU, MI, pi0) when tspan is None, else
@@ -363,6 +373,7 @@ def cache_miss_rmf(gamma, m, lambd, tspan=None, x0init=None, accost=None,
     # non-linear graph uses the general drift with the plain mean-field fixed
     # point; the linear default keeps the 1/N-refined path unchanged.
     G = _build_item_graphs(accost, lambd, n, h)
+    Wcov = None
     if G is not None:
         xss = _fixed_point_graph(x0, p, G, m, n, h, dim)
     else:
@@ -372,8 +383,15 @@ def cache_miss_rmf(gamma, m, lambd, tspan=None, x0init=None, accost=None,
             xref = pi_mf + V / n
             if np.all(np.isfinite(xref)):
                 xss = xref
-        except Exception:
-            pass  # fall back to plain mean field
+        except (ValueError, np.linalg.LinAlgError):
+            pass  # singular reduced Jacobian: fall back to plain mean field
+        # stationary covariance of the same process (MATLAB rmf_lna_covariance)
+        try:
+            W = cache_rmf_lna(xss, p, m, n, h, dim)
+            if np.all(np.isfinite(W)):
+                Wcov = W
+        except (ValueError, np.linalg.LinAlgError):
+            pass  # no stationary covariance at this fixed point; the mean stands
 
     # per-item miss probability (occupancy of list 0), clipped to [0,1]
     pi0 = np.array([min(1.0, max(0.0, xss[_idx(i, 0, n)])) for i in range(n)])
@@ -387,7 +405,10 @@ def cache_miss_rmf(gamma, m, lambd, tspan=None, x0init=None, accost=None,
     M = float(np.sum(MI))
 
     if tspan is None:
-        return (M, MU, MI, pi0, xss) if return_state else (M, MU, MI, pi0)
+        out = (M, MU, MI, pi0, xss) if return_state else (M, MU, MI, pi0)
+        if return_cov:
+            out = out + (Wcov,)
+        return out
 
     # Transient mean-field trajectory: integrate the plain drift over the
     # window from the supplied (or default) initial occupancy. xtraj is the
@@ -395,7 +416,6 @@ def cache_miss_rmf(gamma, m, lambd, tspan=None, x0init=None, accost=None,
     # across environment switches.
     x0t = np.asarray(x0, dtype=float) if x0init is None else np.asarray(x0init, dtype=float).ravel()
     t0, t1 = float(tspan[0]), float(tspan[1])
-    t_eval = np.linspace(t0, t1, 200)
     # The transient follows the SAME drift the fixed point above is taken on:
     # the general one under a declared access graph.
     if G is not None:
@@ -403,10 +423,12 @@ def cache_miss_rmf(gamma, m, lambd, tspan=None, x0init=None, accost=None,
         drift_x = lambda x: _drift_graph(x, p, _Garr, m, n, h, dim)
     else:
         drift_x = lambda x: _drift(x, p, m, n, h, dim)
-    sol = solve_ivp(lambda t, x: drift_x(x), (t0, t1), x0t,
-                    method='LSODA', rtol=1e-8, atol=1e-10, t_eval=t_eval)
-    tout = sol.t
-    xtraj = sol.y  # dim x nt
+    # MATLAB: [tout, xtraj, sj] = cache_sojourn_ode(...) -- one integration on the
+    # solver's own grid, with the clock-weighted average when a clock is given
+    from .sojourn import cache_sojourn_ode
+    sj = cache_sojourn_ode(drift_x, t0, t1, x0t, sojourn_clock)
+    tout = sj['tout']
+    xtraj = sj['xtraj']  # dim x nt
     nt = tout.shape[0]
     pi0_t = np.clip(xtraj[[_idx(i, 0, n) for i in range(n)], :], 0.0, 1.0)
     MU_t = np.zeros((u, nt))
@@ -418,8 +440,6 @@ def cache_miss_rmf(gamma, m, lambd, tspan=None, x0init=None, accost=None,
     if return_state:
         out = out + (xss,)
     if sojourn_clock is not None:
-        from .sojourn import cache_sojourn_ode
-        sj = cache_sojourn_ode(drift_x, t0, t1, x0t, sojourn_clock)
         sj['MU'] = None
         if sj['xbar'] is not None:
             pbar = np.clip(sj['xbar'][[_idx(i, 0, n) for i in range(n)]], 0.0, 1.0)
@@ -429,4 +449,6 @@ def cache_miss_rmf(gamma, m, lambd, tspan=None, x0init=None, accost=None,
                 row[~np.isfinite(row)] = 0.0
                 sj['MU'][v] = float(row @ pbar)
         out = out + (sj,)
+    if return_cov:
+        out = out + (Wcov,)
     return out

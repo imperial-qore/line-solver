@@ -108,7 +108,8 @@ for it = 1:maxiter
         flo(c) = max(flo(c), val);
     end
 
-    if max(abs(fup-fup_old)) < tol && max(abs(flo-flo_old)) < tol
+    % C == 0 (no closed chain, e.g. an LQN with no reference task) has nothing to iterate; max([]) would be empty
+    if C == 0 || (max(abs(fup-fup_old)) < tol && max(abs(flo-flo_old)) < tol)
         break;
     end
 end

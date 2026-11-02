@@ -108,8 +108,10 @@ void fcr_constraints() {
     Queue q1(m, "Queue1", SchedStrategy::FCFS);
     Queue q2(m, "Queue2", SchedStrategy::FCFS);
     Sink snk(m, "Sink");
-    OpenClass hi(m, "HighPriority", 0);
-    OpenClass lo(m, "LowPriority", 1);
+    // The names are labels only: both queues are FCFS, so the classes keep the
+    // default priority and differ only in their region limits.
+    OpenClass hi(m, "HighPriority");
+    OpenClass lo(m, "LowPriority");
     src.set_arrival(hi, Exp(0.3));
     src.set_arrival(lo, Exp(0.5));
     m.set_service(q1, hi, Exp(1.0));

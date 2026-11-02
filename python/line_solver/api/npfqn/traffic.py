@@ -24,6 +24,7 @@ from ..mam import (
     mmap_compress,
     map_isfeasible,
 )
+from line_solver.api.io.errors import LineInputError
 
 
 # Type alias for MMAP: List of numpy arrays [D0, D1, D2, ...]
@@ -61,22 +62,27 @@ def npfqn_traffic_merge(
     """
     Merge multiple MMAP traffic flows.
 
-    Combines multiple MMAPs using specified aggregation strategies.
-    Supports various merge configurations for different network topologies.
+    Port of matlab/src/api/npfqn/npfqn_traffic_merge.m: the non-empty flows are
+    superposed pairwise with mmap_super(...,'match') (optionally followed by a
+    mixture fit or replaced by the M3PP(2,m) interposition), compressed when
+    asked, and normalised.
 
     Args:
         MMAPa: Dictionary of MMAP traffic flows to be merged.
                Keys are integer indices, values are MMAP lists [D0, D1, ...].
         config_merge: Merge configuration. Options:
-            - "default", "super": Use MMAP superposition
-            - "mixture": Apply mixture fitting after superposition
-            - "interpos": Interposition method (falls back to super)
+            - "default", "super": pairwise mmap_super(..., 'match')
+            - "mixture": after each superposition, if the MMAP is feasible,
+              refit it with mmap_mixture_fit_mmap
+            - "interpos": fit each flow with m3pp2m_fitc_theoretical and
+              interleave the fits (m3pp2m_interleave)
         config_compress: Compression configuration. Options:
             - None, "none": No compression
-            - "default": Apply default compression
+            - "default": mmap_compress(SMMAP)
 
     Returns:
-        Merged and normalized MMAP, or None if input is empty.
+        Merged and normalized MMAP (a single flow is returned unchanged, as in
+        MATLAB), or a zero MMAP if the input is empty.
 
     Raises:
         RuntimeError: If unsupported merge configuration is provided.
@@ -86,12 +92,15 @@ def npfqn_traffic_merge(
         >>> mmap2 = [np.array([[-2.0]]), np.array([[2.0]])]
         >>> result = npfqn_traffic_merge({0: mmap1, 1: mmap2})
     """
+    from ..mam import mmap_super, mmap_isfeasible
+    from ..mam.mmap_ops import mmap_mixture_fit_mmap
+
     # Filter out empty/None MMAPs
     valid_mmaps = []
     for key in sorted(MMAPa.keys()):
         mmap = MMAPa[key]
         if not _is_mmap_empty(mmap):
-            valid_mmaps.append(mmap)
+            valid_mmaps.append([np.asarray(D, dtype=np.float64) for D in mmap])
 
     n = len(valid_mmaps)
 
@@ -103,37 +112,20 @@ def npfqn_traffic_merge(
         return _tuple_to_mmap(D0_norm, D_list_norm)
 
     if n == 1:
-        D0, D_list = _mmap_to_tuple(valid_mmaps[0])
-        D0_norm, D_list_norm = mmap_normalize(D0, D_list)
-        return _tuple_to_mmap(D0_norm, D_list_norm)
+        # MATLAB: SMMAP = MMAP{1}; return (no normalization)
+        return valid_mmaps[0]
 
-    # Validate merge configuration
-    if config_merge not in ["default", "super", "mixture", "interpos"]:
-        raise RuntimeError(f"Unsupported configuration for merge: {config_merge}")
-
-    # Collect all (D0, D_list) tuples for superposition
-    mmap_tuples = []
-    for mmap in valid_mmaps:
-        D0, D_list = _mmap_to_tuple(mmap)
-        mmap_tuples.append((D0, D_list))
-
-    # Perform merging based on configuration
     if config_merge in ["default", "super"]:
-        # Use safe superposition
-        D0_result, D_list_result = mmap_super_safe(mmap_tuples, method="match")
+        SMMAP = valid_mmaps[0]
+        for j in range(1, n):
+            SMMAP = mmap_super(SMMAP, valid_mmaps[j], "match")
 
     elif config_merge == "mixture":
-        # Superpose then apply mixture fitting
-        D0_result, D_list_result = mmap_super_safe(mmap_tuples, method="match")
-
-        # Check if result is feasible before mixture fitting
-        try:
-            if map_isfeasible(D0_result, sum(D_list_result)):
-                # Use compression with mixture method as approximation
-                # (mmap_mixture_fit_mmap is not available in native)
-                D0_result, D_list_result = mmap_compress(D0_result, D_list_result, method="mixture")
-        except Exception:
-            pass  # Keep superposition result if fitting fails
+        SMMAP = valid_mmaps[0]
+        for j in range(1, n):
+            SMMAP = mmap_super(SMMAP, valid_mmaps[j], "match")
+            if mmap_isfeasible(SMMAP):
+                SMMAP = mmap_mixture_fit_mmap(SMMAP)
 
     elif config_merge == "interpos":
         # Interposition (MATLAB npfqn_traffic_merge.m): fit each flow to a
@@ -141,38 +133,28 @@ def npfqn_traffic_merge(
         # interleave the fitted processes.
         from ...lib.m3a import m3pp2m_fitc_theoretical, m3pp2m_interleave
         FLOW = []
-        feasible = True
         for mm in valid_mmaps:
-            fit = m3pp2m_fitc_theoretical(mm, 'exact_delta', 1.0, 1e6)
-            # interleave requires a genuine 2-phase MMPP per flow; a flow that
-            # fits to a marked-Poisson (1-phase) process has no burstiness to
-            # interpose, so it cannot participate in the interleaving.
-            if (not fit) or np.asarray(fit[0]).shape != (2, 2):
-                feasible = False
-                break
-            FLOW.append(fit)
-        if feasible and len(FLOW) >= 2:
-            # m3pp2m_interleave already returns a valid, normalized MMAP in the
-            # m3a convention [D0, D1_total, D1_1, ..., D1_M]: its D0 diagonal is
-            # set so the generator rows sum to zero (identical to MATLAB
-            # m3pp2m_interleave). Return it directly rather than routing it
-            # through the shared compress/normalize tail.
-            return m3pp2m_interleave(FLOW)
-        # A per-flow M3PP fit degenerated / was infeasible; superposition is the
-        # correct merge for non-bursty flows.
-        warnings.warn(
-            "npfqn_traffic_merge: 'interpos' fit degenerate for a flow; "
-            "using 'super' merge instead.",
-            RuntimeWarning
-        )
-        D0_result, D_list_result = mmap_super_safe(mmap_tuples, method="match")
+            FLOW.append(m3pp2m_fitc_theoretical(mm, 'exact_delta', 1.0, 1e6))
+        SMMAP = m3pp2m_interleave(FLOW)
+        # the interleave concatenates the class lists of its flows, while mark k
+        # of every flow is class k: fold like marks together, as 'match' does
+        R = len(FLOW[0]) - 2
+        if any(len(f) - 2 != R for f in FLOW):
+            raise LineInputError("Merged flows carry different numbers of classes.",
+                                 error_id='LINE:input:Model')
+        SMMAP = list(SMMAP[:2]) + [sum(SMMAP[2 + j * R + k] for j in range(len(FLOW)))
+                                   for k in range(R)]
+
+    else:
+        raise LineInputError(f"Unsupported configuration for merge: {config_merge}", error_id='LINE:input:Option')
 
     # Apply compression if requested
     if config_compress == "default":
-        D0_result, D_list_result = mmap_compress(D0_result, D_list_result)
+        D0_c, D_list_c = mmap_compress(SMMAP[0], SMMAP[1:])
+        SMMAP = _tuple_to_mmap(D0_c, D_list_c)
 
     # Normalize result
-    D0_norm, D_list_norm = mmap_normalize(D0_result, D_list_result)
+    D0_norm, D_list_norm = mmap_normalize(SMMAP[0], SMMAP[1:])
 
     return _tuple_to_mmap(D0_norm, D_list_norm)
 
@@ -267,11 +249,8 @@ def npfqn_traffic_split_cs(
         # aggregate and drop DcR, zeroing a single-class flow outright.
         # Mirrors MATLAB npfqn_traffic_split_cs, which normalizes the whole
         # {D0, D1, Dc1..DcR} cell.
-        try:
-            D0_norm, D_list_norm = mmap_normalize(D0_split, [D1_split] + D_list_split)
-            SMMAP[jst] = _tuple_to_mmap(D0_norm, D_list_norm)
-        except Exception:
-            SMMAP[jst] = None
+        D0_norm, D_list_norm = mmap_normalize(D0_split, [D1_split] + D_list_split)
+        SMMAP[jst] = _tuple_to_mmap(D0_norm, D_list_norm)
 
     return SMMAP
 

@@ -37,9 +37,9 @@
  *
  * WHAT IS REFUSED. An `LqnModel` field with no wire key in ANY codebase's
  * reader is refused by name rather than dropped, because a document that
- * reloads as a different model is worse than no document: a phase-2 activity,
- * a call group (RROBIN/JSQ), delayed-hit retrieval, the
- * load/class/joint dependence tables and server pools. An Environment stage
+ * reloads as a different model is worse than no document: a call group
+ * (RROBIN/JSQ), delayed-hit retrieval, the
+ * load/class/joint dependence tables. An Environment stage
  * holding a LayeredNetwork is refused too, since its `LqnStruct` cannot be
  * turned back into the declared model and no reference writer serializes it.
  *
@@ -105,7 +105,7 @@ inline const char* prectype_to_str(lang::PrecedenceType t) {
         case lang::PrecedenceType::POST_CACHE: return "post-CACHE";
         default: break;
     }
-    throw UnsupportedError("linemodel_writer: a precedence carries a type with no wire spelling");
+    throw UnsupportedError(ErrorKind{"Export"}, "linemodel_writer: a precedence carries a type with no wire spelling");
 }
 
 /**
@@ -124,7 +124,7 @@ json lincon_to_json(const std::vector<lqn::detail::RawLinConRow<T>>& named, cons
                 const double a = to_d((*A)(r, c));
                 if (a == 0.0) continue;
                 if (c >= cols.size())
-                    throw InputError("linemodel_save: admission constraint on " + elem +
+                    throw InputError(ErrorKind{"Model"}, "linemodel_save: admission constraint on " + elem +
                                      " references column " + std::to_string(c + 1) +
                                      " but the element has only " + std::to_string(cols.size()) +
                                      " operands");
@@ -153,7 +153,7 @@ json lincon_to_json(const std::vector<lqn::detail::RawLinConRow<T>>& named, cons
 
 /** Refuse, by name, a declared LqnModel feature no reader on the wire can rebuild. */
 inline void lqn_refuse(const std::string& elem, const std::string& what) {
-    throw UnsupportedError("linemodel_save: " + elem + " declares " + what +
+    throw UnsupportedError(ErrorKind{"Export"}, "linemodel_save: " + elem + " declares " + what +
                            ", which no model.json reader (MATLAB, JAR, Python or C++) rebuilds; "
                            "refusing rather than writing a document that reloads as a "
                            "different model");
@@ -165,6 +165,25 @@ void lqn_refuse_dependence(const std::string& elem, const std::vector<T>& lld,
     if (!lld.empty()) lqn_refuse(elem, "a load-dependent service scaling");
     if (cd) lqn_refuse(elem, "a class-dependent service scaling");
     if (jd) lqn_refuse(elem, "a joint-dependent service scaling");
+}
+
+/**
+ * `serverTypes`: the heterogeneous pools of a host or task, one object per pool
+ * in declaration order, operands BY NAME (tasks of a host, entries of a task)
+ * as `admissionConstraints` carries them. `rate` is written only when not 1.
+ */
+template <class T>
+json lqn_pools_to_json(const std::vector<lqn::detail::RawServerPool<T>>& pools) {
+    json arr = json::array();
+    for (const lqn::detail::RawServerPool<T>& sp : pools) {
+        json pj;
+        pj["name"] = sp.name;
+        pj["count"] = count_to_json(sp.count);
+        if (to_d(sp.rate) != 1.0) pj["rate"] = to_d(sp.rate);
+        pj["operands"] = sp.compatible;
+        arr.push_back(pj);
+    }
+    return arr;
 }
 
 /** One typed-form precedence, following `layered2json`. */
@@ -241,8 +260,6 @@ detail::json lqn_model_to_json(const lqn::LqnModel<T>& m) {
         const std::string who = "host '" + p.name + "'";
         if (m.proc_lldscaling.count(i) || m.proc_cdscaling.count(i) || m.proc_jdscaling.count(i))
             detail::lqn_refuse(who, "a queue-dependent service scaling");
-        if (m.proc_pools.count(i) && !m.proc_pools.at(i).empty())
-            detail::lqn_refuse(who, "server pools");
         json h;
         h["name"] = p.name;
         h["multiplicity"] = detail::lqn_mult_to_json(p.mult);
@@ -258,6 +275,9 @@ detail::json lqn_model_to_json(const lqn::LqnModel<T>& m) {
             pos == m.proc_lincon.end() ? NULL : &pos->second.first,
             pos == m.proc_lincon.end() ? NULL : &pos->second.second, tasks_of[i], p.name);
         if (!rows.empty()) h["admissionConstraints"] = rows;
+        const auto pl = m.proc_pools.find(i);
+        if (pl != m.proc_pools.end() && !pl->second.empty())
+            h["serverTypes"] = detail::lqn_pools_to_json<T>(pl->second);
         hosts.push_back(h);
     }
     out["hosts"] = hosts;
@@ -267,7 +287,6 @@ detail::json lqn_model_to_json(const lqn::LqnModel<T>& m) {
         const lqn::detail::RawTask<T>& t = m.tasks[i];
         const std::string who = "task '" + t.name + "'";
         detail::lqn_refuse_dependence(who, t.lldscaling, t.cdscaling, t.jdscaling);
-        if (!t.pools.empty()) detail::lqn_refuse(who, "server pools");
         if (t.retrieval) detail::lqn_refuse(who, "delayed-hit retrieval (setRetrieval)");
         json tj;
         tj["name"] = t.name;
@@ -294,6 +313,7 @@ detail::json lqn_model_to_json(const lqn::LqnModel<T>& m) {
         const json rows = detail::lincon_to_json<T>(t.linconrows, &t.lincon_A, &t.lincon_b,
                                                     entries_of[i], t.name);
         if (!rows.empty()) tj["admissionConstraints"] = rows;
+        if (!t.pools.empty()) tj["serverTypes"] = detail::lqn_pools_to_json<T>(t.pools);
         const bool has_setup = detail::lqn_dist_declared(t.setuptime);
         if (has_setup) tj["setupTime"] = detail::dist_to_json(t.setuptime);
         if (detail::lqn_dist_declared(t.delayofftime))
@@ -346,8 +366,6 @@ detail::json lqn_model_to_json(const lqn::LqnModel<T>& m) {
     json acts = json::array();
     for (const lqn::detail::RawActivity<T>& a : m.acts) {
         const std::string who = "activity '" + a.name + "'";
-        if (a.phase != 1) detail::lqn_refuse(who, "phase " + std::to_string(a.phase));
-        if (!a.call_groups.empty()) detail::lqn_refuse(who, "a routed call group (RROBIN/JSQ)");
         json aj;
         aj["name"] = a.name;
         aj["task"] = m.tasks.at(a.task_slot).name;
@@ -356,6 +374,7 @@ detail::json lqn_model_to_json(const lqn::LqnModel<T>& m) {
         const auto r = reply_of.find(a.name);
         if (r != reply_of.end()) aj["repliesTo"] = r->second;
         if (detail::lqn_dist_declared(a.thinktime)) aj["thinkTime"] = detail::dist_to_json(a.thinktime);
+        if (a.phase != 1) aj["phase"] = a.phase;  // post-reply phase; omitted at the default 1
         if (a.call_order != "STOCHASTIC") aj["callOrder"] = a.call_order;
         const char* kKey[2] = {"synchCalls", "asynchCalls"};
         const std::vector<lqn::detail::RawCall<T>>* calls[2] = {&a.sync_calls, &a.async_calls};
@@ -369,6 +388,23 @@ detail::json lqn_model_to_json(const lqn::LqnModel<T>& m) {
                 arr.push_back(cj);
             }
             aj[kKey[w]] = arr;
+        }
+        // Routed call groups: which of the synchCalls above one dispatcher issues (the .lqnx <call-group>)
+        if (!a.call_groups.empty()) {
+            json groups = json::array();
+            for (std::size_t g = 0; g < a.call_groups.size(); ++g) {
+                const lang::RoutingStrategy rs = a.call_groups[g].first;
+                if (rs != lang::RoutingStrategy::RROBIN && rs != lang::RoutingStrategy::JSQ)
+                    throw UnsupportedError(ErrorKind{"Export"}, "linemodel_save: " + who +
+                                           " declares a call group with routing strategy '" +
+                                           std::string(lang::routing_to_text(rs)) +
+                                           "'; call groups carry RROBIN or JSQ");
+                json gj;
+                gj["strategy"] = rs == lang::RoutingStrategy::RROBIN ? "RROBIN" : "JSQ";
+                gj["dests"] = a.call_groups[g].second;
+                groups.push_back(gj);
+            }
+            aj["callGroups"] = groups;
         }
         acts.push_back(aj);
     }
@@ -433,7 +469,7 @@ detail::json environment_to_json(const env::Environment<T>& e) {
     for (std::size_t s = 0; s < E; ++s) {
         const env::EnvStage<T>& st = e.stage(s);
         if (st.has_lqn)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Export"},
                 "linemodel_save: stage '" + st.name +
                 "' holds a LayeredNetwork, whose finalized LqnStruct cannot be written back as "
                 "the declared model; no reference writer serializes a layered stage either");
@@ -465,6 +501,8 @@ detail::json environment_to_json(const env::Environment<T>& e) {
             tj["from"] = static_cast<long long>(a);
             tj["to"] = static_cast<long long>(b);
             tj["distribution"] = detail::dist_to_json(arc.dist);
+            if (e.is_kernel_stage(a))
+                tj["probability"] = e.kernel_prob(a, b);  // kernel arc (add_kernel_transition)
             trans.push_back(tj);
         }
     out["transitions"] = trans;
@@ -509,7 +547,7 @@ inline detail::json linemodel_envelope(const detail::json& model) {
 /** Write an envelope, indented as `write_network_json` indents it. */
 inline void write_linemodel_json(const detail::json& root, const std::string& path) {
     std::ofstream out(path.c_str());
-    if (!out) throw InputError("linemodel_save: cannot open " + path + " for writing");
+    if (!out) throw InputError(ErrorKind{"File"}, "linemodel_save: cannot open " + path + " for writing");
     out << root.dump(2) << "\n";
 }
 

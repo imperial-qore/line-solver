@@ -6,7 +6,7 @@ function [AoI, PAoI, aoiTable] = getAvgAoI(self)
 % Returns Age of Information (AoI) and Peak AoI statistics computed by
 % the Fluid solver using the aoi-fluid MFQ method.
 %
-% This method requires the model to have a valid AoI topology:
+% Requires the model to have a valid AoI topology:
 % - Single open class
 % - Source -> Queue -> Sink topology
 % - Queue capacity 1 (bufferless) or 2 (single-buffer)
@@ -54,13 +54,9 @@ function [AoI, PAoI, aoiTable] = getAvgAoI(self)
 
 % Ensure solver has been run
 
-% lang='cpp' fills aoiResults from line-cli (-s fluid -a aoi, the same
-% solve_mfq_aoi analysis) and then falls THROUGH to the body below, so the
-% summary table is built in one place rather than twice.
-if isfield(self.options,'lang') && strcmp(self.options.lang,'cpp')
-    self.result.solverSpecific.aoiResults = ...
-        CPPLINE.aoiResults(self.name, self.model, self.options);
-elseif isempty(self.result)
+% A backend that serves fldLoadAoI fills aoiResults (lang='cpp': line-cli -s
+% fluid -a aoi) and the body below builds the answer from them in one place.
+if ~LineBackend.serve(self, 'fldLoadAoI') && isempty(self.result)
     self.getAvg();
 end
 

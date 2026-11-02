@@ -187,7 +187,8 @@ public final class Sim_firquest {
         }
         if (mStart < 1) {
             throw new IllegalArgumentException("Each replication holds " + n
-                    + " observations, too few for b0 = " + b + " batches");
+                    + " observations, too few for b0 = " + b
+                    + " batches (y[r] is replication r)");
         }
         int mMax = 0;
         boolean failed = false;

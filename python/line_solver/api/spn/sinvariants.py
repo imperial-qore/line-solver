@@ -45,7 +45,7 @@ def _as_integer(x, what):
     if abs(x - r) > 1e-9:
         line_error('spn_sinvariants',
                    '%s is not integral; a fractional arc multiplicity has no Petri-net meaning '
-                   'and no invariant basis over the integers' % what)
+                   'and no invariant basis over the integers' % what, error_id='LINE:input:Model')
     return int(r)
 
 
@@ -90,7 +90,7 @@ def spn_sinvariants(sn, init: Optional[Sequence[float]] = None) -> Dict[str, obj
     places = [int(i) for i in np.nonzero(nodetype == int(NodeType.PLACE))[0]]
     transitions = [int(i) for i in np.nonzero(nodetype == int(NodeType.TRANSITION))[0]]
     if not places or not transitions:
-        line_error('spn_sinvariants', 'the model holds no Place or no Transition node')
+        line_error('spn_sinvariants', 'the model holds no Place or no Transition node', error_id='LINE:input:Model')
     R = int(sn.nclasses)
     nnodes = int(sn.nnodes)
     P = len(places)
@@ -173,7 +173,7 @@ def spn_sinvariants(sn, init: Optional[Sequence[float]] = None) -> Dict[str, obj
     if init is not None:
         iv = np.ravel(np.asarray(init, dtype=float))
         if iv.size != n:
-            line_error('spn_sinvariants', 'init must hold one token count per place level')
+            line_error('spn_sinvariants', 'init must hold one token count per place level', error_id='LINE:input:Argument')
         m0 = [_as_integer(float(iv[i]), 'an initial marking') for i in range(n)]
     else:
         njobs = np.ravel(np.asarray(sn.njobs, dtype=float))
@@ -182,7 +182,7 @@ def spn_sinvariants(sn, init: Optional[Sequence[float]] = None) -> Dict[str, obj
         for k in range(R):
             if not np.isfinite(njobs[k]):
                 line_error('spn_sinvariants',
-                           'class %d is open, so the net has no finite load vector' % (k + 1))
+                           'class %d is open, so the net has no finite load vector' % (k + 1), error_id='LINE:unsupported:OpenClass')
             ref = int(refstat[k]) if k < refstat.size else 0
             for pp in range(P):
                 if node_to_station[places[pp]] == ref:

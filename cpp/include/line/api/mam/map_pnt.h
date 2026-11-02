@@ -29,25 +29,12 @@
  * the counts over disjoint intervals add and the phase at the split is summed
  * over by the matrix product.
  *
- * REFERENCE DEFECT, NOT REPRODUCED (found 2026-08-01, verified in MATLAB
- * R2025a). `map_pntbisect.m` weights V(n,k) by w_n instead of w_k -- the
- * Poisson weight of the ARRIVAL count rather than of the uniformization step
- * count -- and never propagates V(0,k), leaving it zero for every k >= 1. Both
- * are wrong and neither is visible on a Poisson process, because there K = 0
- * collapses V(n,k) to delta(n,k) and the two weights coincide on the only
- * surviving term. On an Erlang-2 MAP of mean 1 at t = 1.3 the reference
- * returns, against the identities any counting law must satisfy:
- *
- *   P_0(t) vs exp(D0 t)                    max |diff| = 1.93e-1
- *   sum_n P_n(t) vs exp((D0+D1) t)         max |diff| = 4.97e-1
- *   sum_n n pie P_n(t) e vs lambda t       0 against 1.3
- *
- * The version here satisfies all three to round-off, and the tests assert them.
- * `map_pntiter` and `map_pntquad` have NO CALLER in any codebase, so the defect
- * is latent and changes no published result; fixing MATLAB, the JAR and Python
- * is tracked separately.
- *
- * ARITHMETIC: transcendental, for the Poisson weights.
+ * The Poisson mixing weight is that of the uniformization STEP count k, not of
+ * the arrival count n, and V(0,k) propagates for every k. A Poisson process
+ * cannot see either fault (there K = 0 collapses V(n,k) to delta(n,k)), so the
+ * tests check instead the identities any counting law must satisfy:
+ * P_0(t) = exp(D0 t), sum_n P_n(t) = exp((D0+D1) t), sum_n n pie P_n(t) e =
+ * lambda t.
  */
 
 #include <cmath>

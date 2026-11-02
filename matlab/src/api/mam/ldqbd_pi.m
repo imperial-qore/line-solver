@@ -8,7 +8,7 @@
  % @brief Computes the stationary distribution for a level-dependent QBD
  %
  % @details
- % This function implements Algorithm 3 from the Phung-Duc et al. paper for
+ % Implements Algorithm 3 from the Phung-Duc et al. paper for
  % computing the stationary distribution of level-dependent QBD processes.
  %
  % The algorithm uses:

@@ -92,6 +92,7 @@ from dataclasses import dataclass
 from typing import Optional, Tuple
 
 import numpy as np
+from line_solver.api.io.errors import LineInternalError
 
 __all__ = ['pfqn_manjunath', 'PfqnManjunathStats']
 
@@ -350,9 +351,9 @@ def _series(L, Z, N, A, b, sense):
             sub, stride, lev = _lattice(dims, R)
 
     if ser.size != int(np.prod(np.asarray(N) + 1)):
-        raise RuntimeError(
+        raise LineInternalError(
             "pfqn_manjunath: a constraint row was never discharged; the "
-            "elimination order is inconsistent")
+            "elimination order is inconsistent", error_id='LINE:internal:Invariant')
     # The closed network's own equalities: degree exactly N_r in every class.
     flat = 0
     st = 1

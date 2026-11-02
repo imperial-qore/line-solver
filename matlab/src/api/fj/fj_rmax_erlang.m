@@ -59,7 +59,7 @@ mean_service = k / mu;
 rho = lambda * mean_service;
 
 if rho >= 1
-    line_error(mfilename, 'System is unstable: rho = %.4f >= 1.', rho);
+    line_error('LINE:numerical:Instability', mfilename, 'System is unstable: rho = %.4f >= 1.', rho);
 end
 
 % Compute response time for M/E_k/1 queue using Pollaczek-Khinchin formula

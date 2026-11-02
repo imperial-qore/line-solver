@@ -83,7 +83,7 @@ MeRepresentation<T> mfq_fluflu_sojourn(const Matrix<T>& Qin, const Matrix<T>& Ri
 
     const GeneralFluidSolution<T> s = mfq_general_solve(Qh, Rh, Matrix<T>(0, 0), prec);
     const std::size_t Np = s.ini.size();
-    if (Np == 0) throw NumericError("mfq_fluflu_sojourn: the combined model has no up-drift state");
+    if (Np == 0) throw NumericError(ErrorKind{"Degenerate"}, "mfq_fluflu_sojourn: the combined model has no up-drift state");
 
     // lambda and mu, the mean fluid rates of the two flows.
     T lambda = zero, mu = zero;
@@ -93,9 +93,9 @@ MeRepresentation<T> mfq_fluflu_sojourn(const Matrix<T>& Qin, const Matrix<T>& Ri
         const std::vector<T> pout = mc::ctmc_solve(Qout);
         for (std::size_t i = 0; i < Ns; ++i) mu += pout[i] * Rout(i, i);
     }
-    if (lambda <= zero) throw NumericError("mfq_fluflu_sojourn: non-positive arrival fluid rate");
+    if (lambda <= zero) throw NumericError(ErrorKind{"Degenerate"}, "mfq_fluflu_sojourn: non-positive arrival fluid rate");
     if (srv0stop && mu <= zero)
-        throw NumericError("mfq_fluflu_sojourn: non-positive service fluid rate");
+        throw NumericError(ErrorKind{"Degenerate"}, "mfq_fluflu_sojourn: non-positive service fluid rate");
 
     // The closing weight: kron(Rin, I)/lambda, or kron(Rin, Rout)/(lambda mu)
     // when service stops at a zero server level.
@@ -110,7 +110,7 @@ MeRepresentation<T> mfq_fluflu_sojourn(const Matrix<T>& Qin, const Matrix<T>& Ri
         const std::vector<T> delta = vecmul(s.ini, negKinv);
         for (std::size_t i = 0; i < Np; ++i)
             if (delta[i] == zero)
-                throw NumericError(
+                throw NumericError(ErrorKind{"Singular"},
                     "mfq_fluflu_sojourn: the PH similarity is singular on this model; ask for the "
                     "ME representation instead");
         // A = Delta^-1 Kh' Delta.

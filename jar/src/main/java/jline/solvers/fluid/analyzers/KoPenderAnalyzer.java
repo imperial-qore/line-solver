@@ -65,7 +65,6 @@ public class KoPenderAnalyzer implements FluidAnalyzer {
 
     private Matrix xvec_it;
 
-    /** One state block: a (station, class) pair with its offset and phase count. */
     /**
      * The phase a job enters service in, normalised, with a uniform fallback when the process
      * carries no usable arrival-instant vector.
@@ -97,6 +96,7 @@ public class KoPenderAnalyzer implements FluidAnalyzer {
         return pie;
     }
 
+    /** One state block: a (station, class) pair with its offset and phase count. */
     private static final class Block {
         final int station;
         final int jobclass;
@@ -720,25 +720,13 @@ public class KoPenderAnalyzer implements FluidAnalyzer {
      * (alpha, S) whose equivalent MAP pair is (S, s*alpha).
      */
     static MatrixCell nominalFromSchedule(MatrixCell slot, boolean isMapt) {
-        int n = (slot.size() - 2) / 2;
-        Matrix bp = slot.get(0);
-        int h = slot.get(1 + n).getNumRows();
-        Matrix d0bar = new Matrix(h, h);
-        Matrix d1bar = new Matrix(h, h);
-        double total = bp.get(0, n) - bp.get(0, 0);
-        for (int k = 0; k < n; k++) {
-            double w = (bp.get(0, k + 1) - bp.get(0, k)) / total;
-            Matrix[] pair = segmentPair(slot, isMapt, k, n);
-            for (int i = 0; i < h; i++) {
-                for (int j = 0; j < h; j++) {
-                    d0bar.set(i, j, d0bar.get(i, j) + w * pair[0].get(i, j));
-                    d1bar.set(i, j, d1bar.get(i, j) + w * pair[1].get(i, j));
-                }
-            }
-        }
+        // Delegates to the api/sn port of sn_schedule_nominal (which also returns the
+        // breakpoints, segments, cyclic flag, segMark and segBatch).
+        jline.api.sn.SnScheduleNominal.SnScheduleNominalResult res =
+                jline.api.sn.SnScheduleNominal.snScheduleNominal(slot, isMapt);
         MatrixCell out = new MatrixCell();
-        out.set(0, d0bar);
-        out.set(1, d1bar);
+        out.set(0, res.D0bar);
+        out.set(1, res.D1bar);
         return out;
     }
 

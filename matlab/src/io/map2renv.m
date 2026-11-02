@@ -38,7 +38,7 @@ if nargin < 2 || isempty(options)
 end
 
 if ~isa(model, 'Network')
-    line_error(mfilename, 'map2renv requires a Network model.');
+    line_error('LINE:unsupported:Structure', mfilename, 'map2renv requires a Network model.');
 end
 
 maxStages = 64;
@@ -50,14 +50,14 @@ end
 sn = model.getStruct();
 mods = sn_map_modulation(sn);
 if isempty(mods)
-    line_error(mfilename, 'The model declares no MAP, MMPP2 or MMAP process, so it has no random-environment image.');
+    line_error('LINE:unsupported:Structure', mfilename, 'The model declares no MAP, MMPP2 or MMAP process, so it has no random-environment image.');
 end
 
 P = numel(mods);
 orders = [mods.order];
 nstages = prod(orders);
 if nstages > maxStages
-    line_error(mfilename, sprintf(['The random-environment image of this model has %d stages (phase orders %s), ' ...
+    line_error('LINE:numerical:StateSpace', mfilename, sprintf(['The random-environment image of this model has %d stages (phase orders %s), ' ...
         'above the options.config.map_env_maxstages cap of %d. Reduce the order of the modulating processes ' ...
         'or raise the cap.'], nstages, mat2str(orders), maxStages));
 end
@@ -138,7 +138,7 @@ for p = 1:numel(mods)
                 station.clearMarkedArrival();
             case 'service'
                 if rate <= GlobalConstants.Zero
-                    line_error(mfilename, sprintf(['Phase %d of the service process of class %d at station %d ' ...
+                    line_error('LINE:input:Model', mfilename, sprintf(['Phase %d of the service process of class %d at station %d ' ...
                         'has zero completion rate: the station never empties while the environment sits in that ' ...
                         'stage, so the stage has no steady state and the random-environment image is not ' ...
                         'defined. Model the stalled server as a breakdown stage instead.'], phases(p), r, mods(p).ist));

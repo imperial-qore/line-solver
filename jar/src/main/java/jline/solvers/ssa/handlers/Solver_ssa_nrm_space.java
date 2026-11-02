@@ -280,7 +280,14 @@ public final class Solver_ssa_nrm_space {
         List<double[]> outspaceRows = new ArrayList<double[]>();
         List<ArrayDeque<Integer>[]> outspaceBuffers = new ArrayList<ArrayDeque<Integer>[]>();
         int[] ic = new int[stateCols.size()];
+        // Warmup discard (Solver_ssa_analyzer.ssaWarmupFrac): the first floor(warmupfrac*samples)
+        // sojourns enter no probability; options.config.warmupfrac is resolved by the analyzer.
+        final int first = Math.min(Solver_ssa_nrm.ssaNrmWarmup(options, samples), Math.max(0, stateCols.size() - 1));
         for (int i = 0; i < stateCols.size(); i++) {
+            if (i < first) {
+                ic[i] = -1;
+                continue;
+            }
             double[] arr = stateCols.get(i);
             StringBuilder sb = new StringBuilder();
             for (int j = 0; j < arr.length; j++) {
@@ -302,7 +309,7 @@ public final class Solver_ssa_nrm_space {
         }
 
         double[] timeAccum = new double[outspaceRows.size()];
-        for (int i = 0; i < ic.length; i++) timeAccum[ic[i]] += dt[i];
+        for (int i = first; i < ic.length; i++) timeAccum[ic[i]] += dt[i];
         double total = 0.0;
         for (double v : timeAccum) total += v;
         Matrix pi = new Matrix(1, timeAccum.length);

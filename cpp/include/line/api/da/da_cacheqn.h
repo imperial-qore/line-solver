@@ -33,12 +33,14 @@
 
 #include "line/api/cache/cache_mva.h"
 #include "line/api/cache/cache_prob_erec.h"
+#include "line/api/cache/cache_ttl_hlru.h"
 #include "line/api/cache/cache_ttl_lrua.h"
 #include "line/api/cache/cache_miss_fpi.h"
 #include "line/api/da/da_cache_isolate.h"
 #include "line/api/da/da_fpi.h"
 #include "line/lang/qn/network_struct.h"
 #include "line/solvers/mva/mva_types.h"
+#include "line/util/error.h"
 #include "line/util/matrix.h"
 
 namespace line {
@@ -52,6 +54,8 @@ struct CacheqnInfo {
     std::vector<std::vector<Matrix<T> > > lambda_cache;///< per cache: (u) of n x (h+1)
     std::vector<std::vector<std::vector<Matrix<T> > > > Rcost;
     std::vector<lang::ReplacementStrategy> strat;
+    std::vector<std::vector<int> > itemsize;           ///< per cache, EMPTY without item sizes
+    std::vector<std::vector<int> > costcap;            ///< per cache, EMPTY without cost caps
 };
 
 template <class T>
@@ -90,14 +94,15 @@ std::vector<Matrix<T> > da_cacheqn_itemprob(const CacheqnInfo<T>& info) {
             for (std::size_t l = 0; l < hi; ++l)
                 mT[l] = num_traits<T>::from_int(info.itemcap[ci][l]);
             out[ci] = cache::cache_ttl_lrua(
-                info.lambda_cache[ci][0], info.Rcost[ci][0], mT,
+                info.lambda_cache[ci], info.Rcost[ci], mT,
                 num_traits<T>::from_double(lang::GlobalConstants::FineTol));
         } else if (ni > 10) {
             out[ci] = Matrix<T>(ni, hi + 1,
                                 num_traits<T>::from_double(
                                     std::numeric_limits<double>::quiet_NaN()));
         } else {
-            out[ci] = cache::cache_prob_erec(info.gamma[ci], info.itemcap[ci]);
+            out[ci] = cache::cache_prob_erec(info.gamma[ci], info.itemcap[ci], info.itemsize[ci],
+                                             info.costcap[ci]);
         }
     }
     return out;
@@ -136,7 +141,8 @@ CacheqnResult<T> da_cacheqn(qn::NetworkStruct<T> sn, bool exact, const mva::MvaO
                             const std::function<std::vector<T>(const Matrix<T>&,
                                                                const std::vector<int>&,
                                                                const std::vector<Matrix<T> >&,
-                                                               const qn::CacheParam<T>&)>&
+                                                               const qn::CacheParam<T>&,
+                                                               const std::vector<int>&)>&
                                 missfun = nullptr) {
     const T zero = num_traits<T>::from_int(0), one = num_traits<T>::from_int(1);
     const std::size_t I = sn.nodes.size(), K = sn.nclasses;
@@ -145,6 +151,26 @@ CacheqnResult<T> da_cacheqn(qn::NetworkStruct<T> sn, bool exact, const mva::MvaO
     for (std::size_t nd = 0; nd < I; ++nd)
         if (sn.nodes[nd].nodetype == qn::NodeType::Cache) caches.push_back(nd);
     const std::size_t ncaches = caches.size();
+
+    // The fixed point isolates each cache under Poisson reads; a cache fed by another cache's hit/miss
+    // classes sees the upstream miss stream, which that isolation does not model.
+    for (std::size_t a : caches) {
+        const qn::CacheParam<T>& ca = sn.nodeparam.at(a + 1);
+        for (std::size_t b : caches) {
+            if (a == b) continue;
+            for (std::size_t r = 0; r < ca.hitclass.size(); ++r) {
+                const std::size_t outs[2] = {ca.hitclass[r], r < ca.missclass.size() ? ca.missclass[r] : 0};
+                for (std::size_t o : outs) {
+                    if (o == 0) continue;  // 1-based, 0 = none
+                    for (std::size_t s = 0; s < K; ++s)
+                        if (sn.rtnodes(a * K + (o - 1), b * K + s) > zero)
+                            throw UnsupportedError(ErrorKind{"Cache"},
+                                "The cache fixed point does not support a cache network in which cache " +
+                                sn.nodes[a].name + " feeds cache " + sn.nodes[b].name + "; use CTMC, SSA or LDES.");
+                }
+            }
+        }
+    }
 
     // connmatrix from the ORIGINAL node routing, before the cache rows are
     // rewritten: node ind connects to jnd if any class routes ind -> jnd.
@@ -165,6 +191,8 @@ CacheqnResult<T> da_cacheqn(qn::NetworkStruct<T> sn, bool exact, const mva::MvaO
     outr.info.lambda_cache.resize(ncaches);
     outr.info.Rcost.resize(ncaches);
     outr.info.strat.resize(ncaches);
+    outr.info.itemsize.resize(ncaches);
+    outr.info.costcap.resize(ncaches);
 
     // seed cache arrival rates and relabel the caches as class switches
     std::vector<T> lambda0(K, zero);
@@ -203,13 +231,20 @@ CacheqnResult<T> da_cacheqn(qn::NetworkStruct<T> sn, bool exact, const mva::MvaO
             outr.info.lambda_cache[ci] = iso.lambda_cache;
             outr.info.Rcost[ci] = iso.Rcost;
             outr.info.strat[ci] = ch.replacestrat;
+            outr.info.itemsize[ci] = ch.itemsize;
+            outr.info.costcap[ci] = ch.costcap;
 
             // per-class miss rate of the isolated cache
             std::vector<T> missrate(K, zero);
             if (missfun) {
-                const std::vector<T> mr = missfun(iso.gamma, ch.itemcap, iso.lambda_cache, ch);
+                const std::vector<T> mr = missfun(iso.gamma, ch.itemcap, iso.lambda_cache, ch, iso.parent);
                 for (std::size_t v = 0; v < mr.size() && v < K; ++v) missrate[v] = mr[v];
             } else if (exact) {
+                // cache_mva is the exact law of RR/FIFO only, as in solver_mva_cache_analyzer
+                if (ch.replacestrat != lang::ReplacementStrategy::RR &&
+                    ch.replacestrat != lang::ReplacementStrategy::FIFO)
+                    throw UnsupportedError(ErrorKind{"Cache"},
+                        "MVA does not support exact solution of the specified cache replacement policy.");
                 const cache::CacheMvaResult<T> cm = cache::cache_mva(iso.gamma, ch.itemcap);
                 const std::size_t n = cm.pij.rows(), h = cm.pij.cols();
                 std::vector<T> pmiss(n, zero);
@@ -231,9 +266,34 @@ CacheqnResult<T> da_cacheqn(qn::NetworkStruct<T> sn, bool exact, const mva::MvaO
                 Matrix<T> lam_un(u, n, zero);
                 for (std::size_t v = 0; v < u; ++v)
                     for (std::size_t k = 0; k < n; ++k) lam_un(v, k) = iso.lambda_cache[v](k, 0);
-                const cache::CacheMissResult<T> mr =
-                    cache::cache_miss_fpi(iso.gamma, ch.itemcap, lam_un);
-                for (std::size_t v = 0; v < mr.MU.size() && v < K; ++v) missrate[v] = mr.MU[v];
+                if (ch.replacestrat == lang::ReplacementStrategy::RR ||
+                    ch.replacestrat == lang::ReplacementStrategy::FIFO) {
+                    const cache::CacheMissResult<T> mr =
+                        cache::cache_miss_fpi(iso.gamma, ch.itemcap, lam_un);
+                    for (std::size_t v = 0; v < mr.MU.size() && v < K; ++v) missrate[v] = mr.MU[v];
+                } else {
+                    // LRU and h-LRU take the TTL approximations of solver_mva_cache_analyzer
+                    Matrix<T> pij;
+                    if (ch.replacestrat == lang::ReplacementStrategy::LRU) {
+                        std::vector<T> mT(ch.itemcap.size());
+                        for (std::size_t l = 0; l < ch.itemcap.size(); ++l)
+                            mT[l] = num_traits<T>::from_int(ch.itemcap[l]);
+                        pij = cache::cache_ttl_lrua(
+                            iso.lambda_cache, iso.Rcost, mT,
+                            num_traits<T>::from_double(lang::GlobalConstants::FineTol));
+                    } else if (ch.replacestrat == lang::ReplacementStrategy::HLRU) {
+                        pij = cache::cache_ttl_hlru(lam_un, ch.itemcap);
+                    } else {
+                        throw UnsupportedError(ErrorKind{"Cache"},
+                            "MVA does not support approximate solution of the specified cache replacement policy.");
+                    }
+                    for (std::size_t v = 0; v < u && v < K; ++v) {
+                        T acc = zero;
+                        for (std::size_t k = 0; k < n; ++k)
+                            acc = T(acc + lam_un(v, k) * pij(k, 0));
+                        missrate[v] = acc;
+                    }
+                }
             }
 
             for (std::size_t r = 0; r < K; ++r) {

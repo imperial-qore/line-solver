@@ -186,7 +186,7 @@ Map<T> map_hyperexp(const T& mean, const T& scv, const T& p_in) {
         }
         p /= num_traits<T>::from_int(10);
     }
-    throw NumericError("map_hyperexp: no feasible two-phase fit for this (mean, scv)");
+    throw NumericError(ErrorKind{"Infeasible"}, "map_hyperexp: no feasible two-phase fit for this (mean, scv)");
 }
 
 /** map_hyperexp with the MATLAB default branching probability p = 0.99. */
@@ -562,10 +562,9 @@ bool map_checkfeasible(const Map<T>& m, const T& tol) {
  * passes, and reports feasible iff that tightest passing tolerance is tighter
  * than `map_feastol` (1e-8). A MAP whose row sums are exact only to rounding is
  * therefore feasible to the reference and INFEASIBLE to a zero-tolerance test.
- *
- * This overload used to call the zero-tolerance form, which no assembled MAP
- * can pass in floating point: `map_block` was sent to its fallback on moment
- * sets MATLAB fits exactly, purely on the row sums' last bits.
+ * Do not route this overload to the zero-tolerance form: no assembled MAP
+ * passes it in floating point, and `map_block` would fall back on moment sets
+ * MATLAB fits exactly.
  */
 template <class T>
 bool map_isfeasible(const Map<T>& m) {

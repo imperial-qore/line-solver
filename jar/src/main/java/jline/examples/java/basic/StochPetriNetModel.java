@@ -970,6 +970,104 @@ public class StochPetriNetModel {
     }
 
     /**
+     * A fluid stochastic Petri net: an on-off source feeding a fluid buffer of capacity 2.
+     *
+     * <p>A single token toggles between Off and On: it switches on at rate a and
+     * off at rate b. While Off the buffer drains at c; while On it fills at
+     * r - c. The flow of each phase rides on the mode that runs during it.</p>
+     *
+     * @param a switch-on rate
+     * @param b switch-off rate
+     * @param r inflow rate while On
+     * @param c drain rate
+     * @return the on-off net with fluid place {@code Buf}
+     */
+    public static Network spn_fluid_onoff(double a, double b, double r, double c) {
+        Network model = new Network("spn_fluid_onoff");
+        Place Poff = new Place(model, "Off");
+        Place Pon = new Place(model, "On");
+        Place Buf = new Place(model, "Buf");
+        Buf.setFluid(true);
+        Buf.setFluidCapacity(2);
+        Transition Ton = new Transition(model, "Ton");
+        Transition Toff = new Transition(model, "Toff");
+        ClosedClass jc = new ClosedClass(model, "Source", 1, Poff, 0);
+
+        Mode m1 = Ton.addMode("switchOn");
+        Ton.setDistribution(m1, new Exp(a));
+        Ton.setEnablingConditions(m1, jc, Poff, 1);
+        Ton.setFiringOutcome(m1, jc, Pon, 1);
+        Ton.setFluidRate(m1, Buf, -c);        // runs while Off: the buffer drains
+
+        Mode m2 = Toff.addMode("switchOff");
+        Toff.setDistribution(m2, new Exp(b));
+        Toff.setEnablingConditions(m2, jc, Pon, 1);
+        Toff.setFiringOutcome(m2, jc, Poff, 1);
+        Toff.setFluidRate(m2, Buf, r - c);    // runs while On: the buffer fills
+
+        RoutingMatrix R = model.initRoutingMatrix();
+        R.set(jc, jc, Poff, Ton, 1.0);
+        R.set(jc, jc, Ton, Pon, 1.0);
+        R.set(jc, jc, Pon, Toff, 1.0);
+        R.set(jc, jc, Toff, Poff, 1.0);
+        model.link(R);
+        Poff.setState(Matrix.singleton(1));
+        Pon.setState(Matrix.singleton(0));
+        return model;
+    }
+
+    /**
+     * The on-off buffer with a level guard and an impulse.
+     *
+     * <p>The source may switch on only while the buffer holds at most 1, each
+     * switch-off dumps 0.2 into it, and it drains at 0.5 while Off: the guard
+     * binds, and the level settles at the threshold. The level starts at 3.</p>
+     *
+     * @return the guarded net with fluid place {@code Buf}
+     */
+    public static Network spn_fluid_guard() {
+        Network gmodel = new Network("spn_fluid_guard");
+        Place Goff = new Place(gmodel, "Off");
+        Place Gon = new Place(gmodel, "On");
+        Place Gbuf = new Place(gmodel, "Buf");
+        Gbuf.setFluid(true);
+        Gbuf.setFluidCapacity(5);
+        Gbuf.setFluidLevel(3);
+        Transition Gt1 = new Transition(gmodel, "Ton");
+        Transition Gt2 = new Transition(gmodel, "Toff");
+        ClosedClass gc = new ClosedClass(gmodel, "Source", 1, Goff, 0);
+
+        Mode g1 = Gt1.addMode("switchOn");
+        Gt1.setDistribution(g1, new Exp(1));
+        Gt1.setEnablingConditions(g1, gc, Goff, 1);
+        Gt1.setFiringOutcome(g1, gc, Gon, 1);
+        Gt1.setFluidGuard(g1, Gbuf, "<=", 1);
+        Mode g0 = Gt1.addMode("idle");             // carries the drain, unguarded
+        Gt1.setDistribution(g0, new Exp(1));
+        Gt1.setEnablingConditions(g0, gc, Goff, 1);
+        Gt1.setFiringOutcome(g0, gc, Goff, 1);
+        Gt1.setFluidRate(g0, Gbuf, -0.5);
+
+        Mode g2 = Gt2.addMode("switchOff");
+        Gt2.setDistribution(g2, new Exp(2));
+        Gt2.setEnablingConditions(g2, gc, Gon, 1);
+        Gt2.setFiringOutcome(g2, gc, Goff, 1);
+        Gt2.setFluidRate(g2, Gbuf, 2.5);
+        Gt2.setFluidImpulse(g2, Gbuf, 0.2);
+
+        RoutingMatrix Rg = gmodel.initRoutingMatrix();
+        Rg.set(gc, gc, Goff, Gt1, 1.0);
+        Rg.set(gc, gc, Gt1, Gon, 1.0);
+        Rg.set(gc, gc, Gt1, Goff, 1.0);
+        Rg.set(gc, gc, Gon, Gt2, 1.0);
+        Rg.set(gc, gc, Gt2, Goff, 1.0);
+        gmodel.link(Rg);
+        Goff.setState(Matrix.singleton(1));
+        Gon.setState(Matrix.singleton(0));
+        return gmodel;
+    }
+
+    /**
      * An M/M/1 queue written as an OPEN Petri net: a Source Exp(lambda) feeds
      * place P1, whose tokens drain through a single-server Transition Exp(mu)
      * to a Sink.

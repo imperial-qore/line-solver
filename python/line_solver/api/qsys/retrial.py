@@ -25,6 +25,8 @@ import numpy as np
 from typing import Dict, List, Tuple, Optional, Any
 from dataclasses import dataclass
 from enum import Enum
+from line_solver.api.io.errors import LineUnsupportedError, LineUnsupportedValueError
+from line_solver.api.mam.map_analysis import map_lambda
 
 
 class QueueType(Enum):
@@ -80,7 +82,7 @@ class BmapMatrix:
         try:
             eigvals = np.linalg.eigvals(-D_sum)
             return np.max(np.real(eigvals)) if len(eigvals) > 0 else 0.0
-        except:
+        except np.linalg.LinAlgError:
             return 0.0
 
     @property
@@ -96,7 +98,7 @@ class BmapMatrix:
                 D_sum = D_sum + D
             # Arrival rate approximation
             return np.sum(inv_D0 @ D_sum)
-        except:
+        except np.linalg.LinAlgError:  # singular D0
             return self.arrival_rate
 
 
@@ -139,7 +141,7 @@ class PhDistribution:
             S_inv = np.linalg.inv(self.S)
             e = np.ones(self.num_phases)
             return -np.dot(self.beta, S_inv) @ e
-        except:
+        except np.linalg.LinAlgError:  # singular S
             return 1.0  # Fallback
 
     @property
@@ -153,7 +155,7 @@ class PhDistribution:
             S_inv = np.linalg.inv(self.S)
             e = np.ones(self.num_phases)
             return 2 * np.dot(self.beta, S_inv) @ (S_inv @ e)
-        except:
+        except np.linalg.LinAlgError:  # singular S
             mean = self.mean
             return mean ** 2  # Fallback: assume deterministic
 
@@ -297,7 +299,7 @@ class RetrialQueueAnalyzer:
     """
     Framework for analyzing BMAP/PH/N/N retrial queues.
 
-    This class provides the foundation for future full solver implementation,
+    Provides the foundation for future full solver implementation,
     including topology detection, parameter extraction, and QBD setup.
 
     Example::
@@ -698,7 +700,7 @@ class RetrialQueueAnalyzer:
         # Solve QBD using matrix-geometric method
         try:
             pi, R, converged, iterations, error = self._solve_qbd_matrix_geometric(qbd)
-        except Exception:
+        except np.linalg.LinAlgError:  # singular QBD blocks: reported as converged=False, error=inf
             return RetrialQueueResult(
                 queue_type=queue_type,
                 L_orbit=0.0,
@@ -1101,9 +1103,9 @@ def _validate_retrial_inputs(D, beta, S, N, alpha, gamma, p, R):
             raise ValueError(f'BMAP matrix D{{{k + 1}}} must be a {V}x{V} '
                              f'numeric matrix.')
         if not np.all(np.isfinite(Dk)):
-            raise ValueError(
+            raise LineUnsupportedValueError(
                 f'BMAP matrix D{{{k + 1}}} contains NaN or Inf entries. The '
-                f'arrival process is disabled or not phase-type representable.')
+                f'arrival process is disabled or not phase-type representable.', error_id='LINE:unsupported:NonMarkovian')
         if k >= 1 and np.any(Dk < -fine_tol):
             raise ValueError(f'BMAP arrival matrix D{{{k + 1}}} must be '
                              f'non-negative.')
@@ -1121,9 +1123,9 @@ def _validate_retrial_inputs(D, beta, S, N, alpha, gamma, p, R):
 
     beta_arr = np.asarray(beta, dtype=float).flatten()
     if beta_arr.size == 0 or not np.all(np.isfinite(beta_arr)):
-        raise ValueError(
+        raise LineUnsupportedValueError(
             'Phase-type service vector beta is empty or contains NaN/Inf. The '
-            'service distribution is disabled or not phase-type representable.')
+            'service distribution is disabled or not phase-type representable.', error_id='LINE:unsupported:NonMarkovian')
 
     S_arr = np.asarray(S, dtype=float)
     M = S_arr.shape[0] if S_arr.ndim == 2 else 0
@@ -1131,9 +1133,9 @@ def _validate_retrial_inputs(D, beta, S, N, alpha, gamma, p, R):
         raise ValueError(f'Phase-type service subgenerator S must be square and '
                          f'conformant with beta ({beta_arr.size} phases).')
     if not np.all(np.isfinite(S_arr)):
-        raise ValueError(
+        raise LineUnsupportedValueError(
             'Phase-type service subgenerator S contains NaN or Inf entries. The '
-            'service distribution is disabled or not phase-type representable.')
+            'service distribution is disabled or not phase-type representable.', error_id='LINE:unsupported:NonMarkovian')
     if np.any(np.diag(S_arr) >= 0):
         raise ValueError('Phase-type service subgenerator S must have strictly '
                          'negative diagonal entries.')
@@ -1700,12 +1702,8 @@ def qsys_is_retrial(sn: Any) -> Tuple[bool, RetrialInfo]:
     ret_info = RetrialInfo(is_retrial=False)
 
     # Check if model is open
-    try:
-        if not sn_is_open_model(sn):
-            ret_info.error_msg = 'BMAP/PH/N/N retrial solver requires open queueing model.'
-            return False, ret_info
-    except:
-        ret_info.error_msg = 'Could not determine if model is open.'
+    if not sn_is_open_model(sn):
+        ret_info.error_msg = 'BMAP/PH/N/N retrial solver requires open queueing model.'
         return False, ret_info
 
     # Check for single class (current limitation)
@@ -1742,16 +1740,11 @@ def qsys_is_retrial(sn: Any) -> Tuple[bool, RetrialInfo]:
         if hasattr(sn, 'droprule') and sn.droprule is not None:
             droprule = sn.droprule[ist, :] if sn.droprule.ndim > 1 else sn.droprule
             # Check for RETRIAL or RETRIAL_WITH_LIMIT drop strategy
-            has_retrial = False
-            try:
-                has_retrial = any(
-                    dr == DropStrategy.RETRIAL or dr == DropStrategy.RETRIAL_WITH_LIMIT
-                    for dr in droprule
-                )
-            except:
-                # If DropStrategy comparison fails, try numeric comparison
-                # (MATLAB ids: RETRIAL=5, RETRIAL_WITH_LIMIT=6)
-                has_retrial = any(dr in [5, 6] for dr in droprule)
+            # DropStrategy is an IntEnum, so this also matches the raw ids sn.droprule stores
+            has_retrial = any(
+                dr == DropStrategy.RETRIAL or dr == DropStrategy.RETRIAL_WITH_LIMIT
+                for dr in droprule
+            )
 
             if has_retrial:
                 retrial_station = ist
@@ -1759,6 +1752,31 @@ def qsys_is_retrial(sn: Any) -> Tuple[bool, RetrialInfo]:
 
     if retrial_station is None:
         ret_info.error_msg = 'No retrial drop strategy configured on bufferless queue.'
+        return False, ret_info
+
+    # The BMAP/PH/N/N analysis of Dudin et al. takes an EXPONENTIAL retrial
+    # delay and orbit abandonment (one rate each) and an unlimited number of
+    # attempts; anything else is a different model, not an approximation of it.
+    # Mirrors MATLAB qsys_is_retrial.
+    r0 = 0
+    rproc = getattr(sn, 'retrialProc', None)
+    if rproc is not None and retrial_station < len(rproc) and rproc[retrial_station][r0] is not None:
+        from ...constants import ProcessType as _PT
+        rtype = getattr(sn, 'retrialType', None)
+        if rtype is not None and int(np.asarray(rtype)[retrial_station, r0]) != int(_PT.EXP.value):
+            ret_info.error_msg = ('BMAP/PH/N/N retrial solver requires an exponential retrial delay; '
+                                  'use SolverLDES for a non-exponential one.')
+            return False, ret_info
+        rmax = getattr(sn, 'retrialMaxAttempts', None)
+        if rmax is not None and int(np.asarray(rmax)[retrial_station, r0]) >= 0:
+            ret_info.error_msg = ('BMAP/PH/N/N retrial solver supports only unlimited retrial attempts '
+                                  '(maxAttempts=-1); use SolverLDES for a finite cap.')
+            return False, ret_info
+    oimp = getattr(sn, 'orbitImpatience', None)
+    if oimp is not None and retrial_station < len(oimp) and oimp[retrial_station][r0] is not None \
+            and np.asarray(oimp[retrial_station][r0][0]).size > 1:
+        ret_info.error_msg = ('BMAP/PH/N/N retrial solver requires an exponential orbit impatience; '
+                              'use SolverLDES for a non-exponential one.')
         return False, ret_info
 
     ret_info.station_idx = retrial_station
@@ -1886,12 +1904,8 @@ def detect_reneging_topology(sn: Any) -> Tuple[bool, RenegingInfo]:
     info = RenegingInfo(is_reneging=False)
 
     # Check open model
-    try:
-        if not sn_is_open_model(sn):
-            info.error_msg = 'MAPMsG requires open queueing model.'
-            return False, info
-    except Exception:
-        info.error_msg = 'Could not determine if model is open.'
+    if not sn_is_open_model(sn):
+        info.error_msg = 'MAPMsG requires open queueing model.'
         return False, info
 
     # Check single class (current limitation)
@@ -1938,17 +1952,17 @@ def detect_reneging_topology(sn: Any) -> Tuple[bool, RenegingInfo]:
         info.error_msg = 'Queue does not have reneging configured.'
         return False, info
 
-    # Check patience distribution exists
-    if not hasattr(sn, 'patienceProc') or sn.patienceProc is None:
-        info.error_msg = 'No patience distribution found.'
-        return False, info
-    try:
-        pat_proc = sn.patienceProc[queue_idx, info.class_idx] if hasattr(sn.patienceProc, '__getitem__') else None
-        if pat_proc is None or (isinstance(pat_proc, (list, tuple)) and len(pat_proc) == 0):
+    # Check patience distribution exists. impatienceProc carries a Markovian (D0, D1) pair only; a declared
+    # law that is not Markovian is named, so the refusal says what to change (MATLAB mam_reneging_applicable).
+    pat_proc = _patience_proc(sn, queue_idx, info.class_idx)
+    if pat_proc is None or len(pat_proc) == 0:
+        dists = getattr(sn, 'impatienceDist', None)
+        pdist = dists[queue_idx][info.class_idx] if dists is not None else None
+        if pdist is not None:
+            info.error_msg = ('The patience of this class is %s, not a Markovian law (the patience must be a '
+                              'Markovian law: Exp, Erlang, HyperExp, Coxian, APH or PH).' % type(pdist).__name__)
+        else:
             info.error_msg = 'No patience distribution for this class.'
-            return False, info
-    except (IndexError, TypeError, KeyError):
-        info.error_msg = 'No patience distribution for this class.'
         return False, info
 
     # Check FCFS scheduling
@@ -2013,20 +2027,41 @@ def has_reneging_patience(sn: Any) -> bool:
 
     if not hasattr(sn, 'impatienceClass') or sn.impatienceClass is None:
         return False
-    if not hasattr(sn, 'patienceProc') or sn.patienceProc is None:
-        return False
 
     for ist in range(sn.nstations):
         for r in range(sn.nclasses):
-            try:
-                if sn.impatienceClass[ist, r] == ImpatienceType.RENEGING:
-                    pat_proc = sn.patienceProc[ist, r] if hasattr(sn.patienceProc, '__getitem__') else None
-                    if pat_proc is not None:
-                        return True
-            except (IndexError, TypeError, KeyError):
-                continue
+            if sn.impatienceClass[ist, r] == ImpatienceType.RENEGING and _patience_proc(sn, ist, r) is not None:
+                return True
 
     return False
+
+
+def declares_reneging(sn: Any) -> bool:
+    """True when some station-class pair declares RENEGING, with or without a patience law the MAP/M/s+G
+    analyzer can read (MATLAB mam_declares_reneging, JAR Solver_mam_reneging.declaresReneging).
+
+    The gates and the dispatch must ask THIS, not has_reneging_patience: a Det or Gamma patience carries no
+    (D0, D1) pair, and read off the presence test alone such a model would fall through to dec.source and be
+    solved with the patience ignored. detect_reneging_topology then refuses it, naming the law.
+    """
+    from ...lang.base import ImpatienceType
+    cls = getattr(sn, 'impatienceClass', None)
+    if cls is None:
+        return False
+    return bool(np.any(np.asarray(cls) == int(ImpatienceType.RENEGING)))
+
+
+def _patience_proc(sn: Any, ist: int, r: int):
+    """The (D0, D1) patience law at station ist, class r, or None.
+
+    Python's struct carries it as sn.impatienceProc[ist][r]; MATLAB has the same cell under the alias
+    sn.patienceProc, which these readers once asked for and never found, so every reneging model was
+    read as having no patience at all.
+    """
+    procs = getattr(sn, 'impatienceProc', None)
+    if procs is None:
+        return None
+    return procs[ist][r]
 
 
 def extract_bmap_matrices(proc: Any) -> Optional[List[np.ndarray]]:
@@ -2157,7 +2192,7 @@ def convert_patience_to_regimes(
 
     Args:
         patience_proc: Patience distribution from sn.patienceProc[station, class]
-        options: Dict with optional 'mapmsg_quantization' key (default 11)
+        options: Dict with optional 'mapmsg_quantization' key (default 81)
 
     Returns:
         Tuple of (boundary_levels, ga, quantization) where:
@@ -2168,35 +2203,48 @@ def convert_patience_to_regimes(
     References:
         Original MATLAB: matlab/src/solvers/MAM/solver_mam_retrial.m (convertPatienceToRegimes)
     """
+    from line_solver.api.mam.map_analysis import map_cdf
     if options is None:
         options = {}
 
-    quantization = options.get('mapmsg_quantization', 11)
+    quantization = int(options.get('mapmsg_quantization', 81))
+    D0 = np.atleast_2d(np.asarray(patience_proc[0], dtype=float))
+    D1 = np.atleast_2d(np.asarray(patience_proc[1], dtype=float))
 
-    # Extract patience rate from the distribution
-    # For exponential patience Exp(gamma): patienceProc = {-gamma, gamma}
-    gamma = 0.1  # default
-    if isinstance(patience_proc, (list, tuple)) and len(patience_proc) >= 2:
-        D0 = np.atleast_2d(patience_proc[0])
-        gamma = -float(D0[0, 0])
-    elif isinstance(patience_proc, dict):
-        gamma = patience_proc.get('rate', 0.1)
+    # The regimes span [0, T], T the 1 - 1e-4 quantile of the patience, so the grid follows the patience scale.
+    horizon = _patience_horizon(D0, D1)
+    boundary_levels = np.linspace(0.0, horizon, quantization)
 
-    # Generate boundary levels and abandonment probabilities
-    max_time = 10.0
-    boundary_levels = np.linspace(0, max_time, quantization)
-
-    # Compute abandonment probability at each boundary
-    # ga(k) = F(BoundaryLevels(k)) for piecewise constant approximation
-    ga = np.zeros(quantization + 1)
-    ga[0] = 0.0  # No abandonment at time 0
-    for k in range(quantization):
-        midpoint = (boundary_levels[k] + boundary_levels[min(k + 1, quantization - 1)]) / 2
-        if k == 0:
-            midpoint = boundary_levels[k] / 2
-        ga[k + 1] = 1.0 - np.exp(-gamma * midpoint)
-
+    # ga[k] is the patience CDF on regime k, read at its midpoint; the last regime [T, inf) is read at T.
+    # Index 0 is the boundary level y = 0, where nobody abandons.
+    reps = _regime_representatives(boundary_levels)
+    ga = np.concatenate([[0.0], map_cdf(D0, D1, reps)])
     return boundary_levels, ga, quantization
+
+
+def _patience_horizon(D0: np.ndarray, D1: np.ndarray, tail: float = 1e-4) -> float:
+    """Smallest T = mean * 1.25^k with P(patience > T) <= tail."""
+    from line_solver.api.mam.map_analysis import map_cdf, map_mean
+    horizon = float(map_mean(D0, D1))
+    while map_cdf(D0, D1, np.array([horizon]))[0] < 1.0 - tail:
+        horizon *= 1.25
+    return horizon
+
+
+def _regime_representatives(boundary_levels: np.ndarray) -> np.ndarray:
+    """Virtual wait standing for each regime: the midpoints of [B_k, B_k+1], then T for the tail [T, inf)."""
+    B = np.asarray(boundary_levels, dtype=float)
+    return np.append((B[:-1] + B[1:]) / 2.0, B[-1])
+
+
+def _patience_mean_min(D0: np.ndarray, D1: np.ndarray, v: np.ndarray) -> np.ndarray:
+    """E[min(v, P)] = alpha (-S)^-1 (I - expm(S v)) e for a phase-type patience P = (alpha, S = D0)."""
+    from scipy.linalg import expm
+    from line_solver.api.mam.map_analysis import map_pie
+    alpha = np.asarray(map_pie(D0, D1), dtype=float).reshape(1, -1)
+    e = np.ones((D0.shape[0], 1))
+    invS = np.linalg.inv(-D0)
+    return np.array([(alpha @ invS @ (np.eye(D0.shape[0]) - expm(D0 * x)) @ e).item() for x in np.ravel(v)])
 
 
 def solver_mam_retrial(sn: Any, options: Optional[Dict] = None) -> Tuple[
@@ -2216,7 +2264,7 @@ def solver_mam_retrial(sn: Any, options: Optional[Dict] = None) -> Tuple[
 
             'tol': Convergence tolerance (default 1e-10)
             'verbose': Print progress messages (default False)
-            'config': Dict with 'mapmsg_quantization' (default 11),
+            'config': Dict with 'mapmsg_quantization' (default 81),
                 'orbit_maxlevel' (fixed orbit truncation level; default None,
                 meaning the engine chooses it adaptively) and 'orbit_tailtol'
                 (relative orbit-truncation error target, default 1e-6)
@@ -2374,7 +2422,8 @@ def solver_mam_retrial(sn: Any, options: Optional[Dict] = None) -> Tuple[
             pass
 
     tol = options.get('tol', 1e-10)
-    verbose = options.get('verbose', False)
+    verbose = options.get('verbose', 0)
+    verbose = (verbose.value if hasattr(verbose, 'value') else int(verbose)) >= 2  # trace at DEBUG only
 
     # Build arrival_matrix dict for qsys_bmapphnn_retrial
     arrival_matrix = {}
@@ -2450,11 +2499,11 @@ def _assert_markovian(sn: Any, ist: int, r: int, role: str) -> None:
                 f"The {role} process of class '{class_name}' at station "
                 f"'{station_name}' has inconsistent (D0,D1) block dimensions.")
         if not np.all(np.isfinite(De)):
-            raise ValueError(
+            raise LineUnsupportedValueError(
                 f"The {role} process of class '{class_name}' at station "
                 f"'{station_name}' contains NaN or Inf entries: the class is "
                 f"disabled at this station or the distribution has no Markovian "
-                f"representation.")
+                f"representation.", error_id='LINE:unsupported:NonMarkovian')
 
 
 def _warn_if_approximated(sn: Any, ist: int, r: int) -> None:
@@ -2558,7 +2607,7 @@ def _solve_reneging(
     SERVERSIZE = info.n_servers
 
     # Extract patience distribution and convert to regimes
-    patience_proc = sn.patienceProc[queue_idx, class_idx] if hasattr(sn.patienceProc, '__getitem__') else sn.patienceProc[queue_idx][class_idx]
+    patience_proc = _patience_proc(sn, queue_idx, class_idx)
     config = options.get('config', {}) if isinstance(options, dict) else {}
     boundary_levels, ga, QUANTIZATION = convert_patience_to_regimes(patience_proc, config)
 
@@ -2625,99 +2674,68 @@ def _solve_reneging(
         B.pop(0)
     B.append(10000000.0)
 
-    # see _kb/03-api-layer.md for rationale
-    try:
-        coefficients, boundaries, Lzeromulti, Lnegmulti, Lposmulti, Anegmulti, Aposmulti = \
-            _mrmfq_solver(Qy, Qybounds, ydriftregimes, ydriftbounds, B)
+    coefficients, boundaries, Lzeromulti, Lnegmulti, Lposmulti, Anegmulti, Aposmulti = \
+        _mrmfq_solver(Qy, Qybounds, ydriftregimes, ydriftbounds, B)
 
-        # Compute steady-state results following MAPMsGCompiler.m
-        zeromass = boundaries[0]
+    # Compute steady-state results following MAPMsGCompiler.m
+    zeromass = boundaries[0]
 
-        # Compute integrals for each regime
-        integral = np.zeros((QUANTIZATION, len(zeromass)))
-        waitintegral = np.zeros((QUANTIZATION, len(zeromass)))
-        abandonintegral = np.zeros((QUANTIZATION, len(zeromass)))
+    # Each regime stands at one virtual wait v_d (_regime_representatives); B[-1] = 1e7 is only the
+    # solver's open end, so the tail regime stands at T rather than at the midpoint 5e6.
+    pat_D0 = np.atleast_2d(np.asarray(patience_proc[0], dtype=float))
+    pat_D1 = np.atleast_2d(np.asarray(patience_proc[1], dtype=float))
+    vrep = _regime_representatives(boundary_levels)
+    mean_min = _patience_mean_min(pat_D0, pat_D1, vrep)
 
-        for d_idx in range(QUANTIZATION):
-            if d_idx == 0:
-                prev_B = 0.0
-            else:
-                prev_B = B[d_idx - 1]
+    integral = np.zeros((QUANTIZATION, len(zeromass)))
+    queuedintegral = np.zeros((QUANTIZATION, len(zeromass)))
+    abandonintegral = np.zeros((QUANTIZATION, len(zeromass)))
 
-            Lz = Lzeromulti[d_idx]
-            Ln = Lnegmulti[d_idx]
-            Lp = Lposmulti[d_idx]
-            An = Anegmulti[d_idx]
-            Ap = Aposmulti[d_idx]
-            coef = coefficients[d_idx]
-
-            delta_B = B[d_idx] - prev_B
-
-            integrand = np.concatenate([
-                Lz * delta_B,
-                np.linalg.solve(An, expm(An * delta_B) - np.eye(An.shape[0])) @ Ln,
-                np.linalg.solve(Ap, np.eye(Ap.shape[0]) - expm(-Ap * delta_B)) @ Lp,
-            ])
-
-            integral[d_idx, :] = coef @ integrand
-            waitintegral[d_idx, :] = ((B[d_idx] + prev_B) / 2) * (1 - ga[d_idx + 1]) * coef @ integrand
-            abandonintegral[d_idx, :] = ga[d_idx + 1] * coef @ integrand
-
-        # Map integrals to arrival rates
-        normalization = SERVERSIZE * MAPSIZE
-        IntegralMapped = np.zeros_like(integral)
-        AbandonIntegralMapped = np.zeros_like(integral)
-        WaitIntegralMapped = np.zeros_like(integral)
-        ZeroMassMapped = np.zeros(len(zeromass))
-
-        for r in range(len(zeromass)):
-            lmap_idx = r % MAPSIZE
-            IntegralMapped[:, r] = integral[:, r] * lmap[lmap_idx, 0]
-            AbandonIntegralMapped[:, r] = abandonintegral[:, r] * lmap[lmap_idx, 0]
-            WaitIntegralMapped[:, r] = waitintegral[:, r] * lmap[lmap_idx, 0]
-            ZeroMassMapped[r] = zeromass[r] * lmap[lmap_idx, 0]
-
-        # Compute performance metrics
-        totalMass = np.sum(ZeroMassMapped) + np.sum(IntegralMapped[:, :normalization])
-        AbandonProb = np.sum(AbandonIntegralMapped[:, :normalization]) / totalMass
-        ExpectedWait = np.sum(WaitIntegralMapped[:, :normalization]) / (totalMass * (1 - AbandonProb))
-
-        # Compute arrival rate
-        lambda_arr = float(np.sum(lmap))
-
-        # Map to LINE output format
-        throughput = lambda_arr * (1 - AbandonProb)
-        TN[queue_idx, class_idx] = throughput
-        UN[queue_idx, class_idx] = throughput / (mu * SERVERSIZE)
-        RN[queue_idx, class_idx] = ExpectedWait + 1.0 / mu
-        QN[queue_idx, class_idx] = throughput * RN[queue_idx, class_idx]
-        XN[0, class_idx] = throughput
-        CN[0, class_idx] = RN[queue_idx, class_idx]
-        totiter = QUANTIZATION
-
-    except NotImplementedError:
-        # MRMFQ solver not available - use simplified Erlang-A approximation
-        lambda_arr = float(np.sum(lmap))
-
-        # Extract patience rate for Erlang-A approximation
-        patience_rate = ga[1] * 10.0 if ga[1] > 0 else 0.1  # rough estimate
-
-        # Erlang-A (M/M/s+M) approximation
-        rho = lambda_arr / (SERVERSIZE * mu)
-        if rho < 1:
-            # Stable system: approximate via modified Erlang-C
-            throughput = lambda_arr * min(1.0, 1.0 / (1.0 + patience_rate / (SERVERSIZE * mu)))
+    for d_idx in range(QUANTIZATION):
+        if d_idx == 0:
+            prev_B = 0.0
         else:
-            # Overloaded: most excess customers abandon
-            throughput = SERVERSIZE * mu
+            prev_B = B[d_idx - 1]
 
-        TN[queue_idx, class_idx] = throughput
-        UN[queue_idx, class_idx] = throughput / (mu * SERVERSIZE)
-        RN[queue_idx, class_idx] = 1.0 / mu + (throughput / lambda_arr) / (SERVERSIZE * mu - throughput + 1e-10)
-        QN[queue_idx, class_idx] = throughput * RN[queue_idx, class_idx]
-        XN[0, class_idx] = throughput
-        CN[0, class_idx] = RN[queue_idx, class_idx]
-        totiter = QUANTIZATION
+        Lz = Lzeromulti[d_idx]
+        Ln = Lnegmulti[d_idx]
+        Lp = Lposmulti[d_idx]
+        An = Anegmulti[d_idx]
+        Ap = Aposmulti[d_idx]
+        coef = coefficients[d_idx]
+
+        delta_B = B[d_idx] - prev_B
+
+        integrand = np.concatenate([
+            Lz * delta_B,
+            np.linalg.solve(An, expm(An * delta_B) - np.eye(An.shape[0])) @ Ln,
+            np.linalg.solve(Ap, np.eye(Ap.shape[0]) - expm(-Ap * delta_B)) @ Lp,
+        ])
+
+        integral[d_idx, :] = coef @ integrand
+        # an arrival that finds virtual wait v_d, served or abandoning, waits min(v_d, P)
+        queuedintegral[d_idx, :] = mean_min[d_idx] * coef @ integrand
+        abandonintegral[d_idx, :] = ga[d_idx + 1] * coef @ integrand
+
+    # Weight by the arrival rate of each MAP phase: the masses become arrival-epoch probabilities
+    normalization = SERVERSIZE * MAPSIZE
+    phase_rate = np.array([lmap[r % MAPSIZE, 0] for r in range(len(zeromass))])
+    totalMass = np.sum(zeromass * phase_rate) + np.sum((integral * phase_rate)[:, :normalization])
+    AbandonProb = np.sum((abandonintegral * phase_rate)[:, :normalization]) / totalMass
+    ExpectedQueued = np.sum((queuedintegral * phase_rate)[:, :normalization]) / totalMass
+
+    lambda_arr = float(map_lambda(C, D_arr))  # pi*D1*e; np.sum(lmap) adds the per-phase rates
+
+    # Abandoning customers occupy the waiting room too, so QLen = busy servers + lambda * E[min(V, P)]
+    # (Little on the waiting room) and RespT = QLen / Tput, as SolverCTMC reports a reneging station.
+    throughput = lambda_arr * (1 - AbandonProb)
+    TN[queue_idx, class_idx] = throughput
+    UN[queue_idx, class_idx] = throughput / (mu * SERVERSIZE)
+    QN[queue_idx, class_idx] = throughput / mu + lambda_arr * ExpectedQueued
+    RN[queue_idx, class_idx] = QN[queue_idx, class_idx] / throughput
+    XN[0, class_idx] = throughput
+    CN[0, class_idx] = RN[queue_idx, class_idx]
+    totiter = QUANTIZATION
 
     return QN, UN, RN, TN, CN, XN, totiter
 

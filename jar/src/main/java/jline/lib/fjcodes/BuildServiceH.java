@@ -14,7 +14,7 @@ public final class BuildServiceH {
     /**
      * Build service representation for a 2-node FJ job.
      *
-     * This function constructs the Phase-Type (PH) representation for the service
+     * Constructs the Phase-Type (PH) representation for the service
      * time of a 2-node Fork-Join job, which is the maximum of two independent
      * service times.
      *

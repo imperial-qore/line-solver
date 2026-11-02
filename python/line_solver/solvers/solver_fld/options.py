@@ -107,7 +107,7 @@ class SolverFLDOptions:
         Smaller values increase accuracy but runtime.
         Recommended: 0.001-0.01 for diffusion method.
 
-    pstar : float or None, default=20.0
+    pstar : float or None, default=None (no p-norm smoothing)
         P-norm smoothing parameter for matrix method.
         Set to a positive value to enable p-norm smoothing:
         min(1, c/x) ≈ ghat(x, c, p).

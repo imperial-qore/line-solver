@@ -349,7 +349,7 @@ GeneralFluidSolution<T> mfq_general_solve(const Matrix<T>& Q, const Matrix<T>& R
         try {
             iQv00 = inverse(negQ00);
         } catch (const NumericError&) {
-            throw NumericError(
+            throw NumericError(ErrorKind{"Instability"},
                 "mfq_general_solve: the zero-drift states form a closed set, so the fluid can be "
                 "trapped at a constant level and the model has no stationary fluid law; the "
                 "MATLAB reference silently substitutes a pseudo-inverse here");
@@ -519,7 +519,7 @@ Matrix<T> mfq_transform_to_ones(const std::vector<T>& v) {
     for (std::size_t i = 0; i < m; ++i) {
         acc += cp[i];
         if (acc == zero)
-            throw NumericError("mfq_transform_to_ones: the closing vector sums to zero");
+            throw NumericError(ErrorKind{"Degenerate"}, "mfq_transform_to_ones: the closing vector sums to zero");
         for (std::size_t j = 0; j <= i; ++j) Bt(i, j) = one / acc;
     }
     // B = Bt * P, with P(i, ix(i)) = 1.

@@ -10,6 +10,7 @@ import jline.lang.constant.JoinStrategy;
 import jline.lang.constant.SchedStrategy;
 import jline.lang.constant.ReplacementStrategy;
 import jline.lang.layered.*;
+import jline.gen.MatlabRandom;
 import jline.gen.NetworkGenerator;
 import jline.gen.LayeredNetworkGenerator;
 import jline.util.matrix.Matrix;
@@ -18,12 +19,12 @@ import jline.examples.ExampleData;
 import jline.lang.nodes.*;
 import jline.lang.processes.*;
 import jline.solvers.wrappers.jmt.JMT;
+import org.apache.commons.math3.random.MersenneTwister;
 import org.apache.commons.math3.util.FastMath;
 
 import javax.xml.parsers.ParserConfigurationException;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Random;
 
 import static jline.util.Maths.linSpace;
 
@@ -81,7 +82,7 @@ public class Gallery {
      * @return closed queueing network with M=2 stations, no delay
      */
     public static Network gallery_cqn() {
-        return gallery_cqn(2, false, 2300);
+        return gallery_cqn(2, false, 23000);
     }
 
     /**
@@ -91,7 +92,7 @@ public class Gallery {
      * @return closed queueing network with M stations, no delay
      */
     public static Network gallery_cqn(int M) {
-        return gallery_cqn(M, false, 2300);
+        return gallery_cqn(M, false, 23000);
     }
 
     /**
@@ -102,7 +103,7 @@ public class Gallery {
      * @return closed queueing network with M+1 stations if delay is used
      */
     public static Network gallery_cqn(int M, boolean useDelay) {
-        return gallery_cqn(M, useDelay, 2300);
+        return gallery_cqn(M, useDelay, 23000);
     }
 
     /**
@@ -111,7 +112,7 @@ public class Gallery {
      * Features:
      * - M PS queue stations with random service rates
      * - Optional additional delay station with fixed rate
-     * - Single closed class with random population (3 to 10*M+3 jobs)
+     * - Single closed class with random population (2 to M+2 jobs), drawn as in the MATLAB reference
      * - Serial routing through all stations
      * - Configurable random seed for reproducibility
      *
@@ -121,24 +122,24 @@ public class Gallery {
      * @return configured closed queueing network
      */
     public static Network gallery_cqn(int M, boolean useDelay, long seed) {
-        Network model = new Network("model");
+        Network model = new Network("Single-class CQN");
 
-        Random random = new Random();
-        random.setSeed(seed);
+        // rng(seed); rand of the MATLAB reference: MT19937 drawn through genrand_res53
+        MersenneTwister mt = new MersenneTwister((int) seed);
 
         ServiceStation[] station = useDelay ? new ServiceStation[M + 1] : new ServiceStation[M];
 
         for (int i = 0; i < M; i++) {
-            station[i] = new Queue(model, "Queue" + i, SchedStrategy.PS);
+            station[i] = new Queue(model, "Queue" + (i + 1), SchedStrategy.PS);
         }
 
         if (useDelay) {
             station[M] = new Delay(model, "Delay1");
         }
-        JobClass jobclass = new ClosedClass(model, "Class1", FastMath.round(random.nextDouble() * 10 * M + 3), station[0], 0);
+        JobClass jobclass = new ClosedClass(model, "Class1", FastMath.round(matlabRand(mt) * M + 2), station[0], 0);
 
         for (int i = 0; i < M; i++) {
-            station[i].setService(jobclass, Exp.fitMean(random.nextDouble() + i));
+            station[i].setService(jobclass, Exp.fitMean(matlabRand(mt) + i + 1));
         }
 
         if (useDelay) {
@@ -152,47 +153,53 @@ public class Gallery {
         return model;
     }
 
+    /** MATLAB's rand after rng(seed): MT19937 genrand_res53, so a seeded gallery model matches the reference bit for bit. */
+    private static double matlabRand(MersenneTwister mt) {
+        long a = mt.nextInt() >>> 5, b = mt.nextInt() >>> 6;
+        return (a * 67108864.0 + b) / 9007199254740992.0;
+    }
+
     public static Network gallery_cqn_multiclass() {
-        return gallery_cqn_multiclass(2, 2, false, 2300);
+        return gallery_cqn_multiclass(1, 2, true, 23000);
     }
 
     public static Network gallery_cqn_multiclass(int M, int R) {
-        return gallery_cqn_multiclass(M, R, false, 2300);
+        return gallery_cqn_multiclass(M, R, true, 23000);
     }
 
     public static Network gallery_cqn_multiclass(int M, int R, boolean useDelay) {
-        return gallery_cqn_multiclass(M, R, useDelay, 2300);
+        return gallery_cqn_multiclass(M, R, useDelay, 23000);
     }
 
     public static Network gallery_cqn_multiclass(int M, int R, boolean useDelay, long seed) {
-        Network model = new Network("model");
+        Network model = new Network("Multi-class CQN");
 
-        Random random = new Random();
-        random.setSeed(seed);
+        // rng(seed); rand of the MATLAB reference: MT19937 drawn through genrand_res53
+        MersenneTwister mt = new MersenneTwister((int) seed);
 
         ServiceStation[] station = useDelay ? new ServiceStation[M + 1] : new ServiceStation[M];
 
         for (int i = 0; i < M; i++) {
-            station[i] = new Queue(model, "Queue" + i, SchedStrategy.PS);
+            station[i] = new Queue(model, "Queue " + (i + 1), SchedStrategy.PS);
         }
 
         if (useDelay) {
-            station[M] = new Delay(model, "Delay1");
+            station[M] = new Delay(model, "Delay 1");
         }
 
         JobClass[] jobclass = new JobClass[R];
 
         for (int r = 0; r < R; r++) {
-            jobclass[r] = new ClosedClass(model, "Class" + r, 5, station[0], 0);
+            jobclass[r] = new ClosedClass(model, "Class" + (r + 1), 5, station[0], 0);
         }
 
         for (int r = 0; r < R; r++) {
             for (int i = 0; i < M; i++) {
-                station[i].setService(jobclass[r], Exp.fitMean(Math.round(random.nextDouble() * 50)));
+                station[i].setService(jobclass[r], Exp.fitMean(FastMath.round(matlabRand(mt) * 50)));
             }
 
             if (useDelay) {
-                station[M].setService(jobclass[r], Exp.fitMean(Math.round(random.nextDouble() * 100)));
+                station[M].setService(jobclass[r], Exp.fitMean(FastMath.round(matlabRand(mt) * 100)));
             }
         }
 
@@ -1231,7 +1238,7 @@ public class Gallery {
     }
 
     public static Network gallery_repairmen() {
-        return gallery_repairmen(2, 23000);
+        return gallery_repairmen(1, 2300);
     }
 
     public static Network gallery_repairmen(int seed) {
@@ -1254,19 +1261,19 @@ public class Gallery {
      * @return configured machine repair network model
      */
     public static Network gallery_repairmen(int nServers, long seed) {
-        Network model = new Network("model");
+        Network model = new Network("Finite repairmen CQN");
 
-        Random random = new Random();
-        random.setSeed(seed);
+        // rng(seed); rand of the MATLAB reference: MT19937 drawn through genrand_res53
+        MersenneTwister mt = new MersenneTwister((int) seed);
 
         ServiceStation[] station = new ServiceStation[2];
-        station[0] = new Queue(model, "Queue0", SchedStrategy.PS);
+        station[0] = new Queue(model, "Queue1", SchedStrategy.PS);
         station[0].setNumberOfServers(nServers);
         station[1] = new Delay(model, "Delay1");
 
-        JobClass jobclass = new ClosedClass(model, "Class1", FastMath.round(random.nextDouble() * 10 + 3), station[0], 0);
+        JobClass jobclass = new ClosedClass(model, "Class1", FastMath.round(matlabRand(mt) * 10 + 3), station[0], 0);
 
-        station[0].setService(jobclass, Exp.fitMean(random.nextDouble()));
+        station[0].setService(jobclass, Exp.fitMean(matlabRand(mt) + 1));
         station[1].setService(jobclass, Exp.fitMean(2.0));
 
         RoutingMatrix P = model.initRoutingMatrix();
@@ -1895,13 +1902,12 @@ public class Gallery {
     }
 
     public static Network gallery_qn_random(long seed) {
-        // Closed queueing network: 3 queues, 1 delay, 2 closed classes (always stable).
-        // FCFS/Exp with a deterministic (cyclic) topology so output is reproducible
-        // under the given seed.
+        // Closed queueing network: 3 queues, 1 delay, 2 closed classes (always stable), FCFS/Exp on a
+        // cyclic topology. Seeded before construction, as MATLAB's rng(seed), so the model is MATLAB's.
+        MatlabRandom.rng(seed);
         NetworkGenerator generator = new NetworkGenerator(
             "fcfs", "Probabilities", "Exp", "medium",
             false, false, false, false, NetworkGenerator::cyclicGraph);
-        generator.setSeed(seed);
         return generator.generate(3, 1, 0, 2);
     }
 
@@ -1910,9 +1916,9 @@ public class Gallery {
     }
 
     public static LayeredNetwork gallery_lqn_random(long seed) {
-        // Random layered network: 1 client, 2 levels, 4 tasks, 2 processors.
+        // Random layered network: 1 client, 2 levels, 4 tasks, 2 processors, drawn from MATLAB's rng(seed) stream.
+        MatlabRandom.rng(seed);
         LayeredNetworkGenerator generator = new LayeredNetworkGenerator();
-        generator.setSeed(seed);
         return generator.generate(1, 2, 4, 2);
     }
 }

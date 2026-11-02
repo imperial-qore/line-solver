@@ -1,5 +1,7 @@
 package jline.solvers.mam.analyzers;
 
+import jline.io.LineUnsupportedException;
+import jline.io.ErrorId;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -71,7 +73,7 @@ public final class Solver_mam_dt {
             }
         }
         if (sourceIdx < 0) {
-            throw new RuntimeException("The discrete-time path requires an open model with a Source.");
+            throw new LineUnsupportedException(ErrorId.unsupported("ClosedClass"), "The discrete-time path requires an open model with a Source.");
         }
 
         int maxNumComp = intConfig(options, "dt_maxlevel", 1000);
@@ -124,12 +126,12 @@ public final class Solver_mam_dt {
     /** Rejects the model features the discrete-time path cannot represent. */
     private static void assertScope(NetworkStruct sn) {
         if (!SnIsOpenModel.snIsOpenModel(sn)) {
-            throw new RuntimeException("The discrete-time path supports open models only. A closed "
+            throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("Structure"), "The discrete-time path supports open models only. A closed "
                     + "slotted model needs a level-dependent discrete chain, which the Q-MAM "
                     + "discrete-time catalogue does not cover.");
         }
         if (sn.nclasses > 1) {
-            throw new RuntimeException("The discrete-time path supports one class only. Independent "
+            throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("Structure"), "The discrete-time path supports one class only. Independent "
                     + "per-class lattice sources fire in the same slot with positive probability, and "
                     + "a batch of simultaneous arrivals of different classes is not an MMAP[K], which "
                     + "is what Q_DT_MMAPK_PHK_1 consumes.");
@@ -159,7 +161,7 @@ public final class Solver_mam_dt {
 
         if (procType == ProcessType.DMAP) {
             if (slotLength != 1.0) {
-                throw new RuntimeException("A DMAP is defined on its own slot, so it cannot be "
+                throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("DMAP"), "A DMAP is defined on its own slot, so it cannot be "
                         + "combined with config.slotlength=" + slotLength + ".");
             }
             MatrixCell proc = sn.proc.get(station).get(sn.jobclasses.get(r));

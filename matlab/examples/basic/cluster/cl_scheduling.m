@@ -16,9 +16,9 @@ solverFcn = @(m) SSA(m, 'seed', 23000, 'samples', 20000).getAvgTable();
 disciplines = [SchedStrategy.FCFS, SchedStrategy.PS];
 results = cluster.compareScheduling(solverFcn, disciplines);
 
-% compareScheduling keys by the numeric enum value, so map it back to a name
+% compareScheduling keys by the discipline's name, e.g. "FCFS"
 keys_ = keys(results);
 for k = 1:numel(keys_)
-    fprintf('\n=== Scheduling: %s ===\n', SchedStrategy.toText(str2double(keys_(k))));
+    fprintf('\n=== Scheduling: %s ===\n', keys_(k));
     disp(results{keys_(k)});
 end

@@ -10,9 +10,8 @@ import numpy as np
 from typing import Tuple, List, Optional, Union
 
 # The canonical SchedStrategy, re-exported for the callers that pass a
-# placeholder discipline list. This module used to declare a STRING-valued copy;
-# nothing here reads `sched_type` at all (the linearizer family treats every
-# station alike), so the copy only ever served to be handed back in.
+# placeholder discipline list. Nothing here reads `sched_type` (the linearizer
+# family treats every station alike), so do not declare a local copy.
 from ...constants import SchedStrategy
 
 

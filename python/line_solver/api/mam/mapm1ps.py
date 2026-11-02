@@ -12,6 +12,7 @@ References:
 import numpy as np
 from scipy import linalg
 from typing import Union
+from line_solver.api.io.errors import LineNumericalError, LineNumericalValueError
 
 ArrayLike = Union[np.ndarray, list]
 
@@ -267,7 +268,7 @@ def map_m1ps_cdf_respt(
     # Check stability condition
     rho = lam / mu
     if rho >= 1.0:
-        raise ValueError(f"System is unstable (rho = {rho} >= 1)")
+        raise LineNumericalValueError(f"System is unstable (rho = {rho} >= 1)", error_id='LINE:numerical:Instability')
 
     # Compute R matrix
     R = _compute_r_matrix(C, D, mu)

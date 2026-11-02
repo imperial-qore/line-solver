@@ -12,6 +12,8 @@ package jline.api.pfqn.mva;
 import jline.io.Ret;
 import jline.util.matrix.Matrix;
 
+import jline.io.ErrorId;
+import jline.io.LineUnsupportedException;
 /**
  * Linearizer++ algorithm for closed networks without think times.
  */
@@ -186,7 +188,7 @@ public final class Pfqn_linearizerpp {
                 Xres.set(0, r, sumQdivL / (Nsum + M - 1));
             }
         } else {
-            throw new RuntimeException("pfqn_linearizerpp does not support think times");
+            throw new LineUnsupportedException(ErrorId.unsupported("ThinkTime"), "pfqn_linearizerpp does not support think times");
         }
 
         Matrix U = new Matrix(M, R);

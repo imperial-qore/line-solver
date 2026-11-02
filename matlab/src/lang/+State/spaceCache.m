@@ -107,7 +107,11 @@ try
         end
     end
 catch ME
-    line_error(mfilename,'The model is too large, LINE cannot generate the state space explicitly.');
+    % only an allocation failure means "too large"; any other error is a fault
+    if ~any(strcmp(ME.identifier, {'MATLAB:nomem', 'MATLAB:array:SizeLimitExceeded', 'MATLAB:pmaxsize'}))
+        rethrow(ME);
+    end
+    line_error('LINE:numerical:StateSpace', mfilename,'The model is too large, LINE cannot generate the state space explicitly.');
 end
 
 end

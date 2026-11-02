@@ -11,8 +11,8 @@ def infer_fmlps(model, node, rt, cls, ql, W):
     """FMLPS demand estimation using sn struct-level operations.
 
     Estimates service demands at a PS queue using the Fluid Maximum
-    Likelihood for Processor Sharing method. Uses sn_set_service for
-    fast parameter updates.
+    Likelihood for Processor Sharing method. Uses sn_set_service_coc for
+    the parameter updates, as infer_fmlps.m.
 
     Args:
         model: LINE Network model
@@ -28,7 +28,7 @@ def infer_fmlps(model, node, rt, cls, ql, W):
     Copyright (c) 2012-2026, Imperial College London
     All rights reserved.
     """
-    from line_solver.api.sn.transforms import sn_set_service
+    from line_solver.api.sn.transforms import sn_set_service_coc
 
     rt = np.asarray(rt, dtype=float).flatten()
     cls = np.asarray(cls, dtype=int).flatten()
@@ -62,17 +62,26 @@ def infer_fmlps(model, node, rt, cls, ql, W):
         else:
             ref_idx = ii
 
-    # Cache delay rates
+    # Cache delay rates (MATLAB: sn.mu{delayIdx}{kk}(1))
     delay_rates = np.zeros(R)
     for kk in range(R):
-        delay_rates[kk] = sn.rates[delay_idx, kk]
+        mu_cell = None
+        if getattr(sn, 'mu', None) is not None:
+            try:
+                mu_cell = sn.mu[delay_idx][kk]
+            except (KeyError, IndexError, TypeError):
+                mu_cell = None
+        if mu_cell is not None and np.size(mu_cell) > 0:
+            delay_rates[kk] = float(np.atleast_1d(mu_cell).ravel()[0])
+        else:
+            delay_rates[kk] = sn.rates[delay_idx, kk]
 
     def objfun(x):
         TOL = 1e-6
 
-        # Update service rates
+        # Update service processes (rates, proc, mu, phi, pie)
         for r in range(R):
-            sn_set_service(sn, st_idx, r, 1.0 / x[r], 1.0)
+            sn_set_service_coc(sn, st_idx, r, 1.0 / x[r])
 
         unique_tc = np.unique(cls)
         ftemp = np.zeros(len(rt))
@@ -141,14 +150,17 @@ def _solve_fmlps_sample(ode_h, q_indices, aug_phases,
     event_fn.terminal = True
     event_fn.direction = 0
 
-    sol = solve_ivp(ode_h, [0, r_sampled], y0, method='BDF',
-                    events=event_fn, rtol=1e-5, atol=1e-8,
-                    max_step=r_sampled / 10)
+    # ode15s with 'NonNegative': the right-hand side sees the projected state
+    def ode_nn(t, y):
+        return ode_h(t, np.maximum(y, 0.0))
+
+    sol = solve_ivp(ode_nn, [0, r_sampled], y0, method='BDF',
+                    events=event_fn, rtol=1e-5, atol=1e-8)
 
     if r_sampled <= sol.t[-1]:
-        last_state = sol.y[:, -1]
+        last_state = np.maximum(sol.y[:, -1], 0.0)
         last_rates = ode_h(sol.t[-1], last_state)
         like = -last_rates[ref_tag_idx] / new_fluid
-        return max(0.0, float(like))
+        return float(like)
     else:
         return 0.0

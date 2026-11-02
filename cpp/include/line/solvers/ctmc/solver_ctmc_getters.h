@@ -30,6 +30,7 @@
  * force that flag on rather than reporting an empty filtration.
  */
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <limits>
@@ -341,11 +342,14 @@ CtmcStateSpace<T> ctmc_get_state_space(const NetworkStruct<T>& sn, const CtmcOpt
 /** The answer of `@@SolverCTMC/getCdfFirstPassT.m`: the [F(t), t] curve with
  * its grid, density and resolved state sets. */
 struct CtmcFirstPassage {
-    std::vector<double> t;            ///< the grid, 1000 points to the horizon
-    std::vector<double> F;            ///< CDF at t, clamped to [0, 1]
+    std::vector<double> t;            ///< the grid: the caller's, else 1000 points to the horizon
+    std::vector<double> F;            ///< CDF at t, clamped to [0, 1]; DEFECTIVE under a taboo set
     std::vector<double> f;            ///< density at t
     std::vector<std::size_t> source;  ///< resolved 0-based rows; empty = conditional stationary
     std::vector<std::size_t> target;  ///< resolved 0-based rows
+    std::vector<std::size_t> taboo;   ///< resolved 0-based rows of C minus B; empty = none
+    double reachprob = 0.0;           ///< Pr{B entered before C}, the limit of F
+    double tabooprob = 0.0;           ///< Pr{C entered before B}
 };
 
 namespace getters_detail {
@@ -415,12 +419,25 @@ std::vector<std::size_t> resolve_state_set(const Matrix<double>& S, const Matrix
  * the filtration cannot express -- the writer cycle time of a readers-writers
  * model, the time to fill a buffer, the time to leave a degraded region.
  *
- * Reference: P. G. Harrison and W. J. Knottenbelt, "Passage Time Distributions
- * in Large Markov Chains", 2002.
+ * C is an optional TABOO set: a passage that enters C before B is lost, so F
+ * becomes the DEFECTIVE law Pr{B entered by t, and C not entered before B},
+ * which tends to `reachprob` < 1. An empty C is the plain first passage and
+ * keeps its own route (`ctmc_passage_time`), so its curve is unchanged to the
+ * last bit; the taboo route then supplies only the infinite entries of `tset`
+ * and the reach probability.
+ *
+ * `tset` is an optional grid replacing the default horizon. It may be short and
+ * non-uniform; an infinite entry returns `reachprob`.
+ *
+ * References: P. G. Harrison and W. J. Knottenbelt, "Passage Time Distributions
+ * in Large Markov Chains", 2002. C. Baier, B. Haverkort, H. Hermanns, J.-P.
+ * Katoen, "Model-checking algorithms for continuous-time Markov chains", IEEE
+ * TSE 29(6), 2003, for the taboo set (time-bounded until).
  */
 template <class T>
 CtmcFirstPassage ctmc_cdf_firstpasst(const NetworkStruct<T>&, const CtmcSolution<T>& d,
                                      const Matrix<double>& A, const Matrix<double>& B,
+                                     const Matrix<double>& C, std::vector<double> tset,
                                      const std::string& method = "expm") {
     static_assert(num_traits<T>::has_transcendental,
                   "getCdfFirstPassT takes a matrix exponential and therefore requires an "
@@ -435,6 +452,7 @@ CtmcFirstPassage ctmc_cdf_firstpasst(const NetworkStruct<T>&, const CtmcSolution
         throw InputError(
             "The target state set B is empty: a first passage time into no state is undefined.");
     out.source = getters_detail::resolve_state_set(A, flat, "A");
+    const std::vector<std::size_t> Cidx = getters_detail::resolve_state_set(C, flat, "C");
 
     std::vector<T> pi0;
     if (!out.source.empty()) {
@@ -444,24 +462,68 @@ CtmcFirstPassage ctmc_cdf_firstpasst(const NetworkStruct<T>&, const CtmcSolution
         for (std::size_t idx : out.source) pi0[idx] = w;
     }
 
-    // The horizon is chosen the way the response-time getter chooses it: 100
-    // events at the slowest rate in the chain.
-    double min_rate = std::numeric_limits<double>::infinity();
-    for (std::size_t i = 0; i < n; ++i)
-        for (std::size_t j = 0; j < n; ++j) {
-            const double v = std::abs(num_traits<T>::to_double(Q(i, j)));
-            if (v > GlobalConstants::FineTol && v < min_rate) min_rate = v;
-        }
-    const double thor = std::abs(100.0 / min_rate);
-    std::vector<double> tset(1000);
-    for (std::size_t i = 0; i < tset.size(); ++i)
-        tset[i] = thor * static_cast<double>(i) / static_cast<double>(tset.size() - 1);
+    if (tset.empty()) {
+        // The horizon is chosen the way the response-time getter chooses it: 100
+        // events at the slowest rate in the chain.
+        double min_rate = std::numeric_limits<double>::infinity();
+        for (std::size_t i = 0; i < n; ++i)
+            for (std::size_t j = 0; j < n; ++j) {
+                const double v = std::abs(num_traits<T>::to_double(Q(i, j)));
+                if (v > GlobalConstants::FineTol && v < min_rate) min_rate = v;
+            }
+        const double thor = std::abs(100.0 / min_rate);
+        tset.assign(1000, 0.0);
+        for (std::size_t i = 0; i < tset.size(); ++i)
+            tset[i] = thor * static_cast<double>(i) / static_cast<double>(tset.size() - 1);
+    }
 
-    const mc::PassageCurve<T> curve = mc::ctmc_passage_time(Q, pi0, out.target, tset, method);
     out.t = tset;
-    out.F = curve.F;
-    out.f = curve.f;
+    if (Cidx.empty()) {
+        std::vector<double> tfin, tinf;
+        for (double v : tset) (std::isinf(v) ? tinf : tfin).push_back(v);
+        const mc::PassageTaboo<T> pt =
+            mc::ctmc_passage_taboo(Q, pi0, out.target, Cidx, tinf, method);
+        const mc::PassageCurve<T> curve = mc::ctmc_passage_time(Q, pi0, out.target, tfin, method);
+        out.F.assign(tset.size(), 0.0);
+        out.f.assign(tset.size(), 0.0);
+        std::size_t a = 0, b = 0;
+        for (std::size_t i = 0; i < tset.size(); ++i) {
+            if (std::isinf(tset[i])) {
+                out.F[i] = pt.F[b++];
+            } else {
+                out.F[i] = curve.F[a];
+                out.f[i] = curve.f[a++];
+            }
+        }
+        out.taboo = pt.taboo;
+        out.reachprob = num_traits<T>::to_double(pt.reachprob);
+        out.tabooprob = num_traits<T>::to_double(pt.tabooprob);
+    } else {
+        const mc::PassageTaboo<T> pt = mc::ctmc_passage_taboo(Q, pi0, out.target, Cidx, tset, method);
+        out.F = pt.F;
+        out.f = pt.f;
+        out.taboo = pt.taboo;
+        out.reachprob = num_traits<T>::to_double(pt.reachprob);
+        out.tabooprob = num_traits<T>::to_double(pt.tabooprob);
+    }
     return out;
+}
+
+/** The plain first passage, with no taboo set and the default horizon. */
+template <class T>
+CtmcFirstPassage ctmc_cdf_firstpasst(const NetworkStruct<T>& sn, const CtmcSolution<T>& d,
+                                     const Matrix<double>& A, const Matrix<double>& B,
+                                     const std::string& method = "expm") {
+    return ctmc_cdf_firstpasst(sn, d, A, B, Matrix<double>(0, 0), std::vector<double>(), method);
+}
+
+/** As above, solving the chain first. */
+template <class T>
+CtmcFirstPassage ctmc_cdf_firstpasst(const NetworkStruct<T>& sn, const CtmcOptions& opt,
+                                     const Matrix<double>& A, const Matrix<double>& B,
+                                     const Matrix<double>& C, const std::vector<double>& tset,
+                                     const std::string& method = "expm") {
+    return ctmc_cdf_firstpasst(sn, solver_ctmc_analyzer(sn, opt), A, B, C, tset, method);
 }
 
 /** As above, solving the chain first. */
@@ -477,8 +539,10 @@ template <class T>
 struct CtmcFirstPassageMoments {
     std::vector<T> m;   ///< (nmax) moments for a passage started uniformly in A
     Matrix<T> mall;     ///< (nstates x nmax), one row per starting state
+    std::vector<T> p;   ///< (nstates) probability of entering B (before C), one row per state
     std::vector<std::size_t> source;  ///< resolved 0-based rows; empty = conditional stationary
     std::vector<std::size_t> target;  ///< resolved 0-based rows
+    std::vector<std::size_t> taboo;   ///< resolved 0-based rows of C minus B; empty = none
 };
 
 /**
@@ -494,13 +558,21 @@ struct CtmcFirstPassageMoments {
  *
  * `mall` is zero on B and infinite where B cannot be reached, as the reference
  * reports it. A and B name states as in `ctmc_cdf_firstpasst`.
+ *
+ * C is an optional TABOO set, named the same way. With it the moments are
+ * CONDITIONAL on entering B before C, E[T^k | B before C], and `mall` is NaN for
+ * a starting state from which B cannot be entered first. An empty C keeps the
+ * plain route (`ctmc_passage_moments`) unchanged. `p` is the per-state
+ * probability of entering B before C, which is one with an empty C wherever B
+ * is reached surely.
  */
 template <class T>
 CtmcFirstPassageMoments<T> ctmc_firstpasst_moments(const NetworkStruct<T>&,
                                                    const CtmcSolution<T>& d,
                                                    const Matrix<double>& A,
                                                    const Matrix<double>& B,
-                                                   std::size_t nmax = 3) {
+                                                   std::size_t nmax,
+                                                   const Matrix<double>& C) {
     static_assert(num_traits<T>::has_transcendental,
                   "getFirstPassTMoments marks an unreachable target with an infinity and "
                   "therefore requires an arithmetic that has one");
@@ -514,6 +586,7 @@ CtmcFirstPassageMoments<T> ctmc_firstpasst_moments(const NetworkStruct<T>&,
         throw InputError(
             "The target state set B is empty: a first passage time into no state is undefined.");
     out.source = getters_detail::resolve_state_set(A, flat, "A");
+    const std::vector<std::size_t> Cidx = getters_detail::resolve_state_set(C, flat, "C");
 
     std::vector<T> pi0;
     if (!out.source.empty()) {
@@ -523,10 +596,44 @@ CtmcFirstPassageMoments<T> ctmc_firstpasst_moments(const NetworkStruct<T>&,
         for (std::size_t idx : out.source) pi0[idx] = w;
     }
 
-    const mc::PassageMoments<T> pm = mc::ctmc_passage_moments(Q, pi0, out.target, nmax);
-    out.m = pm.m;
-    out.mall = pm.mall;
+    if (Cidx.empty()) {
+        const mc::PassageMoments<T> pm = mc::ctmc_passage_moments(Q, pi0, out.target, nmax);
+        out.m = pm.m;
+        out.mall = pm.mall;
+        out.p = mc::ctmc_passage_taboo(Q, pi0, out.target, Cidx).pB;
+    } else {
+        const mc::PassageTabooMoments<T> pm =
+            mc::ctmc_passage_taboo_moments(Q, pi0, out.target, Cidx, nmax);
+        out.m = pm.m;
+        out.mall = pm.mall;
+        out.p = pm.pB;
+        // C minus B, as the passage sees it: a state in both counts as B.
+        for (std::size_t c : Cidx)
+            if (!std::binary_search(out.target.begin(), out.target.end(), c))
+                out.taboo.push_back(c);
+    }
     return out;
+}
+
+/** The plain first passage, with no taboo set. */
+template <class T>
+CtmcFirstPassageMoments<T> ctmc_firstpasst_moments(const NetworkStruct<T>& sn,
+                                                   const CtmcSolution<T>& d,
+                                                   const Matrix<double>& A,
+                                                   const Matrix<double>& B,
+                                                   std::size_t nmax = 3) {
+    return ctmc_firstpasst_moments(sn, d, A, B, nmax, Matrix<double>(0, 0));
+}
+
+/** As above, solving the chain first. */
+template <class T>
+CtmcFirstPassageMoments<T> ctmc_firstpasst_moments(const NetworkStruct<T>& sn,
+                                                   const CtmcOptions& opt,
+                                                   const Matrix<double>& A,
+                                                   const Matrix<double>& B,
+                                                   std::size_t nmax,
+                                                   const Matrix<double>& C) {
+    return ctmc_firstpasst_moments(sn, solver_ctmc_analyzer(sn, opt), A, B, nmax, C);
 }
 
 /** As above, solving the chain first. */

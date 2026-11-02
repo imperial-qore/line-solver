@@ -24,12 +24,7 @@ from ..api.mc.dtmc import (
     dtmc_timereverse,
 )
 from ..api.io.logging import line_error
-from ..lib.kpctoolbox.mc import (
-    ctmc_rand,
-    ctmc_randomization,
-    ctmc_simulate,
-    dtmc_rand,
-)
+from .._aliasing import alias_getattr as _alias_getattr
 
 
 def _sym_makestochastic(P):
@@ -114,6 +109,9 @@ class MarkovProcess:
         state_space: Optional state space matrix, one row per state
     """
 
+    # snake_case spellings (time_average, to_dtmc, stoch_comp, ...) of the camelCase methods below
+    __getattr__ = _alias_getattr
+
     def __init__(self, infgen, isfinite=True, state_space=None):
         self.name = 'MarkovProcess'
         self.infGen = ctmc_makeinfgen(infgen)
@@ -126,10 +124,11 @@ class MarkovProcess:
             if q is None:
                 line_error('toMarkovChain',
                            'A uniformization constant q must be provided for '
-                           'symbolic CTMCs.')
+                           'symbolic CTMCs.', error_id='LINE:input:Argument')
             import sympy
             P = self.infGen / q + sympy.eye(self.infGen.rows)
         else:
+            from ..lib.kpctoolbox.mc import ctmc_randomization
             P, q = ctmc_randomization(np.asarray(self.infGen, dtype=np.float64), q)
         A = MarkovChain(P)
         A.setStateSpace(self.stateSpace)
@@ -170,7 +169,7 @@ class MarkovProcess:
         i = matchrow(np.atleast_2d(np.asarray(self.stateSpace)),
                      np.asarray(state).flatten())
         if i == 0:
-            line_error('getProbState', 'State not found in the state space.')
+            line_error('getProbState', 'State not found in the state space.', error_id='LINE:input:Argument')
         i = i - 1  # matchrow is 1-based
         if issym(self.infGen):
             import sympy
@@ -252,10 +251,10 @@ class MarkovProcess:
             res = ctmc_takahashi(Q, MS, 10 if param is None else int(param))
         elif method == 'multi':
             if param is None:
-                line_error('aggregate', "The 'multi' method requires the second-level partition MSS.")
+                line_error('aggregate', "The 'multi' method requires the second-level partition MSS.", error_id='LINE:input:Argument')
             res = ctmc_multi(Q, MS, param)
         else:
-            line_error('aggregate', "Unknown aggregation method '%s'." % method)
+            line_error('aggregate', "Unknown aggregation method '%s'." % method, error_id='LINE:unsupported:Method')
         return res.p, res.eps, res.epsMAX
 
     # Alias, under the name the JAR must use since 'transient' is a Java keyword
@@ -324,8 +323,14 @@ class MarkovProcess:
     def _init_or_uniform(self, pi0):
         """The given initial distribution as a row vector, or the uniform one."""
         n = np.asarray(self.infGen).shape[0]
-        if pi0 is None or np.asarray(pi0).size != n:
+        if pi0 is None:
             return np.ones(n) / n
+        if np.asarray(pi0).size != n:
+            # a scalar here is almost always a time passed positionally, transient(10.0): it used to be swapped
+            # silently for the uniform vector and the t=1 law returned
+            raise ValueError("pi0 must be a distribution over the %d states (got %r); the signature is "
+                             "transient(pi0=None, t=1.0), so pass t by keyword, e.g. transient(t=10.0)."
+                             % (n, pi0))
         return np.asarray(pi0, dtype=np.float64).flatten()
 
     def sample(self, n=1, seed=None):
@@ -336,15 +341,16 @@ class MarkovProcess:
         """
         if issym(self.infGen):
             line_error('sample',
-                       'MarkovProcess.sample does not support symbolic CTMCs.')
+                       'MarkovProcess.sample does not support symbolic CTMCs.', error_id='LINE:unsupported:Symbolic')
         Q = np.asarray(self.infGen, dtype=np.float64)
+        from ..lib.kpctoolbox.mc import ctmc_simulate
         return ctmc_simulate(Q, None, n, seed=seed)
 
     def plot(self):
         """Plot the transition digraph with rate-labeled edges."""
         if issym(self.infGen):
             line_error('plot',
-                       'CTMC.plot does not support symbolic CTMCs.')
+                       'CTMC.plot does not support symbolic CTMCs.', error_id='LINE:unsupported:Symbolic')
         Q0 = np.asarray(self.infGen, dtype=np.float64).copy()
         np.fill_diagonal(Q0, 0.0)
         _plot_chain(Q0, self.stateSpace, '%.4f')
@@ -352,6 +358,7 @@ class MarkovProcess:
     @staticmethod
     def rand(n_states):
         """Create a random CTMC with n_states states."""
+        from ..lib.kpctoolbox.mc import ctmc_rand
         return MarkovProcess(ctmc_rand(n_states))
 
     @staticmethod
@@ -385,6 +392,9 @@ class MarkovChain:
             normalized via dtmc_makestochastic
         isfinite: True if the state space is finite (default True)
     """
+
+    # snake_case spellings (hitting_time, to_ctmc, transient_unif, ...) of the camelCase methods below
+    __getattr__ = _alias_getattr
 
     def __init__(self, trans_mat, isfinite=True):
         self.name = 'MarkovChain'
@@ -439,8 +449,11 @@ class MarkovChain:
         """Distribution at each step 0,...,steps from pi0 (uniform if None)."""
         from ..api.mc.dtmc import dtmc_transient
         P = np.asarray(self.transMat, dtype=np.float64)
-        if pi0 is None or np.asarray(pi0).size != P.shape[0]:
+        if pi0 is None:
             pi0 = np.ones(P.shape[0]) / P.shape[0]
+        elif np.asarray(pi0).size != P.shape[0]:
+            raise ValueError("pi0 must be a distribution over the %d states (got %r): pass the time or step "
+                             "count by keyword." % (P.shape[0], pi0))
         return dtmc_transient(P, np.asarray(pi0, dtype=np.float64).flatten(), int(steps))
 
     # Alias, under the name the JAR must use since 'transient' is a Java keyword
@@ -476,8 +489,11 @@ class MarkovChain:
         """
         from ..lib.kpctoolbox.mc import dtmc_uniformization
         P = np.asarray(self.transMat, dtype=np.float64)
-        if pi0 is None or np.asarray(pi0).size != P.shape[0]:
+        if pi0 is None:
             pi0 = np.ones(P.shape[0]) / P.shape[0]
+        elif np.asarray(pi0).size != P.shape[0]:
+            raise ValueError("pi0 must be a distribution over the %d states (got %r): pass the time or step "
+                             "count by keyword." % (P.shape[0], pi0))
         pi_t, _ = dtmc_uniformization(np.asarray(pi0, dtype=np.float64).flatten(), P, t)
         return pi_t
 
@@ -493,7 +509,7 @@ class MarkovChain:
         """
         if issym(self.transMat):
             line_error('sample',
-                       'MarkovChain.sample does not support symbolic chains.')
+                       'MarkovChain.sample does not support symbolic chains.', error_id='LINE:unsupported:Symbolic')
         if seed is not None:
             np.random.seed(seed)
         from ..lib.kpctoolbox.mc import dtmc_simulate
@@ -509,12 +525,13 @@ class MarkovChain:
         """Plot the transition digraph with probability-labeled edges."""
         if issym(self.transMat):
             line_error('plot',
-                       'DTMC.plot does not support symbolic chains.')
+                       'DTMC.plot does not support symbolic chains.', error_id='LINE:unsupported:Symbolic')
         _plot_chain(self.transMat, self.stateSpace, '%.2f')
 
     @staticmethod
     def rand(n_states):
         """Create a random DTMC with n_states states."""
+        from ..lib.kpctoolbox.mc import dtmc_rand
         return MarkovChain(dtmc_rand(n_states))
 
     @staticmethod

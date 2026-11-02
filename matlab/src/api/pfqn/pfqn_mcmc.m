@@ -140,7 +140,7 @@ Z = Z(:)';
 Z(~isfinite(Z)) = 0;
 
 if any(~isfinite(N))
-    line_error(mfilename,'PFQN_MCMC requires a closed model, but the population vector has an infinite entry.');
+    line_error('LINE:unsupported:OpenClass', mfilename,'PFQN_MCMC requires a closed model, but the population vector has an infinite entry.');
 end
 if any(abs(N - round(N)) > GlobalConstants.FineTol)
     % the chain lives on the integer lattice sum_i Y(i,r) = N(r), so a

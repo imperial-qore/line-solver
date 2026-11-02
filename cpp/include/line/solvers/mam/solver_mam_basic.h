@@ -68,6 +68,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <iostream>
 #include <string>
 #include <vector>
 
@@ -85,9 +86,11 @@
 #include "line/api/sn/sn_rt_stations.h"
 #include "line/api/qsys/qsys_dmc.h"
 #include "line/api/qsys/qsys_mapdc.h"
+#include "line/api/qsys/qsys_mapmapc.h"
 #include "line/api/qsys/qsys_mapmc.h"
 #include "line/api/qsys/qsys_mapphc.h"
 #include "line/api/qsys/qsys_mmapgk1.h"
+#include "line/api/qsys/qsys_mmapmap1.h"
 #include "line/api/qsys/qsys_mmapg1k.h"
 #include "line/api/qsys/qsys_mmck.h"
 #include "line/api/qsys/qsys_phmc.h"
@@ -213,6 +216,77 @@ bool is_renewal_map(const Map<T>& m) {
             if (std::fabs(num_traits<T>::to_double(m.D1(i, j)) - exitrate[i] * sigma[j]) > tol)
                 return false;
     return true;
+}
+
+/**
+ * Port of `mam_corr_service_classes`: the classes whose MAP or MMPP2 service at
+ * station i0 (0-based) is NOT renewal, so successive service times are
+ * autocorrelated. MMAPPH1FCFS, MMAP[K]/G[K]/1 and the PH/c chain read only the
+ * marginal and would silently drop that. PHi is the (possibly 1/c-scaled) service
+ * MAP row; scaling does not change whether it is renewal.
+ */
+template <class T>
+std::vector<bool> corr_service_classes(const qn::NetworkStruct<T>& L, std::size_t i0,
+                                       const std::vector<Map<T>>& PHi,
+                                       const std::vector<bool>& known) {
+    const std::size_t K = L.nclasses;
+    std::vector<bool> corr(K, false);
+    for (std::size_t r = 0; r < K; ++r) {
+        const ProcessType pt = L.service[i0][r].type;
+        if (pt != ProcessType::MAP && pt != ProcessType::MMPP2) continue;
+        if (r >= PHi.size() || !known[r] || PHi[r].D0.rows() == 0) continue;
+        corr[r] = !is_renewal_map(PHi[r]);
+    }
+    return corr;
+}
+
+/** The class names flagged in `mask`, comma separated, for a warning. */
+template <class T>
+std::string class_names(const qn::NetworkStruct<T>& L, const std::vector<bool>& mask) {
+    std::string s;
+    for (std::size_t r = 0; r < mask.size(); ++r)
+        if (mask[r]) s += (s.empty() ? "" : ", ") + L.classes[r].name;
+    return s;
+}
+
+/**
+ * Port of `mam_warn_carried`: names what stays approximate at a station whose
+ * correlated MAP service is answered with its phase carried (qsys_mmapmap1).
+ * At c > 1 that runs on the single-fast-server surrogate; a class declaring a
+ * non-phase-type law next to a correlated one is read through its PH fit.
+ */
+template <class T>
+void warn_carried(const qn::NetworkStruct<T>& L, std::size_t i0, const std::vector<bool>& corr) {
+    const std::size_t K = L.nclasses;
+    const double ns = L.stations[i0].nservers;
+    const std::string name = L.stations[i0].name, corrNames = class_names(L, corr);
+    if (ns > 1.0 && K == 1)
+        std::cerr << "[LINE] Warning: Station " << name << " has a correlated MAP service (class "
+                  << corrNames << ") at " << ns << " servers, and its exact MAP/MAP/c chain is "
+                  << "too large. MAM carries the service phase on the single-fast-server "
+                  << "surrogate, which is an approximation.\n";
+    else if (ns > 1.0)
+        std::cerr << "[LINE] Warning: Station " << name << " has a correlated MAP service (class "
+                  << corrNames << ") at " << ns << " servers with " << K << " classes. No exact "
+                  << "multiclass multiserver analysis exists, so MAM carries each class's service "
+                  << "phase across its services on the single-fast-server surrogate, which is an "
+                  << "approximation.\n";
+    std::vector<bool> fitted(K, false);
+    bool anyFitted = false;
+    for (std::size_t r = 0; r < K; ++r) {
+        const ProcessType pt = L.service[i0][r].type;
+        fitted[r] = !corr[r] &&
+                    (pt == ProcessType::DET || pt == ProcessType::UNIFORM ||
+                     pt == ProcessType::GAMMA || pt == ProcessType::PARETO ||
+                     pt == ProcessType::WEIBULL || pt == ProcessType::LOGNORMAL ||
+                     pt == ProcessType::ME);
+        anyFitted = anyFitted || fitted[r];
+    }
+    if (anyFitted)
+        std::cerr << "[LINE] Warning: Station " << name << " mixes a correlated MAP service (class "
+                  << corrNames << ") with the non-phase-type service of class "
+                  << class_names(L, fitted) << ", which is read through its phase-type fit: "
+                  << "MMAP[K]/G[K]/1 admits only independent service times.\n";
 }
 
 /**
@@ -418,22 +492,6 @@ TruncRenorm<T> truncate_renorm(const Mmap<T>& arv, const std::vector<PhService<T
 }
 
 /**
- * One FCFS / HOL / FCFSPRPRIO station of the decomposition, the inner body of
- * the reference's `case {SchedStrategy.FCFS, HOL, FCFSPRPRIO}` branch.
- *
- * The arrival stream reaching the station is assembled here, chain by chain, in
- * the reference's order: mark the chain stream by the per-class visit shares,
- * retarget the per-class mean inter-arrival times, then superpose across
- * chains. Chain 1 is COLLAPSED to a single mark on the way in -- the reference
- * writes `{aggr{1} aggr{2} aggr{2}}` after superposing with a zero-rate
- * exponential -- so the number of marks reaching the queue solver is
- * 1 + sum_{c>=2} |chain c|, not K. That equals K exactly when chain 1 holds one
- * class; when it does not, MATLAB itself fails (the utilization line divides a
- * 1 x R vector by a 1 x K one, and the queue solve requests K outputs from an
- * R-class analyzer), so the mismatch is refused BY NAME here rather than
- * answered with a silently different model.
- */
-/**
  * The setup / delay-off pair of a station, or false when it has none.
  *
  * Presence in `setupparam` IS the reference's `sn.hassetup(ist)`, and the
@@ -469,7 +527,7 @@ void mam_setup_qbd(const qn::NetworkStruct<T>& L, std::size_t ist,
     const std::size_t i0 = ist - 1, K = L.nclasses;
     for (std::size_t r = 0; r < K; ++r) Qret[r] = zero;
     if constexpr (!num_traits<T>::has_transcendental) {
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_mam_basic: a setup/delay-off station is solved by a QBD whose G matrix needs "
             "a logarithm; rerun with --arith double or real");
     } else {
@@ -542,7 +600,7 @@ void mam_setup_closed(const qn::NetworkStruct<T>& L, std::size_t ist,
     const std::size_t i0 = ist - 1, K = L.nclasses;
     for (std::size_t r = 0; r < K; ++r) Qret[r] = zero;
     if constexpr (!num_traits<T>::has_transcendental) {
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_mam_basic: the closed setup/delay-off chain fits a phase-type setup and "
             "delay-off, which needs a square root; rerun with --arith double or real");
     } else {
@@ -629,6 +687,22 @@ void mam_setup_closed(const qn::NetworkStruct<T>& L, std::size_t ist,
     }
 }
 
+/**
+ * One FCFS / HOL / FCFSPRPRIO station of the decomposition, the inner body of
+ * the reference's `case {SchedStrategy.FCFS, HOL, FCFSPRPRIO}` branch.
+ *
+ * The arrival stream reaching the station is assembled here, chain by chain, in
+ * the reference's order: mark the chain stream by the per-class visit shares,
+ * retarget the per-class mean inter-arrival times, then superpose across
+ * chains. Chain 1 is COLLAPSED to a single mark on the way in -- the reference
+ * writes `{aggr{1} aggr{2} aggr{2}}` after superposing with a zero-rate
+ * exponential -- so the number of marks reaching the queue solver is
+ * 1 + sum_{c>=2} |chain c|, not K. That equals K exactly when chain 1 holds one
+ * class; when it does not, MATLAB itself fails (the utilization line divides a
+ * 1 x R vector by a 1 x K one, and the queue solve requests K outputs from an
+ * R-class analyzer), so the mismatch is refused BY NAME here rather than
+ * answered with a silently different model.
+ */
 template <class T>
 void solve_fcfs_station(const qn::NetworkStruct<T>& L, const MamOptions& opt, std::size_t ist,
                         const std::vector<T>& lambda, const Matrix<T>& V, const Matrix<T>& S,
@@ -638,7 +712,8 @@ void solve_fcfs_station(const qn::NetworkStruct<T>& L, const MamOptions& opt, st
                         const std::vector<std::vector<PhService<T>>>& svc,
                         const std::vector<Mmap<T>>& chainSysArrivals,
                         const std::vector<T>& ztchain, Matrix<T>& QN, Matrix<T>& UN,
-                        Matrix<T>& RN, Matrix<T>& TN, std::vector<bool>& exact_station) {
+                        Matrix<T>& RN, Matrix<T>& TN, std::vector<bool>& exact_station,
+                        std::vector<bool>& car_warned) {
     const T zero = num_traits<T>::from_int(0), one = num_traits<T>::from_int(1);
     const std::size_t M = L.nstations, K = L.nclasses, C = L.nchains;
     const double ns = L.stations[ist - 1].nservers;
@@ -767,12 +842,24 @@ void solve_fcfs_station(const qn::NetworkStruct<T>& L, const MamOptions& opt, st
     for (std::size_t r = 0; r < K; ++r)
         if (std::isinf(L.classes[r].population)) anyopen = true;
 
+    if (prio_distinct && !car_warned[i0]) {
+        const std::vector<bool> corrP = corr_service_classes(L, i0, PH[i0], PHset[i0]);
+        if (std::find(corrP.begin(), corrP.end(), true) != corrP.end()) {
+            car_warned[i0] = true;
+            std::cerr << "[LINE] Warning: Station " << L.stations[i0].name
+                      << " has a correlated MAP service (class " << class_names(L, corrP)
+                      << ") under class priorities. The priority analysis reads it through its "
+                      << "renewal marginal, which discards the autocorrelation; SolverCTMC "
+                      << "carries it exactly.\n";
+        }
+    }
+
     if (prio_distinct) {
         // solver_mam_basic.m:359-380. BUTools orders the marks LOWEST priority
         // first and LINE's lower classprio is the higher priority, so the
         // classes go in descending classprio; output j belongs to class iK[j].
         // Neither branch gates on utilization, as in the reference.
-        if (R != K) throw UnsupportedError(mark_refusal);
+        if (R != K) throw UnsupportedError(ErrorKind{"ClassSwitch"}, mark_refusal);
         std::vector<std::size_t> iK(K);
         for (std::size_t r = 0; r < K; ++r) iK[r] = r;
         std::stable_sort(iK.begin(), iK.end(), [&L](std::size_t a, std::size_t b) {
@@ -780,7 +867,7 @@ void solve_fcfs_station(const qn::NetworkStruct<T>& L, const MamOptions& opt, st
         });
         for (std::size_t j = 1; j < K; ++j)
             if (L.classes[iK[j]].prio == L.classes[iK[j - 1]].prio)
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Priority"},
                     "solver_mam_basic: Solver MAM requires either identical priorities or all "
                     "distinct priorities");
         Mmap<T> pa;
@@ -934,13 +1021,35 @@ void solve_fcfs_station(const qn::NetworkStruct<T>& L, const MamOptions& opt, st
         // discards the service SHAPE. The service must be RENEWAL, since each
         // freed server restarts at alpha. DET goes to MAP/D/c above, and ME/RAP
         // have no phase-type configuration space at all.
-        bool isMapPhc = false;
+        bool isMapPhc = false, isMapMapc = false;
         if (!exact_here && !isFiniteCap && K == 1 && std::isfinite(ns) && ns > 1.0) {
             const ProcessType st = L.service[i0][0].type;
             if (st != ProcessType::EXP && st != ProcessType::DET && st != ProcessType::ME &&
                 st != ProcessType::RAP && st != ProcessType::IMMEDIATE &&
                 st != ProcessType::DISABLED) {
                 isMapPhc = is_renewal_map(lang::dist_to_map(L.service[i0][0]));
+                // A CORRELATED service at c > 1: the multiset QBD over (current,
+                // landing) pairs with the carried phase is exact, where the renewal
+                // marginal would discard the autocorrelation.
+                isMapMapc = !isMapPhc && Sknown[i0][0];
+            }
+        }
+        if (isMapMapc) {
+            try {
+                Map<T> arv;
+                arv.D0 = aggr.D0;
+                arv.D1 = aggr.D1;
+                const Map<T> svcTrue = map_scale(lang::dist_to_map(L.service[i0][0]), S(i0, 0));
+                const qsys::MapPhcResult<T> r =
+                    qsys::qsys_mapmapc(arv, svcTrue, static_cast<unsigned>(std::llround(ns)),
+                                       static_cast<std::size_t>(500), static_cast<std::size_t>(1));
+                Qret[0] = r.meanQueueLength;
+                exactRespT = r.meanSojournTime;
+                exact_here = true;
+            } catch (const std::exception&) {
+                // Too many configurations for the level blocks: the station falls
+                // to the carried-phase surrogate below, which says so by name.
+                isMapMapc = false;
             }
         }
         if (isMapPhc) {
@@ -964,7 +1073,7 @@ void solve_fcfs_station(const qn::NetworkStruct<T>& L, const MamOptions& opt, st
         } else if (isFiniteCap) {
             // The buffer analyzers split the loss by class, so each mark has to
             // be one class's stream; M/M/c/K is exempt, it uses the total rate.
-            if (R != K && !(aggr.order() == 1)) throw UnsupportedError(mark_refusal);
+            if (R != K && !(aggr.order() == 1)) throw UnsupportedError(ErrorKind{"ClassSwitch"}, mark_refusal);
             const std::size_t capK = static_cast<std::size_t>(std::llround(L.cap[i0]));
             // mam_detect_mmck: single-phase arrivals and one shared exponential
             // service rate across every active class.
@@ -1038,16 +1147,34 @@ void solve_fcfs_station(const qn::NetworkStruct<T>& L, const MamOptions& opt, st
                 (K == 1) && (ns == 1.0) && PHset[i0][0] &&
                 std::fabs(num_traits<T>::to_double(map_acf(PH[i0][0], std::vector<unsigned>{1})[0])) >
                     GlobalConstants::CoarseTol;
+            // Classes whose MAP service is CORRELATED, which MMAPPH1FCFS and
+            // MMAP[K]/G[K]/1 would read as i.i.d. and silently decorrelate.
+            std::vector<bool> corrSvc(K, false);
+            if (!corr) corrSvc = corr_service_classes(L, i0, PH[i0], PHset[i0]);
+            const bool useCarried =
+                std::find(corrSvc.begin(), corrSvc.end(), true) != corrSvc.end();
+            if (useCarried && !car_warned[i0]) {
+                car_warned[i0] = true;
+                warn_carried(L, i0, corrSvc);
+            }
             if (corr) {
                 Map<T> arv;
                 arv.D0 = aggr.D0;
                 arv.D1 = aggr.Dc[0];
                 const QbdMapMap1Result<T> r = qbd_mapmap1(arv, PH[i0][0]);
                 Qret[0] = r.QN;
+            } else if (useCarried) {
+                // MMAP[K]/MAP[K]/1 with every correlated class's phase carried across
+                // its own services: exact at one server; at c > 1 it runs on the
+                // 1/c-scaled surrogate plus the surrogate delay, which warn_carried names.
+                if (R != K) throw UnsupportedError(ErrorKind{"ClassSwitch"}, mark_refusal);
+                std::vector<Map<T>> svcK(PH[i0].begin(), PH[i0].begin() + K);
+                const qsys::MmapMap1Result<T> cr = qsys::qsys_mmapmap1(aggr, svcK, corrSvc);
+                for (std::size_t r = 0; r < K; ++r) Qret[r] = cr.meanQueueLength[r];
             } else {
                 // One arrival mark per service law, which is what the analyzer
                 // pairs up; a collapsed marking has no such pairing.
-                if (R != K) throw UnsupportedError(mark_refusal);
+                if (R != K) throw UnsupportedError(ErrorKind{"ClassSwitch"}, mark_refusal);
                 // MMAP[K]/G[K]/1 whenever a class carries a service law that is
                 // NOT phase type. mmapph1fcfs_ncmean below reads the PH FIT,
                 // which matches the mean and, above SCV 1, nothing else; He's
@@ -1122,7 +1249,20 @@ void solve_fcfs_station(const qn::NetworkStruct<T>& L, const MamOptions& opt, st
                              QN, Qret);
         } else {
             // Same pairing requirement as the open branch above.
-            if (R != K) throw UnsupportedError(mark_refusal);
+            if (R != K) throw UnsupportedError(ErrorKind{"ClassSwitch"}, mark_refusal);
+            // The truncation needs each class's queue-length DISTRIBUTION, and the
+            // carried-phase marks of one class have dependent counts, so only the mean
+            // survives: a correlated service is read through its marginal, by name.
+            const std::vector<bool> corrC = corr_service_classes(L, i0, PH[i0], PHset[i0]);
+            if (std::find(corrC.begin(), corrC.end(), true) != corrC.end() && !car_warned[i0]) {
+                car_warned[i0] = true;
+                std::cerr << "[LINE] Warning: Station " << L.stations[i0].name
+                          << " has a correlated MAP service (class " << class_names(L, corrC)
+                          << ") in a closed chain. The closed decomposition reads it through "
+                          << "its renewal marginal, which discards the autocorrelation; method "
+                          << "'ldqbd' carries it exactly on a single-class Delay+Queue model, "
+                          << "and SolverCTMC on any model.\n";
+            }
             std::vector<PhService<T>> sl;
             for (std::size_t r = 0; r < R; ++r) sl.push_back(svc[i0][r]);
             const std::vector<std::vector<T>> pd = mmapph1fcfs_ncdistr(aggr, sl, maxLevel);
@@ -1229,7 +1369,7 @@ void solve_fcfs_station(const qn::NetworkStruct<T>& L, const MamOptions& opt, st
 template <class T>
 mva::MvaSolution<T> solver_mam_basic(const qn::NetworkStruct<T>& L, const MamOptions& opt) {
     if constexpr (!num_traits<T>::has_transcendental) {
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_mam_basic: the matrix-analytic station solves run tolerance-terminated "
             "iterations (the Riccati doubling behind MMAP[K]/PH[K]/1, the QBD cyclic reduction) "
             "and need transcendental arithmetic; rerun this model with --arith double or "
@@ -1263,6 +1403,7 @@ mva::MvaSolution<T> solver_mam_basic(const qn::NetworkStruct<T>& L, const MamOpt
     Matrix<T> QN(M, K, zero), UN(M, K, zero), RN(M, K, zero), TN(M, K, zero);
     std::vector<T> CN(K, zero), XN(K, zero);
     std::vector<bool> exact_station(M, false);  // the reference's mapdcStations
+    std::vector<bool> car_warned(M, false);     // one carried-phase warning per station
 
     // ---- per-station service phase-type pairs ----------------------------
     // Det is left alone (preserveDet), so the exact MAP/D/c branch can claim it.
@@ -1534,14 +1675,15 @@ mva::MvaSolution<T> solver_mam_basic(const qn::NetworkStruct<T>& L, const MamOpt
             } else if (sched == SchedStrategy::FCFS || sched == SchedStrategy::HOL ||
                        sched == SchedStrategy::FCFSPRPRIO) {
                 solve_fcfs_station(L, opt, ist, lambda, V, S, Sknown, PH, PHset, svc,
-                                   chainSysArrivals, ztchain, QN, UN, RN, TN, exact_station);
+                                   chainSysArrivals, ztchain, QN, UN, RN, TN, exact_station,
+                                   car_warned);
             } else if (sched != SchedStrategy::EXT) {
                 // The Source is skipped: it has no queue of its own, and the
                 // dispatch overwrites its throughput with sn.rates afterwards.
                 // The reference's switch has no default arm, so it skips every
                 // other discipline SILENTLY; the featset gate in the runner
                 // rejects them first, so reaching here is a defect and is named.
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"SchedStrategy"},
                     std::string("solver_mam_basic: station '") + L.stations[ist - 1].name +
                     "' uses the " + lang::sched_to_text(sched) +
                     " discipline, which the dec.source decomposition does not model (it solves "

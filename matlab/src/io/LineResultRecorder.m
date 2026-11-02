@@ -97,7 +97,8 @@ classdef LineResultRecorder < handle
         % is recorded rather than dropped -- the comparator iterates the GOLDEN,
         % so an extra column costs nothing and a missing one cannot be recovered.
         LABEL_COLUMNS = {'Station', 'Node', 'JobClass', 'Chain', 'Item', ...
-                         'Cache', 'Region', 'Class', 'Name', 'NodeType', 'Type'};
+                         'Cache', 'Region', 'Class', 'Name', 'NodeType', 'Type', ...
+                         'Fork', 'Join'};
     end
 
     properties (Access = public)

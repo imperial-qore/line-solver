@@ -75,16 +75,23 @@ PreemptN = cellsum(PreemptNr)/R;
 % average cache actual hit/miss probabilities across replications
 for k=1:snc.nclasses
     for isf=1:sn.nstateful
-        if sn.nodetype(isf) == NodeType.Cache
-            ind = sn.statefulToNode(isf);
+        ind = sn.statefulToNode(isf); % nodetype is node-indexed, isf is not
+        if sn.nodetype(ind) == NodeType.Cache
             sn.nodeparam{ind}.actualhitprob(k) = 0;
             sn.nodeparam{ind}.actualmissprob(k) = 0;
+            dlysum = 0;
             for l=1:R
                 qntmp = sncr{l};
                 if length(qntmp.nodeparam{ind}.hitclass)>=k
                     sn.nodeparam{ind}.actualhitprob(k) = sn.nodeparam{ind}.actualhitprob(k) + (1/R) * qntmp.nodeparam{ind}.actualhitprob(k);
                     sn.nodeparam{ind}.actualmissprob(k) = sn.nodeparam{ind}.actualmissprob(k) + (1/R) * qntmp.nodeparam{ind}.actualmissprob(k);
+                    if isfield(qntmp.nodeparam{ind},'actualdelayedhitprob') && numel(qntmp.nodeparam{ind}.actualdelayedhitprob) >= k
+                        dlysum = dlysum + (1/R) * qntmp.nodeparam{ind}.actualdelayedhitprob(k);
+                    end
                 end
+            end
+            if dlysum > 0
+                sn.nodeparam{ind}.actualdelayedhitprob(k) = dlysum;
             end
         end
     end
@@ -116,7 +123,7 @@ end
 % see _kb/06-solver-catalog.md for rationale (SSA utilization estimator)
 userCap = sn.cap;
 userClasscap = sn.classcap;
-[probSysState,SSq,arvRates,depRates,tranSysState,~,sncl,~,startRates,preemptRates] = solver_ssa(sn, init_state, repoptions, eventCache);
+[probSysState,SSq,arvRates,depRates,tranSysState,~,sncl,dlyRates,startRates,preemptRates] = solver_ssa(sn, init_state, repoptions, eventCache);
 
 XN = NaN*zeros(1,K);
 UN = NaN*zeros(M,K);
@@ -154,10 +161,15 @@ for k=1:K
                         ceff = max(ceff, max(sncl.lldscaling(ist,:)));
                     end
                     % see _kb/06-solver-catalog.md for rationale (SSA utilization estimator)
-                    if isinf(sncl.njobs(k)) && (isfinite(userCap(ist)) || isfinite(userClasscap(ist,k)))
+                    % a RENEGING class abandons without completing: carried load only
+                    isReneg = isfield(sncl,'impatienceClass') && ist <= size(sncl.impatienceClass,1) ...
+                        && k <= size(sncl.impatienceClass,2) && sncl.impatienceClass(ist,k) == ImpatienceType.RENEGING;
+                    if (isinf(sncl.njobs(k)) && (isfinite(userCap(ist)) || isfinite(userClasscap(ist,k)))) || isReneg
                         UN(ist,k) = TN(ist,k)/rates(ist,k)/ceff;
                     else
-                        UN(ist,k) = probSysState*arvRates(:,ist,k)/rates(ist,k)/ceff;
+                        % arvRates columns are STATEFUL nodes, as in the serial analyzer:
+                        % the station index read the wrong node behind a non-station one (a Cache)
+                        UN(ist,k) = probSysState*arvRates(:,isf,k)/rates(ist,k)/ceff;
                     end
                 end
         end
@@ -189,22 +201,39 @@ TN(isnan(TN))=0;
 
 % update cache actual hit and miss data for this replication
 TNcache = zeros(sncl.nstateful,K);
+DNcache = zeros(sncl.nstateful,K);
 for k=1:K
     for isf=1:sncl.nstateful
-        if sncl.nodetype(isf) == NodeType.Cache
+        if sncl.nodetype(sncl.statefulToNode(isf)) == NodeType.Cache
             TNcache(isf,k) = probSysState*depRates(:,isf,k);
+            if ~isempty(dlyRates)
+                DNcache(isf,k) = probSysState*dlyRates(:,isf,k);
+            end
         end
     end
 end
+% same accounting as solver_ssa_analyzer_serial (see _kb/09-ldes-and-cache.md):
+% the hit-class departures already contain the released delayed hits, which
+% are carved out rather than counted as hits
 for k=1:K
     for isf=1:sncl.nstateful
-        if sncl.nodetype(isf) == NodeType.Cache
-            ind = sncl.statefulToNode(isf);
+        ind = sncl.statefulToNode(isf);
+        if sncl.nodetype(ind) == NodeType.Cache
             if length(sncl.nodeparam{ind}.hitclass)>=k
                 h = sncl.nodeparam{ind}.hitclass(k);
                 m = sncl.nodeparam{ind}.missclass(k);
-                sncl.nodeparam{ind}.actualhitprob(k) = TNcache(isf,h)/sum(TNcache(isf,[h,m]));
-                sncl.nodeparam{ind}.actualmissprob(k) = TNcache(isf,m)/sum(TNcache(isf,[h,m]));
+                if h>0 && m>0
+                    tot = sum(TNcache(isf,[h,m]));
+                    dly = DNcache(isf,k);
+                    sncl.nodeparam{ind}.actualhitprob(k) = max(TNcache(isf,h)-dly,0)/tot;
+                    sncl.nodeparam{ind}.actualmissprob(k) = TNcache(isf,m)/tot;
+                    if dly > 0
+                        sncl.nodeparam{ind}.actualdelayedhitprob(k) = dly/tot;
+                    end
+                else
+                    sncl.nodeparam{ind}.actualhitprob(k) = NaN;
+                    sncl.nodeparam{ind}.actualmissprob(k) = NaN;
+                end
             end
         end
     end

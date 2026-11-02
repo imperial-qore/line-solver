@@ -12,16 +12,23 @@
  * itself comes from `gallery.h` rather than being transcribed a second time.
  * That is the point of the split: if a factory drifts, these move with it.
  *
- * THE 57 ENTRIES ARE THE REFERENCE'S 57, no more. The gallery also carries
+ * THE 55 ENTRIES ARE THE REFERENCE'S 55, no more. The gallery also carries
  * caches, fork-join, a finite capacity region, a random environment and five
  * layered networks, and `test_gallery` covers none of them -- they need a
  * solver other than plain MVA, and inventing a runner for them here would
  * report numbers the reference never produced.
+ *
+ * gamm1 (Gamma) and mapmk (bursty arrival resolves to rqna, which has no MultiServer) are refused by MATLAB's
+ * SolverMVA, so they are not in the set. mmap1, mmap1_multiclass and mmapk are: MAP is their ONLY unsupported
+ * feature, which `getAvg` answers through its map_env random-environment image, so this goes through `run_avg`.
  */
 
 #include <cstdio>
 
 #include "gallery/gallery.h"
+#include "line/lang/qn/solver_feature_sets.h"
+#include "line/solvers/map_env.h"
+#include "line/solvers/map_env_stages.h"
 #include "line/solvers/mva/solver_mva_runner.h"
 
 namespace line {
@@ -38,11 +45,16 @@ void solve_and_print(Net m) {
     // NO BANNER, BUT STILL ATTRIBUTED. The reference is four lines that print
     // the table and nothing else, so `section("MVA")` would put a line in this
     // twin's output that its reference never had. `attribute` makes the same
-    // declaration to the recorder alone -- without it every one of these 57
+    // declaration to the recorder alone -- without it every one of these 55
     // tables is recorded under no solver, dropped, and read downstream as
     // "solver MVA missing from the recorded results".
     attribute("MVA");
-    print_avg(sn, mva::solver_mva_run_analyzer(sn, opt, init_sol));
+    // `getAvgTable` goes through `getAvg`, whose map_env fallback answers a MAP-only refusal (mmap1*, mmapk); the bare runner would refuse.
+    print_avg(sn, solvers::run_avg<double>(
+                      sn, "SolverMVA", qn::mva_feature_set(mva::resolve_method(sn, opt.method), sn),
+                      solvers::MapEnvConfig(),
+                      [&opt, &init_sol](const Sn& s) { return mva::solver_mva_run_analyzer(s, opt, init_sol); },
+                      solvers::mva_stage_fn(opt), opt.method));
 }
 
 }  // namespace
@@ -64,7 +76,6 @@ TEST_GALLERY(erlm1);
 TEST_GALLERY(erlm1_ps);
 TEST_GALLERY(erlm1_reentrant);
 TEST_GALLERY(erlm1ps);
-TEST_GALLERY(gamm1);
 TEST_GALLERY(hyperl1_feedback);
 TEST_GALLERY(hyperl1_reentrant);
 TEST_GALLERY(hyperlk);
@@ -75,7 +86,6 @@ TEST_GALLERY(hypm1);
 TEST_GALLERY(hypm1_reentrant);
 TEST_GALLERY(lukumar_reentrant);
 TEST_GALLERY(mapm1);
-TEST_GALLERY(mapmk);
 TEST_GALLERY(mdk);
 TEST_GALLERY(merl1);
 TEST_GALLERY(merl1_linear);

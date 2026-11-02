@@ -4,6 +4,8 @@
  */
 package jline.solvers.nc.handlers;
 
+import jline.io.LineUnsupportedException;
+import jline.io.ErrorId;
 import jline.lang.NetworkStruct;
 import jline.lang.NodeParam;
 import jline.lang.constant.SchedStrategy;
@@ -89,12 +91,12 @@ public final class Solver_nc_oi {
         // ---- reject class switching (OI rank rates are per raw class) ------
         for (int c = 0; c < sn.nchains; c++) {
             if (sn.inchain.get(c).getNumElements() > 1) {
-                throw new RuntimeException("solver_nc_oi requires one class per chain (no class switching).");
+                throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("Structure"), "solver_nc_oi requires one class per chain (no class switching).");
             }
         }
         for (int r = 0; r < sn.njobs.getNumElements(); r++) {
             if (Double.isInfinite(sn.njobs.get(r))) {
-                throw new RuntimeException("solver_nc_oi requires a closed queueing network.");
+                throw new LineUnsupportedException(ErrorId.unsupported("OpenClass"), "solver_nc_oi requires a closed queueing network.");
             }
         }
         int[] N = new int[K];
@@ -119,7 +121,7 @@ public final class Solver_nc_oi {
                 NodeParam np = (sn.nodeparam != null) ? sn.nodeparam.get(node) : null;
                 Matrix sg = (np instanceof QueueNodeParam) ? ((QueueNodeParam) np).swapGraph : null;
                 if (sg == null || hasNonZero(sg)) {
-                    throw new RuntimeException("solver_nc_oi supports OI stations only (PAS with a non-empty swap graph is not order-independent).");
+                    throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("Scheduling"), "solver_nc_oi supports OI stations only (PAS with a non-empty swap graph is not order-independent).");
                 }
                 isOI[ist] = true;
                 SerializableFunction<Matrix, Double> fun = ((QueueNodeParam) np).svcRateFun;
@@ -131,10 +133,10 @@ public final class Solver_nc_oi {
             } else if (isBcmpSched(s)) {
                 isQ[ist] = true;
                 if ((s == SchedStrategy.FCFS || s == SchedStrategy.SIRO) && !fcfsRateOk(sn, ist)) {
-                    throw new RuntimeException("Station " + ist + " has class-dependent FCFS/SIRO rates and is not product form; solver_nc_oi requires class-independent rates.");
+                    throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("Structure"), "Station " + ist + " has class-dependent FCFS/SIRO rates and is not product form; solver_nc_oi requires class-independent rates.");
                 }
             } else {
-                throw new RuntimeException("solver_nc_oi supports only INF (delay), OI, PS, LCFS-PR, SIRO and class-independent FCFS stations.");
+                throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("Scheduling"), "solver_nc_oi supports only INF (delay), OI, PS, LCFS-PR, SIRO and class-independent FCFS stations.");
             }
         }
 

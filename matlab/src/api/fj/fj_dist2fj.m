@@ -59,7 +59,7 @@ nPhases = size(D0, 1);
 
 % Check number of phases
 if nPhases > 2
-    line_error(mfilename, 'FJ_codes only supports distributions with at most 2 phases. Found %d phases.', nPhases);
+    line_error('LINE:unsupported:Distribution', mfilename, 'FJ_codes only supports distributions with at most 2 phases. Found %d phases.', nPhases);
 end
 
 % Compute mean arrival/service rate (lambda or mu)
@@ -84,7 +84,7 @@ if strcmp(distType, 'arrival')
     elseif procType == ProcessType.MAP && nPhases == 2
         fjDist.ArrChoice = 4; % MAP2
     else
-        line_error(mfilename, 'Unsupported arrival distribution type: %s with %d phases.', ...
+        line_error('LINE:unsupported:Distribution', mfilename, 'Unsupported arrival distribution type: %s with %d phases.', ...
             ProcessType.toText(procType), nPhases);
     end
 
@@ -109,7 +109,7 @@ else
     elseif procType == ProcessType.ERLANG && nPhases == 2
         fjDist.SerChoice = 3; % ER2
     else
-        line_error(mfilename, 'Unsupported service distribution type: %s with %d phases.', ...
+        line_error('LINE:unsupported:Distribution', mfilename, 'Unsupported service distribution type: %s with %d phases.', ...
             ProcessType.toText(procType), nPhases);
     end
 end

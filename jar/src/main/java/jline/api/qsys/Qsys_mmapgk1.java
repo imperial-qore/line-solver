@@ -7,13 +7,17 @@ package jline.api.qsys;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Function;
 
 import org.apache.commons.math3.complex.Complex;
 
+import jline.api.mam.Map_mean;
+import jline.api.mam.Map_moment;
 import jline.lang.processes.Det;
 import jline.lang.processes.Distribution;
 import jline.lang.processes.Markovian;
 import jline.lang.processes.Pareto;
+import jline.lang.processes.Uniform;
 import jline.util.ComplexOps;
 import jline.util.matrix.Matrix;
 import jline.util.matrix.MatrixCell;
@@ -59,6 +63,26 @@ import jline.util.matrix.MatrixCell;
 public final class Qsys_mmapgk1 {
     private Qsys_mmapgk1() {}
 
+    /** Default quadrature order for a service law with no closed-form matrix transform (MATLAB quadNodes). */
+    public static final int DEFAULT_QUAD_NODES = 120;
+
+    /**
+     * A service law given by its Laplace-Stieltjes transform and raw moments, the
+     * MATLAB struct form {@code struct('lst', @(s) ..., 'moments', [...])}: the
+     * transform must admit a COMPLEX argument, and at least numWMoms+1 moments
+     * are needed. This is the form a solver hands in when it carries the
+     * transform of the ORIGINAL law (sn.lst) rather than its phase-type fit.
+     */
+    public static final class LstLaw {
+        public final Function<Complex, Complex> lst;
+        public final double[] moments;
+
+        public LstLaw(Function<Complex, Complex> lst, double[] moments) {
+            this.lst = lst;
+            this.moments = moments;
+        }
+    }
+
     public static QsysMmapGk1Result qsys_mmapgk1(MatrixCell MMAP, List<Distribution> svc) {
         return qsys_mmapgk1(MMAP, svc, null, 3, 1e-12, 10000);
     }
@@ -75,6 +99,26 @@ public final class Qsys_mmapgk1 {
     public static QsysMmapGk1Result qsys_mmapgk1(MatrixCell MMAP, List<Distribution> svc,
                                                  Matrix wPoints, int numWMoms,
                                                  double tol, int iterMax) {
+        return qsys_mmapgk1(MMAP, new ArrayList<Object>(svc), wPoints, numWMoms, DEFAULT_QUAD_NODES, tol, iterMax);
+    }
+
+    /**
+     * General entry: each service law is a {@link Distribution}, a {@link MatrixCell}
+     * {D0s, D1s} holding a phase-type representation, or an {@link LstLaw} with the
+     * transform and the raw moments (the three MATLAB input forms).
+     *
+     * @param MMAP      LINE convention {D0, D1, D^(1), ..., D^(K)} with D1 = sum_k D^(k)
+     * @param svc       K service laws, one per marked type; they may differ in family
+     * @param wPoints   times at which to evaluate the per-type waiting time CDF, or null
+     * @param numWMoms  how many per-type waiting time moments to return
+     * @param quadNodes quadrature order for a law with no closed-form matrix transform (default 120)
+     * @param tol       fixed point tolerance on U
+     * @param iterMax   fixed point iteration cap
+     * @return the per-type solution
+     */
+    public static QsysMmapGk1Result qsys_mmapgk1(MatrixCell MMAP, List<?> svc,
+                                                 Matrix wPoints, int numWMoms, int quadNodes,
+                                                 double tol, int iterMax) {
         final int K = MMAP.size() - 2;
         if (K < 1) {
             throw new IllegalArgumentException("The MMAP must carry at least one marked arrival block");
@@ -82,6 +126,13 @@ public final class Qsys_mmapgk1 {
         if (svc.size() != K) {
             throw new IllegalArgumentException("One service law per marked type is required ("
                     + svc.size() + " given, " + K + " types)");
+        }
+        for (int k = 0; k < K; k++) {
+            final Object law = svc.get(k);
+            if (!(law instanceof Distribution || law instanceof MatrixCell || law instanceof LstLaw)) {
+                throw new IllegalArgumentException("Service law " + (k + 1) + " must be a Distribution, "
+                        + "a MatrixCell {D0s, D1s} or an LstLaw {lst, moments}");
+            }
         }
         final Matrix D0 = MMAP.get(0);
         final int ma = D0.getNumRows();
@@ -99,11 +150,11 @@ public final class Qsys_mmapgk1 {
         double rho = 0.0;
         for (int k = 0; k < K; k++) {
             lambdas[k] = theta.mult(Dk.get(k)).mult(ones).get(0, 0);
-            meanS[k] = svc.get(k).getMean();
+            meanS[k] = meanOf(svc.get(k));
             rho += lambdas[k] * meanS[k];
         }
-        if (rho >= 1.0) {
-            throw new IllegalArgumentException("The load " + rho + " of the system is not below one");
+        if (rho >= 1.0 - Math.ulp(1.0)) {
+            throw new jline.io.LineNumericalException(jline.io.ErrorId.numerical("Instability"), "The load " + rho + " of the system is not below one");
         }
 
         // Fixed point U = D0 + sum_k Dk Fk(U)
@@ -111,7 +162,7 @@ public final class Qsys_mmapgk1 {
         for (int it = 0; it < iterMax; it++) {
             Matrix Unew = D0.copy();
             for (int k = 0; k < K; k++) {
-                Unew = Unew.add(Dk.get(k).mult(matrixLst(svc.get(k), U)));
+                Unew = Unew.add(Dk.get(k).mult(matrixLst(svc.get(k), U, quadNodes)));
             }
             double diff = 0.0;
             for (int i = 0; i < ma; i++) {
@@ -133,7 +184,7 @@ public final class Qsys_mmapgk1 {
         }
         final Matrix v0 = statLeftNull(U).scale(1.0 - rho);
 
-        final Matrix waitMoments = moments(D0, Dk, svc, theta, v0, lambdas, numWMoms);
+        final Matrix waitMoments = moments(D0, Dk, svc, theta, v0, lambdas, numWMoms, quadNodes);
         final Matrix meanWT = new Matrix(1, K);
         final Matrix meanST = new Matrix(1, K);
         double meanQL = 0.0;
@@ -148,7 +199,7 @@ public final class Qsys_mmapgk1 {
             waitCDF = new Matrix(K, wPoints.length());
             for (int k = 0; k < K; k++) {
                 for (int it = 0; it < wPoints.length(); it++) {
-                    waitCDF.set(k, it, eulerInvert(D0, Dk, svc, v0, lambdas, k, wPoints.get(it)));
+                    waitCDF.set(k, it, eulerInvert(D0, Dk, svc, v0, lambdas, k, wPoints.get(it), quadNodes));
                 }
             }
         }
@@ -173,16 +224,34 @@ public final class Qsys_mmapgk1 {
         return A.transpose().inv().mult(rhs).transpose();
     }
 
+    /** Mean of a service law in any of the three input forms (qsys_mmapgk1_mean). */
+    private static double meanOf(Object law) {
+        if (law instanceof LstLaw) {
+            return ((LstLaw) law).moments[0];
+        }
+        if (law instanceof MatrixCell) {
+            return Map_mean.map_mean((MatrixCell) law);
+        }
+        return ((Distribution) law).getMean();
+    }
+
     /**
-     * The matrix transform int_0^inf exp(U t) dF(t). A phase-type law is exact
-     * on the Kronecker sum, since its density is the SCALAR beta exp(St) s0 and
-     * int exp(Ut) x exp(St) dt = -(U (+) S)^-1. Anything else is read off the
-     * eigenvalues of U, where the matrix transform becomes the scalar one.
+     * The matrix transform int_0^inf exp(U t) dF(t) (qsys_mmapgk1_matlst). A
+     * transform-and-moments law is read off the eigenvalues of U, where the
+     * MATRIX transform becomes the SCALAR one. A phase-type law is exact on the
+     * Kronecker sum, since its density is the SCALAR beta exp(St) s0 and
+     * int exp(Ut) x exp(St) dt = -(U (+) S)^-1. A GENERAL law needs no
+     * quadrature either: F(U) = V g(-u) V^-1 from the eigen-decomposition of U,
+     * and only a defective U (rcond(V) &lt;= 1e-12) or an evalLST that refuses the
+     * complex argument falls through to the Riemann-Stieltjes sum.
      */
-    private static Matrix matrixLst(Distribution law, Matrix U) {
+    private static Matrix matrixLst(Object law, Matrix U, int quadNodes) {
         final int n = U.getNumRows();
-        if (law instanceof Markovian) {
-            final MatrixCell rep = ((Markovian) law).getProcess();
+        if (law instanceof LstLaw) {
+            return eigRoute(law, U, false);
+        }
+        if (law instanceof MatrixCell) {
+            final MatrixCell rep = (MatrixCell) law;
             final Matrix S = rep.get(0);
             final int ms = S.getNumRows();
             final Matrix beta = Map_pie_local(rep);
@@ -190,16 +259,124 @@ public final class Qsys_mmapgk1 {
             final Matrix KS = U.kron(Matrix.eye(ms)).add(Matrix.eye(n).kron(S));
             return Matrix.eye(n).kron(beta).mult(KS.inv().mult(Matrix.eye(n).kron(s0)).scale(-1.0));
         }
-        if (law instanceof Det) {
-            return U.scale(law.getMean()).expm();
+        final Distribution dist = (Distribution) law;
+        if (dist instanceof Markovian) {
+            return matrixLst(((Markovian) dist).getProcess(), U, quadNodes);
         }
-        // Stieltjes sum with true CDF increments: a proper measure for any law
-        final double[][] nodes = stieltjesNodes(law);
-        Matrix F = new Matrix(n, n);
+        if (dist instanceof Det) {
+            return U.scale(dist.getMean()).expm();
+        }
+        final Matrix F = eigRoute(law, U, true);
+        if (F != null) {
+            return F;
+        }
+        // Riemann-Stieltjes fallback with true CDF increments: a proper measure
+        // for any law, including one with an atom
+        final double[][] nodes = stieltjesNodes(dist, quadNodes);
+        Matrix Fq = new Matrix(n, n);
         for (int i = 0; i < nodes[0].length; i++) {
-            F = F.add(U.scale(nodes[0][i]).expm().scale(nodes[1][i]));
+            Fq = Fq.add(U.scale(nodes[0][i]).expm().scale(nodes[1][i]));
+        }
+        return Fq;
+    }
+
+    /**
+     * F(U) = real(V diag(g(-u)) V^-1) over the eigen-decomposition U = V diag(u) V^-1.
+     * With guard set (a Distribution law), returns null when rcond(V) &lt;= 1e-12 or the
+     * scalar transform fails or is not finite at some eigenvalue, so the caller can
+     * fall back to quadrature; without it (an LstLaw) the value is returned as is.
+     */
+    private static Matrix eigRoute(Object law, Matrix U, boolean guard) {
+        final int n = U.getNumRows();
+        final List<Complex> uv = U.eig();
+        final Complex[][] V = new Complex[n][n];
+        final double[][] Ud = U.toArray2D();
+        for (int i = 0; i < n; i++) {
+            final Complex[] v = eigenvector(Ud, uv.get(i));
+            for (int r = 0; r < n; r++) V[r][i] = v[r];
+        }
+        // V^-1 column by column, and the 1-norm reciprocal condition estimate
+        final Complex[][] Vinv = new Complex[n][n];
+        for (int j = 0; j < n; j++) {
+            final Complex[] ej = new Complex[n];
+            for (int r = 0; r < n; r++) ej[r] = (r == j) ? Complex.ONE : Complex.ZERO;
+            final Complex[] col;
+            try {
+                col = ComplexOps.solve(V, ej);
+            } catch (RuntimeException e) {
+                if (guard) return null;
+                throw e;
+            }
+            for (int r = 0; r < n; r++) Vinv[r][j] = col[r];
+        }
+        if (guard) {
+            final double rcond = 1.0 / (norm1(V) * norm1(Vinv));
+            if (!(rcond > 1e-12)) {
+                return null;
+            }
+        }
+        final Complex[] gv = new Complex[n];
+        for (int i = 0; i < n; i++) {
+            final Complex arg = uv.get(i).negate();
+            if (guard) {
+                try {
+                    gv[i] = ((Distribution) law).evalLST(arg);
+                } catch (RuntimeException e) {
+                    return null;
+                }
+                if (gv[i] == null || Double.isNaN(gv[i].getReal()) || Double.isInfinite(gv[i].getReal())
+                        || Double.isNaN(gv[i].getImaginary()) || Double.isInfinite(gv[i].getImaginary())) {
+                    return null;
+                }
+            } else {
+                gv[i] = ((LstLaw) law).lst.apply(arg);
+            }
+        }
+        final Matrix F = new Matrix(n, n);
+        for (int i = 0; i < n; i++) {
+            for (int j = 0; j < n; j++) {
+                Complex acc = Complex.ZERO;
+                for (int k = 0; k < n; k++) {
+                    acc = acc.add(V[i][k].multiply(gv[k]).multiply(Vinv[k][j]));
+                }
+                F.set(i, j, acc.getReal());
+            }
         }
         return F;
+    }
+
+    /** A right eigenvector of A for the eigenvalue u, by shifted inverse iteration. */
+    private static Complex[] eigenvector(double[][] A, Complex u) {
+        final int n = A.length;
+        final Complex shift = u.add(new Complex(1e-10 * Math.max(1.0, u.abs()), 1e-10 * Math.max(1.0, u.abs())));
+        final Complex[][] M = new Complex[n][n];
+        for (int i = 0; i < n; i++) {
+            for (int j = 0; j < n; j++) {
+                M[i][j] = new Complex(A[i][j], 0.0);
+            }
+            M[i][i] = M[i][i].subtract(shift);
+        }
+        Complex[] v = new Complex[n];
+        for (int i = 0; i < n; i++) v[i] = new Complex(1.0 / Math.sqrt(n), 0.0);
+        for (int it = 0; it < 3; it++) {
+            v = ComplexOps.solve(M, v);
+            double nrm = 0.0;
+            for (int i = 0; i < n; i++) nrm += v[i].abs() * v[i].abs();
+            nrm = Math.sqrt(nrm);
+            if (!(nrm > 0.0) || Double.isNaN(nrm) || Double.isInfinite(nrm)) break;
+            for (int i = 0; i < n; i++) v[i] = v[i].divide(nrm);
+        }
+        return v;
+    }
+
+    private static double norm1(Complex[][] A) {
+        double best = 0.0;
+        for (int j = 0; j < A[0].length; j++) {
+            double col = 0.0;
+            for (int i = 0; i < A.length; i++) col += A[i][j].abs();
+            best = Math.max(best, col);
+        }
+        return best;
     }
 
     /** Embedded arrival-epoch vector of a phase-type pair, i.e. map_pie. */
@@ -207,14 +384,29 @@ public final class Qsys_mmapgk1 {
         return jline.api.mam.Map_pie.map_pie(rep.get(0), rep.get(1));
     }
 
-    /** Midpoint nodes and true CDF increments over the support of the law. */
-    private static double[][] stieltjesNodes(Distribution law) {
-        final int nGrid = 2400;
+    /**
+     * Midpoint nodes and true CDF increments over the support of the law
+     * (qsys_mmapgk1_quad): a law with bounded support (Uniform) is integrated over
+     * exactly that interval; otherwise the tail is cut at sixty means or twelve
+     * standard deviations, whichever is further, and the weights renormalized.
+     */
+    private static double[][] stieltjesNodes(Distribution law, int quadNodes) {
+        final int nGrid = Math.max(quadNodes, 20) * 20;
         double lo = 0.0;
-        double hi = law.getMean() * 60.0;
-        final double var = law.getVar();
-        if (Double.isFinite(var) && var > 0) {
-            hi = Math.max(hi, law.getMean() + 12.0 * Math.sqrt(var));
+        double hi;
+        if (law instanceof Uniform) {
+            lo = (double) law.getParam(1).getValue();
+            hi = (double) law.getParam(2).getValue();
+        } else {
+            hi = law.getMean() * 60.0;
+            try {
+                final double var = law.getVar();
+                if (Double.isFinite(var) && var > 0) {
+                    hi = Math.max(hi, law.getMean() + 12.0 * Math.sqrt(var));
+                }
+            } catch (RuntimeException e) {
+                // no variance: keep the sixty-means cut
+            }
         }
         final double[] x = new double[nGrid];
         final double[] w = new double[nGrid];
@@ -235,36 +427,55 @@ public final class Qsys_mmapgk1 {
         return new double[][]{x, w};
     }
 
-    /** Raw moment E[S^j] of a service law. */
-    private static double rawMoment(Distribution law, int j) {
-        if (law instanceof Markovian) {
-            final MatrixCell rep = ((Markovian) law).getProcess();
-            final Matrix S = rep.get(0);
-            final int n = S.getNumRows();
-            final Matrix beta = Map_pie_local(rep);
-            final Matrix Minv = S.scale(-1.0).inv();
-            Matrix acc = Matrix.eye(n);
-            double fact = 1.0;
-            for (int i = 1; i <= j; i++) {
-                acc = acc.mult(Minv);
-                fact *= i;
+    /** Raw moment E[S^j] of a service law (qsys_mmapgk1_rawmom). */
+    private static double rawMoment(Object law, int j, int quadNodes) {
+        if (law instanceof LstLaw) {
+            final double[] moms = ((LstLaw) law).moments;
+            if (j > moms.length) {
+                throw new IllegalArgumentException("The service law was given as a transform with "
+                        + moms.length + " moments, but order " + j + " is needed. Supply at least numWMoms+1 moments.");
             }
-            return fact * beta.mult(acc).mult(Matrix.ones(n, 1)).get(0, 0);
+            return moms[j - 1];
         }
-        if (law instanceof Det) {
-            return Math.pow(law.getMean(), j);
+        if (law instanceof MatrixCell) {
+            return Map_moment.map_moment((MatrixCell) law, j);
         }
-        if (j == 1) return law.getMean();
-        if (j == 2) return law.getVar() + law.getMean() * law.getMean();
+        final Distribution dist = (Distribution) law;
+        if (dist instanceof Markovian) {
+            return Map_moment.map_moment(((Markovian) dist).getProcess(), j);
+        }
+        if (dist instanceof Det) {
+            return Math.pow(dist.getMean(), j);   // the only law whose density quadrature cannot see
+        }
+        if (dist instanceof Uniform) {
+            final double a = (double) dist.getParam(1).getValue();
+            final double b = (double) dist.getParam(2).getValue();
+            return (Math.pow(b, j + 1) - Math.pow(a, j + 1)) / ((b - a) * (j + 1));
+        }
+        if (j == 1) return dist.getMean();
+        if (j == 2) return dist.getVar() + dist.getMean() * dist.getMean();
+        if (j == 3) {
+            try {
+                final double m1 = dist.getMean();
+                final double v = dist.getVar();
+                final double m2 = v + m1 * m1;
+                final double m = dist.getSkewness() * Math.pow(v, 1.5) + 3 * m1 * m2 - 2 * m1 * m1 * m1;
+                if (!Double.isNaN(m)) {
+                    return m;
+                }
+            } catch (RuntimeException e) {
+                // no skewness: fall through to the quadrature
+            }
+        }
         // A HEAVY TAIL HAS NO MOMENT, and the truncated sum below would hand
         // back a finite number for one that diverges: a Pareto of shape <= j has
         // E[S^j] = Inf, and the corresponding waiting time moment is genuinely
         // infinite rather than merely large. The quadrature integrates over a
         // cut support and cannot see that, so the tail index decides first.
-        if (law instanceof Pareto && (double) law.getParam(1).getValue() <= j) {
+        if (dist instanceof Pareto && (double) dist.getParam(1).getValue() <= j) {
             return Double.POSITIVE_INFINITY;
         }
-        final double[][] nodes = stieltjesNodes(law);
+        final double[][] nodes = stieltjesNodes(dist, quadNodes);
         double m = 0.0;
         for (int i = 0; i < nodes[0].length; i++) m += nodes[1][i] * Math.pow(nodes[0][i], j);
         return m;
@@ -277,8 +488,8 @@ public final class Qsys_mmapgk1 {
      * the same condition reads theta M_1 e = v0 e, i.e. 1 - rho = 1 - rho, the
      * identity that validates the setup.
      */
-    private static Matrix moments(Matrix D0, List<Matrix> Dk, List<Distribution> svc,
-                                  Matrix theta, Matrix v0, double[] lambdas, int numWMoms) {
+    private static Matrix moments(Matrix D0, List<Matrix> Dk, List<?> svc,
+                                  Matrix theta, Matrix v0, double[] lambdas, int numWMoms, int quadNodes) {
         final int ma = D0.getNumRows();
         final int K = Dk.size();
         final List<Matrix> Mder = new ArrayList<Matrix>();
@@ -291,7 +502,7 @@ public final class Qsys_mmapgk1 {
                 Mj = new Matrix(ma, ma);
                 for (int k = 0; k < K; k++) {
                     final double sign = (j % 2 == 0) ? 1.0 : -1.0;
-                    Mj = Mj.add(Dk.get(k).scale(sign * rawMoment(svc.get(k), j)));
+                    Mj = Mj.add(Dk.get(k).scale(sign * rawMoment(svc.get(k), j, quadNodes)));
                 }
                 if (j == 1) Mj = Mj.add(Matrix.eye(ma));
             }
@@ -347,24 +558,24 @@ public final class Qsys_mmapgk1 {
 
     /**
      * Abate-Whitt Euler inversion of the type-k waiting time CDF. The transform
-     * has to be evaluated off the real axis, which the Distribution API does not
-     * offer, so the scalar transforms are formed here: exactly for a phase-type
-     * or deterministic law, and by the same CDF-increment measure otherwise.
+     * has to be evaluated off the real axis; the scalar transforms are the laws'
+     * own (qsys_mmapgk1_lst), with the CDF-increment quadrature as the fallback
+     * when a law's transform is not finite.
      */
-    private static double eulerInvert(Matrix D0, List<Matrix> Dk, List<Distribution> svc,
-                                      Matrix v0, double[] lambdas, int k, double t) {
+    private static double eulerInvert(Matrix D0, List<Matrix> Dk, List<?> svc,
+                                      Matrix v0, double[] lambdas, int k, double t, int quadNodes) {
         if (t <= 0) {
-            return waitLstReal(D0, Dk, svc, v0, lambdas, k, 1e12);
+            return waitLstComplex(D0, Dk, svc, v0, lambdas, k, new Complex(1e12, 0.0), quadNodes).getReal();
         }
         final double A = 18.4;
         final int nEuler = 15, mEuler = 11;
         final double u = Math.exp(A / 2) / t;
         final double x = A / (2 * t);
         final double[] terms = new double[nEuler + mEuler + 1];
-        terms[0] = waitLstReal(D0, Dk, svc, v0, lambdas, k, x) / x / 2.0;
+        terms[0] = waitLstComplex(D0, Dk, svc, v0, lambdas, k, new Complex(x, 0.0), quadNodes).getReal() / x / 2.0;
         for (int j = 1; j <= nEuler + mEuler; j++) {
             final Complex sj = new Complex(x, Math.PI * j / t);
-            final Complex w = waitLstComplex(D0, Dk, svc, v0, lambdas, k, sj);
+            final Complex w = waitLstComplex(D0, Dk, svc, v0, lambdas, k, sj, quadNodes);
             terms[j] = ((j % 2 == 0) ? 1.0 : -1.0) * w.divide(sj).getReal();
         }
         final double[] partial = new double[terms.length];
@@ -381,22 +592,13 @@ public final class Qsys_mmapgk1 {
         return Math.min(Math.max(F, 0.0), 1.0);
     }
 
-    private static double waitLstReal(Matrix D0, List<Matrix> Dk, List<Distribution> svc,
-                                      Matrix v0, double[] lambdas, int k, double s) {
+    /** E[exp(-s Wk)] at a complex argument (qsys_mmapgk1_wlst). */
+    private static Complex waitLstComplex(Matrix D0, List<Matrix> Dk, List<?> svc,
+                                          Matrix v0, double[] lambdas, int k, Complex s, int quadNodes) {
         final int ma = D0.getNumRows();
-        Matrix M = Matrix.eye(ma).scale(s).add(D0);
-        for (int j = 0; j < Dk.size(); j++) {
-            M = M.add(Dk.get(j).scale(scalarLstReal(svc.get(j), s)));
+        if (s.abs() < 1e-14) {
+            return Complex.ONE;
         }
-        // f M = s v0
-        final Matrix f = M.transpose().inv().mult(v0.transpose().scale(s)).transpose();
-        return f.mult(Dk.get(k)).mult(Matrix.ones(ma, 1)).get(0, 0) / lambdas[k];
-    }
-
-    /** E[exp(-s Wk)] at a complex argument. */
-    private static Complex waitLstComplex(Matrix D0, List<Matrix> Dk, List<Distribution> svc,
-                                          Matrix v0, double[] lambdas, int k, Complex s) {
-        final int ma = D0.getNumRows();
         final Complex[][] M = new Complex[ma][ma];
         for (int i = 0; i < ma; i++) {
             for (int j = 0; j < ma; j++) {
@@ -405,9 +607,7 @@ public final class Qsys_mmapgk1 {
             M[i][i] = M[i][i].add(s);
         }
         for (int q = 0; q < Dk.size(); q++) {
-            // the law's OWN complex transform, sn.lst's contract, rather than a
-            // second implementation of it here
-            final Complex g = svc.get(q).evalLST(s);
+            final Complex g = scalarLst(svc.get(q), s, quadNodes);
             for (int i = 0; i < ma; i++) {
                 for (int j = 0; j < ma; j++) {
                     M[i][j] = M[i][j].add(g.multiply(Dk.get(q).get(i, j)));
@@ -431,8 +631,48 @@ public final class Qsys_mmapgk1 {
         return out.divide(lambdas[k]);
     }
 
-    private static double scalarLstReal(Distribution law, double s) {
-        return law.evalLST(s);
+    /**
+     * Scalar Laplace-Stieltjes transform of a service law at s (qsys_mmapgk1_lst):
+     * the transform handle of an LstLaw, alpha (sI - D0s)^-1 (-D0s e) for a
+     * phase-type pair, the law's own evalLST otherwise, with the CDF-increment
+     * quadrature sum(w exp(-s x)) when that is not finite.
+     */
+    private static Complex scalarLst(Object law, Complex s, int quadNodes) {
+        if (law instanceof LstLaw) {
+            return ((LstLaw) law).lst.apply(s);
+        }
+        if (law instanceof MatrixCell) {
+            final MatrixCell rep = (MatrixCell) law;
+            final Matrix D0s = rep.get(0);
+            final int n = D0s.getNumRows();
+            final Matrix alpha = Map_pie_local(rep);
+            final Complex[][] A = new Complex[n][n];
+            final Complex[] b = new Complex[n];
+            for (int i = 0; i < n; i++) {
+                double rowsum = 0.0;
+                for (int j = 0; j < n; j++) {
+                    A[i][j] = new Complex(-D0s.get(i, j), 0.0);
+                    rowsum += D0s.get(i, j);
+                }
+                A[i][i] = A[i][i].add(s);
+                b[i] = new Complex(-rowsum, 0.0);
+            }
+            final Complex[] x = ComplexOps.solve(A, b);
+            Complex g = Complex.ZERO;
+            for (int i = 0; i < n; i++) g = g.add(x[i].multiply(alpha.get(i)));
+            return g;
+        }
+        final Distribution dist = (Distribution) law;
+        Complex g = dist.evalLST(s);
+        if (g == null || Double.isNaN(g.getReal()) || Double.isInfinite(g.getReal())
+                || Double.isNaN(g.getImaginary()) || Double.isInfinite(g.getImaginary())) {
+            final double[][] nodes = stieltjesNodes(dist, quadNodes);
+            g = Complex.ZERO;
+            for (int i = 0; i < nodes[0].length; i++) {
+                g = g.add(s.multiply(-nodes[0][i]).exp().multiply(nodes[1][i]));
+            }
+        }
+        return g;
     }
 
 }

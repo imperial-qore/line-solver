@@ -20,7 +20,7 @@ public final class Cache_prob_spm {
 
     /**
      * Computes the cache state probabilities using the ray method.
-     * This method calculates the probabilities of the cache being in different states based on the access factors
+     * Calculates the probabilities of the cache being in different states based on the access factors
      * and capacity, utilizing the logarithm of the partition function obtained through the ray method.
      *
      * @param gamma Matrix representing the cache access factors.

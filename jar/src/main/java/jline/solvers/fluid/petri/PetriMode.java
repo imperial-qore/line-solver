@@ -58,6 +58,21 @@ public class PetriMode {
      */
     public boolean closable;
     public String label = "";
+    /** Fluid flows (FSPN): level coordinate and signed flow per running server. */
+    public List<Integer> flowSlot = new ArrayList<Integer>();
+    public List<Double> flowRate = new ArrayList<Double>();
+    /** Fluid guards: level coordinate, sign (+1 for '>=', -1 for '<=') and threshold. */
+    public List<Integer> guardSlot = new ArrayList<Integer>();
+    public List<Double> guardSgn = new ArrayList<Double>();
+    public List<Double> guardThr = new ArrayList<Double>();
+    /** Fluid rate dependences: level coordinate and multiplier h(level). */
+    public List<Integer> fdepSlot = new ArrayList<Integer>();
+    public List<jline.util.SerializableFunction<Double, Double>> fdepFun =
+            new ArrayList<jline.util.SerializableFunction<Double, Double>>();
+    /** Marking-dependent flow multipliers aligned with flowSlot (null: none) and the token places each reads. */
+    public List<jline.util.SerializableFunction<Matrix, Double>> flowDepFun =
+            new ArrayList<jline.util.SerializableFunction<Matrix, Double>>();
+    public List<int[]> flowDepRead = new ArrayList<int[]>();
 
     public PetriMode(int node, int mode, TimingStrategy timing, String label, int nm) {
         this.node = node;

@@ -50,6 +50,7 @@ from types import SimpleNamespace
 
 import numpy as np
 from scipy.special import gammaln
+from line_solver.api.io.errors import LineNumericalError, LineNumericalValueError
 
 
 def retrieval_rayint(gamma, m, n=None, nquad=4097):
@@ -187,8 +188,8 @@ def _saddle(G, w, tgt):
         H = _hessian(G, w, xi)
         d = -np.linalg.solve(H, g)
         if not np.all(np.isfinite(d)):
-            raise ValueError("retrieval_rayint: the saddle-point Newton step is not finite; check "
-                             "that the access factors are positive.")
+            raise LineNumericalValueError("retrieval_rayint: the saddle-point Newton step is not finite; check "
+                             "that the access factors are positive.", error_id='LINE:numerical:Singular')
         step = 1.0
         while np.max(np.abs(step * d)) > 2.0:
             step /= 2.0
@@ -208,6 +209,6 @@ def _logdet(H):
     try:
         L = np.linalg.cholesky(0.5 * (H + H.T))
     except np.linalg.LinAlgError:
-        raise ValueError("retrieval_rayint: the saddle-point Hessian is not positive definite; "
-                         "the ray map is singular here.")
+        raise LineNumericalValueError("retrieval_rayint: the saddle-point Hessian is not positive definite; "
+                         "the ray map is singular here.", error_id='LINE:numerical:Singular')
     return 2.0 * float(np.sum(np.log(np.diag(L))))

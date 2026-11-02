@@ -19,18 +19,16 @@ Tstart      = tic;
 
 line_debug('SSA analyzer starting: method=%s, nstations=%d, nclasses=%d', options.method, sn.nstations, sn.nclasses);
 
-% A marking-dependent firing rate has no engine here; the predicate is the one
-% SolverSSA.supportsModelMethod asks, so the report and this run agree.
-[fdOk, fdWhy] = ssa_firingdep_refusal(sn);
-if ~fdOk
-    line_error(mfilename, fdWhy);
-end
-
 % Convert non-Markovian distributions to PH
 % SSA draws a sample path and the fluid ODEs read mu*phi as a flow, so their
 % surrogate must be a genuine phase-type: a matrix exponential has neither.
 options.config.phfit = 'ph';
 sn = sn_nonmarkov_toph(sn, options);
+% nonmkv='none' leaves a Gamma, Uniform, ... with no phases for the sample path to walk; it used to
+% fail with "Index exceeds the number of array elements", so refuse it by name as SolverCTMC does
+if isfield(options,'config') && isfield(options.config,'nonmkv') && strcmpi(options.config.nonmkv,'none')
+    ctmc_refuse_nonmarkov(sn);
+end
 % Multiserver MAP service: the pair form SolverCTMC applies, so both follow the
 % one chained sampler per (station, class) of JMT and LDES; see solver_ctmc_mapc
 sn = solver_ctmc_mapc(sn);
@@ -62,6 +60,22 @@ LineConsole.loop('drawing the sample path: %g samples requested', options.sample
 % construct. SSA_NRM_ELIGIBLE and SSA_NRM_REFUSAL read the same body.
 nrmGuards = ssa_nrm_guards(sn);
 
+% A FLUID PETRI NET HAS ONE ENGINE, the NRM Petri runner (SSA_FLUID_REFUSAL), so
+% it is sent there under every method that can reach it and refused by name
+% under the rest, before any arm below can pick the serial engine.
+if sn_has_fluid_places(sn)
+    [flOk, flWhy] = ssa_fluid_refusal(sn, options.method);
+    if ~flOk
+        line_error('LINE:unsupported:Structure', mfilename, flWhy);
+    end
+    options.method = 'nrm';
+    sn.method = 'default/nrm';
+end
+
+% Resolve the warmup discard once, so every engine below (NRM, serial, parallel
+% replications, batch-means CI) reads the same fraction; see ssa_warmupfrac.
+options.config.warmupfrac = ssa_warmupfrac(sn, options);
+
 % -------------------------------------------------------------------------
 % Pick analysis back-end
 % -------------------------------------------------------------------------
@@ -71,13 +85,15 @@ switch options.method
         % A net the NRM's reaction builder cannot read (ssa_nrm_guards.spn)
         % falls through to the eligibility test below, which sends it to the
         % serial engine instead of letting the builder raise.
-        if any(sn.nodetype == NodeType.Transition) && nrmGuards.gd && nrmGuards.spn && nrmGuards.immfeed && nrmGuards.reply
+        % A marking-dependent firing rate (nrmGuards.firingdep) goes the same way:
+        % only the serial engine applies the multiplier.
+        if any(sn.nodetype == NodeType.Transition) && nrmGuards.gd && nrmGuards.spn && nrmGuards.firingdep && nrmGuards.immfeed && nrmGuards.reply && nrmGuards.sdr
             line_debug('Default method: SPN detected, using NRM');
             [XN,UN,QN,RN,TN,CN,tranSysState,tranSync,sn,StartN,PreemptN] = ...
                 solver_ssa_analyzer_nrm(sn, options);
             method = 'nrm';
             if confintEnabled && ~isempty(tranSysState) && length(tranSysState) > 1
-                [QNCI, UNCI, RNCI, TNCI, ANCI, WNCI] = ssa_compute_batch_means_ci(tranSysState, sn, confintLevel);
+                [QNCI, UNCI, RNCI, TNCI, ANCI, WNCI] = ssa_compute_batch_means_ci(tranSysState, sn, confintLevel, options);
             end
             runtime = toc(Tstart);
             return
@@ -105,7 +121,13 @@ switch options.method
         end
 
     case 'nrm'
-        if ~nrmGuards.renege
+        if ~nrmGuards.firingdep
+            % A marking-dependent firing rate is refused, not served by a fallback:
+            % the NRM has one constant propensity per timed mode, and the caller
+            % named it, so the message points at method='serial' (as in C++).
+            [~, fdWhy] = ssa_firingdep_refusal(sn);
+            line_error('LINE:unsupported:Structure', mfilename, fdWhy);
+        elseif ~nrmGuards.renege
             % Phase-type patience would need the remaining-patience phase of
             % each waiting job, which the reaction network does not carry
             line_warning(mfilename, 'NRM supports only exponential (memoryless) patience for reneging; falling back to the serial method.');
@@ -130,17 +152,16 @@ switch options.method
             line_warning(mfilename, 'NRM does not support a global dependence (setGlobalDependence); falling back to the serial method.');
             options.method = 'serial';
             sn.method = 'default/serial';
-        elseif ~nrmGuards.cache
-            % A cache with a retrieval (delayed-hit) system sends a miss to a
-            % queue and back, which the immediate class-switch cache model does
-            % not yet reproduce; use the serial engine.
-            line_warning(mfilename, 'NRM does not yet support the cache retrieval (delayed-hit) system; falling back to the serial method.');
-            options.method = 'serial';
-            sn.method = 'default/serial';
         elseif ~nrmGuards.reply
             % A synchronous call holds the caller's server until its REPLY
             % returns; the reaction network has no counter for the hold.
             line_warning(mfilename, 'NRM does not support synchronous calls (REPLY signals); falling back to the serial method.');
+            options.method = 'serial';
+            sn.method = 'default/serial';
+        elseif ~nrmGuards.sdr
+            % State-dependent routing reads sn.rtfun on every departure; the
+            % reaction network draws destinations from the static sn.rtnodes.
+            line_warning(mfilename, 'NRM does not support state-dependent routing (setStateDepRouting); falling back to the serial method.');
             options.method = 'serial';
             sn.method = 'default/serial';
         elseif ~nrmGuards.spn
@@ -217,6 +238,9 @@ switch options.method
         error('solver_ssa_analyzer:UnknownMethod', ...
             'Unknown analysis method: %s', options.method);
 end
+
+% TN at Immediate stations from flow balance (solver_ssa_analyzer_nrm applies it itself)
+[TN, RN, CN, XN] = ssa_imm_tput_balance(sn, QN, RN, TN, CN, XN);
 
 % Compute CI using batch means if enabled
 if confintEnabled && ~isempty(tranSysState) && length(tranSysState) > 1

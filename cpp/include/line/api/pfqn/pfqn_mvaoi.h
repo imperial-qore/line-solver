@@ -201,7 +201,7 @@ MvaoiResult<T> pfqn_mvaoi(const std::vector<T>& Z, const std::vector<int>& N,
                 rs = t;
                 break;
             }
-        if (rs == R) throw NumericError("pfqn_mvaoi: rho recursion has no class to decrement");
+        if (rs == R) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_mvaoi: rho recursion has no class to decrement");
         const std::vector<T>& xu = Xc.at(detail::mvaoi_key(S, Mv));
         Matrix<int> Sp = S;
         Sp(i, r) += 1;

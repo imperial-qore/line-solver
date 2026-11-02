@@ -26,7 +26,6 @@ public final class SnHasImmfeed {
      * State.immfeedSelfLoop, which applies the same test per sync.
      *
      * @param sn - NetworkStruct object for the queueing network model
-     * @return boolean
      */
     public static boolean snHasImmfeed(NetworkStruct sn) {
         if (sn == null || sn.immfeed == null || sn.immfeed.isEmpty()) {

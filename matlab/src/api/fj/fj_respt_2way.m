@@ -52,7 +52,7 @@ function R = fj_respt_2way(lambda, mu)
 rho = lambda / mu;
 
 if rho >= 1
-    line_error(mfilename, 'System is unstable: rho = lambda/mu = %.4f >= 1. Require lambda < mu.', rho);
+    line_error('LINE:numerical:Instability', mfilename, 'System is unstable: rho = lambda/mu = %.4f >= 1. Require lambda < mu.', rho);
 end
 
 % Compute M/M/1 mean response time

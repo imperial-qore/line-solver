@@ -66,6 +66,12 @@ if isempty(self.sn)
                 hasEnabledService = false;
                 for k=1:K
                     if k > length(self.nodes{ist}.server.serviceProcess) || isempty(self.nodes{ist}.server.serviceProcess{k})
+                        if isa(self.classes{k},'OpenSignal') || isa(self.classes{k},'ClosedSignal') || isa(self.classes{k},'Signal')
+                            % A signal spends no time at the queue it reaches: it acts on arrival and leaves, so an
+                            % unset slot is Immediate. Disabled made link() demand a service that no solver reads.
+                            self.nodes{ist}.setService(self.classes{k}, Immediate());
+                            continue
+                        end
                         self.nodes{ist}.serviceProcess{k} = Disabled.getInstance();
                         self.nodes{ist}.classCap(k) = 0;
                         self.nodes{ist}.dropRule(k) = DropStrategy.WAITQ;
@@ -97,6 +103,25 @@ if isempty(self.sn)
                     line_error(mfilename, sprintf('Queue ''%s'' has no service configured for any job class. Use setService() to configure service times.', self.nodes{ist}.name));
                 end
                 for k=1:K
+                    if k > numel(self.nodes{ist}.serviceProcess) || isempty(self.nodes{ist}.serviceProcess{k})
+                        % server pools refine a class's DEFAULT service, they do not replace it
+                        hd = [];
+                        if isprop(self.nodes{ist}, 'heteroServiceDistributions')
+                            hd = self.nodes{ist}.heteroServiceDistributions;
+                        end
+                        if ~isempty(hd) && numEntries(hd) > 0
+                            tnames = keys(hd);
+                            for t = 1:numel(tnames)
+                                cm = hd{tnames(t)};
+                                if numEntries(cm) > 0 && any(keys(cm) == string(self.classes{k}.name))
+                                    line_error('LINE:input:Model', mfilename, sprintf(['Queue ''%s'' has heterogeneous server types for job class ''%s'' ' ...
+                                        'but no default service: call setService(%s, dist) as well, which gives the law used by any pool ' ...
+                                        'that sets none of its own.'], self.nodes{ist}.name, self.classes{k}.name, self.classes{k}.name));
+                                end
+                            end
+                        end
+                        self.nodes{ist}.serviceProcess{k} = Disabled.getInstance();
+                    end
                     if isa(self.nodes{ist}.serviceProcess{k},'Disabled')
                         self.nodes{ist}.setRouting(self.classes{k},RoutingStrategy.DISABLED);
                     end
@@ -108,7 +133,7 @@ if isempty(self.sn)
                             servTime(k) = self.nodes{ist}.serviceProcess{k}.getMean;
                         end
                         if length(unique(servTime)) ~= K
-                            line_error(mfilename,'SEPT does not support identical service time means.');
+                            line_error('LINE:input:Model', mfilename,'SEPT does not support identical service time means.');
                         end
                         [servTimeSorted] = sort(unique(servTime));
                         self.nodes{ist}.schedStrategyPar = zeros(1,K);
@@ -125,7 +150,7 @@ if isempty(self.sn)
                             servTime(k) = self.nodes{ist}.serviceProcess{k}.getMean;
                         end
                         if length(unique(servTime)) ~= K
-                            line_error(mfilename,'LEPT does not support identical service time means.');
+                            line_error('LINE:input:Model', mfilename,'LEPT does not support identical service time means.');
                         end
                         [servTimeSorted] = sort(unique(servTime),'descend');
                         self.nodes{ist}.schedStrategyPar = zeros(1,K);
@@ -137,6 +162,12 @@ if isempty(self.sn)
                 hasEnabledService = false;
                 for k=1:K
                     if k > length(self.nodes{ist}.server.serviceProcess) || isempty(self.nodes{ist}.server.serviceProcess{k})
+                        if isa(self.classes{k},'OpenSignal') || isa(self.classes{k},'ClosedSignal') || isa(self.classes{k},'Signal')
+                            % A signal spends no time at the queue it reaches: it acts on arrival and leaves, so an
+                            % unset slot is Immediate. Disabled made link() demand a service that no solver reads.
+                            self.nodes{ist}.setService(self.classes{k}, Immediate());
+                            continue
+                        end
                         self.nodes{ist}.serviceProcess{k} = Disabled.getInstance();
                         self.nodes{ist}.classCap(k) = 0;
                         self.nodes{ist}.dropRule(k) = DropStrategy.WAITQ;

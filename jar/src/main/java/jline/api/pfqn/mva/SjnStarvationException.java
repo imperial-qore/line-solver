@@ -12,10 +12,10 @@
  */
 package jline.api.pfqn.mva;
 
-public class SjnStarvationException extends RuntimeException {
+public class SjnStarvationException extends jline.io.LineNumericalException {
     private static final long serialVersionUID = 1L;
 
     public SjnStarvationException(String message) {
-        super(message);
+        super(jline.io.ErrorId.numerical("SjnStarvation"), message);
     }
 }

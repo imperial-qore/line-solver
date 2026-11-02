@@ -158,6 +158,12 @@ for ist=1:M
         canDropClass = isinf(sn.njobs(:)') & (isfinite(sn.cap(ist)) | isfinite(sn.classcap(ist,:)) | inDropRegion(ist));
         signalLoss = ctmc_signal_lossy(sn, arvRates, probSysState, wset, isf);
         canDropClass = canDropClass | signalLoss;
+        % A RENEGING job abandons without a service completion, so the offered
+        % load AN*E[S] overstates the work served (0.8 against 0.595 on an
+        % M/M/1 with Exp(0.5) patience); only the carried-load estimator holds.
+        if isfield(sn,'impatienceClass') && ~isempty(sn.impatienceClass) && ist <= size(sn.impatienceClass,1)
+            canDropClass = canDropClass | (sn.impatienceClass(ist,1:K) == ImpatienceType.RENEGING);
+        end
         switch sched(ist)
             case SchedStrategy.INF
                 for k=1:K
@@ -539,13 +545,15 @@ for k=1:K
                 % law over the retrieval sub-system rather than the FPI
                 % approximation SolverMVA reports:
                 %
-                %   Z_k = (sum_i phi_{i,k} + sum_i d_{i,k}) / (miss_k + delayed_k)
+                %   Z_k = (sum_i phi_{i,k} + sum_i d_{i,k}) / (hit_k + delayed_k + miss_k)
                 %
                 % Numerator: the requests the sub-system holds, namely the primary
                 % request of every in-flight fetch (retrievalinflight) plus the
                 % secondary requests merged onto those fetches (delayedhitqlenclass).
-                % Denominator: the rate at which requests enter it, that is the miss
-                % rate plus the exact delayed-hit rate. Both are exact state and
+                % Denominator: the TOTAL read-request rate of class k at the cache (the
+                % paper's lambda), i.e. the hit-class plus miss-class departure rate,
+                % since delayed hits depart in the hit class. Hits wait zero, so Z_k is
+                % the mean latency over all read requests. Both are exact state and
                 % transition rewards of this CTMC, so Z_k is exact up to the state
                 % space cutoff (which truncates block B, hence approaches the exact
                 % value from below).
@@ -561,14 +569,17 @@ for k=1:K
                     if isfield(np,'delayedhitqlenclass') && numel(np.delayedhitqlenclass) >= k
                         dk = np.delayedhitqlenclass(k);
                     end
-                    retrRate = dRate;
-                    if m > 0
-                        retrRate = retrRate + TNcache(isf,m);
+                    readRate = 0;
+                    if h > 0
+                        readRate = readRate + TNcache(isf,h);
                     end
-                    if retrRate > GlobalConstants.Zero
-                        expectedLatency = (inflightk + dk) / retrRate;
+                    if m > 0
+                        readRate = readRate + TNcache(isf,m);
+                    end
+                    if readRate > GlobalConstants.Zero
+                        expectedLatency = (inflightk + dk) / readRate;
                     elseif ~retrievalLatencyWarned
-                        line_warning(mfilename, 'Retrieval system is never entered; reporting NaN expected latency.');
+                        line_warning(mfilename, 'Cache receives no read requests; reporting NaN expected latency.');
                         retrievalLatencyWarned = true;
                     end
                 end

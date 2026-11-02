@@ -73,7 +73,7 @@ std::vector<T> pfqn_jdfun(const Matrix<T>& nvec, const std::vector<JdScaling<T>>
         if (v.empty()) throw InputError("pfqn_jdfun: a scaling callable returned nothing");
         const T& chosen = v.size() > 1 ? v.at(classIdx) : v[0];
         if (chosen == num_traits<T>::from_int(0))
-            throw NumericError("pfqn_jdfun: a joint-dependent scaling is zero");
+            throw NumericError(ErrorKind{"Degenerate"}, "pfqn_jdfun: a joint-dependent scaling is zero");
         r[i] = one / chosen;
     }
     return r;

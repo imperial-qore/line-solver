@@ -158,7 +158,7 @@ inline CycletResult pfqn_cyclet_ofree(const std::vector<double>& v, const std::v
     for (std::size_t i = 0; i < M; ++i) x[i] = v[i] / mu[i];
     const double Gn1 = cyclet_detail::buzen(x, N - 1).back();
     if (!(Gn1 > 0.0))
-        throw NumericError(
+        throw NumericError(ErrorKind{"Degenerate"},
             "pfqn_cyclet_ofree: the network normalizing constant at population N-1 vanished; "
             "check v and mu");
 

@@ -30,7 +30,6 @@ import jline.util.matrix.Matrix;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Random;
 
 /**
  * Integrated cache-queueing network analyzer using fluid approximation.
@@ -90,7 +89,6 @@ public class RMFAnalyzer implements FluidAnalyzer {
         Matrix missprob = new Matrix(caches.size(), K);
         Matrix missrate = new Matrix(caches.size(), K);
 
-        Random random = new Random(options.seed);
         int convergedIter = options.iter_max;
 
         // converged isolated-cache inputs, for the moment report
@@ -127,9 +125,10 @@ public class RMFAnalyzer implements FluidAnalyzer {
                 int u = lambda.getNumCols();
 
                 if (it == 1) {
-                    // Initial random arrival rates
+                    // Constant seed, as MATLAB da_cacheqn: the iteration stops at iter_tol, so
+                    // a random start moved the converged point with the seed (BUG-102)
                     for (int i : inputClass) {
-                        lambda_1.set(0, i, random.nextDouble());
+                        lambda_1.set(0, i, 0.5);
                     }
                     for (int i = 0; i < K; i++) {
                         lambda.set(0, i, lambda_1.get(0, i));
@@ -218,7 +217,7 @@ public class RMFAnalyzer implements FluidAnalyzer {
                         missrate.set(cIdx, v, MU.get(v, 0));
                     }
                 } else {
-                    throw new RuntimeException("SolverFluid supports only RANDOM(m)/FIFO(m) "
+                    throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("Cache"), "SolverFluid supports only RANDOM(m)/FIFO(m) "
                             + "(refined mean field) and strict FIFO(m) (position-resolved "
                             + "mean field) cache replacement; replacement strategy "
                             + ch.replacestrat + " has no drift-based fluid model. Use "
@@ -382,15 +381,16 @@ public class RMFAnalyzer implements FluidAnalyzer {
         // "rmf" to the CLOSING ODE for the queueing transient, and the closing
         // rates carry the Source row at lambda over the whole horizon
         // (solver_fluid_closing.m, the EXT arm). This port keeps "rmf" for the
-        // transient, since solver_fld_cacheqn_tran has no twin here, so the
-        // decomposition stands in for that switch and the Source row is
-        // restated on the trajectory HERE rather than inside the matrix method.
+        // transient, since the twin of solver_fld_cacheqn_tran (FluidCacheTran) is
+        // wired into SolverENV only, so the decomposition stands in for that switch
+        // and the Source row is restated on the trajectory HERE rather than inside
+        // the matrix method.
         //
         // It is not cosmetic: SolverENV couples its stages THROUGH these
         // trajectories, and on an open cache model the Source is the ONLY
         // station -- a Cache is a StatefulNode and a Sink is no station -- so a
-        // zero trajectory made the environment blend report every throughput as
-        // zero while the hit ratios were right.
+        // zero trajectory would make the environment blend report every throughput
+        // as zero while the hit ratios stay right.
         if (result.TNt != null) {
             for (int ist = 0; ist < M; ist++) {
                 if (sn.sched.get(sn.stations.get(ist)) != SchedStrategy.EXT) {
@@ -639,10 +639,6 @@ public class RMFAnalyzer implements FluidAnalyzer {
     }
 
     /**
-     * True when every per-(user,item) access graph is the standard linear chain
-     * (miss -> list 1, hit in list a -> list a+1, self-loop on the top list).
-     */
-    /**
      * Hit probability of each read class resolved by cache list, from the
      * converged mean-field occupancy XSS (item-major over lists 0..h) and the
      * isolated per-item request rates LAMBDACACHE. List 0 is outside the cache,
@@ -691,6 +687,10 @@ public class RMFAnalyzer implements FluidAnalyzer {
         return any ? hpl : null;
     }
 
+    /**
+     * True when every per-(user,item) access graph is the standard linear chain
+     * (miss -> list 1, hit in list a -> list a+1, self-loop on the top list).
+     */
     private static boolean accostIsLinear(Matrix[][] accost, int h) {
         if (accost == null) {
             return true;

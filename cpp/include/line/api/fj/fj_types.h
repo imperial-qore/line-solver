@@ -200,7 +200,7 @@ inline T bisect(const F& f, T lo, T hi, const char* fn, unsigned max_iter = 200)
     const T zero = num_traits<T>::from_int(0);
     T flo = f(lo), fhi = f(hi);
     if ((flo > zero && fhi > zero) || (flo < zero && fhi < zero))
-        throw NumericError(std::string(fn) + ": the root is not bracketed by the initial interval");
+        throw NumericError(ErrorKind{"NonConvergence"}, std::string(fn) + ": the root is not bracketed by the initial interval");
     for (unsigned it = 0; it < max_iter; ++it) {
         const T mid = (lo + hi) / num_traits<T>::from_int(2);
         if (mid == lo || mid == hi) break;

@@ -405,12 +405,8 @@ public class Collector {
      * Get station name from network structure.
      */
     private String getStationName(int stationIndex) {
-        try {
-            if (sn.nodenames != null && stationIndex < sn.nodenames.size()) {
-                return sn.nodenames.get(stationIndex);
-            }
-        } catch (Exception e) {
-            // Ignore
+        if (sn.nodenames != null && stationIndex < sn.nodenames.size()) {
+            return sn.nodenames.get(stationIndex);
         }
         return null;
     }
@@ -419,12 +415,8 @@ public class Collector {
      * Get class name from network structure.
      */
     private String getClassName(int classIndex) {
-        try {
-            if (sn.classnames != null && classIndex < sn.classnames.size()) {
-                return sn.classnames.get(classIndex);
-            }
-        } catch (Exception e) {
-            // Ignore
+        if (sn.classnames != null && classIndex < sn.classnames.size()) {
+            return sn.classnames.get(classIndex);
         }
         return null;
     }

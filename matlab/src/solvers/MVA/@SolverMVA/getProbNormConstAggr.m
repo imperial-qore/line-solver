@@ -3,7 +3,7 @@ function [lNormConst] = getProbNormConstAggr(self)
 %
 % @brief Computes the logarithm of the normalizing constant for closed queueing networks
 %
-% This method returns the logarithm of the normalizing constant G, which is essential
+% Returns the logarithm of the normalizing constant G, which is essential
 % for computing state probabilities in closed queueing networks. The normalizing
 % constant ensures that probability distributions sum to 1 across all possible states.
 %
@@ -50,8 +50,8 @@ function [lNormConst] = getProbNormConstAggr(self)
 % @endcode
 
 
-if isfield(self.options,'lang') && strcmp(self.options.lang,'cpp')
-    lNormConst = CPPLINE.normConstAggr(self.name, self.model, self.options);
+[served, lNormConst] = LineBackend.serve(self, 'getProbNormConstAggr');
+if served
     return
 end
 

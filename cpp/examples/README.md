@@ -99,29 +99,31 @@ to the default.
 
 ## Randomness
 
-`random.seed(n)` / `random.random()` is **reproduced exactly**, not frozen:
-`py_random.h` carries CPython's MT19937 with its `init_by_array` seeding and its
-`genrand_res53` double, plus `py_round` for Python's banker's rounding. Verified
-digit for digit against CPython on several seeds. Use it wherever the reference
-draws parameters:
+MATLAB's `rng(seed)` / `rand` is **reproduced exactly**, not frozen: it is
+numpy's legacy `RandomState(seed)`, MT19937 seeded by `init_genrand` and drawn
+through `genrand_res53`, which `line::opt::de::NumpyRandomState` implements.
+`py_random.h` adds `py_round`, the banker's rounding the Python reference
+applies to the draws. Use them wherever the reference draws parameters:
 
 ```cpp
-PyRandom rng(seed);                       // random.seed(seed)
-const double n = py_round(rng.random() * M + 2);   // round(random.random()*M+2)
+opt::de::NumpyRandomState rng(seed);                     // rng(seed)
+const double n = py_round(rng.random_sample() * M + 2);  // round(rand*M+2)
 ```
 
 Freezing the drawn values as literals is wrong for a **parameterized** factory:
 `gallery_cqn(M)` draws `M + 1` of them, so literals would be correct only at the
 default `M` and silently wrong elsewhere.
 
-Two streams this does NOT cover, because they are different generators:
-`numpy.random` (scalar-seeded with `init_genrand`) and MATLAB's `rand`. A model
-drawn from `numpy` -- `MAP.rand(seed=...)` is one -- carries its realized values
-as literals, with a comment naming the call and the seed. Extract them by
-running the reference, never by drawing a new sample.
+MATLAB `randi`, `randperm` and Stafford's `randfixedsum` are reproduced too, by
+`line::gen::MatlabRng` (`line/gen/matlab_rng.h`), which the `gen::` model
+generators draw from: `gallery_qn_random` and `gallery_lqn_random` run them at
+the reference's seed rather than carrying their models as literals.
 
-MATLAB and Python already disagree on every one of these models, since their
-streams differ; this port follows Python, and says so where it matters.
+CPython's `random` module is a different stream (same generator, `init_by_array`
+seeding), and so is a normal draw (MATLAB `randn`, numpy `randn`). A model
+drawn that way carries its realized values as
+literals, with a comment naming the call and the seed. Extract them by running
+the reference, never by drawing a new sample.
 
 ## Distribution fitters
 

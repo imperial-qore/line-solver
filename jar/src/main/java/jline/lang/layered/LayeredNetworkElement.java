@@ -6,6 +6,8 @@
 package jline.lang.layered;
 
 
+import jline.io.ErrorId;
+import jline.io.LineUnsupportedException;
 import jline.lang.Element;
 import jline.lang.constant.SchedStrategy;
 import jline.lang.constant.ServerType;
@@ -394,7 +396,7 @@ public class LayeredNetworkElement extends Element {
             throw new IllegalArgumentException(what + "-dependence can only be set on a Task or a Host, which are the only elements that become server stations in a layer.");
         }
         if (sched != SchedStrategy.PS && sched != SchedStrategy.FCFS) {
-            throw new IllegalArgumentException(what + "-dependence supported only for processor sharing (PS) and first-come first-serve (FCFS) servers, but " + this.getName() + " is scheduled " + SchedStrategy.toText(sched) + ".");
+            throw new LineUnsupportedException(ErrorId.unsupported(what + "Dependence"), what + "-dependence supported only for processor sharing (PS) and first-come first-serve (FCFS) servers, but " + this.getName() + " is scheduled " + SchedStrategy.toText(sched) + ".");
         }
     }
 

@@ -456,11 +456,14 @@ JmtNodeTrace<T> jmt_sample_aggr(const qn::NetworkStruct<T>& sn, std::size_t node
     util::TempDir logs("jmtlog");
     if (opt.keep) logs.keep();
     const qn::NetworkStruct<T> inst = jmt_link_and_log(sn, logged, logs.path());
-    solver_jmt_run_analyzer(inst, opt);
+    JmtOptions o = opt;
+    // the global budget is scaled by nodes and classes so the node sees about num_events, as in MATLAB sampleAggr
+    if (num_events > 0) o.max_events = static_cast<double>(num_events * sn.nodes.size() * sn.classes.size());
+    solver_jmt_run_analyzer(inst, o);
     const std::map<std::size_t, JmtNodeTrace<T>> traces = jmt_parse_logs(sn, logged, logs.path());
     const auto it = traces.find(node);
     if (it == traces.end())
-        throw NumericError(
+        throw ExternalError(ErrorKind{"JMT"},
             "SolverJMT: the simulation produced no log for node '" + sn.nodes[node - 1].name +
             "'; the run has likely failed before any job crossed it");
     JmtNodeTrace<T> tr = it->second;
@@ -507,6 +510,10 @@ JmtSysTrace<T> jmt_sample_sys_aggr(const qn::NetworkStruct<T>& sn, std::size_t n
     const qn::NetworkStruct<T> inst = jmt_link_and_log(sn, logged, logs.path());
     JmtOptions o = opt;
     o.method = "jsim";  // never the transient ensemble of `default`, which is composed FROM this
+    // MATLAB sampleSysAggr: 0 means options.samples, the INIT row counts as one event, and the JSIM budget is
+    // scaled by nodes and classes; every row the capped run produced is returned
+    if (num_events == 0) num_events = static_cast<std::size_t>(opt.samples);
+    o.max_events = static_cast<double>((num_events - 1) * sn.nodes.size() * sn.classes.size());
     solver_jmt_run_analyzer(inst, o);
     const std::map<std::size_t, JmtNodeTrace<T>> traces = jmt_parse_logs(sn, logged, logs.path());
 
@@ -520,7 +527,6 @@ JmtSysTrace<T> jmt_sample_sys_aggr(const qn::NetworkStruct<T>& sn, std::size_t n
     }
     for (double t : grid)
         if (t <= tmax) out.t.push_back(t);
-    if (num_events > 0 && out.t.size() > num_events) out.t.resize(num_events);
 
     out.state.assign(sn.nstations, std::vector<std::vector<double>>());
     for (std::size_t ist = 1; ist <= sn.nstations; ++ist) {
@@ -671,10 +677,10 @@ jmt_get_cdf_resp_t(const qn::NetworkStruct<T>& sn, const JmtOptions& opt,
 inline std::size_t jmt_transient_replication_count(const JmtOptions& opt, const std::string& what) {
     {
         const std::string removed = jmt_removed_method_refusal(opt.method);
-        if (!removed.empty()) throw UnsupportedError(removed);
+        if (!removed.empty()) throw UnsupportedError(ErrorKind{"Method"}, removed);
     }
     if (opt.method != "default" && opt.method != "jsim")
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Method"},
             "SolverJMT: " + what + " is estimated from simulated JSIM sample paths, and method '" +
             opt.method + "' logs no trajectory; use 'default' (the ensemble over "
             "options.config.replications runs) or 'jsim' (one run)");
@@ -861,7 +867,7 @@ JmtProbAggr jmt_prob_aggr(const qn::NetworkStruct<T>& sn, const JmtOptions& opt,
     // A run that observed no dwell at all has measured nothing, and 0 would read
     // as "the state was never visited" -- a claim the run cannot support.
     if (!(total > 0.0))
-        throw NumericError(
+        throw NumericError(ErrorKind{"Degenerate"},
             "SolverJMT: the simulation produced no observed dwell time, so no state probability "
             "can be estimated from it");
     out.sys = sys_hit / total;
@@ -934,7 +940,7 @@ JmtReplication<T> jmt_transient_replications(const qn::NetworkStruct<T>& sn, con
         paths.push_back(tr);
     }
     if (paths.empty())
-        throw UnsupportedError(
+        throw ExternalError(ErrorKind{"JMT"},
             "SolverJMT: no valid replications produced; the transient averages cannot be computed");
 
     JmtReplication<T> out;

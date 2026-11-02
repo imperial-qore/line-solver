@@ -66,10 +66,10 @@ Matrix<T> infer_qmle(const Matrix<T>& Q, const std::vector<T>& N, const std::vec
         for (std::size_t j = 0; j < R; ++j) {
             const T think_pop = N[j] - colsum[j];
             if (think_pop == zero)
-                throw NumericError("infer_qmle: a class has its whole population in the queues");
+                throw NumericError(ErrorKind{"Degenerate"}, "infer_qmle: a class has its whole population in the queues");
             if (N[j] == zero) throw InputError("infer_qmle: zero population");
             const T den = one + rowsum - Q(i, j) / N[j];
-            if (den == zero) throw NumericError("infer_qmle: singular arrival-theorem denominator");
+            if (den == zero) throw NumericError(ErrorKind{"Singular"}, "infer_qmle: singular arrival-theorem denominator");
             D(i, j) = Q(i, j) / think_pop * Z[j] / den;
         }
     }

@@ -394,7 +394,7 @@ if sn.nodetype(ind) == NodeType.Transition % same isa(glevent,'ModeEvent')
                                             ep_space_buf(ep_class) = ep_space_buf(ep_class) - consume_count;
                                         end
                                     else
-                                        line_error(mfilename,sprintf('Scheduling strategy %s is unsupported at places.', SchedStrategy.toText(sn.sched(ep_ist))));
+                                        line_error('LINE:unsupported:Scheduling', mfilename,sprintf('Scheduling strategy %s is unsupported at places.', SchedStrategy.toText(sn.sched(ep_ist))));
                                     end
                                     outglspace{ep_isf} = ep_space_buf;
                                 end
@@ -425,7 +425,7 @@ if sn.nodetype(ind) == NodeType.Transition % same isa(glevent,'ModeEvent')
                                     elseif sn.nodetype(fp_ind) == NodeType.Place
                                         fp_space_buf(fp_class) = fp_space_buf(fp_class) + produce_count;
                                     else
-                                        line_error(mfilename,sprintf('Scheduling strategy %s is unsupported at places.', SchedStrategy.toText(sn.sched(fp_ist))));
+                                        line_error('LINE:unsupported:Scheduling', mfilename,sprintf('Scheduling strategy %s is unsupported at places.', SchedStrategy.toText(sn.sched(fp_ist))));
                                     end
                                     outglspace{fp_isf} = fp_space_buf;
                                 end
@@ -486,7 +486,7 @@ if sn.nodetype(ind) == NodeType.Transition % same isa(glevent,'ModeEvent')
                                     ep_space_buf(ep_class) = ep_space_buf(ep_class) - consume_count;
                                 end
                             else
-                                line_error(mfilename,sprintf('Scheduling strategy %s is unsupported at places.', SchedStrategy.toText(sn.sched(ep_ist))));
+                                line_error('LINE:unsupported:Scheduling', mfilename,sprintf('Scheduling strategy %s is unsupported at places.', SchedStrategy.toText(sn.sched(ep_ist))));
                             end
                             outglspace{ep_isf} = ep_space_buf;
                         end
@@ -515,7 +515,7 @@ if sn.nodetype(ind) == NodeType.Transition % same isa(glevent,'ModeEvent')
                             elseif sn.nodetype(fp_ind) == NodeType.Place
                                 fp_space_buf(fp_class) = fp_space_buf(fp_class) + produce_count;
                             else
-                                line_error(mfilename,sprintf('Scheduling strategy %s is unsupported at places.', SchedStrategy.toText(sn.sched(fp_ist))));
+                                line_error('LINE:unsupported:Scheduling', mfilename,sprintf('Scheduling strategy %s is unsupported at places.', SchedStrategy.toText(sn.sched(fp_ist))));
                             end
                             outglspace{fp_isf} = fp_space_buf;
                         end
@@ -565,7 +565,7 @@ if sn.nodetype(ind) == NodeType.Transition % same isa(glevent,'ModeEvent')
                                         ep_space_buf(ep_class) = ep_space_buf(ep_class) - consume_count;
                                     end
                                 else
-                                    line_error(mfilename,sprintf('Scheduling strategy %s is unsupported at places.', SchedStrategy.toText(sn.sched(ep_ist))));
+                                    line_error('LINE:unsupported:Scheduling', mfilename,sprintf('Scheduling strategy %s is unsupported at places.', SchedStrategy.toText(sn.sched(ep_ist))));
                                 end
                                 outglspace{ep_isf} = ep_space_buf;
                             end
@@ -595,7 +595,7 @@ if sn.nodetype(ind) == NodeType.Transition % same isa(glevent,'ModeEvent')
                                 elseif sn.nodetype(fp_ind) == NodeType.Place
                                     fp_space_buf(fp_class) = fp_space_buf(fp_class) + produce_count;
                                 else
-                                    line_error(mfilename,sprintf('Scheduling strategy %s is unsupported at places.', SchedStrategy.toText(sn.sched(fp_ist))));
+                                    line_error('LINE:unsupported:Scheduling', mfilename,sprintf('Scheduling strategy %s is unsupported at places.', SchedStrategy.toText(sn.sched(fp_ist))));
                                 end
                                 outglspace{fp_isf} = fp_space_buf;
                             end

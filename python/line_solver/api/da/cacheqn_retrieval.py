@@ -35,6 +35,7 @@ from ..cache.miss import cache_miss_fpi
 from ..mc.dtmc import dtmc_stochcomp
 from ..sn.transforms import sn_refresh_visits
 from .fpi import da_fpi
+from line_solver.api.io.errors import LineUnsupportedError
 
 __all__ = ['da_cacheqn_retrieval']
 
@@ -71,7 +72,7 @@ def da_cacheqn_retrieval(sn, netfun, options):
 
     caches = [i for i in range(I) if _is_cache(sn.nodetype[i])]
     if len(caches) != 1:
-        raise RuntimeError("da_cacheqn_retrieval requires exactly one Cache node.")
+        raise LineUnsupportedError("da_cacheqn_retrieval requires exactly one Cache node.", error_id='LINE:unsupported:Structure')
     ci = caches[0]
     ch = sn.nodeparam[ci]
 
@@ -79,8 +80,8 @@ def da_cacheqn_retrieval(sn, netfun, options):
     readClass = next(iter(ch.retrieval_system_queue_indices.keys()))
     queueNodes = list(ch.retrieval_system_queue_indices[readClass])
     if len(queueNodes) != 1:
-        raise RuntimeError("da_cacheqn_retrieval currently supports a single-station "
-                           "(single-backend) retrieval system.")
+        raise LineUnsupportedError("da_cacheqn_retrieval currently supports a single-station "
+                           "(single-backend) retrieval system.", error_id='LINE:unsupported:Structure')
     fetchNode = int(queueNodes[0])
     fetchStation = int(sn.nodeToStation[fetchNode])
     nitems = int(ch.nitems)

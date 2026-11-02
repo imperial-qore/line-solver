@@ -51,7 +51,7 @@ def spn_rec_enabled(mdds, g: Sequence[Sequence[float]], mde: Dict,
     K = int(mdds.K)
     L = int(nplacelevels)
     if L > K:
-        line_error('spn_rec_enabled', 'more place levels than diagram levels')
+        line_error('spn_rec_enabled', 'more place levels than diagram levels', error_id='LINE:input:Argument')
     enab = np.asarray(mde['enab'], dtype=float).ravel()
     inhib = np.asarray(mde['inhib'], dtype=float).ravel()
 
@@ -68,7 +68,7 @@ def spn_rec_enabled(mdds, g: Sequence[Sequence[float]], mde: Dict,
         has_input = True
     if not has_input:
         line_error('spn_rec_enabled',
-                   'the mode consumes from no place, so its enabling degree is unbounded')
+                   'the mode consumes from no place, so its enabling degree is unbounded', error_id='LINE:unsupported:Unbounded')
 
     ge = np.zeros(emax + 2)
     for k in range(emax + 1):

@@ -8,7 +8,7 @@
  % @brief Computes cache miss rates for RANDOM(m) replacement via refined mean field
  %
  % @details
- % This function computes global, per-user, and per-item miss rates for
+ % Computes global, per-user, and per-item miss rates for
  % multi-list caches with RANDOM(m) replacement using the DDPP mean field
  % approximation with 1/N correction (refined mean field). The cache
  % occupancy is computed from the aggregate request stream; per-user miss
@@ -355,7 +355,16 @@ function [C, Cinv, rk] = rmf_dimension_reduction(Fp, n_items, h, model_dim)
 % (sum over lists for each item = 1). Returns matrices to project
 % onto the non-singular subspace.
 
-rk = rank(Fp);
+% The rank threshold is 1e-8 relative to the largest singular value, as in the
+% C++ port, NOT rank()'s max(size)*eps*sigma_1. The fixed point is located to
+% ~1e-10, which lifts one exact null direction to a singular value of that
+% order: the eps threshold counted it as nonzero or not on ULP-level changes
+% of lambda, so the refinement was accepted or discarded at random and one
+% model's hit ratio read 0.382729 or 0.381824 (BUG-102). The nonzero singular
+% values are O(0.1) and the null ones far below 1e-8, so this rank is stable.
+[U, S, ~] = svd(Fp);
+sv = diag(S);
+rk = sum(sv > 1e-8 * sv(1));
 
 C = zeros(model_dim, model_dim);
 d = 0;
@@ -366,7 +375,6 @@ for l_idx = 0:h
     end
 end
 
-[U, ~, ~] = svd(Fp);
 C((rk + 1):model_dim, :) = U(:, (rk + 1):model_dim)';
 Cinv = inv(C);
 end

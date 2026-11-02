@@ -16,6 +16,7 @@ Key algorithms:
 
 import numpy as np
 from typing import Tuple, Union, List
+from line_solver.api.io.errors import LineNumericalError, LineNumericalValueError
 
 def qsys_mg1_srpt(
     lambda_vals: Union[np.ndarray, List[float]],
@@ -112,7 +113,7 @@ def qsys_mg1_psjf(
 
     # Stability check
     if rho_total >= 1:
-        raise ValueError(f"System is unstable: utilization rho = {rho_total} >= 1")
+        raise LineNumericalValueError(f"System is unstable: utilization rho = {rho_total} >= 1", error_id='LINE:numerical:Instability')
 
     # Compute response times using PSJF formula
     W_sorted = np.zeros(K)
@@ -213,7 +214,7 @@ def qsys_mg1_fb(
 
     # Stability check
     if rho_total >= 1:
-        raise ValueError(f"System is unstable: utilization rho = {rho_total} >= 1")
+        raise LineNumericalValueError(f"System is unstable: utilization rho = {rho_total} >= 1", error_id='LINE:numerical:Instability')
 
     # Compute response times using FB formula
     W = np.zeros(K)
@@ -320,7 +321,7 @@ def qsys_mg1_setf(
 
     # Stability check
     if rho_total >= 1:
-        raise ValueError(f"System is unstable: utilization rho = {rho_total} >= 1")
+        raise LineNumericalValueError(f"System is unstable: utilization rho = {rho_total} >= 1", error_id='LINE:numerical:Instability')
 
     # Compute mean residual service time for the mixture distribution
     # E[R] = sum_i (lambda_i / lambda_total) * E[S_i^2] / (2 * E[S_i])
@@ -445,7 +446,7 @@ def qsys_mg1_lrpt(
 
     # Stability check
     if rho_total >= 1:
-        raise ValueError(f"System is unstable: utilization rho = {rho_total} >= 1")
+        raise LineNumericalValueError(f"System is unstable: utilization rho = {rho_total} >= 1", error_id='LINE:numerical:Instability')
 
     # Compute overall second moment of service time
     # E[X^2] = sum_i (lambda_i / lambda_total) * E[S_i^2]

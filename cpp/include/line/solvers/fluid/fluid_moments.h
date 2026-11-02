@@ -357,7 +357,7 @@ FluidMomentTerms fluid_moment_terms(const qn::NetworkStruct<T>& sn, const FluidO
             }
             if (!t.is_ext[i] || L.kic[i][r] == 0) continue;
             if (L.kic[i][r] > 1)
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"NonExponential"},
                     "fluid_moment_terms: the moment-closure methods need a Poisson arrival stream, "
                     "but the source of class " +
                     std::to_string(r + 1) + " is a " + std::to_string(L.kic[i][r]) +
@@ -623,7 +623,7 @@ inline Matrix<double> fluid_drift_jacobian(const FluidMomentTerms& t, const std:
             }
             case lang::SchedStrategy::GPS: {
                 if (sys.nservers[i] > 1.0)
-                    throw UnsupportedError(
+                    throw UnsupportedError(ErrorKind{"MultiServer"},
                         "fluid_drift_jacobian: multi-server GPS stations are not supported, as in "
                         "the reference");
                 std::vector<double> xk(K, 0.0), vk(K, 0.0), wk(K, 0.0);
@@ -935,6 +935,66 @@ inline std::vector<double> fluid_refine_meanfield(const FluidMomentTerms& t,
 }
 
 /**
+ * Port of `fluid_refine_observable.m`: the refined estimate of E[h(X)] to the same
+ * O(1/N) order as the refined mean.
+ *
+ * h(x* + V) is NOT the refined expectation of a nonlinear h: with h the event rates
+ * it breaks flow balance (a delay plus two PS queues at N=6 read 1.80 at one queue
+ * against 1.41 at the delay). The expansion is
+ * h0 + Dh V + (1/2) sum_jk Sigma_jk d2h/dx_j dx_k, with h0 = h at the mean-field
+ * point under the first-order closure and the derivatives taken on the
+ * Gaussian-closed h, the same mixture `fluid_refine_meanfield` solves V with. For h
+ * the event rates D h0 = 0 and D times the other two terms is A V + b = 0, so the
+ * rates balance by construction. The result is clipped at zero.
+ */
+template <typename HFcn>
+inline std::vector<double> fluid_refine_observable(HFcn h, const std::vector<double>& h0,
+                                                   const std::vector<double>& x,
+                                                   const std::vector<double>& V,
+                                                   const Matrix<double>& Sigma,
+                                                   double epsrel = 1e-4) {
+    const std::size_t n = x.size();
+    Matrix<double> Sig = Sigma;
+    detail::fluid_symmetrize(Sig);
+    // symmetric positive semidefinite, so the SVD is the eigendecomposition
+    const SvdFactors f = svd_full(Sig);
+    const double eps = std::numeric_limits<double>::epsilon();
+    const double lmax = f.s.empty() ? 0.0 : f.s[0];
+    double xnorm = 0.0;
+    for (std::size_t a = 0; a < n; ++a) xnorm += x[a] * x[a];
+    const double step = epsrel * std::max(1.0, std::sqrt(xnorm));
+
+    const std::vector<double> H0 = h(x);
+    std::vector<double> est = h0;
+    bool anyV = false;
+    for (std::size_t a = 0; a < V.size(); ++a)
+        if (V[a] != 0.0) anyV = true;
+    if (anyV) {
+        std::vector<double> xp = x, xm = x;
+        for (std::size_t a = 0; a < n; ++a) {
+            xp[a] += step * V[a];
+            xm[a] -= step * V[a];
+        }
+        const std::vector<double> Hp = h(xp), Hm = h(xm);
+        for (std::size_t j = 0; j < est.size(); ++j) est[j] += (Hp[j] - Hm[j]) / (2.0 * step);
+    }
+    for (std::size_t m = 0; m < f.s.size(); ++m) {
+        if (!(f.s[m] > lmax * std::sqrt(eps) && f.s[m] > 0.0)) continue;
+        std::vector<double> xp = x, xm = x;
+        for (std::size_t a = 0; a < n; ++a) {
+            xp[a] += step * f.U(a, m);
+            xm[a] -= step * f.U(a, m);
+        }
+        const std::vector<double> Hp = h(xp), Hm = h(xm);
+        for (std::size_t j = 0; j < est.size(); ++j)
+            est[j] += 0.5 * f.s[m] * (Hp[j] - 2.0 * H0[j] + Hm[j]) / (step * step);
+    }
+    for (std::size_t j = 0; j < est.size(); ++j)
+        if (est[j] < 0.0) est[j] = 0.0;
+    return est;
+}
+
+/**
  * Port of `solver_fluid_moments.m`: the second-order fluid analysis backing
  * `minnormal` and `refined`.
  *
@@ -963,7 +1023,7 @@ inline std::vector<double> fluid_refine_meanfield(const FluidMomentTerms& t,
 template <class T>
 FluidSolution solver_fluid_moments(const qn::NetworkStruct<T>& sn, const FluidOptions& opt) {
     if (!std::is_same<T, double>::value)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_fluid_moments: the fluid solver integrates its drift with LSODA, whose "
             "coefficients assume double precision; rerun with --arith double");
 
@@ -971,14 +1031,14 @@ FluidSolution solver_fluid_moments(const qn::NetworkStruct<T>& sn, const FluidOp
     std::string m = opt.method;
     if (m.size() > 4 && m.compare(0, 4, "fld.") == 0) m = m.substr(4);
     if (!(m == "minnormal" || m == "refined"))
-        throw UnsupportedError("solver_fluid_moments: '" + opt.method +
+        throw UnsupportedError(ErrorKind{"Method"}, "solver_fluid_moments: '" + opt.method +
                                "' is not a moment-closure method; only 'minnormal' and 'refined' "
                                "are solved here");
     // `fluid_moment_terms.m:114`. The closure solves a STATIONARY Lyapunov
     // equation, so it needs an autonomous drift; a time-varying rate multiplier
     // leaves no fixed point for a stationary covariance to sit at.
     if (detail::fluid_has_time_varying_rates(opt))
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Option"},
             "solver_fluid_moments: the moment closures require an AUTONOMOUS drift, but "
             "options.config.rate_traj / nhpp_sched / rate_sched make the rates time-varying. Use "
             "method 'closing' or 'matrix'");
@@ -990,7 +1050,7 @@ FluidSolution solver_fluid_moments(const qn::NetworkStruct<T>& sn, const FluidOp
     if (m == "refined")
         for (std::size_t r = 0; r < K; ++r)
             if (!std::isfinite(sn.classes[r].population))
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"OpenClass"},
                     "solver_fluid_moments: the 'refined' method supports closed models only: its "
                     "1/N correction is solved over the full state, including the source pool. Use "
                     "method 'minnormal' for open or mixed models");
@@ -1002,7 +1062,7 @@ FluidSolution solver_fluid_moments(const qn::NetworkStruct<T>& sn, const FluidOp
     // whether `default` resolves here at all (`fluid_minnormal_applicable`).
     const std::size_t maxstate = opt.moment_maxstate;
     if (terms.nstate > maxstate)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"StateSpace"},
             "solver_fluid_moments: the moment-closure methods solve a " +
             std::to_string(terms.nstate) + "x" + std::to_string(terms.nstate) +
             " Lyapunov equation, above the limit of " + std::to_string(maxstate) +
@@ -1207,14 +1267,15 @@ FluidSolution solver_fluid_moments(const qn::NetworkStruct<T>& sn, const FluidOp
     //
     // NOT const, and the reason is the `refined` branch below: it re-points this at
     // the MEAN-FIELD closure once it has corrected the base point, and that choice is
-    // read after the branch by `gfac`. So the variable carries the drift closure of
-    // whichever method ran -- converged for `minnormal`, zero for `refined` -- and
-    // making it const compiles only if that distinction is dropped, which would read
-    // `refined`'s rate factors at a variance its correction has already resummed.
+    // read after the branch by `out.closure`. So the variable carries the drift closure
+    // of whichever method ran -- converged for `minnormal`, zero for `refined` -- and
+    // making it const compiles only if that distinction is dropped, which would report
+    // `refined` at a variance its correction has already resummed.
     FluidClosure drift_cl = used;
 
     std::vector<double> refinement;
     std::vector<double> r;
+    std::vector<double> gref;
     if (m == "refined") {
         // The refinement is a truncated expansion about the MEAN-FIELD fixed
         // point, not about the Gaussian one: adding it to the `minnormal` point
@@ -1250,15 +1311,23 @@ FluidSolution solver_fluid_moments(const qn::NetworkStruct<T>& sn, const FluidOp
             refinement.assign(xmf.size(), 0.0);
         else
             refinement = fluid_refine_meanfield(terms, xmf, drift_cl, Sigma, rinfo);
+        // The rates and factors are refined to the same order as the mean, since
+        // reading them at x* + V breaks flow balance; see fluid_refine_observable.
+        const FluidClosure smooth_cl = drift_cl;
+        r = fluid_refine_observable(
+            [&](const std::vector<double>& z) { return fluid_moment_rates(terms, z, smooth_cl); },
+            fluid_moment_rates(terms, xmf, FluidClosure()), xmf, refinement, Sigma);
+        gref = fluid_refine_observable(
+            [&](const std::vector<double>& z) { return fluid_moment_factors(terms, z, smooth_cl); },
+            fluid_moment_factors(terms, xmf, FluidClosure()), xmf, refinement, Sigma);
         x = xmf;
         for (std::size_t a = 0; a < x.size(); ++a) {
             x[a] += refinement[a];
             if (x[a] < 0.0) x[a] = 0.0;
         }
         // The corrected point is a correction OF the mean-field fixed point, so
-        // its rates are read with the mean-field (zero) variance.
+        // anything else read at it uses the mean-field (zero) variance.
         drift_cl = FluidClosure();
-        r = fluid_moment_rates(terms, x, drift_cl);
         for (std::size_t i = 0; i < M; ++i) {
             const std::vector<std::size_t>& blk = terms.station_block[i];
             if (blk.empty()) continue;
@@ -1272,7 +1341,8 @@ FluidSolution solver_fluid_moments(const qn::NetworkStruct<T>& sn, const FluidOp
     }
 
     // ---- performance measures, read off the event representation -------------
-    const std::vector<double> gfac = fluid_moment_factors(terms, x, drift_cl);
+    const std::vector<double> gfac =
+        (m == "refined") ? gref : fluid_moment_factors(terms, x, drift_cl);
 
     // A load-dependent station clears alpha(n) times the nominal work, so its
     // utilization normalises by the PEAK scaling (T*S/peak, as in the CTMC).

@@ -12,9 +12,7 @@ for r=1:size(AvgQLen,2)
         njobs = sum(n,1)';
     end
 end
-try
-    self.initFromMarginal(n);
-catch
-    self.initDefault;
-end
+% No fallback to initDefault: an invalid marginal is an error, not a request
+% for a different initial state.
+self.initFromMarginal(n);
 end

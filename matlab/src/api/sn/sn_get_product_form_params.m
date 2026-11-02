@@ -8,7 +8,7 @@
  % @brief Extracts standard product-form parameters from the network structure
  %
  % @details
- % This function extracts class-level parameters from a network structure for
+ % Extracts class-level parameters from a network structure for
  % use in product-form queueing network analysis. The mu parameter includes
  % extra elements beyond population |N| as required by MVALDMX.
  %

@@ -46,7 +46,7 @@ rho = N*lam*b(1);
 
 denom = 2*(1 - rho - lam*r*(N - rho));
 if denom <= 0
-    line_error(mfilename,'Decrementing polling system is unstable: rho + lambda*r*(N-rho) >= 1.');
+    line_error('LINE:numerical:Instability', mfilename,'Decrementing polling system is unstable: rho + lambda*r*(N-rho) >= 1.');
 end
 
 if r > 0

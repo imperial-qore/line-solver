@@ -5,6 +5,9 @@
  */
 package jline.api.aoi;
 
+
+import jline.io.ErrorId;
+import jline.io.LineNumericalException;
 public final class Aoi_fcfs_mgi1 {
     private Aoi_fcfs_mgi1() {}
 
@@ -36,7 +39,7 @@ public final class Aoi_fcfs_mgi1 {
 
         final double rho = lambda * E_H;
         if (!(rho < 1)) {
-            throw new IllegalArgumentException(String.format(
+            throw new LineNumericalException(ErrorId.numerical("Instability"), String.format(
                     "System unstable: rho = lambda*E_H = %.4f >= 1", rho));
         }
 

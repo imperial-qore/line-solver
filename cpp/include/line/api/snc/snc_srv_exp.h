@@ -44,8 +44,8 @@ namespace snc {
  * @param theta Chernoff parameter, theta > 0
  */
 inline Env snc_srv_exp(double mu, double theta) {
-    if (mu <= 0) throw UnsupportedError("snc_srv_exp: mu must be positive");
-    if (theta <= 0) throw UnsupportedError("snc_srv_exp: theta must be positive");
+    if (mu <= 0) throw InputError(ErrorKind{"Argument"}, "snc_srv_exp: mu must be positive");
+    if (theta <= 0) throw InputError(ErrorKind{"Argument"}, "snc_srv_exp: theta must be positive");
     return Env{0.0, mu * (1.0 - std::exp(-theta)) / theta};
 }
 

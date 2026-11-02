@@ -182,7 +182,7 @@ def trace_gamma(trace: ArrayLike, limit: int = 1000) -> np.ndarray:
                                 loss=loss, max_nfev=100000)
             gamma = float(sol.x[0])
             break
-        except Exception:
+        except (ValueError, ArithmeticError):  # this loss failed to fit: try the next one
             continue
 
     residuals = float(np.sum((rho - RHO0 * (gamma ** lag)) ** 2))

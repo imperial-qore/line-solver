@@ -134,7 +134,7 @@ bool ctmc_mapc(const qn::NetworkStruct<T>& in, qn::NetworkStruct<T>& out) {
         const auto sp = in.statespace.find(ind);
         if (sp == in.statespace.end() || sp->second.rows() == 0) continue;
         if (sp->second.rows() > 1)
-            throw UnsupportedError("SolverCTMC cannot place a distribution over initial states on "
+            throw UnsupportedError(ErrorKind{"MAP"}, "SolverCTMC cannot place a distribution over initial states on "
                                    "the MAP service of station '" + in.nodes[ind - 1].name + "'.");
         std::vector<T> row(sp->second.cols());
         for (std::size_t c = 0; c < sp->second.cols(); ++c) row[c] = sp->second(0, c);

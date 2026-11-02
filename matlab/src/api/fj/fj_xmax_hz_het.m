@@ -84,7 +84,7 @@ if any(m2 < m1.^2)
     line_error(mfilename, 'Some second moment is below the square of its mean.');
 end
 if K > 14
-    line_error(mfilename, 'The recurrence enumerates 2^K sub-collections with a quadrature each; K=%d is too large.', K);
+    line_error('LINE:numerical:StateSpace', mfilename, 'The recurrence enumerates 2^K sub-collections with a quadrature each; K=%d is too large.', K);
 end
 
 alpha = 1 ./ m1;

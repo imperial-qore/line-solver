@@ -14,6 +14,7 @@ import numpy as np
 
 from ..lang.base import RoutingStrategy, SchedStrategy
 from ..lang.network import Network
+from line_solver.api.io.errors import LineUnsupportedError
 
 
 class Cluster:
@@ -444,9 +445,9 @@ class Cluster:
 
     def sweep_arrival_rate(self, rates: Sequence[float], solver_class) -> 'OrderedDict':
         if self._closed:
-            raise RuntimeError("sweep_arrival_rate is only defined for clusters with open classes")
+            raise LineUnsupportedError("sweep_arrival_rate is only defined for clusters with open classes", error_id='LINE:unsupported:ClosedClass')
         if len(self._arrival_rates) != 1:
-            raise RuntimeError("sweep_arrival_rate requires a single open class")
+            raise LineUnsupportedError("sweep_arrival_rate requires a single open class", error_id='LINE:unsupported:MultiClass')
         factory = self._solver_factory(solver_class)
         out = OrderedDict()
         saved = self._arrival_rates[0]

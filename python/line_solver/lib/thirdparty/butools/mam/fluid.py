@@ -17,7 +17,7 @@ class _butools_settings:
     verbose = verbose
 butools = _butools_settings()
 
-def FluidFundamentalMatrices (Fpp, Fpm, Fmp, Fmm, matrices, precision=1e-14, maxNumIt=50, method="CR"):
+def FluidFundamentalMatrices (Fpp, Fpm, Fmp, Fmm, matrices, precision=1e-14, maxNumIt=150, method="ADDA"):
     """
     Returns the fundamental matrices corresponding to the
     given canonical Markov fluid model. Matrices Psi, K and
@@ -53,12 +53,17 @@ def FluidFundamentalMatrices (Fpp, Fpm, Fmp, Fmm, matrices, precision=1e-14, max
         precision. The default value is 1e-14
     maxNumIt : int, optional
         The maximal number of iterations. The default value
-        is 50.
+        is 150, as in the MATLAB reference.
     method : {"CR", "ADDA", "SDA"}, optional
         The method used to solve the algebraic Riccati
         equation (CR: cyclic reduction, ADDA: alternating-
         directional doubling algorithm, SDA: structured
-        doubling algorithm). The default is "CR".
+        doubling algorithm). The default is "ADDA", as in the
+        MATLAB reference (matlab/lib/thirdparty/BUTools): the
+        original BUTools Python default "CR" stops at a different
+        iterate, so at a coarse precision (SolverFLD passes
+        options.tol, 1e-4) the two ports reported different
+        numbers for the same model.
     
     Returns
     -------
@@ -72,7 +77,10 @@ def FluidFundamentalMatrices (Fpp, Fpm, Fmp, Fmm, matrices, precision=1e-14, max
     Riccati solvers.
     """
 
-    if method=="CR":
+    if Fpp.shape[0]==0:
+        numit = 0
+        Psi = ml.zeros((0, Fmm.shape[0]))
+    elif method=="CR":
         F = np.bmat ([[Fpp,Fpm],[Fmp,Fmm]])
         sp = Fpp.shape[0]
         sm = Fmm.shape[0]
@@ -132,9 +140,12 @@ def FluidFundamentalMatrices (Fpp, Fpm, Fmp, Fmm, matrices, precision=1e-14, max
             neg = la.norm(Eg,1)
             nfg = la.norm(Fg,1)
             if method=="ADDA":
-                eta = math.sqrt(nfg/neg)
-                Eg *= eta
-                Fg /= eta
+                # at convergence neg or nfg reaches 0 exactly and the rescale is 0/0; diff is then 0
+                # and the loop ends on Hg, as in MATLAB, which computes the same NaN silently
+                with np.errstate(divide='ignore', invalid='ignore'):
+                    eta = np.sqrt(nfg/neg)
+                    Eg *= eta
+                    Fg /= eta
                 diff = neg*nfg
             else:
                 diff = min(neg,nfg)

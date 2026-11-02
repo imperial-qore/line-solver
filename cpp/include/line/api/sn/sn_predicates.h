@@ -32,6 +32,7 @@
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include <map>
 #include <vector>
 
 #include "line/api/sn/sn_get_buffer_size.h"
@@ -142,17 +143,35 @@ bool sn_has_srpt(const qn::NetworkStruct<T>& sn) {
 }
 
 /**
- * Port of sn_has_homogeneous_scheduling.
- *
- * The reference is `length(findstring(sn.sched, strategy)) == sn.nstations`,
- * and findstring compares STRINGS: against the numeric sched vector its strcmp
- * is false everywhere, so it returns the sentinel -1, whose length is 1. The
- * predicate therefore reduces to nstations == 1 whatever the disciplines are.
- * Reproduced and not corrected: this is the branch every codebase takes.
+ * Port of sn_has_homogeneous_scheduling: true when EVERY station uses
+ * `strategy`, the reference's `length(findstring(sn.sched, strategy)) ==
+ * sn.nstations` (the count of stations whose discipline is `strategy` equals
+ * the station count), as the JAR and Python ports evaluate it. This port used
+ * to reduce it to `nstations == 1`; it now follows the reference.
  */
 template <class T>
-bool sn_has_homogeneous_scheduling(const qn::NetworkStruct<T>& sn, qn::SchedStrategy) {
-    return sn.nstations == 1;
+bool sn_has_homogeneous_scheduling(const qn::NetworkStruct<T>& sn, qn::SchedStrategy strategy) {
+    std::size_t count = 0;
+    for (std::size_t i = 0; i < sn.nstations && i < sn.stations.size(); ++i)
+        if (sn.stations[i].sched == strategy) ++count;
+    return count == sn.nstations;
+}
+
+/**
+ * Port of sn_has_quorum_join: true when some Join node declares a non-STD
+ * strategy with a positive required count. The sibling count is NOT
+ * re-derived here, so a declaration with k >= n still reads as a quorum, as
+ * in the reference; `NetworkStruct::quorum_joins()` is the stricter k < n test.
+ */
+template <class T>
+bool sn_has_quorum_join(const qn::NetworkStruct<T>& sn) {
+    for (typename std::map<std::size_t, typename qn::NetworkStruct<T>::JoinDecl>::const_iterator
+             it = sn.joindecl.begin();
+         it != sn.joindecl.end(); ++it) {
+        if (it->second.strategy == lang::JoinStrategy::STD) continue;
+        if (it->second.quorum > 0.0) return true;
+    }
+    return false;
 }
 
 // ---- class and chain counts -------------------------------------------
@@ -402,13 +421,8 @@ bool sn_has_blocking(const qn::NetworkStruct<T>& sn);
 /**
  * Port of sn_has_product_form.
  *
- * NOTE. `NetworkStruct::has_product_form` omits the fork-join and the
- * state-dependent-routing conjuncts the reference carries, so it answers TRUE
- * on a model with a surviving Fork or a round-robin dispatcher. That is not a
- * cosmetic difference: the predicate gates exact MVA, the NC convolution and
- * the AUTO solver tree, so the omission silently hands a non-product-form
- * model to an exact algorithm. This free function is the reference-faithful
- * one and callers in the api layer must use it.
+ * `NetworkStruct::has_product_form` carries the same conjuncts, the fork-join and
+ * state-dependent-routing ones included, so the two answer alike.
  */
 template <class T>
 bool sn_has_product_form(const qn::NetworkStruct<T>& sn) {
@@ -562,6 +576,25 @@ bool sn_is_mm1k_loss(const qn::NetworkStruct<T>& sn) {
 template <class T>
 bool sn_has_blocking(const qn::NetworkStruct<T>& sn) {
     return sn.has_blocking();
+}
+
+/**
+ * Port of sn_is_fluid_place: node `ind` (1-based, as in the reference) is a FLUID place (Place.setFluid), i.e.
+ * holds one real level instead of a token count per class. False for an out-of-range index.
+ */
+template <class T>
+bool sn_is_fluid_place(const qn::NetworkStruct<T>& sn, std::size_t ind) {
+    return sn.is_fluid_node(ind);
+}
+
+/**
+ * Port of sn_has_fluid_places: the model is a Fluid Stochastic Petri Net, holding a fluid place or a transition
+ * mode with a fluid arc (setFluidRate, setFluidGuard, setFluidImpulse, setFluidRateDependence,
+ * setFluidFlowDependence).
+ */
+template <class T>
+bool sn_has_fluid_places(const qn::NetworkStruct<T>& sn) {
+    return sn.has_fluid_places();
 }
 
 }  // namespace api

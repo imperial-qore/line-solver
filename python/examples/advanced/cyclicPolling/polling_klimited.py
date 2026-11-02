@@ -45,10 +45,10 @@ print('MVA Solution (approximate):')
 avg_table_mva = MVA(model).getAvgTable()
 print(avg_table_mva)
 
-# Solve with JMT simulation
-print('\nJMT Simulation:')
-avg_table_jmt = JMT(model, samples=int(1e5), seed=23000).getAvgTable()
-print(avg_table_jmt)
+# Solve with LDES simulation (JMT refuses K-limited polling)
+print('\nLDES Simulation:')
+avg_table_ldes = LDES(model, seed=23000, samples=int(1e5)).getAvgTable()
+print(avg_table_ldes)
 
 print('\nNote: In k-limited polling with k=1, the server serves at most 1 job')
 print('      from each queue before switching to the next queue.')

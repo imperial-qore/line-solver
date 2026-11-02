@@ -42,5 +42,5 @@ solver_fcn = lambda m: LDES(m, seed=23000, samples=5000).get_avg_table()
 
 for policy in (RoutingStrategy.RAND, RoutingStrategy.RROBIN):
     cluster2.set_dispatching(policy)
-    print(f"\n=== Dispatching: {policy} ===")
+    print(f"\n=== Dispatching: {policy.name} ===")
     print(solver_fcn(cluster2.build()))

@@ -36,6 +36,8 @@
 #include "line/solvers/fluid/fluid_runner.h"
 #include "line/solvers/fluid/solver_fluid.h"
 #include "line/solvers/mam/solver_mam_runner.h"
+#include "line/solvers/map_env.h"
+#include "line/solvers/map_env_stages.h"
 #include "line/solvers/mva/solver_mva_runner.h"
 #include "line/solvers/nc/solver_nc_runner.h"
 #include "line/solvers/ssa/ssa_dispatch.h"
@@ -332,7 +334,12 @@ AvgTable solve_avg(const std::string& solver, Net& m, const SolverOpts& o) {
         if (!o.np_priority.empty()) opt.np_priority = o.np_priority;
         if (!o.fork_join.empty()) opt.fork_join = o.fork_join;
         Matrix<double> init;
-        const mva::AvgResult<double> r = mva::solver_mva_run_analyzer(sn, opt, init);
+        // Through `getAvg`'s map_env funnel, as the facade's `avg_table`: a MAP-only refusal is answered by the env image.
+        const mva::AvgResult<double> r = solvers::run_avg<double>(
+            sn, "SolverMVA", qn::mva_feature_set(mva::resolve_method(sn, opt.method), sn),
+            solvers::MapEnvConfig(),
+            [&opt, &init](const qn::NetworkStruct<double>& s) { return mva::solver_mva_run_analyzer(s, opt, init); },
+            solvers::mva_stage_fn(opt), opt.method);
         t.method = r.actualmethod;
         fill_table(t, sn, r);
     } else if (name == "NC") {
@@ -346,7 +353,10 @@ AvgTable solve_avg(const std::string& solver, Net& m, const SolverOpts& o) {
         if (!o.fork_join.empty()) opt.fork_join = o.fork_join;
         if (o.samples) opt.samples = o.samples;
         if (o.seed) opt.seed = o.seed;
-        const mva::AvgResult<double> r = nc::solver_nc_run_analyzer(sn, opt);
+        const mva::AvgResult<double> r = solvers::run_avg<double>(
+            sn, "SolverNC", qn::nc_feature_set(opt.method), solvers::MapEnvConfig(),
+            [&opt](const qn::NetworkStruct<double>& s) { return nc::solver_nc_run_analyzer(s, opt); },
+            solvers::nc_stage_fn(opt), opt.method);
         t.method = r.actualmethod;
         fill_table(t, sn, r);
     } else if (name == "CTMC") {
@@ -381,10 +391,19 @@ AvgTable solve_avg(const std::string& solver, Net& m, const SolverOpts& o) {
         fill_table_sim(t, sn, r);
     } else if (name == "FLD" || name == "FLUID") {
         const fluid::FluidOptions opt = fluid_options(o);
-        const fluid::FluidSolution r = fluid::solver_fluid_run_analyzer(sn, opt);
-        t.method = r.method;
-        t.iter = static_cast<int>(r.iters);
-        fill_table_sim(t, sn, r);
+        // Same map_env decision `run_avg` makes; the fluid runner reports a FluidSolution, so it is asked directly.
+        const solvers::MapEnvConfig mecfg;
+        if (solvers::needs_map_env(qn::fluid_feature_set(opt.method), sn, mecfg).needed) {
+            const mva::AvgResult<double> r =
+                solvers::map_env_approx<double>(sn, "SolverFLD", mecfg, solvers::fluid_stage_fn(opt), opt.method);
+            t.method = r.actualmethod;
+            fill_table(t, sn, r);
+        } else {
+            const fluid::FluidSolution r = fluid::solver_fluid_run_analyzer(sn, opt);
+            t.method = r.method;
+            t.iter = static_cast<int>(r.iters);
+            fill_table_sim(t, sn, r);
+        }
     } else if (name == "JMT") {
         jmt::JmtOptions opt;
         if (!o.method.empty()) opt.method = o.method;

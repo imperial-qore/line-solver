@@ -24,22 +24,14 @@
  * reference computes both and returns them in one station-indexed table.
  *
  * WHY THE TIME GRID IS WHAT IT IS. The reference builds
- * `logspace(0, 2 log10 T, 100)` with `T = max(sum(N) * mean(1/rates))` over the
- * FCFS stations: the population times the mean service time is the scale on
- * which the FCFS subsystem empties, and squaring it gives a grid that still
- * resolves the tail. It is reproduced exactly, because the grid is part of the
- * answer -- the CDF is reported AT these points. Note which axis that `mean`
- * runs along: `sn.rates(fcfsNodeIds,:)` is (stations x classes) and MATLAB's
- * `mean` takes the FIRST NON-SINGLETON dimension, so it averages over STATIONS
- * and `max` then runs over classes -- except with a single FCFS station, where
- * the row is 1xR and the same call averages over CLASSES instead. Both branches
- * are reproduced below; see `_kb/06-solver-catalog.md` (NC, getCdfRespT).
- *
- * TWO PROPERTIES OF THAT GRID TO KNOW BEFORE READING ITS OUTPUT, neither of
- * them a porting artifact. It DESCENDS when T < 1, because 2 log10 T is then
- * negative, and it COLLAPSES to a hundred identical points at T = 1 exactly.
- * Delay(1)+FCFS(3) with two classes at N=3 hits the second case: T = 3 * 1/3.
- * The law is still correct at whatever points the grid names.
+ * `logspace(log10 T - 2, log10 T + 1, 100)`, where T is sum(N) times the mean
+ * service time (averaged over the classes a station serves) at the slowest FCFS
+ * station, or a Delay's longest mean service time when that is longer. It is
+ * reproduced exactly, because the grid is part of the answer -- the CDF is
+ * reported AT these points. The former `logspace(0, 2 log10 T, 100)` started
+ * at t = 1 whatever the scale, so a fast system was at CDF ~ 1 on its first
+ * point; for T < 1 it ran DOWN to T^2 and at T = 1 it collapsed to a hundred
+ * identical points. See `_kb/06-solver-catalog.md` (NC, getCdfRespT).
  *
  * REFUSED, as the reference refuses it: a model with no FCFS station. MATLAB
  * warns and returns an empty cell array, which reads as a completed analysis
@@ -101,7 +93,7 @@ CdfRespTResult<T> solver_nc_cdf_respt(const qn::NetworkStruct<T>& sn, const NcSo
     if constexpr (!num_traits<T>::has_transcendental) {
         (void)sn;
         (void)opt;
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_nc_cdf_respt: the sojourn-time law is evaluated on a logarithmic time grid "
             "and inverts a generating function; it needs transcendental arithmetic");
     } else {
@@ -109,7 +101,7 @@ CdfRespTResult<T> solver_nc_cdf_respt(const qn::NetworkStruct<T>& sn, const NcSo
         const std::size_t M = sn.nstations, R = sn.nclasses;
 
         if (opt.cdf_algorithm != "exact" && opt.cdf_algorithm != "rd")
-            throw UnsupportedError("solver_nc_cdf_respt: config.algorithm '" + opt.cdf_algorithm +
+            throw UnsupportedError(ErrorKind{"Option"}, "solver_nc_cdf_respt: config.algorithm '" + opt.cdf_algorithm +
                                    "' is unsupported; use 'exact' (pfqn_stdf) or 'rd' "
                                    "(pfqn_stdf_heur)");
 
@@ -138,7 +130,7 @@ CdfRespTResult<T> solver_nc_cdf_respt(const qn::NetworkStruct<T>& sn, const NcSo
         }
         for (double n : sn.njobs())
             if (!std::isfinite(n))
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"OpenClass"},
                     "solver_nc_cdf_respt: the tagged-job sojourn-time law is defined on a CLOSED "
                     "network; this model has an open class");
 
@@ -158,64 +150,47 @@ CdfRespTResult<T> solver_nc_cdf_respt(const qn::NetworkStruct<T>& sn, const NcSo
             }
         }
 
-        // T = max over the FCFS stations of sum(N) * mean(1/rate).
-        //
-        // The reference USED to index `sn.rates` with `fcfsNodes`, which is in
-        // the non-delay station space while sn.rates is indexed by station, so
-        // with a Delay declared first the grid was scaled by the DELAY's service
-        // time. Found by this port and fixed in `@@SolverNC/getCdfRespT.m` with
-        // the user's approval; `fcfsNodeIds` is the station-indexed variable the
-        // next line of the reference already computes. `fcfsNodes` is still
-        // correct where it is passed to pfqn_stdf, and is left alone there.
+        // T is the time scale of a sojourn, as `getCdfRespT.m` computes it since
+        // 2026-10-16: sum(N) times the mean (over the classes the station serves)
+        // of 1/rate, at the slowest FCFS station; a Delay's own longest mean
+        // service when that is longer, since its CDF is reported on the same
+        // grid. MATLAB reads a disabled pair as NaN: `mean(...,2,'omitnan')`
+        // skips it and `max` ignores a row that is NaN throughout.
         double Nsum = 0.0;
         for (double n : sn.njobs()) Nsum += n;
-        const std::size_t K = fcfsStations.size();
         double Tmax = 0.0;
         bool anyRow = false;
-        if (K == 1) {
-            // 1xR: MATLAB's mean collapses the CLASS axis and max sees a scalar.
-            const std::size_t ist = fcfsStations[0];
+        for (std::size_t ist : fcfsStations) {
             double acc = 0.0;
-            bool nan_row = false;
+            std::size_t cnt = 0;
             for (std::size_t r = 0; r < R; ++r) {
-                if (sn.disabled[ist - 1][r]) {
-                    nan_row = true;  // MATLAB: 1/NaN is NaN and mean() propagates it
-                    break;
-                }
+                if (sn.disabled[ist - 1][r]) continue;
                 acc += 1.0 / num_traits<T>::to_double(sn.rates(ist - 1, r));
+                ++cnt;
             }
-            if (!nan_row) {
-                Tmax = Nsum * acc / static_cast<double>(R);
-                anyRow = Tmax > 0.0;
-            }
-        } else {
-            for (std::size_t r = 0; r < R; ++r) {
-                double acc = 0.0;
-                bool nan_col = false;
-                for (std::size_t ist : fcfsStations) {
-                    if (sn.disabled[ist - 1][r]) {
-                        nan_col = true;  // one disabled pair makes the whole class NaN
-                        break;
-                    }
-                    acc += 1.0 / num_traits<T>::to_double(sn.rates(ist - 1, r));
-                }
-                if (nan_col) continue;  // MATLAB's max ignores the NaN this class produces
-                const double v = Nsum * acc / static_cast<double>(K);
-                anyRow = true;
-                if (v > Tmax) Tmax = v;
-            }
+            if (cnt == 0) continue;
+            const double v = Nsum * acc / static_cast<double>(cnt);
+            if (!anyRow || v > Tmax) Tmax = v;
+            anyRow = true;
         }
-        if (!anyRow || !(Tmax > 0.0))
-            throw NumericError(
+        for (std::size_t ist : delayStations)
+            for (std::size_t r = 0; r < R; ++r) {
+                if (sn.disabled[ist - 1][r]) continue;
+                const double v = 1.0 / num_traits<T>::to_double(sn.rates(ist - 1, r));
+                if (!anyRow || v > Tmax) Tmax = v;
+                anyRow = true;
+            }
+        if (!anyRow || !(Tmax > 0.0) || !std::isfinite(Tmax))
+            throw NumericError(ErrorKind{"Degenerate"},
                 "solver_nc_cdf_respt: the time grid has no scale; every FCFS station's service "
                 "rate is undefined or non-positive");
 
-        // logspace(0, 2*log10(T), 100)
+        // logspace(log10(T)-2, log10(T)+1, 100): two decades below T, one above.
         const std::size_t npts = 100;
-        const double hi = 2.0 * std::log10(Tmax);
+        const double lo = std::log10(Tmax) - 2.0;
         out.tset.assign(npts, zero);
         for (std::size_t j = 0; j < npts; ++j) {
-            const double e = hi * static_cast<double>(j) / static_cast<double>(npts - 1);
+            const double e = lo + 3.0 * static_cast<double>(j) / static_cast<double>(npts - 1);
             out.tset[j] = num_traits<T>::from_double(std::pow(10.0, e));
         }
 
@@ -226,7 +201,7 @@ CdfRespTResult<T> solver_nc_cdf_respt(const qn::NetworkStruct<T>& sn, const NcSo
         std::vector<std::size_t> fcfsRows;
         for (std::size_t pos : fcfsNonDelayPos) {
             if (pos > pf.queue_stations.size())
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"SchedStrategy_FCFS"},
                     "solver_nc_cdf_respt: an FCFS station has no row in the product-form demand "
                     "matrix; the model has a non-Queue, non-Delay station between them");
             fcfsRows.push_back(pos - 1);
@@ -246,7 +221,7 @@ CdfRespTResult<T> solver_nc_cdf_respt(const qn::NetworkStruct<T>& sn, const NcSo
         std::vector<int> S(pf.S.size(), 1);
         for (std::size_t i = 0; i < pf.S.size(); ++i) {
             if (!std::isfinite(pf.S[i]))
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"DelayStation"},
                     "solver_nc_cdf_respt: a queueing station has infinitely many servers, which "
                     "the tagged-job passage time cannot represent");
             S[i] = static_cast<int>(std::llround(pf.S[i]));

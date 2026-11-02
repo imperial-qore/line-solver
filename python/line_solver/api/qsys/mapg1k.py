@@ -25,8 +25,9 @@ from scipy.special import gammaln
 
 from ..mc.dtmc import dtmc_solve
 from ..mam.map_analysis import map_lambda, map_prob
+from line_solver.api.io.errors import LineNumericalError, LineUnsupportedError, LineUnsupportedValueError, LineNumericalValueError
 
-__all__ = ['qsys_mapg1k', 'qsys_mmapg1k', 'qsys_mapg1k_perflow']
+__all__ = ['qsys_mapg1k', 'qsys_mmapg1k', 'qsys_mapg1k_perflow', 'qsys_svclaw_coeffs']
 
 
 def _svc_mean(svc: Dict[str, Any]) -> float:
@@ -43,7 +44,7 @@ def _svc_mean(svc: Dict[str, Any]) -> float:
     if stype == 'density':
         tmax = float(svc.get('tmax', np.inf))
         return _dquad(lambda x: x, svc['pdf'], tmax)
-    raise ValueError("qsys_mapg1k: unsupported service type '%s'." % svc['type'])
+    raise LineUnsupportedValueError("qsys_mapg1k: unsupported service type '%s'." % svc['type'], error_id='LINE:unsupported:Process')
 
 
 def _finite(y):
@@ -133,11 +134,18 @@ def _grow(fn, tol: float, cap: int, n0: int) -> np.ndarray:
     return cn
 
 
-def _service_series(svc: Dict[str, Any], theta: float, tol: float, nmax_cap: int):
-    """c_n = E[exp(-theta*S)*(theta*S)^n/n!] for n = 0..nmax, and the mean S.
+def qsys_svclaw_coeffs(svc: Dict[str, Any], theta: float, tol: float, nmax_cap: int):
+    """Uniformization coefficients of a service-time descriptor (port of qsys_svclaw_coeffs.m).
 
-    sum_{n>=0} c_n = E[exp(-theta*S)*exp(theta*S)] = 1 exactly, which both sets
-    the truncation order and certifies it.
+    Shared by the qsys functions that take the law exactly rather than as a PH
+    fit (qsys_mapg1k, qsys_mgck_sync). svc is the descriptor documented in
+    qsys_mapg1k ('gamma', 'det', 'ph', 'density'). For any matrix M with
+    I + M/theta nonnegative, E[exp(M*S)] = sum_n cn[n]*(I+M/theta)^n.
+
+    Returns (cn, smean): c_n = E[exp(-theta*S)*(theta*S)^n/n!] for n = 0..nmax,
+    and the mean S. sum_{n>=0} c_n = E[exp(-theta*S)*exp(theta*S)] = 1 exactly,
+    which both sets the truncation order and certifies it; a residual above
+    1e-6 warns and the series is returned anyway.
     """
     if 'type' not in svc:
         raise ValueError("qsys_mapg1k: service descriptor must have a 'type' field.")
@@ -170,11 +178,11 @@ def _service_series(svc: Dict[str, Any], theta: float, tol: float, nmax_cap: int
         def fn(nn):
             return _cquad(svc['pdf'], theta, nn, tmax)
     else:
-        raise ValueError("qsys_mapg1k: unsupported service type '%s'." % svc['type'])
+        raise LineUnsupportedValueError("qsys_mapg1k: unsupported service type '%s'." % svc['type'], error_id='LINE:unsupported:Process')
 
     cn = _grow(fn, tol, nmax_cap, _guess(theta * smean, nmax_cap))
     if abs(1.0 - cn.sum()) > 1e-6:
-        warnings.warn('qsys_mapg1k: uniformization series truncated at n=%d with '
+        warnings.warn('qsys_svclaw_coeffs: uniformization series truncated at n=%d with '
                       'residual %g; increase nmax.' % (cn.size - 1, abs(1.0 - cn.sum())))
     return cn, smean
 
@@ -238,7 +246,7 @@ def qsys_mapg1k(D0, D1, svc: Dict[str, Any], K: int, tol: float = 1e-12,
     theta = float(np.max(beta))
 
     # c_n = E[exp(-theta*S)*(theta*S)^n/n!], summing to f(0) = 1
-    cn, smean = _service_series(svc, theta, tol, nmax)
+    cn, smean = qsys_svclaw_coeffs(svc, theta, tol, nmax)
     nmax_used = cn.size - 1
 
     # d_n weights the residual service time: see MATLAB qsys_mapg1k
@@ -306,9 +314,9 @@ def qsys_mapg1k(D0, D1, svc: Dict[str, Any], K: int, tol: float = 1e-12,
 
     rowdev = float(np.max(np.abs(P.sum(axis=1) - 1.0)))
     if rowdev > 1e-8:
-        raise ValueError('qsys_mapg1k: embedded chain rows deviate from 1 by %.2e. '
+        raise LineNumericalValueError('qsys_mapg1k: embedded chain rows deviate from 1 by %.2e. '
                          'The uniformization series for A_m has not converged; '
-                         'raise nmax.' % rowdev)
+                         'raise nmax.' % rowdev, error_id='LINE:numerical:NonConvergence')
 
     sigma = np.asarray(dtmc_solve(P), dtype=float).reshape(-1)
     sigma0 = sigma[0:M]
@@ -350,8 +358,8 @@ def qsys_mapg1k(D0, D1, svc: Dict[str, Any], K: int, tol: float = 1e-12,
     plevel = time_l / ecyc
     massdev = abs(plevel.sum() - 1.0)
     if massdev > 1e-8:
-        raise ValueError('qsys_mapg1k: level distribution has mass %.12f. The Q_m '
-                         'series has not converged; raise nmax.' % plevel.sum())
+        raise LineNumericalValueError('qsys_mapg1k: level distribution has mass %.12f. The Q_m '
+                         'series has not converged; raise nmax.' % plevel.sum(), error_id='LINE:numerical:NonConvergence')
     meanq = float(np.arange(K + 1) @ plevel)
     # Time at level 0 is the idle period alone, whose phase law is (-D0)^{-1}
     p0vec = (sigma0 @ negD0inv) / ecyc

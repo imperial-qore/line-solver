@@ -6,12 +6,12 @@ Java backend. Port of the MATLAB @LayeredNetworkGenerator class.
 """
 
 import math
-import random
 from typing import List, Sequence
 
 from ..constants import GlobalConstants, SchedStrategy
 from ..distributions import Exp, Immediate
 from ..layered import Activity, Entry, LayeredNetwork, Processor, Task
+from .matlab_rng import rand, randi
 
 
 def sample_integer_value(rng: Sequence[float]) -> int:
@@ -24,7 +24,7 @@ def sample_integer_value(rng: Sequence[float]) -> int:
     Returns:
         An integer in [ceil(rng[0]), floor(rng[1])].
     """
-    return random.randint(int(math.ceil(rng[0])), int(math.floor(rng[1])))
+    return randi(int(math.ceil(rng[0])), int(math.floor(rng[1])))
 
 
 def sample_real_value(rng: Sequence[float]) -> float:
@@ -37,7 +37,7 @@ def sample_real_value(rng: Sequence[float]) -> float:
     Returns:
         A float in [rng[0], rng[1]].
     """
-    return rng[0] + (rng[1] - rng[0]) * random.random()
+    return rng[0] + (rng[1] - rng[0]) * rand()
 
 
 def choose_boolean_value(probability: float) -> bool:
@@ -50,7 +50,7 @@ def choose_boolean_value(probability: float) -> bool:
     Returns:
         True with the given probability.
     """
-    return random.random() < probability
+    return rand() < probability
 
 
 def make_integer_vector(length: int, total: int) -> List[int]:
@@ -69,7 +69,7 @@ def make_integer_vector(length: int, total: int) -> List[int]:
     """
     vector = [1] * length
     for _ in range(total - length):
-        vector[random.randint(0, length - 1)] += 1
+        vector[randi(1, length) - 1] += 1
     return vector
 
 

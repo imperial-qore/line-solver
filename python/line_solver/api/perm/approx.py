@@ -14,6 +14,7 @@ import math
 import numpy as np
 
 from .base import PermSolver, require_full_support
+from line_solver.api.io.errors import LineNumericalError, LineNumericalValueError
 
 # MIN_VALUE guards the LOGARITHMS of message products in _bethe against
 # underflow. It is deliberately NOT applied to the input matrix: flooring the
@@ -188,13 +189,13 @@ class HeuristicPermanent(PermSolver):
                 converged = True
                 break
         if not converged:
-            raise ValueError(
+            raise LineNumericalValueError(
                 "The Sinkhorn scaling did not converge to a doubly stochastic "
                 "matrix in " + str(self.max_iterations) + " sweeps (margin error "
                 + str(float(np.max(np.abs(r * (b @ c) - 1.0)))) + " against a "
                 "tolerance of " + str(self.tolerance) + "). The estimate below "
                 "assumes convergence, so no value is returned. The usual cause "
-                "is a matrix without total support.")
+                "is a matrix without total support.", error_id='LINE:numerical:NonConvergence')
 
         scaled_b = r[:, np.newaxis] * b * c[np.newaxis, :]
         return scaled_b, r, c
@@ -380,12 +381,12 @@ class SaddlePointPermanent(PermSolver):
                 return xik
             xik = xik * (mk / colsum)
             xik = xik / np.exp(np.mean(np.log(xik)))    # the saddle is a ray; pin its scale
-        raise ValueError(
+        raise LineNumericalValueError(
             "The scaling to row sums 1 and column sums m did not converge in "
             + str(self.max_iterations) + " sweeps (margin error " + str(margin)
             + " against a tolerance of " + str(self.tolerance) + "). The expansion assumes the "
             "saddle point, so no value is returned. The usual cause is a matrix without total "
-            "support.")
+            "support.", error_id='LINE:numerical:NonConvergence')
 
 
 def perm_heur(matrix: np.ndarray) -> float:

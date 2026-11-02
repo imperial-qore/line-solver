@@ -178,7 +178,7 @@ inline CQbdFundMat qbd_fundmat_laplace(const CMat& B, const CMat& L, const CMat&
     double lamb = -std::numeric_limits<double>::infinity();
     for (std::size_t i = 0; i < m; ++i) lamb = std::max(lamb, -L(i, i).real());
     if (!(lamb > 0.0))
-        throw NumericError("qbd_fundmat_laplace: the local block has no negative real diagonal");
+        throw NumericError(ErrorKind{"Degenerate"}, "qbd_fundmat_laplace: the local block has no negative real diagonal");
 
     CMat Bm(m, m), Lm(m, m), Fm(m, m);
     for (std::size_t i = 0; i < m; ++i)
@@ -293,11 +293,11 @@ inline HBlocks h_blocks(const CMat& G, const CMat& Gh, long d, std::size_t NN) {
 inline CMat interpolate(const CMat& Rk, const CMat& Rhk, const CMat& Vl, const CMat& Vu, long m,
                         long Ll, long Lu) {
     if (Rk.rows() == 0)
-        throw NumericError(
+        throw NumericError(ErrorKind{"Degenerate"},
             "mam_transient2: the interpolation needs the repeating R of a regime wider than one "
             "level, but that regime has none");
     if (Vl.rows() == 0 || Vu.rows() == 0)
-        throw NumericError("mam_transient2: the interpolation needs both enclosing transforms");
+        throw NumericError(ErrorKind{"Degenerate"}, "mam_transient2: the interpolation needs both enclosing transforms");
     const std::size_t NN = Rk.rows();
     const CMat II = eye<Complex>(NN);
     const CMat Zden = block2(II, mxpow(Rk, Lu - Ll), mxpow(Rhk, Lu - Ll), II);

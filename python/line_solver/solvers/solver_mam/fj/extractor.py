@@ -52,11 +52,8 @@ def fj_extract_params(sn: NetworkStruct) -> Optional[FJParams]:
         rates_all = rates_all.reshape(-1, 1)
     nodetype = list(sn.nodetype)
     station_to_node = np.ravel(np.asarray(sn.stationToNode)).astype(int)
-    try:
-        from ....lang.base import NodeType
-        src_val = int(NodeType.SOURCE.value) if hasattr(NodeType.SOURCE, 'value') else int(NodeType.SOURCE)
-    except Exception:
-        src_val = 0
+    from ....lang.base import NodeType
+    src_val = int(NodeType.SOURCE.value) if hasattr(NodeType.SOURCE, 'value') else int(NodeType.SOURCE)
     lambda_arr = np.zeros(nclasses)
     for st in range(sn.nstations):
         node = int(station_to_node[st]) if st < len(station_to_node) else st

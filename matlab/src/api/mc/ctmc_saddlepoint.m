@@ -182,7 +182,7 @@ switch method
     case {'plain', 'bare'}
         order = 1; useampl = false;
     otherwise
-        line_error(mfilename, sprintf('Unknown method ''%s'', expected daniels, daniels2 or plain.', method));
+        line_error('LINE:unsupported:Method', mfilename, sprintf('Unknown method ''%s'', expected daniels, daniels2 or plain.', method));
 end
 
 if isempty(pi0)

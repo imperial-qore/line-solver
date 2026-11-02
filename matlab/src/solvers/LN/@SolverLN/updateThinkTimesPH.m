@@ -35,7 +35,8 @@ for t = 1:lqn.ntasks
             if ~isfinite(njobs) || njobs <= 0
                 njobs = max(self.njobs(tidx,:));
             end
-            z = max(GlobalConstants.Zero, njobs/arvrate - phHostResid(self, lqn, tidx) - ztask);
+            z = max(GlobalConstants.Zero, njobs/arvrate - phHostResid(self, lqn, tidx) ...
+                - phSyncCallResid(self, lqn, tidx, arvrate) - ztask);
             omega = self.relax_omega;
             if omega < 1.0 && it > 1 && ~isnan(self.thinkt_prev(tidx))
                 z = omega * z + (1 - omega) * self.thinkt_prev(tidx);
@@ -53,7 +54,9 @@ for t = 1:lqn.ntasks
         continue
     end
     [layer_t, station_t] = self.layerOf(tidx);
-    U = sum(self.results{end,layer_t}.UN(station_t,:), 2);
+    % per-thread busy fraction: a cd/jd station reports Util normalized by its
+    % peak instead of its server count, see ln_thread_busy_fraction
+    U = ln_thread_busy_fraction(self.ensemble{layer_t}, station_t, self.results{end,layer_t}.UN, self.results{end,layer_t}.TN);
     self.util(tidx) = U;
     % The closure below measures a thread's cycle in WORK: it is idle for
     % whatever of the cycle its station does not hold it working. A SetupTask's
@@ -126,6 +129,34 @@ for eidx = lqn.entriesof{tidx}
         m = lqn.arrival{eidx}.getMean();
         if isfinite(m) && m > GlobalConstants.FineTol
             rate = rate + 1/m;
+        end
+    end
+end
+end
+
+% ------------------------------------------------------------------------
+function r = phSyncCallResid(self, lqn, tidx, arvrate)
+% Synchronous call residence per arriving request of task TIDX: each entry's
+% calls weighted by that entry's share of the arrivals. The thread cycles
+% through them as well as its host residence; without them the chain ran below
+% the rate it is closed on (BUG-103, see updateThinkTimes syncCallResidt).
+r = 0;
+if ~(arvrate > 0) || isempty(self.callresidt)
+    return
+end
+for eidx = lqn.entriesof{tidx}
+    if eidx > numel(lqn.arrival) || isempty(lqn.arrival{eidx})
+        continue
+    end
+    m = lqn.arrival{eidx}.getMean();
+    if ~(isfinite(m) && m > GlobalConstants.FineTol)
+        continue
+    end
+    acts = lqn.actsof{eidx};
+    for cidx = 1:lqn.ncalls
+        if lqn.calltype(cidx) == CallType.SYNC && any(lqn.callpair(cidx,1) == acts) ...
+                && isfinite(self.callresidt(cidx))
+            r = r + (1/m) / arvrate * self.callresidt(cidx);
         end
     end
 end

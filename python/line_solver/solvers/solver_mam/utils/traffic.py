@@ -152,7 +152,7 @@ def merge_mmaps(D0_list: List[np.ndarray],
 
                 D0 = np.array([[-rate_total]])
                 D_list = [np.array([[rate_total]])]
-            except:
+            except (np.linalg.LinAlgError, ValueError):
                 # Fallback
                 D0 = D0.copy()
                 D_list = [D.copy() for D in D_list]

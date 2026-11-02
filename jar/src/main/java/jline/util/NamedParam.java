@@ -28,7 +28,6 @@ public class NamedParam implements Serializable {
      * Constructs a new named parameter with the specified name and value.
      * 
      * @param name  the parameter name/identifier
-     * @param value the parameter value
      */
     public NamedParam(String name, Object value) {
         this.name = name;

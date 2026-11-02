@@ -5,6 +5,7 @@ This module provides the ServerType class for modeling heterogeneous multiserver
 """
 
 from ..base import Element, ElementType
+from line_solver.api.io.errors import LineUnsupportedError
 
 
 class ServerType(Element):
@@ -169,10 +170,10 @@ class ServerType(Element):
         Not available in the native Python implementation. The native Python
         solver operates independently of the JVM.
         """
-        raise NotImplementedError(
+        raise LineUnsupportedError(
             "to_java() is not available in the native Python implementation. "
             "The native Python solver operates independently of the JVM."
-        )
+        , error_id='LINE:unsupported:Java')
 
     # Aliases for API compatibility
     add_compatible_class = add_compatible

@@ -455,7 +455,7 @@ def rap_sample(
         Column vector (n,) of samples from the RAP marginal distribution
 
     Note:
-        This function generates samples from the marginal distribution only.
+        Generates samples from the marginal distribution only.
         It does not preserve the correlation structure of the RAP.
     """
     # Delegate to me_sample (marginal of RAP is ME with same {H0, H1})

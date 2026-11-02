@@ -36,7 +36,7 @@ switch phase
         [varargout{1}, varargout{2}, varargout{3}, ...
          varargout{4}, varargout{5}, varargout{6}] = lift_(self, varargin{:});
     otherwise
-        line_error(mfilename, sprintf('Unknown chain-transformation phase: %s', phase));
+        line_error('LINE:internal:Invariant', mfilename, sprintf('Unknown chain-transformation phase: %s', phase));
 end
 end
 
@@ -46,7 +46,7 @@ function [submodels, ctx] = expand_(self, sn, options)
 % later on a missing field; SolverCTMC's own chain_aggregation entry applies the
 % same nchains < nclasses guard before it ever reaches here.
 if sn.nchains >= sn.nclasses
-    line_error(mfilename, sprintf(['chain aggregation needs more classes than chains: this ' ...
+    line_error('LINE:unsupported:Structure', mfilename, sprintf(['chain aggregation needs more classes than chains: this ' ...
         'model has %d classes in %d chains, so the transform is the identity.'], ...
         sn.nclasses, sn.nchains));
 end

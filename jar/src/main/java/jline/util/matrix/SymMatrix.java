@@ -57,7 +57,6 @@ public final class SymMatrix {
      *
      * @param ctx    the shared symbolic context
      * @param values row-major values
-     * @return the matrix
      */
     public static SymMatrix of(SymContext ctx, double[][] values) {
         int r = values.length;

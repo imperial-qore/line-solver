@@ -5,7 +5,6 @@ Generates random queueing network models without requiring the Java backend.
 This is a pure Python implementation of the random network generation functionality.
 """
 
-import random
 import numpy as np
 from typing import Callable, List, Optional, Tuple
 
@@ -14,6 +13,8 @@ from ..lang.classes import ClosedClass, OpenClass
 from ..lang.network import Network
 from ..lang.nodes import ClassSwitch, Delay, Queue, Sink, Source
 from ..distributions import Erlang, Exp, HyperExp
+from line_solver.api.io.errors import LineInputError
+from .matlab_rng import randfixedsum, randi, randperm
 
 
 # Constants
@@ -38,7 +39,7 @@ def rand_spanning_tree(num_vertices: int) -> np.ndarray:
     """
     tree = np.zeros((num_vertices, num_vertices))
     for i in range(1, num_vertices):
-        parent = random.randint(0, i - 1)
+        parent = randi(1, i) - 1
         tree[parent, i] = 1.0
     return tree
 
@@ -101,8 +102,8 @@ def rand_graph(num_vertices: int) -> np.ndarray:
 
         # If v is root of SCC but not the entire graph's root
         if lowest_link[v] == start_time[v] and start_time[v] > 0:
-            descendant_st = random.randint(start_time[v], global_start_time[0] - 1)
-            ancestor_st = random.randint(0, start_time[v] - 1)
+            descendant_st = randi(start_time[v] + 1, global_start_time[0]) - 1
+            ancestor_st = randi(1, start_time[v]) - 1
             # Add edge to ensure strong connectivity
             g[inv_start_time[descendant_st], inv_start_time[ancestor_st]] = 1.0
             lowest_link[v] = ancestor_st
@@ -112,14 +113,16 @@ def rand_graph(num_vertices: int) -> np.ndarray:
     # Apply strong connectivity algorithm
     strong_graph = strong_connect(tree.copy(), 0)
 
-    # Randomly permute nodes
-    perm = list(range(num_vertices))
-    random.shuffle(perm)
+    # reordernodes(graph, randperm(n)): new vertex k is old vertex perm[k]
+    perm = randperm(num_vertices)
+    new_index = [0] * num_vertices
+    for k, old in enumerate(perm):
+        new_index[old] = k
     permuted = np.zeros((num_vertices, num_vertices))
     for i in range(num_vertices):
         for j in range(num_vertices):
             if strong_graph[i, j] > 0:
-                permuted[perm[i], perm[j]] = 1.0
+                permuted[new_index[i], new_index[j]] = 1.0
 
     return permuted
 
@@ -171,22 +174,11 @@ def randfixedsumone(num_elems: int) -> List[float]:
     """
     if num_elems == 0:
         return []
-    if num_elems == 1:
-        return [1.0]
-
-    # Generate random values and normalize
-    values = [random.random() for _ in range(num_elems)]
-    total = sum(values)
-
-    # Normalize to sum to 1
-    probs = [np.ceil(v / total * 1000) / 1000 for v in values]
-
-    # Adjust largest element to ensure exact sum of 1
-    max_idx = probs.index(max(probs))
-    current_sum = sum(probs)
-    probs[max_idx] -= (current_sum - 1.0)
-
-    return probs
+    # randfixedsum draws even for one element, which keeps the stream aligned with MATLAB
+    probs = np.ceil(randfixedsum(num_elems, 1.0, 0.0, 1.0) * 1000) / 1000
+    max_idx = int(np.argmax(probs))
+    probs[max_idx] -= (probs.sum() - 1.0)
+    return probs.tolist()
 
 
 def randintfixedsum(s: int, n: int) -> List[int]:
@@ -205,18 +197,15 @@ def randintfixedsum(s: int, n: int) -> List[int]:
     elif s == n:
         return [1] * n
 
-    first = random.randint(1, s - n)
-    rest = randintfixedsum(s - first, n - 1)
-    result = [first] + rest
-    random.shuffle(result)
-    return result
+    first = randi(1, s - n)
+    return [first] + randintfixedsum(s - first, n - 1)
 
 
 class NetworkGenerator:
     """
     A pure Python generator for creating random queueing network models.
 
-    This class generates random queueing networks according to the
+    Generates random queueing networks according to the
     configurable properties below. It does not depend on the Java backend.
 
     Two entry points are provided:
@@ -291,6 +280,23 @@ class NetworkGenerator:
         self.topology_fcn = topology_fcn if topology_fcn is not None else rand_graph
 
     @property
+    def topology_fcn(self) -> Callable[[int], np.ndarray]:
+        """Get the topology function."""
+        return self._topology_fcn
+
+    @topology_fcn.setter
+    def topology_fcn(self, fcn: Callable[[int], np.ndarray]):
+        """Set the topology function, validated on two vertices as MATLAB's setter does.
+
+        The probe draws from the stream (five draws for rand_graph), exactly as in MATLAB.
+        """
+        graph = np.asarray(fcn(2))
+        if graph.shape != (2, 2):
+            raise LineInputError("topology_fcn should take a positive integer and return "
+                                 "an adjacency matrix", error_id='LINE:input:Option')
+        self._topology_fcn = fcn
+
+    @property
     def sched_strat(self) -> str:
         """Get the scheduling strategy."""
         return self._sched_strat
@@ -299,8 +305,8 @@ class NetworkGenerator:
     def sched_strat(self, value: str):
         """Set the scheduling strategy with validation."""
         if value.lower() not in self.VALID_SCHED_STRATS:
-            raise ValueError(f"Scheduling strategy '{value}' not supported. "
-                           f"Valid options: {self.VALID_SCHED_STRATS}")
+            raise LineInputError(f"Scheduling strategy '{value}' not supported. "
+                           f"Valid options: {self.VALID_SCHED_STRATS}", error_id='LINE:input:Option')
         self._sched_strat = value.lower()
 
     @property
@@ -312,8 +318,8 @@ class NetworkGenerator:
     def routing_strat(self, value: str):
         """Set the routing strategy with validation."""
         if value not in self.VALID_ROUTING_STRATS:
-            raise ValueError(f"Routing strategy '{value}' not supported. "
-                           f"Valid options: {self.VALID_ROUTING_STRATS}")
+            raise LineInputError(f"Routing strategy '{value}' not supported. "
+                           f"Valid options: {self.VALID_ROUTING_STRATS}", error_id='LINE:input:Option')
         self._routing_strat = value
 
     @property
@@ -325,8 +331,8 @@ class NetworkGenerator:
     def distribution(self, value: str):
         """Set the distribution type with validation."""
         if value.lower() not in self.VALID_DISTRIBUTIONS:
-            raise ValueError(f"Distribution '{value}' not supported. "
-                           f"Valid options: {self.VALID_DISTRIBUTIONS}")
+            raise LineInputError(f"Distribution '{value}' not supported. "
+                           f"Valid options: {self.VALID_DISTRIBUTIONS}", error_id='LINE:input:Option')
         self._distribution = value.lower()
 
     @property
@@ -338,20 +344,20 @@ class NetworkGenerator:
     def cclass_job_load(self, value: str):
         """Set the closed class job load with validation."""
         if value.lower() not in self.VALID_JOB_LOADS:
-            raise ValueError(f"Job load '{value}' not supported. "
-                           f"Valid options: {self.VALID_JOB_LOADS}")
+            raise LineInputError(f"Job load '{value}' not supported. "
+                           f"Valid options: {self.VALID_JOB_LOADS}", error_id='LINE:input:Option')
         self._cclass_job_load = value.lower()
 
     def _choose_sched_strat(self) -> str:
         """Choose a scheduling strategy based on settings."""
         if self.sched_strat == 'randomize':
-            return random.choice(['fcfs', 'ps'])
+            return ['fcfs', 'ps'][randi(1, 2) - 1]
         return self.sched_strat
 
     def _choose_routing_strat(self) -> str:
         """Choose a routing strategy based on settings."""
         if self.routing_strat == 'randomize':
-            return random.choice(['Random', 'Probabilities'])
+            return ['Random', 'Probabilities'][randi(1, 2) - 1]
         return self.routing_strat
 
     def _choose_distribution(self) -> Tuple[str, dict]:
@@ -362,40 +368,40 @@ class NetworkGenerator:
             Tuple of (distribution_name, parameters_dict).
         """
         if self.distribution == 'randomize':
-            dist_type = random.choice(['exp', 'erlang', 'hyperexp'])
+            dist_type = ['exp', 'erlang', 'hyperexp'][randi(1, 3) - 1]
         else:
             dist_type = self.distribution
 
         # Choose mean
         if self.has_varying_service_rates:
-            mean = 2.0 ** random.randint(-6, 6)
+            mean = 2.0 ** randi(-6, 6)
         else:
             mean = 1.0
 
         if dist_type == 'exp':
             return ('exp', {'rate': 1.0 / mean})
         elif dist_type == 'erlang':
-            k = 2 ** random.randint(0, 6)
+            k = 2 ** randi(0, 6)
             return ('erlang', {'rate': k / mean, 'shape': k})
         else:  # hyperexp
-            scv = 2.0 ** random.randint(0, 6)
+            scv = 2.0 ** randi(0, 6)
             return ('hyperexp', {'mean': mean, 'scv': scv})
 
     def _choose_num_jobs(self) -> int:
         """Choose number of jobs based on load settings."""
         if self.cclass_job_load == 'high':
-            return random.randint(*HIGH_JOB_LOAD_RANGE)
+            return randi(*HIGH_JOB_LOAD_RANGE)
         elif self.cclass_job_load == 'medium':
-            return random.randint(*MED_JOB_LOAD_RANGE)
+            return randi(*MED_JOB_LOAD_RANGE)
         elif self.cclass_job_load == 'low':
-            return random.randint(*LOW_JOB_LOAD_RANGE)
+            return randi(*LOW_JOB_LOAD_RANGE)
         else:  # randomize
-            return random.randint(1, HIGH_JOB_LOAD_RANGE[1])
+            return randi(1, HIGH_JOB_LOAD_RANGE[1])
 
     def _choose_num_servers(self) -> int:
         """Choose number of servers based on settings."""
         if self.has_multi_server_queues:
-            return random.randint(1, MAX_SERVERS)
+            return randi(1, MAX_SERVERS)
         return 1
 
     def _generate_cs_mask(self, num_oclass: int, num_cclass: int) -> np.ndarray:
@@ -422,11 +428,13 @@ class NetworkGenerator:
         # Multi-chain class switching logic
         all_chains = []
         if num_oclass > 0:
-            num_open_chains = random.randint(1, num_oclass)
-            all_chains.extend(randintfixedsum(num_oclass, num_open_chains))
+            num_open_chains = randi(1, num_oclass)
+            chains = randintfixedsum(num_oclass, num_open_chains)
+            all_chains.extend(chains[p] for p in randperm(num_open_chains))
         if num_cclass > 0:
-            num_closed_chains = random.randint(1, num_cclass)
-            all_chains.extend(randintfixedsum(num_cclass, num_closed_chains))
+            num_closed_chains = randi(1, num_cclass)
+            chains = randintfixedsum(num_cclass, num_closed_chains)
+            all_chains.extend(chains[p] for p in randperm(num_closed_chains))
 
         start_idx = 0
         for chain_size in all_chains:
@@ -477,14 +485,14 @@ class NetworkGenerator:
         """
         # Set defaults
         if num_queues is None:
-            num_queues = random.randint(1, 8)
+            num_queues = randi(1, 8)
         if num_delays is None:
             if num_queues > 1:
-                num_delays = random.randint(0, 1)
+                num_delays = randi(0, 1)
             else:
                 num_delays = 1
         if num_cclass is None:
-            num_cclass = random.randint(1, 4)
+            num_cclass = randi(1, 4)
 
         # Validate
         if num_queues < 0 or num_delays < 0 or num_oclass < 0 or num_cclass < 0:
@@ -524,7 +532,7 @@ class NetworkGenerator:
 
         # Create closed class configurations
         closed_classes = []
-        ref_station_idx = random.randint(0, num_stations - 1)
+        ref_station_idx = (randi(1, num_stations) - 1)
         for i in range(num_cclass):
             closed_classes.append({
                 'name': f'CClass{i + 1}',
@@ -555,10 +563,10 @@ class NetworkGenerator:
             extended_topology = np.zeros((num_stations + 2, num_stations + 2))
             extended_topology[:num_stations, :num_stations] = topology
             # Source connects to random station
-            source_dest = random.randint(0, num_stations - 1)
+            source_dest = (randi(1, num_stations) - 1)
             extended_topology[num_stations, source_dest] = 1.0
             # Random station connects to sink
-            sink_source = random.randint(0, num_stations - 1)
+            sink_source = (randi(1, num_stations) - 1)
             extended_topology[sink_source, num_stations + 1] = 1.0
             topology = extended_topology
 
@@ -586,7 +594,7 @@ class NetworkGenerator:
             # Potentially add class switch nodes
             if self.has_random_cs_nodes:
                 for dest_idx in dest_indices:
-                    if random.choice([True, False]):
+                    if randi(1, 2) == 1:
                         # Generate class switch matrix
                         cs_matrix = np.zeros((total_classes, total_classes))
                         for i in range(total_classes):
@@ -671,7 +679,7 @@ class NetworkGenerator:
 
         # The reference station is drawn among the non-Source stations
         num_refstat_candidates = model.get_number_of_stations() - (1 if num_oclass > 0 else 0)
-        refstat = model.get_stations()[random.randint(0, num_refstat_candidates - 1)]
+        refstat = model.get_stations()[randi(1, num_refstat_candidates) - 1]
         for i in range(num_cclass):
             classes.append(ClosedClass(model, f'CClass{i + 1}',
                                        self._choose_num_jobs(), refstat))
@@ -694,8 +702,8 @@ class NetworkGenerator:
             num_nodes = model.get_number_of_nodes()
             extended = np.zeros((num_nodes, num_nodes))
             extended[:topology.shape[0], :topology.shape[1]] = topology
-            extended[model.get_index_source_node(), random.randint(0, num_stations - 2)] = 1.0
-            extended[random.randint(0, num_stations - 2), model.get_index_sink_node()] = 1.0
+            extended[model.get_index_source_node(), (randi(1, num_stations - 1) - 1)] = 1.0
+            extended[(randi(1, num_stations - 1) - 1), model.get_index_sink_node()] = 1.0
             topology = extended
 
         for i in range(num_stations):
@@ -717,7 +725,7 @@ class NetworkGenerator:
         for dest_id in all_dest_ids:
             dest_node = model.get_nodes()[dest_id]
             if (self.has_random_cs_nodes
-                    and random.randint(0, 1) == 1
+                    and randi(0, 1) == 1
                     and not isinstance(source_node, Source)
                     and not isinstance(dest_node, Sink)):
                 cs = self._rand_class_switch_node(model, mask, source_node, dest_node)
@@ -803,11 +811,11 @@ class NetworkGenerator:
             >>> model = gen.generate(3, 1, 1, 2)
         """
         if num_queues is None:
-            num_queues = random.randint(1, 8)
+            num_queues = randi(1, 8)
         if num_delays is None:
-            num_delays = random.randint(0, 1) if num_queues > 1 else 1
+            num_delays = randi(0, 1) if num_queues > 1 else 1
         if num_cclass is None:
-            num_cclass = random.randint(1, 4)
+            num_cclass = randi(1, 4)
 
         self._validate_args(num_queues, num_delays, num_oclass, num_cclass)
 

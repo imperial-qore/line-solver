@@ -56,9 +56,9 @@ public final class SnIsDiscreteTime {
             if (ts instanceof String) {
                 timescale = ((String) ts).toLowerCase();
             }
-            Object sl = options.config.get("slotlength");
-            if (sl instanceof Number) {
-                slotLength = ((Number) sl).doubleValue();
+            // slotlength is a typed Config field; unset (null) keeps MATLAB's default of 1
+            if (options.config.slotlength != null) {
+                slotLength = options.config.slotlength;
             }
         }
         if (!"auto".equals(timescale) && !"discrete".equals(timescale) && !"continuous".equals(timescale)) {

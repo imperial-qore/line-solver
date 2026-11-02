@@ -15,23 +15,13 @@ function ProbSysAggr = getProbSysAggr_impl(self)
 % GETPROBSYSAGGR_IMPL Implementation of GETPROBSYSAGGR; see the wrapper above.
 
 
-% lang='cpp' answers this from -a prob. See CPPLINE.assertSingleState.
-if isfield(self.options,'lang') && strcmp(self.options.lang,'cpp')
-    CPPLINE.assertSingleState(self.name, 'getProbSysAggr', self.model);
-    ProbSysAggr = CPPLINE.probAggr(self.name, self.model, self.options).ProbSysAggr;
+% lang='cpp' answers from -a prob and lang='python' from the native solver's
+% measured occupancy.
+[served, ProbSysAggr] = LineBackend.serve(self, 'ssaGetProbSysAggr');
+if served
     return
 end
 
-% lang='python' answers this from the native solver's own measured occupancy:
-% the fraction of simulated time the run spent in the state. The state crosses
-% WITH THE MODEL (PYLINE.getNetwork sends each station's marginal through
-% initFromMarginal), which is what the native getter matches against, so a state
-% named in the CALL is a different question and stays with the native path
-% below. See PYLINE.stateProb.
-if isfield(self.options,'lang') && strcmp(self.options.lang,'python')
-    ProbSysAggr = PYLINE.stateProb(self.name, self.model, self.options, 'probSysAggr');
-    return
-end
 
 if GlobalConstants.DummyMode
     ProbSysAggr = NaN;
@@ -39,17 +29,21 @@ if GlobalConstants.DummyMode
 end
 
 TranSysStateAggr = self.sampleSysAggr;
-TSS = cell2mat([TranSysStateAggr.t,TranSysStateAggr.state(:)']);
+sn = self.model.getStruct(true); % sync node states into sn.state
+% A Source's block holds one row against the trajectory's many: concatenating it failed on
+% every open model, so the Source nodes are left out of both sides of the match.
+keep = find(sn.nodetype(sn.statefulToNode) ~= NodeType.Source);
+TSS = cell2mat([{TranSysStateAggr.t}, TranSysStateAggr.state(keep(:)')]);
 TSS(:,1)=[TSS(1,1);diff(TSS(:,1))];
-sn = self.getStruct;
 state = sn.state;
-nir = zeros(sn.nstateful,sn.nclasses);
-for isf=1:sn.nstateful
+nir = zeros(numel(keep),sn.nclasses);
+for k=1:numel(keep)
+    isf = keep(k);
     ind = sn.statefulToNode(isf);
     if size(state{isf},1) > 1
         line_warning(mfilename,'Some states at node %d will be ignored. Please assign the node with a specific state.\n', ind);
     end
-    [~,nir(isf,:)] = State.toMarginal(sn, ind, state{isf}(1,:));
+    [~,nir(k,:)] = State.toMarginal(sn, ind, state{isf}(1,:));
 end
 nir = nir';
 rows = findrows(TSS(:,2:end), nir(:)');

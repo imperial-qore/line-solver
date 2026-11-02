@@ -15,7 +15,7 @@ function [QN,UN,RN,TN,CN,XN,lG,runtime,lastiter,actualmethod] = solver_mva_mapqn
 Tstart = tic;
 reason = mva_mapqn_reason(sn);
 if ~isempty(reason)
-    line_error(mfilename, reason);
+    line_error('LINE:unsupported:Structure', mfilename, reason);
 end
 M = sn.nstations;
 R = sn.nclasses;

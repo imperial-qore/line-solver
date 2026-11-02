@@ -48,10 +48,9 @@ public final class Amap2_fit_gamma {
             poissonMap.get(0).set(0, 0, -1.0 / M1);
             poissonMap.set(1, new Matrix(1, 1));
             poissonMap.get(1).set(0, 0, 1.0 / M1);
-            MatrixCell normalizedMap = Map_normalize.map_normalize(poissonMap);
             List<MatrixCell> single = new ArrayList<MatrixCell>();
-            single.add(normalizedMap);
-            return new Pair<MatrixCell, List<MatrixCell>>(normalizedMap, single);
+            single.add(poissonMap);
+            return new Pair<MatrixCell, List<MatrixCell>>(poissonMap, single);
         }
 
         List<MatrixCell> amaps = amap2_fitall_gamma(M1, M2, M3, GAMMA);
@@ -60,15 +59,25 @@ public final class Amap2_fit_gamma {
         amaps = normalized;
 
         if (amaps.isEmpty()) {
+            // approximate fit: relax (M2, M3, GAMMA) into the feasible region. As in
+            // amap2_fit_gamma.m, the adjusted candidates are not normalized.
             Triple adj = amap2_adjust_gamma(M1, M2, M3, GAMMA);
             amaps = amap2_fitall_gamma(M1, adj.first, adj.second, adj.third);
-            normalized = new ArrayList<MatrixCell>();
-            for (MatrixCell mc : amaps) normalized.add(Map_normalize.map_normalize(mc));
-            amaps = normalized;
         }
 
-        MatrixCell bestAmap = amaps.isEmpty() ? null : amaps.get(0);
-        return new Pair<MatrixCell, List<MatrixCell>>(bestAmap, amaps);
+        if (amaps.isEmpty()) {
+            // adjustment failed as well: Poisson process with the same mean
+            MatrixCell poissonMap = new MatrixCell(2);
+            poissonMap.set(0, new Matrix(1, 1));
+            poissonMap.get(0).set(0, 0, -1.0 / M1);
+            poissonMap.set(1, new Matrix(1, 1));
+            poissonMap.get(1).set(0, 0, 1.0 / M1);
+            List<MatrixCell> single = new ArrayList<MatrixCell>();
+            single.add(poissonMap);
+            return new Pair<MatrixCell, List<MatrixCell>>(poissonMap, single);
+        }
+
+        return new Pair<MatrixCell, List<MatrixCell>>(amaps.get(0), amaps);
     }
 
     /**
@@ -79,60 +88,74 @@ public final class Amap2_fit_gamma {
         double degentol = 1e-8;
         double r12tol = 1e-6;
 
-        try {
-            double SCV = (M2 - M1 * M1) / (M1 * M1);
-            double M3lb = 3 * M1 * M1 * M1 * (3 * SCV - 1 + Math.sqrt(2.0) * Math.pow(1 - SCV, 1.5));
+        double SCV = (M2 - M1 * M1) / (M1 * M1);
+        double M3lb = 3 * M1 * M1 * M1 * (3 * SCV - 1 + Math.sqrt(2.0) * Math.pow(1 - SCV, 1.5));
 
-            double tmp0;
-            if (SCV <= 1 && Math.abs(M3 - M3lb) < degentol) {
-                tmp0 = 0.0;
-            } else {
-                double term1 = M3 * M3 / 9.0;
-                double term2 = (8 * M1 * M1 * M1 / 3.0 - 2 * M2 * M1) * M3;
-                double term3 = -3 * M1 * M1 * M2 * M2 + 2 * M2 * M2 * M2;
-                tmp0 = term1 + term2 + term3;
-            }
+        double tmp0;
+        if (SCV <= 1 && Math.abs(M3 - M3lb) < degentol) {
+            tmp0 = 0.0;
+        } else {
+            double term1 = M3 * M3 / 9.0;
+            double term2 = (8 * M1 * M1 * M1 / 3.0 - 2 * M2 * M1) * M3;
+            double term3 = -3 * M1 * M1 * M2 * M2 + 2 * M2 * M2 * M2;
+            tmp0 = term1 + term2 + term3;
+        }
 
-            if (tmp0 < 0) {
-                return solutions;
-            }
+        if (tmp0 < 0) {
+            return solutions;
+        }
 
-            double tmp1 = 3 * Math.sqrt(tmp0);
-            double tmp2 = M3 - 3 * M1 * M2;
-            double tmp3 = 6 * M2 - 12 * M1 * M1;
+        double tmp1 = 3 * Math.sqrt(tmp0);
+        double tmp2 = M3 - 3 * M1 * M2;
+        double tmp3 = 6 * M2 - 12 * M1 * M1;
 
-            int n = (tmp0 == 0.0) ? 1 : 2;
+        int n = (tmp0 == 0.0) ? 1 : 2;
 
-            double[] h1v = new double[n];
-            double[] h2v = new double[n];
+        double[] h1v = new double[n];
+        double[] h2v = new double[n];
 
-            if (n == 1) {
-                h2v[0] = tmp2 / tmp3;
-                h1v[0] = h2v[0];
-            } else {
-                h2v[0] = (tmp2 + tmp1) / tmp3;
-                h2v[1] = (tmp2 - tmp1) / tmp3;
-                h1v[1] = h2v[0];
-                h1v[0] = h2v[1];
-            }
+        if (n == 1) {
+            h2v[0] = tmp2 / tmp3;
+            h1v[0] = h2v[0];
+        } else {
+            h2v[0] = (tmp2 + tmp1) / tmp3;
+            h2v[1] = (tmp2 - tmp1) / tmp3;
+            h1v[1] = h2v[0];
+            h1v[0] = h2v[1];
+        }
 
-            double minH2 = Double.POSITIVE_INFINITY;
-            for (double v : h2v) if (v < minH2) minH2 = v;
-            if (minH2 <= 0) {
-                return solutions;
-            }
+        double minH2 = Double.POSITIVE_INFINITY;
+        for (double v : h2v) if (v < minH2) minH2 = v;
+        if (minH2 <= 0) {
+            return solutions;
+        }
 
-            for (int j = 0; j < n; j++) {
-                double h1 = h1v[j];
-                double h2 = h2v[j];
+        for (int j = 0; j < n; j++) {
+            double h1 = h1v[j];
+            double h2 = h2v[j];
 
-                if (GAMMA >= 0) {
-                    double z = M1 * M1 * GAMMA * GAMMA +
-                            (2 * M1 * h1 + 2 * M1 * h2 - 4 * h1 * h2 - 2 * M1 * M1) * GAMMA +
-                            M1 * M1 - 2 * M1 * h1 - 2 * M1 * h2 + h1 * h1 + 2 * h1 * h2 + h2 * h2;
+            if (GAMMA >= 0) {
+                double z = M1 * M1 * GAMMA * GAMMA +
+                        (2 * M1 * h1 + 2 * M1 * h2 - 4 * h1 * h2 - 2 * M1 * M1) * GAMMA +
+                        M1 * M1 - 2 * M1 * h1 - 2 * M1 * h2 + h1 * h1 + 2 * h1 * h2 + h2 * h2;
 
-                    if (Math.abs(z) < degentol) {
-                        double r2 = (h1 - M1 + h2 + GAMMA * M1) / (2 * h1);
+                if (Math.abs(z) < degentol) {
+                    double r2 = (h1 - M1 + h2 + GAMMA * M1) / (2 * h1);
+                    double r1 = (M1 - h1 - M1 * r2 + h1 * r2) / (h2 - M1 * r2);
+
+                    if (isFeasible(r1, r2, r12tol)) {
+                        double fixedR1 = Math.max(Math.min(r1, 1.0), 0.0);
+                        double fixedR2 = Math.max(Math.min(r2, 1.0), 0.0);
+                        solutions.add(amap2_assemble(h1, h2, fixedR1, fixedR2, 1));
+                    }
+                } else if (z > 0) {
+                    double[] r2v = new double[] {
+                            (h1 - M1 + h2 - Math.sqrt(z) + GAMMA * M1) / (2 * h1),
+                            (h1 - M1 + h2 + Math.sqrt(z) + GAMMA * M1) / (2 * h1)
+                    };
+
+                    for (int i = 0; i < r2v.length; i++) {
+                        double r2 = r2v[i];
                         double r1 = (M1 - h1 - M1 * r2 + h1 * r2) / (h2 - M1 * r2);
 
                         if (isFeasible(r1, r2, r12tol)) {
@@ -140,37 +163,18 @@ public final class Amap2_fit_gamma {
                             double fixedR2 = Math.max(Math.min(r2, 1.0), 0.0);
                             solutions.add(amap2_assemble(h1, h2, fixedR1, fixedR2, 1));
                         }
-                    } else if (z > 0) {
-                        double[] r2v = new double[] {
-                                (h1 - M1 + h2 - Math.sqrt(z) + GAMMA * M1) / (2 * h1),
-                                (h1 - M1 + h2 + Math.sqrt(z) + GAMMA * M1) / (2 * h1)
-                        };
-
-                        for (int i = 0; i < r2v.length; i++) {
-                            double r2 = r2v[i];
-                            double r1 = (M1 - h1 - M1 * r2 + h1 * r2) / (h2 - M1 * r2);
-
-                            if (isFeasible(r1, r2, r12tol)) {
-                                double fixedR1 = Math.max(Math.min(r1, 1.0), 0.0);
-                                double fixedR2 = Math.max(Math.min(r2, 1.0), 0.0);
-                                solutions.add(amap2_assemble(h1, h2, fixedR1, fixedR2, 1));
-                            }
-                        }
-                    }
-                } else {
-                    double r2 = (h1 - M1 + h2 + GAMMA * M1) / h1;
-                    double r1 = (r2 + (h1 + h2 - h1 * r2) / M1 - 2) / (r2 - 1);
-
-                    if (isFeasible(r1, r2, r12tol)) {
-                        double fixedR1 = Math.max(Math.min(r1, 1.0), 0.0);
-                        double fixedR2 = Math.max(Math.min(r2, 1.0), 0.0);
-                        solutions.add(amap2_assemble(h1, h2, fixedR1, fixedR2, 2));
                     }
                 }
-            }
+            } else {
+                double r2 = (h1 - M1 + h2 + GAMMA * M1) / h1;
+                double r1 = (r2 + (h1 + h2 - h1 * r2) / M1 - 2) / (r2 - 1);
 
-        } catch (Exception e) {
-            // ignore
+                if (isFeasible(r1, r2, r12tol)) {
+                    double fixedR1 = Math.max(Math.min(r1, 1.0), 0.0);
+                    double fixedR2 = Math.max(Math.min(r2, 1.0), 0.0);
+                    solutions.add(amap2_assemble(h1, h2, fixedR1, fixedR2, 2));
+                }
+            }
         }
 
         return solutions;
@@ -369,11 +373,7 @@ public final class Amap2_fit_gamma {
     }
 
     private static boolean isAmap2Feasible(double M1, double M2, double M3, double GAMMA) {
-        try {
-            return !amap2_fitall_gamma(M1, M2, M3, GAMMA).isEmpty();
-        } catch (Exception e) {
-            return false;
-        }
+        return !amap2_fitall_gamma(M1, M2, M3, GAMMA).isEmpty();
     }
 
     private static double optimizeM3ForGamma(double M1, double M2, double M3, double GAMMA,

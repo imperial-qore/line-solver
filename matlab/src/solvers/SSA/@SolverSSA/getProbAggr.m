@@ -28,40 +28,14 @@ function ProbAggr = getProbAggr_impl(self, node, state)
 % GETPROBAGGR_IMPL Implementation of GETPROBAGGR; see the wrapper above.
 
 
-% lang='cpp' answers this from -a prob, the simulated occupancy of the state the
-% model carries; a prior over several rows is refused by name, and a state named
-% in the CALL stays with the native path. See CPPLINE.assertSingleState.
-if isfield(self.options,'lang') && strcmp(self.options.lang,'cpp')
-    if nargin >= 3
-        CPPLINE.cppUnsupported(self.name, 'getProbAggr(node, state)', ...
-            ['line-cli reports the occupancy of the state the model carries and takes no ' ...
-            'per-call state, so answering a named one would mean writing it onto the ' ...
-            'caller''s model first']);
-    end
-    CPPLINE.assertSingleState(self.name, 'getProbAggr', self.model);
-    if ~isnumeric(node), istc = node.index; else, istc = node; end
-    snc = self.getStruct;
-    istc = snc.nodeToStation(istc);  % the native reads nodeToStateful(node.index)
-    ProbAggr = CPPLINE.probEntry(CPPLINE.probAggr(self.name, self.model, self.options), ...
-        'ProbAggr', istc, self.name, 'getProbAggr');
+% lang='cpp' answers from -a prob and lang='python' from the native solver's
+% measured occupancy, both at the state the MODEL carries.
+if nargin >= 3, args = {node, state}; else, args = {node}; end
+[served, ProbAggr] = LineBackend.serve(self, 'ssaGetProbAggr', args{:});
+if served
     return
 end
 
-% lang='python' answers this from the native solver's own measured occupancy:
-% the fraction of simulated time the run spent in the state. The state crosses
-% WITH THE MODEL (PYLINE.getNetwork sends each station's marginal through
-% initFromMarginal), which is what the native getter matches against, so a state
-% named in the CALL is a different question and stays with the native path
-% below. See PYLINE.stateProb.
-if isfield(self.options,'lang') && strcmp(self.options.lang,'python')
-    if nargin >= 3
-        PYLINE.pyUnsupported(self.name, 'getProbAggr(node, state)', ...
-            ['the native getter matches the state the MODEL carries, which is what crosses ' ...
-            'the bridge, and takes no per-call state']);
-    end
-    ProbAggr = PYLINE.stateProb(self.name, self.model, self.options, 'probAggr', node);
-    return
-end
 
 if GlobalConstants.DummyMode
     ProbAggr = NaN;

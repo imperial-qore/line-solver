@@ -19,7 +19,7 @@ lcfsprStat = find(sched == SchedStrategy.LCFSPR);
 if ~isempty(lcfsStat)
     lcfsReason = nc_lcfs_refusal(sn);
     if ~isempty(lcfsReason)
-        line_error(mfilename, lcfsReason);
+        line_error('LINE:unsupported:Structure', mfilename, lcfsReason);
     end
     % Call specialized LCFS NC solver
     [Q,U,R,T,C,X,lG] = solver_nc_lcfsqn(sn, options, lcfsStat, lcfsprStat);
@@ -154,7 +154,23 @@ while max(abs(1-eta./eta_1)) > options.iter_tol & it < options.iter_max
         end
         for r=openChains
             for ist=1:M
-                Qchain(ist,r) = lambda(r)*Lchain(ist,r)/(1-lambda(openChains)*Lchain(ist,openChains)'/nservers(ist))*(1+sum(Qchain(ist,closedChains)));
+                if isempty(closedChains) && isfinite(nservers(ist)) && nservers(ist) > 1
+                    % In an OPEN product-form network a station with c servers
+                    % has the exact M/M/c marginal, split over the classes by
+                    % their offered load. The mixed-network expression below
+                    % reads c only in its denominator, lambda*L/(1-lambda*L/c),
+                    % which is neither M/M/c nor Seidmann's surrogate: an open
+                    % M/M/3 (lambda 1.2, mu 1) came out at 2.0 against 1.294.
+                    a = lambda(openChains)*Lchain(ist,openChains)';
+                    if a > 0 && Lchain(ist,r) > 0
+                        Wtot = qsys_mmk(a, 1, nservers(ist));
+                        Qchain(ist,r) = Wtot * a * lambda(r)*Lchain(ist,r) / a;
+                    else
+                        Qchain(ist,r) = 0;
+                    end
+                else
+                    Qchain(ist,r) = lambda(r)*Lchain(ist,r)/(1-lambda(openChains)*Lchain(ist,openChains)'/nservers(ist))*(1+sum(Qchain(ist,closedChains)));
+                end
             end
         end
     else

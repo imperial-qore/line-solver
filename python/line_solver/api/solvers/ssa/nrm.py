@@ -15,6 +15,7 @@ so that the service rate is proportional to the jobs actually in service.
 Port from: java/src/main/java/jline/solvers/ssa/handlers/Solver_ssa_nrm.java
 """
 
+import math
 import numpy as np
 from collections import deque
 from typing import List, Optional, Tuple
@@ -27,6 +28,35 @@ from ...state import toMarginalAggr
 from ...state.polling import polling_info, polling_next, polling_budget
 from .handler import SolverSSAOptions, SolverSSAReturn
 from ....lang.base import ReplacementStrategy
+from line_solver.api.io.errors import (LineInputError, LineInternalError, LineUnsupportedError, LineUnsupportedValueError,
+                                       LineNumericalError)
+
+
+class _WallClock:
+    """options.timeout for the NRM sampling loops, which ignored it: a budget of 2 s ran past 300 s.
+
+    ``expired(n)`` reads the clock once every 256 samples; once it fires the loop breaks and the
+    statistics gathered so far are returned with a warning, as the serial engine does.
+    """
+
+    def __init__(self, options):
+        import math
+        import time
+        self._time = time.time
+        tmo = float(getattr(options, 'timeout', float('inf')) or float('inf'))
+        self.tmo = tmo if math.isfinite(tmo) and tmo > 0 else None
+        self.t0 = time.time()
+        self.fired = False
+
+    def expired(self, n):
+        if self.tmo is None or (n & 255):
+            return False
+        if self._time() - self.t0 > self.tmo:
+            self.fired = True
+            import warnings
+            warnings.warn("SolverSSA stopped after the wall-clock time budget "
+                          "(timeout=%gs) was exceeded; returning the interim solution." % self.tmo)
+        return self.fired
 
 
 def _np_get(npm, key, default=None):
@@ -304,7 +334,7 @@ def _nrm_eligible(sn) -> bool:
         return False
     return (_fcr_nrm_ok(sn) and _impatience_nrm_ok(sn)
             and _phase_nrm_ok(sn) and _cache_nrm_ok(sn) and _gd_nrm_ok(sn)
-            and _reply_nrm_ok(sn))
+            and _reply_nrm_ok(sn) and _sdr_nrm_ok(sn) and _firingdep_nrm_ok(sn))
 
 
 def _immfeed_effective(sn) -> bool:
@@ -366,6 +396,12 @@ def nrm_supports(sn):
     if not _reply_nrm_ok(sn):
         return False, ("The 'nrm' engine has no held-server counter for a synchronous call "
                        "(REPLY signal). Use method='serial'.")
+    if not _sdr_nrm_ok(sn):
+        return False, ("The 'nrm' engine draws destinations from the static routing table, so it "
+                       "cannot evaluate state-dependent (SDR) routing. Use method='serial'.")
+    fd_why = firingdep_reason(sn)
+    if fd_why:
+        return False, fd_why
     return True, ''
 
 
@@ -376,6 +412,165 @@ def _reply_nrm_ok(sn) -> bool:
     after_event_station like SolverCTMC (MATLAB ssa_nrm_guards.reply)."""
     rb = getattr(sn, 'replyblock', None)
     return rb is None or not np.any(np.asarray(rb) > 0)
+
+
+def _sdr_nrm_ok(sn) -> bool:
+    """True when no node routes by state-dependent (SDR) routing. setStateDepRouting draws the
+    destination from the state through sn.rtfun, which the serial engine evaluates on every
+    departure; the NRM's routing draw reads the static rtnodes, so an SDR node would be simulated as
+    plain probabilistic routing (MATLAB ssa_nrm_guards.sdr)."""
+    routing = getattr(sn, 'routing', None)
+    if routing is None:
+        return True
+    from ....constants import RoutingStrategy
+    sdr = int(RoutingStrategy.SDR.value)
+    for v in np.asarray(routing, dtype=object).ravel():
+        if v is None:
+            continue
+        # by NAME for an enum member: line_solver.lang.base and line_solver.constants carry two
+        # RoutingStrategy classes, and the raw integer is only meaningful for the constants one
+        if hasattr(v, 'name'):
+            if v.name == 'SDR':
+                return False
+        elif int(v) == sdr:
+            return False
+    return True
+
+
+def firingdep_reason(sn) -> str:
+    """Why the NRM cannot run a net with marking-dependent firing rates, or ''.
+
+    The NRM builds one constant-propensity reaction per timed mode, so the
+    g(marking) multiplier of ``Transition.set_firing_rate_dependence`` has no
+    place in it and answering with the nominal rate would be a wrong number under
+    the caller's own method name. The SERIAL engine applies it: it drives
+    ``after_global_event``, which scales the mode's rate by
+    ``firingdep[m](marking)`` on the state it is leaving, the code and marking
+    matrix SolverCTMC enumerates. So an explicit ``method='nrm'`` is refused by
+    name and every other method runs the serial engine. Mirrors MATLAB
+    ssa_firingdep_refusal.m and C++ ssa_check_firingdep (solver_ssa_nrm_spn.h).
+
+    A FLUID NET IS EXEMPT. Its runner (``_spn_fluid_run``) recomputes every
+    propensity at each segment, and the marking is constant within a segment,
+    so it applies g(marking) exactly, on the input-place marking the serial
+    engine reads.
+    """
+    from ...sn.fluid_places import sn_has_fluid_places
+    if sn_has_fluid_places(sn):
+        return ''
+    for ind in range(sn.nnodes):
+        if sn.nodetype[ind] != NodeType.TRANSITION:
+            continue
+        tp = sn.nodeparam[ind]
+        fd = getattr(tp, 'firingdep', None) if not isinstance(tp, dict) else tp.get('firingdep', None)
+        if not fd:
+            continue
+        for m, g in enumerate(fd):
+            if g is not None:
+                name = sn.nodenames[ind] if getattr(sn, 'nodenames', None) is not None else str(ind)
+                return ("SolverSSA: transition '%s' mode %d uses a marking-dependent firing rate "
+                        "(set_firing_rate_dependence), which the NRM does not support: it builds one "
+                        "constant-propensity reaction per timed mode and never evaluates the handle. "
+                        "Ask for method='serial', which applies it, or use SolverCTMC or SolverLDES."
+                        % (name, m + 1))
+    return ''
+
+
+def _spn_nrm_readable(sn) -> bool:
+    """Whether the NRM SPN path's reaction builder can read this net.
+
+    It builds one constant-rate reaction per timed mode and per Source arrival,
+    so it has no form for a non-exponential timed firing, a non-exponential
+    Source arrival into a Place, a Source that reaches no Place, or an infinite
+    initial marking. Mirrors the ``spn`` field of MATLAB ssa_nrm_guards.m.
+    """
+    from ....constants import ProcessType
+    exp_id = int(ProcessType.EXP.value)
+    R = sn.nclasses
+    if not any(sn.nodetype[i] == NodeType.TRANSITION for i in range(sn.nnodes)):
+        return True
+    rtnodes = np.asarray(sn.rtnodes, dtype=float) if getattr(sn, 'rtnodes', None) is not None else None
+    for ind in range(sn.nnodes):
+        nt = sn.nodetype[ind]
+        if nt == NodeType.TRANSITION:
+            tp = sn.nodeparam[ind]
+            fph = np.atleast_1d(tp.firingphases)
+            for m in range(int(tp.nmodes)):
+                if _spn_is_immediate(tp.timingstrategies[m]):
+                    continue
+                fK = fph[m] if m < fph.size else np.nan
+                if np.isnan(fK) or fK != 1.0 or m >= len(tp.firingproc) or tp.firingproc[m] is None:
+                    return False
+        elif nt == NodeType.SOURCE:
+            ist = int(sn.nodeToStation[ind])
+            for r in range(R):
+                lam = sn.rates[ist, r]
+                if np.isnan(lam) or lam <= 0:
+                    continue
+                v = np.atleast_2d(np.asarray(sn.procid, dtype=object))[ist, r]
+                vid = int(v.value) if hasattr(v, 'value') else int(v)
+                if vid != exp_id:
+                    return False
+                feeds = False
+                if rtnodes is not None:
+                    for jnd in range(sn.nnodes):
+                        if sn.nodetype[jnd] == NodeType.PLACE and \
+                                np.any(rtnodes[ind * R + r, jnd * R:(jnd + 1) * R] > 0):
+                            feeds = True
+                            break
+                if not feeds:
+                    return False
+        elif nt == NodeType.PLACE and sn.isstateful[ind]:
+            isf = int(sn.nodeToStateful[ind])
+            st = getattr(sn, 'state', None)
+            if st is not None and isf < len(st) and st[isf] is not None and np.asarray(st[isf]).size > 0:
+                _, nir = toMarginalAggr(sn, ind, np.atleast_2d(np.asarray(st[isf], dtype=float)))
+                if np.any(np.isinf(np.asarray(nir, dtype=float))):
+                    return False
+    return True
+
+
+def ssa_fluid_refusal(sn, method: str = 'default'):
+    """Whether SolverSSA can simulate this Fluid Stochastic Petri Net under ``method``.
+
+    A FLUID NET RUNS ON THE NRM PETRI RUNNER ONLY. Its levels move continuously
+    between firings, so the simulator is a piecewise-deterministic Markov
+    process: the runner keeps one clock per timed mode over the marking, and the
+    levels, their guard crossings and their bound hits ride beside those clocks
+    as scheduled non-firing events (``_spn_fluid_run``). The serial engine walks
+    the State arms of the queueing stations and has no level to move, so
+    'serial' is refused by name and 'default'/'parallel' run the NRM. A net the
+    NRM's reaction builder cannot read (a non-exponential firing) has no engine
+    left, and is refused with the reason the builder would give. A
+    marking-dependent firing or flow rate is read by the runner, segment by
+    segment. Mirrors MATLAB ssa_fluid_refusal.m.
+
+    Returns:
+        (ok, reason): ok is True when the net holds no fluid, or holds fluid and method can run it
+    """
+    from ...sn.fluid_places import sn_has_fluid_places, sn_fluid_refusal
+    if not sn_has_fluid_places(sn):
+        return True, ''
+    ok, reason = sn_fluid_refusal(sn)
+    if not ok:
+        return False, 'SolverSSA: ' + reason
+    if method in ('serial', 'ssa'):
+        return False, ("SolverSSA: the model is a fluid stochastic Petri net (Place.set_fluid), whose levels only "
+                       "the NRM Petri runner moves. Use options.method='nrm' or 'default'.")
+    allowed = (NodeType.PLACE, NodeType.TRANSITION, NodeType.SOURCE, NodeType.SINK)
+    if any(sn.nodetype[i] not in allowed for i in range(sn.nnodes)):
+        return False, ('SolverSSA: a fluid stochastic Petri net may hold only Place, Transition, Source and Sink '
+                       'nodes; the NRM Petri runner has no hand-off between a level and a queueing station.')
+    if not _spn_nrm_readable(sn):
+        return False, ('SolverSSA: the fluid net has a non-exponential firing or Source arrival, or an infinite '
+                       'marking, which the NRM Petri runner (the only engine that moves fluid levels) has no '
+                       'form for.')
+    return True, ''
+
+
+def _firingdep_nrm_ok(sn) -> bool:
+    """True when no transition mode carries a marking-dependent firing rate."""
+    return firingdep_reason(sn) == ''
 
 
 def _gd_nrm_ok(sn) -> bool:
@@ -502,9 +697,16 @@ def _cache_access(sn, ind, read_class, contents):
                         varp[hn + 1:tn + 1] = var[hn:tn]
                     varp[_cpos(m, inew, 0)] = k + 1
             elif repl_hit == 'RR':
-                r_pos = int(np.random.randint(int(m[inew])))
-                varp[_cpos(m, i_list, j_pos)] = var[_cpos(m, inew, r_pos)]
-                varp[_cpos(m, inew, r_pos)] = k + 1
+                if inew != i_list:  # staying in list i is a leaf hit: no change
+                    r_pos = int(np.random.randint(int(m[inew])))
+                    varp[_cpos(m, i_list, j_pos)] = var[_cpos(m, inew, r_pos)]
+                    varp[_cpos(m, inew, r_pos)] = k + 1
+            elif inew == i_list:
+                # Staying in list i is a leaf hit (Gast-Van Houdt LRU(m)): LRU moves the item to the head, SFIFO changes nothing.
+                if repl_hit != 'SFIFO' and j_pos > 0:
+                    hi = _cpos(m, i_list, 0)
+                    varp[hi + 1:hi + j_pos + 1] = var[hi:hi + j_pos]
+                    varp[hi] = k + 1
             else:  # LRU, SFIFO
                 if j_pos > 0:
                     hi = _cpos(m, i_list, 0)
@@ -740,7 +942,7 @@ def _pick_from_buffer(buf, sn, ist: int) -> int:
         for i in range(n - 1, -1, -1):
             if np.isfinite(vals[i]) and vals[i] == best:
                 return i
-    raise ValueError(f"_pick_from_buffer: unsupported buffered policy {sched}")
+    raise LineUnsupportedValueError(f"_pick_from_buffer: unsupported buffered policy {sched}", error_id='LINE:unsupported:Scheduling')
 
 
 def _has_service(sn, ist: int, k: int) -> bool:
@@ -790,7 +992,7 @@ def _build_sched_weights(sn, R: int):
         if s in _WEIGHTED_SCHED:
             wnorm[ist] = _sched_weights(sn, ist, R)
             if sn.nservers[ist] > 1:
-                raise ValueError(f"Multi-server {s} stations are not supported yet.")
+                raise LineUnsupportedValueError(f"Multi-server {s} stations are not supported yet.", error_id='LINE:unsupported:MultiServer')
     return wnorm
 
 
@@ -2018,6 +2220,16 @@ def _build_nrm_problem(sn):
                                 toIdx[k].append(dslot)
                                 probIR[k].append(float(p * pentry[ke]))
                                 row[dslot] += p * pentry[ke]
+                    # A class routed back to its own slot with probability one
+                    # (a closed class that self-loops at a node, without being a
+                    # SelfLoopingClass) nets to a zero column. A zero column has
+                    # no negative entry, so the reaction dropped out of its OWN
+                    # dependency set, its firing time never advanced, and every
+                    # sample was spent firing it at one instant while the other
+                    # classes froze. Mark it like the isslc self-loop above; the
+                    # marker is cleared once the dependencies are built.
+                    if row[fromIdx[k]] >= 0.0:
+                        row[fromIdx[k]] = -np.inf
                 Srows_l.append(row)
                 k += 1
     n_dep_only = k          # departure reactions occupy 0..n_dep_only-1
@@ -2198,7 +2410,7 @@ def _build_nrm_problem(sn):
             isf = int(sn.nodeToStateful[ind])
             state_i = sn.state[isf]
             if state_i is None:
-                raise RuntimeError("State matrix for stateful node %d is null" % ind)
+                raise LineInternalError("State matrix for stateful node %d is null" % ind, error_id='LINE:internal:Invariant')
             state_i = np.atleast_2d(np.asarray(state_i, dtype=float))
 
             full_state = _is_full_state(state_i)
@@ -2215,7 +2427,7 @@ def _build_nrm_problem(sn):
                     if sn.nodetype[ind] == NodeType.SOURCE:
                         v = 1.0
                     else:
-                        raise RuntimeError("Infinite population error.")
+                        raise LineUnsupportedError("Infinite population error.", error_id='LINE:unsupported:OpenClass')
                 # class population spread over phases via entry pie (phase a job starts service in); buffered-PH keeps its total in slot 0, detail in svcph0.
                 if int(nph[ind, r]) <= 1 or bufph_class[ind, r]:
                     nvec0[int(ph_off[ind, r])] = v
@@ -2235,7 +2447,8 @@ def _build_nrm_problem(sn):
             # Only stations have FCFS/LCFS scheduling; skip non-station stateful
             # nodes such as RROBIN dispatchers/Routers and Caches (ist == -1).
             if ist >= 0 and not full_state and _sched_of(sn, ist) in _LIST_SCHED:
-                # a list station rate law needs len(buf)==total; native seed is class-ascending, one equivalent multiset_perms row (affects only the initial transient).
+                # A list station's rate law needs len(buf)==total. Seed it class-ascending: one
+                # equivalent multiset_perms row, which affects only the initial transient.
                 for r2 in range(R):
                     buffers0[ind].extend(
                         [r2 + 1] * int(round(_class_pop(nvec0, smap, ind, r2))))
@@ -2974,6 +3187,19 @@ def _apply_arrival_buffer(jnd, r, nvec, buffers, mi, R, sn, smap: _Smap,
 # =============================================================================
 # Direct method: Gibson & Bruck NRM with indexed min-heap
 # =============================================================================
+def _nrm_warmup(options, samples) -> int:
+    """Firings whose tallies are discarded: floor(warmupfrac*samples).
+
+    ``options.warmupfrac`` is resolved by :func:`ssa_warmupfrac` in the SSA
+    dispatcher; an unset value reads as 0 here.
+    """
+    wf = getattr(options, 'warmupfrac', None)
+    if wf is None:
+        return 0
+    wf = min(max(float(wf), 0.0), 0.99)
+    return int(wf * samples)  # floor, wf*samples >= 0
+
+
 def solver_ssa_nrm(sn, options: Optional[SolverSSAOptions] = None) -> SolverSSAReturn:
     """Steady-state analysis via the Next-Reaction Method with direct metrics."""
     if options is None:
@@ -3085,11 +3311,40 @@ def _solver_ssa_nrm_run(sn, options, samples) -> SolverSSAReturn:
     # share it needs no second evaluation of a state-dependent dispatcher, whose
     # draw would otherwise have to be replayed.
     block_count = np.zeros((sn.nnodes, R))
+    # Warmup discard (ssa_warmupfrac): the tallies restart once n_warm firings
+    # have been drawn, so the initial transient enters no estimate.
+    n_warm = _nrm_warmup(options, samples)
+    warm_pending = n_warm > 0
     n = 0
     from line_solver.api.io import console as _console
     _console.loop('drawing the sample path: %d samples requested', samples)
     _console_every = max(1, samples // 20)
+    _wc = _WallClock(options)
+    # Precompute static station metadata and per-(station, class) departure reaction lists
+    _station_ind = [int(sn.stationToNode[ist]) for ist in range(M)]
+    _station_sched = [_sched_of(sn, ist) for ist in range(M)]
+    _is_ps_sched = [_is_ps_family(sc) for sc in _station_sched]
+    _has_svc = [[_has_service(sn, ist, kk) for kk in range(K)] for ist in range(M)]
+    _dep_rx_map = [
+        [
+            tuple(
+                idx for idx in range(n_dep_only)
+                if fromIR[idx][0] == _station_ind[ist]
+                and fromIR[idx][1] == kk
+                and not is_phase[idx]
+            )
+            for kk in range(K)
+        ]
+        for ist in range(M)
+    ]
     while n < samples:
+        if _wc.expired(n):
+            break
+        if warm_pending and n >= n_warm:
+            warm_pending = False
+            QN[:] = 0.0; UN[:] = 0.0; TN[:] = 0.0; total_time = 0.0
+            start_count[:] = 0.0; preempt_count[:] = 0.0; block_count[:] = 0.0
+            cache_prod[:] = 0.0; cache_dly[:] = 0.0
         if (n + 1) % _console_every == 0:
             _console.iter_line((n + 1) // _console_every,
                                'simulated %d of %d samples (%.0f%%), simulated time %.4g',
@@ -3103,28 +3358,30 @@ def _solver_ssa_nrm_run(sn, options, samples) -> SolverSSAReturn:
         total_time += dt
 
         for ist in range(M):
-            ind = int(sn.stationToNode[ist])
-            sched = _sched_of(sn, ist)
+            ind = _station_ind[ist]
+            sched = _station_sched[ist]
+            is_ps = _is_ps_sched[ist]
+            has_svc_ist = _has_svc[ist]
+            dep_rx_ist = _dep_rx_map[ist]
+            npop_ist = _class_counts(nvec, smap, ind) if is_ps else None
             for kk in range(K):
                 # nvec counts jobs per phase now, so the class population is the
                 # sum over that class's phases.
-                current_pop = _class_pop(nvec, smap, ind, kk)
+                current_pop = npop_ist[kk] if npop_ist is not None else _class_pop(nvec, smap, ind, kk)
                 QN[ist, kk] += current_pop * dt
 
                 # throughput sums the departure reactions of all a class's phases; phase-change and appended renege/retry reactions are excluded.
                 dep_rate = 0.0
-                for idx in range(n_dep_only):
-                    if (fromIR[idx][0] == ind and fromIR[idx][1] == kk
-                            and not is_phase[idx]):
-                        dep_rate += Ak[idx]
+                for idx in dep_rx_ist[kk]:
+                    dep_rate += Ak[idx]
                 TN[ist, kk] += dep_rate * dt
 
                 if sched in (SchedStrategy.INF, SchedStrategy.EXT):
                     UN[ist, kk] += current_pop * dt
-                elif _is_ps_family(sched):
-                    if _has_service(sn, ist, kk):
+                elif is_ps:
+                    if has_svc_ist[kk]:
                         UN[ist, kk] += _ps_family_util(
-                            sn, wnorm[ist], _class_counts(nvec, smap, ind), kk,
+                            sn, wnorm[ist], npop_ist, kk,
                             servers[ist], sched) * dt
                 elif sched in _LIST_SCHED:
                     # PAS/OI utilization counts positions whose Delta_mu increment is positive, so a job served by several server types still counts once.
@@ -3136,7 +3393,7 @@ def _solver_ssa_nrm_run(sn, options, samples) -> SolverSSAReturn:
                     if len(ctrl) >= 2 and int(ctrl[0]) == 1 and int(ctrl[1]) == kk:
                         UN[ist, kk] += dt / servers[ist]
                 elif sched in _BUFFERED_SCHED:
-                    if _has_service(sn, ist, kk):
+                    if has_svc_ist[kk]:
                         waiting = sum(1 for cl in buffers[ind] if cl == kk + 1)
                         in_service = current_pop - waiting
                         nsrv = servers[ist]
@@ -3424,12 +3681,16 @@ def _solver_ssa_nrm_run(sn, options, samples) -> SolverSSAReturn:
     ret.T = TN
     ret.C = CN.reshape(1, K)
     ret.X = XN.reshape(1, K)
-    ret.A = _arvr_from_tput(sn, TN)
+    # TN at Immediate stations from flow balance before ArvR is derived from it
+    from .imm_tput_balance import ssa_imm_tput_balance
+    ssa_imm_tput_balance(sn, ret.Q, ret.R, ret.T, ret.C, ret.X)
+    ret.A = _arvr_from_tput(sn, ret.T)
     # derived START/PREEMPT rates, counted by the engine itself
     ret.startRate = StartN
     ret.preemptRate = PreemptN
     ret.total_time = total_time
     ret.samples = n
+    ret.timedOut = _wc.fired
     ret.method = 'nrm'
     return ret
 
@@ -3468,10 +3729,29 @@ def _spn_is_immediate(t) -> bool:
 class _SpnRx:
     """One transition-mode reaction of a stochastic Petri net."""
     __slots__ = ('node', 'mode', 'Svec', 'en_slot', 'en_w', 'inh_slot',
-                 'inh_thr', 'base_rate', 'nservers', 'weight', 'prio')
+                 'inh_thr', 'base_rate', 'nservers', 'weight', 'prio',
+                 'flow_q', 'flow_rate', 'guard_q', 'guard_sgn', 'guard_thr',
+                 'imp_q', 'imp_d', 'fdep_q', 'fdep_fun', 'flow_fun', 'flow_read', 'gdep', 'gdep_read')
+
+    def __init__(self):
+        # Fluid arcs (FSPN), each place named by its fluid index q; empty for a token-only mode or a Source arrival.
+        self.flow_q = []
+        self.flow_rate = []
+        self.guard_q = []
+        self.guard_sgn = []
+        self.guard_thr = []
+        self.imp_q = []
+        self.imp_d = []
+        self.fdep_q = []
+        self.fdep_fun = []
+        # marking-dependent flow multipliers aligned with flow_q (None: unit), and the firing multiplier g with its read rows
+        self.flow_fun = []
+        self.flow_read = []
+        self.gdep = None
+        self.gdep_read = []
 
 
-def _spn_build_mode(sn, smap, ind, m, tp, NS):
+def _spn_build_mode(sn, smap, ind, m, tp, NS, fq=None):
     """Assemble the reaction record of transition ``ind`` mode ``m``.
 
     Enabling/firing/inhibiting are (nnodes, nclasses) matrices; a nonzero entry
@@ -3516,9 +3796,9 @@ def _spn_build_mode(sn, smap, ind, m, tp, NS):
         fK = tp.firingphases[m] if m < len(np.atleast_1d(tp.firingphases)) else np.nan
         proc = tp.firingproc[m] if m < len(tp.firingproc) else None
         if np.isnan(fK) or fK != 1.0 or proc is None or len(proc) < 2:
-            raise RuntimeError(
+            raise LineUnsupportedError(
                 "Transition node %d mode %d has non-exponential firing, which the "
-                "NRM SPN path does not support." % (ind, m))
+                "NRM SPN path does not support." % (ind, m), error_id='LINE:unsupported:NonExponential')
         D1 = np.atleast_2d(np.asarray(proc[1], dtype=float))
         rec.base_rate = float(np.sum(D1))
     ns = float(np.atleast_1d(tp.nmodeservers)[m])
@@ -3527,6 +3807,34 @@ def _spn_build_mode(sn, smap, ind, m, tp, NS):
     rec.nservers = ns
     rec.weight = float(np.atleast_1d(tp.fireweight)[m])
     rec.prio = float(np.atleast_1d(tp.firingprio)[m])
+    # Fluid arcs, with each place named by its fluid index q = fq[node].
+    if fq is not None and getattr(tp, 'fluidrate', None):
+        fr = np.asarray(tp.fluidrate[m], dtype=float).reshape(-1, 2)
+        rec.flow_q = [int(fq[int(p)]) for p in fr[:, 0]]
+        rec.flow_rate = [float(x) for x in fr[:, 1]]
+        gd = np.asarray(tp.fluidguard[m], dtype=float).reshape(-1, 3)
+        rec.guard_q = [int(fq[int(p)]) for p in gd[:, 0]]
+        rec.guard_sgn = [float(x) for x in gd[:, 1]]
+        rec.guard_thr = [float(x) for x in gd[:, 2]]
+        im = np.asarray(tp.fluidimpulse[m], dtype=float).reshape(-1, 2)
+        rec.imp_q = [int(fq[int(p)]) for p in im[:, 0]]
+        rec.imp_d = [float(x) for x in im[:, 1]]
+        for (pnode, fun) in tp.fluiddep[m]:
+            rec.fdep_q.append(int(fq[int(pnode)]))
+            rec.fdep_fun.append(fun)
+        rec.flow_fun = [None] * fr.shape[0]
+        rec.flow_read = [[] for _ in range(fr.shape[0])]
+        ffl = getattr(tp, 'fluidflowdep', None)
+        for d in ((ffl[m] or []) if ffl is not None and m < len(ffl) else []):
+            t = int(np.flatnonzero(fr[:, 0] == d['node'])[0])
+            rec.flow_fun[t] = d['fun']
+            rec.flow_read[t] = [int(r) for r in d['read']]
+        # the marking-dependent firing multiplier, read on the input places as the serial engine reads it
+        fdl = getattr(tp, 'firingdep', None)
+        if (not _spn_is_immediate(tp.timingstrategies[m]) and fdl is not None and m < len(fdl)
+                and fdl[m] is not None):
+            rec.gdep = fdl[m]
+            rec.gdep_read = [int(i) for i in np.flatnonzero(np.any(en > 0, axis=1))]
     return rec
 
 
@@ -3587,9 +3895,81 @@ def _spn_collapse(nvec, imm, maxsteps) -> None:
         nvec += imm[pick].Svec
         steps += 1
         if steps > maxsteps:
-            raise RuntimeError(
+            raise LineInputError(
                 "Immediate-transition livelock: the vanishing-marking collapse "
-                "did not reach a tangible marking.")
+                "did not reach a tangible marking.", error_id='LINE:input:Model')
+
+
+class _SpnTables:
+    """Timed and immediate SPN modes as plain Python lists, for the scalar run loop of
+    ``_solver_ssa_nrm_spn`` (see P265 there). ``props`` is ``_spn_prop`` and ``collapse`` is
+    ``_spn_collapse`` over these lists, with the same results and the same random draws."""
+
+    def __init__(self, rx, imm, NS):
+        def arcs(r):
+            return ([(int(s), float(t)) for s, t in zip(r.inh_slot, r.inh_thr)],
+                    [(int(s), float(w)) for s, w in zip(r.en_slot, r.en_w)])
+        self.rx = [arcs(r) + (float(r.base_rate), float(r.nservers)) for r in rx]
+        self.imm = [arcs(r) for r in imm]
+        self.imm_prio = [float(r.prio) for r in imm]
+        self.imm_weight = [float(r.weight) for r in imm]
+        self.imm_delta = [[(int(j), float(r.Svec[j])) for j in np.flatnonzero(r.Svec)] for r in imm]
+        self._draw_cache = {}
+
+    @staticmethod
+    def degree(nv, inh, en):
+        for s, t in inh:
+            if nv[s] >= t:
+                return 0.0
+        if not en:
+            return 1.0
+        d = np.inf
+        for s, w in en:
+            d = min(d, float(math.floor(nv[s] / w)))
+        return d
+
+    def props(self, nv):
+        out = []
+        for inh, en, base, nsrv in self.rx:
+            eff = min(self.degree(nv, inh, en), nsrv)
+            out.append(base * eff if eff > 0.0 else 0.0)
+        return out
+
+    def _draw(self, top):
+        # _spn_weighted_draw with the cumulative weights of each tie set computed once, by the same numpy calls
+        key = tuple(top)
+        c = self._draw_cache.get(key)
+        if c is None:
+            w = np.array([self.imm_weight[m] for m in top])
+            tot = float(np.sum(w))
+            c = None if tot <= 0.0 else [float(x) for x in np.cumsum(w) / tot]
+            self._draw_cache[key] = c
+        if c is None:
+            return 0
+        u = np.random.random()
+        for i, ci in enumerate(c):
+            if ci > u:
+                return i
+        return len(c) - 1
+
+    def collapse(self, nv, maxsteps):
+        if not self.imm:
+            return
+        steps = 0
+        while True:
+            enabled = [m for m, (inh, en) in enumerate(self.imm) if self.degree(nv, inh, en) >= 1.0]
+            if not enabled:
+                return
+            maxp = max(self.imm_prio[m] for m in enabled)
+            top = [m for m in enabled if self.imm_prio[m] == maxp]
+            pick = top[0] if len(top) == 1 else top[self._draw(top)]
+            for j, v in self.imm_delta[pick]:
+                nv[j] += v
+            steps += 1
+            if steps > maxsteps:
+                raise LineInputError(
+                    "Immediate-transition livelock: the vanishing-marking collapse "
+                    "did not reach a tangible marking.", error_id='LINE:input:Model')
 
 
 def _solver_ssa_nrm_spn(sn, options, samples) -> SolverSSAReturn:
@@ -3605,22 +3985,34 @@ def _solver_ssa_nrm_spn(sn, options, samples) -> SolverSSAReturn:
     imm: List[_SpnRx] = []     # immediate modes
     # consumers[(place,class)] indexes timed modes consuming from that place/class; Place throughput is their aggregate firing rate.
     consumers = {}
+    # Fluid places (FSPN): one real level each, indexed q = fq[node].
+    from ...sn.fluid_places import sn_is_fluid_place
+    fq = [-1] * I
+    fl = _SpnFluid()
+    for ind in range(I):
+        if sn.nodetype[ind] == NodeType.PLACE and sn_is_fluid_place(sn, ind):
+            np_f = sn.nodeparam[ind]
+            fq[ind] = len(fl.node)
+            fl.node.append(ind)
+            fl.ist.append(int(sn.nodeToStation[ind]))
+            fl.cap.append(float(np_f['fluidcap']))
+            fl.f0.append(float(np_f['fluidinit']))
     for ind in range(I):
         if sn.nodetype[ind] != NodeType.TRANSITION:
             continue
         tp = sn.nodeparam[ind]
         nmodes = int(getattr(tp, 'nmodes', 0) if not isinstance(tp, dict)
                      else tp.get('nmodes', 0))
-        _fmod = getattr(tp, 'firingdep', None) if not isinstance(tp, dict) else tp.get('firingdep', None)
         for m in range(nmodes):
             # Marking-dependent firing rates change the propensity with the marking;
-            # the NRM SSA engine does not apply the g(marking) multiplier (unlike
-            # CTMC and LDES), so reject rather than silently simulate the nominal rate.
-            if _fmod is not None and m < len(_fmod) and _fmod[m] is not None:
-                raise RuntimeError(
-                    "SolverSSA does not support marking-dependent firing rates "
-                    "(set_firing_rate_dependence); use SolverCTMC or SolverLDES.")
-            rec = _spn_build_mode(sn, smap, ind, m, tp, NS)
+            # the NRM does not apply the g(marking) multiplier (the serial engine,
+            # CTMC and LDES do), so reject rather than silently simulate the nominal
+            # rate. The handler refuses an explicit 'nrm' first and 'default' never
+            # prefers the NRM here; this is the direct-call path.
+            _fd_why = firingdep_reason(sn) if m == 0 else ''
+            if _fd_why:
+                raise LineUnsupportedError(_fd_why, error_id='LINE:unsupported:FiringRateDependence')
+            rec = _spn_build_mode(sn, smap, ind, m, tp, NS, fq)
             if _spn_is_immediate(tp.timingstrategies[m]):
                 imm.append(rec)
             else:
@@ -3650,9 +4042,9 @@ def _solver_ssa_nrm_spn(sn, options, samples) -> SolverSSAReturn:
                 if v is not None and not (isinstance(v, float) and np.isnan(v)):
                     vid = int(v.value) if hasattr(v, 'value') else int(v)
                     if vid != exp_id:
-                        raise RuntimeError(
+                        raise LineUnsupportedError(
                             "Source node %d class %d has a non-exponential arrival, "
-                            "which the NRM SPN path does not support." % (ind, r))
+                            "which the NRM SPN path does not support." % (ind, r), error_id='LINE:unsupported:NonExponential')
             found_place = False
             for jnd in range(I):
                 if sn.nodetype[jnd] != NodeType.PLACE:
@@ -3679,14 +4071,14 @@ def _solver_ssa_nrm_spn(sn, options, samples) -> SolverSSAReturn:
                     rx.append(rec)
                     producers.setdefault((ind, r), []).append(len(rx) - 1)
             if not found_place:
-                raise RuntimeError(
+                raise LineUnsupportedError(
                     "Source node %d class %d does not route to any Place; the NRM "
-                    "SPN path needs a Source->Place arc." % (ind, r))
+                    "SPN path needs a Source->Place arc." % (ind, r), error_id='LINE:unsupported:Structure')
 
     nR = len(rx)
     if nR == 0:
-        raise RuntimeError(
-            "Stochastic Petri net has no timed reaction; nothing to simulate.")
+        raise LineInputError(
+            "Stochastic Petri net has no timed reaction; nothing to simulate.", error_id='LINE:input:Model')
 
     # finite-capacity Place DROP: precompute per-slot/per-place caps and each reaction's deposits so the clamp touches only what grew (JMT/CTMC loss).
     pcap_slot = np.full(NS, np.inf)          # per-(place,class) slot cap
@@ -3735,21 +4127,32 @@ def _solver_ssa_nrm_spn(sn, options, samples) -> SolverSSAReturn:
         for c in range(R):
             v = nir[c] if c < nir.shape[0] else 0.0
             if np.isinf(v):
-                raise RuntimeError("Infinite marking at a Place is not supported.")
+                raise LineUnsupportedError("Infinite marking at a Place is not supported.", error_id='LINE:unsupported:Unbounded')
             nvec[int(smap.ph_off[ind, c])] = v
 
     max_imm_steps = 100000  # livelock guard for the vanishing-marking collapse
+
+    # A fluid net runs the piecewise-deterministic loop instead (_spn_fluid_run).
+    if len(fl.node) > 0:
+        return _spn_fluid_run(sn, options, samples, smap, rx, imm, consumers, producers, nvec, fl,
+                              pcap_slot, place_total_caps, _has_place_caps, dep_slots, max_imm_steps,
+                              _nrm_warmup(options, samples), _apply_place_caps)
 
     # ------------------------------------------------------------------
     # Next-Reaction Method run loop
     # ------------------------------------------------------------------
     _spn_collapse(nvec, imm, max_imm_steps)
-    Ak = np.array([_spn_prop(nvec, rx[k]) for k in range(nR)])
-    Pk = -np.log(np.random.random(nR))
-    Tk = np.zeros(nR)
-    with np.errstate(divide='ignore', invalid='ignore'):
-        tau = (Pk - Tk) / Ak
-    tau[Ak == 0.0] = np.inf
+    # THE RUN LOOP WORKS ON PYTHON FLOATS, NOT ON NUMPY ARRAYS (P265). A Petri net has a handful of modes,
+    # so every numpy call in the loop cost more in dispatch than in arithmetic: Tutorial 17's SSA took
+    # 18.9s against 0.55s in the JAR. Every operation below is the same IEEE one the array code did,
+    # element by element (token counts are integers, so the enabling degrees and caps are exact either
+    # way), and the random draws are taken from numpy in the same order, so a seed gives the same bits.
+    tk = _SpnTables(rx, imm, NS)
+    nv = [float(x) for x in nvec]
+    Ak = tk.props(nv)
+    Pk = [float(x) for x in -np.log(np.random.random(nR))]
+    Tk = [0.0] * nR
+    tau = [(Pk[k] - Tk[k]) / Ak[k] if Ak[k] != 0.0 else np.inf for k in range(nR)]
 
     QN = np.zeros((M, K))
     UN = np.zeros((M, K))
@@ -3760,54 +4163,91 @@ def _solver_ssa_nrm_spn(sn, options, samples) -> SolverSSAReturn:
     NK = np.asarray(sn.njobs).flatten()
     total_time = 0.0
 
+    n_warm = _nrm_warmup(options, samples)  # warmup discard, as in the queueing-network loop
+    warm_pending = n_warm > 0
     n = 0
     from line_solver.api.io import console as _console
     _console.loop('drawing the sample path: %d samples requested', samples)
     _console_every = max(1, samples // 20)
+    _wc = _WallClock(options)
+    # per (station, class) pair: its token slots and the propensities summed into its throughput
+    # (consumers then producers, in the order the scalar loop added them)
+    pair_slots = []
+    pair_rx = []
+    for ist in range(M):
+        ind = int(sn.stationToNode[ist])
+        for c in range(K):
+            sl = smap._cls_slice[ind][c]
+            pair_slots.append(list(range(sl.start, sl.stop)))
+            pair_rx.append(list(consumers.get((ind, c), ())) + list(producers.get((ind, c), ())))
+    npair = M * K
+    QNl = [0.0] * npair
+    TNl = [0.0] * npair
+    rx_delta = [[(int(j), float(rx[k].Svec[j])) for j in np.flatnonzero(rx[k].Svec)] for k in range(nR)]
+    pcap_l = [float(x) for x in pcap_slot]
+    tcaps_l = [(tcap, [int(j) for j in slots]) for tcap, slots in place_total_caps]
+    dep_slots_l = [[int(j) for j in d] for d in dep_slots]
+
+    def _apply_place_caps_list(nv_, deposited):
+        # _apply_place_caps on the list marking; token counts are integers, so the sums are exact
+        for j in deposited:
+            if nv_[j] > pcap_l[j]:
+                nv_[j] = pcap_l[j]
+        for tcap, slots in tcaps_l:
+            excess = float(sum(nv_[j] for j in slots)) - tcap
+            if excess > 0.0:
+                for j in deposited:
+                    if excess <= 0.0:
+                        break
+                    if j in slots and nv_[j] > 0.0:
+                        d = min(excess, nv_[j])
+                        nv_[j] -= d
+                        excess -= d
     while n < samples:
+        if _wc.expired(n):
+            break
+        if warm_pending and n >= n_warm:
+            warm_pending = False
+            QNl = [0.0] * npair; TNl = [0.0] * npair; total_time = 0.0
         if (n + 1) % _console_every == 0:
             _console.iter_line((n + 1) // _console_every,
                                'simulated %d of %d samples (%.0f%%), simulated time %.4g',
                                n + 1, samples, 100.0 * (n + 1) / samples, float(total_time))
-        kfire = int(np.argmin(tau))
+        kfire = min(range(nR), key=tau.__getitem__)
         dt = tau[kfire]
         if np.isinf(dt):
-            raise RuntimeError(
-                "Deadlock: no transition is enabled. Quitting nrm method.")
+            raise LineInputError(
+                "Deadlock: no transition is enabled. Quitting nrm method.", error_id='LINE:input:Model')
         total_time += dt
 
         # a Place is an INF station: utilization is its mean token count, throughput is the summed firing rate of modes consuming from it.
-        for ist in range(M):
-            ind = int(sn.stationToNode[ist])
-            for c in range(K):
-                tokens = _class_pop(nvec, smap, ind, c)
-                QN[ist, c] += tokens * dt
-                UN[ist, c] += tokens * dt
-                depr = 0.0
-                for ridx in consumers.get((ind, c), ()):
-                    depr += Ak[ridx]
-                # A Source station has no consuming transition; its throughput is
-                # the aggregate arrival rate it injects (producers).
-                for ridx in producers.get((ind, c), ()):
-                    depr += Ak[ridx]
-                TN[ist, c] += depr * dt
+        for q in range(npair):
+            sl = pair_slots[q]
+            tokens = nv[sl[0]] if len(sl) == 1 else float(sum(nv[j] for j in sl))
+            QNl[q] += tokens * dt
+            depr = 0.0
+            for ridx in pair_rx[q]:
+                depr += Ak[ridx]
+            TNl[q] += depr * dt
 
         # fire the selected timed mode, then collapse immediate transitions the new marking enabled, applying the DROP clamp before the cascade sees it.
-        nvec += rx[kfire].Svec
+        for j, v in rx_delta[kfire]:
+            nv[j] += v
         if _has_place_caps:
-            _apply_place_caps(nvec, dep_slots[kfire])
-        _spn_collapse(nvec, imm, max_imm_steps)
+            _apply_place_caps_list(nv, dep_slots_l[kfire])
+        tk.collapse(nv, max_imm_steps)
 
         # advance Gibson & Bruck clocks with pre-firing propensities, then refresh every propensity (a firing plus its immediate cascade can touch any place).
-        Tk = Tk + Ak * dt
-        Ak = np.array([_spn_prop(nvec, rx[k]) for k in range(nR)])
-        Pk[kfire] = Pk[kfire] - np.log(np.random.random())
-        with np.errstate(divide='ignore', invalid='ignore'):
-            tau = (Pk - Tk) / Ak
-        tau[Ak == 0.0] = np.inf
+        Tk = [Tk[k] + Ak[k] * dt for k in range(nR)]
+        Ak = tk.props(nv)
+        Pk[kfire] = Pk[kfire] - float(np.log(np.random.random()))
+        tau = [(Pk[k] - Tk[k]) / Ak[k] if Ak[k] != 0.0 else np.inf for k in range(nR)]
 
         n += 1
 
+    QN[:, :] = np.asarray(QNl, dtype=float).reshape(M, K)
+    UN[:, :] = QN
+    TN[:, :] = np.asarray(TNl, dtype=float).reshape(M, K)
     if total_time > 0:
         QN /= total_time
         UN /= total_time
@@ -3828,20 +4268,444 @@ def _solver_ssa_nrm_spn(sn, options, samples) -> SolverSSAReturn:
     ret.T = TN
     ret.C = CN.reshape(1, K)
     ret.X = XN.reshape(1, K)
-    ret.A = _arvr_from_tput(sn, TN)
+    # TN at Immediate stations from flow balance before ArvR is derived from it
+    from .imm_tput_balance import ssa_imm_tput_balance
+    ssa_imm_tput_balance(sn, ret.Q, ret.R, ret.T, ret.C, ret.X)
+    ret.A = _arvr_from_tput(sn, ret.T)
     ret.total_time = total_time
     ret.samples = n
+    ret.timedOut = _wc.fired
     ret.method = 'nrm'
     return ret
 
 
+# =============================================================================
+# Fluid stochastic Petri net: the piecewise-deterministic loop
+#
+# Between two firings the marking is constant, so every fluid level moves
+# LINEARLY at the slope its running flows give it: a flow of a timed mode counts
+# once per running server, min(enabling degree, servers), and only while every
+# guard of the mode holds. Three things end a segment, and the first one wins:
+#
+#   a FIRING     the Gibson-Bruck clock of a timed mode runs out. A mode whose
+#                rate depends on a level has a hazard that varies along the
+#                segment; its clock is integrated by quadrature and the firing
+#                epoch is a root of the cumulative hazard.
+#   a GUARD      a level reaches the threshold of a guard. Nothing fires; the
+#                guards are re-read and the immediate modes the crossing enabled
+#                fire in zero time, as after a firing.
+#   a BOUND      a level reaches 0 or its capacity. Nothing fires; from then on
+#                the slope that would carry it out is cut, so an empty place
+#                passes on exactly what it receives and a full one admits exactly
+#                what it releases.
+#
+# A firing applies the token stoichiometry and then the mode's IMPULSES, each
+# clipped at the bounds: what an impulse would carry past them is lost, as a
+# token past a place capacity is. A guard is inclusive ('>=' holds at the
+# threshold) and is read with a LOOKAHEAD at the threshold itself: it holds
+# there only if the slope keeps it holding, which is what makes a crossing
+# switch the guard at the instant of the crossing rather than an epsilon later.
+# A guarded flow that pushes its own level back across its own guard has no
+# such answer (a sliding mode) and is refused by name.
+#
+# The level reported is its time average, the outflow (TN) is everything that
+# leaves the place: running outflows, cut at the empty level to the inflow, plus
+# the part of each negative impulse that was actually there to remove.
+# Mirrors MATLAB spnFluidRun in solver_ssa_nrm.m.
+# =============================================================================
+class _SpnFluid:
+    """The fluid places of a net: node, station, capacity and initial level per fluid index q."""
+
+    def __init__(self):
+        self.node = []
+        self.ist = []
+        self.cap = []
+        self.f0 = []
+
+
+def _spn_fluid_run(sn, options, samples, smap, rx, imm, consumers, producers, nvec0, fl,
+                   pcap_slot, place_total_caps, has_place_caps, dep_slots, max_imm_steps, n_warm,
+                   apply_place_caps) -> SolverSSAReturn:
+    """Piecewise-deterministic NRM run of a fluid stochastic Petri net."""
+    M = sn.nstations
+    K = sn.nclasses
+    nR = len(rx)
+    nf = len(fl.node)
+    cap = np.asarray(fl.cap, dtype=float)
+    is_fluid_st = np.zeros(M, dtype=bool)
+    is_fluid_st[fl.ist] = True
+
+    f = np.asarray(fl.f0, dtype=float).copy()
+    nvec = np.asarray(nvec0, dtype=float).copy()
+    OF = np.zeros(nf)
+    nvec, f = _spn_collapse_fluid(nvec, f, np.zeros(nf), imm, cap, max_imm_steps, np.zeros(nf))
+    if has_place_caps:
+        apply_place_caps(nvec, np.arange(nvec.shape[0]))
+    Pk = -np.log(np.random.random(nR))
+    Tk = np.zeros(nR)
+
+    QN = np.zeros((M, K))
+    UN = np.zeros((M, K))
+    RN = np.zeros((M, K))
+    TN = np.zeros((M, K))
+    CN = np.zeros(K)
+    XN = np.zeros(K)
+    QF = np.zeros(nf)
+    total_time = 0.0
+    NK = np.asarray(sn.njobs).flatten()
+    zero_run = 0
+    ndet = 0
+    gk = np.ones(nR)
+    fm = [None] * nR
+    has_mark_dep = any(r.gdep is not None or any(fn is not None for fn in r.flow_fun) for r in rx)
+
+    from line_solver.api.io import console as _console
+    _console.loop('drawing the sample path: %d samples requested', samples)
+    _console_every = max(1, samples // 20)
+    _wc = _WallClock(options)
+    # per token (station, class) pair: its slots and the reactions summed into its throughput
+    pairs = []
+    for ist in range(M):
+        if is_fluid_st[ist]:
+            continue
+        ind = int(sn.stationToNode[ist])
+        for c in range(K):
+            sl = smap._cls_slice[ind][c]
+            pairs.append((ist, c, list(range(sl.start, sl.stop)),
+                          list(consumers.get((ind, c), ())) + list(producers.get((ind, c), ()))))
+
+    n = 0
+    warm_pending = n_warm > 0
+    while n < samples:
+        if _wc.expired(n):
+            break
+        if warm_pending and n >= n_warm:
+            warm_pending = False
+            QN[:, :] = 0.0
+            UN[:, :] = 0.0
+            TN[:, :] = 0.0
+            QF[:] = 0.0
+            OF[:] = 0.0
+            total_time = 0.0
+        if (n + 1) % _console_every == 0:
+            _console.iter_line((n + 1) // _console_every,
+                               'simulated %d of %d samples (%.0f%%), simulated time %.4g',
+                               n + 1, samples, 100.0 * (n + 1) / samples, float(total_time))
+        # the marking multipliers hold for the whole segment: only a firing or an immediate collapse changes the marking
+        if has_mark_dep:
+            gk, fm = _spn_fluid_mark_mul(nvec, rx, smap, sn.nnodes, K)
+        eff, v, vin, vout = _spn_fluid_resolve(nvec, f, rx, cap, fm)
+        a0 = np.array([rx[k].base_rate * eff[k] * gk[k] for k in range(nR)])
+
+        # the next scheduled non-firing event
+        tdet, qdet, fdet = _spn_fluid_next_det(f, v, rx, imm, cap)
+
+        # the next firing, from each clock's remaining unit-rate time
+        tau = np.full(nR, np.inf)
+        for k in range(nR):
+            if a0[k] > 0:
+                tau[k] = _spn_fluid_fire_time(rx[k], a0[k], f, v, Pk[k] - Tk[k], tdet)
+        kfire = int(np.argmin(tau))
+        dtR = tau[kfire]
+        fire = dtR <= tdet
+        dt = dtR if fire else tdet
+        if np.isinf(dt):
+            raise LineNumericalError('Deadlock: no transition is enabled and no fluid level is moving. '
+                                     'Quitting nrm method.', error_id='LINE:numerical:Deadlock')
+
+        # tallies over the segment
+        Ik = np.zeros(nR)
+        for k in range(nR):
+            if a0[k] > 0:
+                Ik[k] = _spn_fluid_hazard_integral(rx[k], a0[k], f, v, dt)
+        total_time += dt
+        for ist, c, sl, rlist in pairs:
+            tokens = float(np.sum(nvec[sl]))
+            QN[ist, c] += tokens * dt
+            UN[ist, c] += tokens * dt
+            TN[ist, c] += float(np.sum(Ik[rlist])) if rlist else 0.0
+        QF += f * dt + 0.5 * v * dt ** 2
+        for q in range(nf):
+            if v[q] == 0 and vin[q] < vout[q] and f[q] <= 0:
+                OF[q] += vin[q] * dt
+            else:
+                OF[q] += vout[q] * dt
+        Tk += Ik
+        f = np.minimum(np.maximum(f + v * dt, 0.0), cap)
+
+        if not fire:
+            f[qdet] = fdet
+            ndet += 1
+            if dt <= 0:
+                zero_run += 1
+                if zero_run > 1000:
+                    raise LineNumericalError(
+                        'The fluid level of place %s keeps re-crossing a guard at the same instant: a guarded '
+                        'flow drives its own level back across its own guard (a sliding mode), which a sample '
+                        'path has no value for.' % sn.nodenames[fl.node[qdet]], error_id='LINE:numerical:Deadlock')
+            else:
+                zero_run = 0
+            nvec, f = _spn_collapse_fluid(nvec, f, v, imm, cap, max_imm_steps, OF)
+            if ndet > 1000 * max(samples, 1):
+                raise LineNumericalError('More than 1000 guard or bound events per firing: the fluid levels '
+                                         'chatter. Check the guards against the flows they gate.',
+                                         error_id='LINE:numerical:Deadlock')
+            continue
+        zero_run = 0
+
+        nvec = nvec + rx[kfire].Svec
+        if has_place_caps:
+            apply_place_caps(nvec, dep_slots[kfire])
+        f = _spn_fluid_impulse(f, rx[kfire], cap, OF)
+        nvec, f = _spn_collapse_fluid(nvec, f, v, imm, cap, max_imm_steps, OF)
+        Pk[kfire] -= float(np.log(np.random.random()))
+        n += 1
+
+    if total_time > 0:
+        QN /= total_time
+        UN /= total_time
+        TN /= total_time
+        QF /= total_time
+        OF /= total_time
+    for q in range(nf):
+        ist = fl.ist[q]
+        QN[ist, :] = 0.0
+        UN[ist, :] = 0.0
+        TN[ist, :] = 0.0
+        QN[ist, 0] = QF[q]
+        UN[ist, 0] = QF[q] / cap[q] if np.isfinite(cap[q]) else QF[q]
+        TN[ist, 0] = OF[q]
+    for c in range(K):
+        XN[c] = TN[int(sn.refstat[c]), c]
+        for ist in range(M):
+            RN[ist, c] = QN[ist, c] / TN[ist, c] if TN[ist, c] > 0 else 0.0
+        if XN[c] > 0 and c < len(NK) and np.isfinite(NK[c]):
+            CN[c] = NK[c] / XN[c]
+    for arr in (QN, UN, RN, XN, TN, CN):
+        np.nan_to_num(arr, copy=False, nan=0.0)
+
+    ret = SolverSSAReturn()
+    ret.Q = QN
+    ret.U = UN
+    ret.R = RN
+    ret.T = TN
+    ret.C = CN.reshape(1, K)
+    ret.X = XN.reshape(1, K)
+    from .imm_tput_balance import ssa_imm_tput_balance
+    ssa_imm_tput_balance(sn, ret.Q, ret.R, ret.T, ret.C, ret.X)
+    ret.A = _arvr_from_tput(sn, ret.T)
+    ret.total_time = total_time
+    ret.samples = n
+    ret.timedOut = _wc.fired
+    ret.method = 'nrm'
+    return ret
+
+
+def _spn_fluid_mark_mul(nvec, rx, smap, I, K):
+    """The marking-dependent multipliers of the current marking.
+
+    Returns (gk, fm): gk[k] the firing multiplier g(m) of reaction k, fm[k] the
+    multiplier of each of its flows (None when none of them carries one). Each
+    function reads the (I x K) marking matrix with only its declared token
+    places filled in.
+    """
+    nR = len(rx)
+    gk = np.ones(nR)
+    fm = [None] * nR
+    for k in range(nR):
+        if rx[k].gdep is not None:
+            gk[k] = float(rx[k].gdep(_spn_mark_mat(nvec, rx[k].gdep_read, smap, I, K)))
+        for t, fun in enumerate(rx[k].flow_fun):
+            if fun is None:
+                continue
+            if fm[k] is None:
+                fm[k] = np.ones(len(rx[k].flow_q))
+            fm[k][t] = float(fun(_spn_mark_mat(nvec, rx[k].flow_read[t], smap, I, K)))
+    return gk, fm
+
+
+def _spn_mark_mat(nvec, rows, smap, I, K):
+    """The node-indexed marking matrix with the token counts of rows, zero elsewhere."""
+    Mk = np.zeros((I, K))
+    for p in rows:
+        for c in range(K):
+            Mk[p, c] = _class_pop(nvec, smap, p, c)
+    return Mk
+
+
+def _spn_fluid_resolve(nvec, f, rx, cap, fm=None):
+    """The running servers of every timed mode and the slope of every level, solved together.
+
+    A guard is read with the lookahead of the slope, and the slope sums the
+    flows of the modes whose guards hold. Starting from the inclusive reading,
+    the two are iterated to agreement; a pair that never agrees is a sliding mode.
+    """
+    nR = len(rx)
+    nf = cap.shape[0]
+    deg = np.array([min(_spn_en_degree(nvec, rx[k]), rx[k].nservers) for k in range(nR)])
+    gok = np.array([_spn_guard_holds(rx[k], f, np.zeros(nf)) for k in range(nR)], dtype=bool)
+    for _ in range(20):
+        eff = deg * gok
+        v, vin, vout = _spn_fluid_slope(f, eff, rx, cap, fm)
+        gnew = np.array([_spn_guard_holds(rx[k], f, v) for k in range(nR)], dtype=bool)
+        if np.array_equal(gnew, gok):
+            return eff, v, vin, vout
+        gok = gnew
+    raise LineNumericalError('A guarded fluid flow switches its own guard on and off at the threshold (a sliding '
+                             'mode), which a sample path has no value for.', error_id='LINE:numerical:Deadlock')
+
+
+def _spn_fluid_slope(f, eff, rx, cap, fm=None):
+    """The slope of every level: running inflows minus running outflows, each scaled by its marking multiplier fm,
+    cut to zero where a bound stops it."""
+    nf = cap.shape[0]
+    vin = np.zeros(nf)
+    vout = np.zeros(nf)
+    for k in range(len(rx)):
+        if eff[k] <= 0:
+            continue
+        fmk = fm[k] if fm is not None else None
+        for t, (q, rate) in enumerate(zip(rx[k].flow_q, rx[k].flow_rate)):
+            rt = rate * eff[k]
+            if fmk is not None:
+                rt *= fmk[t]
+            if rt > 0:
+                vin[q] += rt
+            else:
+                vout[q] -= rt
+    v = vin - vout
+    for q in range(nf):
+        if (f[q] <= 0 and v[q] < 0) or (f[q] >= cap[q] and v[q] > 0):
+            v[q] = 0.0
+    return v, vin, vout
+
+
+def _spn_guard_holds(rec, f, v) -> bool:
+    """Every guard of a mode, inclusive, with the lookahead of the slope v at the threshold itself."""
+    for q, sg, thr in zip(rec.guard_q, rec.guard_sgn, rec.guard_thr):
+        tolf = 1e-12 * max(1.0, abs(thr))
+        d = sg * (f[q] - thr)
+        if d > tolf:
+            continue
+        if d >= -tolf and sg * v[q] >= 0:
+            continue
+        return False
+    return True
+
+
+def _spn_fluid_next_det(f, v, rx, imm, cap):
+    """The first guard threshold or bound a moving level reaches: (time, fluid index, level there)."""
+    tdet = np.inf
+    qdet = 0
+    fdet = 0.0
+    for q in range(cap.shape[0]):
+        if v[q] > 0 and np.isfinite(cap[q]):
+            t = (cap[q] - f[q]) / v[q]
+            if t < tdet:
+                tdet, qdet, fdet = t, q, cap[q]
+        elif v[q] < 0:
+            t = f[q] / (-v[q])
+            if t < tdet:
+                tdet, qdet, fdet = t, q, 0.0
+    for rec in list(rx) + list(imm):
+        for q, thr in zip(rec.guard_q, rec.guard_thr):
+            if v[q] == 0 or abs(f[q] - thr) <= 1e-12 * max(1.0, abs(thr)):
+                continue
+            t = (thr - f[q]) / v[q]
+            if 0 < t < tdet:
+                tdet, qdet, fdet = t, q, thr
+    return max(tdet, 0.0), qdet, fdet
+
+
+def _spn_fluid_dep(rec, f, v, t) -> float:
+    """The level-dependent multiplier of a mode at time t into the segment."""
+    h = 1.0
+    for q, fun in zip(rec.fdep_q, rec.fdep_fun):
+        h *= float(fun(max(0.0, f[q] + v[q] * t)))
+    return h
+
+
+def _spn_fluid_varying(rec, v) -> bool:
+    return len(rec.fdep_q) > 0 and any(v[q] != 0 for q in rec.fdep_q)
+
+
+def _spn_fluid_hazard_integral(rec, a0, f, v, dt) -> float:
+    """The cumulative hazard of a mode over [0, dt] of the segment."""
+    if dt <= 0:
+        return 0.0
+    if not _spn_fluid_varying(rec, v):
+        return a0 * _spn_fluid_dep(rec, f, v, 0.0) * dt
+    from scipy.integrate import quad
+    val, _ = quad(lambda t: _spn_fluid_dep(rec, f, v, t), 0.0, dt, epsabs=1e-12, epsrel=1e-10, limit=200)
+    return a0 * val
+
+
+def _spn_fluid_fire_time(rec, a0, f, v, need, horizon) -> float:
+    """When the cumulative hazard of a mode reaches need, or inf if not before horizon."""
+    if not _spn_fluid_varying(rec, v):
+        a = a0 * _spn_fluid_dep(rec, f, v, 0.0)
+        return need / a if a > 0 else np.inf
+    if np.isfinite(horizon):
+        hi = horizon
+        if _spn_fluid_hazard_integral(rec, a0, f, v, hi) < need:
+            return np.inf
+    else:
+        a = max(a0 * _spn_fluid_dep(rec, f, v, 0.0), np.finfo(float).tiny)
+        hi = need / a
+        grow = 0
+        while _spn_fluid_hazard_integral(rec, a0, f, v, hi) < need:
+            hi *= 2.0
+            grow += 1
+            if grow > 200:
+                return np.inf
+    from scipy.optimize import brentq
+    return float(brentq(lambda t: _spn_fluid_hazard_integral(rec, a0, f, v, t) - need, 0.0, hi,
+                        xtol=1e-14, rtol=4 * np.finfo(float).eps))
+
+
+def _spn_fluid_impulse(f, rec, cap, OF):
+    """The impulses of a firing, each clipped at the bounds of its place; the part of a negative impulse that was
+    there to remove is outflow (added to OF in place)."""
+    if not rec.imp_q:
+        return f
+    f = f.copy()
+    for q, d in zip(rec.imp_q, rec.imp_d):
+        fnew = min(max(f[q] + d, 0.0), cap[q])
+        if fnew < f[q]:
+            OF[q] += f[q] - fnew
+        f[q] = fnew
+    return f
+
+
+def _spn_collapse_fluid(nvec, f, v, imm, cap, maxsteps, OF):
+    """_spn_collapse with the guards and impulses of the immediate modes: a guard is read with the lookahead of the
+    slope the level had coming in. OF accumulates the outflow of negative impulses in place."""
+    if not imm:
+        return nvec, f
+    steps = 0
+    while True:
+        enabled = [m for m in range(len(imm))
+                   if _spn_en_degree(nvec, imm[m]) >= 1.0 and _spn_guard_holds(imm[m], f, v)]
+        if not enabled:
+            return nvec, f
+        prios = np.array([imm[m].prio for m in enabled])
+        top = [enabled[i] for i in range(len(enabled)) if prios[i] == prios.max()]
+        if len(top) == 1:
+            pick = top[0]
+        else:
+            pick = top[_spn_weighted_draw(np.array([imm[m].weight for m in top]))]
+        nvec = nvec + imm[pick].Svec
+        f = _spn_fluid_impulse(f, imm[pick], cap, OF)
+        steps += 1
+        if steps > maxsteps:
+            raise LineNumericalError('Immediate-transition livelock: the vanishing-marking collapse did not reach '
+                                     'a tangible marking.', error_id='LINE:numerical:Deadlock')
+
+
 def _arvr_from_tput(sn, TN):
     """Best-effort arrival-rate matrix from throughput (mirrors basic SSA)."""
-    try:
-        from ...sn import sn_get_arvr_from_tput
-        return sn_get_arvr_from_tput(sn, TN)
-    except Exception:
-        return None
+    from ...sn import sn_get_arvr_from_tput
+    return sn_get_arvr_from_tput(sn, TN)
 
 
 # =============================================================================
@@ -3897,7 +4761,13 @@ def _solver_ssa_nrm_space_run(sn, options, samples, R, I, _isslc_sp):
     (S, D, a, fromIdx, fromIR, nvec0, buffers0, mi, fcr, balk, is_renege, sig,
      is_retry, rr, smap, n_dep_only, is_phase, _is_poll, _poll_info,
      _is_poll_sw, _poll_sw_node, svcph0, bufph_node, is_buf_svc, dep_phase,
-     phase_from, phase_to) = _build_nrm_problem(sn)
+     phase_from, phase_to, is_cache_rx, _cache_hit_slot, _cache_miss_slot,
+     _is_cache_node, _is_cache_read, _cache_retr_dest) = _build_nrm_problem(sn)
+    # The aggregate-state variant (like Solver_ssa_nrm_space / solver_ssa_nrm_space.m) has no cache-access
+    # step: firing a read reaction as a plain move would drop the hit/miss draw, so a cache is refused.
+    if np.any(is_cache_rx):
+        raise LineUnsupportedError("solver_ssa_nrm_space does not model Cache nodes; use solver_ssa_nrm.",
+                                   error_id='LINE:unsupported:Structure')
 
     numReactions = S.shape[1]
     buffers = [deque(b) for b in buffers0]
@@ -3928,15 +4798,18 @@ def _solver_ssa_nrm_space_run(sn, options, samples, R, I, _isslc_sp):
     from line_solver.api.io import console as _console
     _console.loop('drawing the sample path: %d samples requested', samples)
     _console_every = max(1, samples // 20)
+    _wc = _WallClock(options)
     while n < samples:
+        if _wc.expired(n):
+            break
         if (n + 1) % _console_every == 0:
             _console.iter_line((n + 1) // _console_every,
                                'simulated %d of %d samples (%.0f%%), simulated time %.4g',
-                               n + 1, samples, 100.0 * (n + 1) / samples, float(total_time))
+                               n + 1, samples, 100.0 * (n + 1) / samples, float(times[-1]))
         kfire = int(np.argmin(tau))
         dt = tau[kfire]
         if np.isinf(dt):
-            raise RuntimeError("Deadlock. Quitting nrm method.")
+            raise LineInputError("Deadlock. Quitting nrm method.", error_id='LINE:input:Model')
         times.append(times[-1] + dt)
 
         src_row = fromIdx[kfire]
@@ -3977,14 +4850,10 @@ def _solver_ssa_nrm_space_run(sn, options, samples, R, I, _isslc_sp):
             svcph[_ind][_r, int(phase_from[kfire])] -= 1.0
             svcph[_ind][_r, int(phase_to[kfire])] += 1.0
             svc_changed = True
-        elif is_cache_rx[kfire]:
-            # The cache access already updated the cache contents and moved the job
-            # to the hit/miss class above; there is no job buffer at a cache node.
-            pass
         else:
+            # This variant reports no START/PREEMPT rates, so no tallies are kept.
             svc_changed = _update_buffers(kfire, nvec, buffers, fromIR, dest_pos, mi, R,
-                                          sn, smap, svcph, bufph_node, is_buf_svc, dep_phase,
-                                          start_count, preempt_count)
+                                          sn, smap, svcph, bufph_node, is_buf_svc, dep_phase)
 
         Tk += Ak * dt
         # an svcph move sits outside the static stoichiometry (like a polling move), so it forces a full propensity refresh.
@@ -4007,6 +4876,10 @@ def _solver_ssa_nrm_space_run(sn, options, samples, R, I, _isslc_sp):
     num_intervals = len(states)  # == samples
     all_states = [nvec0] + states  # aligned with times / buffer_states
 
+    # Warmup discard (ssa_warmupfrac): the first floor(warmupfrac*samples)
+    # sojourns enter no probability and no blocked-firing count.
+    first = min(_nrm_warmup(options, samples), max(num_intervals - 1, 0))
+
     keys = []
     for i in range(num_intervals):
         keys.append(_hash_state(all_states[i], buffer_states[i]))
@@ -4015,7 +4888,8 @@ def _solver_ssa_nrm_space_run(sn, options, samples, R, I, _isslc_sp):
     outspace_rows = []
     outspace_buffers = []
     ic = np.zeros(num_intervals, dtype=int)
-    for i, key in enumerate(keys):
+    for i in range(first, num_intervals):
+        key = keys[i]
         if key not in uniq_index:
             uniq_index[key] = len(outspace_rows)
             outspace_rows.append(all_states[i])
@@ -4024,7 +4898,7 @@ def _solver_ssa_nrm_space_run(sn, options, samples, R, I, _isslc_sp):
 
     outspace = np.array(outspace_rows)
     time_accum = np.zeros(len(outspace_rows))
-    for i in range(num_intervals):
+    for i in range(first, num_intervals):
         time_accum[ic[i]] += dt_arr[i]
     pi = time_accum / np.sum(time_accum)
 
@@ -4032,7 +4906,7 @@ def _solver_ssa_nrm_space_run(sn, options, samples, R, I, _isslc_sp):
     num_states = outspace.shape[0]
     block_count_state = np.zeros((num_states, I * R))
     for _step, _ind, _r in block_events:
-        if _step < num_intervals:
+        if first <= _step < num_intervals:
             block_count_state[ic[_step], _ind * R + _r] += 1.0
     depRates = np.zeros((num_states, I * R))
     for st in range(num_states):
@@ -4056,11 +4930,95 @@ def _solver_ssa_nrm_space_run(sn, options, samples, R, I, _isslc_sp):
                 if block_count_state[st, col] > 0.0:
                     depRates[st, col] -= block_count_state[st, col] / time_accum[st]
 
+    # Phase-expanded slots are summed back per (node,class), so outspace is I*R wide like depRates and solver_ssa_nrm_space.m.
+    if smap.expanded:
+        outspace = np.column_stack([outspace[:, smap._cls_slice[ind][r]].sum(axis=1)
+                                    for ind in range(I) for r in range(R)])
+
     return pi, outspace, depRates
+
+
+def solver_ssa_nrm_space_metrics(sn, options: Optional[SolverSSAOptions] = None) -> SolverSSAReturn:
+    """Mean metrics read off the simulated state space, as solver_ssa_analyzer_nrm.m does when
+    options.config.state_space_gen is neither 'none' nor 'default': QN = pi*space, TN = pi*depRates,
+    UN = TN/rate/peak at the PS/FCFS/LCFS stations and QN at INF/EXT, RN by Little's law."""
+    pi, space, depRates = solver_ssa_nrm_space(sn, options)
+    M, K = int(sn.nstations), int(sn.nclasses)
+    stationToNode = np.asarray(sn.stationToNode).ravel().astype(int)
+    S = np.asarray(sn.nservers, dtype=float).ravel()
+    NK = np.asarray(sn.njobs, dtype=float).ravel()
+    rates = np.asarray(sn.rates, dtype=float)
+    QN, UN, RN, TN = (np.zeros((M, K)) for _ in range(4))
+    XN, CN = np.zeros(K), np.zeros(K)
+    for k in range(K):
+        refnd = stationToNode[int(np.ravel(sn.refstat)[k])]
+        XN[k] = pi @ depRates[:, refnd * K + k]
+
+    def _scaled(field, ist):
+        d = getattr(sn, field, None)
+        if d is None:
+            return False
+        v = d.get(ist) if isinstance(d, dict) else (d[ist] if ist < len(d) else None)
+        return v is not None and not (hasattr(v, '__len__') and len(v) == 0)
+
+    with np.errstate(divide='ignore', invalid='ignore'):
+        for ist in range(M):
+            ind = stationToNode[ist]
+            for k in range(K):
+                TN[ist, k] = pi @ depRates[:, ind * K + k]
+                QN[ist, k] = pi @ space[:, ind * K + k]
+            sched = sn.sched[ist]
+            if sched in (SchedStrategy.INF, SchedStrategy.EXT):
+                UN[ist, :] = QN[ist, :]
+            elif sched in (SchedStrategy.PS, SchedStrategy.FCFS, SchedStrategy.LCFS):
+                isCd, isJd = _scaled('cdscaling', ist), _scaled('jdscaling', ist)
+                for k in range(K):
+                    ph = sn.proc[ist][k] if sn.proc is not None else None
+                    if ph is None or (hasattr(ph, '__len__') and len(ph) == 0):
+                        continue
+                    if isCd or isJd:
+                        # Util = T*S/peak, effective peak = product of the declared class- and joint-dependence peaks
+                        sdiv = 1.0
+                        if isCd:
+                            sdiv *= float(np.asarray(sn.cdscalingpeak)[ist, k])
+                        if isJd:
+                            sdiv *= float(np.asarray(sn.jdscalingpeak)[ist, k])
+                    else:
+                        sdiv = S[ist]
+                    UN[ist, k] = TN[ist, k] / rates[ist, k] / sdiv if sdiv > 0 else 0.0
+        for k in range(K):
+            for ist in range(M):
+                RN[ist, k] = QN[ist, k] / TN[ist, k] if TN[ist, k] > 0 else 0.0
+            CN[k] = NK[k] / XN[k]
+    for arr in (QN, UN, RN, XN, TN, CN):
+        np.nan_to_num(arr, copy=False, nan=0.0)
+
+    ret = SolverSSAReturn()
+    ret.Q, ret.U, ret.R, ret.T = QN, UN, RN, TN
+    ret.C = CN.reshape(1, K)
+    ret.X = XN.reshape(1, K)
+    # TN at Immediate stations from flow balance before ArvR is derived from it
+    from .imm_tput_balance import ssa_imm_tput_balance
+    ssa_imm_tput_balance(sn, ret.Q, ret.R, ret.T, ret.C, ret.X)
+    ret.A = _arvr_from_tput(sn, ret.T)
+    ret.samples = int(options.samples) if options is not None else 0
+    ret.method = 'nrm'
+    return ret
+
+
+def solver_ssa_nrm_dispatch(sn, options: Optional[SolverSSAOptions] = None) -> SolverSSAReturn:
+    """The NRM engine, or its state-space variant when options.config.state_space_gen asks for one."""
+    ssg = str(getattr(options, 'state_space_gen', 'default') or 'default')
+    if ssg in ('none', 'default'):
+        return solver_ssa_nrm(sn, options)
+    return solver_ssa_nrm_space_metrics(sn, options)
 
 
 __all__ = [
     'IndexedMinHeap',
     'solver_ssa_nrm',
+    'solver_ssa_nrm_dispatch',
     'solver_ssa_nrm_space',
+    'solver_ssa_nrm_space_metrics',
+    'ssa_fluid_refusal',
 ]

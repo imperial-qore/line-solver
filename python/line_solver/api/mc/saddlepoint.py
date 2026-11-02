@@ -161,7 +161,7 @@ def _solvesaddle(D0, D1, pi0, r: float, th0: float, thmin: float, thmax: float) 
             dlo = deriv(lo)
             if dlo > r:
                 line_error('ctmc_saddlepoint',
-                           'The rate k/t=%g is below the representable range of eta\'.' % r)
+                           'The rate k/t=%g is below the representable range of eta\'.' % r, error_id='LINE:numerical:Overflow')
             break
         dlo = deriv(lo)
         step *= 2.0
@@ -174,7 +174,7 @@ def _solvesaddle(D0, D1, pi0, r: float, th0: float, thmin: float, thmax: float) 
             dhi = deriv(hi)
             if dhi < r:
                 line_error('ctmc_saddlepoint',
-                           'The rate k/t=%g is above the representable range of eta\'.' % r)
+                           'The rate k/t=%g is above the representable range of eta\'.' % r, error_id='LINE:numerical:Overflow')
             break
         dhi = deriv(hi)
         step *= 2.0
@@ -240,22 +240,22 @@ def ctmc_saddlepoint(D0, D1=None, t=None, k=None, method: Optional[str] = None,
     D1 = np.asarray(D1, dtype=float)
     nph = D0.shape[0]
     if D0.shape[1] != nph or D1.shape != (nph, nph):
-        line_error('ctmc_saddlepoint', 'D0 and D1 must be square matrices of the same order.')
+        line_error('ctmc_saddlepoint', 'D0 and D1 must be square matrices of the same order.', error_id='LINE:input:Argument')
     if np.any(D1 < 0):
-        line_error('ctmc_saddlepoint', 'D1 must be nonnegative.')
+        line_error('ctmc_saddlepoint', 'D1 must be nonnegative.', error_id='LINE:input:Argument')
     Q = D0 + D1
     if np.max(np.abs(Q.sum(axis=1))) > 1e-8 * max(1.0, float(np.max(np.abs(Q)))):
         line_error('ctmc_saddlepoint',
-                   'D0+D1 must be an infinitesimal generator (zero row sums).')
+                   'D0+D1 must be an infinitesimal generator (zero row sums).', error_id='LINE:input:Argument')
     maxrate = float(np.max(np.abs(D1)))
     if maxrate <= 0.0:
         line_error('ctmc_saddlepoint',
-                   'D1 has no counted transitions, the counting process is identically zero.')
+                   'D1 has no counted transitions, the counting process is identically zero.', error_id='LINE:input:Argument')
 
     key = str(method).strip().lower()
     if key not in _METHODS:
         line_error('ctmc_saddlepoint',
-                   "Unknown method '%s', expected daniels2, daniels or plain." % key)
+                   "Unknown method '%s', expected daniels2, daniels or plain." % key, error_id='LINE:unsupported:Method')
     order, useampl = _METHODS[key]
 
     if pi0 is None:
@@ -266,9 +266,9 @@ def ctmc_saddlepoint(D0, D1=None, t=None, k=None, method: Optional[str] = None,
         pi0 = np.linalg.lstsq(M, b, rcond=None)[0]
     pi0 = np.asarray(pi0, dtype=float).reshape(-1)
     if pi0.size != nph:
-        line_error('ctmc_saddlepoint', 'pi0 must have one entry per phase.')
+        line_error('ctmc_saddlepoint', 'pi0 must have one entry per phase.', error_id='LINE:input:Argument')
     if abs(pi0.sum() - 1.0) > 1e-8:
-        line_error('ctmc_saddlepoint', 'pi0 must sum to one.')
+        line_error('ctmc_saddlepoint', 'pi0 must sum to one.', error_id='LINE:input:Argument')
 
     t_arr = np.atleast_1d(np.asarray(t, dtype=float))
     k_arr = np.atleast_1d(np.asarray(k, dtype=float))
@@ -277,11 +277,11 @@ def ctmc_saddlepoint(D0, D1=None, t=None, k=None, method: Optional[str] = None,
     elif k_arr.size == 1 and t_arr.size > 1:
         k_arr = np.repeat(k_arr, t_arr.size).reshape(t_arr.shape)
     elif t_arr.shape != k_arr.shape:
-        line_error('ctmc_saddlepoint', 't and k must be scalars or arrays of the same size.')
+        line_error('ctmc_saddlepoint', 't and k must be scalars or arrays of the same size.', error_id='LINE:input:Argument')
     if np.any(t_arr < 0):
-        line_error('ctmc_saddlepoint', 'The horizon t must be nonnegative.')
+        line_error('ctmc_saddlepoint', 'The horizon t must be nonnegative.', error_id='LINE:input:Argument')
     if np.any(k_arr < 0) or np.any(k_arr != np.round(k_arr)):
-        line_error('ctmc_saddlepoint', 'The count k must be a nonnegative integer.')
+        line_error('ctmc_saddlepoint', 'The count k must be a nonnegative integer.', error_id='LINE:input:Argument')
 
     shape = t_arr.shape
     p = np.zeros(shape)
@@ -349,7 +349,7 @@ def ctmc_saddlepoint(D0, D1=None, t=None, k=None, method: Optional[str] = None,
         if not (K2 > 0.0):
             line_error('ctmc_saddlepoint',
                        'The cumulant generating function is not strictly convex at the saddle '
-                       "(t=%g, k=%d): eta''=%g. D0+D1 is probably reducible." % (ti, ki, s.d2eta))
+                       "(t=%g, k=%d): eta''=%g. D0+D1 is probably reducible." % (ti, ki, s.d2eta), error_id='LINE:numerical:Singular')
         base = ti * s.eta - ki * th - 0.5 * math.log(2.0 * math.pi * K2)
         ampl = s.ampl if useampl else 1.0
         flat['ampl'][i] = s.ampl

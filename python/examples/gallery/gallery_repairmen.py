@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Gallery Example: Finite Repairmen CQN"""
 
-import random
+import numpy as np
 from line_solver import *
 
 def gallery_repairmen(nservers=1, seed=2300):
@@ -9,7 +9,7 @@ def gallery_repairmen(nservers=1, seed=2300):
 
     # Block 1: nodes
     M = 1
-    random.seed(seed)
+    rng = np.random.RandomState(seed)  # legacy MT19937 reproduces MATLAB rng(seed)
 
     node = []
     node.append(Queue(model, 'Queue1', SchedStrategy.PS))
@@ -17,9 +17,9 @@ def gallery_repairmen(nservers=1, seed=2300):
     node.append(Delay(model, 'Delay1'))
 
     # Block 2: classes
-    jobclass = ClosedClass(model, 'Class1', round(random.random() * 10 * M + 3), node[0], 0)
+    jobclass = ClosedClass(model, 'Class1', round(rng.random_sample() * 10 * M + 3), node[0], 0)
 
-    node[0].setService(jobclass, Exp.fit_mean(random.random() + 1))
+    node[0].setService(jobclass, Exp.fit_mean(rng.random_sample() + 1))
     node[1].setService(jobclass, Exp.fit_mean(2.0))
 
     # Block 3: topology

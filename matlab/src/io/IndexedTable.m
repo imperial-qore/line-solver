@@ -1,7 +1,7 @@
 classdef IndexedTable < handle
     % INDEXEDTABLE Generic enhanced table wrapper with flexible object-based filtering
     %
-    % This class wraps any MATLAB table to enable filtering using Station, Node,
+    % Wraps any MATLAB table to enable filtering using Station, Node,
     % JobClass, and/or Chain objects, while maintaining full backward compatibility
     % with standard table operations.
     %
@@ -147,8 +147,9 @@ classdef IndexedTable < handle
                             varargout{1} = result;
                             return;
                         end
-                        % Check if this is a table column name - delegate to underlying data
-                        if ismember(methodName, obj.data.Properties.VariableNames)
+                        % A table column name, or the table's own Properties
+                        % (VariableNames, RowNames, ...): delegate to the data
+                        if ismember(methodName, obj.data.Properties.VariableNames) || strcmp(methodName, 'Properties')
                             varargout{1} = subsref(obj.data, s);
                             return;
                         end

@@ -1,11 +1,11 @@
 function tranSysState = sampleSys(self, numEvents, markActivePassive)
 % TRANSYSSTATE = SAMPLESYS(NUMSAMPLES)
 
-% The trajectory is the C++ engine's; markActivePassive below is a rearrangement
-% of the event cell and applies to it unchanged.
-useCpp = isfield(self.options,'lang') && strcmp(self.options.lang,'cpp');
 
 options = self.getOptions;
+if strcmp(options.method,'mlmc')
+    error('LINE:MLMC:Getter','SSA MLMC estimates rewards; use getTranReward.');
+end
 
 if GlobalConstants.DummyMode
     tranSysState = NaN;
@@ -22,13 +22,17 @@ if nargin<3
     markActivePassive = false;
 end
 
-if useCpp
-    tranSysState = CPPLINE.sysSamplePath(self.name, self.model, self.options, numEvents, false);
-else
+% A backend that samples the trajectory itself (lang='cpp') answers here; the
+% markActivePassive rearrangement below applies to its event cell unchanged.
+[served, tranSysState] = LineBackend.serve(self, 'sampleSys', numEvents);
+if ~served
 switch options.method
     case {'default','serial'}
         options.method = 'serial'; % nrm does not support tran*
-        [~, tranSystemState, tranSync] = self.runAnalyzer(options);
+        if ~isfield(options.config, 'warmupfrac') || isempty(options.config.warmupfrac)
+            options.config.warmupfrac = 0; % a sample path keeps its initial transient (ssa_warmupfrac)
+        end
+        [tranSystemState, tranSync] = self.trajectory(options);
 
         tranSysState = struct();
         tranSysState.handle = self.model.getStatefulNodes';
@@ -57,7 +61,7 @@ switch options.method
         end
         tranSysState.isaggregate = false;                
     otherwise
-        line_error(mfilename,'sampleSys is not available in SolverSSA with the chosen method.');
+        line_error('LINE:unsupported:Analysis', mfilename,'sampleSys is not available in SolverSSA with the chosen method.');
 end
 end
 

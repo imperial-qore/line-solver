@@ -1,5 +1,7 @@
 package jline.solvers.wrappers.jmt.handlers;
 
+import jline.io.LineUnsupportedException;
+import jline.io.ErrorId;
 import static jline.GlobalConstants.Inf;
 
 import jline.api.mam.*;
@@ -265,6 +267,123 @@ public class SaveHandlers {
         //cacheStrategyMap.put("TTL", "jmt.engine.NetStrategies.CacheStrategies.TTLCache");
 
         return cacheStrategyMap.get(method);
+    }
+
+    /**
+     * List-to-list promotion pmf on a hit, as the JMT Cache section's matrix wants it (port of MATLAB cacheJmtPromotionMatrix).
+     *
+     * <p>LINE's access graph accost[r][k] is (h+1)x(h+1), row 0 the miss insertion and row l the move of a hit in list l.
+     * JMT has ONE matrix for all classes and items, always inserts a miss into list 1 and cannot demote an item out of the
+     * cache, so a graph is exported only when it agrees across the reading classes and items and respects both. An absent
+     * graph is the linear chain l -> l+1, the last list keeping its item, for every policy (RR and FIFO swap the promoted
+     * item with a victim of the list above, JMT's removeItemMode 0). A zero row keeps the item where it is.
+     */
+    private static String cacheJmtPromotionMatrix(Matrix[][] accost, int h, List<Integer> readers, int nitems, String nodename,
+                                                  Matrix[] out) {
+        Matrix ref = null;
+        if (accost != null) {
+            for (int r : readers) {
+                for (int k = 0; k < nitems; k++) {
+                    if (r >= accost.length || accost[r] == null || k >= accost[r].length || accost[r][k] == null) {
+                        continue;
+                    }
+                    Matrix M = accost[r][k];
+                    if (ref == null) {
+                        ref = M;
+                    } else if (M.getNumRows() != ref.getNumRows() || M.getNumCols() != ref.getNumCols()
+                            || M.sub(ref).elementMaxAbs() > jline.GlobalConstants.FineTol) {
+                        return String.format("Cache \"%s\" has an access "
+                                + "graph that differs across classes or items; the JMT Cache section takes one list-promotion matrix "
+                                + "for all of them. Use SSA, LDES or CTMC.", nodename);
+                    }
+                }
+            }
+        }
+        Matrix P = new Matrix(h, h);
+        if (ref == null) {
+            for (int l = 0; l < h; l++) {
+                P.set(l, FastMath.min(l + 1, h - 1), 1.0);
+            }
+            out[0] = P;
+            return "";
+        }
+        if (ref.getNumRows() != h + 1 || ref.getNumCols() != h + 1) {
+            return String.format("Cache \"%s\" has a %dx%d access graph "
+                    + "for %d lists; expected %dx%d.", nodename, ref.getNumRows(), ref.getNumCols(), h, h + 1, h + 1);
+        }
+        double insSum = 0.0;
+        for (int c = 1; c <= h; c++) {
+            insSum += ref.get(0, c);
+        }
+        if (ref.get(0, 0) > 0 || FastMath.abs(insSum - 1.0) > jline.GlobalConstants.FineTol || FastMath.abs(ref.get(0, 1) - 1.0) > jline.GlobalConstants.FineTol) {
+            return String.format("Cache \"%s\" inserts a missed item "
+                    + "somewhere other than list 1; JMT always inserts a miss into the first list. Use SSA, LDES or CTMC.", nodename);
+        }
+        for (int l = 0; l < h; l++) {
+            if (ref.get(l + 1, 0) > 0) {
+                return String.format("Cache \"%s\" demotes a hit in list "
+                        + "%d out of the cache; the JMT Cache section has no such move. Use SSA, LDES or CTMC.", nodename, l + 1);
+            }
+            double tot = 0.0;
+            for (int c = 1; c <= h; c++) {
+                tot += ref.get(l + 1, c);
+            }
+            if (tot <= 0) {
+                P.set(l, l, 1.0);
+            } else {
+                for (int c = 1; c <= h; c++) {
+                    P.set(l, c - 1, ref.get(l + 1, c) / tot);
+                }
+            }
+        }
+        out[0] = P;
+        return "";
+    }
+
+    /**
+     * Promotion matrix of the Cache at node ind and the reason JMT cannot express its list dynamics ("" when it can; out[0]
+     * then holds the matrix). ONE PREDICATE, TWO CALLERS, as MATLAB jmtCachePromotion: saveCacheStrategy writes the matrix
+     * and refuses on the reason, and SolverJMT.jmtMethodRefusal asks for the reason alone, so supports(),
+     * supportsModelMethod and the run agree (supports() used to accept a FIFO cache of capacity 2 the writer refused).
+     * FIFO and SFIFO: JMT re-appends an item hit in the list it stays in (removeItemMode 0), which is LRU order, a no-op
+     * only in a unit list, so a FIFO cache whose items can stay in a list of capacity above 1 is refused.
+     *
+     * @param sn  the model struct
+     * @param ind the Cache's node index
+     * @param out a one-element holder for the matrix, or null
+     * @return "" when JMT can express the cache, otherwise the refusal
+     */
+    public static String jmtCachePromotion(NetworkStruct sn, int ind, Matrix[] out) {
+        CacheNodeParam cacheParam = (CacheNodeParam) sn.nodeparam.get(sn.nodes.get(ind));
+        Matrix itemcap = cacheParam.itemcap;
+        int nLevels = itemcap.length();
+        List<Integer> readers = new ArrayList<Integer>();
+        for (int r = 0; r < sn.nclasses; r++) {
+            if (cacheParam.hitclass.get(r) >= 0 || cacheParam.missclass.get(r) >= 0) {
+                readers.add(r);
+            }
+        }
+        String cacheName = sn.nodenames.get(ind);
+        Matrix[] pm = new Matrix[1];
+        String why = cacheJmtPromotionMatrix(cacheParam.accost, nLevels, readers, cacheParam.nitems, cacheName, pm);
+        if (!why.isEmpty()) {
+            return why;
+        }
+        Matrix promo = pm[0];
+        if (cacheParam.replacestrat == ReplacementStrategy.FIFO || cacheParam.replacestrat == ReplacementStrategy.SFIFO) {
+            for (int l = 0; l < nLevels; l++) {
+                if (promo.get(l, l) > 0 && itemcap.get(l) > 1) {
+                    return String.format("Cache \"%s\" uses %s replacement, "
+                            + "but JMT moves an item hit in list %d (capacity %d) to the tail of that list, which is LRU order: the "
+                            + "simulation would solve a different policy. JMT is exact for FIFO only when every list an item can "
+                            + "stay in has capacity 1. Use SSA, LDES or CTMC.", cacheName, cacheParam.replacestrat, l + 1, (int) itemcap.get(l));
+                }
+            }
+        }
+        if (out != null) {
+            out[0] = promo;
+        }
+        return "";
     }
 
     public DocumentSectionPair saveArrivalStrategy(DocumentSectionPair documentSectionPair, int ind) {
@@ -678,9 +797,7 @@ public class SaveHandlers {
         }
         // jmtCapIsUnbounded is the same question SolverJMT.jmtBufferCapacityRefusal
         // asks, so the gate and the writer cannot disagree about which stations
-        // carry a buffer at all. It used to be Utils.isInf on the int-NARROWED
-        // value, which saturated a derived sum of sentinels back onto
-        // Integer.MAX_VALUE and so answered correctly by accident.
+        // carry a buffer at all.
         if (sn.isstation.get(ind) == 0 || jmtCapIsUnbounded(sn, istStation)) {
             valueNode.appendChild(simDoc.createTextNode(String.valueOf(-1)));
         } else {
@@ -788,9 +905,9 @@ public class SaveHandlers {
      * exported as JMT "BAS blocking", which is the same queueing model, under either
      * declaration form -- see {@link #jmtIsBasDestination}.
      * </p><p>
-     * That entry advised expressing the limit as the STATION capacity instead.
-     * Measured on 2026-08-19, the advice was wrong, and neither of the two strategies
-     * a WAITQ station maps onto reproduces the UNDECLARED case:
+     * Expressing the limit as the STATION capacity instead does not help: as measured
+     * on 2026-08-19, neither of the two strategies a WAITQ station maps onto
+     * reproduces the UNDECLARED case:
      * </p><ul>
      * <li>{@code waiting queue} does not enforce {@code size} at all. On a closed
      * 3-queue tandem, N=6, Exp(1) FCFS, cap 2 at Q2, JMT returned the
@@ -839,9 +956,9 @@ public class SaveHandlers {
      * larger. MATLAB, native python and C++ all carry a genuine Inf here, so
      * this narrowing is the JAR's alone.
      *
-     * <p>saveBufferCapacity used to ask the question by NARROWING to int first,
-     * which saturates the sum back onto Integer.MAX_VALUE and made Utils.isInf
-     * answer correctly by accident. Naming it here is what lets the gate ask the
+     * <p>Do not answer it by NARROWING to int first: that saturates the sum back
+     * onto Integer.MAX_VALUE and makes Utils.isInf right only by accident. Naming it
+     * here is what lets the gate ask the
      * same question as the writer instead of reading the raw double and
      * concluding that every mixed model has a binding buffer.
      *
@@ -858,6 +975,90 @@ public class SaveHandlers {
     }
 
     /**
+     * The due date an EDD or EDF station needs and the model does not carry, as a
+     * sentence; empty when every such station can be exported (MATLAB jmtDeadlineRefusal).
+     *
+     * <p>JMT 1.2.x serves EDD and EDF for real: Queue.process stamps each arriving job
+     * with softDeadlines(classId) + now, read from the node's {@code <classSoftDeadlines>}
+     * element, and EDDStrategy/EDFStrategy order the buffer by it. A job that arrives
+     * with no due date keeps Job's -1.0 and EDDStrategy.put THROWS
+     * ("Attempting to schedule job with no soft deadline") instead of serving FCFS, so
+     * a served class without a finite deadline is an aborted run and is refused here.
+     * The {@code <userClass softDeadline>} attribute saveClasses writes does not
+     * satisfy this: it feeds only the system tardiness measures.
+     *
+     * <p>ONE PREDICATE, TWO CALLERS: saveClassSoftDeadlines raises it while writing the
+     * JSIM document, and SolverJMT.jmtMethodRefusal returns it.
+     *
+     * @param sn the model struct
+     * @return empty string when exportable, otherwise the refusal
+     */
+    public static String jmtDeadlineRefusal(NetworkStruct sn) {
+        for (int ist = 0; ist < sn.nstations; ist++) {
+            SchedStrategy sc = sn.sched.get(sn.stations.get(ist));
+            if (sc != SchedStrategy.EDD && sc != SchedStrategy.EDF) {
+                continue;
+            }
+            for (int r = 0; r < sn.nclasses; r++) {
+                if (Double.isNaN(sn.rates.get(ist, r))) {
+                    continue;   // class r is not served here, so it never enters this buffer
+                }
+                if (Double.isFinite(sn.classdeadline.get(r))) {
+                    continue;
+                }
+                return "Station " + sn.nodenames.get((int) sn.stationToNode.get(ist))
+                        + " is scheduled " + SchedStrategy.toText(sc).toUpperCase()
+                        + " but class " + sn.classnames.get(r) + " carries no deadline."
+                        + " JMT orders an EDD or EDF buffer by a per-station due date it reads from the"
+                        + " <classSoftDeadlines> element, and a job that reaches such a buffer without one"
+                        + " aborts the run with \"Attempting to schedule job with no soft deadline\" rather"
+                        + " than being served FCFS. Give the class a finite deadline, e.g."
+                        + " new OpenClass(model, \"" + sn.classnames.get(r) + "\", prio, 5.0), or use"
+                        + " SolverLDES, which sorts a class of infinite deadline last instead of refusing it.";
+            }
+        }
+        return "";
+    }
+
+    /**
+     * Writes the {@code <classSoftDeadlines>} child of an EDD or EDF station's
+     * {@code <node>}, one {@code <softDeadline>} per exported class; a no-op at any
+     * other node. Must precede the sections, as SIMmodeldefinition.xsd sequences
+     * {@code <node>} (MATLAB saveClassSoftDeadlines).
+     *
+     * @param simDoc the JSIM document
+     * @param node   the {@code <node>} element being built
+     * @param ind    node index
+     */
+    public void saveClassSoftDeadlines(Document simDoc, Element node, int ind) {
+        if (sn.isstation.get(ind) == 0) {
+            return;
+        }
+        SchedStrategy sched = sn.sched.get(sn.stations.get((int) sn.nodeToStation.get(ind)));
+        if (sched != SchedStrategy.EDD && sched != SchedStrategy.EDF) {
+            return;
+        }
+        String reason = jmtDeadlineRefusal(sn);
+        if (!reason.isEmpty()) {
+            throw new RuntimeException(reason);
+        }
+        boolean[] exportClasses = getExportableClasses();
+        Element deadlinesNode = simDoc.createElement("classSoftDeadlines");
+        for (int r = 0; r < sn.nclasses; r++) {
+            if (!exportClasses[r]) {
+                continue;
+            }
+            // A class without a finite deadline was refused above wherever it is served,
+            // so this slot belongs to a class this station never serves and is never read.
+            double deadline = Double.isFinite(sn.classdeadline.get(r)) ? sn.classdeadline.get(r) : 0.0;
+            Element deadlineNode = simDoc.createElement("softDeadline");
+            deadlineNode.appendChild(simDoc.createTextNode(String.format(java.util.Locale.ROOT, "%.12f", deadline)));
+            deadlinesNode.appendChild(deadlineNode);
+        }
+        node.appendChild(deadlinesNode);
+    }
+
+    /**
      * {@link #jmtStationCapAssert(int)} as a SENTENCE rather than an exception,
      * against an explicit struct; empty when the buffer at {@code ist} is
      * exportable.
@@ -865,8 +1066,7 @@ public class SaveHandlers {
      * <p>ONE PREDICATE, TWO CALLERS. saveBufferCapacity raises it while writing
      * the JSIM document, and SolverJMT.jmtMethodRefusal returns it so that
      * findSolver and SolverAUTO never offer jmt.jsim on a model the writer will
-     * refuse. It used to be reachable only from inside the writer, which is why
-     * the gate could not see it.
+     * refuse.
      *
      * @param sn  the model struct
      * @param ist station index
@@ -1024,13 +1224,16 @@ public class SaveHandlers {
         cacheCapacityParamNode.setAttribute("classPath", "java.lang.Integer");
         cacheCapacityParamNode.setAttribute("name", "cacheCapacity");
 
-        for (int r = 0; r < cacheNode.getItemLevelCap().getNumRows(); r++) {
-            for (int c = 0; c < cacheNode.getItemLevelCap().getNumCols(); c++) {
+        // Lists, graph and policy come from nodeparam, as in MATLAB saveCacheStrategy: CLIMB is stored there as FIFO on unit lists
+        CacheNodeParam cacheParam = (CacheNodeParam) sn.nodeparam.get(sn.nodes.get(ind));
+        Matrix itemcap = cacheParam.itemcap;
+        for (int r = 0; r < itemcap.getNumRows(); r++) {
+            for (int c = 0; c < itemcap.getNumCols(); c++) {
                 Element subcacheCapacityParamNode = simDoc.createElement("subParameter");
                 subcacheCapacityParamNode.setAttribute("classPath", "java.lang.Integer");
                 subcacheCapacityParamNode.setAttribute("name", "cache");
                 Element cacheCapacityvalueNode = simDoc.createElement("value");
-                cacheCapacityvalueNode.appendChild(simDoc.createTextNode(String.format("%d", (int) cacheNode.getItemLevelCap().get(r, c))));
+                cacheCapacityvalueNode.appendChild(simDoc.createTextNode(String.format("%d", (int) itemcap.get(r, c))));
                 subcacheCapacityParamNode.appendChild(cacheCapacityvalueNode);
                 cacheCapacityParamNode.appendChild(subcacheCapacityParamNode);
             }
@@ -1038,24 +1241,33 @@ public class SaveHandlers {
 
         section.appendChild(cacheCapacityParamNode);
 
+        // List-to-list promotion on a hit, read from the access graph for every policy (MATLAB cacheJmtPromotionMatrix)
+        int nLevels = itemcap.length();
+        String cacheName = sn.nodenames.get(ind);
+        Matrix[] promoHolder = new Matrix[1];
+        String promoWhy = jmtCachePromotion(sn, ind, promoHolder);
+        if (!promoWhy.isEmpty()) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Cache"), promoWhy);
+        }
+        Matrix promo = promoHolder[0];
         Element accessProbNodeMatrix = simDoc.createElement("parameter");
         accessProbNodeMatrix.setAttribute("array", "true");
         accessProbNodeMatrix.setAttribute("classPath", "java.lang.Object");
         accessProbNodeMatrix.setAttribute("name", "matrix");
-        for (int r = 0; r < cacheNode.getItemLevelCap().getNumCols(); r++) {
+        for (int r = 0; r < nLevels; r++) {
             Element accessProbNodeRows = simDoc.createElement("subParameter");
             accessProbNodeRows.setAttribute("array", "true");
             accessProbNodeRows.setAttribute("classPath", "java.lang.Float");
             accessProbNodeRows.setAttribute("name", "row");
-            for (int c = 0; c < cacheNode.getItemLevelCap().getNumCols(); c++) {
+            // JMT draws u ~ U(0,1) and takes the FIRST list c with u < cell(r,c), so a row is written as its CDF, not its pmf
+            double cum = 0.0;
+            for (int c = 0; c < nLevels; c++) {
                 Element accessProbNodeCell = simDoc.createElement("subParameter");
                 accessProbNodeCell.setAttribute("classPath", "java.lang.Float");
                 accessProbNodeCell.setAttribute("name", "cell");
                 Element valNode = simDoc.createElement("value");
-                double prob = 0.00;
-                if ((r == c - 1) || ((r == c) && (c == cacheNode.getItemLevelCap().getNumCols() - 1))) {
-                    prob = 1.00;
-                }
+                cum += promo.get(r, c);
+                double prob = FastMath.min(cum, 1.0);
                 valNode.appendChild(simDoc.createTextNode(String.format("%12.12f", prob)));
                 accessProbNodeCell.appendChild(valNode);
                 accessProbNodeRows.appendChild(accessProbNodeCell);
@@ -1145,7 +1357,13 @@ public class SaveHandlers {
 
 
         Element cacheStrategyParamNode = simDoc.createElement("parameter");
-        String strategyPath = cacheStrategyMap(cacheNode.getReplacementStrategy());
+        String strategyPath = cacheStrategyMap(cacheParam.replacestrat);
+        if (strategyPath == null) {
+            // HLRU, QLRU, ...: exporting another policy as LRU, or with no class, would solve a different model
+            throw new LineUnsupportedException(ErrorId.unsupported("Cache"), String.format("Cache \"%s\" uses replacement policy %s, "
+                    + "which the JMT Cache section cannot express (it has LRU, FIFO and random replacement). Use SSA, LDES or CTMC.",
+                    cacheName, cacheParam.replacestrat));
+        }
         cacheStrategyParamNode.setAttribute("classPath", strategyPath);
         cacheStrategyParamNode.setAttribute("name", "replacePolicy");
         section.appendChild(cacheStrategyParamNode);
@@ -1208,7 +1426,8 @@ public class SaveHandlers {
                 subParNodeCell1.setAttribute("classPath", "java.lang.Integer");
                 subParNodeCell1.setAttribute("name", "min");
                 Element valNode1 = simDoc.createElement("value");
-                valNode1.appendChild(simDoc.createTextNode(String.format("%d", cacheNode.popularityGet(0, r).getParam(4).getValue())));
+                // The support, not params 4/5: DiscreteSampler(p, x) sets only p, x and f (that read threw IndexOutOfBounds)
+                valNode1.appendChild(simDoc.createTextNode(String.format("%d", (int) FastMath.round(cacheNode.popularityGet(0, r).getSupport().getLeft()))));
 
                 subParNodeCell1.appendChild(valNode1);
                 subParNodeRow.appendChild(subParNodeCell1);
@@ -1217,7 +1436,7 @@ public class SaveHandlers {
                 subParNodeCell2.setAttribute("classPath", "java.lang.Integer");
                 subParNodeCell2.setAttribute("name", "max");
                 Element valNode2 = simDoc.createElement("value");
-                valNode2.appendChild(simDoc.createTextNode(String.format("%d", cacheNode.popularityGet(0, r).getParam(5).getValue())));
+                valNode2.appendChild(simDoc.createTextNode(String.format("%d", (int) FastMath.round(cacheNode.popularityGet(0, r).getSupport().getRight()))));
                 subParNodeCell2.appendChild(valNode2);
                 subParNodeRow.appendChild(subParNodeCell2);
             } else {
@@ -1365,7 +1584,7 @@ public class SaveHandlers {
             // Set soft deadline from class deadline (0.0 if no deadline)
             double classDeadline = sn.jobclasses.get(r).getDeadline();
             if (Double.isFinite(classDeadline)) {
-                userClass.setAttribute("softDeadline", String.valueOf(classDeadline));
+                userClass.setAttribute("softDeadline", num2str(classDeadline));
             } else {
                 userClass.setAttribute("softDeadline", "0.0");
             }
@@ -2015,7 +2234,7 @@ public class SaveHandlers {
                             queueGetStrategyNode.appendChild(pollingKNode);
                             break;
                         case DECREMENTING:
-                            throw new RuntimeException("JMT does not support the decrementing "
+                            throw new LineUnsupportedException(ErrorId.unsupported("SchedStrategy_POLLING"), "JMT does not support the decrementing "
                                     + "(semiexhaustive) polling discipline; use the LDES solver.");
                     }
                 }
@@ -2055,7 +2274,7 @@ public class SaveHandlers {
                         section.setAttribute("className", "LimitedPollingServer");
                         break;
                     case DECREMENTING:
-                        throw new RuntimeException("JMT does not support the decrementing "
+                        throw new LineUnsupportedException(ErrorId.unsupported("SchedStrategy_POLLING"), "JMT does not support the decrementing "
                                 + "(semiexhaustive) polling discipline; use the LDES solver.");
                 }
             }
@@ -2560,10 +2779,22 @@ public class SaveHandlers {
 
         Matrix conn_i = new Matrix(0, 0);
         Matrix.extractColumn(sn.connmatrix, ind, conn_i);
-        Matrix inputs = conn_i.find();
+        Matrix inputs0 = conn_i.find();
+        List<Integer> inputIdx = new ArrayList<Integer>();
+        for (int idx = 0; idx < inputs0.length(); idx++) {
+            inputIdx.add((int) inputs0.get(idx));
+        }
+        // places that only inhibit this transition are inputs too (saveLinks writes their connection)
+        for (int[] arc : inhibitorOnlyArcs()) {
+            if (arc[1] == ind && !inputIdx.contains(arc[0])) {
+                inputIdx.add(arc[0]);
+            }
+        }
+        Matrix inputs = new Matrix(1, inputIdx.size());
         List<String> connections = new ArrayList<String>();
-        for (int idx = 0; idx < inputs.length(); idx++) {
-            connections.add(sn.nodenames.get((int) inputs.get(idx)));
+        for (int idx = 0; idx < inputIdx.size(); idx++) {
+            inputs.set(0, idx, inputIdx.get(idx));
+            connections.add(sn.nodenames.get(inputIdx.get(idx)));
         }
         int numOfInputs = connections.size();
 
@@ -2683,7 +2914,8 @@ public class SaveHandlers {
                     reqNode.setAttribute("classPath", "java.lang.Integer");
                     reqNode.setAttribute("name", "numRequired");
                     valueNode = simDoc.createElement("value");
-                    valueNode.appendChild(simDoc.createTextNode(String.valueOf(((JoinNodeParam) sn.nodeparam.get(istNode)).joinRequired.get(rstJobClass))));
+                    // numRequired is a java.lang.Integer in JSIM: a Double prints "2.0" and JMT dies on Integer.parseInt (F63)
+                    valueNode.appendChild(simDoc.createTextNode(String.valueOf((int) Math.round(((JoinNodeParam) sn.nodeparam.get(istNode)).joinRequired.get(rstJobClass)))));
                     reqNode.appendChild(valueNode);
                     joinStrategyNode.appendChild(reqNode);
                     strategyNode.appendChild(joinStrategyNode);
@@ -2710,7 +2942,39 @@ public class SaveHandlers {
                 }
             }
         }
+        // an inhibitor arc with no token flow is still a place -> transition connection in JMT; without it JMT threw a
+        // NullPointerException in TransitionMatrix.getTotal
+        for (int[] arc : inhibitorOnlyArcs()) {
+            Element connectionNode = simDoc.createElement("connection");
+            connectionNode.setAttribute("source", sn.nodenames.get(arc[0]));
+            connectionNode.setAttribute("target", sn.nodenames.get(arc[1]));
+            simElem.appendChild(connectionNode);
+        }
         return new ElementDocumentPair(simElem, simDoc);
+    }
+
+    /** (place, transition) node pairs with a finite inhibitor threshold but no connection between them. */
+    private List<int[]> inhibitorOnlyArcs() {
+        List<int[]> arcs = new ArrayList<int[]>();
+        for (int t = 0; t < sn.nnodes; t++) {
+            if (sn.nodetype.get(t) != NodeType.Transition) continue;
+            Object par = sn.nodeparam.get(simModel.getNodes().get(t));
+            if (!(par instanceof TransitionNodeParam) || ((TransitionNodeParam) par).inhibiting == null) continue;
+            List<Matrix> inh = ((TransitionNodeParam) par).inhibiting;
+            for (int p = 0; p < sn.nnodes; p++) {
+                if (sn.nodetype.get(p) != NodeType.Place || sn.connmatrix.get(p, t) != 0) continue;
+                boolean finite = false;
+                for (Matrix m : inh) {
+                    if (m == null || p >= m.getNumRows()) continue;
+                    for (int r = 0; r < m.getNumCols() && !finite; r++) {
+                        finite = Double.isFinite(m.get(p, r));
+                    }
+                    if (finite) break;
+                }
+                if (finite) arcs.add(new int[]{p, t});
+            }
+        }
+        return arcs;
     }
 
     public DocumentSectionPair saveLogTunnel(DocumentSectionPair documentSectionPair, int ind) {
@@ -2762,13 +3026,49 @@ public class SaveHandlers {
         return new DocumentSectionPair(simDoc, section);
     }
 
+    /**
+     * MATLAB {@code num2str} of a real scalar, the spelling saveClasses.m gives the
+     * {@code <userClass softDeadline>} attribute: an integer-valued double has no decimal point
+     * ("5", not "5.0"), anything else is C {@code %.Ng} with N = max(floor(log10|v|)+5, 5)
+     * significant digits, capped at 16 (0.123456 is "0.12346", 1234.5678 is "1234.5678").
+     *
+     * @param v the value
+     * @return its num2str text
+     */
+    public static String num2str(double v) {
+        if (Double.isNaN(v)) {
+            return "NaN";
+        }
+        if (Double.isInfinite(v)) {
+            return v > 0 ? "Inf" : "-Inf";
+        }
+        if (v == Math.rint(v) && Math.abs(v) < 1e15) {
+            return Long.toString((long) v);
+        }
+        int e10 = (int) Math.floor(Math.log10(Math.abs(v)));
+        int digits = Math.min(Math.max(e10 + 5, 5), 16);
+        java.math.BigDecimal r = new java.math.BigDecimal(v).round(
+                new java.math.MathContext(digits, java.math.RoundingMode.HALF_EVEN));
+        int x = r.precision() - r.scale() - 1;   // decimal exponent after rounding, as %g reads it
+        if (x < -4 || x >= digits) {
+            String mant = r.movePointLeft(x).stripTrailingZeros().toPlainString();
+            int ax = Math.abs(x);
+            return mant + "e" + (x < 0 ? "-" : "+") + (ax < 10 ? "0" : "") + ax;
+        }
+        return r.stripTrailingZeros().toPlainString();
+    }
+
     public ElementDocumentPair saveMetric(ElementDocumentPair elementDocumentPair, AvgHandle handles) {
         Element simElem = elementDocumentPair.simElem;
         Document simDoc = elementDocumentPair.simDoc;
 
         boolean[] exportClasses = getExportableClasses();
-        for (int i = 0; i < handles.keySet().size(); i++) {
-            Station istStation = sn.stations.get(i);
+        // A system-level handle (System Tardiness) is keyed by a null station and is ONE row, as the
+        // 1 x K cell MATLAB saveMetric.m walks; reading it as station 0 found no metrics and emitted none.
+        boolean systemLevel = handles.keySet().contains(null);
+        int nrows = systemLevel ? 1 : handles.keySet().size();
+        for (int i = 0; i < nrows; i++) {
+            Station istStation = systemLevel ? null : sn.stations.get(i);
             for (int r = 0; r < handles.get(istStation).size(); r++) {
                 if (!exportClasses[r]) continue;
                 JobClass rstJobClass = sn.jobclasses.get(r);
@@ -2813,6 +3113,7 @@ public class SaveHandlers {
         }
         res = saveCache(res);
         res = saveFCRMetrics(res);
+        res = saveFJMetrics(res);
 
         // JMT ResidT is inconsistently defined with LINE"s on some
         // difficult class switching cases, hence we recompute it at the
@@ -2856,6 +3157,64 @@ public class SaveHandlers {
             }
         }
 
+        return new ElementDocumentPair(simElem, simDoc);
+    }
+
+    /**
+     * Requests JMT's 'Fork Join Response Time' and 'Fork Join Number of Customers' at
+     * the Fork of every Fork/Join pair, for each class that visits the Fork. JMT keeps
+     * the section list in the Fork's input section and closes a job's entry when its
+     * Join fires, so both measure the whole fork-join section. Port of MATLAB
+     * saveFJMetrics in JMTIO/saveMetrics.m.
+     */
+    public ElementDocumentPair saveFJMetrics(ElementDocumentPair elementDocumentPair) {
+        Document simDoc = elementDocumentPair.simDoc;
+        Element simElem = elementDocumentPair.simElem;
+        NetworkStruct snf = this.sn;
+        if (snf == null || snf.fj == null || snf.fj.getNumRows() == 0 || snf.fj.elementSum() == 0) {
+            return elementDocumentPair;
+        }
+        String[] types = {"Fork Join Response Time", "Fork Join Number of Customers"};
+        String[] tags = {"FJRespT", "FJQLen"};
+        for (int f = 0; f < snf.fj.getNumRows(); f++) {
+            boolean isPairFork = false;
+            for (int j = 0; j < snf.fj.getNumCols(); j++) {
+                if (snf.fj.get(f, j) != 0) {
+                    isPairFork = true;
+                    break;
+                }
+            }
+            if (!isPairFork) {
+                continue;
+            }
+            String nodeName = snf.nodenames.get(f);
+            for (int r = 0; r < snf.nclasses; r++) {
+                int c = -1;
+                for (int k = 0; k < snf.nchains; k++) {
+                    if (snf.chains.get(k, r) != 0) {
+                        c = k;
+                        break;
+                    }
+                }
+                if (c < 0 || snf.nodevisits == null || snf.nodevisits.get(c) == null
+                        || !(snf.nodevisits.get(c).get(f, r) > 0)) {
+                    continue;
+                }
+                String className = snf.classnames.get(r);
+                for (int m = 0; m < types.length; m++) {
+                    Element performanceNode = simDoc.createElement("measure");
+                    performanceNode.setAttribute("alpha", String.format("%.2f", 1 - simConfInt));
+                    performanceNode.setAttribute("name", tags[m] + "_" + nodeName + "_" + className);
+                    performanceNode.setAttribute("nodeType", "station");
+                    performanceNode.setAttribute("precision", String.format("%.2f", simMaxRelErr));
+                    performanceNode.setAttribute("referenceNode", nodeName);
+                    performanceNode.setAttribute("referenceUserClass", className);
+                    performanceNode.setAttribute("type", types[m]);
+                    performanceNode.setAttribute("verbose", "false");
+                    simElem.appendChild(performanceNode);
+                }
+            }
+        }
         return new ElementDocumentPair(simElem, simDoc);
     }
 
@@ -3030,7 +3389,6 @@ public class SaveHandlers {
      * Saves the per-class job parallelism to JMT XML.
      * Generates the classParallelism parameter array (Server.serverNumRequired).
      *
-     * @param documentSectionPair the document/section pair
      * @param ind the node index
      * @return updated document/section pair
      */
@@ -3071,7 +3429,6 @@ public class SaveHandlers {
      * Saves heterogeneous server type names to JMT XML.
      * Generates the serverNames parameter array.
      *
-     * @param documentSectionPair the document/section pair
      * @param ind the node index
      * @return updated document/section pair
      */
@@ -3108,7 +3465,6 @@ public class SaveHandlers {
      * Saves the number of servers per server type to JMT XML.
      * Generates the serversPerServerType parameter array.
      *
-     * @param documentSectionPair the document/section pair
      * @param ind the node index
      * @return updated document/section pair
      */
@@ -3147,7 +3503,6 @@ public class SaveHandlers {
      * Saves server-class compatibility matrix to JMT XML.
      * Generates the serverCompatibilities parameter array.
      *
-     * @param documentSectionPair the document/section pair
      * @param ind the node index
      * @return updated document/section pair
      */
@@ -3199,7 +3554,6 @@ public class SaveHandlers {
      * Saves heterogeneous scheduling policy to JMT XML.
      * Generates the schedulingPolicy parameter.
      *
-     * @param documentSectionPair the document/section pair
      * @param ind the node index
      * @return updated document/section pair
      */
@@ -3271,7 +3625,6 @@ public class SaveHandlers {
      * Saves all heterogeneous server configuration to JMT XML.
      * This is a convenience method that calls all hetero save methods.
      *
-     * @param documentSectionPair the document/section pair
      * @param ind the node index
      * @return updated document/section pair
      */
@@ -3582,13 +3935,13 @@ public class SaveHandlers {
                         subParameterNode2.setAttribute("name", "TailStrategyPriority");
                         break;
                     case EDD:
-                        // Note: JMT does not natively support EDD yet. This generates XML for future compatibility.
+                        // Real in JMT 1.2.x; the due dates ride in <classSoftDeadlines> (saveClassSoftDeadlines)
                         // For now, this will likely fall back to FCFS behavior in JMT execution.
                         subParameterNode2.setAttribute("classPath", "jmt.engine.NetStrategies.QueuePutStrategies.EDDStrategy");
                         subParameterNode2.setAttribute("name", "EDDStrategy");
                         break;
                     case EDF:
-                        // Note: JMT does not natively support EDF yet. This generates XML for future compatibility.
+                        // Real in JMT 1.2.x, and preemptive: the station's server is written as PreemptiveServer
                         // For now, this will likely fall back to FCFS behavior in JMT execution.
                         subParameterNode2.setAttribute("classPath", "jmt.engine.NetStrategies.QueuePutStrategies.EDFStrategy");
                         subParameterNode2.setAttribute("name", "EDFStrategy");
@@ -3724,7 +4077,7 @@ public class SaveHandlers {
                             javaParClass = "jmt.engine.random.UniformPar";
                             break;
                         default:
-                            throw new RuntimeException("Unsupported impatience distribution type: " + procType);
+                            throw new LineUnsupportedException(ErrorId.unsupported("Reneging"), "Unsupported impatience distribution type: " + procType);
                     }
                 }
 
@@ -4096,7 +4449,7 @@ public class SaveHandlers {
                         || procType == ProcessType.COXIAN
                         || (procType == ProcessType.HYPEREXP && retrialPhaseCount > 2);
                 if (emitPhaseType && (retrialProc == null || retrialProc.get(0) == null || retrialProc.get(1) == null)) {
-                    throw new RuntimeException("Retrial delay of type " + procType + " at station "
+                    throw new LineUnsupportedException(ErrorId.unsupported("Retrial"), "Retrial delay of type " + procType + " at station "
                             + istStation.getName() + " has no (D0,D1) representation, so it cannot be"
                             + " exported to JMT as a phase-type.");
                 }
@@ -4425,7 +4778,7 @@ public class SaveHandlers {
         // instead of 5) and moves throughput by ~29%, so the region does not
         // express this constraint at all.
         if (!Utils.isInf(sn.njobs.get(0, r))) {
-            throw new RuntimeException(String.format("Station %s carries a finite capacity %d for closed class %s. "
+            throw new LineUnsupportedException(ErrorId.unsupported("FiniteCapacity"), String.format("Station %s carries a finite capacity %d for closed class %s. "
                     + "LINE holds a blocked closed job at its upstream station, whereas JMT can only express a "
                     + "per-class capacity as a blocking region, which parks the job in the region input station "
                     + "instead, freeing the upstream server and losing it from the population count. SolverJMT "
@@ -4440,7 +4793,7 @@ public class SaveHandlers {
         if (dropRule == DropStrategy.BlockingAfterService || dropRule == DropStrategy.BlockingBeforeService
                 || dropRule == DropStrategy.ReServiceOnRejection || dropRule == DropStrategy.Retrial
                 || dropRule == DropStrategy.RetrialWithLimit) {
-            throw new RuntimeException(String.format("Station %s applies drop strategy \"%s\" to class %s and also "
+            throw new LineUnsupportedException(ErrorId.unsupported("FiniteCapacity"), String.format("Station %s applies drop strategy \"%s\" to class %s and also "
                     + "carries a finite capacity %d for it. JMT exports a per-class capacity as a blocking region, "
                     + "which can only drop or defer an arrival and cannot reproduce that strategy. Remove the "
                     + "per-class capacity or use the station capacity instead, which is exported with its drop "
@@ -4502,7 +4855,7 @@ public class SaveHandlers {
                         continue;
                     }
                     if (regionStations.size() > 1) {
-                        throw new RuntimeException(String.format("Station %s carries a finite capacity %d for class %s "
+                        throw new LineUnsupportedException(ErrorId.unsupported("Region"), String.format("Station %s carries a finite capacity %d for class %s "
                                 + "and also belongs to the multi-station finite capacity region FCRegion%d. JMT "
                                 + "constrains a blocking region as a whole and allows a node to belong to only one "
                                 + "region, so a per-station class capacity cannot be expressed alongside it. Remove "
@@ -4513,7 +4866,7 @@ public class SaveHandlers {
                     assertClassCapExpressible(istr, c);
                     boolean regionDrops = region.getDropStrategy(sn.jobclasses.get(c)) == DropStrategy.Drop;
                     if (!regionDrops) {
-                        throw new RuntimeException(String.format("Station %s carries a finite capacity %d for class %s "
+                        throw new LineUnsupportedException(ErrorId.unsupported("Region"), String.format("Station %s carries a finite capacity %d for class %s "
                                 + "and also belongs to region FCRegion%d, whose drop rule for that class is \"%s\". A "
                                 + "JMT blocking region admits a single drop rule per class, shared by all of its "
                                 + "constraints, so the two cannot be merged: the per-class capacity of an open class is "
@@ -5765,7 +6118,7 @@ public class SaveHandlers {
                         distrParNode.appendChild(subParNodeAlpha);
                         break;
                     default:
-                        throw new RuntimeException(String.format("Unsupported firing distribution type for mode %d", m));
+                        throw new LineUnsupportedException(ErrorId.unsupported("Firing"), String.format("Unsupported firing distribution type for mode %d", m));
                 }
                 timimgStrategyNode.appendChild(distrParNode);
             }

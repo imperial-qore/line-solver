@@ -10,6 +10,7 @@ Erlang A model M/M/s/r+M it contains as an exact special case.
 from typing import Any, Callable, Dict, Optional, Sequence, Union
 
 import numpy as np
+from line_solver.api.io.errors import LineNumericalError, LineNumericalValueError
 
 Patience = Union[float, Callable[[float], float], Dict[str, Callable[[float], float]]]
 
@@ -324,6 +325,6 @@ def qsys_erlanga(lambda_val: float, mu: float, theta: float, s: int,
         itself is due to C. Palm (1937, 1957).
     """
     if theta <= 0 and not np.isfinite(r) and lambda_val >= s * mu:
-        raise ValueError('without abandonment (theta = 0) and with an infinite waiting room the '
-                         'queue is unstable at lambda >= s*mu; give a finite r or a positive theta')
+        raise LineNumericalValueError('without abandonment (theta = 0) and with an infinite waiting room the '
+                         'queue is unstable at lambda >= s*mu; give a finite r or a positive theta', error_id='LINE:numerical:Instability')
     return qsys_mgisrgi_whitt(lambda_val, mu, s, r, theta, **kwargs)

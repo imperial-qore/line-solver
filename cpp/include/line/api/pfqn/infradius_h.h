@@ -82,7 +82,7 @@ Cx<T> gldsingle_complex(const std::vector<Cx<T>>& L, int N, const Matrix<T>& mu)
             for (std::size_t tm = 0; tm + n <= Nn; ++tm) {
                 const T rate = mu(m - 1, tm);
                 if (rate == zero)
-                    throw NumericError("gldsingle_complex: a load-dependent rate is zero");
+                    throw NumericError(ErrorKind{"Degenerate"}, "gldsingle_complex: a load-dependent rate is zero");
                 const Cx<T> term = cx_scale(cx_mul(L[m - 1], g[m][n - 1][tm + 1]), T(one / rate));
                 g[m][n][tm] = cx_add(g[m - 1][n][0], term);
             }

@@ -16,6 +16,7 @@ import numpy as np
 
 from ....lang.base import NodeType
 from line_solver.constants import GlobalConstants
+from line_solver.api.io.errors import LineInputError, LineNumericalError
 
 FINE_TOL = 1e-8
 COARSE_TOL = 1e-3
@@ -122,7 +123,9 @@ class Mode(object):
 
     __slots__ = ('node', 'mode', 'timing', 'arc_slot', 'arc_w', 'inh_slot',
                  'inh_thr', 'c', 'nph', 'D0', 'D1', 'd1', 'pie', 'dep', 'prio',
-                 'weight', 'cvec', 'zblk', 'closable', 'label')
+                 'weight', 'cvec', 'zblk', 'closable', 'label',
+                 'flow_slot', 'flow_rate', 'guard_slot', 'guard_sgn', 'guard_thr',
+                 'fdep_slot', 'fdep_fun', 'flow_dep_fun', 'flow_dep_read')
 
     def __init__(self, node, mode, timing, label, nm):
         self.node = node
@@ -145,6 +148,17 @@ class Mode(object):
         self.zblk = []
         self.closable = False
         self.label = label
+        # fluid arcs (FSPN), resolved to level coordinates by build_terms
+        self.flow_slot = []
+        self.flow_rate = []
+        self.guard_slot = []
+        self.guard_sgn = []
+        self.guard_thr = []
+        self.fdep_slot = []
+        self.fdep_fun = []
+        # marking-dependent flow multipliers aligned with flow_slot (None: unit) and the node rows each reads
+        self.flow_dep_fun = []
+        self.flow_dep_read = []
 
 
 class Terms(object):
@@ -292,13 +306,18 @@ def build_terms(sn, options=None):
               unknown mu_j and the phase split evolves differentially.
     """
     from ....api.state.marginal import toMarginalAggr
+    from ....api.sn.fluid_places import sn_is_fluid_place
 
-    I = int(len(sn.nodetype))
+    I = int(sn.nnodes)
     K = int(sn.nclasses)
     M = int(sn.nstations)
     names = list(sn.nodenames)
 
     places = [i for i in range(I) if int(sn.nodetype[i]) == int(NodeType.PLACE)]
+    # Fluid places carry a level, not a token count per class, so they take no
+    # marking coordinate; their level coordinate is appended after the phase block.
+    fluid_places = [i for i in places if sn_is_fluid_place(sn, i)]
+    places = [i for i in places if i not in fluid_places]
     transitions = [i for i in range(I) if int(sn.nodetype[i]) == int(NodeType.TRANSITION)]
 
     # ---- the initial marking, read off the model state exactly as the NRM does
@@ -368,22 +387,72 @@ def build_terms(sn, options=None):
                 rec.zblk = list(range(nstate, nstate + rec.nph))
                 nstate += rec.nph
             modes.append(rec)
-    # The phase coordinates are appended after every marking coordinate, so a
-    # jump column built at nm width has to be GROWN once the total is known.
+
+    # ---- the fluid levels, one coordinate per fluid place after the phase block
+    nf = len(fluid_places)
+    fidx = -np.ones(I, dtype=int)
+    fluid_slot = np.zeros(nf, dtype=int)
+    fluid_cap = np.full(nf, np.inf)
+    fluid_init = np.zeros(nf)
+    for q, ind in enumerate(fluid_places):
+        npq = sn.nodeparam[ind]
+        fidx[ind] = nstate + q
+        fluid_slot[q] = nstate + q
+        fluid_cap[q] = float(npq['fluidcap'] if isinstance(npq, dict) else npq.fluidcap)
+        fluid_init[q] = float(npq['fluidinit'] if isinstance(npq, dict) else npq.fluidinit)
+    nstate += nf
+
+    # The phase and level coordinates are appended after every marking coordinate,
+    # so a jump column built at nm width has to be GROWN once the total is known.
     for rec in modes:
         if rec.cvec.size < nstate:
             rec.cvec = np.concatenate([rec.cvec, np.zeros(nstate - rec.cvec.size)])
+    # The fluid arcs of each mode are resolved to level coordinates: an impulse is
+    # the fluid entry of the firing column, a flow, a guard and a fluid rate
+    # dependence are read by index.
+    for rec in modes:
+        tp = sn.nodeparam[rec.node]
+        m = rec.mode
+        imp = getattr(tp, 'fluidimpulse', None)
+        if imp is not None and len(imp) > m:
+            for row in np.asarray(imp[m], dtype=float).reshape(-1, 2):
+                rec.cvec[fidx[int(row[0])]] += row[1]
+        fr = getattr(tp, 'fluidrate', None)
+        ffl = getattr(tp, 'fluidflowdep', None)
+        ffl = (ffl[m] or []) if ffl is not None and len(ffl) > m else []
+        if fr is not None and len(fr) > m:
+            for row in np.asarray(fr[m], dtype=float).reshape(-1, 2):
+                rec.flow_slot.append(int(fidx[int(row[0])]))
+                rec.flow_rate.append(float(row[1]))
+                rec.flow_dep_fun.append(None)
+                rec.flow_dep_read.append([])
+                for d in ffl:
+                    if int(d['node']) == int(row[0]):
+                        rec.flow_dep_fun[-1] = d['fun']
+                        rec.flow_dep_read[-1] = [int(r) for r in d['read']]
+        gd = getattr(tp, 'fluidguard', None)
+        if gd is not None and len(gd) > m:
+            for row in np.asarray(gd[m], dtype=float).reshape(-1, 3):
+                rec.guard_slot.append(int(fidx[int(row[0])]))
+                rec.guard_sgn.append(float(row[1]))
+                rec.guard_thr.append(float(row[2]))
+        fd = getattr(tp, 'fluiddep', None)
+        if fd is not None and len(fd) > m and fd[m]:
+            for (node0, fun) in fd[m]:
+                rec.fdep_slot.append(int(fidx[int(node0)]))
+                rec.fdep_fun.append(fun)
 
     timed_idx = [j for j, md in enumerate(modes) if md.timing == 'TIMED']
     imm_idx = [j for j, md in enumerate(modes) if md.timing == 'IMMEDIATE']
 
     # ---- the event columns
-    cols, rate_base = [], []
+    cols, rate_base, ev_flow = [], [], []
     ev_kind, ev_mode, ev_phase, ev_to, ev_station, ev_class = [], [], [], [], [], []
 
     def _add(col, base, kind, mode, phase, to, station, cls):
         cols.append(col)
         rate_base.append(base)
+        ev_flow.append(-1)
         ev_kind.append(kind)
         ev_mode.append(mode)
         ev_phase.append(phase)
@@ -440,6 +509,15 @@ def build_terms(sn, options=None):
         col[pidx[qnd, l]] = 1.0
         _add(col, float(sn.rates[ist, r]) * float(sn.rtnodes[snd * K + r, qnd * K + l]),
              3, -1, 0, 0, ist, r)
+    # One flow column per (timed mode, fluid place): a unit jump on the level,
+    # signed by the direction of the flow, at |rate| per running server.
+    for j in timed_idx:
+        md = modes[j]
+        for fi, (slot, rate) in enumerate(zip(md.flow_slot, md.flow_rate)):
+            col = np.zeros(nstate)
+            col[slot] = np.sign(rate)
+            _add(col, abs(rate), 6, j, 0, 0, -1, -1)
+            ev_flow[-1] = fi
 
     nev = len(cols)
     D = np.array(cols).T if nev else np.zeros((nstate, 0))
@@ -468,6 +546,10 @@ def build_terms(sn, options=None):
                     _addpair(md.arc_slot[ai], md.arc_slot[bi])
         if md.timing == 'TIMED':
             for b in md.inh_slot:
+                _addpair(b, b)
+            # a fluid guard is smoothed by the marginal of its level, as an
+            # inhibitor gate is by the marginal of its place
+            for b in md.guard_slot:
                 _addpair(b, b)
     npair = len(cov_pairs)
 
@@ -504,10 +586,15 @@ def build_terms(sn, options=None):
             if not md.arc_slot:
                 e = 1.0
             x0[md.zblk] = min(e, md.c) * md.pie
+    x0[fluid_slot] = fluid_init
 
     t = Terms()
     t.M, t.K, t.I = M, K, I
     t.places, t.transitions = places, transitions
+    t.fluid_places, t.nf, t.fidx = fluid_places, nf, fidx
+    t.fluid_slot, t.fluid_cap, t.fluid_init = fluid_slot, fluid_cap, fluid_init
+    t.fluid_station = np.array([int(sn.nodeToStation[i]) for i in fluid_places], dtype=int)
+    t.fluid_name = [names[i] for i in fluid_places]
     t.names_node = names
     t.nstate, t.nm = nstate, nm
     t.pidx = pidx
@@ -518,19 +605,25 @@ def build_terms(sn, options=None):
     t.D, t.rate_base, t.nev = D, rate_base, nev
     t.ev_kind, t.ev_mode, t.ev_phase = ev_kind, ev_mode, ev_phase
     t.ev_to, t.ev_station, t.ev_class = ev_to, ev_station, ev_class
+    # kind 6: the flow's position in its mode's flow_slot (-1 for every other kind)
+    t.ev_flow = np.asarray(ev_flow, dtype=int)
     t.imm_col = np.flatnonzero(ev_kind == 4)
     t.latch_col = np.flatnonzero(ev_kind == 5)
     # The DIFFUSION counts the stochastic events only: an immediate flow and a
     # server latch are both the limit of an infinitely fast mechanism whose
     # fluctuation is slaved, not a Poisson stream with an intensity.
-    t.stoch_col = np.flatnonzero((ev_kind != 4) & (ev_kind != 5))
+    # A fluid flow is deterministic given the marking, so it has no noise of its own
+    # either: the level inherits its fluctuation from the marking through the drift
+    # Jacobian, and from the impulses carried on the firing columns.
+    t.stoch_col = np.flatnonzero((ev_kind != 4) & (ev_kind != 5) & (ev_kind != 6))
+    t.flow_col = np.flatnonzero(ev_kind == 6)
     t.latch_mode = [j for j in timed_idx if modes[j].nph > 1]
     # THE COVARIANCE COVERS EVERY COORDINATE, phases included: the rate of a
     # multi-phase mode is linear in y and reads no marking, so dropping the
     # phases would sever that mode's whole restoring force.
     t.cov_idx = np.arange(nstate)
     t.cov_pairs, t.npair = cov_pairs, npair
-    t.pair_index = -np.ones((max(nm, 1), max(nm, 1)), dtype=int)
+    t.pair_index = -np.ones((max(nstate, 1), max(nstate, 1)), dtype=int)
     for i, (a, b) in enumerate(cov_pairs):
         t.pair_index[a, b] = i
         t.pair_index[b, a] = i
@@ -574,18 +667,35 @@ def _sig(t, s2, a, b):
 
 
 class ThetaPack(object):
-    __slots__ = ('theta', 'dslot', 'dval', 'dep', 'depslot', 'depval')
+    __slots__ = ('theta', 'dslot', 'dval', 'dep', 'depslot', 'depval', 'fmul', 'fmslot', 'fmval')
 
 
-def theta(t, x, s2=None):
+def theta(t, x, s2=None, gate_width=0.0, guard_width=None):
     """The closed enabling term of every mode, and its derivative.
+
+    gate_width > 0 smooths the ZERO-VARIANCE inhibitor gate to
+    Phi((thr_b - m_b)/(gate_width*max(1,thr_b))). Only the first-order seed asks
+    for it: its hard step makes a discontinuous drift that chatters at the
+    threshold, and the stiff stepper then cannot get past it.
 
         theta_j = ( prod_b Phi((thr_b - m_b)/sd_b) ) * E[ min_a(m_a/w_a), c_j ]
 
     Both factors collapse to their first-order form at zero variance, so the
     mean-field limit is one code path rather than two. THE VARIANCES ARE
     UNKNOWNS, not functions of x: the derivative is with respect to the MEANS.
+
+    A FLUID GUARD IS THE SAME GATE ON A LEVEL. 1{f_c >= tau} closes to
+    Phi((f_c - tau)/sd_c) and 1{f_c <= tau} to Phi((tau - f_c)/sd_c), and joins
+    the inhibitor product, so a mode whose guard is closed runs no servers -- it
+    neither fires nor pumps. A FLUID RATE DEPENDENCE h(f_c) multiplies the firing
+    multiplier dep alongside the marking-dependent one, evaluated at the mean
+    level. guard_width (default gate_width) smooths the zero-variance FLUID
+    guards alone: a level crosses its threshold continuously, so a hard guard
+    makes the transient drift discontinuous on the guard surface and the
+    integrator chatters there.
     """
+    if guard_width is None:
+        guard_width = gate_width
     nmod = len(t.modes)
     th = ThetaPack()
     th.theta = np.zeros(nmod)
@@ -594,6 +704,22 @@ def theta(t, x, s2=None):
     th.dep = np.ones(nmod)
     th.depslot = [np.zeros(0, dtype=int)] * nmod
     th.depval = [np.zeros(0)] * nmod
+    # the marking-dependent multiplier of each flow of a mode (None: every flow at 1), and dFMUL/dX per flow
+    th.fmul = [None] * nmod
+    th.fmslot = [None] * nmod
+    th.fmval = [None] * nmod
+    # read at the mean marking like the firing one, each restricted to the token places its flow declares it reads
+    for j, md in enumerate(t.modes):
+        if not any(fn is not None for fn in md.flow_dep_fun):
+            continue
+        nfl = len(md.flow_slot)
+        th.fmul[j] = np.ones(nfl)
+        th.fmslot[j] = [np.zeros(0, dtype=int)] * nfl
+        th.fmval[j] = [np.zeros(0)] * nfl
+        for i in range(nfl):
+            if md.flow_dep_fun[i] is None:
+                continue
+            th.fmul[j][i], th.fmslot[j][i], th.fmval[j][i] = _markfun(t, md.flow_dep_fun[i], x, md.flow_dep_read[i])
     if s2 is None or np.size(s2) == 0:
         s2 = np.zeros(max(t.npair, 1))
 
@@ -622,9 +748,45 @@ def theta(t, x, s2=None):
                 zb = (thr - mb) / sd
                 gate[b] = 0.5 * _erfc(-zb / np.sqrt(2.0))
                 dgate[b] = -np.exp(-0.5 * zb * zb) / (np.sqrt(2.0 * np.pi) * sd)
+            elif gate_width > 0:
+                w = gate_width * max(1.0, thr)
+                zb = (thr - mb) / w
+                gate[b] = 0.5 * _erfc(-zb / np.sqrt(2.0))
+                dgate[b] = -np.exp(-0.5 * zb * zb) / (np.sqrt(2.0 * np.pi) * w)
             else:
                 gate[b] = 1.0 if mb < thr - FINE_TOL * max(1.0, thr) else 0.0
                 dgate[b] = 0.0
+        # the fluid guards, closed by the marginal of the level
+        ngd = len(md.guard_slot)
+        if ngd:
+            ggate = np.ones(ngd)
+            gdgate = np.zeros(ngd)
+            for b in range(ngd):
+                fb = x[md.guard_slot[b]]
+                thr = md.guard_thr[b]
+                sgn = md.guard_sgn[b]
+                vb = _sig(t, s2, md.guard_slot[b], md.guard_slot[b])
+                if vb > 0:
+                    sd = np.sqrt(vb)
+                    zb = sgn * (fb - thr) / sd
+                    ggate[b] = 0.5 * _erfc(-zb / np.sqrt(2.0))
+                    gdgate[b] = sgn * np.exp(-0.5 * zb * zb) / (np.sqrt(2.0 * np.pi) * sd)
+                elif guard_width > 0:
+                    w = guard_width * max(1.0, thr)
+                    zb = sgn * (fb - thr) / w
+                    ggate[b] = 0.5 * _erfc(-zb / np.sqrt(2.0))
+                    gdgate[b] = sgn * np.exp(-0.5 * zb * zb) / (np.sqrt(2.0 * np.pi) * w)
+                else:
+                    tolg = FINE_TOL * max(1.0, thr)
+                    if sgn > 0:
+                        ggate[b] = 1.0 if fb >= thr - tolg else 0.0
+                    else:
+                        ggate[b] = 1.0 if fb <= thr + tolg else 0.0
+                    gdgate[b] = 0.0
+            gate = np.concatenate([gate, ggate])
+            dgate = np.concatenate([dgate, gdgate])
+        gslots = list(md.inh_slot) + list(md.guard_slot)
+        nb = nb + ngd
         ginh = float(np.prod(gate)) if nb else 1.0
 
         slots, vals = [], []
@@ -636,7 +798,7 @@ def theta(t, x, s2=None):
                 others = ginh / gate[b]
             else:
                 others = float(np.prod(np.delete(gate, b))) if nb > 1 else 1.0
-            slots.append(md.inh_slot[b])
+            slots.append(gslots[b])
             vals.append(hmin * others * dgate[b])
         # an arc and an inhibitor arc may share a coordinate, so accumulate
         if slots:
@@ -650,8 +812,12 @@ def theta(t, x, s2=None):
         th.dslot[j] = uslots
         th.dval[j] = uvals
 
-        if md.dep is not None:
-            g, gslot, gval = _dep(t, md, x)
+        if md.dep is not None or md.fdep_slot:
+            g, gslot, gval = 1.0, np.zeros(0, dtype=int), np.zeros(0)
+            if md.dep is not None:
+                g, gslot, gval = _dep(t, md, x)
+            if md.fdep_slot:
+                g, gslot, gval = _fdep(md, x, g, gslot, gval)
             th.dep[j] = g
             th.depslot[j] = gslot
             th.depval[j] = gval
@@ -659,7 +825,15 @@ def theta(t, x, s2=None):
 
 
 def _dep(t, md, x):
-    """The marking-dependent firing multiplier and its gradient.
+    """The marking-dependent firing multiplier and its gradient."""
+    return _markfun(t, md.dep, x, None)
+
+
+def _markfun(t, fun, x, read_nodes):
+    """A user function of the (nnodes x nclasses) marking matrix and its gradient.
+
+    read_nodes restricts the matrix to those node rows, the others held at 0;
+    None or empty reads every token coordinate.
 
     g is a user function of the (nnodes x nclasses) marking, so it is evaluated
     at the MEAN marking -- a first-order closure of g, the same order at which
@@ -667,12 +841,16 @@ def _dep(t, md, x):
     distribution of the marking. Its gradient has no analytic form, so it is
     taken by central differences.
     """
+    if read_nodes:
+        coords = [s for s in range(t.nm) if int(t.coord_node[s]) in set(read_nodes)]
+    else:
+        coords = list(range(t.nm))
     mm = np.zeros((t.I, t.K))
-    for s in range(t.nm):
+    for s in coords:
         mm[t.coord_node[s], t.coord_class[s]] = x[s]
-    g = float(md.dep(mm))
+    g = float(fun(mm))
     slots, vals = [], []
-    for s in range(t.nm):
+    for s in coords:
         h = max(1e-6 * abs(x[s]), 1e-6)
         i, k = t.coord_node[s], t.coord_class[s]
         mp = mm.copy(); mp[i, k] = mm[i, k] + h
@@ -680,11 +858,41 @@ def _dep(t, md, x):
         hh = mp[i, k] - mn[i, k]
         if hh <= 0:
             continue
-        d = (float(md.dep(mp)) - float(md.dep(mn))) / hh
+        d = (float(fun(mp)) - float(fun(mn))) / hh
         if d != 0:
             slots.append(s)
             vals.append(d)
     return g, np.asarray(slots, dtype=int), np.asarray(vals, dtype=float)
+
+
+def _fdep(md, x, g0, slots0, vals0):
+    """The fluid-dependent firing multiplier prod_i h_i(f_i), times the marking one
+    g0 already evaluated, with the gradient of the product. Each h_i is a user
+    function of one level, so its derivative is a central difference, one-sided
+    at the empty level where the function is not defined below zero."""
+    nfd = len(md.fdep_slot)
+    hv = np.zeros(nfd)
+    hd = np.zeros(nfd)
+    for i in range(nfd):
+        f = max(0.0, float(x[md.fdep_slot[i]]))
+        hfun = md.fdep_fun[i]
+        hv[i] = float(hfun(f))
+        step = max(1e-6 * abs(f), 1e-6)
+        fp = f + step
+        fn = max(0.0, f - step)
+        hd[i] = (float(hfun(fp)) - float(hfun(fn))) / (fp - fn)
+    H = float(np.prod(hv))
+    g = g0 * H
+    slots = list(np.asarray(slots0, dtype=int).ravel())
+    vals = list(np.asarray(vals0, dtype=float).ravel() * H)
+    for i in range(nfd):
+        others = float(np.prod(np.delete(hv, i))) if nfd > 1 else 1.0
+        slots.append(md.fdep_slot[i])
+        vals.append(g0 * others * hd[i])
+    uslots, inv = np.unique(np.asarray(slots, dtype=int), return_inverse=True)
+    uvals = np.zeros(uslots.size)
+    np.add.at(uvals, inv, np.asarray(vals, dtype=float))
+    return g, uslots, uvals
 
 
 def rates(t, x, s2=None, phi=None, mu=None, th=None):
@@ -696,6 +904,10 @@ def rates(t, x, s2=None, phi=None, mu=None, th=None):
     kind 3  exogenous arrival                a constant
     kind 4  firing of an IMMEDIATE mode      phi_j, an algebraic unknown
     kind 5  the server latch                 mu_j, a free-sign unknown
+    kind 6  fluid flow of mode j             rateBase*theta_j*fmul, |rate| per
+                                             running server times the flow's own
+                                             marking multiplier; dep does not
+                                             scale it, since it times the firing
     """
     if th is None:
         th = theta(t, x, s2)
@@ -720,6 +932,14 @@ def rates(t, x, s2=None, phi=None, mu=None, th=None):
             r[e] = phi[imm_pos[t.ev_mode[e]]]
         elif k == 5:
             r[e] = mu[latch_pos[t.ev_mode[e]]]
+        elif k == 6:
+            # a fluid flow per running server; theta is the running-server count
+            # for a single-phase mode, and the latch pins the phase block of a
+            # multi-phase mode to it, so it is right for both
+            j = t.ev_mode[e]
+            r[e] = t.rate_base[e] * th.theta[j]
+            if th.fmul[j] is not None:
+                r[e] *= th.fmul[j][t.ev_flow[e]]
         else:
             j = t.ev_mode[e]
             md = t.modes[j]
@@ -749,6 +969,17 @@ def jacobian(t, x, s2=None, phi=None, th=None):
         j = t.ev_mode[e]
         md = t.modes[j]
         base = t.rate_base[e]
+        if k == 6:
+            # kind 6: rateBase * d(THETA*FMUL), a fluid flow per running server times its marking multiplier
+            fm = 1.0
+            if th.fmul[j] is not None:
+                i = t.ev_flow[e]
+                fm = th.fmul[j][i]
+                if th.fmslot[j][i].size:
+                    Jr[e, th.fmslot[j][i]] += base * th.theta[j] * th.fmval[j][i]
+            if th.dslot[j].size:
+                Jr[e, th.dslot[j]] += base * fm * th.dval[j]
+            continue
         if md.nph == 1:
             if th.dslot[j].size:
                 Jr[e, th.dslot[j]] += base * th.dep[j] * th.dval[j]
@@ -859,7 +1090,7 @@ def _row_label(t, row):
 
 # --------------------------------------------------------------- capacities
 class Constraints(object):
-    __slots__ = ('A', 'b', 'label', 'cover')
+    __slots__ = ('A', 'b', 'label', 'cover', 'lower', 'fluid')
 
 
 def constraints(sn, t):
@@ -869,6 +1100,16 @@ def constraints(sn, t):
     past a place's capacity, so the fluid analogue scales the DEPOSIT leg of
     every event adding mass to the capped place and leaves the removal leg
     alone.
+
+    A FLUID PLACE HAS TWO BOUNDS, and the lower one is new. Its capacity B is a
+    row of the same kind, throttling the inflow legs (flows into it and positive
+    impulses) while it binds. Its EMPTY level is a row the token places never
+    needed: a token drain slows down with the marking through min(), so a place
+    empties asymptotically, but a fluid drain runs at its full rate down to
+    zero. The row -f <= 0 throttles the OUTFLOW legs (flows out of it and
+    negative impulses) while it binds. ``lower`` marks those rows, whose
+    multiplier gates the negative part of the drift; ``fluid`` marks every bound
+    of a fluid place; ``cover`` is the coordinates a row throttles.
     """
     rows, b, label = [], [], []
     cap = np.asarray(sn.cap, dtype=float).ravel() if getattr(sn, 'cap', None) is not None else np.zeros(0)
@@ -913,7 +1154,34 @@ def constraints(sn, t):
     con.A = np.array([rows[i] for i in range(len(rows)) if keep[i]]) if any(keep) else np.zeros((0, t.nstate))
     con.b = np.array([b[i] for i in range(len(b)) if keep[i]]) if any(keep) else np.zeros(0)
     con.label = [label[i] for i in range(len(label)) if keep[i]]
-    con.cover = con.A > 0
+    ntok = con.A.shape[0]
+    lower = [False] * ntok
+    fluid = [False] * ntok
+    frows, fb = [], []
+    for q in range(t.nf):
+        slot = t.fluid_slot[q]
+        ind = t.fluid_places[q]
+        if np.isfinite(t.fluid_cap[q]):
+            row = np.zeros(t.nstate)
+            row[slot] = 1.0
+            frows.append(row)
+            fb.append(float(t.fluid_cap[q]))
+            con.label.append('fluid capacity %g of place %s' % (t.fluid_cap[q], t.names_node[ind]))
+            lower.append(False)
+            fluid.append(True)
+        row = np.zeros(t.nstate)
+        row[slot] = -1.0
+        frows.append(row)
+        fb.append(0.0)
+        con.label.append('empty level of fluid place %s' % t.names_node[ind])
+        lower.append(True)
+        fluid.append(True)
+    if frows:
+        con.A = np.vstack([con.A.reshape(ntok, t.nstate), np.array(frows)])
+        con.b = np.concatenate([con.b, np.asarray(fb)])
+    con.lower = np.asarray(lower, dtype=bool)
+    con.fluid = np.asarray(fluid, dtype=bool)
+    con.cover = con.A != 0
     return con
 
 
@@ -1014,7 +1282,7 @@ def applicable(sn, options=None):
     visit a Queue or a Delay is two formalisms at once, and LINE has no
     reference semantics for the hand-off.
     """
-    I = int(len(sn.nodetype))
+    I = int(sn.nnodes)
     nt = [int(sn.nodetype[i]) for i in range(I)]
     if int(NodeType.TRANSITION) not in nt:
         return False, 'the model has no Transition node, so it is not a Petri net'
@@ -1042,12 +1310,42 @@ def applicable(sn, options=None):
                     "place %s is a QUEUEING place (it declares a service process), whose embedded queue "
                     "this drift does not carry; use SolverLDES" % sn.nodenames[ind])
 
+    # A fluid place holds a level, not tokens, so every way of putting a token on
+    # it is refused, and so is a fluid guard an immediate mode carries: a guard on
+    # a mode that fires in zero time is a sliding mode on the guard surface,
+    # which a mean-field drift has no value for.
+    from ....api.sn.fluid_places import sn_fluid_refusal
+    ok, reason = sn_fluid_refusal(sn)
+    if ok:
+        ok, reason = _fluid_immediate(sn)
+    if not ok:
+        return False, reason
+
     # options.config.hide_immediate is NOT consulted here. It is on by default,
     # and this route never builds the event set the elimination acts on: it
     # carries immediate firings as algebraic unknowns instead, which is the
     # stronger treatment. ``fluid_hide_immediate`` answers False for a Petri net
     # for that reason, so the flag reaches nothing here and refusing on it would
     # refuse EVERY stochastic Petri net.
+    return True, ''
+
+
+def _fluid_immediate(sn):
+    """A guard on an immediate mode fires it the instant the level crosses, which
+    is a sliding mode on the guard surface that a mean-field drift has no value
+    for; the PDMP simulator of SolverSSA does answer it."""
+    for ind in range(int(sn.nnodes)):
+        if int(sn.nodetype[ind]) != int(NodeType.TRANSITION):
+            continue
+        tp = sn.nodeparam[ind]
+        gd = getattr(tp, 'fluidguard', None)
+        if gd is None:
+            continue
+        for m in range(int(tp.nmodes)):
+            if m < len(gd) and np.asarray(gd[m]).size > 0 and _mode_timing(tp, m) == 'IMMEDIATE':
+                return False, ('immediate mode %s of transition %s carries a fluid guard, which fires it on '
+                               'the guard surface itself: a sliding mode the mean-field drift has no value for; '
+                               'use SolverSSA' % (_mode_name(tp, m), sn.nodenames[ind]))
     return True, ''
 
 
@@ -1173,6 +1471,7 @@ def sigma_of(terms, A, r, clampT):
     from .minnormal import fluid_lyapunov
     idx = terms.cov_idx
     Dc = terms.D[np.ix_(idx, terms.stoch_col)]
+    Df = terms.D[np.ix_(idx, terms.flow_col)]
     Am = A[np.ix_(idx, idx)]
     if clampT is not None:
         # BOTH the jump directions and the generator are reduced: reducing Dc
@@ -1180,12 +1479,33 @@ def sigma_of(terms, A, r, clampT):
         # component on it, which is not the reduced dynamics when the reduction
         # is oblique.
         Dc = clampT @ Dc
+        Df = clampT @ Df
         Am = clampT @ Am
     Q = Dc @ np.diag(r[terms.stoch_col]) @ Dc.T
-    Sc = fluid_lyapunov(Am, Q, Dc)
+    # A FLUID LEVEL FLUCTUATES THROUGH THE DRIFT, NOT THROUGH A JUMP OF ITS OWN: its
+    # flows carry no noise, so range(Dc) alone would leave the level out of the
+    # reachable subspace and report it as deterministic. The flow directions are
+    # added to the basis, which is where the marking's fluctuation is carried to.
+    Sc = fluid_lyapunov(Am, Q, np.hstack([Dc, Df]))
     Sigma = np.zeros((terms.nstate, terms.nstate))
     Sigma[np.ix_(idx, idx)] = Sc
     return Sigma
+
+
+def _gains(con, active, zeta, n):
+    """The multipliers the binding rows put on the two legs of the drift. A
+    capacity row throttles the DEPOSIT leg of the coordinates it covers, an
+    empty-level row the WITHDRAWAL leg, each by the fraction zeta that keeps its
+    place on the bound."""
+    gP = np.ones(n)
+    gN = np.ones(n)
+    for k, c in enumerate(np.asarray(active, dtype=int).ravel()):
+        cov = con.cover[c, :]
+        if con.lower[c]:
+            gN[cov] *= zeta[k]
+        else:
+            gP[cov] *= zeta[k]
+    return gP, gN
 
 
 def _residual(u, ctx, quiet=True):
@@ -1202,11 +1522,10 @@ def _residual(u, ctx, quiet=True):
     th = theta(terms, x, s2)
     r, _ = rates(terms, x, s2, phi, mu, th)
 
-    # the deposit gate of every binding capacity, as a product of fractions
-    gain = np.ones(n)
-    for k, c in enumerate(ctx.active):
-        gain[ctx.con.cover[c, :]] *= zeta[k]
-    drift = ctx.Dn @ r + gain * (ctx.Dp @ r)
+    # the deposit gate of every binding capacity, and the withdrawal gate of every
+    # binding empty level, as products of fractions
+    gP, gN = _gains(ctx.con, ctx.active, zeta, n)
+    drift = gN * (ctx.Dn @ r) + gP * (ctx.Dp @ r)
 
     try:
         A, _ = jacobian(terms, x, s2, phi, th)
@@ -1320,7 +1639,8 @@ def _seed_drift(terms, x, lam):
     both are confined to the seed.
     """
     x = np.maximum(0.0, x)
-    th = theta(terms, x, np.zeros(max(terms.npair, 1)))
+    # The inhibitor gate is smoothed here (see theta): a hard step chatters.
+    th = theta(terms, x, np.zeros(max(terms.npair, 1)), COARSE_TOL)
     phi = np.zeros(len(terms.imm_idx))
     for k, j in enumerate(terms.imm_idx):
         phi[k] = lam * terms.modes[j].weight * th.theta[j]
@@ -1328,7 +1648,23 @@ def _seed_drift(terms, x, lam):
     for q, j in enumerate(terms.latch_mode):
         mu[q] = lam * (th.theta[j] - float(np.sum(x[terms.modes[j].zblk])))
     r, _ = rates(terms, x, None, phi, mu, th)
-    return terms.D @ r
+    d = terms.D @ r
+    # A fluid level stops at its bounds: the flow that would carry it past the
+    # empty level or the capacity is the part the binding multiplier would cut.
+    # The cut is RAMPED over a layer of width w at each bound rather than applied
+    # as a step: a fluid drain runs at full rate down to zero, so the step is a
+    # corner in the drift that LSODA cannot step past (it stalls on it), while the
+    # ramp is a fast linear decay onto the bound that it integrates cheaply. The
+    # seed only has to land in the basin, so the layer costs nothing in the answer.
+    for q in range(terms.nf):
+        slot = terms.fluid_slot[q]
+        cap = terms.fluid_cap[q]
+        w = COARSE_TOL * max(1.0, terms.fluid_init[q], cap if np.isfinite(cap) else 0.0)
+        if d[slot] < 0:
+            d[slot] *= min(1.0, max(0.0, x[slot]) / w)
+        elif d[slot] > 0 and np.isfinite(cap):
+            d[slot] *= min(1.0, max(0.0, cap - x[slot]) / w)
+    return d
 
 
 def seed(terms, options=None):
@@ -1345,13 +1681,16 @@ def seed(terms, options=None):
     rmax = 0.0
     for j in terms.timed_idx:
         rmax = max(rmax, float(np.sum(terms.modes[j].d1)))
-    for e in np.flatnonzero(terms.ev_kind == 3):
+    for e in np.flatnonzero((terms.ev_kind == 3) | (terms.ev_kind == 6)):
         rmax = max(rmax, float(terms.rate_base[e]))
     if not (rmax > 0):
         rmax = 1.0
     lam = min(1e8, 1e4 * rmax)
 
-    mass = float(np.sum(terms.x0[:terms.nm]))
+    # A fluid level has to reach its bound or its balance within the horizon too,
+    # so its initial level and any finite capacity count as mass of the same units.
+    mass = (float(np.sum(terms.x0[:terms.nm])) + float(np.sum(terms.fluid_init))
+            + float(np.sum(terms.fluid_cap[np.isfinite(terms.fluid_cap)])))
     T = 50.0 * (mass + 1.0) / rmax
     t = np.array([0.0])
     xt = terms.x0.reshape(1, -1)
@@ -1377,10 +1716,45 @@ def seed_flows(terms, xt, lam):
     if ni == 0:
         return phit
     for a in range(nt):
-        th = theta(terms, xt[a], np.zeros(max(terms.npair, 1)))
+        th = theta(terms, xt[a], np.zeros(max(terms.npair, 1)), COARSE_TOL)
         for k, j in enumerate(terms.imm_idx):
             phit[a, k] = lam * terms.modes[j].weight * th.theta[j]
     return phit
+
+
+def mldivide(A, b):
+    """MATLAB's ``A\\b``, which the collapse is defined by.
+
+    A square system is an LU solve with partial pivoting; an exactly singular one
+    returns None, the non-finite answer the caller falls back on. A rectangular
+    system takes the BASIC solution of a column-pivoted QR (LAPACK xGEQP3, as
+    MATLAB does): with two immediate modes draining one place it routes the whole
+    mass down the first, where a minimum-norm solve (``lstsq``) would split it.
+    """
+    import scipy.linalg as sla
+    A = np.atleast_2d(np.asarray(A, dtype=float))
+    b = np.asarray(b, dtype=float).ravel()
+    m, n = A.shape
+    if m == n:
+        try:
+            lu, piv = sla.lu_factor(A, check_finite=False)
+        except (sla.LinAlgError, ValueError):
+            return None
+        if np.any(np.diag(lu) == 0.0):
+            return None
+        return sla.lu_solve((lu, piv), b, check_finite=False)
+    Q, R, perm = sla.qr(A, mode='economic', pivoting=True, check_finite=False)
+    kmax = min(m, n)
+    d = np.abs(np.diag(R))
+    tol = max(m, n) * np.finfo(float).eps * (d[0] if kmax > 0 else 0.0)
+    rank = int(np.sum(d > tol))
+    z = np.zeros(n)
+    if rank > 0:
+        qtb = Q[:, :rank].T @ b
+        z[:rank] = sla.solve_triangular(R[:rank, :rank], qtb, check_finite=False)
+    x = np.zeros(n)
+    x[perm] = z
+    return x
 
 
 def collapse(terms, imm, x0):
@@ -1397,8 +1771,8 @@ def collapse(terms, imm, x0):
     for a, k in enumerate(act):
         Cimm[:, a] = terms.modes[terms.imm_idx[k]].cvec
     b = -x0[pins]
-    s = np.linalg.lstsq(Cimm[pins, :], b, rcond=None)[0]
-    if not np.all(np.isfinite(s)):
+    s = mldivide(Cimm[pins, :], b)
+    if s is None or not np.all(np.isfinite(s)):
         return x
     s = np.maximum(0.0, s)
     x = x0 + Cimm @ s
@@ -1413,7 +1787,7 @@ def collapse(terms, imm, x0):
 
 
 # --------------------------------------------------------------- the metrics
-def metrics(terms, x, r, M, K):
+def metrics(terms, x, r, M, K, gN=None, fl=None):
     """The station table, in the conventions the exact SPN engines report.
 
     A PLACE IS AN INF STATION: its queue length is its mean token count and its
@@ -1422,6 +1796,13 @@ def metrics(terms, x, r, M, K):
     multiplicity -- SolverCTMC's convention, and the one Little's law needs.
     SolverSSA's NRM sums the UNWEIGHTED propensity, so the two disagree wherever
     an input arc has multiplicity above one; the exact engine is the reference.
+
+    A FLUID PLACE reports its level in the first class column: QN is the mean
+    level (the reflected-diffusion one under fluid_boundary='diffusion'), UN the
+    fraction of a finite capacity it fills (the level itself when unbounded), and
+    TN the rate at which fluid LEAVES it, flows out plus negative impulses, gated
+    at the empty level, so that RN = QN/TN is the mean time a unit of fluid
+    spends in the place by Little's law.
     """
     QN = np.zeros((M, K)); UN = np.zeros((M, K))
     RN = np.zeros((M, K)); TN = np.zeros((M, K))
@@ -1437,6 +1818,18 @@ def metrics(terms, x, r, M, K):
     # TN is zero only to the integrator's accuracy; see minnormal.py.
     nz = TN > GlobalConstants.Zero
     RN[nz] = QN[nz] / TN[nz]
+    if terms.nf:
+        if gN is None:
+            gN = np.ones(terms.nstate)
+        Dn = np.minimum(terms.D, 0.0)
+        for q in range(terms.nf):
+            ist = terms.fluid_station[q]
+            slot = terms.fluid_slot[q]
+            lev = float(fl['level'][q]) if fl is not None else float(x[slot])
+            QN[ist, 0] = lev
+            UN[ist, 0] = lev / terms.fluid_cap[q] if np.isfinite(terms.fluid_cap[q]) else lev
+            TN[ist, 0] = -gN[slot] * float(Dn[slot, :] @ r)
+            RN[ist, 0] = QN[ist, 0] / TN[ist, 0] if TN[ist, 0] > 0 else 0.0
     return QN, UN, RN, TN
 
 
@@ -1459,14 +1852,38 @@ def metrics_t(terms, xt, s2, phit, M, K):
         TNt[ist][k] = TNt[ist][k] + Rt[:, np.asarray(e, dtype=int)] @ w
     for (ist, k), e in terms.producers.items():
         TNt[ist][k] = TNt[ist][k] + Rt[:, np.asarray(e, dtype=int)].sum(axis=1)
+    # Along a trajectory the empty-level gate is read off the level itself: at an
+    # empty place the outflow is cut to the inflow, which is the value the binding
+    # multiplier takes at that instant.
+    if terms.nf:
+        Dn = np.minimum(terms.D, 0.0)
+        Dp = np.maximum(terms.D, 0.0)
+        for q in range(terms.nf):
+            ist = terms.fluid_station[q]
+            slot = terms.fluid_slot[q]
+            lev = xt[:, slot].copy()
+            QNt[ist][0] = lev
+            UNt[ist][0] = lev / terms.fluid_cap[q] if np.isfinite(terms.fluid_cap[q]) else lev.copy()
+            out = -(Rt @ Dn[slot, :])
+            inn = Rt @ Dp[slot, :]
+            empty = lev <= COARSE_TOL * max(1.0, float(np.max(np.abs(lev))) if lev.size else 1.0)
+            out[empty] = np.minimum(out[empty], inn[empty])
+            TNt[ist][0] = out
     return QNt, UNt, TNt
 
 
-def qvar(terms, Sigma, M, K):
-    """The variance of each station-class token count."""
+def qvar(terms, Sigma, M, K, fl=None):
+    """The variance of each station-class token count, and of each fluid level in
+    its first class column."""
     QVar = np.zeros((M, K))
     for s in range(terms.nm):
         QVar[terms.coord_station[s], terms.coord_class[s]] = max(0.0, Sigma[s, s])
+    for q in range(terms.nf):
+        if fl is not None:
+            QVar[terms.fluid_station[q], 0] = float(fl['levelVar'][q])
+        else:
+            slot = terms.fluid_slot[q]
+            QVar[terms.fluid_station[q], 0] = max(0.0, Sigma[slot, slot])
     return QVar
 
 
@@ -1497,6 +1914,156 @@ def report(terms, cons, con, imm, active, x, r, phi, zeta, Sigma):
     rep['pinned'] = np.asarray(imm.pins, dtype=int)
     rep['Sigma'] = Sigma
     return rep
+
+
+def _config_value(options, key):
+    """options.config.<key>, whether config is a dict or an attribute bag; None when unset."""
+    cfg = getattr(options, 'config', None) if options is not None else None
+    if cfg is None:
+        return None
+    if isinstance(cfg, dict):
+        return cfg.get(key, None)
+    return getattr(cfg, key, None)
+
+
+def _fluid_seed_active(terms, con, x, lam):
+    """The bound rows of the fluid places that the seed ended on, and the refusals
+    of the two passive levels no fixed point describes.
+
+    A level that NOTHING READS (no guard, no fluid rate dependence) has a drift
+    column of zeros, so the algebraic solve cannot place it: it sits on a bound
+    when its drift points out of the interval, and otherwise it has no stationary
+    value at all -- it grows without limit under a positive drift and an infinite
+    capacity, and it wanders with no restoring force under a zero drift in the
+    interior. Both are refused by name rather than answered with the seed's end.
+    """
+    active = []
+    if terms.nf == 0:
+        return active
+    d = _seed_drift(terms, x, lam)
+    dfree = d.copy()
+    xp = np.maximum(0.0, x)
+    th = theta(terms, xp, np.zeros(max(terms.npair, 1)), COARSE_TOL)
+    r, _ = rates(terms, xp, None, np.zeros(len(terms.imm_idx)), np.zeros(len(terms.latch_mode)), th)
+    dfree[terms.fluid_slot] = terms.D[terms.fluid_slot, :] @ r
+    read = np.zeros(terms.nf, dtype=bool)
+    for md in terms.modes:
+        rd = set(md.guard_slot) | set(md.fdep_slot)
+        read |= np.array([int(sl) in rd for sl in terms.fluid_slot], dtype=bool)
+    rbmax = float(np.max(np.abs(terms.rate_base))) if terms.rate_base.size else 0.0
+    for q in range(terms.nf):
+        slot = terms.fluid_slot[q]
+        cap = terms.fluid_cap[q]
+        scale = max(1.0, abs(dfree[slot]), rbmax)
+        tolx = COARSE_TOL * max(1.0, min(cap, max(abs(x[slot]), 1.0)))
+        told = COARSE_TOL * scale
+        name = terms.fluid_name[q]
+        rows = np.flatnonzero(con.fluid & con.cover[:, slot])
+        if x[slot] <= tolx and dfree[slot] <= told:
+            active.append(int(rows[con.lower[rows]][0]))
+        elif np.isfinite(cap) and x[slot] >= cap - tolx and dfree[slot] >= -told:
+            active.append(int(rows[~con.lower[rows]][0]))
+        elif not read[q]:
+            if not np.isfinite(cap) and dfree[slot] > told:
+                raise ValueError(
+                    'Fluid place %s has a positive mean drift (%g) and no capacity, so its level grows without '
+                    'bound and has no steady state. Give it a capacity with set_fluid_capacity.'
+                    % (name, dfree[slot]))
+            elif abs(dfree[slot]) <= told:
+                raise ValueError(
+                    'Fluid place %s has a zero mean drift and nothing reads its level, so its stationary level '
+                    'is undetermined (the level is null recurrent).' % name)
+    return active
+
+
+def _fluid_levels(terms, ctx, x, s2, phi, r, zeta, Sigma, options):
+    """The reported level of every fluid place.
+
+    Under 'reflect' (the default) it is the fixed point: a level on a bound is the
+    bound. Under 'diffusion' a level on a bound is replaced by the stationary mean
+    of a Brownian motion reflected on [0, B], with the drift mu the level would
+    have without the bound and the variance rate sigma2 of its net inflow. The
+    inflow fluctuates through its impulses (the jumps delta) and through the
+    marking that drives its flows (gradient g), and the long-run variance rate of
+    that integrated linear-noise process is
+
+        sigma2 = (delta - g W) diag(r) (delta - g W)',   W = V (V' A V)^-1 V' Dc
+
+    on the span V of the stochastic jumps Dc of the marking. With
+    kappa = 2 mu / sigma2 the reflected law is exponential on [0, B]:
+
+        E = B / (1 - exp(-kappa B)) - 1/kappa
+        Var = 1/kappa^2 - B^2 / (4 sinh^2(kappa B / 2))
+
+    and E = -1/kappa, Var = 1/kappa^2 when B = Inf.
+    """
+    from scipy.linalg import orth
+    mode = 'reflect'
+    v = _config_value(options, 'fluid_boundary')
+    if v is not None and str(v) != '':
+        mode = str(v).lower()
+    if mode not in ('reflect', 'diffusion'):
+        raise LineInputError("options.config.fluid_boundary must be 'reflect' or 'diffusion', got '%s'." % mode,
+                             error_id='LINE:input:ConfigInvalid')
+    nf = terms.nf
+    fl = {'names': list(terms.fluid_name), 'level': np.zeros(nf), 'levelVar': np.zeros(nf),
+          'drift': np.zeros(nf), 'sigma2': np.zeros(nf), 'bound': np.zeros(nf), 'boundary': mode}
+    if nf == 0:
+        return fl
+    con = ctx.con
+    for q in range(nf):
+        slot = terms.fluid_slot[q]
+        fl['level'][q] = x[slot]
+        fl['levelVar'][q] = max(0.0, Sigma[slot, slot])
+        fl['drift'][q] = float(terms.D[slot, :] @ r)
+        for c in ctx.active:
+            if con.fluid[c] and con.cover[c, slot]:
+                fl['bound'][q] = 1.0 - 2.0 * float(con.lower[c])
+    if mode != 'diffusion' or not np.any(fl['bound'] != 0):
+        return fl
+
+    # the marking that drives the flows, reduced as the covariance is, but with
+    # the fluid bounds left out: they are what the refinement replaces
+    th = theta(terms, x, s2)
+    A, _ = jacobian(terms, x, s2, phi, th)
+    tokact = [int(c) for c in ctx.active if not con.fluid[c]]
+    T = clamp_tangent(terms, ctx.imm, con, tokact, th)
+    if T is None:
+        T = np.eye(terms.cov_idx.size)
+    tok = np.setdiff1d(terms.cov_idx, terms.fluid_slot)
+    Ttok = T[np.ix_(tok, tok)]
+    Dc = Ttok @ terms.D[np.ix_(tok, terms.stoch_col)]
+    Ar = Ttok @ A[np.ix_(tok, tok)]
+    V = orth(Dc) if Dc.size else np.zeros((tok.size, 0))
+    rs = r[terms.stoch_col]
+    for q in np.flatnonzero(fl['bound'] != 0):
+        slot = terms.fluid_slot[q]
+        delta = terms.D[slot, terms.stoch_col]
+        if V.size == 0:
+            h = delta
+        else:
+            g = A[slot, tok]
+            W = V @ np.linalg.solve(V.T @ Ar @ V, V.T @ Dc)
+            h = delta - g @ W
+        sig2 = float(h @ (rs * h))
+        fl['sigma2'][q] = sig2
+        mu = fl['drift'][q]
+        B = terms.fluid_cap[q]
+        if not (sig2 > GlobalConstants.Zero):
+            continue
+        kappa = 2.0 * mu / sig2
+        if not np.isfinite(B):
+            if kappa >= 0:
+                continue
+            fl['level'][q] = -1.0 / kappa
+            fl['levelVar'][q] = 1.0 / kappa ** 2
+        elif abs(kappa * B) < 1e-8:
+            fl['level'][q] = B / 2.0
+            fl['levelVar'][q] = B ** 2 / 12.0
+        else:
+            fl['level'][q] = B / (-np.expm1(-kappa * B)) - 1.0 / kappa
+            fl['levelVar'][q] = max(0.0, 1.0 / kappa ** 2 - B ** 2 / (4.0 * np.sinh(kappa * B / 2.0) ** 2))
+    return fl
 
 
 # ---------------------------------------------------------------- the driver
@@ -1563,7 +2130,11 @@ def solve_petri(sn, options=None):
         newton_max = max(newton_max, int(itmax))
 
     # -- steady state
-    active = []
+    # A FLUID BOUND IS READ OFF THE SEED. A level whose flows do not depend on it
+    # has a constant column of drift, so a Newton step cannot move it onto a
+    # bound; the seed has already run it there, and a bound it presses against is
+    # binding.
+    active = _fluid_seed_active(terms, con, x, seed_lam)
     phi = np.zeros(nimm)
     nlatch = len(terms.latch_mode)
     mu = np.zeros(nlatch)
@@ -1664,8 +2235,12 @@ def solve_petri(sn, options=None):
         t, xvec_t, phit, Sigmat, tvar, switches = transient(
             terms, cons, con, imm, active, options, x, s2, phi, zeta)
 
-    QN, UN, RN, TN = metrics(terms, x, r, M, K)
+    _, gN = _gains(con, active, zeta, n)
+    fl = _fluid_levels(terms, ctx, x, s2, phi, r, zeta, Sigma, options)
+    QN, UN, RN, TN = metrics(terms, x, r, M, K, gN, fl)
     QNt, UNt, TNt = metrics_t(terms, xvec_t, s2, phit, M, K)
+    rep = report(terms, cons, con, imm, active, x, r, phi, zeta, Sigma)
+    rep['fluid'] = fl
 
     out = {
         'QN': QN, 'UN': UN, 'RN': RN, 'TN': TN,
@@ -1674,8 +2249,8 @@ def solve_petri(sn, options=None):
         'runtime': time.time() - t0,
         'moments': {
             'Sigma': Sigma,
-            'petri': report(terms, cons, con, imm, active, x, r, phi, zeta, Sigma),
-            'QVar': qvar(terms, Sigma, M, K),
+            'petri': rep,
+            'QVar': qvar(terms, Sigma, M, K, fl),
             'method': 'dae',
             'resnorm': resnorm,
             'Sigmat': Sigmat,
@@ -1750,12 +2325,10 @@ def _dae_rhs(z, ctx, withcov, nc):
     phi = z[n:n + nimm]
     mu = z[n + nimm:n + nimm + nlatch]
     zeta = z[n + nimm + nlatch:n + nimm + nlatch + nact]
-    th = theta(terms, x, np.zeros(max(terms.npair, 1)))
+    th = theta(terms, x, np.zeros(max(terms.npair, 1)), 0.0, COARSE_TOL)
     r, _ = rates(terms, x, None, phi, mu, th)
-    gain = np.ones(n)
-    for k, c in enumerate(ctx.active):
-        gain[ctx.con.cover[c, :]] *= zeta[k]
-    drift = ctx.Dn @ r + gain * (ctx.Dp @ r)
+    gP, gN = _gains(ctx.con, ctx.active, zeta, n)
+    drift = gN * (ctx.Dn @ r) + gP * (ctx.Dp @ r)
 
     dz = drift.copy()
     for p in np.asarray(imm.pins, dtype=int).ravel():
@@ -1906,6 +2479,34 @@ def transient(terms, cons, con, imm, active, options, xss, s2ss, phiss, zetass):
             'stationary value.' % (nc * nc, maxcov * maxcov), RuntimeWarning)
 
     x0 = collapse(terms, imm, terms.x0)
+
+    # THE FLUID BOUNDS ARE RE-READ AT THE INITIAL LEVEL, not taken from the steady
+    # state: a buffer that is empty in the long run may start full, and a bound row
+    # the trajectory does not start on would pin the level to the wrong value. A
+    # bound the initial level sits on starts binding unthrottled; the event
+    # function releases it as soon as its multiplier asks for more than the full leg.
+    active = [int(c) for c in np.asarray(active, dtype=int).ravel()]
+    zetass = list(np.asarray(zetass, dtype=float).ravel())
+    keep = [k for k, c in enumerate(active) if not con.fluid[c]]
+    active = [active[k] for k in keep]
+    zetass = [zetass[k] for k in keep]
+    for q in range(terms.nf):
+        slot = terms.fluid_slot[q]
+        rows = np.flatnonzero(con.fluid & con.cover[:, slot])
+        if x0[slot] <= 0:
+            active.append(int(rows[con.lower[rows]][0]))
+            zetass.append(1.0)
+        elif x0[slot] >= terms.fluid_cap[q]:
+            active.append(int(rows[~con.lower[rows]][0]))
+            zetass.append(1.0)
+    zetass = np.asarray(zetass, dtype=float)
+
+    # THE REQUESTED INSTANTS (options.tranpoints) are added to RODAS's own steps from its interpolant, as the
+    # queueing DAE route does, so a reader interpolating the table there pays no step-size error.
+    req = getattr(options, 'tranpoints', None)
+    req = np.sort(np.asarray(req, dtype=float).ravel()) if req is not None and np.size(req) > 0 else np.empty(0)
+    jreq = [0]
+
     ts, xs, phis = [], [], []
     tvar, Sigmas, switches = [], [], []
     tcur = float(tspan[0])
@@ -1946,12 +2547,23 @@ def transient(terms, cons, con, imm, active, options, xss, s2ss, phiss, zetass):
         def mas(am, _d=diag):
             am[0, :] = _d
 
+        def emit_requested(xold, xend, dense):
+            # the requested instants this step passed, read off its interpolant
+            while jreq[0] < req.size and req[jreq[0]] < xend:
+                tq = float(req[jreq[0]])
+                if tq > xold and (not seg_t or tq > seg_t[-1]):
+                    seg_t.append(tq)
+                    seg_z.append(np.array([dense.value(i, tq) for i in range(nz)]))
+                jreq[0] += 1
+
         def solout(_nr, xold, xcur_, y, dense, _g=gprev, _ctx=ctx):
             yy = np.asarray(y, dtype=float)
             gcur = _event_values(yy, _ctx)
             cross = np.flatnonzero((_g > 0) & (gcur <= 0))
             _g[:] = gcur
             if cross.size == 0:
+                if _nr > 1:
+                    emit_requested(float(xold), float(xcur_), dense)
                 seg_t.append(float(xcur_))
                 seg_z.append(yy.copy())
                 return 0
@@ -1972,6 +2584,7 @@ def transient(terms, cons, con, imm, active, options, xss, s2ss, phiss, zetass):
             hit['c'] = cbest
             hit['t'] = hi
             hit['z'] = np.array([dense.value(i, hi) for i in range(nz)])
+            emit_requested(float(xold), float(hi), dense)
             seg_t.append(float(hi))
             seg_z.append(hit['z'].copy())
             return -1
@@ -1984,8 +2597,8 @@ def transient(terms, cons, con, imm, active, options, xss, s2ss, phiss, zetass):
                         mas=mas, imas=1, mlmas=0, mumas=0,
                         solout=solout, iout=1)
             if res.idid != 1 and hit['c'] < 0:
-                raise RuntimeError('RODAS returned idid=%d' % res.idid)
-        except Exception as exc:
+                raise LineNumericalError('RODAS returned idid=%d' % res.idid, error_id='LINE:numerical:Integration')
+        except Exception as exc:  # noqa: BLE001 - reported via warnings, steady state reported instead
             warnings.warn('The transient DAE failed (%s); reporting the steady state instead.' % exc,
                           RuntimeWarning)
             break

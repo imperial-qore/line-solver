@@ -4,6 +4,8 @@
  */
 package jline.solvers.mva.handlers;
 
+import jline.io.LineUnsupportedException;
+import jline.io.ErrorId;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -28,7 +30,10 @@ import jline.util.matrix.Matrix;
 public final class Solver_qna {
     private Solver_qna() {}
 
-    public static MVAResult solver_qna(NetworkStruct sn, SolverOptions options) {
+    public static MVAResult solver_qna(NetworkStruct sn, SolverOptions callerOptions) {
+        // The fixed space_max is this method's own, set on a copy as MATLAB's value semantics give,
+        // so it neither leaks into the caller's options nor survives into the next solve
+        final SolverOptions options = callerOptions.copy();
         SolverOptions.Config config = options.config;
         config.space_max = 1;
 
@@ -66,7 +71,7 @@ public final class Solver_qna {
 
         for (int i = 0; i < sn.njobs.length(); i++) {
             if (Double.isFinite(sn.njobs.get(i))) {
-                throw new RuntimeException("QNA does not support closed classes.");
+                throw new LineUnsupportedException(ErrorId.unsupported("ClosedClass"), "QNA does not support closed classes.");
             }
         }
 
@@ -254,7 +259,7 @@ public final class Solver_qna {
                     }
                 } else {
                     if (sn.nodetype.get(ind) == NodeType.Fork) {
-                        throw new RuntimeException("Fork nodes not supported yet by QNA solver.");
+                        throw new LineUnsupportedException(ErrorId.unsupported("Fork"), "Fork nodes not supported yet by QNA solver.");
                     }
                 }
             }

@@ -33,6 +33,12 @@ else
 end
 doc.getDocumentElement().normalize();
 validateInputModel(doc);
+% The model name is the <lqn-model name="..."> that writeXML records; the file
+% path is only the fallback for a document that carries none (as in Python)
+lqnName = char(doc.getDocumentElement().getAttribute('name'));
+if ~isempty(lqnName)
+    myLN.setName(lqnName);
+end
 if verbose > 0
     line_printf(['Parsing LQN file: ',filename]);
     line_printf(['Root element :',char(doc.getDocumentElement().getNodeName())]);
@@ -246,6 +252,9 @@ for i = 0:procList.getLength()-1
                     phase = str2double(char(actElement.getAttribute('phase')));
                     name{phase} = char(actElement.getAttribute('name'));
                     hostDemandMean = str2double(char(actElement.getAttribute('host-demand-mean')));
+                    if ~actElement.hasAttribute('host-demand-mean') % absent is 0, as in the JAR and C++ readers, not NaN
+                        hostDemandMean = 0.0;
+                    end
                     hostDemandSCV = str2double(char(actElement.getAttribute('host-demand-cvsq')));
                     if isnan(hostDemandSCV)
                         hostDemandSCV = 1.0;
@@ -371,6 +380,9 @@ for i = 0:procList.getLength()-1
                 if strcmp(char(actElement.getParentNode().getNodeName()),'task-activities')
                     name = char(actElement.getAttribute('name'));
                     hostDemandMean = str2double(char(actElement.getAttribute('host-demand-mean')));
+                    if ~actElement.hasAttribute('host-demand-mean') % absent is 0, as in the JAR and C++ readers, not NaN
+                        hostDemandMean = 0.0;
+                    end
                     hostDemandSCV = str2double(char(actElement.getAttribute('host-demand-cvsq')));
                     if isnan(hostDemandSCV)
                         hostDemandSCV = 1.0;

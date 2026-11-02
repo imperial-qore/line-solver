@@ -71,7 +71,7 @@ McubBounds<T> pfqn_mcub(const Matrix<T>& L, const std::vector<T>& N, const std::
         }
         const T zr = Z.empty() ? zero : Z[s];
         const T den = T(R0 + zr + T(Ntot - one) * Lb);
-        if (den == zero) throw NumericError("pfqn_mcub: zero cycle time in the balanced job bound");
+        if (den == zero) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_mcub: zero cycle time in the balanced job bound");
         r.Xlb[s] = T(N[s] / den);
     }
 

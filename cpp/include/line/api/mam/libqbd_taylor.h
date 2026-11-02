@@ -261,7 +261,7 @@ TaylorSeriesResult<T> taylor_series_adaptive(const LibQbdProcess<T>& proc,
     if (proc.empty()) throw InputError("taylor_series_adaptive: the generator is empty");
     const double min_elem = -num_traits<T>::to_double(proc.min_element());
     if (!(min_elem > 0.0))
-        throw NumericError("taylor_series_adaptive: the generator has no negative diagonal");
+        throw NumericError(ErrorKind{"Degenerate"}, "taylor_series_adaptive: the generator has no negative diagonal");
     const unsigned max_degree = 177u;  // libQBD's get_max_factor() for double
 
     TaylorSeriesResult<T> out;

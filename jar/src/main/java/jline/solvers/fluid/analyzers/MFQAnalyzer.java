@@ -1,5 +1,7 @@
 package jline.solvers.fluid.analyzers;
 
+import jline.io.LineUnsupportedException;
+import jline.io.ErrorId;
 import jline.GlobalConstants;
 import jline.lang.NetworkStruct;
 import jline.lang.constant.NodeType;
@@ -12,6 +14,10 @@ import jline.util.matrix.MatrixCell;
 
 /**
  * MFQ (Markovian Fluid Queue) analyzer for single-queue open systems.
+ *
+ * <p>Work flows in at the rate of the current arrival phase and drains at the rate of the current service
+ * phase. The fluid moments are exact, but approximate the discrete queue unless arrivals and service are
+ * exponential (H2/M/1, SCV 64, rho=0.5: 7.16 against the exact 10.16).
  */
 public class MFQAnalyzer implements FluidAnalyzer {
     private Matrix xvecIt;
@@ -29,7 +35,7 @@ public class MFQAnalyzer implements FluidAnalyzer {
 
         TopologyInfo topologyInfo = validateTopology(sn);
         if (!topologyInfo.isValid) {
-            throw new RuntimeException("MFQ requires single-queue topology: " + topologyInfo.errorMsg);
+            throw new LineUnsupportedException(ErrorId.unsupported("Structure"), "MFQ requires single-queue topology: " + topologyInfo.errorMsg);
         }
         int sourceStation = topologyInfo.sourceStation;
         int queueStation = topologyInfo.queueStation;
@@ -64,8 +70,9 @@ public class MFQAnalyzer implements FluidAnalyzer {
      * @return the topology error, or null when MFQ applies
      */
     public static String mfqNotApplicableReason(NetworkStruct sn) {
-        TopologyInfo info = new MFQAnalyzer().validateTopology(sn);
-        return info.isValid ? null : info.errorMsg;
+        // one predicate with SolverFluid.resolveMethod: see FluidMfqAdmits
+        jline.solvers.fluid.FluidMfqAdmits.Verdict v = jline.solvers.fluid.FluidMfqAdmits.admits(sn);
+        return v.ok ? null : v.reason;
     }
 
     private TopologyInfo validateTopology(NetworkStruct sn) {

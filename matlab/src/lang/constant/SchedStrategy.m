@@ -75,7 +75,7 @@ classdef (Sealed) SchedStrategy
         SRPTPRIO = 29;
         EDD      = 30;  % Earliest Due Date (non-preemptive)
         EDF      = 31;  % Earliest Deadline First (preemptive)
-        LPS      = 32;  % Least Progress Scheduling
+        LPS      = 32;  % Limited Processor Sharing
         PSJF     = 33;  % Preemptive Shortest Job First (priority by original size)
         FB       = 34;  % Feedback / Least Attained Service (priority by age)
         LAS      = 34;  % Alias for FB (Least Attained Service)
@@ -223,7 +223,8 @@ classdef (Sealed) SchedStrategy
                     type = SchedStrategy.FCFSPI;
                 case 'lcfs'
                     type = SchedStrategy.LCFS;
-                case 'siro'
+                case {'siro','rand'}
+                    % LQNS spells random order 'rand' (SCHEDULE_RAND), as the JAR and Python read it
                     type = SchedStrategy.SIRO;
                 case 'sjf'
                     type = SchedStrategy.SJF;

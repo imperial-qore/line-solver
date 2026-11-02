@@ -51,7 +51,7 @@ Map<T> aph_from_2moments(const T& e1, const T& e2) {
     const T cv2 = T(T(e2 / T(e1 * e1)) - one);
     const double cv2d = num_traits<T>::to_double(cv2);
     if (!(cv2d > 0.0))
-        throw NumericError(
+        throw NumericError(ErrorKind{"Degenerate"},
             "APHFrom2Moments: the moment pair implies a non-positive squared coefficient of "
             "variation (" + std::to_string(cv2d) +
             "), for which the reference's order ceil(1/cv2) is not a positive integer");

@@ -181,7 +181,7 @@ PropfairResult<T> pfqn_propfair(const Matrix<T>& L, const std::vector<T>& N,
     res.Xasy = X;
     T lG = zero;
     for (std::size_t r = 0; r < R; ++r) {
-        if (X[r] <= zero) throw NumericError("pfqn_propfair: non-positive asymptotic throughput");
+        if (X[r] <= zero) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_propfair: non-positive asymptotic throughput");
         lG += T(N[r] - X[r] * Zv[r]) * log(T(one / X[r]));
         lG -= detail::num_factln<T>(T(X[r] * Zv[r]));
     }

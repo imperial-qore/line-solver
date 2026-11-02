@@ -32,6 +32,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
 import numpy as np
+from line_solver.api.io.errors import LineNumericalError, LineNumericalValueError
 
 __all__ = ['pfqn_nre', 'pfqn_nre_full', 'PfqnNreResult']
 
@@ -231,8 +232,8 @@ def pfqn_nre_full(L: np.ndarray, N: np.ndarray, Z: Optional[np.ndarray] = None,
             Sigma[a, b] = second_diff(a, b)
     Sigma = (Sigma + Sigma.T) / 2
     if np.min(np.linalg.eigvalsh(Sigma)) <= 0:
-        raise ValueError("pfqn_nre: the tilted covariance is singular, "
-                         "a class has no demand at any station.")
+        raise LineNumericalValueError("pfqn_nre: the tilted covariance is singular, "
+                         "a class has no demand at any station.", error_id='LINE:numerical:Singular')
 
     k3 = np.zeros((d, d, d))
     for a in range(d):

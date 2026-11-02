@@ -285,7 +285,7 @@ std::vector<T> qbd_depproc_jointmom(const Map<T>& arrival, const Map<T>& service
     for (std::size_t j = 0; j < m; ++j) v0[j] = pi(0, j);
 
     const T lambdaS = map_lambda(service);
-    if (lambdaS == zero) throw NumericError("qbd_depproc_jointmom: zero service rate");
+    if (lambdaS == zero) throw NumericError(ErrorKind{"Degenerate"}, "qbd_depproc_jointmom: zero service rate");
     const T inv = num_traits<T>::from_int(1) / lambdaS;
 
     const std::vector<T> v0R = vecmul(v0, p.R);
@@ -307,7 +307,7 @@ std::vector<T> qbd_depproc_jointmom(const Map<T>& arrival, const Map<T>& service
     }
     T zs = zero;
     for (const T& v : z) zs += v;
-    if (zs == zero) throw NumericError("qbd_depproc_jointmom: degenerate initial vector");
+    if (zs == zero) throw NumericError(ErrorKind{"Degenerate"}, "qbd_depproc_jointmom: degenerate initial vector");
     for (T& v : z) v /= zs;
 
     Matrix<T> M0(3 * m, 3 * m, zero), M1(3 * m, 3 * m, zero);

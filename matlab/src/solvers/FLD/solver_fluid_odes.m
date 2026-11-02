@@ -141,10 +141,7 @@ switch options.method
             % InfRate, would silently vanish and the station would stop
             % balancing against its neighbours. Their total rate is exactly what
             % Emap carries: the composed event that replaced the inflow stands
-            % for the original completion too. The JAR, python and C++ ports all
-            % added this back; the reference did not until 2026-09-13, and on the
-            % T3 layer of test_LQN_13 reported a third of the task's throughput
-            % (only the completions through the timed phases) under 'closing'.
+            % for the original completion too, as in the JAR, python and C++.
             imm_tput = local_immediate_tput(M, K, q_indices, Kic, eventIdx0, n_dep, state_map, Emap);
         end
 

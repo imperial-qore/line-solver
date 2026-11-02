@@ -11,6 +11,8 @@ import java.util.List;
 import jline.lang.StateDepRouting;
 import jline.util.matrix.Matrix;
 
+import jline.io.ErrorId;
+import jline.io.LineNumericalException;
 /**
  * Product-form state-dependent routing of Krzesinski (1987), "Multiclass
  * Queueing Networks with State-Dependent Routing", Performance Evaluation
@@ -1093,7 +1095,7 @@ public class Pfqn_sdr {
                 }
             }
             if (Math.abs(A[piv][col]) < 1e-14) {
-                throw new RuntimeException("Singular system while solving the SDR traffic equations.");
+                throw new LineNumericalException(ErrorId.numerical("Singular"), "Singular system while solving the SDR traffic equations.");
             }
             double[] tmp = A[col];
             A[col] = A[piv];

@@ -51,6 +51,8 @@ node = nodes{1};
         switch me.identifier
             case 'MATLAB:catenate:dimensionMismatch'
                 error('Sampled metrics have different number of samples, use interpolate() before starting this estimation algorithm.');
+            otherwise
+                rethrow(me);
         end
     end
 
@@ -68,12 +70,12 @@ node = nodes{1};
         x0 = [];
     end
 
-    [estVal] = ekf_data(avgU, avgR, avgA, node.getNumberOfServers(), self.options.iter_max, self.model, node, solverType, x0);
+    [estVal] = ekf_data(avgU, avgR, avgA, node.getNumberOfServers(), self.options.iter_max, self.model, node, solverType, x0, self.getEvalStruct(node));
     estVal = estVal(:)';
 end
 
 % ekf procedure based on the common data format
-function [demEst] = ekf_data(cpuUtil, rAvgTimes, avgArvR, numServers, ITERMAX, model, node, solverType, x0)
+function [demEst] = ekf_data(cpuUtil, rAvgTimes, avgArvR, numServers, ITERMAX, model, node, solverType, x0, sn)
     a = isnan(cpuUtil);
     if sum(a) > 0
         disp('NaN values found for CPU Utilization. Removing NaN values.');
@@ -90,8 +92,6 @@ function [demEst] = ekf_data(cpuUtil, rAvgTimes, avgArvR, numServers, ITERMAX, m
         avgArvR = avgArvR(a == 0,:);
     end
 
-    %% number of resources
-    M = 1;
     %% number of classes
     R = size(rAvgTimes,2);
 
@@ -99,8 +99,14 @@ function [demEst] = ekf_data(cpuUtil, rAvgTimes, avgArvR, numServers, ITERMAX, m
     % x(r) is the mean service demand of class r (visits are assumed unitary)
     if nargin >= 9 && ~isempty(x0)
         x = x0(:);
+        if numel(x) ~= R || any(~(x > 0))
+            error('ParamEstimator.ekf: x0 must contain one positive demand per class.');
+        end
     else
-        x = rand(R,1).*max(rAvgTimes); % randomize service demand in [0,max(avgRTime)] for each class
+        rMax = max(rAvgTimes,[],1)';
+        x = rand(R,1).*rMax; % randomize service demand in [0,max(avgRTime)] for each class
+        zeroStart = ~(x > 0);
+        x(zeroStart) = max(1e-9, 0.5*rMax(zeroStart));
     end
     p = diag(x.^2);
 
@@ -108,8 +114,7 @@ function [demEst] = ekf_data(cpuUtil, rAvgTimes, avgArvR, numServers, ITERMAX, m
     pCovNoise = eye(size(x,1)).*0.001;
 
     %% Initialize solver: get sn struct and solver options once
-    % Use sn_set_service for fast parameter updates (no model rebuild)
-    sn = model.getStruct();
+    % Use sn_set_service for fast parameter updates (no model rebuild); sn comes from getEvalStruct
     stIdx = node.stationIndex;
 
     % Determine solver analyzer function from solver type
@@ -152,14 +157,15 @@ function [demEst] = ekf_data(cpuUtil, rAvgTimes, avgArvR, numServers, ITERMAX, m
         xlower = (stepBound * a_min) + (1-stepBound)*x;
         xupper = (stepBound * a_max) + (1-stepBound)*x;
         x = min(xupper, max(xlower, x));
-        if (sum(x) < 0)
-            x = x * -1;
-        end
+        % positivity guard: a step that would make a demand non-positive shrinks the previous estimate instead
+        nonPos = ~(x > 0);
+        x(nonPos) = (1-stepBound) * x_n(nonPos);
         % Pnn = (I - Kn Hn) Pn
-        p = (eye(size(x)) - (K_n * H_n))  * P_n;
+        p = (eye(numel(x)) - (K_n * H_n))  * P_n;
 
     end
-    [demEst] = x(1:M);
+    % one demand per class at the single resource (x(1:M) returned only class 1)
+    [demEst] = x(1:R);
 end
 
 function solverAnalyzer = getSolverAnalyzer(solver, solverOpts)

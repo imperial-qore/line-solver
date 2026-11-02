@@ -17,35 +17,23 @@
  * For a single queue the McKenna-Mitra form collapses to the one-dimensional
  * integral
  *
- *   G(N) = 1/prod_r N_r! int_0^inf e^{-v} prod_r ((Z_r + L_r) v)^{N_r} dv,
+ *   G(N) = 1/prod_r N_r! int_0^inf e^{-u} prod_r (Z_r + L_r u)^{N_r} du,
  *
- * whose log-integrand at the grid point v is
+ * whose log-integrand at the grid point u is
  *
- *   f(v) = -v + sum(N) log v + sum_r N_r log(Z_r + L_r).
+ *   f(u) = -u + sum_r N_r log(Z_r + L_r u).
  *
  * The reference lays a grid of ceil(samples/2) uniform points on [0,1) plus
- * ceil(samples/2) points log-spaced over [1, 1e5], rescaling the demands so
- * that every coefficient is at least one, and reports
+ * ceil(samples/2) points log-spaced over [1, 1e5], SORTS it, rescales the
+ * demands so that every coefficient is at least one, takes the panel widths
+ * du = [v(1), diff(v)] (the first panel covering [0, v(1)]) and reports the
+ * quadrature sum in the log domain,
  *
- *   lG = max_i (du_i + f(v_i)) - sum_r log N_r! + sum(N) log(scaleFactor).
+ *   lG = log sum_i du_i exp(f(v_i)) - sum_r log N_r! + sum(N) log(scaleFactor).
  *
- * DEFECT IN THE REFERENCE, reproduced here rather than repaired. The estimator
- * takes the MAXIMUM of the weighted log-integrand instead of summing the
- * quadrature contributions log sum_i du_i exp(f(v_i)). Two consequences:
- *
- *  - the width of the integrand is discarded, so the estimate is short by the
- *    Laplace factor sqrt(2 pi sum(N)): with the exact value being
- *    log((sum N)!) + sum_r N_r log(Z_r+L_r) - sum_r log N_r!, the returned
- *    value is Stirling's leading term without the sqrt(2 pi n) correction, a
- *    systematic relative shortfall of about 1/sqrt(2 pi sum(N)) in the log and
- *    a factor sqrt(2 pi sum(N)) in G itself;
- *  - the grid v is NOT sorted (uniform points first, then an increasing
- *    log-spaced block), so du = [0, diff(v)] alternates in sign and is not a
- *    quadrature weight at all; it merely perturbs the argmax.
- *
- * Because of this the routine does not converge to the exact constant as the
- * sample count grows, and its test in this tree asserts the reference's own
- * behaviour and the size of the shortfall, not agreement with pfqn_ca.
+ * (An earlier reference took the maximum of the weighted log-integrand over an
+ * unsorted grid with the integrand (Z_r + L_r) u; MATLAB has since been
+ * corrected and this port follows the corrected estimator.)
  *
  * Only the FIRST row of L is read, matching the reference: this is a
  * single-queue model and additional rows are ignored.
@@ -59,6 +47,7 @@
  * when the generator is passed in the same state.
  */
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <limits>
@@ -107,19 +96,18 @@ NcResult<T> pfqn_mmsample2(const Matrix<T>& L, const std::vector<int>& N, const 
         if (Z[r] < mn) mn = Z[r];
     const T scale = num_traits<T>::from_double(1e-7) + mn;
     if (!(scale > num_traits<T>::from_int(0)))
-        throw NumericError("pfqn_mmsample2: non-positive scale factor, demands must be positive");
+        throw NumericError(ErrorKind{"Degenerate"}, "pfqn_mmsample2: non-positive scale factor, demands must be positive");
 
-    // sum_r N_r log((Z_r + L_r)/scale), the v-independent part of f
-    double lcoef = 0.0;
+    // scaled coefficients Z_r/scale and L_r/scale (first row of L)
+    std::vector<double> Zs(R), Ls(R);
     for (std::size_t r = 0; r < R; ++r) {
-        if (N[r] == 0) continue;
-        const T coef = (Z[r] + L(0, r)) / scale;
-        lcoef += N[r] * num_traits<T>::log_as_double(coef);
+        Zs[r] = num_traits<T>::to_double(T(Z[r] / scale));
+        Ls[r] = num_traits<T>::to_double(T(L(0, r) / scale));
     }
     long Ntot = 0;
     for (int n : N) Ntot += n;
 
-    // ---- the grid: uniform block, then the log-spaced block ----------------
+    // ---- the grid: uniform block plus the log-spaced block, SORTED ---------
     const std::size_t nu = static_cast<std::size_t>(
         std::ceil(0.5 * static_cast<double>(samples)));
     const std::size_t nl = static_cast<std::size_t>(
@@ -131,17 +119,27 @@ NcResult<T> pfqn_mmsample2(const Matrix<T>& L, const std::vector<int>& N, const 
         const double t = nl == 1 ? 0.0 : 5.0 * static_cast<double>(i) / static_cast<double>(nl - 1);
         v.push_back(std::pow(10.0, t));
     }
+    std::sort(v.begin(), v.end());
 
-    double best = -std::numeric_limits<double>::infinity();
+    // lterms_i = log(du_i) - v_i + sum_r N_r log(Z_r + L_r v_i), du = [v(1), diff(v)]
+    std::vector<double> lterms;
+    lterms.reserve(v.size());
+    double lmax = -std::numeric_limits<double>::infinity();
     for (std::size_t i = 0; i < v.size(); ++i) {
-        // du = [0, diff(v)]: the reference's (sign-indefinite) weight term.
-        const double du = i == 0 ? 0.0 : v[i] - v[i - 1];
-        if (v[i] <= 0.0) continue;  // log(0) would be -inf and never wins the max
-        const double f = du - v[i] + static_cast<double>(Ntot) * std::log(v[i]) + lcoef;
-        if (f > best) best = f;
+        const double du = i == 0 ? v[0] : v[i] - v[i - 1];
+        double f = std::log(du) - v[i];
+        for (std::size_t r = 0; r < R; ++r) {
+            if (N[r] == 0) continue;
+            f += static_cast<double>(N[r]) * std::log(Zs[r] + Ls[r] * v[i]);
+        }
+        lterms.push_back(f);
+        if (f > lmax) lmax = f;
     }
+    double ssum = 0.0;
+    for (double f : lterms)
+        if (std::isfinite(f)) ssum += std::exp(f - lmax);
 
-    double lG = best;
+    double lG = lmax + std::log(ssum);
     for (std::size_t r = 0; r < R; ++r) lG -= mc_log_factorial<T>(N[r]);
     lG += static_cast<double>(Ntot) * num_traits<T>::log_as_double(scale);
     return {mc_exp<T>(lG), lG};

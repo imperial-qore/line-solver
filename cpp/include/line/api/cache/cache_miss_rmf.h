@@ -42,49 +42,36 @@
  * The Jacobian is supplied analytically (rmf_jacobian is needed for the
  * refinement anyway), so the integrator never forms a numeric one here.
  *
- * DIFFERENCES FROM THE REFERENCE. Three, all in the dimension reduction, and
- * all forced by the same fact: the Jacobian of this drift is singular by
- * construction (each item's occupancies are conserved, so the item-indicator
- * vectors are exact left null vectors) and the refinement divides by its
- * reduced version.
- *
- *   1. The fixed point is polished. The reference stops when ode15s's LOCAL
- *      error estimate meets AbsTol 1e-10, which leaves a residual drift of that
- *      order; this port runs a second integration pass from there at the
- *      tightest tolerances the arithmetic supports, which costs a handful of
- *      steps and leaves a residual of 1e-15. The miss rates move by about 1e-9,
- *      the rank decision below moves from meaningless to unambiguous.
- *   2. The rank threshold is 1e-8 relative, not MATLAB's rank() threshold of
- *      max(size)*eps*sigma_1. A fixed point located to 1e-10 lifts one of the
- *      exact null directions to a singular value of about 1e-10, which MATLAB's
- *      threshold counts as nonzero; the reduced Jacobian then inherits it and
- *      the 1/N correction comes out orders of magnitude too large. The nonzero
- *      singular values here are O(0.1) and the null ones below 1e-13, so any
- *      threshold in that gap gives the same rank.
- *   3. The null-space basis comes from LAPACK's SVD at T = double (the same
- *      quantity MATLAB reads out of svd(Fp)) and from a pivoted elimination
- *      plus Gram-Schmidt at any other T. Only the SUBSPACE affects the result:
- *      writing C = [C1; C2], the block C1 Fp D1 that the reduction keeps
- *      depends on C2 only through ker(C2), and the expansion V = D1 V_r
- *      likewise, so any basis of the same subspace gives the same V.
- *
- * MEASURED AGREEMENT (MATLAB R2025a, T = double), global miss rate M:
- *
+ * ALIGNMENT WITH THE REFERENCE. The fixed point is the single ode15s-style
+ * integration at RelTol 1e-8 / AbsTol 1e-10 over [0, tmax] that
+ * rmf_fixed_point performs (an earlier edition of this port polished it with a
+ * second pass at 1e-13 / 1e-16, which is no longer done), and the rank of the
+ * Jacobian is decided by a threshold of 1e-8 relative to sigma_1, the rule
+ * MATLAB, the JAR and python also use since BUG-102 (2026-10-06): rank()'s
+ * max(size) * eps(sigma_1) flipped on ULP-level changes of lambda, because the
+ * 1e-10 fixed point lifts one exact null direction to a singular value of that
+ * order, while the nonzero ones are O(0.1). Both choices are what makes
+ * the port return the reference's answer, including on the cases where the
+ * reference's refinement comes out non-finite and cache_miss_rmf.m silently
+ * keeps the plain mean-field fixed point: the port now takes the same branch
+ * there, which the result's `refined` flag reports. The one remaining
+ * difference is in the basis of the null space: LAPACK's SVD at T = double
+ * (the same quantity MATLAB reads out of svd(Fp)) and a pivoted elimination
+ * plus Gram-Schmidt at any other T. Only the SUBSPACE affects the result:
+ * writing C = [C1; C2], the block C1 Fp D1 that the reduction keeps depends on
+ * C2 only through ker(C2), and the expansion V = D1 V_r likewise, so any basis
+ * of the same subspace gives the same V.
+ * The LNA stationary covariance of the occupancy (rmf_lna_covariance) is
+ * returned as `Wcov` at T = double, empty when it is not computable or not
+ * finite, exactly as the reference's try/catch leaves it.
+ * MEASURED AGREEMENT (MATLAB R2025a, T = double), global miss rate M, as
+ * recorded for the earlier edition of this port:
  *   lambda = [0.5 0.3 0.15 0.05; 0.1 0.2 0.3 0.4] (2 users, 4 items)
- *     m = [2]      MATLAB 0.992377021789716   port 0.992377021789764   5e-14
- *     m = [1 2]    MATLAB 0.490863272756674   port 0.490863283075726   2.1e-8
+ *     m = [2]      MATLAB 0.992377021789716
+ *     m = [1 2]    MATLAB 0.490863272756674
  *   lambda = [49 49 49 49 7 1 1]/205 (1 user, 7 items)
- *     m = [1 1 3]  MATLAB 0.024017720168154   port 0.024017720912976   3.1e-8
- *     m = [3]      MATLAB 0.348362022568998   port 0.345660745093153   7.8e-3
- *
- * The last row is not a discrepancy in the arithmetic but in which answer is
- * returned: on that case the reference's refinement produces non-finite
- * entries and cache_miss_rmf.m silently keeps the plain mean-field fixed point
- * (its value agrees with the port's unrefined value to 1e-9), whereas the
- * port's rank decision leaves the reduced Jacobian non-singular and the 1/N
- * correction is applied, moving the miss rate by 0.8 percent. The result's
- * `refined` flag says which of the two happened, so the caller can tell.
- *
+ *     m = [1 1 3]  MATLAB 0.024017720168154
+ *     m = [3]      MATLAB 0.348362022568998  (refinement rejected as non-finite)
  * When the reduced Jacobian is singular -- a small or non-hyperbolic fixed
  * point -- MATLAB's linear solves emit a warning and return non-finite
  * entries, which cache_miss_rmf.m detects and discards, keeping the plain
@@ -102,6 +89,9 @@
  * and quickly stops being so; the plain mean-field path has no such limit.
  */
 
+#include <algorithm>
+#include <cmath>
+#include <complex>
 #include <cstddef>
 #include <limits>
 #include <type_traits>
@@ -115,6 +105,7 @@
 #include "line/util/matrix.h"
 #include "line/util/lsoda.h"
 #include "line/util/ode.h"
+#include "line/util/sylvester.h"
 #include "line/api/cache/cache_sojourn.h"
 
 namespace line {
@@ -134,6 +125,8 @@ struct CacheMissRmfResult {
     std::vector<T> pi0;     ///< (n_items) per-item miss probability, clipped to [0,1]
     std::vector<T> xss;     ///< the occupancy the metrics were read from
     bool refined = false;   ///< true when the 1/N correction was accepted
+    /** LNA stationary covariance of the occupancy (model_dim x model_dim); empty when unavailable or not finite, and at T != double. */
+    Matrix<T> Wcov;
     std::vector<T> tout;    ///< transient time grid, empty unless tspan was given
     Matrix<T> pi0_t;        ///< (n_items x nt) transient miss probability
     Matrix<T> MU_t;         ///< (u x nt) transient per-user miss rate
@@ -366,9 +359,9 @@ Matrix<T> lyapunov(const Matrix<T>& F, const Matrix<T>& Q) {
  * because only the SUBSPACE matters, not the basis of it (see the note at the
  * top of this file). What does matter is the rank DECISION, which is a
  * tolerance comparison in both codes: MATLAB thresholds the singular values at
- * max(size)*eps*sigma_max, this thresholds the elimination pivots at
- * n*eps*max|Fp|. The two agree except on a matrix whose rank is genuinely
- * ambiguous at that scale, where neither answer is more correct than the other.
+ * 1e-8*sigma_max, this thresholds the elimination pivots at 1e-8*max|Fp|. The
+ * null singular values sit near the 1e-10 accuracy of the fixed point and the
+ * nonzero ones are O(0.1), so both land in the same gap.
  *
  * The left null space is where the mean-field conservation laws live: each
  * item's occupancies sum to one, so the n item-indicator vectors are always in
@@ -395,8 +388,8 @@ NullSpace<T> left_null_space(const Matrix<T>& Fp) {
             if (a > scale) scale = a;
         }
     if (scale == zero) scale = num_traits<T>::from_int(1);
-    // Rank threshold. NOT the machine-epsilon one: see left_null_space_svd for
-    // why a relative 1e-8 gap is the right question to ask here.
+    // Rank threshold: 1e-8 relative to sigma_max, as in the MATLAB reference
+    // (BUG-102), applied to the pivots with max|Fp| standing in for sigma_max.
     const T tol = scale * num_traits<T>::from_double(1e-8);
 
     std::vector<std::size_t> col_of_pivot;
@@ -452,7 +445,7 @@ NullSpace<T> left_null_space(const Matrix<T>& Fp) {
         T nrm2 = zero;
         for (std::size_t j = 0; j < n; ++j) nrm2 += ns.basis[i][j] * ns.basis[i][j];
         const T nrm = sqrt(nrm2);
-        if (nrm <= tol) throw NumericError("cache_miss_rmf: the null-space basis degenerated");
+        if (nrm <= tol) throw NumericError(ErrorKind{"Degenerate"}, "cache_miss_rmf: the null-space basis degenerated");
         for (std::size_t j = 0; j < n; ++j) ns.basis[i][j] = ns.basis[i][j] / nrm;
     }
     return ns;
@@ -490,13 +483,13 @@ inline NullSpace<double> left_null_space_svd(const Matrix<double>& Fp) {
     const int one = 1;
     dgesvd_("A", "N", &ni, &ni, a.data(), &ni, s.data(), u.data(), &ni, vt.data(), &one, &wopt,
             &lwork, &info);
-    if (info != 0) throw NumericError("cache_miss_rmf: LAPACK workspace query failed");
+    if (info != 0) throw NumericError(ErrorKind{"Lapack"}, "cache_miss_rmf: LAPACK workspace query failed");
     lwork = static_cast<int>(wopt);
     std::vector<double> work(static_cast<std::size_t>(lwork));
     dgesvd_("A", "N", &ni, &ni, a.data(), &ni, s.data(), u.data(), &ni, vt.data(), &one,
             work.data(), &lwork, &info);
-    if (info != 0) throw NumericError("cache_miss_rmf: LAPACK dgesvd failed to converge");
-    // rank threshold rationale: see _kb/09-ldes-and-cache.md (cpp port notes)
+    if (info != 0) throw NumericError(ErrorKind{"NonConvergence"}, "cache_miss_rmf: LAPACK dgesvd failed to converge");
+    // 1e-8 relative to sigma_1, as in the MATLAB reference (BUG-102).
     const double tol = 1e-8 * s[0];
     NullSpace<double> ns;
     ns.rank = 0;
@@ -509,6 +502,154 @@ inline NullSpace<double> left_null_space_svd(const Matrix<double>& Fp) {
     }
     return ns;
 #endif
+}
+
+/**
+ * Orthonormal basis of `{u in R^n : sum(u) = 0}`, as an n-by-(n-1) matrix
+ * (local_centered_basis in the reference, QR of I - ones/n).
+ */
+inline Matrix<double> lna_centered_basis(std::size_t n) {
+    if (n <= 1) return Matrix<double>(n, 0, 0.0);
+    std::vector<std::vector<double>> cols;
+    for (std::size_t c = 0; c < n && cols.size() + 1 < n; ++c) {
+        std::vector<double> v(n, 0.0);
+        for (std::size_t i = 0; i < n; ++i)
+            v[i] = (i == c ? 1.0 : 0.0) - 1.0 / static_cast<double>(n);
+        for (std::size_t b = 0; b < cols.size(); ++b) {
+            double d = 0.0;
+            for (std::size_t i = 0; i < n; ++i) d += v[i] * cols[b][i];
+            for (std::size_t i = 0; i < n; ++i) v[i] -= d * cols[b][i];
+        }
+        double nv = 0.0;
+        for (std::size_t i = 0; i < n; ++i) nv += v[i] * v[i];
+        nv = std::sqrt(nv);
+        if (nv <= 1e-12) continue;
+        for (std::size_t i = 0; i < n; ++i) v[i] /= nv;
+        cols.push_back(v);
+    }
+    Matrix<double> U(n, cols.size(), 0.0);
+    for (std::size_t c = 0; c < cols.size(); ++c)
+        for (std::size_t i = 0; i < n; ++i) U(i, c) = cols[c][i];
+    return U;
+}
+
+/** `kron(A, B)` in MATLAB's ordering. */
+inline Matrix<double> lna_kron(const Matrix<double>& A, const Matrix<double>& B) {
+    Matrix<double> K(A.rows() * B.rows(), A.cols() * B.cols(), 0.0);
+    for (std::size_t i = 0; i < A.rows(); ++i)
+        for (std::size_t j = 0; j < A.cols(); ++j)
+            for (std::size_t k = 0; k < B.rows(); ++k)
+                for (std::size_t l = 0; l < B.cols(); ++l)
+                    K(i * B.rows() + k, j * B.cols() + l) = A(i, j) * B(k, l);
+    return K;
+}
+
+/**
+ * Stationary covariance of the occupancy under the LNA (rmf_lna_covariance):
+ * F' W + W F'^T + Q = 0 restricted to the double-centred subspace, the tensor
+ * product of the zero-sum item space with the zero-sum list space. Refuses a
+ * fixed point that is not exponentially stable on that subspace. Double only:
+ * the eigenvalue test and the Bartels-Stewart solve are LAPACK-backed.
+ */
+inline Matrix<double> lna_covariance(const std::vector<double>& x, const std::vector<double>& p,
+                                     const std::vector<double>& m, std::size_t n, std::size_t h,
+                                     std::size_t dim) {
+    if (x.size() != dim) throw InputError("cache_rmf_lna: the fixed point has the wrong length");
+
+    const Matrix<double> Fp = jacobian<double>(x, p, m, n, h);
+    Matrix<double> Q = noise_matrix<double>(x, p, m, n, h);
+    for (std::size_t i = 0; i < Q.rows(); ++i)
+        for (std::size_t j = 0; j < i; ++j) {
+            const double v = 0.5 * (Q(i, j) + Q(j, i));
+            Q(i, j) = v;
+            Q(j, i) = v;
+        }
+
+    const Matrix<double> Ui = lna_centered_basis(n);
+    const Matrix<double> Ul = lna_centered_basis(h + 1);
+    const Matrix<double> V = lna_kron(Ul, Ui);  // item-major, i + k*n
+    if (V.cols() == 0) return Matrix<double>(dim, dim, 0.0);
+    if (V.rows() != dim)
+        throw InputError(
+            "cache_rmf_lna: the centred basis does not span the state dimension; n, h and dim "
+            "disagree");
+
+    const std::size_t d = V.cols();
+    Matrix<double> Ar(d, d, 0.0), Qr(d, d, 0.0);
+    for (std::size_t a = 0; a < d; ++a)
+        for (std::size_t b = 0; b < d; ++b) {
+            double sa = 0.0, sq = 0.0;
+            for (std::size_t i = 0; i < dim; ++i)
+                for (std::size_t j = 0; j < dim; ++j) {
+                    sa += V(i, a) * Fp(i, j) * V(j, b);
+                    sq += V(i, a) * Q(i, j) * V(j, b);
+                }
+            Ar(a, b) = sa;
+            Qr(a, b) = sq;
+        }
+    for (std::size_t i = 0; i < d; ++i)
+        for (std::size_t j = 0; j < i; ++j) {
+            const double v = 0.5 * (Qr(i, j) + Qr(j, i));
+            Qr(i, j) = v;
+            Qr(j, i) = v;
+        }
+
+    const std::vector<std::complex<double>> ev = eig_values(Ar);
+    double worst = -std::numeric_limits<double>::infinity();
+    for (std::size_t i = 0; i < ev.size(); ++i) worst = std::max(worst, ev[i].real());
+    if (worst >= -std::sqrt(2.220446049250313e-16))
+        throw InputError(
+            "cache_rmf_lna: the cache fluid fixed point is not exponentially stable on the "
+            "reachable subspace, so the occupancy process has no stationary covariance");
+
+    Matrix<double> ArT(d, d, 0.0);
+    for (std::size_t i = 0; i < d; ++i)
+        for (std::size_t j = 0; j < d; ++j) ArT(i, j) = Ar(j, i);
+    Matrix<double> Wr = lyap_schur(Ar, ArT, Qr);
+    for (std::size_t i = 0; i < d; ++i)
+        for (std::size_t j = 0; j < i; ++j) {
+            const double v = 0.5 * (Wr(i, j) + Wr(j, i));
+            Wr(i, j) = v;
+            Wr(j, i) = v;
+        }
+
+    Matrix<double> W(dim, dim, 0.0);
+    for (std::size_t i = 0; i < dim; ++i)
+        for (std::size_t j = 0; j < dim; ++j) {
+            double s = 0.0;
+            for (std::size_t a = 0; a < d; ++a)
+                for (std::size_t b = 0; b < d; ++b) s += V(i, a) * Wr(a, b) * V(j, b);
+            W(i, j) = s;
+        }
+    for (std::size_t i = 0; i < dim; ++i)
+        for (std::size_t j = 0; j < i; ++j) {
+            const double v = 0.5 * (W(i, j) + W(j, i));
+            W(i, j) = v;
+            W(j, i) = v;
+        }
+    return W;
+}
+
+/** Fills `W` with the LNA covariance when it is computable and finite; T != double leaves it empty. */
+template <class T>
+void lna_covariance_into(Matrix<T>& W, const std::vector<T>& x, const std::vector<T>& p,
+                         const std::vector<T>& m, std::size_t n, std::size_t h, std::size_t dim) {
+    (void)W; (void)x; (void)p; (void)m; (void)n; (void)h; (void)dim;
+}
+
+template <>
+inline void lna_covariance_into<double>(Matrix<double>& W, const std::vector<double>& x,
+                                        const std::vector<double>& p, const std::vector<double>& m,
+                                        std::size_t n, std::size_t h, std::size_t dim) {
+    try {
+        Matrix<double> C = lna_covariance(x, p, m, n, h, dim);
+        for (std::size_t i = 0; i < C.rows(); ++i)
+            for (std::size_t j = 0; j < C.cols(); ++j)
+                if (!std::isfinite(C(i, j))) return;
+        W = C;
+    } catch (const Error&) {
+        // the reference's try/catch: Wcov stays empty
+    }
 }
 
 /** Dispatch: the SVD basis at double, the elimination basis otherwise. */
@@ -771,11 +912,10 @@ CacheMissRmfResult<T> cache_miss_rmf(const std::vector<T>& gamma, const std::vec
         }
         return res;
     }
-    // two-pass ODE integration rationale: see _kb/09-ldes-and-cache.md (cpp port notes)
+    // One integration pass at the reference's tolerances (RelTol 1e-8,
+    // AbsTol 1e-10), as rmf_fixed_point does; no second polishing pass, so the
+    // rank decision below sees the same fixed point the reference sees.
     std::vector<T> xss = rmf_detail::fixed_point(x0, p, m, n_items, h, tmax);
-    xss = rmf_detail::fixed_point(xss, p, m, n_items, h, tmax,
-                                  T(num_traits<T>::from_double(1e-13)),
-                                  T(num_traits<T>::from_double(1e-16)));
 
     // 1/N refinement failure rationale: see _kb/09-ldes-and-cache.md (cpp port notes)
     try {
@@ -783,7 +923,7 @@ CacheMissRmfResult<T> cache_miss_rmf(const std::vector<T>& gamma, const std::vec
         const rmf_detail::NullSpace<T> ns = rmf_detail::left_null_space_for(Fp);
         const std::size_t rk = ns.rank;
         if (rk == 0 || rk >= model_dim)
-            throw NumericError("cache_miss_rmf: the reduction is degenerate");
+            throw NumericError(ErrorKind{"Degenerate"}, "cache_miss_rmf: the reduction is degenerate");
         const std::vector<T> Fpp = rmf_detail::hessian(p, m, n_items, h);
         const Matrix<T> Q = rmf_detail::noise_matrix(xss, p, m, n_items, h);
 
@@ -794,10 +934,10 @@ CacheMissRmfResult<T> cache_miss_rmf(const std::vector<T>& gamma, const std::vec
             for (std::size_t l = 0; l <= h && d < rk; ++l)
                 for (std::size_t i = 0; i + 1 < n_items && d < rk; ++i, ++d)
                     C(d, cache_miss_rmf_index(i, l, n_items)) = one;
-            if (d != rk) throw NumericError("cache_miss_rmf: the reduction basis is too small");
+            if (d != rk) throw NumericError(ErrorKind{"Degenerate"}, "cache_miss_rmf: the reduction basis is too small");
         }
         if (ns.basis.size() != model_dim - rk)
-            throw NumericError("cache_miss_rmf: the null-space basis has the wrong size");
+            throw NumericError(ErrorKind{"Degenerate"}, "cache_miss_rmf: the null-space basis has the wrong size");
         for (std::size_t i = 0; i < ns.basis.size(); ++i)
             for (std::size_t j = 0; j < model_dim; ++j) C(rk + i, j) = ns.basis[i][j];
         const Matrix<T> Cinv = inverse(C);
@@ -864,18 +1004,29 @@ CacheMissRmfResult<T> cache_miss_rmf(const std::vector<T>& gamma, const std::vec
         const std::vector<T> V_r = line::solve(Fp_r, rhs);
 
         std::vector<T> xref(model_dim, zero);
+        bool finite = true;
         for (std::size_t i = 0; i < model_dim; ++i) {
             T s = zero;
             for (std::size_t a = 0; a < rk; ++a) s += Cinv(i, a) * V_r[a];
             xref[i] = xss[i] + s / num_traits<T>::from_int(static_cast<long>(n_items));
+            if (!std::isfinite(num_traits<T>::to_double(xref[i]))) finite = false;
         }
-        xss = xref;
-        res.refined = true;
+        // the reference accepts the refinement only when all(isfinite(xref))
+        if (finite) {
+            xss = xref;
+            res.refined = true;
+        }
     } catch (const NumericError&) {
         // keep the plain mean-field fixed point, as the reference does
     } catch (const InputError&) {
         // ditto: a degenerate reduction is not an error of the caller's making
     }
+
+    // Wcov: the LNA stationary covariance at the occupancy the metrics are
+    // read from (rmf_lna_covariance), kept only when finite, as the reference
+    // does inside its try/catch. The eigenvalue test and the Lyapunov solve
+    // run at double, so the field is filled at T = double only.
+    rmf_detail::lna_covariance_into(res.Wcov, xss, p, m, n_items, h, model_dim);
 
     res.xss = xss;
     res.pi0.assign(n_items, zero);
@@ -1060,7 +1211,7 @@ CacheRmfExpansionTransient<T> cache_miss_rmf_expansion_transient(
     const std::vector<int>& m_in, const Matrix<T>& lambda, const T& time, std::size_t n_points,
     int order) {
     if (!std::is_same<T, double>::value)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "cache_miss_rmf_expansion_transient: the coupled (X,V,W) system is integrated with "
             "LSODA, whose coefficients assume double precision; rerun with --arith double");
     const T zero = num_traits<T>::from_int(0);
@@ -1161,7 +1312,7 @@ CacheRmfExpansionTransient<T> cache_miss_rmf_expansion_transient(
     lopt.atol = 1e-10;
     const LsodaSolution s = lsoda_integrate(rhs, y0, grid, lopt);
     if (!s.success || s.y.size() != n_points)
-        throw NumericError("cache_miss_rmf_expansion_transient: the coupled (X,V,W) system could "
+        throw NumericError(ErrorKind{"NonConvergence"}, "cache_miss_rmf_expansion_transient: the coupled (X,V,W) system could "
                            "not be integrated over the requested horizon");
 
     CacheRmfExpansionTransient<T> out;

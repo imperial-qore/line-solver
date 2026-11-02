@@ -270,7 +270,7 @@ NcSolution<T> solver_nc_mem(const qn::NetworkStruct<T>& sn, const NcSolverOption
     if constexpr (!num_traits<T>::has_transcendental) {
         (void)sn;
         (void)opt;
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_nc_mem: the Maximum Entropy Method is built on GE (generalised exponential) "
             "blocks whose entropy maximisation is transcendental throughout; this backend has "
             "none");
@@ -279,7 +279,7 @@ NcSolution<T> solver_nc_mem(const qn::NetworkStruct<T>& sn, const NcSolverOption
         const std::size_t M = sn.nstations, R = sn.nclasses;
 
         const MemSupport sup = solver_nc_mem_supports(sn);
-        if (!sup.supported) throw UnsupportedError("solver_nc_mem: " + sup.reason);
+        if (!sup.supported) throw UnsupportedError(ErrorKind{"Model"}, "solver_nc_mem: " + sup.reason);
 
         me::MeOptions mopt;
         mopt.tol = opt.mem_tol;
@@ -376,7 +376,7 @@ NcSolution<T> solver_nc_mem(const qn::NetworkStruct<T>& sn, const NcSolverOption
         std::size_t sourceIdx = 0;
         for (std::size_t i = 0; i < M; ++i)
             if (sn.stations[i].nodetype == qn::NodeType::Source) sourceIdx = i + 1;
-        if (sourceIdx == 0) throw UnsupportedError("solver_nc_mem: MEM requires a Source node");
+        if (sourceIdx == 0) throw UnsupportedError(ErrorKind{"Topology"}, "solver_nc_mem: MEM requires a Source node");
 
         std::vector<std::size_t> qs;
         for (std::size_t i = 1; i <= M; ++i)

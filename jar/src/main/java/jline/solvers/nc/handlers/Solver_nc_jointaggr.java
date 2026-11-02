@@ -63,6 +63,15 @@ public final class Solver_nc_jointaggr {
                 }
             }
         }
+        // a load-dependent station scales its rate by lldscaling(n) on top of the server count (see Solver_nc_marg)
+        if (sn.lldscaling != null && !sn.lldscaling.isEmpty()) {
+            int lw = sn.lldscaling.getNumCols();
+            for (int i0 = 0; i0 < mu.getNumRows() && i0 < sn.lldscaling.getNumRows(); i0++) {
+                for (int j0 = 0; j0 < mu.getNumCols(); j0++) {
+                    mu.set(i0, j0, mu.get(i0, j0) * sn.lldscaling.get(i0, FastMath.min(j0, lw - 1)));
+                }
+            }
+        }
         Object state = sn.state;
 
         double lG;

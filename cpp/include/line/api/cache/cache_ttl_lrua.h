@@ -115,7 +115,7 @@ Matrix<T> lrua_randprob(const Matrix<T>& lambda, const std::vector<Matrix<T>>& R
                 }
             if (!allzero) chain.push_back(c);
         }
-        if (chain.empty()) throw NumericError("cache_ttl_lrua: the item has no reachable node");
+        if (chain.empty()) throw NumericError(ErrorKind{"Degenerate"}, "cache_ttl_lrua: the item has no reachable node");
         Matrix<T> P(chain.size(), chain.size());
         for (std::size_t a = 0; a < chain.size(); ++a)
             for (std::size_t b = 0; b < chain.size(); ++b) P(a, b) = trans(chain[a], chain[b]);
@@ -131,7 +131,7 @@ Matrix<T> lrua_randprob(const Matrix<T>& lambda, const std::vector<Matrix<T>>& R
                 avgtime[a] = (one - exp(T(-lambda(i, node) * x[node - 1]))) / lambda(i, node);
             den += ssprob[a] * avgtime[a];
         }
-        if (den == zero) throw NumericError("cache_ttl_lrua: zero total holding time for an item");
+        if (den == zero) throw NumericError(ErrorKind{"Degenerate"}, "cache_ttl_lrua: zero total holding time for an item");
         for (std::size_t a = 0; a < chain.size(); ++a)
             randprob(i, chain[a]) = ssprob[a] * avgtime[a] / den;
     }
@@ -186,7 +186,7 @@ Matrix<T> cache_ttl_lrua(const Matrix<T>& lambda, const std::vector<Matrix<T>>& 
             T lo = num_traits<T>::from_double(1e-12);
             T hi = x[l] > lo ? x[l] : num_traits<T>::from_int(1);
             if (!(resid(lo) < zero))
-                throw NumericError("cache_ttl_lrua: list occupancy exceeds its capacity even at a "
+                throw NumericError(ErrorKind{"Degenerate"}, "cache_ttl_lrua: list occupancy exceeds its capacity even at a "
                                    "vanishing characteristic time");
             // A LIST THAT CANNOT FILL HAS NO FINITE CHARACTERISTIC TIME, and
             // that is a state of the model rather than a numerical failure. The
@@ -250,6 +250,38 @@ Matrix<T> cache_ttl_lrua(const Matrix<T>& lambda, const std::vector<Matrix<T>>& 
         if (rel < tol) break;
     }
     return detail::lrua_randprob(lambda, R, x);
+}
+
+/**
+ * The per-user form, as the reference takes it: lambda[v] is user v's (n x h+1)
+ * rate matrix and R[v][i] its access graph of item i. The users' Poisson read
+ * streams superpose, so an access to item i in list j comes from user v with
+ * probability lambda[v](i,j) / sum_v lambda[v](i,j), and its routing row is the
+ * rate-weighted mix of the users' rows; a row with no rate keeps user 1's.
+ */
+template <class T>
+Matrix<T> cache_ttl_lrua(const std::vector<Matrix<T>>& lambda,
+                         const std::vector<std::vector<Matrix<T>>>& R,
+                         const std::vector<T>& m, const T& tol, unsigned maxswp = 200) {
+    if (lambda.empty() || R.empty()) throw InputError("cache_ttl_lrua: no users");
+    if (lambda.size() == 1) return cache_ttl_lrua(lambda[0], R[0], m, tol, maxswp);
+    const std::size_t n = lambda[0].rows(), c = lambda[0].cols();
+    const T zero = num_traits<T>::from_int(0);
+    Matrix<T> lam1(n, c, zero);
+    std::vector<Matrix<T>> R1 = R[0];
+    for (std::size_t i = 0; i < n && i < R1.size(); ++i)
+        for (std::size_t j = 0; j < c; ++j) {
+            for (std::size_t v = 0; v < lambda.size(); ++v) lam1(i, j) += lambda[v](i, j);
+            if (!(lam1(i, j) > zero)) continue;
+            for (std::size_t k = 0; k < R1[i].cols(); ++k) {
+                T row = zero;
+                for (std::size_t v = 0; v < lambda.size(); ++v)
+                    if (lambda[v](i, j) > zero)
+                        row += lambda[v](i, j) * R[v < R.size() ? v : R.size() - 1][i](j, k);
+                R1[i](j, k) = T(row / lam1(i, j));
+            }
+        }
+    return cache_ttl_lrua(lam1, R1, m, tol, maxswp);
 }
 
 }  // namespace cache

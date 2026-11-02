@@ -63,7 +63,7 @@ AoiLstResult<T> aoi_lcfspr_gim1(const Lst<T>& Y_lst, const T& mu, const T& E_Y, 
     const T dYstar = detail::lst_derivative<T>(Y_lst, mu);
     const T q = one - Y_lst(mu);
     if (q == num_traits<T>::from_int(0))
-        throw NumericError("aoi_lcfspr_gim1: Y*(mu) = 1, no update ever completes");
+        throw NumericError(ErrorKind{"Degenerate"}, "aoi_lcfspr_gim1: Y*(mu) = 1, no update ever completes");
     const T ES_succ = (one / mu + dYstar - Y_lst(mu) / mu) / q;
     const T peakAoI = ES_succ + one / (lambda * q);
 

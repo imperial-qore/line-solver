@@ -24,11 +24,10 @@
  *
  * OFFSET SEARCH. With no c supplied the reference tries c = 0, then
  * c = -1/2, then walks c upwards in steps of 0.05 until every rate is finite
- * or c reaches 2. The port keeps that ladder, including its two documented
- * repairs: the zero-column guard (a caller that shifted a single-column mu
- * gets an M x 0 result rather than an out-of-range index, which used to break
- * SolverNC 'exact' on every closed model of total population one), and the
- * fact that c is a length-M vector rather than a scalar.
+ * or c reaches 2. The port keeps that ladder, with c a length-M vector rather
+ * than a scalar, and a zero-column guard: a caller that shifted a single-column
+ * mu gets an M x 0 result rather than an out-of-range index (every closed model
+ * of total population one reaches this through SolverNC 'exact').
  *
  * NON-FINITE RATES. MATLAB maps NaN and any |mu| > 1e15 to Inf and then
  * saturates each row from its first Inf onwards. The port keeps both, since a
@@ -67,34 +66,20 @@ struct FncResult {
 namespace detail {
 
 /**
- * MATLAB's retry predicate `~all(isfinite(mu))` used as an `if` condition,
- * reproduced verbatim including its vectorization.
- *
- * REFERENCE DEFECT. `all` reduces along the first non-singleton dimension, so
- * for a multi-station mu (M > 1) it returns one flag PER COLUMN, `~` negates
- * each, and `if` on a vector is true only when EVERY element is true. The
- * retry therefore fires only when every population column contains a
- * non-finite rate, not when any single rate is non-finite. On the two-station
- * example alpha = [1 2 3; 2 2 2] MATLAB accepts c = 0 and returns
- * mu = [1 Inf Inf; 2 2 2], which a plain "any entry non-finite" reading would
- * have rejected and retried. The port reproduces MATLAB, because a caller
- * comparing against it must get the same offset vector.
+ * MATLAB's retry predicate `any(~isfinite(mu(:)))`: the offset ladder fires
+ * as soon as ANY rate of ANY station is non-finite. (An earlier reading of the
+ * reference, `~all(isfinite(mu))`, reduced per column for M > 1 and fired only
+ * when every population column held a non-finite rate; MATLAB has since been
+ * corrected to the any-entry test and this port follows it. On the example
+ * alpha = [1 2 3; 2 2 2], c = 0 gives mu = [1 Inf Inf; 2 2 2], which is now
+ * rejected and retried with c = -1/2.)
  */
 template <class T>
 bool matlab_retry_needed(const Matrix<T>& m) {
-    if (m.cols() == 0) return false;
-    if (m.rows() == 1) {  // row vector: all() reduces to a scalar
-        for (std::size_t j = 0; j < m.cols(); ++j)
-            if (is_inf_marker(m(0, j))) return true;
-        return false;
-    }
-    for (std::size_t j = 0; j < m.cols(); ++j) {
-        bool colHasNonFinite = false;
+    for (std::size_t j = 0; j < m.cols(); ++j)
         for (std::size_t i = 0; i < m.rows(); ++i)
-            if (is_inf_marker(m(i, j))) colHasNonFinite = true;
-        if (!colHasNonFinite) return false;
-    }
-    return true;
+            if (is_inf_marker(m(i, j))) return true;
+    return false;
 }
 
 }  // namespace detail
@@ -111,7 +96,7 @@ Matrix<T> pfqn_fnc_at(const Matrix<T>& alpha, const std::vector<T>& c) {
     Matrix<T> mu(M, N, zero);
     for (std::size_t i = 0; i < M; ++i) {
         const T d0 = T(one + c[i]);
-        if (d0 == zero) throw NumericError("pfqn_fnc: offset -1 makes the first rate undefined");
+        if (d0 == zero) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_fnc: offset -1 makes the first rate undefined");
         mu(i, 0) = T(alpha(i, 0) / d0);
         // alphanum(n,k) = prod_{j=0}^{k-1} alpha(i, n-j), 1-based n and k.
         Matrix<T> anum(N + 1, N + 1, zero), aden(N + 1, N + 1, zero);

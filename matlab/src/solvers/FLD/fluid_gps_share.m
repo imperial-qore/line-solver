@@ -36,13 +36,13 @@ function [s, ds] = fluid_gps_share(xk, wk, vk)
 % Unlike the DPS ratio closure the expansion is NOT perturbative in sigma: as
 % sigma_k -> 0 the probability tends to a step at x_k = 1 and its derivative
 % phi(.)/sigma_k diverges, so the Jacobian stiffens at low variance. VK = 0
-% falls back to the hard indicator with zero derivative, which is the correct
-% mean-field starting point for the outer iteration.
+% falls back to the first-order closure min(x_k,1), the mean-field starting
+% point for the outer iteration.
 %
 % Parameters:
 %   xk - (K x 1) per-class populations at the station
 %   wk - (K x 1) per-class GPS weights, normalised internally
-%   vk - (K x 1) per-class population variances; 0 selects the hard indicator
+%   vk - (K x 1) per-class population variances; 0 selects min(x_k,1)
 %
 % Returns:
 %   s  - (K x 1) expected capacity shares, summing to 1 - P(station empty)
@@ -66,7 +66,7 @@ end
 % the enumeration is 2^K, so refuse rather than crawl; K here is the number of
 % classes AT ONE STATION, which is small in every practical model
 if K > 12
-    line_error(mfilename,sprintf(['GPS closes its capacity share by enumerating the 2^K backlog patterns ' ...
+    line_error('LINE:numerical:StateSpace', mfilename,sprintf(['GPS closes its capacity share by enumerating the 2^K backlog patterns ' ...
         'of a station, and this station carries %d classes. Above 12 the enumeration is no longer ' ...
         'tractable; use options.method=''closing'' with a DPS station instead.'], K));
 end
@@ -85,17 +85,25 @@ dp = zeros(K,1);
 % it makes the share vanish for every class with x_k < 1, which stalls the
 % server completely and is an ABSORBING state for the ODE (measured: pop [1 1]
 % returned QLen 1.0000/1.0000, every job stuck at the server, against an exact
-% 0.6600/0.5400). The sigma = 0 fallback is the fluid limit x_k > 0, matching
-% the mean-field statement that positive fluid mass is backlogged.
+% 0.6600/0.5400). The sigma = 0 fallback is min(x_k,1), the first-order
+% closure of the indicator min(N_k,1) as min(n,c) closes to min(x,c) at PS.
+% Both branches are capped by Markov's P(N_k >= 1) <= E[N_k]: a hard step
+% 1{x_k > 0}, or an uncapped normal tail, leaves a draining class a departure
+% rate that does not vanish at x_k = 0, and an open model's fixed point then
+% sits on that jump and the integrator chatters there without end.
 for k = 1:K
     if vk(k) > 0
         sd = sqrt(vk(k));
         z = (xk(k) - 0.5)/sd;
         p(k) = 0.5*erfc(-z/sqrt(2));
         dp(k) = exp(-0.5*z^2)/(sqrt(2*pi)*sd);
+        if xk(k) < p(k)
+            p(k) = max(xk(k), 0);
+            dp(k) = double(xk(k) > 0);
+        end
     else
-        p(k) = double(xk(k) > 0);
-        dp(k) = 0;
+        p(k) = min(max(xk(k), 0), 1);
+        dp(k) = double(xk(k) > 0 && xk(k) < 1);
     end
 end
 

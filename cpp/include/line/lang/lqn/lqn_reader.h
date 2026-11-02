@@ -53,6 +53,7 @@
 
 #include "line/api/lqn/lsn_max_multiplicity.h"
 #include "line/lang/dist_fitters.h"
+#include "line/lang/dist_scale_rate.h"
 #include "line/lang/lqn/lqn_struct.h"
 #include "line/util/decimal.h"
 #include "line/util/error.h"
@@ -192,17 +193,18 @@ struct RawProc {
     double mult = 1.0;
     double repl = 1.0;
     /**
-     * `speed-factor` and `quantum`, carried but never read by a solver here.
-     *
-     * getStruct.m does not read either, so SolverLN cannot see them and this
-     * port's LqnStruct has no slot for them. They still have to survive the
-     * intermediate model, because SolverLQNS WRITES a .lqnx back out and lqns
-     * does honour both: a document declaring `speed-factor="2"` would come back
+     * `speed-factor` and `quantum`. lqn_finalize divides the host demands of the
+     * processor's activities by `speed_factor`, as getStruct.m does, so every
+     * solver of the struct sees it; the quantum is carried but never read by a
+     * solver here. Both still have to survive the intermediate model, because
+     * SolverLQNS WRITES a .lqnx back out (with the unscaled demands) and lqns
+     * honours both: a document declaring `speed-factor="2"` would come back
      * from an unmindful round trip as a processor twice as slow, and nothing in
      * the answer would say so.
      */
     double speed_factor = 1.0;
-    double quantum = 0.0;
+    /** PS time quantum; 0.001 as in MATLAB and the JAR, since lqsim refuses a PS processor without one. */
+    double quantum = 0.001;
     /** Declared with `Host(...)` rather than `Processor(...)`; the two are the same element to every solver. */
     bool is_host_class = false;
 };
@@ -238,7 +240,7 @@ Distrib<T> host_demand(const std::string& mean_s, const std::string& scv_s) {
         // exact-arithmetic types have no representation for. Named rather than
         // silently exponential: an activity whose cvsq the document states is
         // not an Exp, and reporting one would be a different model.
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "lqn reader: an activity declares host-demand-cvsq " + scv_s +
             ", whose APH / HyperExp fit needs a square root that exact arithmetic cannot "
             "represent; solve this model in double precision");
@@ -266,7 +268,7 @@ Distrib<T> setup_time(const std::string& mean_s, const std::string& scv_s) {
     const double scv_d = dbl_from_decimal(scv_s, 1.0);
     if (std::abs(scv_d - 1.0) <= lang::GlobalConstants::FineTol) return Distrib<T>::exp_mean(mean);
     if constexpr (!num_traits<T>::has_transcendental) {
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "lqn reader: a task declares a setup or delay-off scv " + scv_s +
             ", whose APH fit needs a square root that exact arithmetic cannot represent; "
             "solve this model in double precision");
@@ -299,7 +301,7 @@ inline lang::ReplacementStrategy replacement_from_lqnx(const std::string& s) {
     if (key == "HLRU") return R::HLRU;
     if (key == "CLIMB") return R::CLIMB;
     if (key == "QLRU") return R::QLRU;
-    throw UnsupportedError("lqn reader: unsupported cache replacement strategy '" + s + "'");
+    throw UnsupportedError(ErrorKind{"Import"}, "lqn reader: unsupported cache replacement strategy '" + s + "'");
 }
 
 /**
@@ -330,7 +332,7 @@ std::vector<T> popularity_from_lqnx(const xml::Element* item, std::size_t cardin
     for (const xml::Element* par : pe->child_tags("parameter")) raw.push_back(par->attr("value"));
     if (family == "Zipf") {
         if (raw.size() != 2)
-            throw InputError(
+            throw InputError(ErrorKind{"Format"},
                 "lqn reader: an access popularity of class Zipf carries exactly two parameters, "
                 "the shape s then the item count n, but this one carries " +
                 std::to_string(raw.size()));
@@ -348,7 +350,7 @@ std::vector<T> popularity_from_lqnx(const xml::Element* item, std::size_t cardin
         for (std::size_t k = 0; k < n; ++k) out.push_back(num_from_decimal<T>(raw[k]));
         return out;
     }
-    throw UnsupportedError(
+    throw UnsupportedError(ErrorKind{"Import"},
         "lqn reader: an access popularity is written as '" + family +
         "', and the discrete families the .lqnx dialect carries are DiscreteSampler and Zipf");
 }
@@ -367,7 +369,7 @@ inline lang::RoutingStrategy callgroup_from_lqnx(const std::string& name,
     }
     if (key == "RROBIN") return lang::RoutingStrategy::RROBIN;
     if (key == "JSQ") return lang::RoutingStrategy::JSQ;
-    throw InputError("lqn reader: activity '" + act_name +
+    throw InputError(ErrorKind{"Format"}, "lqn reader: activity '" + act_name +
                      "' declares a call group with an unrecognized strategy '" + name +
                      "'; the dialect spells them RROBIN and JSQ");
 }
@@ -438,6 +440,61 @@ struct LqnModel {
     std::map<std::size_t, std::vector<T>> proc_jdscalingpeak;
     std::map<std::size_t, std::vector<detail::RawServerPool<T>>> proc_pools;
 };
+
+/**
+ * Sustainable multiplicity (lsn_max_multiplicity) of every host and task of `l`
+ * under the declared multiplicities `mult` (tshift+ntasks+1). lqn_finalize passes
+ * `l.mult`; SolverLN passes them with the reference tasks trapped at a
+ * zero-capacity element set to 0, so the pools are sized without them.
+ */
+template <class T>
+std::vector<double> lqn_sustainable_mult(const LqnStruct<T>& l, const std::vector<double>& mult) {
+    const T zero = num_traits<T>::from_int(0);
+    const std::size_t N = l.nidx;
+    const std::size_t NT = l.tshift + l.ntasks;
+    lsn::LsnInput<double> in;
+    in.dag = Matrix<double>(N, N, 0.0);
+    for (std::size_t i = 1; i <= N; ++i)
+        for (const auto& ed : l.dag.row[i])
+            if (ed.second != zero) in.dag(i - 1, ed.first - 1) = 1.0;
+    in.mult.resize(N);
+    in.type.resize(N);
+    in.isref.assign(N, false);
+    in.entry_has_arrival.assign(N, false);
+    // A SETUP TASK KEEPS ITS SPARE CAPACITY. lsn_max_multiplicity.m:69-72
+    // exempts it from the min against its inflow, because the servers a
+    // caller cannot keep busy are exactly the ones that power down and pay
+    // the setup -- trimming them away deletes the effect being modelled.
+    // Leaving this vector empty silently built every setup layer with one
+    // server, which is the whole layer, not a detail of it.
+    in.hassetup.assign(N, false);
+    for (std::size_t i = 1; i <= N; ++i) {
+        const double m = i <= NT ? mult[i] : std::numeric_limits<double>::infinity();
+        in.mult[i - 1] = std::isinf(m) ? lsn::Multiplicity<double>::inf()
+                                       : lsn::Multiplicity<double>::finite(m);
+        switch (l.type[i]) {
+            case LqnElement::HOST: in.type[i - 1] = lsn::LsnElementType::HOST; break;
+            case LqnElement::TASK: in.type[i - 1] = lsn::LsnElementType::TASK; break;
+            case LqnElement::ENTRY: in.type[i - 1] = lsn::LsnElementType::ENTRY; break;
+            default: in.type[i - 1] = lsn::LsnElementType::ACTIVITY; break;
+        }
+        if (i <= NT) in.isref[i - 1] = l.isref[i];
+        if (i <= NT) in.hassetup[i - 1] = l.hassetup[i];
+        in.entry_has_arrival[i - 1] = l.has_arrival[i];
+    }
+    // replication of each element's owner: hosts and tasks their own, entries and
+    // activities their task's
+    in.repl.assign(N, 1L);
+    for (std::size_t i = 1; i <= N; ++i) {
+        const std::size_t owner = (i > NT && l.parent[i] >= 1) ? l.parent[i] : i;
+        if (owner <= NT && owner < l.repl.size()) in.repl[i - 1] = std::max(1L, std::lround(l.repl[owner]));
+    }
+    const std::vector<lsn::Multiplicity<double>> mm = lsn::lsn_max_multiplicity(in);
+    std::vector<double> out(NT + 1, 0.0);
+    for (std::size_t i = 1; i <= NT; ++i)
+        out[i] = mm[i - 1].infinite ? std::numeric_limits<double>::infinity() : mm[i - 1].value;
+    return out;
+}
 
 /** Port of @@LayeredNetwork/getStruct.m: flatten the model into its struct. */
 template <class T>
@@ -622,7 +679,13 @@ LqnStruct<T> lqn_finalize(const LqnModel<T>& m) {
         const std::size_t idx = l.ashift + a + 1;
         l.names[idx] = acts[a].name;
         l.hashnames[idx] = "A:" + acts[a].name;
-        l.hostdem[idx] = acts[a].hostdem;
+        // The host demand is work at speed 1: a processor of speed factor s serves it
+        // s times faster, as lqns reads speed-factor, so every solver of the struct
+        // sees the time it takes there (getStruct.m)
+        const double speed = procs[tasks[acts[a].task_slot].proc_slot].speed_factor;
+        l.hostdem[idx] = (speed != 1.0 && !acts[a].hostdem.is_immediate())
+                             ? dist_scale_rate(acts[a].hostdem, num_traits<T>::from_double(speed))
+                             : acts[a].hostdem;
         l.actthink[idx] = acts[a].thinktime;
         const std::size_t tidx = l.tshift + acts[a].task_slot + 1;
         l.parent[idx] = tidx;
@@ -678,7 +741,7 @@ LqnStruct<T> lqn_finalize(const LqnModel<T>& m) {
                     l.graph.set(eidx, aidx, one);
                     auto it = bound_entry_to_act.find(acts[a].bound_to_entry);
                     if (it != bound_entry_to_act.end())
-                        throw InputError("lqn reader: activities '" + it->second + "' and '" +
+                        throw InputError(ErrorKind{"Format"}, "lqn reader: activities '" + it->second + "' and '" +
                                          acts[a].name + "' are both bound to entry '" +
                                          acts[a].bound_to_entry + "'");
                     bound_entry_to_act[acts[a].bound_to_entry] = acts[a].name;
@@ -688,11 +751,11 @@ LqnStruct<T> lqn_finalize(const LqnModel<T>& m) {
             for (const auto& c : acts[a].sync_calls) {
                 const std::size_t te = find_entry(c.dest);
                 if (te == 0)
-                    throw InputError("lqn reader: activity '" + acts[a].name +
+                    throw InputError(ErrorKind{"Format"}, "lqn reader: activity '" + acts[a].name +
                                      "' calls unknown entry '" + c.dest + "'");
                 const std::size_t tt = l.parent[te];
                 if (tidx == tt)
-                    throw InputError("lqn reader: an entry on a task cannot call another entry on "
+                    throw InputError(ErrorKind{"Format"}, "lqn reader: an entry on a task cannot call another entry on "
                                      "the same task ('" + acts[a].name + "' -> '" + c.dest + "')");
                 add_call(aidx, te, CallType::SYNC, c.mean, "=>");
                 l.callsof[aidx].push_back(cidx);
@@ -710,11 +773,11 @@ LqnStruct<T> lqn_finalize(const LqnModel<T>& m) {
             for (const auto& c : acts[a].async_calls) {
                 const std::size_t te = find_entry(c.dest);
                 if (te == 0)
-                    throw InputError("lqn reader: activity '" + acts[a].name +
+                    throw InputError(ErrorKind{"Format"}, "lqn reader: activity '" + acts[a].name +
                                      "' has an async call to unknown entry '" + c.dest + "'");
                 const std::size_t tt = l.parent[te];
                 if (tidx == tt)
-                    throw InputError("lqn reader: async self-call from '" + acts[a].name + "'");
+                    throw InputError(ErrorKind{"Format"}, "lqn reader: async self-call from '" + acts[a].name + "'");
                 add_call(aidx, te, CallType::ASYNC, c.mean, "->");
                 l.callsof[aidx].push_back(cidx);
                 l.iscaller.set(aidx, tt);
@@ -739,7 +802,7 @@ LqnStruct<T> lqn_finalize(const LqnModel<T>& m) {
                 for (const std::string& nm : g.second) {
                     const std::size_t te = find_entry(nm);
                     if (te == 0)
-                        throw InputError("lqn reader: activity '" + acts[a].name +
+                        throw InputError(ErrorKind{"Format"}, "lqn reader: activity '" + acts[a].name +
                                          "' dispatches a call group to unknown entry '" + nm +
                                          "'");
                     grp.targets.push_back(te);
@@ -780,7 +843,7 @@ LqnStruct<T> lqn_finalize(const LqnModel<T>& m) {
             std::size_t quorum_count = 0;
             if (pr.pretype == PrecedenceType::PRE_AND) {
                 if (pr.preacts.empty())
-                    throw InputError("lqn reader: PRE_AND precedence with no pre activities in "
+                    throw InputError(ErrorKind{"Format"}, "lqn reader: PRE_AND precedence with no pre activities in "
                                      "task '" + tasks[t].name + "'");
                 quorum_count = (pr.has_quorum && pr.quorum >= 1 && pr.quorum <= pr.preacts.size())
                                    ? pr.quorum
@@ -789,7 +852,7 @@ LqnStruct<T> lqn_finalize(const LqnModel<T>& m) {
             for (std::size_t pa = 0; pa < pr.preacts.size(); ++pa) {
                 const std::size_t preaidx = find_act(pr.preacts[pa]);
                 if (preaidx == 0)
-                    throw InputError("lqn reader: precedence names unknown activity '" +
+                    throw InputError(ErrorKind{"Format"}, "lqn reader: precedence names unknown activity '" +
                                      pr.preacts[pa] + "'");
                 switch (pr.posttype) {
                     case PrecedenceType::POST_OR:
@@ -846,7 +909,7 @@ LqnStruct<T> lqn_finalize(const LqnModel<T>& m) {
                         for (std::size_t po = 0; po < pr.postacts.size(); ++po) {
                             const std::size_t postaidx = find_act(pr.postacts[po]);
                             if (postaidx == 0)
-                                throw InputError("lqn reader: precedence names unknown activity '" +
+                                throw InputError(ErrorKind{"Format"}, "lqn reader: precedence names unknown activity '" +
                                                  pr.postacts[po] + "'");
                             l.graph.set(preaidx, postaidx, one);
                             l.actpretype[preaidx] = pr.pretype;
@@ -866,10 +929,10 @@ LqnStruct<T> lqn_finalize(const LqnModel<T>& m) {
         for (std::size_t f = 0; f < entries[e].fwd_dest.size(); ++f) {
             const std::size_t te = find_entry(entries[e].fwd_dest[f]);
             if (te == 0)
-                throw InputError("lqn reader: entry '" + entries[e].name +
+                throw InputError(ErrorKind{"Format"}, "lqn reader: entry '" + entries[e].name +
                                  "' forwards to unknown entry '" + entries[e].fwd_dest[f] + "'");
             if (l.parent[te] == src_t)
-                throw InputError("lqn reader: entry '" + entries[e].name +
+                throw InputError(ErrorKind{"Format"}, "lqn reader: entry '" + entries[e].name +
                                  "' forwards to an entry on the same task");
             add_call(eidx, te, CallType::FWD, entries[e].fwd_prob[f], "~>");
             l.taskgraph.set(src_t, l.parent[te], one);
@@ -913,7 +976,7 @@ LqnStruct<T> lqn_finalize(const LqnModel<T>& m) {
         std::vector<T> brows;
         if (rawA != nullptr && rawA->rows() > 0) {
             if (rawA->cols() != ncols)
-                throw InputError("lqn reader: admission constraint on '" + l.names[cidx2] +
+                throw InputError(ErrorKind{"Format"}, "lqn reader: admission constraint on '" + l.names[cidx2] +
                                  "' has " + std::to_string(rawA->cols()) + " columns but there are " +
                                  std::to_string(ncols) + " " + colwhat);
             for (std::size_t k = 0; k < rawA->rows(); ++k) {
@@ -931,7 +994,7 @@ LqnStruct<T> lqn_finalize(const LqnModel<T>& m) {
                     for (std::size_t j = 0; j < ncols; ++j)
                         if (l.names[colIdx[j]] == (*rows)[r].names[k]) pos = j;
                     if (pos == ncols)
-                        throw InputError("lqn reader: admission constraint on '" + l.names[cidx2] +
+                        throw InputError(ErrorKind{"Format"}, "lqn reader: admission constraint on '" + l.names[cidx2] +
                                          "' names '" + (*rows)[r].names[k] +
                                          "', which is not one of the " + colwhat);
                     row[pos] = T(row[pos] + (*rows)[r].coeffs[k]);
@@ -969,7 +1032,7 @@ LqnStruct<T> lqn_finalize(const LqnModel<T>& m) {
         if (raw == nullptr || raw->empty()) continue;
         const std::size_t ncols = colIdx.size();
         if (ncols == 0)
-            throw InputError("lqn reader: server pools on '" + l.names[pidx] +
+            throw InputError(ErrorKind{"Format"}, "lqn reader: server pools on '" + l.names[pidx] +
                              "' but the element has no operand to serve");
         ServerPools<T> sp;
         sp.compat = Matrix<T>(raw->size(), ncols, zero);
@@ -988,7 +1051,7 @@ LqnStruct<T> lqn_finalize(const LqnModel<T>& m) {
                     }
                 }
                 if (!found)
-                    throw InputError("lqn reader: server pool '" + rp.name + "' on '" +
+                    throw InputError(ErrorKind{"Format"}, "lqn reader: server pool '" + rp.name + "' on '" +
                                      l.names[pidx] + "' names '" + rp.compatible[k] +
                                      "', which is not one of the " + colwhat);
             }
@@ -1000,7 +1063,7 @@ LqnStruct<T> lqn_finalize(const LqnModel<T>& m) {
             for (std::size_t t2 = 0; t2 < sp.npools(); ++t2)
                 if (sp.compat(t2, j) != zero) served = true;
             if (!served)
-                throw InputError("lqn reader: '" + l.names[colIdx[j]] + "' on '" + l.names[pidx] +
+                throw InputError(ErrorKind{"Format"}, "lqn reader: '" + l.names[colIdx[j]] + "' on '" + l.names[pidx] +
                                  "' is compatible with no server pool, so it can never be served");
         }
         l.pools[pidx] = sp;
@@ -1014,7 +1077,33 @@ LqnStruct<T> lqn_finalize(const LqnModel<T>& m) {
             if (s > l.ashift) bound = true;
         // the message is getStruct.m's, verbatim: this refusal is pinned to the
         // same wording in MATLAB, the JAR and python, so a harness can compare it
-        if (!bound) throw InputError("An entry does not have any boundTo activity.");
+        if (!bound) throw InputError(ErrorKind{"Format"}, "An entry does not have any boundTo activity.");
+    }
+
+    // ---- every activity must be reachable from an entry -------------------
+    // lqns refuses an orphan ("activity X is not reachable") and LN/LDES solved it as dead weight. The walk steps only
+    // into activities (binding, then precedence), as in MATLAB getStruct, the JAR and python.
+    {
+        std::vector<char> reached(l.nidx + 1, 0);
+        std::vector<std::size_t> stack;
+        for (std::size_t e = 1; e <= l.nentries; ++e) {
+            reached[l.eshift + e] = 1;
+            stack.push_back(l.eshift + e);
+        }
+        while (!stack.empty()) {
+            const std::size_t v = stack.back();
+            stack.pop_back();
+            for (std::size_t w : l.graph.succ(v)) {
+                if (w <= l.ashift || w > l.nidx || reached[w]) continue;
+                reached[w] = 1;
+                stack.push_back(w);
+            }
+        }
+        for (std::size_t a = 1; a <= l.nacts; ++a)
+            if (!reached[l.ashift + a])
+                throw InputError(ErrorKind{"Model"}, "Activity '" + l.names[l.ashift + a] +
+                                 "' is not reachable from any entry of its task: bind it with boundTo or link it "
+                                 "with a precedence.");
     }
 
     // ---- a replying activity must have no PHASE 1 successor ---------------
@@ -1030,7 +1119,7 @@ LqnStruct<T> lqn_finalize(const LqnModel<T>& m) {
             for (std::size_t succ : l.graph.succ(aidx)) {
                 if (succ <= l.ashift) continue;
                 if (l.actphase[succ - l.ashift] == 1)
-                    throw InputError("Unsupported replyTo in non-terminal activity.");
+                    throw InputError(ErrorKind{"Model"}, "Unsupported replyTo in non-terminal activity.");
             }
         }
     }
@@ -1086,42 +1175,7 @@ LqnStruct<T> lqn_finalize(const LqnModel<T>& m) {
     }
 
     // ---- sustainable multiplicities ---------------------------------------
-    {
-        lsn::LsnInput<double> in;
-        in.dag = Matrix<double>(N, N, 0.0);
-        for (std::size_t i = 1; i <= N; ++i)
-            for (const auto& ed : l.dag.row[i])
-                if (ed.second != zero) in.dag(i - 1, ed.first - 1) = 1.0;
-        in.mult.resize(N);
-        in.type.resize(N);
-        in.isref.assign(N, false);
-        in.entry_has_arrival.assign(N, false);
-        // A SETUP TASK KEEPS ITS SPARE CAPACITY. lsn_max_multiplicity.m:69-72
-        // exempts it from the min against its inflow, because the servers a
-        // caller cannot keep busy are exactly the ones that power down and pay
-        // the setup -- trimming them away deletes the effect being modelled.
-        // Leaving this vector empty silently built every setup layer with one
-        // server, which is the whole layer, not a detail of it.
-        in.hassetup.assign(N, false);
-        for (std::size_t i = 1; i <= N; ++i) {
-            const double m = i <= NT ? l.mult[i] : std::numeric_limits<double>::infinity();
-            in.mult[i - 1] = std::isinf(m) ? lsn::Multiplicity<double>::inf()
-                                           : lsn::Multiplicity<double>::finite(m);
-            switch (l.type[i]) {
-                case LqnElement::HOST: in.type[i - 1] = lsn::LsnElementType::HOST; break;
-                case LqnElement::TASK: in.type[i - 1] = lsn::LsnElementType::TASK; break;
-                case LqnElement::ENTRY: in.type[i - 1] = lsn::LsnElementType::ENTRY; break;
-                default: in.type[i - 1] = lsn::LsnElementType::ACTIVITY; break;
-            }
-            if (i <= NT) in.isref[i - 1] = l.isref[i];
-            if (i <= NT) in.hassetup[i - 1] = l.hassetup[i];
-            in.entry_has_arrival[i - 1] = l.has_arrival[i];
-        }
-        const std::vector<lsn::Multiplicity<double>> mm = lsn::lsn_max_multiplicity(in);
-        for (std::size_t i = 1; i <= NT; ++i)
-            l.maxmult[i] = mm[i - 1].infinite ? std::numeric_limits<double>::infinity()
-                                              : mm[i - 1].value;
-    }
+    l.maxmult = lqn_sustainable_mult(l, l.mult);
 
     // ---- an entry must not be called both synchronously and asynchronously --
     for (std::size_t e = 1; e <= l.nentries; ++e) {
@@ -1133,7 +1187,7 @@ LqnStruct<T> lqn_finalize(const LqnModel<T>& m) {
             if (l.calltype[c] == CallType::ASYNC) async = true;
         }
         if (sync && async)
-            throw InputError("lqn reader: entry '" + l.names[eidx] +
+            throw InputError(ErrorKind{"Format"}, "lqn reader: entry '" + l.names[eidx] +
                              "' is called both synchronously and asynchronously");
     }
 
@@ -1214,25 +1268,25 @@ inline void validate_input_model(const xml::Element& doc) {
     for (const xml::Element* pe : doc.by_tag("processor")) {
         const std::string proc_name = pe->attr("name");
         if (std::find(proc_names.begin(), proc_names.end(), proc_name) != proc_names.end())
-            throw InputError("Duplicate processor name \"" + proc_name + "\".");
+            throw InputError(ErrorKind{"Format"}, "Duplicate processor name \"" + proc_name + "\".");
         proc_names.push_back(proc_name);
 
         for (const xml::Element* te : pe->by_tag("task")) {
             const std::string task_name = te->attr("name");
             if (std::find(task_names.begin(), task_names.end(), task_name) != task_names.end())
-                throw InputError("Duplicate task name \"" + task_name + "\".");
+                throw InputError(ErrorKind{"Format"}, "Duplicate task name \"" + task_name + "\".");
             task_names.push_back(task_name);
             const bool is_ref = iequals(te->attr("scheduling"), "ref");
             has_ref_task = has_ref_task || is_ref;
 
             const std::vector<const xml::Element*> entry_els = te->by_tag("entry");
             if (entry_els.empty())
-                throw InputError("Task \"" + task_name + "\" has no entries.");
+                throw InputError(ErrorKind{"Format"}, "Task \"" + task_name + "\" has no entries.");
             for (const xml::Element* ee : entry_els) {
                 const std::string entry_name = ee->attr("name");
                 if (std::find(entry_names.begin(), entry_names.end(), entry_name) !=
                     entry_names.end())
-                    throw InputError("Duplicate entry name \"" + entry_name + "\".");
+                    throw InputError(ErrorKind{"Format"}, "Duplicate entry name \"" + entry_name + "\".");
                 entry_names.push_back(entry_name);
                 entry_owner.push_back(task_name);
                 is_ref_entry.push_back(is_ref);
@@ -1242,25 +1296,25 @@ inline void validate_input_model(const xml::Element& doc) {
                 if (arrival_rate > 0.0) {
                     has_open_arrival = true;
                     if (is_ref)
-                        throw InputError("Entry \"" + entry_name + "\" belongs to reference task \"" +
+                        throw InputError(ErrorKind{"Format"}, "Entry \"" + entry_name + "\" belongs to reference task \"" +
                                          task_name + "\" and cannot have open arrivals.");
                 }
 
                 const std::vector<const xml::Element*> fwd_els = ee->by_tag("forwarding");
                 if (is_ref && !fwd_els.empty())
-                    throw InputError("Entry \"" + entry_name + "\" belongs to reference task \"" +
+                    throw InputError(ErrorKind{"Format"}, "Entry \"" + entry_name + "\" belongs to reference task \"" +
                                      task_name + "\" and cannot forward requests.");
                 double fwd_total = 0.0;
                 for (const xml::Element* fe : fwd_els) {
                     const double prob = attr_num(fe->attr("prob"), 1.0);
                     if (std::isnan(prob) || prob < 0.0 || prob > 1.0)
-                        throw InputError("Forwarding from entry \"" + entry_name + "\" to entry \"" +
+                        throw InputError(ErrorKind{"Format"}, "Forwarding from entry \"" + entry_name + "\" to entry \"" +
                                          fe->attr("dest") + "\" has an invalid probability of " +
                                          fmt_num(prob) + ".");
                     fwd_total += prob;
                 }
                 if (fwd_total > 1.0 + tol)
-                    throw InputError("Entry \"" + entry_name +
+                    throw InputError(ErrorKind{"Format"}, "Entry \"" + entry_name +
                                      "\" has a total forwarding probability of " +
                                      fmt_num(fwd_total) + ".");
             }
@@ -1274,7 +1328,7 @@ inline void validate_input_model(const xml::Element& doc) {
                     continue;
                 const std::string act_name = ae->attr("name");
                 if (std::find(act_names.begin(), act_names.end(), act_name) != act_names.end())
-                    throw InputError("Duplicate activity name \"" + act_name + "\" in task \"" +
+                    throw InputError(ErrorKind{"Format"}, "Duplicate activity name \"" + act_name + "\" in task \"" +
                                      task_name + "\".");
                 act_names.push_back(act_name);
             }
@@ -1291,13 +1345,13 @@ inline void validate_input_model(const xml::Element& doc) {
                 for (const xml::Element* be : oe->by_tag("activity")) {
                     const double prob = attr_num(be->attr("prob"), 1.0);
                     if (std::isnan(prob) || prob < 0.0 || prob > 1.0)
-                        throw InputError("Activity \"" + be->attr("name") + "\" in task \"" +
+                        throw InputError(ErrorKind{"Format"}, "Activity \"" + be->attr("name") + "\" in task \"" +
                                          task_name + "\" has an invalid branch probability of " +
                                          fmt_num(prob) + ".");
                     branch_total += prob;
                 }
                 if (std::fabs(branch_total - 1.0) > tol)
-                    throw InputError("Branch probabilities of an OR-fork in task \"" + task_name +
+                    throw InputError(ErrorKind{"Format"}, "Branch probabilities of an OR-fork in task \"" + task_name +
                                      "\" sum to " + fmt_num(branch_total) + " instead of 1.");
             }
 
@@ -1312,7 +1366,7 @@ inline void validate_input_model(const xml::Element& doc) {
         if (it == entry_names.end()) continue;
         const std::size_t idx = static_cast<std::size_t>(it - entry_names.begin());
         if (is_ref_entry[idx])
-            throw InputError("Entry \"" + entry_names[idx] + "\" belongs to reference task \"" +
+            throw InputError(ErrorKind{"Format"}, "Entry \"" + entry_names[idx] + "\" belongs to reference task \"" +
                              entry_owner[idx] + "\" and cannot receive requests.");
     }
 
@@ -1322,18 +1376,18 @@ inline void validate_input_model(const xml::Element& doc) {
         if (it == entry_names.end()) continue;
         const std::size_t idx = static_cast<std::size_t>(it - entry_names.begin());
         if (is_ref_entry[idx])
-            throw InputError("Entry \"" + entry_names[idx] + "\" belongs to reference task \"" +
+            throw InputError(ErrorKind{"Format"}, "Entry \"" + entry_names[idx] + "\" belongs to reference task \"" +
                              entry_owner[idx] + "\" and cannot be replied to.");
     }
 
     if (!has_ref_task && !has_open_arrival)
-        throw InputError("The model has no reference task and no open arrivals.");
+        throw InputError(ErrorKind{"Format"}, "The model has no reference task and no open arrivals.");
 }
 
 }  // namespace detail
 
 template <class T>
-LqnModel<T> read_lqnx_model(const std::string& path) {
+LqnModel<T> read_lqnx_model_doc(std::unique_ptr<xml::Element> doc) {
     const T one = num_traits<T>::from_int(1);
     LqnModel<T> m;
     std::vector<detail::RawProc>& procs = m.procs;
@@ -1341,8 +1395,6 @@ LqnModel<T> read_lqnx_model(const std::string& path) {
     std::vector<detail::RawEntry<T>>& entries = m.entries;
     std::vector<detail::RawActivity<T>>& acts = m.acts;
 
-
-    std::unique_ptr<xml::Element> doc = xml::parse_file(path);
     detail::validate_input_model(*doc);
 
     // Stage 1: parseXML
@@ -1355,7 +1407,7 @@ LqnModel<T> read_lqnx_model(const std::string& path) {
         pr.sched = lang::sched_from_lqnx(psched.empty() ? std::string("fcfs") : psched);
         pr.repl = dbl_from_decimal(pe->attr("replication"), 1.0);
         pr.speed_factor = dbl_from_decimal(pe->attr("speed-factor"), 1.0);
-        pr.quantum = dbl_from_decimal(pe->attr("quantum"), 0.0);
+        pr.quantum = dbl_from_decimal(pe->attr("quantum"), 0.001);
         if (pr.sched == SchedStrategy::INF) {
             // A finite multiplicity on an inf-scheduled processor is discarded,
             // as in MATLAB, which warns and overrides it.
@@ -1575,7 +1627,7 @@ LqnModel<T> read_lqnx_model(const std::string& path) {
                         pre = pe2->child_tags("pre-OR")[0];
                         pr.pretype = PrecedenceType::PRE_OR;
                     } else {
-                        throw InputError("lqn reader: <precedence> without a pre element");
+                        throw InputError(ErrorKind{"Format"}, "lqn reader: <precedence> without a pre element");
                     }
                     for (const xml::Element* ae : pre->by_tag("activity")) {
                         pr.preacts.push_back(ae->attr("name"));
@@ -1648,7 +1700,7 @@ LqnModel<T> read_lqnx_model(const std::string& path) {
                                                unlabelled.end());
                         }
                         if (pr.postacts.size() < 2)
-                            throw InputError(
+                            throw InputError(ErrorKind{"Format"},
                                 "lqn reader: a <post-CACHE> branches on a hit and a miss, so it "
                                 "names two activities");
                     }
@@ -1666,7 +1718,7 @@ LqnModel<T> read_lqnx_model(const std::string& path) {
                             break;
                         }
                     if (slot == entries.size())
-                        throw InputError("lqn reader: <reply-entry> names unknown entry '" + ename +
+                        throw InputError(ErrorKind{"Format"}, "lqn reader: <reply-entry> names unknown entry '" + ename +
                                          "'");
                     for (const xml::Element* ra : re->by_tag("reply-activity"))
                         entries[slot].reply_activities.push_back(ra->attr("name"));
@@ -1676,6 +1728,18 @@ LqnModel<T> read_lqnx_model(const std::string& path) {
     }
 
     return m;
+}
+
+/** `read_lqnx_model` on a .lqnx file. */
+template <class T>
+LqnModel<T> read_lqnx_model(const std::string& path) {
+    return read_lqnx_model_doc<T>(xml::parse_file(path));
+}
+
+/** `read_lqnx_model` on a .lqnx document held in a string (the SRVN reader's translation, for one). */
+template <class T>
+LqnModel<T> read_lqnx_model_text(const std::string& text) {
+    return read_lqnx_model_doc<T>(xml::parse(text));
 }
 
 /**

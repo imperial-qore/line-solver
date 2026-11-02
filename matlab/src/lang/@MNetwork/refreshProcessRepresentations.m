@@ -47,12 +47,12 @@ for ist=1:M
                 && length(stations{ist}.input.sourceClasses) >= r ...
                 && ~isempty(stations{ist}.input.sourceClasses{r})
             dist_ir = stations{ist}.input.sourceClasses{r}{end};
-            isSchedule_ir = ismethod(dist_ir, 'getRateSchedule');
+            isSchedule_ir = hasRateSchedule(dist_ir);
         elseif isa(stations{ist}, 'ServiceStation') ...
                 && length(stations{ist}.server.serviceProcess) >= r ...
                 && ~isempty(stations{ist}.server.serviceProcess{r})
             dist_ir = stations{ist}.server.serviceProcess{r}{end};
-            isSchedule_ir = ismethod(dist_ir, 'getRateSchedule');
+            isSchedule_ir = hasRateSchedule(dist_ir);
         end
         % Gamma/Weibull/Lognormal/Pareto/Uniform return the raw distribution
         % PARAMETERS from getProcess, not a (D0,D1) pair. Two 1x1 parameters
@@ -99,12 +99,12 @@ if ~isempty(self.sn) %&& isprop(self.sn,'mu')
                     && length(stations{ist}.input.sourceClasses) >= r ...
                     && ~isempty(stations{ist}.input.sourceClasses{r})
                 dist_ir = stations{ist}.input.sourceClasses{r}{end};
-                isSchedule_ir = ismethod(dist_ir, 'getRateSchedule');
+                isSchedule_ir = hasRateSchedule(dist_ir);
             elseif isa(stations{ist}, 'ServiceStation') ...
                     && length(stations{ist}.server.serviceProcess) >= r ...
                     && ~isempty(stations{ist}.server.serviceProcess{r})
                 dist_ir = stations{ist}.server.serviceProcess{r}{end};
-                isSchedule_ir = ismethod(dist_ir, 'getRateSchedule');
+                isSchedule_ir = hasRateSchedule(dist_ir);
             end
             isMatrixSchedule_ir = ~isempty(dist_ir) && (isa(dist_ir,'MAPt') || isa(dist_ir,'PHt') ...
                 || isa(dist_ir,'MMAPt') || isa(dist_ir,'MPHt') || isa(dist_ir,'BMMAPt'));
@@ -149,7 +149,8 @@ if ~isempty(self.sn) %&& isprop(self.sn,'mu')
     % Marked (MMAP) source classes share the carrier's modulating chain: the
     % non-carrier classes (mark index > 1) contribute a single always-zero
     % state column rather than their own phase block.
-    if isfield(self.sn,'markidx') && ~isempty(self.sn.markidx)
+    % NetworkStruct always declares markidx; isfield(self.sn,...) would copy the whole sn out (~1 ms on a large model)
+    if ~isempty(self.sn.markidx)
         self.sn.phasessz(self.sn.markidx > 1) = 1;
     end
     self.sn.phaseshift = [zeros(size(phases,1),1),cumsum(self.sn.phasessz,2)];
@@ -207,4 +208,20 @@ end
 
 % Create Erlang MAP approximation
 MAP = map_erlang(targetMean, nPhases);
+end
+
+function tf = hasRateSchedule(dist)
+% True when DIST's class defines getRateSchedule (NHPP, MAPt, PHt). ismethod is ~0.2 ms per call, and a fork-join
+% layer refreshes nstations*nclasses of these on every MMT pass, so the answer is cached by class name.
+persistent cache
+if isempty(cache)
+    cache = struct();
+end
+key = strrep(class(dist), '.', '_');
+if isfield(cache, key)
+    tf = cache.(key);
+else
+    tf = ismethod(dist, 'getRateSchedule');
+    cache.(key) = tf;
+end
 end

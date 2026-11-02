@@ -99,7 +99,11 @@ if isempty(options.k) && isempty(options.points)
         try
             result = hyperexp_fit_longtail_core(ccdf, kk, top, b, decade, []);
             return
-        catch
+        catch ME
+            % the core declines through line_error (LINE:*); anything else is a fault
+            if ~startsWith(ME.identifier, 'LINE:')
+                rethrow(ME);
+            end
             continue
         end
     end

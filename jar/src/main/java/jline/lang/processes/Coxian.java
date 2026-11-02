@@ -32,6 +32,13 @@ public class Coxian extends Markovian {
         this(mu0.toList1D(), phi0.toList1D());
     }
 
+    /**
+     * Two-phase Coxian with rates mu1, mu2 and completion probability phi1 from phase 1 (Coxian.m, 3-argument form).
+     */
+    public Coxian(double mu1, double mu2, double phi1) {
+        this(java.util.Arrays.asList(mu1, mu2), java.util.Arrays.asList(phi1, 1.0));
+    }
+
     public Coxian(List<Double> mu0, List<Double> phi0) {
         super("Coxian", 1);
 

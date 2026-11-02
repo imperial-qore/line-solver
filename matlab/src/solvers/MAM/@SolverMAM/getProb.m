@@ -27,31 +27,14 @@ function Pstate = getProb_impl(self, node, state)
 
 
 if nargin < 2
-    line_error(mfilename,'getProb requires a node parameter.');
+    line_error('LINE:input:Argument', mfilename,'getProb requires a node parameter.');
 end
 if nargin < 3
     state = [];
 end
 
-if isfield(self.options,'lang') && strcmp(self.options.lang,'cpp')
-    Pstate = CPPLINE.mamProb(self.name, self.model, self.options, node);
-    if ~isempty(state)
-        if isstruct(state)
-            level = state.level;
-            phase = state.phase;
-        elseif length(state) >= 2
-            level = state(1);
-            phase = state(2);
-        else
-            level = state(1);
-            phase = 1;
-        end
-        if level + 1 > size(Pstate, 1) || phase > size(Pstate, 2) || level < 0 || phase < 1
-            Pstate = 0.0;
-        else
-            Pstate = Pstate(level + 1, phase);
-        end
-    end
+[served, Pstate] = LineBackend.serve(self, 'mamGetProb', node, state);
+if served
     return
 end
 
@@ -59,11 +42,11 @@ sn = self.getStruct;
 
 % Convert node to station index if needed
 if node > sn.nnodes
-    line_error(mfilename,'Node number exceeds the number of nodes in the model.');
+    line_error('LINE:input:Argument', mfilename,'Node number exceeds the number of nodes in the model.');
 end
 ist = sn.nodeToStation(node);
 if ist == 0
-    line_error(mfilename,'Specified node is not a station.');
+    line_error('LINE:input:Argument', mfilename,'Specified node is not a station.');
 end
 
 % Check if this is a network (more than one queue station)
@@ -75,12 +58,16 @@ for i=1:sn.nstations
 end
 
 if queueStations > 1
-    line_error(mfilename,'getProb is not supported for networks with multiple queues in SolverMAM. The MAM solver uses QBD (quasi-birth-death) analysis, which is fundamentally a single-queue method. Use SolverCTMC or SolverSSA for state probabilities in networks with multiple queues.');
+    line_error('LINE:unsupported:Topology', mfilename,'getProb is not supported for networks with multiple queues in SolverMAM. The MAM solver uses QBD (quasi-birth-death) analysis, which is fundamentally a single-queue method. Use SolverCTMC or SolverSSA for state probabilities in networks with multiple queues.');
 end
 
 % Check if the model has only one queue
 if queueStations == 0
-    line_error(mfilename,'Model does not contain any queue stations.');
+    line_error('LINE:unsupported:Topology', mfilename,'Model does not contain any queue stations.');
+end
+% The QBD describes the one queue of the model, so any other station (e.g. a Delay) is refused by name
+if sn.nodetype(sn.stationToNode(ist)) ~= NodeType.Queue
+    line_error('LINE:unsupported:Topology', mfilename,'getProb in SolverMAM analyzes the queue station of the model; station %s is not a queue. Use SolverCTMC or SolverSSA for its probabilities.', sn.nodenames{sn.stationToNode(ist)});
 end
 
 % Ensure results are available
@@ -132,7 +119,7 @@ if all(isfinite(N))
                 level = state(1);
                 phase = state(2);
             else
-                line_error(mfilename,'State must be a 2-element vector [level, phase] or structure with .level and .phase fields.');
+                line_error('LINE:input:Argument', mfilename,'State must be a 2-element vector [level, phase] or structure with .level and .phase fields.');
             end
 
             if level == 0 && phase == 1
@@ -201,7 +188,7 @@ if all(isfinite(N))
                 level = state(1);
                 phase = state(2);
             else
-                line_error(mfilename,'State must be a 2-element vector [level, phase] or structure with .level and .phase fields.');
+                line_error('LINE:input:Argument', mfilename,'State must be a 2-element vector [level, phase] or structure with .level and .phase fields.');
             end
 
             % Check bounds (MATLAB indexing: level+1, phase)
@@ -269,7 +256,7 @@ else
                 level = state(1);
                 phase = state(2);
             else
-                line_error(mfilename, 'State must be a 2-element vector [level, phase] or structure.');
+                line_error('LINE:input:Argument', mfilename, 'State must be a 2-element vector [level, phase] or structure.');
             end
             if level == 0 && phase == 1
                 Pstate = 1.0;
@@ -351,7 +338,7 @@ else
                     level = state(1);
                     phase = state(2);
                 else
-                    line_error(mfilename, 'State must be a 2-element vector [level, phase] or structure.');
+                    line_error('LINE:input:Argument', mfilename, 'State must be a 2-element vector [level, phase] or structure.');
                 end
 
                 if level + 1 > size(Pstate, 1) || phase > size(Pstate, 2) || level < 0 || phase < 1

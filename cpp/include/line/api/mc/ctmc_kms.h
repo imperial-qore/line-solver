@@ -178,7 +178,7 @@ KmsResult<T> ctmc_kms(const Matrix<T>& Q, const std::vector<std::vector<std::siz
         pn = detail::aggregation_block_solve(M, rhs);
         T tot = zero;
         for (const T& x : pn) tot += x;
-        if (tot == zero) throw NumericError("ctmc_kms: the disaggregation sweep returned a null vector");
+        if (tot == zero) throw NumericError(ErrorKind{"Degenerate"}, "ctmc_kms: the disaggregation sweep returned a null vector");
         for (T& x : pn) x /= tot;
     }
 

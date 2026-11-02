@@ -92,7 +92,7 @@ while n>=0
     % enumeration can dominate the solve time, and a partial space would give
     % silently wrong results, so exceeding the budget must abort the solve.
     if nargin>=3 && lineTimeoutExceeded(options)
-        line_error(mfilename,'State space generation exceeded the wall-clock time budget (options.timeout=%gs).', options.timeout);
+        line_error('LINE:numerical:Timeout', mfilename,'State space generation exceeded the wall-clock time budget (options.timeout=%gs).', options.timeout);
     end
     % this is rather inefficient since n ignores chains and thus it can
     % generate state spaces such as
@@ -121,7 +121,7 @@ while n>=0
     if all(isOpenClass) | (Np(isClosedClass) == n(isClosedClass)) %#ok<OR2>
         chainStationPos = [chainStationPos; State.spaceClosedMultiCS(nstatefulp,n,sn.chains,slotcap)];
         if size(chainStationPos,1) > maxStates
-            line_error(mfilename,'State space too large: population lattice exceeds ctmc_max_states=%g. Increase options.ctmc_max_states or use a different solver.', maxStates);
+            line_error('LINE:numerical:StateSpace', mfilename,'State space too large: population lattice exceeds ctmc_max_states=%g. Increase options.ctmc_max_states or use a different solver.', maxStates);
         end
     end
     n = pprod(n,Np);
@@ -135,7 +135,7 @@ for j=1:size(chainStationPos,1)
     % enumeration below (State.fromMarginal per node) dominates for large
     % buffers, so the budget must also be enforced at this granularity.
     if nargin>=3 && lineTimeoutExceeded(options)
-        line_error(mfilename,'State space generation exceeded the wall-clock time budget (options.timeout=%gs).', options.timeout);
+        line_error('LINE:numerical:Timeout', mfilename,'State space generation exceeded the wall-clock time budget (options.timeout=%gs).', options.timeout);
     end
     for ind=1:sn.nnodes
         if sn.nodetype(ind) == NodeType.Source
@@ -267,7 +267,7 @@ for j=1:size(chainStationPos,1)
         if tochk >= 1024
             tochk = 0;
             if nargin>=3 && lineTimeoutExceeded(options)
-                line_error(mfilename,'State space generation exceeded the wall-clock time budget (options.timeout=%gs).', options.timeout);
+                line_error('LINE:numerical:Timeout', mfilename,'State space generation exceeded the wall-clock time budget (options.timeout=%gs).', options.timeout);
             end
         end
         u={}; h={};
@@ -283,7 +283,7 @@ for j=1:size(chainStationPos,1)
         if skip == false
             ctr = ctr + 1; % do not move
             if ctr > maxStates
-                line_error(mfilename,'State space too large: composed states exceed ctmc_max_states=%g. Increase options.ctmc_max_states or use a different solver.', maxStates);
+                line_error('LINE:numerical:StateSpace', mfilename,'State space too large: composed states exceed ctmc_max_states=%g. Increase options.ctmc_max_states or use a different solver.', maxStates);
             end
             SS(ctr,:)=cell2mat(u);
             SSh(ctr,:)=cell2mat(h);

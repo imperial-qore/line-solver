@@ -583,11 +583,11 @@ void lqn_workflows() {
     b.think_time("T1", Immediate());
     b.entry("Entry", "T1");
     b.processor("P2", lang::GlobalConstants::MaxInt, SchedStrategy::INF);
-    b.task("T2", 1, SchedStrategy::INF, "P2");
+    b.task("T2", std::numeric_limits<double>::infinity(), SchedStrategy::INF, "P2");
     b.think_time("T2", Immediate());
     b.entry("E2", "T2");
     b.processor("P3", 5, SchedStrategy::PS);
-    b.task("T3", 20, SchedStrategy::INF, "P3");
+    b.task("T3", std::numeric_limits<double>::infinity(), SchedStrategy::INF, "P3");
     b.think_time("T3", Em(10));
     b.entry("E1", "T3");
 
@@ -625,7 +625,13 @@ void lqn_workflows() {
     b.or_join({"C2", "C3", "C4"}, "C5");
     const LqnS l = b.build();
 
-    solve_lqns(b.model());
+    // T3 is not a reference task yet has a think time, which lqns cannot express: LQNS refuses the model
+    try {
+        solve_lqns(b.model());
+    } catch (const UnsupportedError& e) {
+        if (e.kind() != "Structure") throw;
+        na("LQNS", e.what());
+    }
     solve_ln(l);
 }
 

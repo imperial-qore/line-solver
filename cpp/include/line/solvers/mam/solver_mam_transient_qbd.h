@@ -116,7 +116,7 @@ inline Complex quad(const std::vector<Complex>& pi0, const CMat& V, const std::v
 template <class T>
 TranResult<T> solver_mam_transient_qbd(const qn::NetworkStruct<T>& L, const MamOptions& opt) {
     if constexpr (!num_traits<T>::has_transcendental) {
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_mam_transient_qbd: the level-to-level transform is evaluated at complex "
             "Laplace nodes and inverted with transcendental CME weights; rerun with --arith "
             "double or --arith real");
@@ -125,10 +125,10 @@ TranResult<T> solver_mam_transient_qbd(const qn::NetworkStruct<T>& L, const MamO
         using lang::SchedStrategy;
         const std::size_t M = L.nstations, K = L.nclasses;
         if (K != 1)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"MultiClass"},
                 "solver_mam_transient_qbd: the transient QBD method requires a single-class model");
         if (!std::isinf(L.classes[0].population))
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"ClosedClass"},
                 "solver_mam_transient_qbd: the transient QBD method requires an open model");
 
         std::size_t src = 0, q = 0, nsrc = 0, nq = 0;
@@ -137,11 +137,11 @@ TranResult<T> solver_mam_transient_qbd(const qn::NetworkStruct<T>& L, const MamO
             else if (L.stations[i - 1].sched == SchedStrategy::FCFS) { q = i; ++nq; }
         }
         if (nsrc != 1 || nq != 1)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Topology"},
                 "solver_mam_transient_qbd: the transient QBD method requires exactly one Source "
                 "and one FCFS Queue");
         if (L.stations[q - 1].nservers != 1.0)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"MultiServer"},
                 "solver_mam_transient_qbd: the Laplace transient QBD supports single-server "
                 "queues only");
 

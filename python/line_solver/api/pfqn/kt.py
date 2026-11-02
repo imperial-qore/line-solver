@@ -20,8 +20,8 @@ from typing import Tuple, Optional
 from .mva import pfqn_bs, pfqn_aql
 
 
-# Small tolerance constant
-FINE_TOL = 1e-14
+# GlobalConstants.FineTol, the 1-U floor MATLAB pfqn_kt uses
+FINE_TOL = 1e-8
 
 
 def pfqn_kt(L: np.ndarray, N: np.ndarray,
@@ -102,28 +102,64 @@ def pfqn_kt(L: np.ndarray, N: np.ndarray,
     M, R = L.shape
     Ntot = int(np.sum(N))
 
-    if R == 0:
-        # every class self-loops: the demand factors are the exact answer
-        return float(np.exp(slcdemandfactor)), float(slcdemandfactor), np.array([]), np.array([[]])
-
-    if Ntot == 0:
+    if R == 0 or Ntot == 0:
+        # nothing left to expand: the demand factors are exact
         return float(np.exp(slcdemandfactor)), float(slcdemandfactor), np.zeros(R), np.zeros((M, R))
 
-    # Get throughput estimate
-    if Ntot <= 4:
-        result = pfqn_bs(L, N, Z)
-        X, Q = result[0], result[1]  # XN, QN
-    else:
-        result = pfqn_aql(L, N, Z)
-        X, Q = result[0], result[2]  # XN, QN (pfqn_aql still has old format)
-
-    X = np.asarray(X).flatten()
-    Q = np.atleast_2d(np.asarray(Q))
-
-    # see _kb/03-api-layer.md for rationale
-    u = X.astype(float).copy()
+    # Solve the saddle-point equations by damped Newton:
+    #   g_r(u) = u_r*(Z_r + sum_k L_kr/(1-U_k)) - N_r = 0
+    # The start is closed form and pfqn_bs/pfqn_aql are consulted lazily, only if
+    # that fails, as in MATLAB pfqn_kt: seeding with an approximate MVA solve up
+    # front cost more than the Newton it seeded and landed on the same saddle
+    # point, so it is deferred to the failure path, where it still serves as a
+    # second start and as the last resort.
     Zc = Z.astype(float)
     Nc = N.astype(float)
+    u0 = 0.5 * Nc / np.maximum(np.sum(L, axis=0), np.finfo(float).eps)
+    u, converged = _pfqn_kt_newton(L, Zc, Nc, u0, Ntot)
+    if converged:
+        us = u  # exact saddle point
+    else:
+        if Ntot <= 4:
+            X0 = pfqn_bs(L, N, Z)[0]
+        else:
+            X0 = pfqn_aql(L, N, Z)[0]
+        X0 = np.asarray(X0, dtype=float).flatten()
+        u, converged = _pfqn_kt_newton(L, Zc, Nc, X0, Ntot)
+        if converged:
+            us = u
+        else:
+            us = X0.copy()  # fallback: AQL/BS throughput (stationarity limits the damage)
+    # X and Q come from the saddle rather than from the approximate MVA solve:
+    # u* is the asymptotic MVA fixed point, so X_r = u*_r and Q_kr = u*_r L_kr/(1-U_k),
+    # which conserves the population exactly by the stationarity condition above.
+    X = us.flatten().copy()
+    Q = (L * X.reshape(1, -1)) / np.maximum(FINE_TOL, 1.0 - L @ us).reshape(-1, 1)
+
+    # Assemble the expansion at us
+    Uk = L @ us
+    D = 1.0 / np.maximum(FINE_TOL, 1.0 - Uk)
+    H = np.diag(Nc / us ** 2) + L.T @ ((D ** 2)[:, None] * L)
+    F = (Zc @ us - np.sum(np.log(np.maximum(FINE_TOL, 1.0 - Uk)))
+         - Nc @ np.log(us))
+    # log|H| via slogdet: det(H) of an R x R Hessian leaves double range well before
+    # its logarithm does (it overflowed at R = 64, turning lG into -inf)
+    _, logdetH = np.linalg.slogdet(H)
+    lG = (F - np.sum(np.log(us)) - (R / 2.0) * np.log(2 * np.pi)
+          - 0.5 * logdetH + slcdemandfactor)
+
+    G = np.exp(lG)
+
+    return G, lG, X, Q
+
+
+def _pfqn_kt_newton(L: np.ndarray, Zc: np.ndarray, Nc: np.ndarray,
+                    u0: np.ndarray, Ntot: float) -> Tuple[np.ndarray, bool]:
+    """Damped Newton on the saddle-point equations from the start u0 (MATLAB
+    pfqn_kt_newton). Returns converged only if the residual also passes the
+    outer 1e-8 check, so a start that stalls is reported rather than used."""
+    R = L.shape[1]
+    u = np.asarray(u0, dtype=float).flatten().copy()
     Uk = L @ u
     if np.max(Uk) >= 1:
         u = u * (1 - 1e-6) / np.max(Uk)
@@ -148,28 +184,9 @@ def pfqn_kt(L: np.ndarray, N: np.ndarray,
         if alpha < 1e-12:
             break
         u = u + alpha * du
-    Uk = L @ u
-    D = 1.0 / (1.0 - Uk)
-    if converged and np.linalg.norm(u * (Zc + L.T @ D) - Nc) <= 1e-8 * Ntot:
-        us = u  # exact saddle point
-    else:
-        us = X.astype(float).copy()  # fallback: AQL/BS throughput
-
-    # Assemble the expansion at us
-    Uk = L @ us
-    D = 1.0 / np.maximum(FINE_TOL, 1.0 - Uk)
-    H = np.diag(Nc / us ** 2) + L.T @ ((D ** 2)[:, None] * L)
-    F = (Zc @ us - np.sum(np.log(np.maximum(FINE_TOL, 1.0 - Uk)))
-         - Nc @ np.log(us))
-    # log|H| via slogdet: det(H) of an R x R Hessian leaves double range well before
-    # its logarithm does (it overflowed at R = 64, turning lG into -inf)
-    _, logdetH = np.linalg.slogdet(H)
-    lG = (F - np.sum(np.log(us)) - (R / 2.0) * np.log(2 * np.pi)
-          - 0.5 * logdetH + slcdemandfactor)
-
-    G = np.exp(lG)
-
-    return G, lG, X, Q
+    D = 1.0 / (1.0 - L @ u)
+    converged = converged and np.linalg.norm(u * (Zc + L.T @ D) - Nc) <= 1e-8 * Ntot
+    return u, converged
 
 
 def stirling_remainder(n):

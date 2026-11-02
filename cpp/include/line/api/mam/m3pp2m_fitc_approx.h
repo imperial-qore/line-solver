@@ -57,24 +57,12 @@
  *      the objective reaches zero and the achieved targets, recomputed
  *      independently with mmap_count_var, reproduce the requested ones.
  *
- * REFERENCE DEFECTS (matlab/lib/m3a/m3a/m3pp/m3pp2m_fitc_approx.m):
- *   1. the QP call reads `[x,fx] = QP(H, h, A, b, Aeq, beq, lb, ub, options)`,
- *      but `h` is never defined in that function -- the linear term is built
- *      as `f`. Every call therefore raises "Unrecognized function or variable
- *      'h'" before the QP runs, so this MATLAB entry point cannot execute.
- *      The '_ag' path is unaffected: m3pp2m_fitc_approx_ag_multiclass.m calls
- *      quadprog(H, f, ...) correctly.
- *   2. the same dead call passes lb = 1e-6 * ones(m,1). The free variables are
- *      variance DIFFERENCES, which are routinely negative (a minority class
- *      has less variance than all others combined), and the equality row fixes
- *      their sum, which is negative on ordinary inputs. Reproduction: for the
- *      MMPP(2) l1 = 2, l2 = 0.5, r1 = 0.3, r2 = 0.7 at t3 = 1 the equality
- *      forces sum_i x_i = -1.8976, so with m = 3 and lb = 1e-6 the feasible
- *      set is empty. This port therefore leaves the box unconstrained by
- *      default -- which is what the sibling _ag_multiclass does, its
- *      quadprog call passing [] for lb and ub -- and exposes optional bounds
- *      for a caller that wants them.
- * MATLAB was NOT edited.
+ * The box is UNCONSTRAINED by default (lb = -inf), as in both MATLAB files.
+ * The free variables are variance DIFFERENCES, routinely negative, and the
+ * equality row fixes their sum, which is negative on ordinary inputs: for the
+ * MMPP(2) l1 = 2, l2 = 0.5, r1 = 0.3, r2 = 0.7 at t3 = 1 it forces
+ * sum_i x_i = -1.8976, so a positive lower bound empties the feasible set.
+ * Optional bounds are exposed for a caller that wants them.
  *
  * DIVERGENCE FROM THE JAR: M3pp2m_fitc_approx.java and
  * M3pp2m_fitc_approx_ag_multiclass.java add 2m further inequality rows
@@ -208,7 +196,7 @@ M3ppSplitCoeffs<T> m3pp_split_coeffs_ag(const T& l1, const T& l2, const T& r1, c
     const T f2 = f2num / pw(T(r1 + r2), 4);
     const T tmp = f1 * l2 * r1 - f2 * l1 * r2;
     if (tmp == zero)
-        throw NumericError("m3pp2m_fitc_approx_ag: degenerate per-class split (f1 l2 r1 = f2 l1 r2)");
+        throw NumericError(ErrorKind{"Degenerate"}, "m3pp2m_fitc_approx_ag: degenerate per-class split (f1 l2 r1 = f2 l1 r2)");
 
     M3ppSplitCoeffs<T> q;
     q.q1_a = -(f2 * (r1 + r2)) / tmp;

@@ -32,6 +32,8 @@ import java.util.List;
 import jline.util.matrix.Matrix;
 import jline.util.matrix.MatrixCell;
 
+import jline.io.ErrorId;
+import jline.io.LineNumericalException;
 public final class Mmap3k_fit {
     private Mmap3k_fit() {}
 
@@ -105,7 +107,7 @@ public final class Mmap3k_fit {
         rhs.set(n - 1, 0, 1.0);
         Matrix pieCol = new Matrix(n, 1);
         if (!Matrix.solve(T, rhs, pieCol)) {
-            throw new RuntimeException("mmap3k_fit: the embedded chain is singular");
+            throw new LineNumericalException(ErrorId.numerical("Singular"), "mmap3k_fit: the embedded chain is singular");
         }
         Matrix pie = pieCol.transpose();
 
@@ -202,7 +204,7 @@ public final class Mmap3k_fit {
                 }
             }
             if (Math.abs(M[piv][col]) < 1e-14) {
-                throw new RuntimeException("mmap3k_fit: the marking system is singular");
+                throw new LineNumericalException(ErrorId.numerical("Singular"), "mmap3k_fit: the marking system is singular");
             }
             double[] tmp = M[col];
             M[col] = M[piv];

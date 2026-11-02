@@ -11,6 +11,8 @@ package jline.api.fj;
 
 import java.util.Objects;
 
+import jline.io.ErrorId;
+import jline.io.LineNumericalException;
 public final class FJ_bounds {
     private FJ_bounds() {}
 
@@ -65,7 +67,7 @@ public final class FJ_bounds {
 
         double rho = lambda / mu;
         if (rho >= 1.0) {
-            throw new IllegalArgumentException(String.format(
+            throw new LineNumericalException(ErrorId.numerical("Instability"), String.format(
                     "System is unstable: rho = lambda/mu = %.4f >= 1. Require lambda < mu.", rho));
         }
 

@@ -39,7 +39,7 @@ switch family
         inner.method = 'default';
         solver = SolverUQ(model, @(m) LINE(m, inner), options);
     otherwise
-        line_error(mfilename, sprintf('Unknown method family ''%s''.', family));
+        line_error('LINE:unsupported:Method', mfilename, sprintf('Unknown method family ''%s''.', family));
 end
 end
 

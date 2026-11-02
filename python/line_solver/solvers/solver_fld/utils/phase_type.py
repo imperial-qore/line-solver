@@ -77,7 +77,7 @@ def _map_pie_or_first_phase(D0: np.ndarray, D1: np.ndarray) -> np.ndarray:
             total = float(np.sum(pie))
             if total > 0:
                 return np.maximum(pie, 0.0) / total
-    except Exception:
+    except (ValueError, ArithmeticError, np.linalg.LinAlgError):
         pass
     pie = np.zeros(n)
     pie[0] = 1.0

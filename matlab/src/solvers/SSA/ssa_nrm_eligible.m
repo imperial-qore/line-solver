@@ -19,7 +19,7 @@ function [ok, reason] = ssa_nrm_eligible(sn)
 
 g = ssa_nrm_guards(sn);
 ok = g.sched && g.phase && g.renege && g.balk && g.gd && g.cache && g.fcr ...
-    && g.spn && g.immfeed && g.reply && ~sn_has_fork_join(sn);
+    && g.spn && g.firingdep && g.immfeed && g.reply && g.sdr && ~sn_has_fork_join(sn);
 reason = '';
 if ~ok
     reason = ['The ''nrm'' engine cannot run this model; the serial engine can. ' ...

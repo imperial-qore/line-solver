@@ -180,7 +180,7 @@ EntryWorkflow<T> entry_workflow(const ::line::lqn::LqnStruct<T>& lqn, std::size_
     out.wf.validate();
     const SPTree<T>* tree = out.wf.sp_tree();
     if (tree == nullptr)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"ActivityPrecedence"},
             "Entry " + lqn.hashnames[eidx] +
             " has a precedence graph that is not series-parallel, so its activity graph has no "
             "exact phase-type reduction. Use method='default'.");
@@ -241,7 +241,7 @@ template <class T>
 PhLaw<T> serial_law(Workflow<T>& wf) {
     const SPTree<T>* tree = wf.sp_tree();
     if (tree == nullptr)
-        throw UnsupportedError("Workflow " + wf.name() +
+        throw UnsupportedError(ErrorKind{"ActivityPrecedence"}, "Workflow " + wf.name() +
                                " is not series-parallel, so it has no exact phase-type reduction.");
     return detail_compose_serialized(wf, *tree, tree->root);
 }

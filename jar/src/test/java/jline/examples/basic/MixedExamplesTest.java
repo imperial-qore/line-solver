@@ -152,6 +152,7 @@ public class MixedExamplesTest {
         final NetworkAvgTable[] avgTable = new NetworkAvgTable[1];
         withSuppressedOutput(() -> {
             SolverSSA solver = new SolverSSA(model, "seed", 23000);
+            solver.getOptions().config.warmupfrac = 0.0; // pin: expected values predate the open-model warmup default
             avgTable[0] = solver.getAvgTable();
             
             // Verify the executed method
@@ -416,14 +417,16 @@ public class MixedExamplesTest {
         assertNotNull(avgTable[0]);
         
         // Expected values from MATLAB output (MVA solver)
+        // Index 6 (Queue4) re-recorded 2026-10-15 with approval: since 52aad64e7c a pool with servers >= its jobs is served as INF
+        // Re-recorded 2026-10-17 with approval: 522674a0e5 keeps total station utilization in the multiserver Bk factor
         // Order: Queue1(ClosedClass, OpenClass), Queue2(ClosedClass, OpenClass), Queue3(ClosedClass, OpenClass), 
         //        Queue4(ClosedClass), Queue5(OpenClass), Source(OpenClass)
-        double[] expectedQLen = {2.35422297914826, 1.43752367699092, 0.301454898005823, 0.217904328872443, 0.197353387453614, 0.174215244842326, 0.146969803526396, 0.134260746387261, 0.0};
-        double[] expectedUtil = {0.587526697547462, 0.3, 0.146881674386866, 0.106066017177982, 0.0652807441719402, 0.0577350269189626, 0.0367204185967164, 0.0268328157299975, 0.0};
-        double[] expectedRespT = {4.00700596070884, 4.79174558996973, 0.513091403785052, 0.726347762908144, 0.335905395069593, 0.580717482807752, 0.250150000229603, 0.447535821290869, 0.0};
-        double[] expectedResidT = {4.00700596070884, 4.79174558996973, 0.513091403785052, 0.726347762908144, 0.335905395069593, 0.580717482807752, 0.250150000229603, 0.447535821290869, 0.0};
-        double[] expectedArvR = {0.587526697547462, 0.3, 0.587526697547462, 0.3, 0.587526697547462, 0.3, 0.587526697547462, 0.3, 0.0};
-        double[] expectedTput = {0.587526697547462, 0.3, 0.587526697547462, 0.3, 0.587526697547462, 0.3, 0.587526697547462, 0.3, 0.3};
+        double[] expectedQLen = {2.345815507016682, 1.4339204585919416, 0.30902291022509615, 0.22399535031460732, 0.198468280020194, 0.1752622810265997, 0.14669428544693966, 0.1342607463872606, 0.0};
+        double[] expectedUtil = {0.5867769495750125, 0.3, 0.14669423739375312, 0.10606601717798211, 0.06519743884166805, 0.057735026918962595, 0.03667355934843829, 0.02683281572999747, 0.0};
+        double[] expectedRespT = {3.997797644770634, 4.779734861973139, 0.5266445971487352, 0.7466511677153578, 0.3382346224812333, 0.5842076034219988, 0.25000008189344614, 0.44753582129086866, 0.0};
+        double[] expectedResidT = {3.997797644770634, 4.779734861973139, 0.5266445971487352, 0.7466511677153578, 0.3382346224812333, 0.584207603421999, 0.2500000818934462, 0.44753582129086866, 0.0};
+        double[] expectedArvR = {0.5867769495750126, 0.3, 0.5867769495750125, 0.3, 0.5867769495750125, 0.3, 0.5867769495750125, 0.30000000000000004, 0.0};
+        double[] expectedTput = {0.5867769495750125, 0.3, 0.5867769495750125, 0.3, 0.5867769495750125, 0.30000000000000004, 0.5867769495750126, 0.3, 0.3};
         
         // Verify table size
         assertEquals(9, avgTable[0].getQLen().size(), "Expected 9 entries matching MATLAB output");
@@ -476,6 +479,7 @@ public class MixedExamplesTest {
         final NetworkAvgTable[] avgTable = new NetworkAvgTable[1];
         withSuppressedOutput(() -> {
             SolverSSA solver = new SolverSSA(model, "seed", 23000);
+            solver.getOptions().config.warmupfrac = 0.0; // pin: expected values predate the open-model warmup default
             avgTable[0] = solver.getAvgTable();
             
             // Verify the executed method
@@ -847,6 +851,7 @@ public class MixedExamplesTest {
         final NetworkAvgTable[] avgTable = new NetworkAvgTable[1];
         withSuppressedOutput(() -> {
             SolverSSA solver = new SolverSSA(model, "samples", 50000, "seed", 23000, "cutoff", GlobalConstants.MaxInt);
+            solver.getOptions().config.warmupfrac = 0.0; // pin: expected values predate the open-model warmup default
             avgTable[0] = solver.getAvgTable();
             
             // Verify the executed method

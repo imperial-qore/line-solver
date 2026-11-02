@@ -30,7 +30,7 @@ end
 
 sn = self.model.getStruct(false);
 if sn.nchains > 1
-    line_error(mfilename, 'The busy period of a subnetwork is defined for single-chain models only. Section 5 of Daduna (1988) sketches the multichain extension, which is not implemented.');
+    line_error('LINE:unsupported:MultiClass', mfilename, 'The busy period of a subnetwork is defined for single-chain models only. Section 5 of Daduna (1988) sketches the multichain extension, which is not implemented.');
 end
 
 % station indexes of the subnetwork
@@ -95,10 +95,10 @@ if isOpen
     % is the external stream gamma
     source = find(sn.nodetype(sn.stationToNode) == NodeType.Source, 1);
     if isempty(source)
-        line_error(mfilename, 'An open model must own a Source station.');
+        line_error('LINE:input:Model', mfilename, 'An open model must own a Source station.');
     end
     if any(subnet == source)
-        line_error(mfilename, 'The Source cannot belong to the subnetwork.');
+        line_error('LINE:input:Argument', mfilename, 'The Source cannot belong to the subnetwork.');
     end
     lambda = sum(sn.rates(source, ~isnan(sn.rates(source,:))));
     keep = setdiff(1:M, source);

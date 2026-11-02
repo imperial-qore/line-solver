@@ -26,7 +26,7 @@ line_debug('MVA bound analyzer starting: method=%s, nclasses=%d, njobs=%s', opti
 % SolverBA.getMethodFeatureSet instead.
 refusal = ba_method_refusal(sn, options.method, options);
 if ~isempty(refusal)
-    line_error(mfilename, '%s', refusal);
+    line_error('LINE:unsupported:Structure', mfilename, '%s', refusal);
 end
 
 switch options.method
@@ -44,7 +44,11 @@ switch options.method
             oc = options; oc.method = cand{ci};
             try
                 [~,~,~,~,~,Xc] = solver_ba_analyzer(sn, oc);
-            catch
+            catch ME
+                % a rejection is a line_error (LINE:*); a MATLAB runtime error is a fault
+                if ~startsWith(ME.identifier, 'LINE:')
+                    rethrow(ME);
+                end
                 continue
             end
             if isempty(Xc) || ~isfinite(Xc(1,1)) || Xc(1,1) <= 0
@@ -55,7 +59,7 @@ switch options.method
             end
         end
         if isnan(Xbest)
-            line_error(mfilename,'Method ''%s'' found no feasible bound for this model.', options.method);
+            line_error('LINE:numerical:Infeasible', mfilename,'Method ''%s'' found no feasible bound for this model.', options.method);
         end
         line_debug('AUTO selected %s (X=%g)', best, Xbest);
         X(1,1) = Xbest;
@@ -66,7 +70,7 @@ switch options.method
         % 'qrf.mmi.linear'. see _kb/06-solver-catalog.md for rationale
         line_debug('Using LP linear-reduction bound (%s)', options.method);
         if any(sn.sched == SchedStrategy.INF)
-            line_error(mfilename,'Method lr does not support delay (infinite-server) stations.');
+            line_error('LINE:unsupported:Delay', mfilename,'Method lr does not support delay (infinite-server) stations.');
         end
         if strcmp(options.method,'lr.lower'), sense = 'min'; else, sense = 'max'; end
         V = sn.visits{1}(:);
@@ -101,12 +105,13 @@ switch options.method
     case {'mapamva.upper','mapamva.lower'}
         % MAP-AMVA (Casale-Smirni, DSN 2009) via mapqn_bnd_lr_mva: the LP over
         % the exact mean-value balance equations of a closed MAP queueing
-        % network. It is the ONLY family here that consumes the correlation
-        % between successive services rather than the service mean alone -- its
+        % network. Like the QRF family, it consumes the correlation between
+        % successive services rather than the service mean alone -- its
         % variables are the PER-PHASE queue lengths QN(i,k) and utilizations
         % UN(i,k), so a workload whose burstiness moves the bottleneck between
         % stations is bounded rather than averaged into a renewal process. That
-        % is why 'MAP' and 'MMPP2' reach this family's feature set and no other.
+        % is why 'MAP' and 'MMPP2' reach this family's feature set (and the QRF
+        % and snc ones, which also read the (D0,D1) law).
         % see _kb/06-solver-catalog.md for rationale
         line_debug('Using MAP-AMVA LP bound (%s)', options.method);
         up = strcmp(options.method,'mapamva.upper');
@@ -135,7 +140,7 @@ switch options.method
         load_p = Vp(:) .* Sp(:);
         ok = isfinite(load_p) & load_p > 0;
         if ~any(ok)
-            line_error(mfilename, ['Method ''%s'' found no station with both a positive ' ...
+            line_error('LINE:input:Model', mfilename, ['Method ''%s'' found no station with both a positive ' ...
                 'visit ratio and a positive mean service time.'], options.method);
         end
         Xup = min(Umax(ok) ./ load_p(ok));
@@ -297,7 +302,7 @@ switch options.method
     case 'sb.upper'
         line_debug('Using SB upper bound');
         if any(sn.sched == SchedStrategy.INF)
-            line_error(mfilename,'Unsupported method for a model with infinite-server stations.');
+            line_error('LINE:unsupported:Delay', mfilename,'Unsupported method for a model with infinite-server stations.');
         end
         V = sn.visits{1}(:);
         D = V(sn.sched ~= SchedStrategy.INF) ./ sn.rates(sn.sched ~= SchedStrategy.INF);
@@ -334,7 +339,7 @@ switch options.method
     case 'sb.lower'
         line_debug('Using SB lower bound');
         if any(sn.sched == SchedStrategy.INF)
-            line_error(mfilename,'Unsupported method for a model with infinite-server stations.');
+            line_error('LINE:unsupported:Delay', mfilename,'Unsupported method for a model with infinite-server stations.');
         end
         V = sn.visits{1}(:);
         D = V(sn.sched ~= SchedStrategy.INF) ./ sn.rates(sn.sched ~= SchedStrategy.INF);
@@ -425,7 +430,7 @@ switch options.method
         line_debug(['Using Harel-Namn-Sturm bound: ' options.method]);
         [V,Zt,D,N] = ba_sc_demands(sn);
         if Zt > 0
-            line_error(mfilename,'Method ''%s'' does not support think times (infinite-server stations).', options.method);
+            line_error('LINE:unsupported:Delay', mfilename,'Method ''%s'' does not support think times (infinite-server stations).', options.method);
         end
         maxUB = min(N, 7);
         [LB,UB,TH] = pfqn_harel_bounds(D, N, 0, maxUB);
@@ -567,7 +572,7 @@ switch options.method
         line_debug(['Using SIB (Srinivasan) bound: ' options.method]);
         [V,Zt,D,N] = ba_sc_demands(sn);
         if Zt > 0
-            line_error(mfilename,'Method ''%s'' supports Z=0 (no delay station) only; delay needs the SIB Section-3.2 extension.', options.method);
+            line_error('LINE:unsupported:Delay', mfilename,'Method ''%s'' supports Z=0 (no delay station) only; delay needs the SIB Section-3.2 extension.', options.method);
         end
         [Xlo,Xhi] = pfqn_sib(D, N, 0, ba_level(options));
         up = strcmp(options.method,'sib.upper');
@@ -584,7 +589,7 @@ switch options.method
         line_debug(['Using SCB (Dowdy et al. 1992) single-class bound: ' options.method]);
         [V,Zt,D,N] = ba_sc_demands(sn);
         if Zt > 0
-            line_error(mfilename,'Method ''%s'' supports Z=0 (no delay station) only; Theorem 3 rests on the delay-free balanced-network throughput.', options.method);
+            line_error('LINE:unsupported:Delay', mfilename,'Method ''%s'' supports Z=0 (no delay station) only; Theorem 3 rests on the delay-free balanced-network throughput.', options.method);
         end
         [Xlo,Xhi] = pfqn_scb(D, N);
         up = strcmp(options.method,'scb.upper');
@@ -597,7 +602,7 @@ switch options.method
         % treated as fixed-rate at their limiting demand.
         [Xlo,~,Qhat] = pfqn_ldbcmp(D, N, Zt, zeros(numel(D),1));
         if isnan(Xlo)
-            line_error(mfilename,'Method ''%s'' requires the asymptotic regime N >= Qhat (Qhat=%.4f > N=%d).', options.method, Qhat, N);
+            line_error('LINE:unsupported:Structure', mfilename,'Method ''%s'' requires the asymptotic regime N >= Qhat (Qhat=%.4f > N=%d).', options.method, Qhat, N);
         end
         [Q,U,R,T,C,lG,X] = ba_fill(sn, V, N, Xlo, Zt, D, false);
         runtime=toc(T0);
@@ -719,7 +724,7 @@ N = sn.njobs(1);
 PH = sn.proc;
 
 if any(sn.sched == SchedStrategy.INF)
-    line_error(mfilename, ['Method ''mapamva'' does not support delay (infinite-server) ' ...
+    line_error('LINE:unsupported:Delay', mfilename, ['Method ''mapamva'' does not support delay (infinite-server) ' ...
         'stations: the MAP-AMVA program of Casale-Smirni (DSN 2009) is written for a ' ...
         'network of queues and the paper names the delay extension as open work. Use a ' ...
         'QRF method, which carries the load-dependent rate law.']);
@@ -736,7 +741,7 @@ for i = 1:M
 end
 phased = find(Kph > 1);
 if numel(phased) > 1
-    line_error(mfilename, ['Method ''mapamva'' carries phases at ONE station: the LP gives ' ...
+    line_error('LINE:unsupported:Structure', mfilename, ['Method ''mapamva'' carries phases at ONE station: the LP gives ' ...
         'queue M the (D0,D1) pair and every other queue a scalar rate. Stations %s are all ' ...
         'non-exponential. Use a QRF method, whose q carries a phase at every station.'], ...
         mat2str(phased(:)'));

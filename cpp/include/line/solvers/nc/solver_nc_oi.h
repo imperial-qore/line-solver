@@ -352,7 +352,7 @@ NcSolution<T> solver_nc_oi_analyzer(const qn::NetworkStruct<T>& sn, const NcSolv
     NcSolution<T> out;
     if constexpr (!num_traits<T>::has_transcendental) {
         (void)sn;
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_nc_oi_analyzer: the BCMP weight table is formed as exp(lgamma(...)) and lG as "
             "log(G); this backend has no transcendental arithmetic");
     } else {
@@ -363,12 +363,12 @@ NcSolution<T> solver_nc_oi_analyzer(const qn::NetworkStruct<T>& sn, const NcSolv
         // several classes has no rate to evaluate.
         for (std::size_t c = 0; c < sn.nchains; ++c)
             if (sn.inchain[c].size() > 1)
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"ClassSwitch"},
                     "solver_nc_oi: requires one class per chain (no class switching)");
         std::vector<int> N(K, 0);
         for (std::size_t r = 0; r < K; ++r) {
             if (std::isinf(sn.classes[r].population))
-                throw UnsupportedError("solver_nc_oi: requires a closed queueing network");
+                throw UnsupportedError(ErrorKind{"OpenClass"}, "solver_nc_oi: requires a closed queueing network");
             N[r] = static_cast<int>(std::llround(sn.classes[r].population));
         }
 
@@ -379,12 +379,12 @@ NcSolution<T> solver_nc_oi_analyzer(const qn::NetworkStruct<T>& sn, const NcSolv
                 isINF[i] = true;
             } else if (s == SchedStrategy::PAS || s == SchedStrategy::OI) {
                 if (!qn::station_swap_graph_is_zero(sn, i + 1))
-                    throw UnsupportedError(
+                    throw UnsupportedError(ErrorKind{"SchedStrategy_PAS"},
                         "solver_nc_oi: supports OI stations only (PAS with a non-empty swap graph "
                         "is not order-independent)");
                 isOI[i] = true;
                 if (!sn.stations[i].svc_rate_fun)
-                    throw UnsupportedError(
+                    throw UnsupportedError(ErrorKind{"Model"},
                         "solver_nc_oi: an OI station has no service rate function; set it via "
                         "setServiceRateFunction");
             } else if (s == SchedStrategy::PS || s == SchedStrategy::LCFSPR ||
@@ -392,11 +392,11 @@ NcSolution<T> solver_nc_oi_analyzer(const qn::NetworkStruct<T>& sn, const NcSolv
                 isQ[i] = true;
                 if ((s == SchedStrategy::FCFS || s == SchedStrategy::SIRO) &&
                     detail::class_dependent_fcfs_rate(sn, i))
-                    throw UnsupportedError(
+                    throw UnsupportedError(ErrorKind{"ProductForm"},
                         "solver_nc_oi: a station has class-dependent FCFS/SIRO rates and is not "
                         "product form; class-independent rates are required");
             } else {
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"SchedStrategy"},
                     "solver_nc_oi: supports only INF (delay), OI, PS, LCFS-PR, SIRO and "
                     "class-independent FCFS stations");
             }
@@ -421,7 +421,7 @@ NcSolution<T> solver_nc_oi_analyzer(const qn::NetworkStruct<T>& sn, const NcSolv
                 for (std::size_t r = 0; r < K; ++r)
                     if (N[r] > 0 &&
                         std::fabs(num_traits<T>::to_double(V(i, r)) - 1.0) > 1e-9)
-                        throw UnsupportedError(
+                        throw UnsupportedError(ErrorKind{"SchedStrategy_OI"},
                             "solver_nc_oi: requires unit per-class visits at every OI station");
 
         std::vector<std::size_t> oiList, qList;
@@ -572,7 +572,7 @@ NcSolution<T> solver_nc_pas_is_analyzer(const qn::NetworkStruct<T>& sn,
     if constexpr (!num_traits<T>::has_transcendental) {
         (void)sn;
         (void)opt;
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_nc_pas_is_analyzer: the auto-normalized importance sampler draws from a "
             "continuous proposal and reports lG = log(G); this backend has no transcendental "
             "arithmetic");
@@ -582,13 +582,13 @@ NcSolution<T> solver_nc_pas_is_analyzer(const qn::NetworkStruct<T>& sn,
 
         for (std::size_t c = 0; c < sn.nchains; ++c)
             if (sn.inchain[c].size() > 1)
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"ClassSwitch"},
                     "solver_nc_pas_is: requires one class per chain (no class switching)");
         for (const qn::JobClass& c : sn.classes)
             if (std::isinf(c.population))
-                throw UnsupportedError("solver_nc_pas_is: requires a closed queueing network");
+                throw UnsupportedError(ErrorKind{"OpenClass"}, "solver_nc_pas_is: requires a closed queueing network");
         if (M != 2)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Topology"},
                 "solver_nc_pas_is: models a two-station pass-and-swap tandem");
         std::vector<int> N(K, 0);
         for (std::size_t r = 0; r < K; ++r)
@@ -599,11 +599,11 @@ NcSolution<T> solver_nc_pas_is_analyzer(const qn::NetworkStruct<T>& sn,
         for (std::size_t i = 0; i < M; ++i) {
             const SchedStrategy s = sn.stations[i].sched;
             if (s != SchedStrategy::PAS && s != SchedStrategy::OI)
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"SchedStrategy_PAS"},
                     "solver_nc_pas_is: requires both stations to be OI/PAS");
             svc[i] = sn.stations[i].svc_rate_fun;
             if (!svc[i])
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Model"},
                     "solver_nc_pas_is: an OI/PAS station has no service rate function; set it via "
                     "setServiceRateFunction");
             swapG[i] = qn::station_swap_graph(sn, i + 1);
@@ -641,7 +641,7 @@ NcSolution<T> solver_nc_pas_is_analyzer(const qn::NetworkStruct<T>& sn,
         for (std::size_t i = 0; i < M; ++i)
             for (std::size_t r = 0; r < K; ++r)
                 if (N[r] > 0 && std::fabs(num_traits<T>::to_double(V(i, r)) - 1.0) > 1e-9)
-                    throw UnsupportedError(
+                    throw UnsupportedError(ErrorKind{"Topology"},
                         "solver_nc_pas_is: requires unit per-class visits at both stations");
 
         const std::size_t samples = opt.samples > 0 ? opt.samples : 10000;

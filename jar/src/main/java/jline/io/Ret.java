@@ -622,12 +622,6 @@ public class Ret {
     }
 
     /**
-     * Data structure for storing results from an MVA computation using the LD method.
-     * Contains performance metrics such as throughput (X), queue length (Q), utilization (U),
-     * response time (R), a list of logarithmic normalization constants (lG), a numerical
-     * stability flag (isNumStable), and a probability matrix (pi).
-     */
-    /**
      * Data structure to hold the results of the DAC (Distribution Analysis by Chain)
      * method. Besides the mean measures, it carries the joint queue-length
      * distribution Pjoint over the aggregate state space, whose states are listed
@@ -653,6 +647,12 @@ public class Ret {
         }
     }
 
+    /**
+     * Data structure for storing results from an MVA computation using the LD method.
+     * Contains performance metrics such as throughput (X), queue length (Q), utilization (U),
+     * response time (R), a list of logarithmic normalization constants (lG), a numerical
+     * stability flag (isNumStable), and a probability matrix (pi).
+     */
     public static class pfqnMVALD {
         public Matrix X;
         public Matrix Q;
@@ -912,11 +912,6 @@ public class Ret {
     }
 
     /**
-     * Data structure for storing results from a normalizing constant calculation involving throughputs and
-     * queue lengths.
-     * Contains normalization constants (G, lG), throughput (X), queue length (Q), and method description.
-     */
-    /**
      * Joint queue-length moment arrays of a closed product-form network, as
      * returned by Pfqn_qlen_joint_moments. Every array is flattened in
      * ROW-MAJOR order over the selected (station,class) coordinates, with
@@ -957,6 +952,11 @@ public class Ret {
         }
     }
 
+    /**
+     * Data structure for storing results from a normalizing constant calculation involving throughputs and
+     * queue lengths.
+     * Contains normalization constants (G, lG), throughput (X), queue length (Q), and method description.
+     */
     public static class pfqnNcXQ {
         public Double G;
         public Double lG;
@@ -981,20 +981,6 @@ public class Ret {
         }
     }
 
-    /**
-     * Result type for normalizing constant computations in product-form queueing networks.
-     * 
-     * <p>The normalizing constant G(N) is a fundamental quantity in product-form
-     * queueing network analysis. It appears in the denominator of the steady-state
-     * probability distribution and is used to compute performance measures.</p>
-     * 
-     * <p>This class stores both the normalizing constant G and its natural logarithm lG
-     * to handle numerical issues with very large or small values.</p>
-     */
-    /**
-     * Return type of the Birman-Kogan load concealment algorithm: mean values rather
-     * than a normalizing constant, plus the number of Gauss-Seidel sweeps.
-     */
     /**
      * Return of {@link jline.api.pfqn.nc.Pfqn_mcmc}: the Chen-O'Cinneide
      * regularization estimates and their batch-means confidence intervals.
@@ -1044,6 +1030,10 @@ public class Ret {
         }
     }
 
+    /**
+     * Return type of the Birman-Kogan load concealment algorithm: mean values rather
+     * than a normalizing constant, plus the number of Gauss-Seidel sweeps.
+     */
     public static class pfqnBkLc {
         public Matrix X;
         public Matrix Q;
@@ -1058,6 +1048,16 @@ public class Ret {
         }
     }
 
+    /**
+     * Result type for normalizing constant computations in product-form queueing networks.
+     * 
+     * <p>The normalizing constant G(N) is a fundamental quantity in product-form
+     * queueing network analysis. It appears in the denominator of the steady-state
+     * probability distribution and is used to compute performance measures.</p>
+     * 
+     * <p>This class stores both the normalizing constant G and its natural logarithm lG
+     * to handle numerical issues with very large or small values.</p>
+     */
     public static class pfqnNc {
         public Double G;
         public Double lG;
@@ -1067,6 +1067,8 @@ public class Ret {
         // MATLAB [G,lG,X,Q]=pfqn_kt signature.
         public Matrix X;
         public Matrix Q;
+        // Optional individual random sample log values (pfqn_mci 3rd output lZ).
+        public Matrix lZ;
 
         public pfqnNc(Double G, Double lG) {
             this.G = G;
@@ -1138,10 +1140,6 @@ public class Ret {
     }
 
     /**
-     * Data structure for storing complex results from a normalizing constant calculation.
-     * Contains complex normalization constants (G, lG) and an optional method description.
-     */
-    /**
      * The SYMBOLIC normalizing constant: G as an exact rational function.
      *
      * <p>lG IS TEXT AND NOT A VALUE, and deliberately. The reference returns
@@ -1166,6 +1164,10 @@ public class Ret {
         }
     }
 
+    /**
+     * Data structure for storing complex results from a normalizing constant calculation.
+     * Contains complex normalization constants (G, lG) and an optional method description.
+     */
     public static class pfqnNcComplex {
         public Complex G;
         public Complex lG;
@@ -1269,7 +1271,7 @@ public class Ret {
 
     /**
      * Function class for the integrand used in cubature calculations.
-     * This function calculates the integrand value given a vector of inputs,
+     * Calculates the integrand value given a vector of inputs,
      * based on the service demand matrix (L), total population (Nt), and a
      * vector of coefficients (beta).
      */
@@ -1403,7 +1405,7 @@ public class Ret {
 
     /**
      * Represents the return type for cache miss rate computations with the SPM method.
-     * This class encapsulates various metrics related to the cache miss rates and probabilities.
+     * Encapsulates various metrics related to the cache miss rates and probabilities.
      */
     public static class cacheMissSpm {
         double M;
@@ -1491,7 +1493,7 @@ public class Ret {
 
     /**
      * Represents the return type for the cache gamma linear program computations.
-     * This class encapsulates the computed gamma matrix along with the number of users, items, and levels.
+     * Encapsulates the computed gamma matrix along with the number of users, items, and levels.
      */
     public static class cacheGamma {
         public Matrix gamma; // Matrix representing the gamma values
@@ -1532,7 +1534,7 @@ public class Ret {
 
     /**
      * Represents the return type for the cache MVA (Mean Value Analysis) computations.
-     * This class encapsulates the results including various probability matrices and other related metrics.
+     * Encapsulates the results including various probability matrices and other related metrics.
      */
     public static class cacheMVA {
         public Matrix pi;    // Matrix representing the cache state probabilities
@@ -1564,7 +1566,7 @@ public class Ret {
 
     /**
      * Represents the return type for cache ray method.
-     * This class encapsulates the results including the partition function (Z),
+     * Encapsulates the results including the partition function (Z),
      * its logarithm (lZ), and the xi terms.
      */
     public static class cacheSpm {
@@ -1599,7 +1601,7 @@ public class Ret {
 
     /**
      * Represents the return type for cache importance sampling method.
-     * This class encapsulates the estimated normalizing constant E and its logarithm lE.
+     * Encapsulates the estimated normalizing constant E and its logarithm lE.
      */
     public static class cacheIs {
         public double E;   // Estimated normalizing constant
@@ -1742,7 +1744,7 @@ public class Ret {
         /*
          * @param q The mean queue-length for each route.
          * @param l The loss probability for each route.
-         * @param b The blocking probability for each link.
+         * @param b The blocking probability of route r on link j (JxR).
          * @param n The number of iterations taken to converge.
          */
 
@@ -2226,7 +2228,6 @@ public class Ret {
          * 
          * @param numStations number of stations
          * @param numClasses number of classes
-         * @param distributionType type of distribution
          */
         public DistributionResult(int numStations, int numClasses, String distributionType) {
             this();
@@ -2244,7 +2245,6 @@ public class Ret {
          * 
          * @param numStations number of stations
          * @param numClasses number of classes
-         * @param distributionType type of distribution
          * @param timePoints time points for transient analysis
          */
         public DistributionResult(int numStations, int numClasses, String distributionType, Matrix timePoints) {
@@ -2367,6 +2367,40 @@ public class Ret {
             }
             return result;
         }
+
+        /**
+         * Summarizes the result: one line per (station, class) pair with its number of points and time range.
+         *
+         * @return the summary
+         */
+        @Override
+        public String toString() {
+            StringBuilder sb = new StringBuilder();
+            sb.append("DistributionResult [").append(distributionType).append(isTransient ? ", transient" : "")
+                    .append("], ").append(numStations).append(" stations x ").append(numClasses)
+                    .append(" classes; getCdf(i,r) has columns [F(t), t]\n");
+            for (int i = 0; i < numStations; i++) {
+                for (int r = 0; r < numClasses; r++) {
+                    Matrix cdf = cdfData.get(i).get(r);
+                    sb.append("  station ").append(i).append(", class ").append(r).append(": ");
+                    if (cdf == null || cdf.isEmpty()) {
+                        sb.append("none\n");
+                    } else {
+                        int n = cdf.getNumRows();
+                        sb.append(n).append(" points, t in [").append(cdf.get(0, 1)).append(", ")
+                                .append(cdf.get(n - 1, 1)).append("]\n");
+                    }
+                }
+            }
+            return sb.toString();
+        }
+
+        /**
+         * Prints {@link #toString()} to standard output.
+         */
+        public void print() {
+            System.out.print(this);
+        }
     }
 
     /**
@@ -2426,7 +2460,6 @@ public class Ret {
         /**
          * Constructor for scalar probability results.
          * 
-         * @param probability the probability value
          */
         public ProbabilityResult(double probability) {
             this();
@@ -2447,7 +2480,6 @@ public class Ret {
         /**
          * Constructor for normalizing constant results.
          * 
-         * @param logNormalizingConstant the log of the normalizing constant
          */
         public ProbabilityResult(double logNormalizingConstant, boolean isLogNormConst) {
             this();
@@ -2689,7 +2721,6 @@ public class Ret {
          * @param state state trajectory matrix
          * @param event event sequence
          * @param isAggregate whether states are aggregated
-         * @param nodeIndex the node index
          * @param numEvents number of samples
          */
         public SampleResult(String handle, Matrix t, Matrix state, Matrix event, 

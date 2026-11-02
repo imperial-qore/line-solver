@@ -10,6 +10,7 @@ queueing stations, Z = sum of demands at INF stations).
 
 import time
 import numpy as np
+from ...api.io.errors import LineInputError, LineNumericalValueError, LineUnsupportedValueError
 
 from ...api.pfqn.bounds import (
     pfqn_xzgsblow, pfqn_xzgsbup, pfqn_qzgblow, pfqn_qzgbup, pfqn_mwrbb,
@@ -99,9 +100,9 @@ def _lr_bounds(s, method):
 
     V, rates, inf, D, Z, N = _sc_setup(s, method)
     if np.any(inf):
-        raise ValueError(
+        raise LineUnsupportedValueError(
             "Method '%s' does not support delay (infinite-server) stations."
-            % method)
+            % method, error_id='LINE:unsupported:Delay')
     sense = 'min' if method.endswith('.lower') else 'max'
 
     M = s.nstations
@@ -137,13 +138,13 @@ def _mapamva_bounds(s, method):
     """MAP-AMVA LP bounds (Casale-Smirni, DSN 2009).
 
     The linear program over the EXACT mean-value balance equations of a closed
-    MAP queueing network, solved through mapqn_bnd_lr_mva. It is the only family
-    in SolverBA that consumes the CORRELATION between successive services rather
+    MAP queueing network, solved through mapqn_bnd_lr_mva. Like the QRF family,
+    it consumes the CORRELATION between successive services rather
     than the service mean alone: its variables are the per-phase queue lengths
     QN(i,k) and utilizations UN(i,k), so a workload whose burstiness moves the
     bottleneck between stations is bounded rather than averaged into a renewal
-    process. That is why 'MAP' and 'MMPP2' reach this family's feature set and
-    no other.
+    process. That is why 'MAP' and 'MMPP2' reach this family's feature set (and
+    the QRF and snc ones, which also read the (D0,D1) law).
 
     The LP carries phases at ONE queue and requires it to be the LAST -- q(i,j,
     k,h) reads the scalar muM(i) for i < M and the (D0,D1) pair muMAP/v for
@@ -158,11 +159,11 @@ def _mapamva_bounds(s, method):
 
     V, rates, inf, D, Z, N = _sc_setup(s, method)
     if np.any(inf):
-        raise ValueError(
+        raise LineUnsupportedValueError(
             "Method '%s' does not support delay (infinite-server) stations: the "
             "MAP-AMVA program of Casale-Smirni (DSN 2009) is written for a network "
             "of queues and the paper names the delay extension as open work. Use a "
-            "QRF method, which carries the load-dependent rate law." % method)
+            "QRF method, which carries the load-dependent rate law." % method, error_id='LINE:unsupported:Delay')
 
     sn = s._sn
     M = s.nstations
@@ -179,11 +180,11 @@ def _mapamva_bounds(s, method):
             kph[i] = int(np.atleast_2d(maps[i][0]).shape[0])
     phased = [i for i in range(M) if kph[i] > 1]
     if len(phased) > 1:
-        raise ValueError(
+        raise LineUnsupportedValueError(
             "Method '%s' carries phases at ONE station: the LP gives queue M the "
             "(D0,D1) pair and every other queue a scalar rate. Stations %s are all "
             "non-exponential. Use a QRF method, whose q carries a phase at every "
-            "station." % (method, [i + 1 for i in phased]))
+            "station." % (method, [i + 1 for i in phased]), error_id='LINE:unsupported:Structure')
     # Every station exponential: the program is still the right one, it just
     # degenerates to K = 1, where the per-phase variables collapse and the
     # balances become the product-form ones of mapqn_bnd_lr_pf.
@@ -242,9 +243,9 @@ def _mapamva_bounds(s, method):
     load_p = Vp * Sp
     ok = np.isfinite(load_p) & (load_p > 0)
     if not np.any(ok):
-        raise ValueError(
+        raise LineInputError(
             "Method '%s' found no station with both a positive visit ratio and a "
-            "positive mean service time." % method)
+            "positive mean service time." % method, error_id='LINE:input:Model')
     x_up = float(np.min(umax[ok] / load_p[ok]))
     x_lo = float(np.max(umin[ok] / load_p[ok]))
     xb, xopp = (x_up, x_lo) if upper else (x_lo, x_up)
@@ -328,8 +329,8 @@ def _asym_bounds(s, method):
         return fill(X, False, Cv)
     if method in ('sb.upper', 'sb.lower'):
         if np.any(inf):
-            raise ValueError(
-                "Method '%s' does not support infinite-server stations." % method)
+            raise LineUnsupportedValueError(
+                "Method '%s' does not support infinite-server stations." % method, error_id='LINE:unsupported:Delay')
         A1 = np.sum(D); A2 = np.sum(D ** 2); A3 = np.sum(D ** 3)
         if method == 'sb.upper':
             # Harel UB(n) is defined for n <= N only; the level-3 coefficient is
@@ -377,7 +378,7 @@ def _asym_bounds(s, method):
         Uv = Tv / rates; Uv[inf] = Qv[inf]
         return (Qv.reshape(-1, 1), Uv.reshape(-1, 1), Rv.reshape(-1, 1),
                 Tv.reshape(-1, 1), np.array([[float(Cv)]]), np.array([float(X)]))
-    raise ValueError("Unknown asymptotic bound '%s'" % method)
+    raise LineUnsupportedValueError("Unknown asymptotic bound '%s'" % method, error_id='LINE:unsupported:Method')
 
 
 def _chain_bound(s, method):
@@ -483,9 +484,9 @@ def _hier_bound(s, method, options):
         Xlo, Xhi = pfqn_ssd(D, N, Z, nsv)
     elif fam == 'sib':
         if Z > 0:
-            raise ValueError(
+            raise LineUnsupportedValueError(
                 "Method '%s' supports Z=0 (no delay station) only; delay needs "
-                "the SIB Section-3.2 extension." % method)
+                "the SIB Section-3.2 extension." % method, error_id='LINE:unsupported:Delay')
         Xlo, Xhi = pfqn_sib(D, N, 0.0, lvl)[:2]
     elif fam == 'scb':
         # Single-class bounds of Dowdy et al. (1992). THE BRACKETED OBJECT IS
@@ -496,19 +497,19 @@ def _hier_bound(s, method, options):
         # that bracket this model's own solution would compare two different
         # quantities.
         if Z > 0:
-            raise ValueError(
+            raise LineUnsupportedValueError(
                 "Method '%s' supports Z=0 (no delay station) only; Theorem 3 "
-                "rests on the delay-free balanced-network throughput." % method)
+                "rests on the delay-free balanced-network throughput." % method, error_id='LINE:unsupported:Delay')
         Xlo, Xhi = pfqn_scb(D, N)[:2]
     elif fam == 'ldac':
         Xlo, Rhi, Qhat = pfqn_ldbcmp(D, N, Z, np.zeros(len(D)))
         if N < Qhat:
-            raise ValueError(
+            raise LineUnsupportedValueError(
                 "Method '%s' requires the asymptotic regime N >= Qhat "
-                "(Qhat=%.4f > N=%d)." % (method, Qhat, N))
+                "(Qhat=%.4f > N=%d)." % (method, Qhat, N), error_id='LINE:unsupported:Structure')
         return _ba_fill(s, V, rates, inf, N, float(Xlo), Z, D, False)
     else:
-        raise ValueError("Unknown hierarchy bound '%s'" % method)
+        raise LineUnsupportedValueError("Unknown hierarchy bound '%s'" % method, error_id='LINE:unsupported:Method')
     Xval = float(Xhi) if up else float(Xlo)
     return _ba_fill(s, V, rates, inf, N, Xval, Z, D, up)
 
@@ -622,8 +623,8 @@ def _bpt_bound(s, method):
     # ----- model gates -----
     njobs = np.asarray(sn.njobs, dtype=float).ravel()
     if np.any(np.isfinite(njobs)):
-        raise ValueError("Method 'bpt.lower' supports fully open networks only "
-                         "(no closed classes).")
+        raise LineUnsupportedValueError("Method 'bpt.lower' supports fully open networks only "
+                         "(no closed classes).", error_id='LINE:unsupported:ClosedClass')
     sched_dict = sn.sched if sn.sched else {}
     nservers = np.asarray(sn.nservers, dtype=float).ravel()
     isSource = np.zeros(M, dtype=bool)
@@ -632,14 +633,14 @@ def _bpt_bound(s, method):
     srcList = np.where(isSource)[0]
     qstat = np.where(~isSource)[0]
     if srcList.size == 0:
-        raise ValueError("Method 'bpt.lower' requires an open network with a Source station.")
+        raise LineUnsupportedValueError("Method 'bpt.lower' requires an open network with a Source station.", error_id='LINE:unsupported:ClosedClass')
     for i in qstat:
         if sched_dict.get(int(i), SchedStrategy.FCFS) == SchedStrategy.INF:
-            raise ValueError("Method 'bpt.lower' does not support delay "
+            raise LineUnsupportedValueError("Method 'bpt.lower' does not support delay "
                              "(infinite-server) stations: the achievable region is "
-                             "derived for one server per station.")
+                             "derived for one server per station.", error_id='LINE:unsupported:Delay')
         if nservers[int(i)] > 1:
-            raise ValueError("Method 'bpt.lower' does not support multi-server stations.")
+            raise LineUnsupportedValueError("Method 'bpt.lower' does not support multi-server stations.", error_id='LINE:unsupported:MultiServer')
 
     # ----- station-space routing, with the Source absorbed into lambda0 -----
     rtst = np.asarray(sn_rt_stations(sn)[0], dtype=float)
@@ -674,7 +675,7 @@ def _bpt_bound(s, method):
     lam_all = np.linalg.solve(np.eye(np_pairs) - P.T, lambda0)
     keep = np.where(lam_all > 1e-12 * max(1.0, float(lam_all.max())))[0]
     if keep.size == 0:
-        raise ValueError("The model carries no open traffic.")
+        raise LineInputError("The model carries no open traffic.", error_id='LINE:input:Model')
     lambda0 = lambda0[keep]
     P = P[np.ix_(keep, keep)]
     pair_station = pair_station[keep]
@@ -685,12 +686,12 @@ def _bpt_bound(s, method):
     for a in range(nk):
         mu[a] = rates[pair_station[a], pair_class[a]]
         if not np.isfinite(mu[a]) or mu[a] <= 0:
-            raise ValueError("Station %d has no service rate for class %d but carries "
-                             "its traffic." % (pair_station[a] + 1, pair_class[a] + 1))
+            raise LineInputError("Station %d has no service rate for class %d but carries "
+                             "its traffic." % (pair_station[a] + 1, pair_class[a] + 1), error_id='LINE:input:Model')
         pid = sn.procid[pair_station[a], pair_class[a]]
         if pid != ProcessType.EXP:
-            raise ValueError("Method 'bpt.lower' requires exponential service: station %d "
-                             "class %d is %s." % (pair_station[a] + 1, pair_class[a] + 1, pid))
+            raise LineUnsupportedValueError("Method 'bpt.lower' requires exponential service: station %d "
+                             "class %d is %s." % (pair_station[a] + 1, pair_class[a] + 1, pid), error_id='LINE:unsupported:Distribution')
 
     # Dense station index space for the LP.
     ustat, station_of = np.unique(pair_station, return_inverse=True)
@@ -787,10 +788,10 @@ def _bgt_single_successor(rtst, row, pair_flat, who):
     p = int(np.argmax(v))
     best = float(v[p])
     if abs(mass - 1) > tol or abs(best - 1) > tol:
-        raise ValueError(
+        raise LineUnsupportedValueError(
             "Method 'bgt.upper' needs deterministic routing: %s splits its departures "
             "(the largest branch carries %.6g of them). The reference's network routes "
-            "each type along a fixed sequence of stages." % (who, best))
+            "each type along a fixed sequence of stages." % (who, best), error_id='LINE:unsupported:Routing')
     return p
 
 
@@ -834,8 +835,8 @@ def _bgt_bound(s, method):
     # ----- model gates -----
     njobs = np.asarray(sn.njobs, dtype=float).ravel()
     if np.any(np.isfinite(njobs)):
-        raise ValueError("Method 'bgt.upper' supports fully open networks only "
-                         "(no closed classes).")
+        raise LineUnsupportedValueError("Method 'bgt.upper' supports fully open networks only "
+                         "(no closed classes).", error_id='LINE:unsupported:ClosedClass')
     sched_dict = sn.sched if sn.sched else {}
     nservers = np.asarray(sn.nservers, dtype=float).ravel()
     isSource = np.zeros(M, dtype=bool)
@@ -844,13 +845,13 @@ def _bgt_bound(s, method):
     srcList = np.where(isSource)[0]
     qstat = np.where(~isSource)[0]
     if srcList.size == 0:
-        raise ValueError("Method 'bgt.upper' requires an open network with a Source station.")
+        raise LineUnsupportedValueError("Method 'bgt.upper' requires an open network with a Source station.", error_id='LINE:unsupported:ClosedClass')
     for i in qstat:
         if sched_dict.get(int(i), SchedStrategy.FCFS) == SchedStrategy.INF:
-            raise ValueError("Method 'bgt.upper' does not support delay (infinite-server) "
-                             "stations: the reference's network has one server per station.")
+            raise LineUnsupportedValueError("Method 'bgt.upper' does not support delay (infinite-server) "
+                             "stations: the reference's network has one server per station.", error_id='LINE:unsupported:Delay')
         if nservers[int(i)] > 1:
-            raise ValueError("Method 'bgt.upper' does not support multi-server stations.")
+            raise LineUnsupportedValueError("Method 'bgt.upper' does not support multi-server stations.", error_id='LINE:unsupported:MultiServer')
 
     rtst = np.asarray(sn_rt_stations(sn)[0], dtype=float)
     rates = np.asarray(sn.rates, dtype=float)
@@ -882,10 +883,10 @@ def _bgt_bound(s, method):
             route = []
             while cur >= 0:
                 if used[cur]:
-                    raise ValueError(
+                    raise LineUnsupportedValueError(
                         "Method 'bgt.upper' needs routes that do not merge: station %d class %d "
                         "is visited by more than one type. Give the visits distinct job classes."
-                        % (pair_station[cur] + 1, pair_class[cur] + 1))
+                        % (pair_station[cur] + 1, pair_class[cur] + 1), error_id='LINE:unsupported:Structure')
                 used[cur] = True
                 route.append(cur)
                 cur = _bgt_single_successor(rtst, int(pair_flat[cur]), pair_flat,
@@ -893,11 +894,11 @@ def _bgt_bound(s, method):
                                             % (pair_station[route[-1]] + 1,
                                                pair_class[route[-1]] + 1))
             if not route:
-                raise ValueError("Class %d leaves the Source and reaches no station." % (r0 + 1))
+                raise LineInputError("Class %d leaves the Source and reaches no station." % (r0 + 1), error_id='LINE:input:Model')
             routes.append(route)
             lam.append(float(arr))
     if not routes:
-        raise ValueError("The model carries no open traffic.")
+        raise LineInputError("The model carries no open traffic.", error_id='LINE:input:Model')
 
     mu_l = []
     sigma_l = []
@@ -909,12 +910,12 @@ def _bgt_bound(s, method):
             ist, r = int(pair_station[p]), int(pair_class[p])
             m = rates[ist, r]
             if not np.isfinite(m) or m <= 0:
-                raise ValueError("Station %d has no service rate for class %d but carries "
-                                 "its traffic." % (ist + 1, r + 1))
+                raise LineInputError("Station %d has no service rate for class %d but carries "
+                                 "its traffic." % (ist + 1, r + 1), error_id='LINE:input:Model')
             pid = sn.procid[ist, r]
             if pid != ProcessType.EXP:
-                raise ValueError("Method 'bgt.upper' requires exponential service: station %d "
-                                 "class %d is %s." % (ist + 1, r + 1, pid))
+                raise LineUnsupportedValueError("Method 'bgt.upper' requires exponential service: station %d "
+                                 "class %d is %s." % (ist + 1, r + 1, pid), error_id='LINE:unsupported:Distribution')
             muv.append(float(m))
             stv.append(ist)
             if ist not in ustat:
@@ -961,8 +962,8 @@ def _harel_bound(s, method):
     populations n <= 7 instead of using the first three power sums."""
     V, rates, inf, D, Z, N = _sc_setup(s, method)
     if Z > 0:
-        raise ValueError(
-            "Method '%s' does not support think times (infinite-server stations)." % method)
+        raise LineUnsupportedValueError(
+            "Method '%s' does not support think times (infinite-server stations)." % method, error_id='LINE:unsupported:Delay')
     max_ub = min(N, 7)
     LB, UB, TH = pfqn_harel_bounds(D, N, 0.0, max_ub)
     up = (method == 'harel.upper')
@@ -984,7 +985,7 @@ def _auto_bound(s, method, options):
     for cand in (BA_AUTO_UPPER if up else BA_AUTO_LOWER):
         try:
             r = solver_ba_analyzer(s, cand, options)
-        except Exception:
+        except ValueError:  # every BA gate refuses a model with ValueError
             continue
         Xc = np.asarray(r['XN'], dtype=float).flatten()
         if Xc.size == 0 or not np.isfinite(Xc[0]) or Xc[0] <= 0:
@@ -992,8 +993,8 @@ def _auto_bound(s, method, options):
         if Xbest is None or (up and Xc[0] < Xbest) or (not up and Xc[0] > Xbest):
             Xbest, best = float(Xc[0]), cand
     if Xbest is None:
-        raise ValueError(
-            "Method '%s' found no feasible bound for this model." % method)
+        raise LineNumericalValueError(
+            "Method '%s' found no feasible bound for this model." % method, error_id='LINE:numerical:Infeasible')
     return _ba_fill(s, V, rates, inf, N, Xbest, Z, D, up)
 
 
@@ -1021,7 +1022,7 @@ def ba_resolve_method(method):
 # index at all -- but the premise it fails on is the same one.
 BA_SINGLE_CLASS_FAMS = ('auto', 'aba', 'bjb', 'pb', 'sb', 'gb', 'harel', 'lr',
                         'pbh', 'bjbh', 'cbh', 'ssd', 'sib', 'scb',
-                        'ldac', 'mapamva')
+                        'ldac', 'mapamva', 'qrf')
 # The multiclass families: they take a per-chain demand MATRIX and a population
 # VECTOR, so several classes are fine and an infinite population is not.
 BA_FULLY_CLOSED_FAMS = ('mw', 'cub', 'mbjb', 'looping')
@@ -1336,13 +1337,24 @@ def solver_ba_analyzer(s, method, options):
     # station, an open class) live in SolverBA.getMethodFeatureSet instead.
     refusal = ba_method_refusal(s._sn, method)
     if refusal:
-        raise ValueError(refusal)
+        raise LineUnsupportedValueError(refusal, error_id='LINE:unsupported:Structure')
+    # The Petri-net split, which list_valid_methods applies as a sieve: no family
+    # but spnlp has a representation of a marking. Asked here rather than in
+    # ba_method_refusal so ba_method_degenerate still reads a net's ldac regime.
+    from ...api.sn.network_struct import NodeType
+    if not method.startswith('spnlp') and bool(np.any(
+            np.ravel(np.asarray(s._sn.nodetype, dtype=int)) == int(NodeType.TRANSITION))):
+        raise LineUnsupportedValueError(
+            "Method '%s' is parameterized by demands and a population, which the "
+            "marking of a Petri net is not. Use 'spnlp2.upper'/'spnlp2.lower' or the "
+            "'spnlp1.upper'/'spnlp1.lower' pair on this model." % method,
+            error_id='LINE:unsupported:Structure')
 
     if method in BA_QRF_LP or method in BA_QRF_NLP:
         QN, UN, RN, TN, CN, XN = _qrf_lp_bounds(s, method, options)
     elif method.startswith('qrf'):
-        raise ValueError(
-            "Unknown or unsupported SolverBA QRF method '%s'." % method)
+        raise LineUnsupportedValueError(
+            "Unknown or unsupported SolverBA QRF method '%s'." % method, error_id='LINE:unsupported:Method')
     elif method in BA_LR:
         QN, UN, RN, TN, CN, XN = _lr_bounds(s, method)
     elif method in BA_MAPAMVA:
@@ -1366,8 +1378,8 @@ def solver_ba_analyzer(s, method, options):
     elif method in BA_AUTO:
         QN, UN, RN, TN, CN, XN = _auto_bound(s, method, options)
     else:
-        raise ValueError(
-            "Unknown or unsupported SolverBA method '%s'." % method)
+        raise LineUnsupportedValueError(
+            "Unknown or unsupported SolverBA method '%s'." % method, error_id='LINE:unsupported:Method')
 
     QN = np.asarray(QN, dtype=float); UN = np.asarray(UN, dtype=float)
     RN = np.asarray(RN, dtype=float); TN = np.asarray(TN, dtype=float)

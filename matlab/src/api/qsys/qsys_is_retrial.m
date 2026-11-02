@@ -104,6 +104,30 @@ if isempty(retrialStation)
     return;
 end
 
+% The BMAP/PH/N/N analysis of Dudin et al. takes an EXPONENTIAL retrial delay
+% and orbit abandonment (it reads each as one rate, -D0(1,1), which for a
+% phase-type law is a phase rate, not the reciprocal of its mean) and an
+% unlimited number of attempts. Anything else is a different model, not an
+% approximation of this one.
+r = retInfo.classIdx;
+if isfield(sn,'retrialProc') && size(sn.retrialProc,1) >= retrialStation ...
+        && ~isempty(sn.retrialProc{retrialStation, r})
+    if isfield(sn,'retrialType') && sn.retrialType(retrialStation, r) ~= ProcessType.EXP
+        retInfo.errorMsg = 'BMAP/PH/N/N retrial solver requires an exponential retrial delay; use SolverLDES for a non-exponential one.';
+        return;
+    end
+    if isfield(sn,'retrialMaxAttempts') && sn.retrialMaxAttempts(retrialStation, r) >= 0
+        retInfo.errorMsg = 'BMAP/PH/N/N retrial solver supports only unlimited retrial attempts (maxAttempts=-1); use SolverLDES for a finite cap.';
+        return;
+    end
+end
+if isfield(sn,'orbitImpatience') && ~isempty(sn.orbitImpatience) ...
+        && size(sn.orbitImpatience,1) >= retrialStation && ~isempty(sn.orbitImpatience{retrialStation, r}) ...
+        && numel(sn.orbitImpatience{retrialStation, r}{1}) > 1
+    retInfo.errorMsg = 'BMAP/PH/N/N retrial solver requires an exponential orbit impatience; use SolverLDES for a non-exponential one.';
+    return;
+end
+
 retInfo.stationIdx = retrialStation;
 retInfo.nodeIdx = sn.stationToNode(retrialStation);
 retInfo.N = sn.nservers(retrialStation);

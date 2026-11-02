@@ -42,7 +42,7 @@ template <class T>
 T fj_respt_2way(const T& lambda, const T& mu) {
     const T one = num_traits<T>::from_int(1);
     const T rho = lambda / mu;
-    if (rho >= one) throw NumericError("fj_respt_2way: unstable system, rho = lambda/mu >= 1");
+    if (rho >= one) throw NumericError(ErrorKind{"Instability"}, "fj_respt_2way: unstable system, rho = lambda/mu >= 1");
     const T R_rho = qsys::qsys_mm1(lambda, mu).W;
     return (num_traits<T>::from_int(12) - rho) / num_traits<T>::from_int(8) * R_rho;
 }

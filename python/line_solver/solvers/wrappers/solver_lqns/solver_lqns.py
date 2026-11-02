@@ -27,6 +27,7 @@ from ....layered import LayeredNetworkElement
 from .qnsolver import (QnsolverNetworkMixin, LQNSNetworkResult, QNS_METHODS,
                        is_qns_method, qns_multiserver, qns_feature_set,
                        qns_immfeed_refusal, qns_multiserver_refusal)
+from line_solver.api.io.errors import LineExternalError, LineUnsupportedError
 
 # The kinds lqn.type stores, under the names parseXMLResults.m uses for them.
 LQN_HOST = int(LayeredNetworkElement.PROCESSOR)
@@ -234,7 +235,10 @@ class SolverLQNS(QnsolverNetworkMixin, NetworkSolver):
             model = self.model if self._layered else getattr(self, 'sn', None)
         if model is not None and not _is_layered(model):
             return list(QNS_METHODS)
-        return ['default', 'lqns', 'srvn', 'exactmva', 'srvn.exactmva', 'sim', 'lqsim', 'lqns.default']
+        # the names and their order are this solver's row of the method registry
+        # (doc/line-methods.json, line_solver.solvers.method_registry)
+        from line_solver.solvers import method_registry
+        return [m for m in method_registry.methods('LQNS') if not (m == 'qns' or m.startswith('qns.'))]
 
     def getName(self) -> str:
         """Get solver name."""
@@ -271,6 +275,10 @@ class SolverLQNS(QnsolverNetworkMixin, NetworkSolver):
         if not self._layered:
             return self._qns_run_analyzer()
         line_ack('LQNS', self.options.verbose)
+        # LINE's own sentence before the .lqnx is written, not the binary's parse error
+        ok, reason = lqns_method_refusal(self.model, self.options.method)
+        if not ok:
+            raise LineUnsupportedError(reason, error_id='LINE:unsupported:Structure')
         multiserver = self.options.multiserver or 'default'
 
         # Solver console: the layered path never reaches the shared run hook
@@ -306,14 +314,16 @@ class SolverLQNS(QnsolverNetworkMixin, NetworkSolver):
             # Check if model is native LayeredNetwork
             model_type = type(self.model).__name__
             _console.step('writing the LQN model to %s', lqnx_file)
+            # standard schema: lqns/lqsim reject the LINE dialect <call-group>
+            # and read the ungrouped twin from the member calls instead
             if model_type == 'LayeredNetwork' or hasattr(self.model, 'processors'):
                 # Use native writeXML
-                self.model.writeXML(lqnx_file, False)
+                self.model.writeXML(lqnx_file, False, True)
             elif hasattr(self.model, 'writeXML'):
                 # Use LayeredNetwork writeXML
-                self.model.writeXML(lqnx_file, False)
+                self.model.writeXML(lqnx_file, False, True)
             else:
-                raise RuntimeError(f"Model type {model_type} does not support writeXML")
+                raise LineUnsupportedError(f"Model type {model_type} does not support writeXML", error_id='LINE:unsupported:Format')
 
             # Check for remote execution
             if self.options.remote:
@@ -351,12 +361,12 @@ class SolverLQNS(QnsolverNetworkMixin, NetworkSolver):
                 stdout, _ = process.communicate()
                 output = stdout.decode()
 
-                if process.returncode != 0:
-                    raise RuntimeError(
-                        f"LQNS/LQSIM did not terminate correctly.\n"
-                        f"Exit code: {process.returncode}\n"
-                        f"Output: {output}"
-                    )
+                # a model lqns rejects may still exit 0 and leave no .lqxo; report lqns's own message either way
+                if process.returncode != 0 or not os.path.exists(lqnx_file.replace('.lqnx', '.lqxo')):
+                    raise LineExternalError(
+                        f"The LQNS binary (exit status {process.returncode}) produced no results for this model. "
+                        f"Its output was:\n{output.strip()}"
+                    , error_id='LINE:external:LQNS')
 
             # Parse results from .lqxo file
             lqxo_file = lqnx_file.replace('.lqnx', '.lqxo')
@@ -371,6 +381,8 @@ class SolverLQNS(QnsolverNetworkMixin, NetworkSolver):
         runtime = time.time() - start_time
         if self._result:
             self._result.runtime = runtime
+        from .qnsolver import _print_lqns_banner
+        _print_lqns_banner(self.options, self.options.method, runtime)
 
         return self._result
 
@@ -393,9 +405,9 @@ class SolverLQNS(QnsolverNetworkMixin, NetworkSolver):
         if method == 'srvn':
             cmd = f'lqns {common} -Playering=srvn'
         elif method == 'exactmva':
-            cmd = f'lqns {common} -Pmva=exact'
+            cmd = f'lqns {common} -Pmva=exact-mva'
         elif method == 'srvn.exactmva':
-            cmd = f'lqns {common} -Playering=srvn -Pmva=exact'
+            cmd = f'lqns {common} -Playering=srvn -Pmva=exact-mva'
         elif method in ('sim', 'lqsim'):
             cmd = f'lqsim {common} -A {self.options.samples}'
         elif method == 'lqns.default':
@@ -479,15 +491,15 @@ class SolverLQNS(QnsolverNetworkMixin, NetworkSolver):
                 response_data = json.loads(response.read().decode('utf-8'))
         except urllib.error.HTTPError as e:
             error_body = e.read().decode('utf-8') if e.fp else ''
-            raise RuntimeError(f"Remote LQNS returned error: {e.code} - {error_body}")
+            raise LineExternalError(f"Remote LQNS returned error: {e.code} - {error_body}", error_id='LINE:external:LQNS')
         except urllib.error.URLError as e:
-            raise RuntimeError(f"Remote LQNS connection failed: {e.reason}")
+            raise LineExternalError(f"Remote LQNS connection failed: {e.reason}", error_id='LINE:external:LQNS')
 
         # Check response status
         status = response_data.get('status', '')
         if status in ('error', 'failed'):
             error_msg = response_data.get('error', 'Unknown error')
-            raise RuntimeError(f"Remote solver returned error: {error_msg}")
+            raise LineExternalError(f"Remote solver returned error: {error_msg}", error_id='LINE:external:LQNS')
 
         # Extract and write LQXO content
         raw_output = response_data.get('raw_output', {})
@@ -498,7 +510,7 @@ class SolverLQNS(QnsolverNetworkMixin, NetworkSolver):
             with open(lqxo_file, 'w', encoding='utf-8') as f:
                 f.write(lqxo_content)
         else:
-            raise RuntimeError("Remote solver did not return LQXO output")
+            raise LineExternalError("Remote solver did not return LQXO output", error_id='LINE:external:LQNS')
 
     def _parse_xml_results(self, filename: str) -> None:
         """
@@ -521,7 +533,7 @@ class SolverLQNS(QnsolverNetworkMixin, NetworkSolver):
             waited += 0.01
 
         if not os.path.exists(filename):
-            raise RuntimeError(f"LQNS output file not found: {filename}")
+            raise LineExternalError(f"LQNS output file not found: {filename}", error_id='LINE:external:LQNS')
 
         # Parse XML
         tree = ET.parse(filename)
@@ -536,11 +548,11 @@ class SolverLQNS(QnsolverNetworkMixin, NetworkSolver):
             names, types = self._build_names_from_xml(root)
 
         # Get structure info
-        try:
+        if self._lqn is not None:
             # Native Python struct has nidx and ncalls as attributes
             num_nodes = int(self._lqn.nidx)
             num_calls = int(self._lqn.ncalls) if hasattr(self._lqn, 'ncalls') else 0
-        except:
+        else:
             # Use the number of names we found
             num_nodes = max(names.keys()) if names else 100
             num_calls = 100
@@ -555,6 +567,8 @@ class SolverLQNS(QnsolverNetworkMixin, NetworkSolver):
         proc_waiting = np.full(num_nodes, np.nan)
         proc_util = np.full(num_nodes, np.nan)
         edges_waiting = np.full(num_calls, np.nan)
+        # host residence of ONE execution of an activity, input to ResidT below
+        resid_visit = np.full(num_nodes, np.nan)
 
         iterations = 0
 
@@ -640,6 +654,8 @@ class SolverLQNS(QnsolverNetworkMixin, NetworkSolver):
                                 pw = act_result.get('proc-waiting', '')
                                 if pw:
                                     proc_waiting[act_pos] = float(pw)
+                                resid_visit[act_pos] = _activity_resid_visit(activity, proc_waiting[act_pos],
+                                                                             phase1_st[act_pos])
                                 t = act_result.get('throughput', '')
                                 if t:
                                     throughput[act_pos] = float(t)
@@ -673,6 +689,8 @@ class SolverLQNS(QnsolverNetworkMixin, NetworkSolver):
                         if pw:
                             proc_waiting[act_pos] = float(pw)
                         proc_util[act_pos] = float(act_result.get('proc-utilization', 0))
+                        resid_visit[act_pos] = _activity_resid_visit(activity, proc_waiting[act_pos],
+                                                                     phase1_st[act_pos])
 
         # Processor utilization of an entry, aggregated from its activity graph.
         # lqns credits host work to whichever level carries the host demand: in
@@ -726,6 +744,32 @@ class SolverLQNS(QnsolverNetworkMixin, NetworkSolver):
                 if not np.any(np.isnan(st_acts)) and np.all(st_acts == 0):
                     phase1_st[eidx] = 0.0
 
+        # Residence time, on SolverLN's definition (its residt): the time an
+        # activity holds its host per cycle of its task, i.e. one execution's
+        # host-demand-mean + proc-waiting (no think time, as in SolverLN) weighted
+        # by the executions per task cycle X_a/X_t, and for a task the sum over its activities. lqns
+        # reports no such column, but the .lqxo carries every term of it. A task
+        # lqns never invoked (X_t = 0) holds its host for no time. Entries and
+        # processors have no ResidT in any solver and stay NaN, as does any row
+        # with a term unreported.
+        from ....constants import GlobalConstants
+        resid_t = np.full(num_nodes, np.nan)
+        if lqn is not None:
+            parent = np.asarray(lqn.parent).flatten()
+            ashift, nacts = int(lqn.ashift), int(lqn.nacts)
+            tshift, ntasks = int(lqn.tshift), int(lqn.ntasks)
+            act_range = range(ashift, min(ashift + nacts, num_nodes))
+            for aidx in act_range:
+                tidx = int(parent[aidx])
+                xa, xt, rv = throughput[aidx], throughput[tidx], resid_visit[aidx]
+                if np.isnan(rv) or np.isnan(xa) or np.isnan(xt):
+                    continue
+                resid_t[aidx] = xa / xt * rv if xt > GlobalConstants.FineTol else 0.0
+            for tidx in range(tshift, tshift + ntasks):
+                acts = [a for a in act_range if int(parent[a]) == tidx]
+                if acts and not np.any(np.isnan(resid_t[acts])):
+                    resid_t[tidx] = float(np.sum(resid_t[acts]))
+
         # Build result
         self._result = LQNSResult(
             PN=proc_util,
@@ -735,7 +779,7 @@ class SolverLQNS(QnsolverNetworkMixin, NetworkSolver):
             RN=proc_waiting,
             QN=np.full_like(proc_waiting, np.nan),
             AN=np.full(num_nodes, np.nan),
-            WN=np.full(num_nodes, np.nan),
+            WN=resid_t,
             runtime=0.0,
             method=self.options.method,
             iterations=iterations
@@ -791,24 +835,21 @@ class SolverLQNS(QnsolverNetworkMixin, NetworkSolver):
     def _get_node_names(self) -> Dict[int, str]:
         """Get mapping of node index to node name."""
         names = {}
-        try:
-            lqn = self._lqn
-            if lqn is None:
-                return names
-            # Native Python struct has names as numpy array
-            if hasattr(lqn, 'names') and lqn.names is not None:
-                # THE STRUCT INDEX SPACE IS 0-BASED (b94cccb83), so element 0 is
-                # a real node -- the first processor -- and skipping it drops
-                # that node from every result and shifts each remaining one down
-                # a slot. On lqn_twotasks that lost the P1 row outright and left
-                # a table that still READ correctly, because the same map labels
-                # the rows it mis-indexes.
-                for idx in range(len(lqn.names)):
-                    name = lqn.names[idx]
-                    if name is not None and name != '':
-                        names[idx] = str(name)
-        except Exception:
-            pass
+        lqn = self._lqn
+        if lqn is None:
+            return names
+        # Native Python struct has names as numpy array
+        if hasattr(lqn, 'names') and lqn.names is not None:
+            # THE STRUCT INDEX SPACE IS 0-BASED (b94cccb83), so element 0 is
+            # a real node -- the first processor -- and skipping it drops
+            # that node from every result and shifts each remaining one down
+            # a slot. On lqn_twotasks that lost the P1 row outright and left
+            # a table that still READ correctly, because the same map labels
+            # the rows it mis-indexes.
+            for idx in range(len(lqn.names)):
+                name = lqn.names[idx]
+                if name is not None and name != '':
+                    names[idx] = str(name)
         return names
 
     def _get_node_types(self) -> Dict[int, int]:
@@ -869,11 +910,16 @@ class SolverLQNS(QnsolverNetworkMixin, NetworkSolver):
             iterations=self._result.iterations
         )
 
-        # UN is lqns' proc-utilization, verbatim for hosts, tasks and
-        # activities and aggregated over the activity graph for entries, which
-        # lqns itself reports as 0 in the activity-graph form. Both lqns and LN
-        # report the processor utilization summed over the host's servers, so no
-        # rescaling by the host multiplicity applies.
+        # UN is lqns' proc-utilization, aggregated over the activity graph for
+        # entries, which lqns itself reports as 0 in the activity-graph form.
+        # lqns sums it over the host's busy servers; it is divided by the servers
+        # the work can reach (lsn.hostReachMult), the divisor of SolverLN and
+        # SolverLDES, so the three Util columns agree (P150).
+        lsn = self.model.getStruct()
+        UN = np.asarray(result.UN, dtype=float)
+        for i in range(min(UN.size, int(lsn.nidx))):
+            UN.flat[i] = UN.flat[i] / lsn.hostReachMult(i)
+        result.UN = UN
         return result
 
     def getAvgTable(self) -> pd.DataFrame:
@@ -898,6 +944,7 @@ class SolverLQNS(QnsolverNetworkMixin, NetworkSolver):
         UN = _snap_to_tenth(result.UN)
         RN = _snap_to_tenth(result.RN)
         TN = _snap_to_tenth(result.TN)
+        WN = _snap_to_tenth(result.WN)
 
         # Get node info - prefer parsed names from XML
         if hasattr(self, '_parsed_names') and self._parsed_names:
@@ -919,7 +966,7 @@ class SolverLQNS(QnsolverNetworkMixin, NetworkSolver):
                     'QLen': QN[i],
                     'Util': UN[i],
                     'RespT': RN[i],
-                    'ResidT': np.nan,  # LQNS doesn't compute ResidT
+                    'ResidT': WN[i],
                     'ArvR': np.nan,    # LQNS doesn't compute ArvR
                     'Tput': TN[i],
                 })
@@ -937,33 +984,40 @@ class SolverLQNS(QnsolverNetworkMixin, NetworkSolver):
     # avg_table / get_avg_table are inherited from NetworkSolver: they wrap a
     # DataFrame in an IndexedTable and return an IndexedTable as it is.
 
+    def getLNAvgTable(self) -> pd.DataFrame:
+        """The per-element table of a LayeredNetwork, under the name SolverLDES gives it."""
+        if not self._layered:
+            raise LineUnsupportedError(
+                "getLNAvgTable needs a LayeredNetwork and this SolverLQNS holds a flat Network; use getAvgTable().",
+                error_id='LINE:unsupported:Analysis')
+        return self.getAvgTable()
+
+    get_ln_avg_table = getLNAvgTable
+
     def _get_node_type(self, idx: int) -> str:
         """Get node type name for a given index."""
-        try:
-            lqn = self.getStruct()
-            if lqn is None:
-                return 'Unknown'
+        lqn = self.getStruct()
+        if lqn is None:
+            return 'Unknown'
 
-            # Check if model has type information
-            # Note: lqn.type is 0-based, matching lqn.names
-            if hasattr(lqn, 'type') and idx < len(lqn.type):
-                elem_type = int(lqn.type[idx])
-                # Native Python uses integer values:
-                # 0=PROCESSOR, 1=TASK, 2=ENTRY, 3=ACTIVITY
-                if elem_type == 0:
-                    return 'Processor'
-                elif elem_type == 1:
-                    if hasattr(lqn, 'isref') and lqn.isref[idx, 0]:
-                        return 'RefTask'
-                    return 'Task'
-                elif elem_type == 2:
-                    return 'Entry'
-                elif elem_type == 3:
-                    return 'Activity'
-                elif elem_type == 4:
-                    return 'Call'
-        except Exception:
-            pass
+        # Check if model has type information
+        # Note: lqn.type is 0-based, matching lqn.names
+        if hasattr(lqn, 'type') and idx < len(lqn.type):
+            elem_type = int(lqn.type[idx])
+            # Native Python uses integer values:
+            # 0=PROCESSOR, 1=TASK, 2=ENTRY, 3=ACTIVITY
+            if elem_type == 0:
+                return 'Processor'
+            elif elem_type == 1:
+                if hasattr(lqn, 'isref') and lqn.isref[idx, 0]:
+                    return 'RefTask'
+                return 'Task'
+            elif elem_type == 2:
+                return 'Entry'
+            elif elem_type == 3:
+                return 'Activity'
+            elif elem_type == 4:
+                return 'Call'
         return 'Unknown'
 
     def getRawAvgTables(self) -> Tuple[pd.DataFrame, pd.DataFrame]:
@@ -993,7 +1047,7 @@ class SolverLQNS(QnsolverNetworkMixin, NetworkSolver):
                     'QLen': result.QN[i],
                     'Util': result.UN[i],
                     'RespT': result.RN[i],
-                    'ResidT': np.nan,  # LQNS doesn't compute ResidT
+                    'ResidT': result.WN[i],
                     'ArvR': np.nan,    # LQNS doesn't compute ArvR
                     'Tput': result.TN[i],
                 })
@@ -1061,14 +1115,13 @@ class SolverLQNS(QnsolverNetworkMixin, NetworkSolver):
         return qns_feature_set()
 
     def supportsModelMethod(self, method):
-        """Method-aware gate. A LayeredNetwork refuses the qns methods by name,
-        since qnsolver takes a flat Network; a Network runs the qns gate."""
+        """Method-aware gate. A LayeredNetwork asks lqns_method_refusal, which refuses the
+        qns methods by name since qnsolver takes a flat Network; a Network runs the qns gate."""
         if not self._layered:
             return self._qns_supports_model_method(method)
-        if is_qns_method(method):
-            return False, ("SolverLQNS: the method '%s' reaches qnsolver, which takes a flat "
-                           "Network; on a LayeredNetwork use default, lqns, srvn, exactmva, "
-                           "srvn.exactmva, sim, lqsim or lqns.default." % method)
+        ok, reason = lqns_method_refusal(self.model, method)
+        if not ok:
+            return ok, reason
         return NetworkSolver.supportsModelMethod(self, method)
 
     supports_model_method = supportsModelMethod
@@ -1084,7 +1137,6 @@ class SolverLQNS(QnsolverNetworkMixin, NetworkSolver):
 
     # Aliases
     run_analyzer = runAnalyzer
-    get_avg = getAvg
     is_available = isAvailable
     list_valid_methods = listValidMethods
     default_options = defaultOptions
@@ -1096,6 +1148,21 @@ class _LayeredFeatures:
     getFeatureSet = staticmethod(SolverLQNS.getLayeredFeatureSet)
 
 
+def _activity_resid_visit(activity, proc_waiting, service_time) -> float:
+    """Host residence of one execution of an activity: its host-demand-mean plus
+    the wait for the host. NaN when lqns left either unreported. proc-waiting is a
+    part of service-time, so one that is negative or exceeds it is not a
+    measurement: lqns 6.2.31 writes uninitialised values there for some phase
+    activities (6.96e+252 in its own 76-distributions model, 1.44e+161 in
+    94-5101-a2-q2b1) while service-time stays sane. Such a row reports NaN."""
+    hd = activity.get('host-demand-mean', '')
+    if not hd:
+        return np.nan
+    if proc_waiting < 0 or (not np.isnan(service_time) and proc_waiting > service_time):
+        return np.nan
+    return float(hd) + float(proc_waiting)
+
+
 def _is_layered(model) -> bool:
     """True for a LayeredNetwork (anything that is not a Network or a NetworkStruct)."""
     from ....api.sn import NetworkStruct
@@ -1103,3 +1170,103 @@ def _is_layered(model) -> bool:
         return False
     from ....lang.network import Network
     return not isinstance(model, Network)
+
+
+def _lqns_unsupported_constructs(model) -> List[str]:
+    """The LQN-level constructs neither lqns nor lqsim models, named one by one.
+
+    The .lqnx writer carries them in the LINE dialect, so lqns would otherwise
+    stop at its own parse error ("Unexpected element <setup ...>") for what is a
+    modelling limit of the binary. Mirrors MATLAB SolverLQNS.unsupportedLNConstructs.
+    """
+    from ....constants import GlobalConstants
+    from ....layered import _get_dist_mean
+    reasons = []
+    tasks = list(getattr(model, 'tasks', []) or [])
+    for task in tasks:
+        if type(task).__name__ == 'CacheTask':
+            reasons.append("task '%s' is a CacheTask, and neither lqns nor lqsim models a cache" % task.name)
+        for entry in getattr(task, 'entries', []) or []:
+            if type(entry).__name__ == 'ItemEntry':
+                reasons.append("entry '%s' on task '%s' is an ItemEntry, and neither lqns nor lqsim models "
+                               "an item reference stream" % (entry.name, task.name))
+        for attr, what in (('setup_time', 'a setup time'), ('delay_off_time', 'a delay-off time')):
+            dist = getattr(task, attr, None)
+            mean = _get_dist_mean(dist) if dist is not None else 0.0
+            if mean > GlobalConstants.FineTol:
+                reasons.append("task '%s' declares %s (%g), which neither lqns nor lqsim charges"
+                               % (task.name, what, mean))
+        # the schema takes think-time on reference tasks only, so write_xml drops it here with a warning
+        sched = getattr(task, 'sched_strategy', None)
+        tt = getattr(task, 'think_time', None)
+        tt_mean = _get_dist_mean(tt) if tt is not None and not isinstance(tt, (int, float)) else float(tt or 0.0)
+        if getattr(sched, 'name', str(sched)).upper() != 'REF' and tt_mean > GlobalConstants.FineTol:
+            reasons.append("task '%s' is not a reference task and declares a think time (%g), which the LQN XML "
+                           "schema accepts on reference tasks only" % (task.name, tt_mean))
+    for elem in list(getattr(model, 'processors', []) or []) + tasks:
+        if hasattr(elem, 'hasServerPools') and elem.hasServerPools():
+            reasons.append("'%s' declares heterogeneous server pools with a class-compatibility graph, which "
+                           "neither lqns nor lqsim models: their multiserver is homogeneous" % elem.name)
+        for attr, what in (('lld_scaling', 'load-dependent'), ('lcd_scaling', 'class-dependent'),
+                           ('ljd_scaling', 'joint-dependent')):
+            if getattr(elem, attr, None) is not None:
+                reasons.append("'%s' declares a %s service rate, which neither lqns nor lqsim models"
+                               % (elem.name, what))
+    return reasons
+
+
+def lqns_method_refusal(model, method: str = '') -> Tuple[bool, str]:
+    """Whether lqns or lqsim can serve this LayeredNetwork under ``method``.
+
+    One predicate for the gate (supportsModelMethod) and for runAnalyzer, which
+    asks again before the .lqnx is written. Mirrors MATLAB lqns_method_refusal.
+    A qns* method is refused first: it reaches qnsolver, which takes a flat Network.
+    """
+    from ....constants import SchedStrategy
+    if is_qns_method(method):
+        return False, ("SolverLQNS: the method '%s' reaches qnsolver, which takes a flat "
+                       "Network; on a LayeredNetwork use default, lqns, srvn, exactmva, "
+                       "srvn.exactmva, sim, lqsim or lqns.default." % method)
+    reasons = _lqns_unsupported_constructs(model)
+    if reasons:
+        return False, ("SolverLQNS cannot serve this model: %s. Use SolverLN (the native layered solver), "
+                       "which models these constructs." % '; '.join(reasons))
+    lqnx_sched = ('fcfs', 'ps', 'inf', 'hol', 'pri', 'ref')
+    elems = list(getattr(model, 'processors', []) or []) + list(getattr(model, 'tasks', []) or [])
+    for elem in elems:
+        sched = getattr(elem, 'sched_strategy', None)
+        if sched is None:
+            continue
+        sched = sched if isinstance(sched, SchedStrategy) else next(
+            (s for s in SchedStrategy if s.value == getattr(sched, 'value', sched)), None)
+        if sched is None:
+            continue
+        text = 'pri' if sched == SchedStrategy.FCFSPRPRIO else sched.name.lower()
+        if text not in lqnx_sched:
+            return False, ("'%s' is scheduled %s, which the LQN XML schema does not name: lqns and lqsim "
+                           "accept fcfs, ps, inf, hol, pri (preemptive priority) and ref only. Use SolverLN "
+                           "or SolverLDES." % (elem.name, text.upper()))
+    sim_method = str(method or '').lower() in ('sim', 'lqsim')
+    if not sim_method:
+        # lqns stops at "The quorum feature is not supported in this version"; lqsim honours the quorum
+        from ....layered import PrecedenceType
+        import numpy as np
+        for task in list(getattr(model, 'tasks', []) or []):
+            for prec in list(getattr(task, 'precedences', []) or []):
+                npre = len(getattr(prec, 'pre_activities', []) or [])
+                pre_params = getattr(prec, 'pre_params', None)
+                if prec.prec_type != PrecedenceType.PARALLEL or npre < 2 or pre_params is None \
+                        or np.size(pre_params) != 1:
+                    continue
+                q = int(round(float(np.ravel(pre_params)[0])))
+                if 1 <= q < npre:
+                    return False, ("task '%s' declares a quorum AND-join (%d of %d), which lqns does not "
+                                   "support. Use method sim (lqsim), SolverLN or SolverLDES." % (task.name, q, npre))
+    if sim_method:
+        for elem in elems:
+            repl = elem.getReplication() if hasattr(elem, 'getReplication') else 1
+            if repl is not None and repl > 1:
+                return False, ("'%s' is replicated %d times, which lqsim refuses to simulate. Use an lqns "
+                               "method, SolverLN or SolverLDES, which materialise the replicas."
+                               % (elem.name, int(repl)))
+    return True, ''

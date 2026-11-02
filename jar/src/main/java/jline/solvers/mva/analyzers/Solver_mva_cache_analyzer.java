@@ -4,6 +4,7 @@
  */
 package jline.solvers.mva.analyzers;
 
+import jline.io.ErrorId;
 import org.apache.commons.math3.util.FastMath;
 
 import jline.api.cache.Cache_gamma_lp;
@@ -132,10 +133,10 @@ public final class Solver_mva_cache_analyzer {
                                     .get(0));
                     v++;
                 }
-                InputOutput.line_error(InputOutput.mfilename(new Object()),
+                InputOutput.line_error(ErrorId.unsupported("Cache"), InputOutput.mfilename(new Object()),
                         "MVA does not support exact solution of the specified cache replacement policy.");
             } else {
-                InputOutput.line_error(InputOutput.mfilename(new Object()),
+                InputOutput.line_error(ErrorId.unsupported("Cache"), InputOutput.mfilename(new Object()),
                         "MVA does not support exact solution of the specified cache replacement policy.");
             }
         } else {
@@ -196,7 +197,7 @@ public final class Solver_mva_cache_analyzer {
                 // list topology; mirrors MATLAB solver_mva_cache_analyzer)
                 pij = jline.api.cache.Cache_ttl_hlru.cache_ttl_hlru(lambda, m);
             } else {
-                InputOutput.line_error(InputOutput.mfilename(new Object()),
+                InputOutput.line_error(ErrorId.unsupported("Cache"), InputOutput.mfilename(new Object()),
                         "MVA does not support approximate solution of the specified cache replacement policy.");
             }
             missRate = new Matrix(1, u);

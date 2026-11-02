@@ -1,68 +1,35 @@
-function [ok, reason] = ldes_ln_refusal(model)
-% [OK, REASON] = LDES_LN_REFUSAL(MODEL)
-% Whether the LDES layered engine serves this LayeredNetwork, as a predicate.
+function [why, whyId] = ldes_ln_refusal(model)
+% [WHY, WHYID] = LDES_LN_REFUSAL(MODEL)
 %
-% The engine is the JVM backend (jline.solvers.ldes), which validates the LQN
-% against its SolverLDES.getLNFeatureSet at run time; the MATLAB
-% SolverLDES.getLNFeatureSet is the mirror of that declaration. supports() used
-% to answer true for every LayeredNetwork and leave the refusal to Java, so
-% model.help offered 'ldes' on an LQN with a DPS processor or a Zipf demand and
-% the run then died in the backend. Two callers: SolverLDES.supports (hence
-% supportsModelMethod, model.help and SolverAUTO) and runAnalyzer before the
-% Java run, so both speak the same sentence.
+% Why the LDES layered engine cannot simulate this LayeredNetwork, or ''.
 %
-% WHAT IS COMPARED. The LayeredNetwork has no feature recorder of its own (its
-% getUsedLangFeatures returns the per-layer Networks SolverLN builds, which
-% carry no LQN-level name), so the two dimensions that vary across LQNs are
-% marked here: the discipline of every processor and task (SchedStrategy_*) and
-% the law of every host demand and think time (the distribution's feature name,
-% the one the Network recorder marks). A PS task is refused by the engine rather
-% than served FCFS, so it is refused here by name too. Element kinds, calls and
-% precedences are declared for every model and are not marked.
-%
+% The layered engine (JAR Solver_ssj_ln) serves a processor or task at its
+% nominal rate: it has no load-, class- or joint-dependent rate. Simulated
+% anyway, the model answered as if none were declared, and the JLINE mirror the
+% engine runs on does not even carry them, so they are refused by name here, as
+% the JAR analyzer and the Python client refuse them. Routed call groups are
+% dispatched by the engine and carried by the mirror.
+
 % Copyright (c) 2012-2026, Imperial College London
 % All rights reserved.
 
-ok = true;
-reason = '';
-if ~isa(model, 'LayeredNetwork')
-    return
-end
-lsn = model.getStruct();
-featSupported = SolverLDES.getLNFeatureSet();
-featUsed = SolverFeatureSet;
-nelem = lsn.nhosts + lsn.ntasks;
-for idx = 1:nelem
-    featUsed.setTrue(SchedStrategy.toFeature(lsn.sched(idx)));
-    if idx > lsn.nhosts && lsn.sched(idx) == SchedStrategy.PS
-        ok = false;
-        reason = sprintf(['task ''%s'' is scheduled PS: a task holds threads and does not divide ' ...
-            'them, so the LDES engine refuses it rather than serving it FCFS. Put PS on the ' ...
-            'processor, or use FCFS, LCFS, SIRO, HOL or INF on the task.'], lsn.names{idx});
+why = '';
+whyId = '';
+els = [model.hosts(:); model.tasks(:)];
+for i = 1:numel(els)
+    el = els{i};
+    if isprop(el, 'lldScaling') && ~isempty(el.lldScaling)
+        why = sprintf(['SolverLDES does not simulate the load-dependent rate of ''%s'' ' ...
+            '(setLoadDependence): the layered engine serves it at its nominal rate. Use SolverLN.'], el.name);
+        whyId = 'LINE:unsupported:LoadDependence';
         return
     end
-end
-laws = {};
-if isfield(lsn, 'hostdem') && iscell(lsn.hostdem)
-    laws = [laws; lsn.hostdem(:)];
-end
-if isfield(lsn, 'think') && iscell(lsn.think)
-    laws = [laws; lsn.think(:)];
-end
-for k = 1:numel(laws)
-    law = laws{k};
-    if isempty(law) || ~isobject(law) || ~ismethod(law, 'getFeatureName')
-        continue
+    if (isprop(el, 'lcdScaling') && ~isempty(el.lcdScaling)) || (isprop(el, 'ljdScaling') && ~isempty(el.ljdScaling))
+        why = sprintf(['SolverLDES does not simulate the class- or joint-dependent rate of ''%s'' ' ...
+            '(setClassDependence/setJointDependence): the layered engine serves it at its nominal rate. ' ...
+            'Use SolverLN.'], el.name);
+        whyId = 'LINE:unsupported:ClassDependence';
+        return
     end
-    name = law.getFeatureName();
-    if strcmp(name, 'Disabled')
-        continue % an internal placeholder, as the Network recorder treats it
-    end
-    featUsed.setTrue(name);
-end
-[ok, reason] = SolverFeatureSet.supports(featSupported, featUsed);
-if ~ok
-    reason = sprintf(['The LDES layered engine does not serve this model. %s Use SolverLN, ' ...
-        'or a discipline and a law from SolverLDES.getLNFeatureSet.'], strtrim(reason));
 end
 end

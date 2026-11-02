@@ -64,34 +64,34 @@ T parse_rational_token(const std::string& tok) {
     if (slash == std::string::npos) return num_traits<T>::from_int(std::stol(tok));
     const long num = std::stol(tok.substr(0, slash));
     const long den = std::stol(tok.substr(slash + 1));
-    if (den == 0) throw InputError("qn_reader: zero denominator in '" + tok + "'");
+    if (den == 0) throw InputError(ErrorKind{"Format"}, "qn_reader: zero denominator in '" + tok + "'");
     return num_traits<T>::from_rational(num, den);
 }
 
 template <class T>
 QnModel<T> read_qn(const std::string& path) {
     std::ifstream f(path);
-    if (!f) throw InputError("qn_reader: cannot open " + path);
+    if (!f) throw InputError(ErrorKind{"File"}, "qn_reader: cannot open " + path);
 
     QnModel<T> m;
-    if (!(f >> m.R) || m.R <= 0) throw InputError("qn_reader: bad class count in " + path);
+    if (!(f >> m.R) || m.R <= 0) throw InputError(ErrorKind{"Format"}, "qn_reader: bad class count in " + path);
     m.N.resize(m.R);
     for (int r = 0; r < m.R; ++r)
-        if (!(f >> m.N[r])) throw InputError("qn_reader: truncated population vector");
+        if (!(f >> m.N[r])) throw InputError(ErrorKind{"Format"}, "qn_reader: truncated population vector");
     m.Z = Matrix<T>(1, m.R);
     for (int r = 0; r < m.R; ++r) {
         long z;
-        if (!(f >> z)) throw InputError("qn_reader: truncated think-time vector");
+        if (!(f >> z)) throw InputError(ErrorKind{"Format"}, "qn_reader: truncated think-time vector");
         m.Z(0, r) = num_traits<T>::from_int(z);
     }
-    if (!(f >> m.M) || m.M < 0) throw InputError("qn_reader: bad station count");
+    if (!(f >> m.M) || m.M < 0) throw InputError(ErrorKind{"Format"}, "qn_reader: bad station count");
     m.L = Matrix<T>(m.M, m.R);
     m.mi.assign(m.M, 1);
     for (int i = 0; i < m.M; ++i) {
-        if (!(f >> m.mi[i])) throw InputError("qn_reader: truncated station line");
+        if (!(f >> m.mi[i])) throw InputError(ErrorKind{"Format"}, "qn_reader: truncated station line");
         for (int r = 0; r < m.R; ++r) {
             long d;
-            if (!(f >> d)) throw InputError("qn_reader: truncated demand row");
+            if (!(f >> d)) throw InputError(ErrorKind{"Format"}, "qn_reader: truncated demand row");
             m.L(i, r) = num_traits<T>::from_int(d);
         }
     }
@@ -106,17 +106,17 @@ QnModel<T> read_qn(const std::string& path) {
             m.lambda.resize(m.R);
             for (int r = 0; r < m.R; ++r) {
                 std::string tok;
-                if (!(f >> tok)) throw InputError("qn_reader: truncated LAMBDA section");
+                if (!(f >> tok)) throw InputError(ErrorKind{"Format"}, "qn_reader: truncated LAMBDA section");
                 m.lambda[r] = parse_rational_token<T>(tok);
             }
         } else if (keyword == "MU") {
             m.isLD = true;
-            if (m.Nt <= 0) throw InputError("qn_reader: MU section with an empty closed population");
+            if (m.Nt <= 0) throw InputError(ErrorKind{"Format"}, "qn_reader: MU section with an empty closed population");
             m.mu = Matrix<T>(m.M, m.Nt);
             for (int i = 0; i < m.M; ++i)
                 for (int k = 0; k < m.Nt; ++k) {
                     std::string tok;
-                    if (!(f >> tok)) throw InputError("qn_reader: truncated MU section");
+                    if (!(f >> tok)) throw InputError(ErrorKind{"Format"}, "qn_reader: truncated MU section");
                     m.mu(i, k) = parse_rational_token<T>(tok);
                 }
         }

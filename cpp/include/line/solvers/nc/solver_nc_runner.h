@@ -64,6 +64,7 @@
 #include "line/solvers/nc/solver_nc_retrieval.h"
 #include "line/solvers/nc/nc_types.h"
 #include "line/util/error.h"
+#include "line/solvers/method_registry.h"
 
 namespace line {
 namespace nc {
@@ -85,51 +86,8 @@ namespace nc {
  * blocked it before it ever reached the analyzer that already accepts it.
  */
 inline std::vector<std::string> list_valid_methods() {
-    // "rayint" and "spm" both name the SPM saddle point on a cache, which serves
-    // cache_spm_size once the items carry storage costs. On a retrieval model
-    // "rayint" is instead the ray/WKB delayed-hit expansion, admissible only with
-    // an infinite-server fetch system; solver_nc_retrieval branches on the method name
-    // and warns and falls back to "exact" anywhere else.
-    return {"default", "exact",  "rayint",  "spm",  "erlangfp", "mci",      "imci", "ls",   "le",
-            "ble",    "aghq",   "mmint2",  "gleint", "pana",  "panald", "ca",  "clw",  "kt",   "bkt", "lekt",
-            "bk",      "bkue",    "lc",       "lc.ue",
-            "sampling", "is",      "propfair", "comom",  "cub",      "rgf",
-            // "divdiff" is the divided-difference closed form of Casale (SIGMETRICS
-            // 2017); it needs no think time, since a delay would ask for the integral
-            // form of Cor. 3.4, and pfqn_nc refuses one by name. Load-dependent rates
-            // ARE served: pfqn_ncld substitutes the limited load-dependent kernel of
-            // Casale-Harrison-Ong (Perform. Eval. 2021), Thm. 1, and reports itself as
-            // "divdiff.ld/...".
-            "divdiff",
-            // Chen-O'Cinneide regularization; a Markov chain Monte Carlo estimator of the
-            // throughput RATIOS G(N-e_r)/G(N), which supplies no constant of its own
-            "mcmc",
-            "ger", "rd",   "nrp",
-            "nrl",     "nre",     "gm",      "mem",    "comomld",  "ms",
-            // Krzesinski state-dependent routing: `solver_nc` intercepts an
-            // sdr model whatever the method says, but the gate runs first, so
-            // omitting the tokens refused the very name the other three
-            // codebases list -- and `sdr.mva` is the only way to reach the
-            // Section 4 MVA arm rather than the eq. (16) enumeration.
-            "sdr", "sdr.mva",
-            // "morrison" is the heavy-usage asymptotic expansion of the generating
-            // function for a closed think+DPS network (npfqn_dps_morrison,
-            // solver_nc_dps_analyzer). It is the DEFAULT on that shape and
-            // inadmissible anywhere else, where the runner refuses it: nothing else
-            // in NC can see the DPS weights. Non-product-form, so it returns no lG.
-            "morrison",
-            // "rec" is the MDD-rec route: the reachable set lives in a decision
-            // diagram and the product form supplies the rates. It is the ONLY
-            // method admissible on a stochastic Petri net (solver_nc_spn.h) and
-            // names the exact loss-network constant in solver_nc_lossn.h. Both
-            // routes sit BELOW check_method, so leaving the token out of this
-            // list refused the very name the SPN branch's own error tells the
-            // caller to use. The other three codebases list it.
-            "rec",
-            // Kijima-Matsui perfect sampling of the closed single-class Gordon-Newell
-            // product form from its balance function (solver_nc_cftp.h). It builds no
-            // generator and yields no constant; formerly listed under SolverCTMC.
-            "cftp", "cftp.approx"};
+    // the names and their order are this solver's row of the method registry (doc/line-methods.json)
+    return ::line::method_registry::methods("NC");
 }
 
 /**
@@ -160,30 +118,19 @@ inline bool is_stochastic_method(const std::string& method) {
 }
 
 /**
- * Port of `SolverNC.resolveMethod`: the feature-driven resolution of
- * `method='default'`.
+ * Port of `SolverNC.resolveMethod`: `default` is NOT resolved ahead of the run.
  *
- * An open network with any non-unit SCV that MEM can carry resolves to `mem`,
- * because the normalizing-constant path would silently exponentialize it.
- *
- * IT IS INERT WITH RESPECT TO THE ANALYZER, and deliberately so: MATLAB's
- * `@@SolverNC/runAnalyzer.m` never consults `resolveMethod`, it reads
- * `options.method` directly. Measured on an M/E2/1 (Source Exp(0.5), FCFS
- * Erlang mean 0.5 scv 0.5), `resolveMethod` returns `mem` while
- * `SolverNC(model).getAvg` reports `default/exact`. The function feeds the
- * feature gate and the AUTO dispatch only, and this port matches that: nothing
- * here calls it on the solve path. See register row N5.
+ * Every route the default dispatch takes (Morrison, the OI convolution, the
+ * cache and loss-network families, comom, the cubature) is gated as `default`
+ * itself, which is what `nc_method_refusal` and the feature set answer. Until
+ * MATLAB's 2026-09-05 change this resolved an open non-Markovian model to `mem`,
+ * mirroring a dispatch the run had stopped taking (mem on explicit request
+ * only), so the gate asked mem's questions about a run that took the
+ * product-form path. The identity is kept as a function so findSolver's
+ * resolution step names every family's rule in one place.
  */
 template <class T>
-std::string resolve_method(const qn::NetworkStruct<T>& L, const std::string& method) {
-    if (method != "default") return method;
-    if (!solver_nc_mem_supports(L).supported) return method;
-    for (std::size_t i = 0; i < L.nstations; ++i)
-        for (std::size_t r = 0; r < L.nclasses; ++r) {
-            if (L.disabled[i][r]) continue;
-            const double v = num_traits<T>::to_double(L.scv(i, r));
-            if (std::isfinite(v) && std::fabs(v - 1.0) > GlobalConstants::FineTol) return "mem";
-        }
+std::string resolve_method(const qn::NetworkStruct<T>& /*L*/, const std::string& method) {
     return method;
 }
 
@@ -191,7 +138,7 @@ std::string resolve_method(const qn::NetworkStruct<T>& L, const std::string& met
 inline void check_method(const std::string& method) {
     const std::vector<std::string> valid = list_valid_methods();
     if (std::find(valid.begin(), valid.end(), method) != valid.end()) return;
-    throw UnsupportedError("SolverNC: the '" + method + "' method is unsupported by this solver");
+    throw UnsupportedError(ErrorKind{"Method"}, "SolverNC: the '" + method + "' method is unsupported by this solver");
 }
 
 namespace detail {
@@ -311,9 +258,17 @@ double nc_population_lattice(const qn::NetworkStruct<T>& sn) {
  * server, min(n, c) for a finite multiserver (the conversion the runner performs
  * on the 'panald' arm), and the declared lldscaling row when the model sets
  * one. An infinite server is a think station and feeds Ztot.
+ *
+ * `seidmann` selects which of the two shapes the demands take on the way to the
+ * expansion. false (default) is the load-dependent lattice form above, what
+ * `pfqn_panaceald` receives. true is the load-INDEPENDENT form of the 'pana' arm
+ * of `pfqn_nc`, which `solver_nc` reaches through Seidmann's approximation: a
+ * c-server centre enters as demand L/c with mu_i(n) = 1 and its remainder
+ * L(c-1)/c is added to the think demand, so a multiserver model may be in normal
+ * usage in one form and not in the other.
  */
 template <class T>
-bool nc_is_normal_usage(const qn::NetworkStruct<T>& sn) {
+bool nc_is_normal_usage(const qn::NetworkStruct<T>& sn, bool seidmann = false) {
     if (sn.has_open_classes()) return true;  // no rho_j0 to expand around
     const std::size_t M = sn.nstations, C = sn.nchains;
     const std::vector<double> Nchain = detail::chain_population(sn);
@@ -326,10 +281,16 @@ bool nc_is_normal_usage(const qn::NetworkStruct<T>& sn) {
     const mva::ChainDemands<T> d = mva::sn_get_demands_chain(sn);
 
     std::vector<double> Ztot(C, 0.0);
-    for (std::size_t i = 0; i < M; ++i)
-        if (std::isinf(sn.stations[i].nservers))
-            for (std::size_t c = 0; c < C; ++c)
-                Ztot[c] += num_traits<T>::to_double(d.Lchain(i, c));
+    for (std::size_t i = 0; i < M; ++i) {
+        const double nserv = sn.stations[i].nservers;
+        for (std::size_t c = 0; c < C; ++c) {
+            const double L = num_traits<T>::to_double(d.Lchain(i, c));
+            if (std::isinf(nserv))
+                Ztot[c] += L;
+            else if (seidmann && nserv > 1.0)
+                Ztot[c] += L * (nserv - 1.0) / nserv;  // Seidmann's surrogate delay
+        }
+    }
     for (std::size_t c = 0; c < C; ++c)
         if (Nchain[c] > 0.0 && !(Ztot[c] > 0.0))
             return false;  // no think station on a populated chain's route
@@ -339,7 +300,11 @@ bool nc_is_normal_usage(const qn::NetworkStruct<T>& sn) {
         if (std::isinf(nserv)) continue;
         const std::vector<T>& lld = sn.stations[i].lldscaling;
         double muK;
-        if (!lld.empty())
+        // Seidmann's split: demand L/c at a unit-rate centre
+        const double lscale = (seidmann && nserv > 1.0) ? 1.0 / nserv : 1.0;
+        if (seidmann)
+            muK = 1.0;
+        else if (!lld.empty())
             muK = num_traits<T>::to_double(lld[std::min(Nt, lld.size()) - 1]);
         else if (nserv > 1.0)
             muK = std::min(static_cast<double>(Nt), nserv);
@@ -349,7 +314,7 @@ bool nc_is_normal_usage(const qn::NetworkStruct<T>& sn) {
         double lambda = 0.0;
         for (std::size_t c = 0; c < C; ++c)
             if (Ztot[c] > 0.0)
-                lambda += num_traits<T>::to_double(d.Lchain(i, c)) / Ztot[c] * Nchain[c];
+                lambda += num_traits<T>::to_double(d.Lchain(i, c)) * lscale / Ztot[c] * Nchain[c];
         if (!(1.0 - lambda / muK > 0.0)) return false;
     }
     // Every centre cleared the test; a model with no queueing centre at all
@@ -516,23 +481,46 @@ std::string nc_method_refusal(const qn::NetworkStruct<T>& sn, const std::string&
     // -- caches -------------------------------------------------------------
     // 'rayint' and 'spm' both name the SPM saddle point of a cache (and, on a
     // retrieval model, the ray/WKB delayed-hit expansion), so they are admissible
-    // here and nowhere else.
+    // here and nowhere else. Three cache routes, three name sets
+    // (nc_method_refusal.m):
+    //   Source-Cache-Sink     solver_nc_cache_analyzer switches on exact / sampling
+    //                         and sends EVERY other name to the SPM saddle point;
+    //   open retrieval cache  solver_nc_retrieval_analyzer reads 'rayint' and
+    //                         answers every other name with the exact recurrences;
+    //   cache-queueing        the cache takes exact or SPM and the name is handed to
+    //                         the network solve, where pfqn_nc has no arm for
+    //                         'rayint'/'spm' on a closed chain.
+    // cache_prob_erec, which 'exact' uses on the first and the third, is exact for
+    // the exchangeable (RR/FIFO) family only.
     for (std::size_t ind = 0; ind < sn.nodes.size(); ++ind)
         if (sn.nodes[ind].nodetype == qn::NodeType::Cache) {
-            if (m == "exact" && nc_is_noreentrant_cache(sn)) {
-                const auto itp = sn.nodeparam.find(ind + 1);
-                // cache_prob_erec is exact for the exchangeable (RR/FIFO) family
-                // only; a recency-based policy would silently receive the
-                // exchangeable answer, so the exact route refuses it.
-                if (itp != sn.nodeparam.end() &&
-                    itp->second.replacestrat != lang::ReplacementStrategy::RR &&
-                    itp->second.replacestrat != lang::ReplacementStrategy::FIFO)
-                    return "solver_nc_cache_analyzer: NC does not support the exact solution of "
-                           "this cache replacement policy -- only RR and FIFO are exchangeable, "
-                           "and a recency-based policy (LRU, h-LRU, q-LRU, CLIMB) would silently "
-                           "receive the exchangeable answer. Use the default (approximate) method "
-                           "or SolverCTMC";
+            const auto itp = sn.nodeparam.find(ind + 1);
+            const bool has_retrieval =
+                itp != sn.nodeparam.end() && itp->second.retrieval_capacity > 0;
+            bool has_source = false;
+            for (std::size_t j = 0; j < sn.nodes.size(); ++j)
+                if (sn.nodes[j].nodetype == qn::NodeType::Source) has_source = true;
+            if (nc_is_noreentrant_cache(sn)) {
+                if (m != "default" && m != "exact" && m != "sampling" && m != "rayint" && m != "spm")
+                    return "Method '" + m + "' has no route on a Source-Cache-Sink model: "
+                           "solver_nc_cache_analyzer would answer it with the SPM saddle point under "
+                           "that name. Use 'default' (or 'spm'/'rayint'), 'exact' or 'sampling'.";
+            } else if (has_retrieval && has_source) {
+                if (m != "default" && m != "exact" && m != "rayint")
+                    return "Method '" + m + "' has no route on a delayed-hit retrieval cache: "
+                           "solver_nc_retrieval_analyzer would answer it with the exact recurrences "
+                           "under that name. Use 'default', 'exact' or 'rayint'.";
+            } else if ((m == "rayint" || m == "spm") && sn.nclosedjobs() > 0) {
+                return "Method '" + m + "' names the SPM saddle point of an isolated cache; on an "
+                       "integrated cache-queueing model the name is handed to the network solve, "
+                       "where pfqn_nc has no arm for it. Use 'default' (SPM cache, default network) "
+                       "or 'exact'.";
             }
+            if (m == "exact" && !has_retrieval && itp != sn.nodeparam.end() &&
+                itp->second.replacestrat != lang::ReplacementStrategy::RR &&
+                itp->second.replacestrat != lang::ReplacementStrategy::FIFO)
+                return "NC does not support exact solution of the specified cache replacement "
+                       "policy; use the default (approximate) method or SolverCTMC.";
             return "";
         }
     if (m == "rayint" || m == "spm")
@@ -658,6 +646,15 @@ std::string nc_method_refusal(const qn::NetworkStruct<T>& sn, const std::string&
                        "model, where pfqn_ncld evaluates it as 'panald', and " + why;
             return "SolverNC: " + why;
         }
+        // Off the lattice 'pana' is gated for the REPORT ONLY, like 'mmint2':
+        // `pfqn_panacea` returns NaN outside normal usage and `pfqn_nc` answers with
+        // an empty constant, so the run renders an empty table under that name.
+        // The question is asked in the Seidmann form `solver_nc` hands `pfqn_nc`.
+        if (for_report && !diverted_to_conv && !reaches_ld_kernel &&
+            !nc_is_normal_usage(sn, /*seidmann=*/true))
+            return "SolverNC: the model is not in normal usage, so the 'pana' asymptotic "
+                   "expansion does not apply (pfqn_panacea returns NaN and the analyzer an "
+                   "empty table). Use 'exact', 'clw' or 'default' instead.";
     }
 
     // -- the single-queueing-station recursions --------------------------------
@@ -665,7 +662,10 @@ std::string nc_method_refusal(const qn::NetworkStruct<T>& sn, const std::string&
     // and neither can say so with a feature name: it is a COUNT, and a feature
     // set has no arithmetic. `pfqn_nc` states it for 'mmint2'/'gleint' in those
     // words and `pfqn_comomrm_ld` refuses with "The solver accepts at most a
-    // single queueing station."
+    // single queueing station." 'comom' is the same recursion at fixed rates:
+    // `pfqn_nc` refuses it on a multiclass model with more than one queue, and on
+    // a single-class one the queue-length step augments the model with an
+    // auxiliary class and refuses there, so the rule is the station count alone.
     //
     // The count is taken over the CLOSED chains only, and the rule is inactive
     // without a closed population, because `pfqn_nc` answers an open network with
@@ -676,13 +676,18 @@ std::string nc_method_refusal(const qn::NetworkStruct<T>& sn, const std::string&
     // with an empty constant and the caller renders a table of zeros, which is a
     // pair the report must not offer and a run the reference nonetheless performs.
     // See `for_report` above.
-    if (m == "comomld" || (for_report && (m == "mmint2" || m == "gleint"))) {
+    if (m == "comom" || m == "comomld" || (for_report && (m == "mmint2" || m == "gleint"))) {
         const std::size_t nq = nc_closed_queueing_stations(sn);
         if (nq > 1) {
             if (m == "comomld")
                 return "SolverNC: method 'comomld' is the load-dependent CoMoM recursion, and "
                        "pfqn_comomrm_ld accepts at most a single queueing station; this model has " +
                        std::to_string(nq) + ".";
+            if (m == "comom")
+                return "SolverNC: method 'comom' is the CoMoM recursion of pfqn_comomrm, which "
+                       "accepts at most a single queueing station; this model has " +
+                       std::to_string(nq) + ". Use 'default' or 'ca' for an exact normalizing "
+                       "constant, or SolverJMT with method 'jmva.recal'.";
             return "SolverNC: the '" + m +
                    "' method requires a model with a delay and a single queueing station; this "
                    "model has " + std::to_string(nq) + ".";
@@ -690,11 +695,40 @@ std::string nc_method_refusal(const qn::NetworkStruct<T>& sn, const std::string&
     }
 
     // -- 'exact' outside its domain ------------------------------------------
-    if (m == "exact" && sn.has_open_classes()) {
+    if (m == "exact") {
+        bool multi = false;
         for (std::size_t i = 0; i < sn.nstations; ++i)
-            if (std::isfinite(sn.stations[i].nservers) && sn.stations[i].nservers > 1.0)
-                return "solver_nc_analyzer: the NC solver cannot provide exact solutions for open "
-                       "or mixed multiserver queueing networks. Remove the 'exact' option";
+            if (std::isfinite(sn.stations[i].nservers) && sn.stations[i].nservers > 1.0) multi = true;
+        if (multi && sn.has_open_classes())
+            return "solver_nc_analyzer: the NC solver cannot provide exact solutions for open "
+                   "or mixed multiserver queueing networks. Remove the 'exact' option";
+        // The fork-join fixed point hands nc_dispatch the MMT image, whose parallelism rides on
+        // OPEN auxiliary classes, so the inner model is mixed (nc_method_refusal.m:462).
+        if (multi && detail::has_node_type(sn, qn::NodeType::Fork))
+            return "SolverNC: NC solver cannot provide exact solutions for a fork-join model with a "
+                   "multiserver station: the fork-join transformation carries the parallelism as "
+                   "open auxiliary classes, so the inner model is mixed. Remove the 'exact' option.";
+    }
+    if (m == "exact") {
+        // nc_method_refusal.m: the load-dependent analyzer (reached by a scaling row
+        // or, after multiserver_to_lld, by a c-server station) interpolates a
+        // fractional population between its integer neighbours, which is an
+        // approximation, so it refuses the exactness the caller asked for by name.
+        bool scaling = false, multiserver = false, fractional = false;
+        for (std::size_t i = 0; i < sn.nstations; ++i) {
+            const auto& st = sn.stations[i];
+            if (!st.lldscaling.empty() || static_cast<bool>(st.cdscaling) ||
+                static_cast<bool>(st.jdscaling))
+                scaling = true;
+            if (std::isfinite(st.nservers) && st.nservers > 1.0) multiserver = true;
+        }
+        for (const qn::JobClass& c : sn.classes)
+            if (std::isfinite(c.population) &&
+                std::fabs(c.population - std::floor(c.population)) > GlobalConstants::FineTol)
+                fractional = true;
+        if ((scaling || multiserver) && fractional)
+            return "SolverNC: NC load-dependent solver cannot provide exact solutions for "
+                   "fractional populations.";
     }
     return "";
 }
@@ -725,12 +759,12 @@ NcSolution<T> solver_nc_solve(const qn::NetworkStruct<T>& L_in, const NcSolverOp
     // multiserver rewrite) have nothing to say about a balance-function draw.
     if (opt_in.method == "cftp" || opt_in.method == "cftp.approx") {
         const std::string why = solver_nc_cftp_supports(L_in);
-        if (!why.empty()) throw UnsupportedError(why);
+        if (!why.empty()) throw UnsupportedError(ErrorKind{"Model"}, why);
         qn::feature_gate("SolverNC", qn::nc_feature_set(opt_in.method), L_in);
         if constexpr (num_traits<T>::has_transcendental) {
             return solver_nc_cftp_solution(solver_nc_cftp(L_in, opt_in));
         } else {
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Arithmetic"},
                 "SolverNC(cftp): the cftp methods draw random states and form the station "
                 "balance functions in the log domain, neither of which exists in exact rational "
                 "arithmetic");
@@ -740,6 +774,22 @@ NcSolution<T> solver_nc_solve(const qn::NetworkStruct<T>& L_in, const NcSolverOp
     // `L_in`, before multiserver_to_lld rewrites lldscaling. NC DECLARES Region,
     // so a loss network passes straight through to the imperative split below.
     qn::feature_gate("SolverNC", qn::nc_feature_set(opt_in.method), L_in);
+
+    // SolverNC.supportsModelMethod's product-form rule, which runAnalyzer asks on the USER model: a fork-join
+    // has no product form, so 'exact'/'is'/'panald' are refused before the transform below hides the fork.
+    // Asked BEFORE nc_method_refusal, since NetworkSolver's support check runs ahead of runAnalyzer.
+    // OI/PAS stations are exempt, as in the reference.
+    if (L_in.has_fork() && (opt_in.method == "exact" || opt_in.method == "is" || opt_in.method == "panald") &&
+        !L_in.has_product_form()) {
+        bool oi = false;
+        for (const qn::Station<T>& st : L_in.stations)
+            if (st.sched == qn::SchedStrategy::OI || st.sched == qn::SchedStrategy::PAS) oi = true;
+        if (!oi)
+            throw UnsupportedError(ErrorKind{"Structure"},
+                "SolverNC: method '" + opt_in.method + "' requires a product-form solution; use "
+                "SolverCTMC for an exact answer, or 'comom', which applies Seidmann's "
+                "approximation, for an approximate one");
+    }
 
     // THE STRUCTURAL METHOD GATE, asked once and in one place.
     //
@@ -755,7 +805,7 @@ NcSolution<T> solver_nc_solve(const qn::NetworkStruct<T>& L_in, const NcSolverOp
         // zero table; see `nc_method_refusal`.
         const std::string refusal =
             nc_method_refusal(L_in, opt_in.method, opt_in.slotted, /*for_report=*/false);
-        if (!refusal.empty()) throw UnsupportedError(refusal);
+        if (!refusal.empty()) throw UnsupportedError(ErrorKind{"Structure"}, refusal);
     }
 
     NcSolverOptions opt = opt_in;
@@ -827,13 +877,16 @@ NcSolution<T> solver_nc_solve(const qn::NetworkStruct<T>& L_in, const NcSolverOp
         mopt.base_has_fork = true;
         NcSolverOptions inner = opt;
         inner.base_has_fork = true;
-        std::string am;
-        res.sol = mva::fj_fixed_point(L, tr, lam, mopt, [&inner, &am](qn::NetworkStruct<T>& V) {
+        std::string am, wn;
+        res.sol = mva::fj_fixed_point(L, tr, lam, mopt, [&inner, &am, &wn](qn::NetworkStruct<T>& V) {
             const NcSolution<T> d = nc_dispatch(V, inner);
             am = d.actualmethod;
+            wn = d.warning;
             return d.sol;
-        });
+        }, &res.warning);
         res.actualmethod = am;
+        // the last inner solve's own warning, ahead of the fixed point's
+        if (!wn.empty()) res.warning = res.warning.empty() ? wn : wn + " " + res.warning;
         return res;
     } else {
         // Closed think+DPS network -> Morrison's heavy-usage generating-function
@@ -977,7 +1030,7 @@ NcSolution<T> solver_nc_solve(const qn::NetworkStruct<T>& L_in, const NcSolverOp
                 // -- but any region reads as blocking, so has_product_form says
                 // no. Exempted here as `nc_method_refusal` already exempts it.
             } else if (!L.has_product_form())
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"ProductForm"},
                     "SolverNC: the '" + opt.method +
                     "' method requires the model to have a product-form solution, and this model "
                     "does not");
@@ -1034,6 +1087,8 @@ NcSolution<T> solver_nc_solve(const qn::NetworkStruct<T>& L_in, const NcSolverOp
             // rather than one per model
             for (std::size_t ci = 0; ci < res.cache.caches.size() && ci < cr.itemprob.size(); ++ci)
                 res.cache.caches[ci].itemprob = cr.itemprob[ci];
+            for (std::size_t ci = 0; ci < res.cache.caches.size() && ci < cr.listcost.size(); ++ci)
+                res.cache.caches[ci].listcost = cr.listcost[ci];
             return res;
         }
 
@@ -1128,6 +1183,7 @@ mva::AvgResult<T> solver_nc_avg_table(const qn::NetworkStruct<T>& L_in, const Nc
                                 mva::MetricKind::ResidT, nullptr);
     out.AN = mva::filter_metric(L, mva::sn_get_arvr_from_tput(refL, out.TN), mva::MetricKind::ArvR,
                                 &srcmask);
+    mva::apply_analyzer_arvr(out.AN, s.AN);
     // The saturated open-station rule of getAvg.m, applied AFTER out.WN so the
     // residence times keep their pre-saturation value. Without it SolverNC
     // reported the mixed formula's raw `QLen 3.05, Util 61.8` for a station
@@ -1169,6 +1225,7 @@ mva::AvgResult<T> solver_nc_avg_table(const qn::NetworkStruct<T>& L_in, const Nc
     // the caller nothing once `getAvg` has run.
     out.lognormconst = s.lG;
     out.iter = s.iter;
+    out.fj = s.fj;  // fork-join section metrics, see getAvgFJ
     {
         const double lg = num_traits<T>::to_double(s.lG);
         if (std::isfinite(lg))

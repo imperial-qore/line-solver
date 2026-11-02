@@ -22,19 +22,7 @@ from scipy.special import comb
 
 
 def _check_order(n, name):
-    """
-    Validate that n is a nonnegative integer maximum order.
-
-    Args:
-        n: Candidate maximum order.
-        name: Name of the calling function, used in the error message.
-
-    Returns:
-        The order as a Python int.
-
-    Raises:
-        ValueError: If n is not a nonnegative integer scalar.
-    """
+    """Validate a nonnegative integer maximum order n; return it as an int."""
     if isinstance(n, (bool, np.bool_)):
         raise ValueError('%s: The maximum order n must be a nonnegative integer.' % name)
     arr = np.asarray(n)
@@ -51,20 +39,7 @@ def _check_order(n, name):
 
 
 def _as_moment_vector(x, name, argname):
-    """
-    Coerce a moment sequence into a 1-D float array.
-
-    Args:
-        x: Array-like of length n+1 holding the moments of order 0,...,n.
-        name: Name of the calling function, used in the error message.
-        argname: Name of the argument, used in the error message.
-
-    Returns:
-        1-D numpy array of floats.
-
-    Raises:
-        ValueError: If x is not a nonempty vector.
-    """
+    """Coerce a moment sequence (orders 0..n) into a nonempty 1-D float array."""
     arr = np.asarray(x, dtype=float).ravel()
     if arr.size < 1:
         raise ValueError('%s: The input %s must be a nonempty vector of moments.' % (name, argname))
@@ -72,16 +47,7 @@ def _as_moment_vector(x, name, argname):
 
 
 def _binom(n, k):
-    """
-    Exact binomial coefficient nchoosek(n,k) returned as a float.
-
-    Args:
-        n: Upper index (nonnegative integer).
-        k: Lower index (nonnegative integer).
-
-    Returns:
-        The binomial coefficient as a float.
-    """
+    """Exact binomial coefficient nchoosek(n, k), returned as a float."""
     return float(comb(int(n), int(k), exact=True))
 
 
@@ -1035,21 +1001,7 @@ def moment_factorial_from_factcumulant(kappa):
 # ---------------------------------------------------------------------------
 
 def _as_moment_tensor(x, name, argname):
-    """
-    Coerce a joint moment array into a float ndarray.
-
-    Args:
-        x: Array-like of shape (n_1+1,...,n_d+1) holding the joint moments,
-           element (i_1,...,i_d) being the moment of multi-order (i_1,...,i_d).
-        name: Name of the calling function, used in the error message.
-        argname: Name of the argument, used in the error message.
-
-    Returns:
-        ndarray of floats with at least one dimension.
-
-    Raises:
-        ValueError: If x is empty.
-    """
+    """Coerce a joint moment array (element (i_1..i_d) of multi-order i) to a float ndarray."""
     arr = np.asarray(x, dtype=float)
     if arr.ndim == 0 or arr.size < 1:
         raise ValueError('%s: The input %s must be a nonempty array of joint moments.'

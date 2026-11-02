@@ -112,6 +112,9 @@ public abstract class ServiceStation extends Station implements Serializable {
         if (resetState) {
             this.model.setInitialized(false);
         }
+        if (this.model != null) {
+            this.model.markRatesDirty();
+        }
 
         // see _kb/04-networkstruct.md (droprule/classcap derivation) for rationale
     }

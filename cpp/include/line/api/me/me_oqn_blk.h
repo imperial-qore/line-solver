@@ -196,7 +196,7 @@ MeBlkResult<T> me_oqn_blk(std::size_t M, const std::vector<T>& lambda0,
                 if (Pf(i, j) > zero && bas[j]) PBf[i] += T(Pf(i, j) * PBs(i, j));
         for (std::size_t i = 0; i < M; ++i)
             if (num_traits<T>::to_double(PBf[i]) >= 1.0 - 1e-9)
-                throw NumericError(
+                throw NumericError(ErrorKind{"Instability"},
                     "me_oqn_blk: the transfer-blocking fixed point saturates, a station is blocked "
                     "with probability one. The network has no stable operating point under BAS.");
         std::vector<T> muEff(M, zero), CsEff(M, one);

@@ -14,13 +14,15 @@
  * eps >= eps_N > 0; the K(1+eps*N) self-looping populations are what make the
  * integrand concentrate. Evaluated at eps->0, as pfqn_le does, the curvature at
  * the saddle tends to 1 rather than growing with N, so Laplace's method has no
- * asymptotic regime there and carries an O(1) relative bias of e/sqrt(2 pi) PER
- * LAPLACED DIRECTION. The count is the exponent on sqrt(2 pi) in the branch
- * taken: M-1 with Z = 0, where the radial integral is exact as Gamma(N+M), and M
- * with Z > 0, where the radius is Laplaced too. Measured over the 1562 models of
- * the Cas17 dataset (Zenodo 546873, sec5.3.1, sigma = 100) the Z > 0 deficit is M
- * to within 0.01 units. The published expansion is NOT in error and the
- * correction is EMPIRICAL, not part of Cas17; see _kb/03-api-layer.md.
+ * asymptotic regime there and carries an O(1) relative bias per Laplaced
+ * direction. With kappa = r(1) = 1 - log(2 pi)/2 and r(a) the Stirling remainder
+ *   r(a) = gammaln(a) - ((a - 1/2) log a - a + log(2 pi)/2),
+ * the two branch constants are (as in MATLAB pfqn_ble.m):
+ *   Z = 0 : M*kappa - r(M), the M-1 simplex directions plus the Jacobian, the
+ *           radial integral being exact as Gamma(N+M);
+ *   Z > 0 : M*kappa, the radial direction is Laplaced in t = log(v) and
+ *           contributes exactly +r(M), cancelling the -r(M).
+ * The published expansion is NOT in error; see _kb/03-api-layer.md.
  *
  * ARITHMETIC. Inherited from pfqn_le: the correction is a logarithm, so the
  * routine is gated on num_traits<T>::has_transcendental for the same reason.
@@ -34,6 +36,7 @@
 #include <cstddef>
 #include <vector>
 
+#include "line/api/pfqn/pfqn_asympt_common.h"
 #include "line/api/pfqn/pfqn_le.h"
 #include "line/lang/lang_types.h"
 #include "line/num/number.h"
@@ -72,13 +75,21 @@ BleResult<T> pfqn_ble(const Matrix<T>& L, const std::vector<T>& N, const std::ve
         return res;
     }
 
-    // Same predicate pfqn_le branches on, so the count always matches the branch.
+    // Same predicate pfqn_le branches on, so the constant always matches the branch.
     const bool no_delay =
         Z.empty() || num_traits<T>::to_double(Zsum) < lang::GlobalConstants::Zero;
-    const long n_gauss = static_cast<long>(M) - (no_delay ? 1 : 0);
+    const T one = num_traits<T>::from_int(1);
     const T twopi = num_traits<T>::from_double(6.283185307179586476925286766559);
-    res.lG += num_traits<T>::from_int(n_gauss) *
-              T(num_traits<T>::from_int(1) - log(twopi) / num_traits<T>::from_int(2));
+    const T kappa = T(one - log(twopi) / num_traits<T>::from_int(2));
+    const T Mt = num_traits<T>::from_int(static_cast<long>(M));
+    // MATLAB: Z=0 adds M*kappa - stirlingrem(M); Z>0 adds M*kappa.
+    res.lG += Mt * kappa;
+    if (no_delay) {
+        // stirlingrem(a) = gammaln(a) - ((a-0.5)*log(a) - a + 0.5*log(2*pi))
+        const T half = num_traits<T>::from_rational(1, 2);
+        const T rem = T(detail::num_lgamma<T>(Mt) - T(T(Mt - half) * log(Mt) - Mt + half * log(twopi)));
+        res.lG -= rem;
+    }
     res.G = exp(res.lG);
     return res;
 }

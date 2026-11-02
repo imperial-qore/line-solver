@@ -202,7 +202,7 @@ public class Activity extends LayeredNetworkElement {
         if (activityIndex != null) {
             if (this.parent != null) {
                 if (Objects.requireNonNull(this.parent.scheduling) == SchedStrategy.REF) {
-                    line_error(mfilename(new Object() {
+                    line_error(jline.io.ErrorId.input("Model"), mfilename(new Object() {
                     }), "Activities in reference tasks cannot reply.");
                 } else {
                     entry.replyActivity.put(activityIndex, this.getName());

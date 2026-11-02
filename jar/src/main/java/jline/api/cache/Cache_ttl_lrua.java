@@ -47,6 +47,37 @@ public final class Cache_ttl_lrua {
         int n = lambda[0].getNumRows();
         int h = lambda[0].getNumCols() - 1;
 
+        // superpose the users' Poisson read streams: an access to item i in list j comes from user v w.p.
+        // lambda[v](i,j)/sum_v lambda[v](i,j), so its routing row is the rate-weighted mix of the users' rows
+        int u = lambda.length;
+        if (u > 1) {
+            Matrix lam1 = new Matrix(n, h + 1);
+            Matrix[] R1 = new Matrix[n];
+            for (int i = 0; i < n; i++) {
+                R1[i] = R[0][i].copy();
+                for (int j = 0; j <= h; j++) {
+                    double tot = 0.0;
+                    for (int v = 0; v < u; v++) {
+                        tot += lambda[v].get(i, j);
+                    }
+                    lam1.set(i, j, tot);
+                    if (tot > 0) {
+                        for (int k = 0; k <= h; k++) {
+                            double row = 0.0;
+                            for (int v = 0; v < u; v++) {
+                                if (lambda[v].get(i, j) > 0) {
+                                    row += lambda[v].get(i, j) * R[Math.min(v, R.length - 1)][i].get(j, k);
+                                }
+                            }
+                            R1[i].set(j, k, row / tot);
+                        }
+                    }
+                }
+            }
+            lambda = new Matrix[]{lam1};
+            R = new Matrix[][]{R1};
+        }
+
         // Damped Newton on y = log(T): solve occ(exp(y)) - m = 0 jointly.
         // The log parameterization keeps the characteristic times positive.
         double[] y = new double[h];

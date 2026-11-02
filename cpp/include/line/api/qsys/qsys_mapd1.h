@@ -121,6 +121,7 @@
 
 #include <cmath>
 #include <cstddef>
+#include <string>
 #include <vector>
 
 #include "line/api/mam/map_moment.h"
@@ -143,6 +144,13 @@ struct MapD1Result {
     T meanSojournTime;               ///< W = Wq + s
     T utilization;                   ///< rho = lambda s
     std::vector<T> queueLengthDist;  ///< P(N = n), n = 0, 1, ...
+    /**
+     * Waiting time CDF at the points {0, s/numSteps, 2 s/numSteps, ...}, the
+     * reference's Q-MAM `w` output (Q_CT_MAP_D_C), laid out as MATLAB's
+     * reshape(w, 1, []) of its numSteps x nw table.
+     */
+    std::vector<T> waitingTimeDist;
+    std::string analyzer;            ///< the reference's 'Q-MAM:MAP/D/1'
 };
 
 namespace detail {
@@ -181,6 +189,125 @@ std::vector<Matrix<T>> map_counting_at(const Matrix<T>& D0, const Matrix<T>& D1,
     return P;
 }
 
+/**
+ * The waiting-time CDF of Q-MAM's Q_CT_MAP_D_C (its second output `w`), from
+ * the time-stationary joint law `pi` of (number in system, arrival phase)
+ * sampled on the service lattice: `pi[lvl]` is the m-vector of level lvl.
+ *
+ * w(i) = P(N < i c), the CDF at the lattice points (i-1) s, accumulated until
+ * the mass reaches 1 - 1e-10 or the levels run out. With numSteps > 1 the
+ * reference also evaluates the CDF at the intermediate points
+ * (i-1) s + step s/numSteps by deconvolving the level law over an interval
+ * of length tau = step s/numSteps (its g recursion), and lays the table out
+ * column-major, i.e. in increasing time.
+ */
+template <class T>
+std::vector<T> mapd_waiting_time(const std::vector<std::vector<T>>& pi, std::size_t m,
+                                 std::size_t c, const Matrix<T>& D0, const Matrix<T>& D1,
+                                 const T& s, std::size_t num_steps, const std::vector<T>& thetaA,
+                                 unsigned max_arrivals, const T& tol) {
+    const T zero = num_traits<T>::from_int(0), one = num_traits<T>::from_int(1);
+    const std::size_t nlev = pi.size();
+    std::vector<T> w;
+    if (nlev == 0 || c == 0) return w;
+    auto level_mass = [&](std::size_t lvl) {
+        T acc = zero;
+        if (lvl < nlev)
+            for (std::size_t j = 0; j < m; ++j) acc += pi[lvl][j];
+        return acc;
+    };
+    // w(1) = sum(pi(1:m*c)); w(i) = w(i-1) + sum(pi((i-1)*m*c+1:i*m*c))
+    T acc = zero;
+    for (std::size_t lvl = 0; lvl < c; ++lvl) acc += level_mass(lvl);
+    w.push_back(acc);
+    T WTacum = acc;
+    const T stop = one - num_traits<T>::from_double(1e-10);
+    std::size_t i = 2;
+    while (WTacum < stop && i * c < nlev) {
+        T blk = zero;
+        for (std::size_t lvl = (i - 1) * c; lvl < i * c; ++lvl) blk += level_mass(lvl);
+        w.push_back(T(w.back() + blk));
+        WTacum = w.back();
+        ++i;
+    }
+    if (num_steps <= 1) return w;
+
+    const std::size_t nw = w.size();
+    // table(step, i), step = 0 the lattice row, then one row per intermediate point
+    std::vector<std::vector<T>> table(num_steps, std::vector<T>(nw, zero));
+    table[0] = w;
+    for (std::size_t step = 1; step < num_steps; ++step) {
+        const T tau = T(s * num_traits<T>::from_int(static_cast<long>(step)) /
+                        num_traits<T>::from_int(static_cast<long>(num_steps)));
+        // counting probabilities over tau, grown until the missing mass is under tol
+        T numax = zero;
+        for (std::size_t q = 0; q < m; ++q) {
+            const T d = -D0(q, q);
+            if (d > numax) numax = d;
+        }
+        unsigned K = 8u;
+        {
+            const double e = num_traits<T>::to_double(T(numax * tau));
+            const unsigned guess = static_cast<unsigned>(2.0 * e + 10.0 * std::sqrt(e + 1.0) + 8.0);
+            if (guess > K) K = guess;
+        }
+        if (K > max_arrivals) K = max_arrivals;
+        std::vector<Matrix<T>> Ptau = map_counting_at(D0, D1, tau, K);
+        while (true) {
+            T missing = zero;
+            for (std::size_t p = 0; p < m; ++p) {
+                T row = zero;
+                for (std::size_t k = 0; k < Ptau.size(); ++k)
+                    for (std::size_t q = 0; q < m; ++q) row += Ptau[k](p, q);
+                const T lack = one - row;
+                if (lack > missing) missing = lack;
+            }
+            if (missing <= tol || K >= max_arrivals) break;
+            K = (2u * K < max_arrivals) ? 2u * K : max_arrivals;
+            Ptau = map_counting_at(D0, D1, tau, K);
+        }
+        const std::size_t Kmax = Ptau.size() - 1;  // Ptau{1..Kmax} in the reference
+        const Matrix<T> P0tauInv = inverse(Ptau[0]);
+
+        // g(1,:) = pi_0 P0tau^-1; g(i,:) = (sum_{l<i} pi_l - sum_k g(k,:) Ptau{i-k}) P0tau^-1
+        std::vector<std::vector<T>> g(nlev, thetaA);
+        std::vector<T> sumPi = pi[0];
+        g[0] = vecmul(sumPi, P0tauInv);
+        std::size_t ii = 2;
+        auto row_sum = [&](const std::vector<T>& v) {
+            T r = zero;
+            for (std::size_t q = 0; q < v.size(); ++q) r += v[q];
+            return r;
+        };
+        while (row_sum(g[ii - 2]) < WTacum && ii <= nlev) {
+            for (std::size_t q = 0; q < m; ++q) sumPi[q] += pi[ii - 1][q];
+            const std::size_t Kstart = (ii - 1 > Kmax) ? (ii - 1 - Kmax) : 0;
+            std::vector<T> sumG = vecmul(g[Kstart], Ptau[ii - 1 - Kstart]);
+            for (std::size_t k = Kstart + 2; k <= ii - 1; ++k) {
+                const std::vector<T> t = vecmul(g[k - 1], Ptau[ii - k]);
+                for (std::size_t q = 0; q < m; ++q) sumG[q] += t[q];
+            }
+            std::vector<T> rhs(m, zero);
+            for (std::size_t q = 0; q < m; ++q) rhs[q] = sumPi[q] - sumG[q];
+            g[ii - 1] = vecmul(rhs, P0tauInv);
+            ++ii;
+        }
+        // rows ii..nlev stay at thetaA (the reference's g(i:numBlocks,:) = thetaA)
+        std::vector<T> wt(nw, zero);
+        wt[nw - 1] = one;
+        wt[0] = row_sum(g[c - 1]);
+        for (std::size_t q = 2; q + 1 <= nw; ++q) wt[q - 1] = row_sum(g[q * c - 1]);
+        if (nw == 1) wt[0] = row_sum(g[c - 1]);
+        table[step] = wt;
+    }
+    // reshape(w, 1, []) of the numSteps x nw table: column-major
+    std::vector<T> out;
+    out.reserve(num_steps * nw);
+    for (std::size_t q = 0; q < nw; ++q)
+        for (std::size_t step = 0; step < num_steps; ++step) out.push_back(table[step][q]);
+    return out;
+}
+
 }  // namespace detail
 
 /**
@@ -196,10 +323,13 @@ std::vector<Matrix<T>> map_counting_at(const Matrix<T>& D0, const Matrix<T>& D1,
  *                     Ramaswami's recursion
  * @param tol          tolerance on the counting-mass truncation, on the G
  *                     iteration and on the level-tail truncation
+ * @param num_steps    the reference's numSteps: waitingTimeDist is evaluated
+ *                     at {0, s/numSteps, 2 s/numSteps, ...} (default 1)
  */
 template <class T>
 MapD1Result<T> qsys_mapd1(const mam::Map<T>& arrival, const T& s, std::size_t dist_size,
-                          unsigned max_arrivals, std::size_t max_levels, const T& tol) {
+                          unsigned max_arrivals, std::size_t max_levels, const T& tol,
+                          std::size_t num_steps) {
     static_assert(num_traits<T>::has_transcendental,
                   "qsys_mapd1 requires transcendental arithmetic");
     const T zero = num_traits<T>::from_int(0), one = num_traits<T>::from_int(1);
@@ -379,7 +509,45 @@ MapD1Result<T> qsys_mapd1(const mam::Map<T>& arrival, const T& s, std::size_t di
             r.queueLengthDist[lvl] = lambda * acc;
         }
     }
+
+    // ---- waitingTimeDist: the reference's Q-MAM w, from the joint time-stationary
+    // law of (N, phase), which is the stationary law of the service lattice chain.
+    {
+        const std::size_t nlev = x.size() + I.size();
+        std::vector<std::vector<T>> pi(nlev, std::vector<T>(n, zero));
+        {
+            const std::vector<T> p0v = vecmul(x[0], negD0inv);
+            for (std::size_t j = 0; j < n; ++j) pi[0][j] = lambda * p0v[j];
+        }
+        for (std::size_t lvl = 1; lvl < nlev; ++lvl) {
+            std::vector<T> acc(n, zero);
+            if (lvl - 1 < I.size()) {
+                const std::vector<T> t = vecmul(y0, I[lvl - 1]);
+                for (std::size_t j = 0; j < n; ++j) acc[j] += t[j];
+            }
+            for (std::size_t m = 1; m <= lvl && m < x.size(); ++m) {
+                const std::size_t kk = lvl - m;
+                if (kk >= I.size()) continue;
+                const std::vector<T> t = vecmul(x[m], I[kk]);
+                for (std::size_t j = 0; j < n; ++j) acc[j] += t[j];
+            }
+            for (std::size_t j = 0; j < n; ++j) pi[lvl][j] = lambda * acc[j];
+        }
+        const std::vector<T> thetaA = mam::map_prob(arrival);
+        r.waitingTimeDist = detail::mapd_waiting_time(pi, n, static_cast<std::size_t>(1), D0, D1,
+                                                      s, num_steps == 0 ? 1 : num_steps, thetaA,
+                                                      max_arrivals, tol);
+    }
+    r.analyzer = "Q-MAM:MAP/D/1";
     return r;
+}
+
+/** qsys_mapd1 with the reference's numSteps = 1. */
+template <class T>
+MapD1Result<T> qsys_mapd1(const mam::Map<T>& arrival, const T& s, std::size_t dist_size,
+                          unsigned max_arrivals, std::size_t max_levels, const T& tol) {
+    return qsys_mapd1(arrival, s, dist_size, max_arrivals, max_levels, tol,
+                      static_cast<std::size_t>(1));
 }
 
 /**

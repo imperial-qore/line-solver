@@ -102,11 +102,8 @@ def _reset_detail():
 
 def _global_verbose():
     """The session verbosity, read from the logging singleton."""
-    try:
-        from line_solver.api.io.logging import LineLogger
-        return LineLogger().verbose
-    except Exception:
-        return VerboseLevel.STD
+    from line_solver.api.io.logging import LineLogger
+    return LineLogger().verbose
 
 
 def _is_silent(verbose):
@@ -498,7 +495,7 @@ def _read_model(solver):
         step('reading the model: %s, %s',
              _plural(model.getNumberOfNodes(), 'node'),
              _plural(model.getNumberOfClasses(), 'job class', 'job classes'))
-    except Exception:
+    except AttributeError:  # a model type without getNumberOfClasses: skip this trace line
         pass
 
 
@@ -555,7 +552,7 @@ def _report_method(solver, options):
     resolved = requested
     try:
         resolved = solver.resolveMethod(options)
-    except Exception:
+    except (ValueError, RuntimeError, NotImplementedError):  # a refusal: the solve raises it itself
         pass
     tol = _opt(options, 'tol', float('nan'))
     itermax = _opt(options, 'iter_max', _opt(options, 'max_iter', 0))
@@ -578,19 +575,13 @@ def _presolve(solver):
     sn = _struct_of(solver)
     if sn is None or not hasattr(sn, 'nstations'):
         return
-    try:
-        import numpy as np
-        from line_solver.api.sn import sn_get_demands_chain
-        from line_solver.constants import SchedStrategy
-    except Exception:
-        return
+    import numpy as np
+    from line_solver.api.sn import sn_get_demands_chain
+    from line_solver.constants import SchedStrategy
     if getattr(sn, 'nchains', 0) == 0 or getattr(sn, 'nstations', 0) == 0:
         return
-    try:
-        demands = sn_get_demands_chain(sn)
-        Lchain, Nchain = demands.Lchain, demands.Nchain
-    except Exception:
-        return
+    demands = sn_get_demands_chain(sn)
+    Lchain, Nchain = demands.Lchain, demands.Nchain
     step('computing service demands per chain')
     sched = _sched_list(sn)
     is_delay = [_is_sched(s, 'INF') for s in sched]
@@ -680,12 +671,9 @@ def _model_name(solver):
     for attr in ('getName', 'get_name'):
         fn = getattr(model, attr, None)
         if callable(fn):
-            try:
-                name = fn()
-                if name:
-                    return str(name)
-            except Exception:
-                pass
+            name = fn()
+            if name:
+                return str(name)
     return str(getattr(model, 'name', '(unnamed)'))
 
 
@@ -693,10 +681,7 @@ def _struct_of(solver):
     model = _model_of(solver)
     if model is None or not hasattr(model, 'getStruct'):
         return None
-    try:
-        return model.getStruct()
-    except Exception:
-        return None
+    return model.getStruct()
 
 
 def _result_of(solver):
@@ -753,19 +738,13 @@ def _lang(options):
 
 
 def _version_string():
-    try:
-        from line_solver.constants import GlobalConstants
-        return str(GlobalConstants.Version)
-    except Exception:
-        return ''
+    from line_solver.constants import GlobalConstants
+    return str(GlobalConstants.Version)
 
 
 def _method_type(tag, method):
-    try:
-        from line_solver.solvers.base import method_type
-        return method_type(tag, method)
-    except Exception:
-        return 'unknown'
+    from line_solver.solvers.base import method_type
+    return method_type(tag, method)
 
 
 def _model_kind(sn):
@@ -862,7 +841,7 @@ def _station_name(sn, i):
     to_node = getattr(sn, 'stationToNode', None)
     try:
         return str(names[int(to_node[i])])
-    except Exception:
+    except (TypeError, IndexError, ValueError):  # names not populated: fall back to a positional label
         return 'station %d' % (i + 1)
 
 
@@ -870,7 +849,7 @@ def _class_name(sn, r):
     names = getattr(sn, 'classnames', None)
     try:
         return str(names[r])
-    except Exception:
+    except (TypeError, IndexError):  # names not populated: fall back to a positional label
         return 'class %d' % (r + 1)
 
 

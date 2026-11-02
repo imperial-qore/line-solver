@@ -17,6 +17,7 @@ import time
 
 from ...sn import NetworkStruct
 from .handler import solver_nc, solver_ncld, SolverNCReturn, SolverNCLDReturn, SolverOptions
+from line_solver.api.io.errors import LineInputError, LineUnsupportedError
 
 
 # Fine tolerance for numerical comparisons
@@ -108,10 +109,10 @@ def solver_nc_analyzer(
         has_infinite_jobs = sn.njobs is not None and np.any(np.isinf(sn.njobs))
         if (len(nservers_finite) > 0 and np.max(nservers_finite) > 1 and
                 has_infinite_jobs and options.method == 'exact'):
-            raise RuntimeError(
+            raise LineUnsupportedError(
                 "NC solver cannot provide exact solutions for open or mixed queueing networks. "
                 "Remove the 'exact' option."
-            )
+            , error_id='LINE:unsupported:OpenClass')
 
     # Create floor/ceiling copies for non-integer populations
     njobs = sn.njobs
@@ -220,10 +221,10 @@ def solver_ncld_analyzer(
         has_infinite_jobs = sn.njobs is not None and np.any(np.isinf(sn.njobs))
         if (len(nservers_finite) > 0 and np.max(nservers_finite) > 1 and
                 has_infinite_jobs and options.method == 'exact'):
-            raise RuntimeError(
+            raise LineUnsupportedError(
                 "NC solver cannot provide exact solutions for open or mixed queueing networks. "
                 "Remove the 'exact' option."
-            )
+            , error_id='LINE:unsupported:OpenClass')
 
     # Create floor/ceiling copies for non-integer populations
     njobs = sn.njobs
@@ -241,9 +242,9 @@ def solver_ncld_analyzer(
 
     if non_integer_job:
         if options.method == 'exact':
-            raise RuntimeError(
+            raise LineUnsupportedError(
                 "NC load-dependent solver cannot provide exact solutions for fractional populations."
-            )
+            , error_id='LINE:unsupported:FractionalPopulation')
 
         # Interpolate between floor and ceiling
         sn_floor = sn.copy()
@@ -358,11 +359,11 @@ def _lossn_region_constraints(sn: NetworkStruct, f: int, station_idx: int,
             rhs.append(float(linB[k]) if k < linB.size else 0.0)
 
     if not rows:
-        raise RuntimeError(
+        raise LineUnsupportedError(
             "solver_nc_lossn_analyzer: the finite capacity region declares no bounded "
             "constraint, so it admits every arrival and is not a loss network; give it "
             "a global job cap, a memory budget, a per-class cap or an explicit linear "
-            "constraint")
+            "constraint", error_id='LINE:unsupported:Structure')
     return np.vstack(rows), np.asarray(rhs, dtype=float)
 
 
@@ -425,7 +426,7 @@ def solver_nc_lossn_analyzer(
 
     rates = sn.rates
     if rates is None:
-        raise RuntimeError("Network structure has no rates defined")
+        raise LineInputError("Network structure has no rates defined", error_id='LINE:input:Model')
 
     # 1. Locate the delay station inside the region
     region_matrix = np.asarray(sn.region[0], dtype=float)
@@ -437,7 +438,7 @@ def solver_nc_lossn_analyzer(
         if has_class_constraint or has_global_constraint:
             stations_in_fcr.append(i)
     if not stations_in_fcr:
-        raise RuntimeError("No stations found in FCR")
+        raise LineInputError("No stations found in FCR", error_id='LINE:input:Model')
     delay_idx = stations_in_fcr[0]
 
     # 2. Offered load per class. A route carries nu_r = arrival rate times mean

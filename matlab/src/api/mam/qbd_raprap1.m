@@ -8,7 +8,7 @@
  % @brief Analyzes RAP/RAP/1 queue using Quasi-Birth-Death process
  %
  % @details
- % This function solves a RAP/RAP/1 queue (Rational Arrival Process) using
+ % Solves a RAP/RAP/1 queue (Rational Arrival Process) using
  % QBD methods, computing throughput, queue length, utilization, and other
  % performance metrics.
  %

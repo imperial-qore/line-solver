@@ -138,6 +138,8 @@ end
 % -------------------------------------------------------------------------------
 QN(isnan(QN)) = 0;   UN(isnan(UN)) = 0;   RN(isnan(RN)) = 0;
 XN(isnan(XN)) = 0;   TN(isnan(TN)) = 0;   CN(isnan(CN)) = 0;
+% TN at Immediate stations from flow balance, see ssa_imm_tput_balance
+[TN, RN, CN, XN] = ssa_imm_tput_balance(sn, QN, RN, TN, CN, XN);
 
 tranSysState = [];  % transient traces removed in this streamlined version
 tranSync     = [];

@@ -16,6 +16,7 @@ import jline.api.mam.Aph_bernstein;
 import jline.api.mam.Map_erlang;
 import jline.api.mam.Map_pie;
 import jline.api.mam.Map_scale;
+import jline.io.ErrorId;
 import jline.io.InputOutput;
 import jline.lang.Event;
 import jline.lang.JobClass;
@@ -71,17 +72,20 @@ public final class SnNonmarkovToPh {
             ProcessType.DISABLED));
 
     public static NetworkStruct snNonmarkovToPh(NetworkStruct snInput, SolverOptions options) {
-        // Default keeps the DET process-type tag after conversion so MAM can still
-        // dispatch to the exact MAP/D/c (Crommelin) / D/M/c (Smith) solvers.
-        return snNonmarkovToPh(snInput, options, true);
+        // Default follows MATLAB sn_nonmarkov_toph: every converted process is tagged
+        // PH (or ME when the surrogate is not a phase-type) and no local-variable
+        // column is added. The MAM steady-state analyzer asks for keepDetTag=true
+        // explicitly so it can still dispatch to the exact MAP/D/c / D/M/c solvers.
+        return snNonmarkovToPh(snInput, options, false);
     }
 
     /**
-     * @param keepDetTag when true, a converted DET keeps procid=DET (MAM needs this
-     *   for exact deterministic dispatch); when false (CTMC/SSA), the converted DET
-     *   is tagged MAP like every other converted distribution, so the state-space
-     *   generator treats its Erlang-PH representation as a proper multi-phase process
-     *   instead of a single-phase deterministic placeholder (fixes M/D/1 QLen=0).
+     * @param keepDetTag when true (MAM only), a converted DET keeps procid=DET (MAM
+     *   needs this for exact deterministic dispatch) and other surrogates are tagged
+     *   MAP with a phase-tracking local variable; when false (the default, matching
+     *   MATLAB), the converted process is tagged PH like every other converted
+     *   distribution, so the state-space generator treats its renewal-PH
+     *   representation as a proper multi-phase process.
      */
     public static NetworkStruct snNonmarkovToPh(NetworkStruct snInput, SolverOptions options, boolean keepDetTag) {
         return snNonmarkovToPh(snInput, options, keepDetTag, null);
@@ -123,9 +127,8 @@ public final class SnNonmarkovToPh {
                 if (SKIP_BERNSTEIN_CONVERSION.contains(procType)) continue;
                 if (preserveDet && procType == ProcessType.DET) continue;
 
-                double rate = snInput.rates.get(ist, r);
-                if (rate <= 0 || !Double.isFinite(rate)) continue;
-                final double targetMean = 1.0 / rate;
+                // MATLAB: targetMean = 1 / sn.rates(ist, r), no guard on the rate
+                final double targetMean = 1.0 / snInput.rates.get(ist, r);
 
                 String distName = ProcessType.toText(procType);
                 InputOutput.line_warning(
@@ -214,10 +217,11 @@ public final class SnNonmarkovToPh {
                     map = fitShapeOrMoments(pdfFunc, targetMean,
                             snInput.scv != null ? snInput.scv.get(ist, r) : 1.0, nPhases, phfit);
                 } else if (procType == ProcessType.DET) {
-                    // Deterministic: the most concentrated surrogate the phase budget
-                    // allows. Erlang-20 only reaches SCV 0.05; the CME plus exponential
-                    // reaches 5.7e-3 at the same 20 phases.
-                    map = fitConcentratedSurrogate(targetMean, 0.0, nPhases, phfit);
+                    // Deterministic: ERLANG ONLY, never the CME fitter, whatever phfit
+                    // asks for (mirrors sn_nonmarkov_toph.m). A concentrated ME matches
+                    // the first two moments better but is not a Markovian generator, so
+                    // a CTMC built from it does not describe the model.
+                    map = Map_erlang.map_erlang(targetMean, nPhases);
                 } else {
                     double targetScv = snInput.scv != null ? snInput.scv.get(ist, r) : 1.0;
                     map = fitConcentratedSurrogate(targetMean, targetScv, nPhases, phfit);
@@ -301,16 +305,16 @@ public final class SnNonmarkovToPh {
      * back from JSON, say), which is why every caller keeps its parameter path.
      */
     private static Distribution declaredLaw(NetworkStruct sn, int ist, JobClass jobClass) {
-        try {
-            Station station = sn.stations.get(ist);
-            if (station instanceof Source) {
-                return ((Source) station).getArrivalDistribution(jobClass);
-            }
-            if (station instanceof ServiceStation) {
-                return ((ServiceStation) station).getServiceProcess(jobClass);
-            }
-        } catch (Exception e) {
+        // explicit guard instead of the former catch (Exception) around an NPE on a JSON-built struct
+        if (sn.stations == null || ist < 0 || ist >= sn.stations.size()) {
             return null;
+        }
+        Station station = sn.stations.get(ist);
+        if (station instanceof Source) {
+            return ((Source) station).getArrivalDistribution(jobClass);
+        }
+        if (station instanceof ServiceStation) {
+            return ((ServiceStation) station).getServiceProcess(jobClass);
         }
         return null;
     }
@@ -460,6 +464,57 @@ public final class SnNonmarkovToPh {
      * the single exponential phase that Station.getServiceRates leaves in place,
      * so a Det or Gamma firing was solved as if it were exponential.
      */
+    /**
+     * Refuse a law that {@code config.nonmkv = "none"} left without a phase-type
+     * representation. The conversion returns early under "none", so a Gamma,
+     * Weibull, Det, ... keeps its raw parameters, and a CTMC has no phases to
+     * enumerate for it. The refusal names the law by its FeatureSet name
+     * ({@code LINE:unsupported:Gamma}, ...), as MATLAB, python and C++ do.
+     *
+     * @param sn     the struct the CTMC is about to solve
+     * @param caller the refusing solver, for the error message
+     */
+    public static void refuseUnconverted(NetworkStruct sn, String caller) {
+        for (int ist = 0; ist < sn.nstations; ist++) {
+            Station station = sn.stations.get(ist);
+            Map<JobClass, ProcessType> stProcid = sn.procid.get(station);
+            if (stProcid == null) continue;
+            for (int r = 0; r < sn.nclasses; r++) {
+                ProcessType procType = stProcid.get(sn.jobclasses.get(r));
+                if (procType == null || SKIP_BERNSTEIN_CONVERSION.contains(procType)
+                        || ProcessType.isMarkedSchedule(procType)) continue;
+                String nm = ProcessType.toText(procType);
+                InputOutput.line_error(ErrorId.unsupported(nm), caller,
+                        "config.nonmkv='none' leaves the " + nm + " service of class '" + sn.classnames.get(r)
+                                + "' at station '" + station.getName() + "' without a phase-type representation, "
+                                + "which a CTMC cannot carry; use nonmkv='bernstein' or declare a phase-type law.");
+            }
+        }
+        if (sn.nodeparam == null || sn.nodeparam.isEmpty()) return;
+        for (int ind = 0; ind < sn.nnodes; ind++) {
+            if (sn.nodetype.get(ind) != NodeType.Transition) continue;
+            Object rawParam = sn.nodeparam.get(sn.nodes.get(ind));
+            if (!(rawParam instanceof TransitionNodeParam)) continue;
+            TransitionNodeParam transParam = (TransitionNodeParam) rawParam;
+            if (transParam.firingprocid == null) continue;
+            Transition transition = (Transition) sn.nodes.get(ind);
+            for (int m = 0; m < transParam.nmodes; m++) {
+                if (transParam.firingphases != null && transParam.firingphases.length() > m) {
+                    double phasesM = transParam.firingphases.get(m);
+                    if (!Double.isNaN(phasesM) && phasesM > 0) continue;
+                }
+                ProcessType procType = transParam.firingprocid.get(transition.getModes().get(m));
+                if (procType == null || SKIP_BERNSTEIN_CONVERSION.contains(procType)) continue;
+                String nm = ProcessType.toText(procType);
+                InputOutput.line_error(ErrorId.unsupported(nm), caller,
+                        "config.nonmkv='none' leaves the " + nm + " firing law of mode " + (m + 1)
+                                + " of transition '" + sn.nodenames.get(ind) + "' without a phase-type "
+                                + "representation, which a CTMC cannot carry; use nonmkv='bernstein' or declare a "
+                                + "phase-type law.");
+            }
+        }
+    }
+
     private static void convertTransitionFiringDistributions(NetworkStruct sn, int nPhases, boolean preserveDet) {
         if (sn.nodeparam == null || sn.nodeparam.isEmpty()) return;
 
@@ -642,8 +697,9 @@ public final class SnNonmarkovToPh {
                 // MAM path (matrix-analytic, uses the proc D0/D1 directly): tag MAP
                 stProcid.put(jobClass, ProcessType.MAP);
             } else {
-                // see _kb/03-api-layer.md for rationale
-                stProcid.put(jobClass, ProcessType.APH);
+                // MATLAB sn_nonmarkov_toph: the conversion methods always produce a
+                // renewal PH, so the converted process is tagged PH.
+                stProcid.put(jobClass, ProcessType.PH);
             }
         }
 
@@ -689,13 +745,18 @@ public final class SnNonmarkovToPh {
         sn.pie.get(station).put(jobClass, pieMatrix);
 
         int ind = (int) sn.stationToNode.get(ist);
-        // see _kb/03-api-layer.md for rationale
+        // MATLAB adds no local-variable column (renewal PH has no phase memory across
+        // jobs); the phase-tracking nvar column is only kept behind the MAM-specific
+        // keepDetTag option, where the surrogate is tagged MAP.
         boolean addNvar = keepDetTag;
         if (addNvar) {
             sn.nvars.set(ind, r, sn.nvars.get(ind, r) + 1);
         }
 
-        expandStateForMAP(sn, ind, r, oldPhases, nPhases, addNvar);
+        // MATLAB skips the state expansion for Sources (sched == EXT), which have no local state
+        if (sn.sched.get(station) != jline.lang.constant.SchedStrategy.EXT) {
+            expandStateForMAP(sn, ind, r, oldPhases, nPhases, addNvar);
+        }
 
         if (nPhases > 1) {
             addPhaseSyncIfNeeded(sn, ind, r);

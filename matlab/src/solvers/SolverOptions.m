@@ -312,7 +312,7 @@ switch solverName
         options.timespan = [Inf,Inf];
         % FJ-specific options (used when Fork-Join topology detected)
         options.config.fj_accuracy = 100;    % C parameter for FJ_codes (higher = more accurate)
-        options.config.fj_tmode = 'NARE';    % T matrix computation: 'NARE' or 'Sylves'
+        options.config.fj_tmode = 'NARE';    % T matrix computation: 'NARE' or 'Sylvester'
         % num_cdf_pts uses global default of 200
     case 'MVA'
         options.iter_max = 1000;
@@ -328,8 +328,9 @@ switch solverName
         options.timespan = [0,Inf];
         % verbosity is INHERITED from the session, see the top of this file
         options.config.state_space_gen = 'none';
-        % see _kb/05-solvers-overview.md for rationale (SSA warmup discard)
-        options.config.warmupfrac = 0.0;
+        % see _kb/05-solvers-overview.md for rationale (SSA warmup discard):
+        % unset resolves in ssa_warmupfrac, 0.2 for a steady-state run of an open model, else 0
+        options.config.warmupfrac = [];
         % see _kb/05-solvers-overview.md for rationale (worker-count-invariant replications)
         options.config.nreplicas = 8;
         switch options.lang
@@ -340,7 +341,13 @@ switch solverName
         end
     case 'LDES'
         options.samples = 2e5;
+        options.keep = false; % solveCli removes its model.json/result.json directory unless keep is asked for
         options.lang = 'java';
+        % Job-level initial state, one row per job (see SolverLDES.getFinalJobs):
+        % [station, class, remaining, elapsed, qage, sage, order, id], 1-based
+        % station and class indexes. Takes precedence over init_sol.
+        options.init_jobs = [];
+        options.track_jobs = false;  % return finalJobs/jobDepartures; implied by init_jobs
         % Transient detection options
         options.config.tranfilter = 'mser5';  % 'mser5', 'fixed', or 'none'
         options.config.mserbatch = 5;         % MSER batch size (default: 5)

@@ -93,6 +93,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdio>
 #include <limits>
 #include <map>
 #include <string>
@@ -113,6 +114,7 @@ struct SpnPfOptions {
     std::vector<double> bound;
     /** Relative tolerance of the rate-law and complex-balance checks. */
     double tol = 1e-9;
+    /** Print the certificate and y, as the reference's options.verbose does. */
     bool verbose = false;
 };
 
@@ -208,7 +210,7 @@ inline std::string spn_pf_wrtext(bool wr) {
 template <class T>
 SpnPfResult<T> spn_pf(const qn::NetworkStruct<T>& sn, const SpnPfOptions& options = SpnPfOptions()) {
     if constexpr (!num_traits<T>::has_transcendental) {
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "spn_pf: y is the exponential of a least-squares solution of the log-complex-balance "
             "equations, so the derivation needs a transcendental field and is unavailable under "
             "exact arithmetic. Supply the g_l directly to mdd_rec / spn_metrics, which stay "
@@ -217,6 +219,7 @@ SpnPfResult<T> spn_pf(const qn::NetworkStruct<T>& sn, const SpnPfOptions& option
         SpnOptions mddopt;
         mddopt.descriptor = false;
         mddopt.bound = options.bound;
+        mddopt.verbose = options.verbose;
         SpnResult<T> spn = spn_mdd<T>(sn, mddopt);
         const SpnInfo<T>& info = spn.info;
 
@@ -231,7 +234,7 @@ SpnPfResult<T> spn_pf(const qn::NetworkStruct<T>& sn, const SpnPfOptions& option
             const std::size_t ist = sn.nodes[nd - 1].station;
             if (ist >= 1 && ist <= sn.stations.size() &&
                 sn.stations[ist - 1].sched != lang::SchedStrategy::INF)
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"QueueingPlace"},
                     "spn_pf: place " + info.placenames[pp] +
                     " is a QUEUEING place: its embedded service is state that the marking does "
                     "not carry, so the net is not the token-container Petri net this product form "
@@ -248,7 +251,7 @@ SpnPfResult<T> spn_pf(const qn::NetworkStruct<T>& sn, const SpnPfOptions& option
             bool consumes = false;
             for (std::size_t l = 0; l < L; ++l) {
                 if (std::isfinite(md[e].inhib[l]))
-                    throw UnsupportedError(
+                    throw UnsupportedError(ErrorKind{"Inhibiting"},
                         "spn_pf: mode " + std::to_string(md[e].mode + 1) + " of node " +
                         std::to_string(md[e].trans) +
                         " has an inhibitor arc. An inhibitor zeroes the firing rate on markings "
@@ -280,18 +283,20 @@ SpnPfResult<T> spn_pf(const qn::NetworkStruct<T>& sn, const SpnPfOptions& option
                 if (!enabled) continue;
                 double actual = lambda[e] * detail::spn_pf_servers<T>(m, md[e], L);
                 if (md[e].dep) {
-                    // The multiplier is written against the per-NODE, class-summed
-                    // marking, which is what the CTMC hands it.
-                    std::vector<T> mk(info.nnodes, num_traits<T>::from_int(0));
+                    // The multiplier reads the (nnodes x nclasses) marking flattened node-major, as the
+                    // CTMC (state_events.h) and the reference's i_arcmatrix hand a `firingdep` handle.
+                    const std::size_t KC = info.nclasses;
+                    std::vector<T> mk(info.nnodes * KC, num_traits<T>::from_int(0));
                     for (std::size_t pp = 0; pp < info.places.size(); ++pp)
-                        mk[info.places[pp] - 1] = num_traits<T>::from_double(m[pp]);
+                        for (std::size_t k = 0; k < KC; ++k)
+                            mk[(info.places[pp] - 1) * KC + k] = num_traits<T>::from_double(m[pp * KC + k]);
                     actual *= num_traits<T>::to_double(md[e].dep(mk));
                 }
                 const double ma = lambda[e] * detail::spn_pf_massaction(m, md[e].enab, L);
                 okgeo = okgeo && detail::spn_pf_close(actual, lambda[e], options.tol);
                 okma = okma && detail::spn_pf_close(actual, ma, options.tol);
                 if (!okgeo && !okma)
-                    throw UnsupportedError(
+                    throw UnsupportedError(ErrorKind{"MarkingDependence"},
                         "spn_pf: mode " + std::to_string(md[e].mode + 1) + " of node " +
                         std::to_string(md[e].trans) + " fires at rate " + std::to_string(actual) +
                         " in a reachable marking, which is neither its rate constant "
@@ -357,8 +362,9 @@ SpnPfResult<T> spn_pf(const qn::NetworkStruct<T>& sn, const SpnPfOptions& option
         Matrix<double> netm(E, L);
         for (std::size_t e = 0; e < E; ++e)
             for (std::size_t l = 0; l < L; ++l) netm(e, l) = Ov[e][l] - Iv[e][l];
+        // the reference's rank(Ov - Iv, 1e-9)
         Matrix<double> netmc = netm;
-        const std::size_t srank = rref(netmc, line::detail::lstsq_tolerance(netm)).size();
+        const std::size_t srank = rref(netmc, 1e-9).size();
         const int deficiency = static_cast<int>(c) - static_cast<int>(nlink) -
                                static_cast<int>(srank);
 
@@ -382,7 +388,7 @@ SpnPfResult<T> spn_pf(const qn::NetworkStruct<T>& sn, const SpnPfOptions& option
             for (std::size_t i = 0; i < idx.size(); ++i) mx = std::max(mx, pb[i]);
             for (std::size_t i = 0; i < idx.size(); ++i) {
                 if (!(pb[i] > 0))
-                    throw UnsupportedError(
+                    throw UnsupportedError(ErrorKind{"ProductForm"},
                         "spn_pf: linkage class " + std::to_string(b + 1) + " of the complex graph "
                         "carries no flow through complex " + std::to_string(idx[i] + 1) +
                         ", so the net admits no positive complex-balanced point. A weakly "
@@ -434,7 +440,7 @@ SpnPfResult<T> spn_pf(const qn::NetworkStruct<T>& sn, const SpnPfOptions& option
                 scale = std::max(scale, std::fabs(rhs[i]));
             }
             if (res > options.tol * scale)
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"ProductForm"},
                     "spn_pf: the complex-balance equations are inconsistent (residual " +
                     std::to_string(res) + "): this net has no product form of the tested kind at "
                     "these rates. Its deficiency is " + std::to_string(deficiency) + " and it is " +
@@ -462,7 +468,7 @@ SpnPfResult<T> spn_pf(const qn::NetworkStruct<T>& sn, const SpnPfOptions& option
             scaleb = std::max(scaleb, sa);
         }
         if (resb > options.tol * scaleb)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"ProductForm"},
                 "spn_pf: complex balance fails at the computed point (relative residual " +
                 std::to_string(resb / scaleb) + "), so the product form would not be stationary");
 
@@ -491,6 +497,19 @@ SpnPfResult<T> spn_pf(const qn::NetworkStruct<T>& sn, const SpnPfOptions& option
         out.weakly_reversible = wr;
         out.residual = resb / scaleb;
         out.spn = spn;
+        if (options.verbose) {
+            std::printf("\nSPN product form: %s, %zu complexes, %zu linkage classes, rank %zu, "
+                        "deficiency %d, %s\n",
+                        kind.c_str(), c, nlink, srank, deficiency, detail::spn_pf_wrtext(wr).c_str());
+            std::string ystr = "[";
+            for (std::size_t l = 0; l < L; ++l) {
+                char buf[32];
+                std::snprintf(buf, sizeof(buf), "%s%.6g", l > 0 ? " " : "", yd[l]);
+                ystr += buf;
+            }
+            ystr += "]";
+            std::printf("  y = %s (complex-balance residual %.2e)\n", ystr.c_str(), resb / scaleb);
+        }
         return out;
     }
 }

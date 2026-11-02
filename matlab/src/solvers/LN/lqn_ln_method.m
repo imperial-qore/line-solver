@@ -33,6 +33,9 @@ function requested = lqn_ln_method(method)
 %              what only the routing encoding carries.
 %   'moment3'  the three-moment response-time distribution pass, which builds
 %              the routing layers and adds a distribution propagation.
+%   'nlp'      not a layering: the whole model stated as ONE nonlinear program
+%              (QD-AMVA laws, lqn_export_nlp) and rooted, with no layers built.
+%              Aliases 'qdamva' and 'qd-amva'.
 %
 % 'default' is the srvn alias, so a model solved without naming a method takes
 % the better of the two srvn encodings rather than always the routing one. An
@@ -64,6 +67,10 @@ switch lower(method)
         requested = 'flat.ph';
     case 'moment3'
         requested = 'moment3';
+    case {'nlp','qdamva','qd-amva'}
+        % NO layering at all: the whole model as one nonlinear program, see
+        % solver_ln_nlp_analyzer
+        requested = 'nlp';
     otherwise
         % An unrecognised method name takes the routing encoding, which is what every
         % method name other than 'moment3' resolved to before the alias existed.

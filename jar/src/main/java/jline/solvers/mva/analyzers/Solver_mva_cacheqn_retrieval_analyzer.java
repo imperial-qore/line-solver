@@ -53,7 +53,7 @@ public class Solver_mva_cacheqn_retrieval_analyzer {
         res.hitProb = dr.hitprob;
         res.missProb = dr.missprob;
         res.iter = dr.it;
-        res.method = "cacheqn_retrieval";
+        res.method = "fpi";
 
         if (cache != null) {
             int h = ((jline.lang.nodeparam.CacheNodeParam) sn.nodeparam.get(cache)).itemcap.length();

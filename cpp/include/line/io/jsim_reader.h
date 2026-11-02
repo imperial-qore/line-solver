@@ -162,7 +162,7 @@ lang::Distrib<T> read_distribution(const Element* dist, const Element* par,
         const Element* re = named(p, "r");
         const double r = re ? to_num(value_of(re)) : to_num(value_of(at(p, 1)));
         if (!(r >= 1.0))
-            throw InputError(who + ": an Erlang needs at least one phase, got r=" +
+            throw InputError(ErrorKind{"Format"}, who + ": an Erlang needs at least one phase, got r=" +
                              std::to_string(r));
         return lang::Distrib<T>::erlang(a, static_cast<std::size_t>(r));
     }
@@ -193,7 +193,7 @@ lang::Distrib<T> read_distribution(const Element* dist, const Element* par,
         const Element* fe = named(p, "fileName");
         const std::string path = fe ? value_of(fe) : value_of(at(p, 0));
         if (path.empty())
-            throw InputError(who + ": a Replayer names no trace file");
+            throw InputError(ErrorKind{"Format"}, who + ": a Replayer names no trace file");
         std::vector<T> samples;
         {
             std::ifstream tr(path.c_str());
@@ -201,7 +201,7 @@ lang::Distrib<T> read_distribution(const Element* dist, const Element* par,
             while (tr >> v) samples.push_back(num_traits<T>::from_double(v));
         }
         if (samples.empty())
-            throw InputError(who + ": the Replayer trace '" + path +
+            throw InputError(ErrorKind{"Format"}, who + ": the Replayer trace '" + path +
                              "' is missing or empty; the model cannot be reconstructed without "
                              "the samples it replays");
         lang::Distrib<T> d = lang::Distrib<T>::replayer(samples);
@@ -263,7 +263,7 @@ lang::Distrib<T> read_distribution(const Element* dist, const Element* par,
                 if (num_traits<T>::to_double(A(i, j)) > 0.0) acyclic = false;
         return lang::Distrib<T>::phase_type(alpha, A, acyclic);
     }
-    throw UnsupportedError(who + ": JMT distribution '" + name +
+    throw UnsupportedError(ErrorKind{"Import"}, who + ": JMT distribution '" + name +
                            "' has no counterpart in this reader. The MATLAB importer matches its "
                            "first two moments with an APH instead; that substitutes a different "
                            "law for the user's, which a solve would then report as the model's "
@@ -294,14 +294,14 @@ template <class T>
 qn::Network<T> read_jsim(const std::string& path, const std::string& name = std::string()) {
     using namespace jsim_detail;
     std::unique_ptr<Element> doc = xml::parse_file(path);
-    if (!doc) throw InputError("read_jsim: cannot parse '" + path + "' as XML");
+    if (!doc) throw InputError(ErrorKind{"Format"}, "read_jsim: cannot parse '" + path + "' as XML");
 
     // `<sim>` is the model; a `.jsimg` wraps it beside the GUI's `<jmodel>`.
     const Element* sim = doc->name == "sim" ? doc.get() : nullptr;
     if (!sim) {
         const std::vector<const Element*> s = doc->by_tag("sim");
         if (s.empty())
-            throw InputError("read_jsim: '" + path +
+            throw InputError(ErrorKind{"Format"}, "read_jsim: '" + path +
                              "' carries no <sim> element, so it is not a JSIM model");
         sim = s[0];
     }
@@ -309,7 +309,7 @@ qn::Network<T> read_jsim(const std::string& path, const std::string& name = std:
     qn::Network<T> net(name.empty() ? sim->attr("name") : name);
     const std::vector<const Element*> xnodes = sim->child_tags("node");
     const std::vector<const Element*> xclasses = sim->child_tags("userClass");
-    if (xnodes.empty()) throw InputError("read_jsim: the model declares no node");
+    if (xnodes.empty()) throw InputError(ErrorKind{"Format"}, "read_jsim: the model declares no node");
     if (xclasses.empty()) throw InputError("read_jsim: the model declares no job class");
     const std::size_t N = xnodes.size(), K = xclasses.size();
 
@@ -347,7 +347,7 @@ qn::Network<T> read_jsim(const std::string& path, const std::string& name = std:
         }
         if (in == "Join") {
             if (!forknode)
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Import"},
                     "read_jsim: a Join appears before any Fork; the importer supports at most one "
                     "fork-join pair and reads them in document order, as the reference does");
             nidx[i] = net.add_join(node_name[i], forknode);
@@ -365,7 +365,7 @@ qn::Network<T> read_jsim(const std::string& path, const std::string& name = std:
             continue;
         }
         if (in != "Queue" && in != "Buffer")
-            throw UnsupportedError("read_jsim: node '" + orig_name[i] +
+            throw UnsupportedError(ErrorKind{"Import"}, "read_jsim: node '" + orig_name[i] +
                                    "' has input section '" + in +
                                    "', which this reader does not build");
 
@@ -439,7 +439,7 @@ qn::Network<T> read_jsim(const std::string& path, const std::string& name = std:
             nidx[i] = net.add_queue(node_name[i], sched[i]);
             is_station[i] = true;
         } else {
-            throw UnsupportedError("read_jsim: node '" + orig_name[i] + "' has service section '" +
+            throw UnsupportedError(ErrorKind{"Import"}, "read_jsim: node '" + orig_name[i] + "' has service section '" +
                                    svc + "', which this reader does not build");
         }
 
@@ -489,7 +489,7 @@ qn::Network<T> read_jsim(const std::string& path, const std::string& name = std:
             const std::map<std::string, std::size_t>::const_iterator it =
                 node_by_name.find(refsrc);
             if (it == node_by_name.end())
-                throw InputError("read_jsim: class '" + cname + "' names reference source '" +
+                throw InputError(ErrorKind{"Format"}, "read_jsim: class '" + cname + "' names reference source '" +
                                  refsrc + "', which is not a node of the model");
             cidx[r] = net.add_closed_class(cname, to_num(xclasses[r]->attr("customers")),
                                            it->second, prio);
@@ -565,7 +565,7 @@ qn::Network<T> read_jsim(const std::string& path, const std::string& name = std:
         const std::vector<const Element*> tp = params(at(sec[i], 1));
         const std::vector<const Element*> fp = params(at(sec[i], 2));
         if (ep.size() < 2 || tp.size() < 5 || fp.empty())
-            throw InputError("read_jsim: transition '" + orig_name[i] +
+            throw InputError(ErrorKind{"Format"}, "read_jsim: transition '" + orig_name[i] +
                              "' is missing one of the enabling, timing or firing parameters");
         const std::vector<const Element*> enmodes = subs(ep[0]);
         const std::vector<const Element*> inmodes = subs(ep[1]);
@@ -780,7 +780,7 @@ qn::Network<T> read_jsim(const std::string& path, const std::string& name = std:
             else if (rs == "Join the Shortest Queue (JSQ)") strat = lang::RoutingStrategy::JSQ;
             else if (rs == "Power of k") strat = lang::RoutingStrategy::SQ;
             else if (rs != "Random")
-                throw UnsupportedError("read_jsim: node '" + orig_name[from] +
+                throw UnsupportedError(ErrorKind{"Import"}, "read_jsim: node '" + orig_name[from] +
                                        "' uses routing strategy '" + rs +
                                        "', which this reader does not build");
             net.set_routing(nidx[from], cidx[r], strat);
@@ -791,7 +791,7 @@ qn::Network<T> read_jsim(const std::string& path, const std::string& name = std:
                     if (pj->attr("name") == "withMemory") {
                         const std::string wm = value_of(pj);
                         if (wm == "true" || wm == "1")
-                            throw UnsupportedError(
+                            throw UnsupportedError(ErrorKind{"Import"},
                                 "read_jsim: node '" + orig_name[from] +
                                 "' selects Power-of-k WITH MEMORY, which is Anselmi & Dufour's "
                                 "SQ(d,N) and not the memoryless SQ(d) this port implements; "
@@ -844,7 +844,7 @@ qn::Network<T> read_jsim(const std::string& path, const std::string& name = std:
                     const std::string type = xclasses[r]->attr("type");
                     if (type == "closed" && xclasses[r]->attr("referenceSource") == orig_name[pos])
                         continue;
-                    throw UnsupportedError(
+                    throw UnsupportedError(ErrorKind{"Import"},
                         "read_jsim: the <preload> block places " + std::to_string(pop) +
                         " job(s) of class '" + cn + "' at '" + orig_name[pos] +
                         "', which is not that class's reference station. This port derives a "
@@ -870,13 +870,13 @@ qn::Network<T> read_jsim(const std::string& path, const std::string& name = std:
  */
 inline std::string jsim_stage_stdin(const std::string& text) {
     if (text.empty())
-        throw InputError("stdin carried no model document");
+        throw InputError(ErrorKind{"Format"}, "stdin carried no model document");
     const char* tmpdir = std::getenv("TMPDIR");
     std::string path = std::string(tmpdir && *tmpdir ? tmpdir : "/tmp") + "/line-cli-jsim-XXXXXX";
     std::vector<char> buf(path.begin(), path.end());
     buf.push_back('\0');
     const int fd = ::mkstemp(&buf[0]);
-    if (fd < 0) throw InputError("cannot create a temporary file for the piped model");
+    if (fd < 0) throw InputError(ErrorKind{"File"}, "cannot create a temporary file for the piped model");
     ::close(fd);
     path.assign(&buf[0]);
     std::ofstream out(path.c_str());

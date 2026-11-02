@@ -1,5 +1,7 @@
 package jline.solvers.wrappers.lqns.qnsolver;
 
+import jline.io.LineExternalException;
+import jline.io.ErrorId;
 import java.io.File;
 import java.util.HashMap;
 
@@ -88,7 +90,7 @@ public class Solver_qns {
             }
             if (exitCode != 0) {
                 String logContent = logFile.exists() ? readFile(logFile) : "No log file";
-                throw new RuntimeException("QNS solver failed with exit code: " + exitCode + "\nLog: " + logContent);
+                throw new LineExternalException(ErrorId.external("LQNS"), "QNS solver failed with exit code: " + exitCode + "\nLog: " + logContent);
             }
             jline.io.LineConsole.step("parsing the qnsolver output");
 
@@ -113,6 +115,15 @@ public class Solver_qns {
                             Xchain.set(0, c, parsed.Tchain.get(i, c) / Vchain.get(i, c));
                             break;
                         }
+                    }
+                }
+            }
+            // The Source is not written to the JMVA file, so qnsolver reports no row for it and its
+            // chain throughput read 0: the Source row vanished and every ArvR derived from it was 0.
+            for (int c = 0; c < sn.nchains; c++) {
+                for (int i = 0; i < sn.nstations; i++) {
+                    if (parsed.Tchain.get(i, c) == 0 && Vchain.get(i, c) > 0) {
+                        parsed.Tchain.set(i, c, Xchain.get(0, c) * Vchain.get(i, c));
                     }
                 }
             }
@@ -147,7 +158,8 @@ public class Solver_qns {
     private static String readFile(File f) {
         try {
             return new String(java.nio.file.Files.readAllBytes(f.toPath()));
-        } catch (Exception e) {
+        } catch (java.io.IOException e) {
+            // a missing or unreadable qnsolver output parses as no rows, as before
             return "";
         }
     }
@@ -162,6 +174,11 @@ public class Solver_qns {
         cmd.append(" -l ").append(modelFile.getAbsolutePath());
         if (hasMultiServer() && options.config.multiserver != null) {
             String ms = options.config.multiserver;
+            // suri/schmidt have no -m flag: running without one answered the reiser numbers under their label
+            String reason = jline.solvers.wrappers.lqns.SolverLQNS.qnsMultiserverRefusal(sn, ms);
+            if (!reason.isEmpty()) {
+                throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("Method"), reason);
+            }
             if ("default".equals(ms) || "conway".equals(ms)) {
                 cmd.append(" -mconway");
                 actualMethod = "conway";
@@ -206,7 +223,7 @@ public class Solver_qns {
             // own message is the only evidence of what it rejected. Carry it here or a build
             // that cannot read an <ldstation> reads as an unexplained missing file.
             String logContent = (logFile != null && logFile.exists()) ? readFile(logFile).trim() : "";
-            throw new RuntimeException("QNS result file not found: " + resultFile.getAbsolutePath()
+            throw new LineExternalException(ErrorId.external("LQNS"), "QNS result file not found: " + resultFile.getAbsolutePath()
                     + (logContent.isEmpty() ? "" : "\nqnsolver said: " + logContent));
         }
         try (java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.FileReader(resultFile))) {
@@ -284,7 +301,7 @@ public class Solver_qns {
     }
 
     private static double parseDoubleOrZero(String s) {
-        try { return Double.parseDouble(s); } catch (Exception e) { return 0.0; }
+        try { return Double.parseDouble(s); } catch (NumberFormatException e) { return 0.0; }
     }
 
     private boolean deleteDirectory(File dir) {

@@ -10,14 +10,14 @@ line_debug('NC load-dependent analyzer starting: method=%s, nstations=%d, nclass
 
 nservers = sn.nservers;
 if max(nservers(nservers<Inf))>1 & any(isinf(sn.njobs)) & strcmpi(options.method,'exact') %#ok<AND2>
-    line_error(mfilename,'NC solver cannot provide exact solutions for open or mixed queueing networks. Remove the ''exact'' option.');
+    line_error('LINE:unsupported:OpenClass', mfilename,'NC solver cannot provide exact solutions for open or mixed queueing networks. Remove the ''exact'' option.');
 end
 
 eta = abs(sn.njobs - floor(sn.njobs));
 if any(eta>GlobalConstants.FineTol)
     line_debug('Fractional populations detected, using interpolation');
     if strcmpi(options.method,'exact')
-        line_error(mfilename,'NC load-dependent solver cannot provide exact solutions for fractional populations.');
+        line_error('LINE:unsupported:Structure', mfilename,'NC load-dependent solver cannot provide exact solutions for fractional populations.');
     end
 
     sn_floor = sn; sn_floor.njobs = floor(sn.njobs);

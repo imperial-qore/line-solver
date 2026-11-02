@@ -45,7 +45,7 @@ switch dt.kind
         end
         [Q,U,R,T,C,X,lG] = dt_cycle(sn, dt, method);
     otherwise
-        line_error(mfilename, 'options.config.slotted was requested but the model is not a discrete-time product-form model: %s', dt.reason);
+        line_error('LINE:unsupported:Structure', mfilename, 'options.config.slotted was requested but the model is not a discrete-time product-form model: %s', dt.reason);
 end
 
 % Slot length: metrics above are per slot, the model is in time units.
@@ -54,7 +54,7 @@ if isfield(options, 'config') && isfield(options.config, 'slotlength') && ~isemp
     d = options.config.slotlength;
 end
 if ~isnumeric(d) || ~isscalar(d) || ~isreal(d) || ~isfinite(d) || d <= 0
-    line_error(mfilename, 'options.config.slotlength must be a positive finite scalar');
+    line_error('LINE:input:Option', mfilename, 'options.config.slotlength must be a positive finite scalar');
 end
 if d ~= 1
     T = T / d;  X = X / d;  R = R * d;  C = C * d;

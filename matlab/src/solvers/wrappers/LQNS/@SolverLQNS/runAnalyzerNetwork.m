@@ -26,7 +26,7 @@ sn = getStruct(self); % doesn't need initial state
 % path can keep a self-looping job on its server (qns_immfeed_refusal).
 immfeedReason = qns_immfeed_refusal(sn);
 if ~isempty(immfeedReason)
-    line_error(mfilename, immfeedReason);
+    line_error('LINE:unsupported:Structure', mfilename, immfeedReason);
 end
 line_ack('QNS', options.verbose);
 
@@ -91,15 +91,24 @@ else
     end
     AvgTable = SolverLQNS(lqnmodel,lqnsoptions).getAvgTable;
     runtime=toc;
+    QN = zeros(sn.nstations, sn.nclasses); UN = QN; RN = QN; WN = QN; TN = QN;
+    % QN2LQN creates the activity Q<node>_<class> only for a visited (node,
+    % class), so its row is found by NAME: a positional index assumed one per
+    % station and class and read a neighbour's row on any model with
+    % unvisited pairs.
     for r=1:sn.nclasses
         for i=1:sn.nstations
-            t = lqn.ashift + r + (i-1)*sn.nclasses;
+            t = find(strcmp(lqn.names, sprintf('Q%d_%d', sn.stationToNode(i), r)), 1);
+            if isempty(t)
+                continue
+            end
             QN(i,r) = AvgTable.QLen(t);
-            % Convention crossing: lqns reports the processor utilization summed
-            % over the host's servers, a Network station reports the per-server
-            % fraction, and QN2LQN maps nservers to the host multiplicity.
+            % Convention crossing: SolverLQNS reports busy servers over the host
+            % servers the work can reach (lsn_host_reach_mult), a Network station
+            % reports the per-server fraction, and QN2LQN maps nservers to the host
+            % multiplicity; so the busy count is restored and divided by nservers.
             if ~isinf(sn.nservers(i))
-                UN(i,r) = AvgTable.Util(t)/sn.nservers(i);
+                UN(i,r) = AvgTable.Util(t)*lsn_host_reach_mult(lqn, t)/sn.nservers(i);
             else
                 UN(i,r) = AvgTable.Util(t);
             end

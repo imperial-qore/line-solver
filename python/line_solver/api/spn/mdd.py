@@ -129,7 +129,7 @@ def spn_mdd(model, options: Optional[Dict] = None) -> Tuple[object, Dict, Dict]:
     places = [int(i) for i in np.nonzero(nodetype == int(NodeType.PLACE))[0]]
     transitions = [int(i) for i in np.nonzero(nodetype == int(NodeType.TRANSITION))[0]]
     if not places or not transitions:
-        line_error('spn_mdd', 'the model holds no Place or no Transition node')
+        line_error('spn_mdd', 'the model holds no Place or no Transition node', error_id='LINE:input:Model')
     P = len(places)
     L = P * R                                  # place levels, place-major
     nnodes = int(sn.nnodes)
@@ -151,17 +151,17 @@ def spn_mdd(model, options: Optional[Dict] = None) -> Tuple[object, Dict, Dict]:
             if m < len(timing) and _timing_name(timing[m]) == 'IMMEDIATE':
                 line_error('spn_mdd',
                            'mode %d of node %d is IMMEDIATE; vanishing states must be eliminated '
-                           'before the net has a Kronecker rate descriptor' % (m + 1, ind + 1))
+                           'before the net has a Kronecker rate descriptor' % (m + 1, ind + 1), error_id='LINE:unsupported:Immediate')
             dep = firingdep[m] if m < len(firingdep) else None
             if dep is not None and descriptor:
                 line_error('spn_mdd',
                            'mode %d of node %d has a marking-dependent firing rate; g(marking) is '
-                           'not a product of per-level terms' % (m + 1, ind + 1))
+                           'not a product of per-level terms' % (m + 1, ind + 1), error_id='LINE:unsupported:FiringRateDependence')
             proc = firingproc[m] if m < len(firingproc) else None
             if proc is None or len(proc) < 2 or proc[0] is None:
                 line_error('spn_mdd',
                            'mode %d of node %d has no Markovian firing process; a general '
-                           'distribution has no finite phase level' % (m + 1, ind + 1))
+                           'distribution has no finite phase level' % (m + 1, ind + 1), error_id='LINE:unsupported:NonMarkovian')
             D0 = np.atleast_2d(np.asarray(proc[0], dtype=float))
             D1 = np.atleast_2d(np.asarray(proc[1], dtype=float))
             nph = D0.shape[0]
@@ -189,7 +189,7 @@ def spn_mdd(model, options: Optional[Dict] = None) -> Tuple[object, Dict, Dict]:
                            'mode %d of node %d has a phase-type firing time; the '
                            'reachable-set-only mode carries no phase level, and a product-form '
                            'marking process must be memoryless in the marking alone'
-                           % (m + 1, ind + 1))
+                           % (m + 1, ind + 1), error_id='LINE:unsupported:PhaseType')
     E = len(md)
     for e in range(E) if descriptor else []:
         nz = int(np.count_nonzero(md[e]['enab']))
@@ -198,12 +198,12 @@ def spn_mdd(model, options: Optional[Dict] = None) -> Tuple[object, Dict, Dict]:
                        'mode %d of node %d has %g servers and draws from %d levels; the enabling '
                        'degree min_l floor(m(l)/enab(l)) is then not a product of per-level terms '
                        'and admits no Kronecker form'
-                       % (md[e]['mode'] + 1, md[e]['trans'] + 1, md[e]['srv'], nz))
+                       % (md[e]['mode'] + 1, md[e]['trans'] + 1, md[e]['srv'], nz), error_id='LINE:unsupported:MultiServer')
         if md[e]['srv'] != 1 and nz == 0:
             line_error('spn_mdd',
                        'mode %d of node %d has %g servers but consumes from no place, so its '
                        'enabling degree is unbounded and its firing rate undefined'
-                       % (md[e]['mode'] + 1, md[e]['trans'] + 1, md[e]['srv']))
+                       % (md[e]['mode'] + 1, md[e]['trans'] + 1, md[e]['srv']), error_id='LINE:unsupported:Unbounded')
 
     # ---- phase levels for the multi-phase modes
     phaseof = np.zeros(E, dtype=int)           # 0 = no phase level (1-based when set)
@@ -231,7 +231,7 @@ def spn_mdd(model, options: Optional[Dict] = None) -> Tuple[object, Dict, Dict]:
     else:
         line_error('spn_mdd',
                    'the net has no place invariant with positive weights, so the marking is not '
-                   'bounded a priori; pass options["bound"]')
+                   'bounded a priori; pass options["bound"]', error_id='LINE:unsupported:Unbounded')
 
     domain = np.zeros(K, dtype=int)
     domain[:L] = (bound + 1).astype(int)
@@ -276,7 +276,7 @@ def spn_mdd(model, options: Optional[Dict] = None) -> Tuple[object, Dict, Dict]:
                    'but that reset is a joint condition on the place levels and has no Kronecker '
                    'form, so this descriptor would encode preemptive resume instead and disagree '
                    'with SolverCTMC. Pass phmemory="resume" to accept the resume semantics.'
-                   % (md[badph[0]]['mode'] + 1, md[badph[0]]['trans'] + 1))
+                   % (md[badph[0]]['mode'] + 1, md[badph[0]]['trans'] + 1), error_id='LINE:unsupported:PhaseType')
 
     # ---- Kronecker event matrices
     events = []

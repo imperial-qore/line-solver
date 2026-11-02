@@ -29,7 +29,7 @@ if isa(self.model, 'LayeredNetwork')
     % supports() asks, so a refusal reads the same here as in model.help.
     [okln, whyln] = ldes_ln_refusal(self.model);
     if ~okln
-        line_error(mfilename, whyln);
+        line_error('LINE:unsupported:Structure', mfilename, whyln);
     end
     self.obj.getAvg(); % runs the LN LDES analyzer (Java ensemble backend)
     runtime = toc(T0);
@@ -90,7 +90,7 @@ LineConsole.substep('engine that answered: %s', engine);
 % the dispatch decisions upstream are untouched.
 self.options.lang = engine;
 if ~isstruct(data) || ~isfield(data, 'metrics')
-    line_error(mfilename, 'LDES engine returned no metrics.');
+    line_error('LINE:external:LDES', mfilename, 'LDES engine returned no metrics.');
 end
 
 LineConsole.step('parsing the LDES result document');
@@ -99,8 +99,31 @@ if isTransient
 else
     parseSteady(self, data, sn, M, R, confintEnabled, options);
 end
+% The job-level end state (--trackjobs / --initjobs), back in 1-based indexes.
+if isfield(data, 'jobState')
+    self.result.finalJobs = ldesJobRows(data.jobState.finalJobs, 8, [1 2]);
+    self.result.jobDepartures = ldesJobRows(data.jobState.jobDepartures, 4, [2 3]);
+end
 
 runtime = toc(T0);
+end
+
+function X = ldesJobRows(v, ncols, idxcols)
+% X = LDESJOBROWS(V, NCOLS, IDXCOLS) decodes a jobState block, whose empty
+% form jsondecodes to [], and shifts its index columns to 1-based.
+if isempty(v)
+    X = zeros(0, ncols);
+    return
+end
+if iscell(v)
+    X = cell2mat(cellfun(@(r) double(r(:)'), v(:), 'UniformOutput', false));
+else
+    X = double(v);
+end
+if isvector(X) && numel(X) == ncols
+    X = X(:)';  % one row
+end
+X(:, idxcols) = X(:, idxcols) + 1;
 end
 
 % =========================================================================
@@ -117,7 +140,7 @@ WN = ldesJson2mat(data.metrics.WN, M, R);
 CN = ldesJson2mat(data.metrics.CN, 1, R);
 XN = ldesJson2mat(data.metrics.XN, 1, R);
 if isempty(QN)
-    line_error('runAnalyzer', 'LDES result metrics could not be parsed.');
+    line_error('LINE:external:LDES', 'runAnalyzer', 'LDES result metrics could not be parsed.');
 end
 
 % A closed chain must conserve its population in the reported queue lengths.
@@ -125,8 +148,10 @@ end
 % (pre-guard ldes.jar) leak population silently, and the reported means then
 % describe a different model. Surface it here, at the wrapper, so a stale
 % engine cannot fail silently. FCR models are excluded: a WAITQ waiter is
-% parked outside the station rows and would trip the check spuriously.
-if sn.nregions == 0
+% parked outside the station rows and would trip the check spuriously. Fork-join
+% models are excluded too: a forked job is counted once per sibling task, so the
+% rows sum to more than the population by construction (JMT reports the same).
+if sn.nregions == 0 && ~any(sn.nodetype == NodeType.Fork)
     for nc = 1:sn.nchains
         inchain = find(sn.chains(nc,:));
         njobs_chain = sum(sn.njobs(inchain));
@@ -195,6 +220,10 @@ if options.verbose
 end
 
 self.setAvgResults(QN, UN, RN, TN, AN, WN, CN, XN, runtime, options.method, options.samples);
+
+% Fork-join section metrics for getAvgFJ, from the "forkJoin" block: one row per
+% Fork/Join pair (named by "forks"/"joins"), one column per class.
+self.result.FJ = ldesParseForkJoin(data, sn, R);
 
 % FCR-only weighted-occupation (Total Weight) and memory-occupation metrics:
 % NaN at station rows, populated at the FCR rows (M+1 .. M+F).
@@ -356,3 +385,38 @@ end
 end
 
 % =========================================================================
+
+function FJ = ldesParseForkJoin(data, sn, R)
+% FJ = LDESPARSEFORKJOIN(DATA, SN, R)
+% Map the engine's "forkJoin" block onto the Fork/Join pairs of sn.fj, ordered
+% by fork node and then join node. Empty when the model has no pair or the
+% engine wrote no block.
+FJ = [];
+if ~isfield(sn, 'fj') || isempty(sn.fj) || ~any(sn.fj(:)) || ~isfield(data, 'forkJoin')
+    return
+end
+blk = data.forkJoin;
+efork = cellstr(ldesGetField(blk, 'forks', {}));
+ejoin = cellstr(ldesGetField(blk, 'joins', {}));
+E = numel(efork);
+Q = ldesJson2mat(ldesGetField(blk, 'FJQLen', []), E, R);
+X = ldesJson2mat(ldesGetField(blk, 'FJRespT', []), E, R);
+T = ldesJson2mat(ldesGetField(blk, 'FJTput', []), E, R);
+[forks, joins] = find(sn.fj);
+fjpairs = sortrows([forks(:), joins(:)]);
+P = size(fjpairs, 1);
+FJ = struct('forks', fjpairs(:,1)', 'joins', fjpairs(:,2)', ...
+    'QLen', zeros(P, R), 'RespT', zeros(P, R), 'Tput', zeros(P, R));
+for p = 1:P
+    e = find(strcmp(efork, sn.nodenames{fjpairs(p,1)}) & strcmp(ejoin, sn.nodenames{fjpairs(p,2)}), 1);
+    if isempty(e) || isempty(X)
+        continue
+    end
+    FJ.QLen(p,:) = Q(e,:);
+    FJ.RespT(p,:) = X(e,:);
+    FJ.Tput(p,:) = T(e,:);
+end
+FJ.QLen(~isfinite(FJ.QLen)) = 0;
+FJ.RespT(~isfinite(FJ.RespT)) = 0;
+FJ.Tput(~isfinite(FJ.Tput)) = 0;
+end

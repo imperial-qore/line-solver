@@ -64,8 +64,8 @@ public final class FluidMinNormalApplicable {
             }
         }
         // A cache model is answered through the decomposition analyzer, with the
-        // closure in its network step, so cache nodes no longer decline the
-        // method. What still declines is a replacement strategy with no
+        // closure in its network step, so a cache node by itself does not decline
+        // the method. What declines is a replacement strategy with no
         // drift-based fluid model, mirroring the runtime guard in RMFAnalyzer:
         // LRU, HLRU, CLIMB and QLRU are answered by a characteristic-time fixed
         // point, which is not a fluid method and has no covariance.

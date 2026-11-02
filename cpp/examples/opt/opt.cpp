@@ -172,7 +172,7 @@ void opt_load_balancing() {
     variable("RoutingProbabilities(Jobs, from S, to [Fast, Slow])");
     objective("MinimizeSystemResponseTime(Jobs)");
     note("  solver    : differential evolution, seed 42, 60 iterations");
-    note("  reference answer: 0.743 to Fast, system response time 0.4264");
+    note("  reference answer: 0.743 to Fast, system response time 0.4250");
     opt::OptimizationProblem problem(m);
     problem.add_variable(std::make_shared<opt::RoutingProbabilities>(
                "Jobs", "S", std::vector<std::string>{"Fast", "Slow"}))
@@ -314,11 +314,11 @@ Lqn lqn_hostdemand_model() {
     m.processor("P1", 2, SchedStrategy::PS);
     m.processor("P2", 3, SchedStrategy::PS);
     // The reference's think times are Exp(1/2), Exp(1/3) and Exp(1/4) BY RATE.
-    m.task("T1", 50, SchedStrategy::REF, "P1");
+    m.task("T1", 10, SchedStrategy::REF, "P1");
     m.think_time("T1", Exp(1.0 / 2.0));
-    m.task("T2", 50, SchedStrategy::FCFS, "P1");
+    m.task("T2", 10, SchedStrategy::FCFS, "P1");
     m.think_time("T2", Exp(1.0 / 3.0));
-    m.task("T3", 25, SchedStrategy::FCFS, "P2");
+    m.task("T3", 5, SchedStrategy::FCFS, "P2");
     m.think_time("T3", Exp(1.0 / 4.0));
     m.entry("E1", "T1");
     m.entry("E2", "T2");

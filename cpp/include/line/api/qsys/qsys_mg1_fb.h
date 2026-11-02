@@ -65,7 +65,7 @@ T mg1_fb_response(const T& x, const std::vector<T>& mu, const std::vector<T>& p,
         numer += p[i] * lambda_total * ((one - e * (one + mu[i] * x)) / (mu[i] * mu[i]));
     }
     if (rho_x >= one)
-        throw NumericError("qsys_mg1_fb: truncated load reaches one, the mean is infinite");
+        throw NumericError(ErrorKind{"Instability"}, "qsys_mg1_fb: truncated load reaches one, the mean is infinite");
     return numer / ((one - rho_x) * (one - rho_x)) + x / (one - rho_x);
 }
 
@@ -131,7 +131,7 @@ Mg1DisciplineResult<T> qsys_mg1_fb(const std::vector<T>& lambda, const std::vect
                 numer += lambda[i] * int_tFbar;
             }
             if (rho_x >= one)
-                throw NumericError("qsys_mg1_fb: truncated load reaches one, the mean is infinite");
+                throw NumericError(ErrorKind{"Instability"}, "qsys_mg1_fb: truncated load reaches one, the mean is infinite");
             r.W[k] = numer / ((one - rho_x) * (one - rho_x)) + x / (one - rho_x);
         }
     }

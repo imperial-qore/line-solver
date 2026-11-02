@@ -43,10 +43,10 @@ print('MVA Solution (approximate in general):')
 avg_table_mva = MVA(model).getAvgTable()
 print(avg_table_mva)
 
-# Solve with JMT simulation
-print('\nJMT Simulation:')
-avg_table_jmt = JMT(model, seed=23000).getAvgTable()
-print(avg_table_jmt)
+# Solve with LDES simulation (JMT refuses EXHAUSTIVE polling)
+print('\nLDES Simulation:')
+avg_table_ldes = LDES(model, seed=23000, samples=int(1e5)).getAvgTable()
+print(avg_table_ldes)
 
 print('\nNote: In exhaustive polling, the server continues serving jobs from a queue')
 print('      until it becomes empty before switching to the next queue.')

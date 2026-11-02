@@ -32,7 +32,7 @@ for ist=1:M
             rows(1,end+1) = ist;
             mi(end+1,1) = nservers(ist);
         otherwise
-            line_error(mfilename, sprintf('The summation method does not support %s scheduling.', SchedStrategy.toText(sched(ist))));
+            line_error('LINE:unsupported:Scheduling', mfilename, sprintf('The summation method does not support %s scheduling.', SchedStrategy.toText(sched(ist))));
     end
 end
 

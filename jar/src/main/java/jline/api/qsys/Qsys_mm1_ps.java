@@ -5,6 +5,9 @@
 
 package jline.api.qsys;
 
+
+import jline.io.ErrorId;
+import jline.io.LineNumericalException;
 /**
  * Exact sojourn-time moments of the multiclass M/M/1-PS queue.
  *
@@ -66,7 +69,7 @@ public class Qsys_mm1_ps {
         }
         double alpha = 1.0 - rho;
         if (alpha <= 0) {
-            throw new RuntimeException(String.format(
+            throw new LineNumericalException(ErrorId.numerical("Instability"), String.format(
                     "qsys_mm1_ps: system is unstable: utilization %.6f >= 1", rho));
         }
         double[] W = new double[R];

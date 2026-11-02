@@ -60,7 +60,7 @@ switch method
     case 'spnlp1.upper', markovian = false; side = 2;
     case 'spnlp1.lower', markovian = false; side = 1;
     otherwise
-        line_error(mfilename, ['Unknown SPN bound method ''%s''. Valid: spnlp2.upper, ' ...
+        line_error('LINE:unsupported:Method', mfilename, ['Unknown SPN bound method ''%s''. Valid: spnlp2.upper, ' ...
             'spnlp2.lower, spnlp1.upper, spnlp1.lower.'], method);
 end
 
@@ -72,7 +72,7 @@ end
 % the mode tests as the library's guard.
 reason = ba_spnlp_refusal(sn, method);
 if ~isempty(reason)
-    line_error(mfilename, '%s', reason);
+    line_error('LINE:unsupported:Structure', mfilename, '%s', reason);
 end
 
 lpopt = struct();

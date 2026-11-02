@@ -62,11 +62,12 @@ classdef DiscreteSampler < DiscreteDistribution
         function Ft = evalCDF(self,k)
             % FT = EVALCDF(SELF,K)
             
-            f = self.getParam(3).paramValue;
-            if k>=1 && k<length(f)
-                Ft = f(k);
-            else
-                Ft = 0;
+            % P(X <= k) over the support x, not over the ranks 1..n
+            p = self.getParam(1).paramValue;
+            x = self.getParam(2).paramValue;
+            Ft = zeros(size(k));
+            for i=1:numel(k)
+                Ft(i) = sum(p(x<=k(i))) / sum(p);
             end
         end
         

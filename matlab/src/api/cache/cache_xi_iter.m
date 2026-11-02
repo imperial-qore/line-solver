@@ -8,7 +8,7 @@
  % @brief Computes Lagrange multipliers using Gast-van Houdt fixed-point iteration
  %
  % @details
- % This function computes Lagrange multipliers for cache models using
+ % Computes Lagrange multipliers for cache models using
  % the Gast-van Houdt algorithm fixed-point iteration method.
  %
  % @par Syntax:

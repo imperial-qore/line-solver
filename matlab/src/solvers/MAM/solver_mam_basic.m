@@ -164,6 +164,7 @@ Ulim = 1 - GlobalConstants.CoarseTol;
 % to this solve so the fixed-point iteration reports each station once while
 % every new model is still warned about.
 meWarned = false(1, M);
+carWarned = false(1, M);
 
 while max(max(abs(TN-TN_1))) > tol && it <= options.iter_max %#ok<max>
     it = it + 1;
@@ -356,6 +357,20 @@ while max(max(abs(TN-TN_1))) > tol && it <= options.iter_max %#ok<max>
                                 aggrArrivalAtNode = {aggrArrivalAtNode{1}, aggrArrivalAtNode{2}, aggrArrivalAtNode{2+perm}};
                             end
                             Qret = cell(1,K);
+                            if any(sn.classprio ~= sn.classprio(1)) && ~carWarned(ist) ...
+                                    && (sn.sched(ist)==SchedStrategy.HOL || sn.sched(ist)==SchedStrategy.FCFSPRPRIO)
+                                corrSvcP = mam_corr_service_classes(sn, ist, PH, K);
+                                if any(corrSvcP)
+                                    % The carried-phase lifting splits a class into one mark per
+                                    % (start, landing) pair, and the priority analyses rank marks
+                                    carWarned(ist) = true;
+                                    line_warning_always(mfilename, ...
+                                        ['Station %s has a correlated MAP service (class %s) under class priorities. ', ...
+                                        'The priority analysis reads it through its renewal marginal, which discards ', ...
+                                        'the autocorrelation; SolverCTMC carries it exactly.'], ...
+                                        sn.nodenames{sn.stationToNode(ist)}, strjoin(sn.classnames(corrSvcP), ', '));
+                                end
+                            end
                             if (sn.sched(ist)==SchedStrategy.HOL && any(sn.classprio ~= sn.classprio(1))) % if priorities are not identical; sched holds numeric ids so == must be used (strcmp on numerics is always false)
                                 [uK,iK] = unique(sn.classprio);
                                 % BUTools convention: D1=lowest priority, DK=highest priority
@@ -365,7 +380,7 @@ while max(max(abs(TN-TN_1))) > tol && it <= options.iter_max %#ok<max>
                                 if length(uK) == length(sn.classprio) % if all priorities are different
                                     [Qret{iK'}] = MMAPPH1NPPR({aggrArrivalAtNode{[1;2+iK]}}, {pie{ist}{iK}}, {D0{ist,iK}}, 'ncMoms', 1);
                                 else
-                                    line_error(mfilename,'Solver MAM requires either identical priorities or all distinct priorities');
+                                    line_error('LINE:unsupported:Structure', mfilename,'Solver MAM requires either identical priorities or all distinct priorities');
                                 end
                             elseif (sn.sched(ist)==SchedStrategy.FCFSPRPRIO && any(sn.classprio ~= sn.classprio(1))) % FCFS preemptive resume priority
                                 [uK,iK] = unique(sn.classprio);
@@ -376,7 +391,7 @@ while max(max(abs(TN-TN_1))) > tol && it <= options.iter_max %#ok<max>
                                 if length(uK) == length(sn.classprio) % if all priorities are different
                                     [Qret{iK'}] = MMAPPH1PRPR({aggrArrivalAtNode{[1;2+iK]}}, {pie{ist}{iK}}, {D0{ist,iK}}, 'ncMoms', 1);
                                 else
-                                    line_error(mfilename,'Solver MAM requires either identical priorities or all distinct priorities');
+                                    line_error('LINE:unsupported:Structure', mfilename,'Solver MAM requires either identical priorities or all distinct priorities');
                                 end
                             else
                                 aggrUtil = sum(mmap_lambda(aggrArrivalAtNode)./(GlobalConstants.FineTol+sn.rates(ist,1:K)*sn.nservers(ist)), 'omitnan');   %% to debug
@@ -479,7 +494,11 @@ while max(max(abs(TN-TN_1))) > tol && it <= options.iter_max %#ok<max>
                                                 mapdcStations(ist) = true;
                                                 line_debug(options, 'Using exact PH/M/%d solver: Q=%.4f, W=%.4f', ...
                                                     sn.nservers(ist), phm1Result.meanQueueLength, phm1Result.meanWaitingTime);
-                                            catch
+                                            catch ME
+                                                % exact solver declined (LINE:* or id-less third-party error()); any other id is a fault
+                                                if ~isempty(ME.identifier) && ~startsWith(ME.identifier, 'LINE:')
+                                                    rethrow(ME);
+                                                end
                                                 isPhM1 = false;
                                             end
                                         end
@@ -493,7 +512,11 @@ while max(max(abs(TN-TN_1))) > tol && it <= options.iter_max %#ok<max>
                                                 mapdcStations(ist) = true;
                                                 line_debug(options, 'Using exact D/M/%d solver: Q=%.4f, W=%.4f', ...
                                                     sn.nservers(ist), dmcResult.meanQueueLength, dmcResult.meanWaitingTime);
-                                            catch
+                                            catch ME
+                                                % exact solver declined (LINE:* or id-less third-party error()); any other id is a fault
+                                                if ~isempty(ME.identifier) && ~startsWith(ME.identifier, 'LINE:')
+                                                    rethrow(ME);
+                                                end
                                                 isDMc = false;
                                             end
                                         end
@@ -510,7 +533,11 @@ while max(max(abs(TN-TN_1))) > tol && it <= options.iter_max %#ok<max>
                                                 mapdcStations(ist) = true;
                                                 line_debug(options, 'Using exact MAP/M/%d solver: Q=%.4f, W=%.4f', ...
                                                     sn.nservers(ist), mapmcResult.meanQueueLength, mapmcResult.meanWaitingTime);
-                                            catch
+                                            catch ME
+                                                % exact solver declined (LINE:* or id-less third-party error()); any other id is a fault
+                                                if ~isempty(ME.identifier) && ~startsWith(ME.identifier, 'LINE:')
+                                                    rethrow(ME);
+                                                end
                                                 isMapMc = false;
                                             end
                                         end
@@ -521,6 +548,7 @@ while max(max(abs(TN-TN_1))) > tol && it <= options.iter_max %#ok<max>
                                         % QBD is exact. The service law must be RENEWAL, since the
                                         % configuration blocks restart each freed server at alpha.
                                         isMapPhc = false;
+                                        isMapMapc = false;
                                         if ~isMapDc && ~isDMc && ~isPhM1 && ~isMapMc && ~isFiniteCap ...
                                                 && K == 1 && isfinite(sn.nservers(ist)) && sn.nservers(ist) > 1 ...
                                                 && sn.procid(ist, 1) ~= ProcessType.DET ...
@@ -530,6 +558,32 @@ while max(max(abs(TN-TN_1))) > tol && it <= options.iter_max %#ok<max>
                                             svcTrue = map_scale(PH{ist}{1}, S(ist, 1));
                                             if mam_is_renewal_map(svcTrue{1}, svcTrue{2})
                                                 isMapPhc = true;
+                                            else
+                                                % A CORRELATED service at c > 1 servers: the
+                                                % multiset QBD over (current, landing) pairs with
+                                                % the carried phase is exact, where the renewal
+                                                % marginal would discard the autocorrelation
+                                                isMapMapc = true;
+                                            end
+                                        end
+                                        if isMapMapc
+                                            try
+                                                mapmapcResult = qsys_mapmapc(aggrArrivalAtNode{1}, ...
+                                                    aggrArrivalAtNode{2}, svcTrue{1}, svcTrue{2}, ...
+                                                    sn.nservers(ist), 'numWMoms', 1);
+                                                Qret{1} = mapmapcResult.meanQueueLength;
+                                                mapdcUsed = true;
+                                                mapdcStations(ist) = true;
+                                                line_debug(options, 'Using exact MAP/MAP/%d solver: Q=%.4f, W=%.4f', ...
+                                                    sn.nservers(ist), mapmapcResult.meanQueueLength, ...
+                                                    mapmapcResult.meanWaitingTime);
+                                            catch ME
+                                                % Too many configurations for the level blocks:
+                                                % the station falls to the carried-phase surrogate
+                                                % below, which says so by name
+                                                line_debug(options, 'MAP/MAP/%d not available: %s', ...
+                                                    sn.nservers(ist), ME.message);
+                                                isMapMapc = false;
                                             end
                                         end
                                         if isMapPhc
@@ -543,11 +597,15 @@ while max(max(abs(TN-TN_1))) > tol && it <= options.iter_max %#ok<max>
                                                 line_debug(options, 'Using exact MAP/PH/%d solver: Q=%.4f, W=%.4f', ...
                                                     sn.nservers(ist), mapphcResult.meanQueueLength, ...
                                                     mapphcResult.meanWaitingTime);
-                                            catch
+                                            catch ME
+                                                % exact solver declined (LINE:* or id-less third-party error()); any other id is a fault
+                                                if ~isempty(ME.identifier) && ~startsWith(ME.identifier, 'LINE:')
+                                                    rethrow(ME);
+                                                end
                                                 isMapPhc = false;
                                             end
                                         end
-                                        if isPhM1 || isDMc || isMapMc || isMapPhc
+                                        if isPhM1 || isDMc || isMapMc || isMapPhc || isMapMapc
                                             % handled above; skip the MAP/D/c, finite-cap, and MMAPPH1FCFS branches
                                         elseif isMapDc
                                             % Use exact MAP/D/c solver from Q-MAM
@@ -688,6 +746,22 @@ while max(max(abs(TN-TN_1))) > tol && it <= options.iter_max %#ok<max>
                                             end
                                             useMapMap1 = ~useRapRap1 && (K == 1) && (sn.nservers(ist) == 1) && ...
                                                 (abs(map_acf(PH{ist}{1}, 1)) > GlobalConstants.CoarseTol);
+                                            % Classes whose MAP service is CORRELATED. MMAPPH1FCFS
+                                            % and MMAP[K]/G[K]/1 both read a class's service as an
+                                            % i.i.d. sequence, so on any of these classes they
+                                            % would silently drop the autocorrelation.
+                                            corrSvc = false(1, K);
+                                            if ~useRapRap1 && ~useMapMap1
+                                                corrSvc = mam_corr_service_classes(sn, ist, PH, K);
+                                            end
+                                            useCarried = any(corrSvc);
+                                            if useCarried
+                                                useMmapGk1 = false;
+                                                if ~carWarned(ist)
+                                                    carWarned(ist) = true;
+                                                    mam_warn_carried(sn, ist, K, corrSvc);
+                                                end
+                                            end
                                             if useRapRap1
                                                 % qbd_raprap1 gives QLen only, RN via Little;
                                                 % see _kb/06-solver-catalog.md for rationale
@@ -699,6 +773,22 @@ while max(max(abs(TN-TN_1))) > tol && it <= options.iter_max %#ok<max>
                                                     PH{ist}{1}{1}, PH{ist}{1}{2}, 'MaxNumComp', 100000);
                                                 ql = ql(:);
                                                 Qret{1} = sum((0:numel(ql)-1)' .* ql);
+                                            elseif useCarried
+                                                % MMAP[K]/MAP[K]/1 with every correlated class's
+                                                % phase carried across its own services: exact at one
+                                                % server; at c > 1 it runs on the single-fast-server
+                                                % surrogate (PH scaled by 1/c) and the surrogate delay
+                                                % below, which mam_warn_carried has announced
+                                                svcK = cell(1, K);
+                                                for k = 1:K
+                                                    svcK{k} = PH{ist}{k};
+                                                end
+                                                carRes = qsys_mmapmap1({aggrArrivalAtNode{[1,3:end]}}, svcK, 'carry', corrSvc);
+                                                for k = 1:K
+                                                    Qret{k} = carRes.meanQueueLength(k);
+                                                end
+                                                line_debug(options, 'Using MMAP[%d]/MAP[%d]/1 with carried service phases (%d marks)', ...
+                                                    K, K, carRes.markCount);
                                             else
                                                 % MMAP[K]/G[K]/1 whenever a class carries a service
                                                 % law that is NOT phase type. MMAPPH1FCFS would read
@@ -721,7 +811,11 @@ while max(max(abs(TN-TN_1))) > tol && it <= options.iter_max %#ok<max>
                                                         end
                                                         mapdcStations(ist) = true;
                                                         line_debug(options, 'Using exact MMAP[%d]/G[%d]/1 solver', K, K);
-                                                    catch
+                                                    catch ME
+                                                        % exact solver declined (LINE:* or id-less third-party error()); any other id is a fault
+                                                        if ~isempty(ME.identifier) && ~startsWith(ME.identifier, 'LINE:')
+                                                            rethrow(ME);
+                                                        end
                                                         useMmapGk1 = false;
                                                     end
                                                 end
@@ -867,6 +961,21 @@ while max(max(abs(TN-TN_1))) > tol && it <= options.iter_max %#ok<max>
                                                 % Capture all K per-class distributions;
                                                 % see _kb/06-solver-catalog.md for rationale
                                                 pdistr_all = cell(1,K);
+                                                % The closed truncation needs each class's queue-length
+                                                % DISTRIBUTION, and the carried-phase reduction splits a
+                                                % class into marks whose counts are dependent, so only
+                                                % its mean survives: a correlated service is read through
+                                                % its marginal here, and said so by name.
+                                                corrSvcC = mam_corr_service_classes(sn, ist, PH, K);
+                                                if any(corrSvcC) && ~carWarned(ist)
+                                                    carWarned(ist) = true;
+                                                    line_warning_always(mfilename, ...
+                                                        ['Station %s has a correlated MAP service (class %s) in a closed chain. The ', ...
+                                                        'closed decomposition reads it through its renewal marginal, which discards the ', ...
+                                                        'autocorrelation; method ''ldqbd'' carries it exactly on a single-class ', ...
+                                                        'Delay+Queue model, and SolverCTMC on any model.'], ...
+                                                        sn.nodenames{sn.stationToNode(ist)}, strjoin(sn.classnames(corrSvcC), ', '));
+                                                end
                                                 [pdistr_all{1:K}] = MMAPPH1FCFS(D, {pie{ist}{:}}, {D0{ist,:}}, 'ncDistr', maxLevel);
                                                 for k=1:K
                                                     pdistr = pdistr_all{k};
@@ -942,6 +1051,8 @@ while max(max(abs(TN-TN_1))) > tol && it <= options.iter_max %#ok<max>
                                             RN(ist,k) = mapmcResult.meanSojournTime;
                                         elseif isMapPhc
                                             RN(ist,k) = mapphcResult.meanSojournTime;
+                                        elseif isMapMapc
+                                            RN(ist,k) = mapmapcResult.meanSojournTime;
                                         else
                                             RN(ist,k) = mapdcResult.meanSojournTime;
                                         end

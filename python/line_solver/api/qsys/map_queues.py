@@ -193,87 +193,56 @@ def qsys_mapph1(D0: np.ndarray, D1: np.ndarray,
     beta = np.asarray(beta, dtype=float).flatten()
     S = np.atleast_2d(np.asarray(S, dtype=float))
 
-    # Compute arrival rate from MAP
-    D = D0 + D1
-    n = D.shape[0]
+    # See qsys_phph1 above: mtfcfs (re-exported by the package, not cfcfs),
+    # positional option pairs, np.matrix arguments. As in MATLAB, a missing
+    # BUTools is an error, not a fallback.
+    from line_solver.lib.thirdparty.butools.queues import MMAPPH1FCFS
+    from ..mc import ctmc_solve
 
-    # Stationary distribution of MAP
-    pi = np.ones(n) / n
-    for _ in range(1000):
-        pi_new = pi @ np.linalg.matrix_power(np.eye(n) + D / 100, 100)
-        pi_new /= np.sum(pi_new)
-        if np.linalg.norm(pi_new - pi) < 1e-12:
-            break
-        pi = pi_new
+    D = [np.matrix(D0), np.matrix(D1)]
+    ncMoms, ncDistr, stMoms = MMAPPH1FCFS(
+        D, [np.matrix(beta)], [np.matrix(S)],
+        'ncMoms', numQLMoms, 'ncDistr', numQLProbs, 'stMoms', numSTMoms
+    )
 
-    lambda_val = pi @ D1 @ np.ones(n)
+    # Compute utilization from arrival and service rates (MATLAB: ctmc_solve(D0+D1))
+    n = D0.shape[0]
+    theta = np.asarray(ctmc_solve(D0 + D1), dtype=float).flatten()
+    lambda_val = float(theta @ D1 @ np.ones(n))
 
-    # Compute service rate
     negSinv = np.linalg.inv(-S)
     mean_service = beta @ negSinv @ np.ones(S.shape[0])
     mu = 1.0 / mean_service
-
     rho = lambda_val / mu
 
-    if rho >= 1:
-        return QueueResult(
-            meanQueueLength=np.inf,
-            meanWaitingTime=np.inf,
-            meanSojournTime=np.inf,
-            utilization=rho,
-            analyzer="native:unstable"
-        )
+    meanQL = ncMoms[0] if len(ncMoms) > 0 else 0.0
+    meanST = stMoms[0] if len(stMoms) > 0 else 0.0
+    meanWT = max(0, meanST - mean_service)
 
-    try:
-        # See qsys_phph1 above: mtfcfs (re-exported by the package, not cfcfs),
-        # positional option pairs, np.matrix arguments.
-        from line_solver.lib.thirdparty.butools.queues import MMAPPH1FCFS
-
-        D = [np.matrix(D0), np.matrix(D1)]
-        ncMoms, ncDistr, stMoms = MMAPPH1FCFS(
-            D, [np.matrix(beta)], [np.matrix(S)],
-            'ncMoms', numQLMoms, 'ncDistr', numQLProbs, 'stMoms', numSTMoms
-        )
-
-        meanQL = ncMoms[0] if len(ncMoms) > 0 else 0.0
-        meanST = stMoms[0] if len(stMoms) > 0 else 0.0
-        meanWT = max(0, meanST - mean_service)
-
-        return QueueResult(
-            meanQueueLength=meanQL,
-            meanWaitingTime=meanWT,
-            meanSojournTime=meanST,
-            utilization=rho,
-            queueLengthDist=ncDistr,
-            queueLengthMoments=ncMoms,
-            sojournTimeMoments=stMoms,
-            analyzer="BuTools:MMAPPH1FCFS"
-        )
-
-    except ImportError:
-        # Approximation
-        meanQL = rho / (1 - rho)
-        meanWT = rho / (lambda_val * (1 - rho))
-        meanST = meanWT + mean_service
-
-        return QueueResult(
-            meanQueueLength=meanQL,
-            meanWaitingTime=meanWT,
-            meanSojournTime=meanST,
-            utilization=rho,
-            analyzer="native:MM1_approx"
-        )
+    return QueueResult(
+        meanQueueLength=meanQL,
+        meanWaitingTime=meanWT,
+        meanSojournTime=meanST,
+        utilization=rho,
+        queueLengthDist=ncDistr,
+        queueLengthMoments=ncMoms,
+        sojournTimeMoments=stMoms,
+        analyzer="BuTools:MMAPPH1FCFS"
+    )
 
 
 def qsys_mapm1(D0: np.ndarray, D1: np.ndarray,
-               mu: float) -> QueueResult:
+               mu: float, max_num_comp: int = 500) -> QueueResult:
     """
-    Analyze a MAP/M/1 queue.
+    Analyze a MAP/M/1 queue using Q-MAM.
+
+    This is a convenience wrapper for qsys_mapmc with c=1 (as in MATLAB).
 
     Args:
         D0: MAP hidden transition matrix
         D1: MAP observable transition matrix
         mu: Service rate
+        max_num_comp: Max number of queue length probabilities (default 500)
 
     Returns:
         QueueResult with queue performance metrics
@@ -281,149 +250,58 @@ def qsys_mapm1(D0: np.ndarray, D1: np.ndarray,
     References:
         Original MATLAB: matlab/src/api/qsys/qsys_mapm1.m
     """
-    # Service is exponential, so use PH with single phase
-    beta = np.array([1.0])
-    S = np.array([[-mu]])
-
-    return qsys_mapph1(D0, D1, beta, S)
-
-
-def _stat_gen(G: np.ndarray) -> np.ndarray:
-    """
-    Left null vector of G normalized to sum one, i.e. x G = 0 with x e = 1.
-
-    This is SMCSolver's stat(A) with A = G + I: the augmented system [G, e] is
-    solved directly, so G is NOT required to have zero row sums. The boundary
-    generators of the Gaver-Jacobs-Latouche recursion below do not have them.
-    """
-    G = np.atleast_2d(np.asarray(G, dtype=float))
-    n = G.shape[0]
-    B = np.hstack([G, np.ones((n, 1))])
-    y = np.zeros(n + 1)
-    y[n] = 1.0
-    x, _, _, _ = np.linalg.lstsq(B.T, y, rcond=None)
-    return x
+    result = qsys_mapmc(D0, D1, mu, 1, max_num_comp)
+    result.analyzer = 'Q-MAM:MAP/M/1'
+    return result
 
 
 def qsys_mapmc(D0: np.ndarray, D1: np.ndarray,
-               mu: float, c: int, max_num_comp: int = 1000) -> QueueResult:
+               mu: float, c: int, max_num_comp: int = 500) -> QueueResult:
     """
     Analyze a MAP/M/c queue.
 
     The chain is a level-dependent QBD in the number in system: above level c
     the c servers are all busy, so the blocks repeat as A0 = c*mu*I (down),
     A1 = D0 - c*mu*I (local), A2 = D1 (up) and the tail is matrix-geometric in
-    R. Below level c the departure rate is level dependent and the boundary
+    R, solved by cyclic reduction (Q-MAM's default SylvesCR). Below level c the departure rate is level dependent and the boundary
     vector comes from the Gaver, Jacobs and Latouche backward recursion. The
-    waiting time is phase type; its generator is the fixed point of a Sylvester
-    equation, and the representation is the time reversal with respect to the
-    arrival-epoch vector.
+    mean number in system and in queue sum the geometric tail in closed form,
+    and the mean waiting time follows from Little's law.
 
     Args:
         D0: MAP hidden transition matrix
         D1: MAP observable transition matrix
         mu: Service rate per server
         c: Number of servers
-        max_num_comp: Cap on the number of queue length probabilities
+        max_num_comp: Cap on the number of queue length probabilities (default 500, as MATLAB)
 
     Returns:
         QueueResult with queue performance metrics
 
+    Raises:
+        LineNumericalValueError: LINE:numerical:Instability when the load is >= 1 (MATLAB and JAR raise too)
+
     References:
         Perez, Van Velthoven, Van Houdt, Q-MAM, ValueTools 2008 (Q_CT_MAP_M_C)
         Gaver, Jacobs, Latouche, Adv. Appl. Probab. 16:715-731, 1984
-        Asmussen, Moller, Queueing Systems 37(1):9-29, 2001
         Original MATLAB: matlab/src/api/qsys/qsys_mapmc.m
     """
-    from scipy.linalg import solve_sylvester
-    from ..mam.qbd import qbd_R_logred
+    from line_solver.lib.thirdparty.qmam import q_ct_map_m_c
+    from ..mc import ctmc_solve
 
     D0 = np.atleast_2d(np.asarray(D0, dtype=float))
     D1 = np.atleast_2d(np.asarray(D1, dtype=float))
     c = int(c)
-    m = D0.shape[0]
-    eye_m = np.eye(m)
+    res = q_ct_map_m_c(D0, D1, mu, c, max_num_comp=max_num_comp)
 
-    theta = _stat_gen(D0 + D1)
-    lambda_val = float(theta @ D1 @ np.ones(m))
-    rho = lambda_val / (c * mu)
+    theta = ctmc_solve(D0 + D1)
+    lambda_val = float(np.sum(theta @ D1))
+    rho = lambda_val / (mu * c)
 
-    if rho >= 1:
-        return QueueResult(
-            meanQueueLength=np.inf,
-            meanWaitingTime=np.inf,
-            meanSojournTime=np.inf,
-            utilization=rho,
-            analyzer="native:unstable"
-        )
-
-    A0 = c * mu * eye_m
-    A1 = D0 - c * mu * eye_m
-    A2 = D1
-    R = qbd_R_logred(A0, A1, A2)
-
-    # Gaver-Jacobs-Latouche boundary levels 0..c-1
-    piGJL = np.zeros(c * m)
-    if c > 1:
-        invC = {}
-        invC[1] = np.linalg.inv(-D0)
-        for i in range(2, c):
-            invC[i] = np.linalg.inv(-D0 + (i - 1) * mu * eye_m
-                                    - (i - 1) * mu * invC[i - 1] @ D1)
-        piGJL[(c - 1) * m:c * m] = _stat_gen(
-            D0 - (c - 1) * mu * eye_m + R @ A0 + (c - 1) * mu * invC[c - 1] @ D1)
-        for i in range(c - 1, 0, -1):
-            piGJL[(i - 1) * m:i * m] = piGJL[i * m:(i + 1) * m] @ (i * mu * invC[i])
-    else:
-        piGJL[0:m] = _stat_gen(D0 + R @ A0)
-
-    ImR_inv = np.linalg.inv(eye_m - R)
-    norm_k = (np.sum(piGJL[0:(c - 1) * m])
-              + float(piGJL[(c - 1) * m:c * m] @ ImR_inv @ np.ones(m)))
-    piGJL = piGJL / norm_k
-
-    # Matrix-geometric tail from level c upwards
-    piC = [piGJL[(c - 1) * m:c * m].copy()]
-    sumpi = float(np.sum(piGJL))
-    while sumpi < 1 - 1e-10 and len(piC) < 1 + max_num_comp - c:
-        piC.append(piC[-1] @ R)
-        sumpi += float(np.sum(piC[-1]))
-    piC = np.asarray(piC)
-
-    ql = np.concatenate([
-        np.array([np.sum(piGJL[i * m:(i + 1) * m]) for i in range(c - 1)]),
-        np.sum(piC, axis=1)])
-    meanQL = float(np.sum(np.arange(len(ql)) * ql))
-
-    # Waiting time: phase-type, via the Sylvester fixed point
-    piT = np.concatenate([piGJL[0:(c - 1) * m], piC.reshape(-1)])
-    d1e = D1 @ np.ones(m)
-    denom = float(np.sum(piT.reshape(-1, m) @ d1e))
-    prob_zero = float(np.sum(piGJL.reshape(-1, m) @ d1e)) / denom
-
-    temp = piGJL[(c - 1) * m:c * m] @ ImR_inv @ D1
-    alpha_vec = temp / np.sum(temp)
-
-    Tnew = -A0.copy()
-    for _ in range(1000):
-        Told = Tnew
-        # Tnew * L + L * D0 = -I
-        Lmat = solve_sylvester(Tnew, D0, -eye_m)
-        Tnew = -A0 + Lmat @ D1 * (mu * c)
-        if np.max(np.abs(Told - Tnew)) <= 1e-10:
-            break
-
-    rho_vec = np.sum(Tnew + A0, axis=1)
-    nonz = np.flatnonzero(alpha_vec > 0)
-    theta_red = alpha_vec[nonz]
-    Tred = Tnew[np.ix_(nonz, nonz)]
-    Smat = np.diag(1.0 / theta_red) @ Tred.T @ np.diag(theta_red)
-    wait_alpha = alpha_vec * rho_vec / float(alpha_vec @ rho_vec)
-    wait_alpha = (1 - prob_zero) * wait_alpha[nonz]
-
-    # E[W] = alpha(-S)^-1 e. wait_alpha is DEFECTIVE by design: its deficit is
-    # the atom at zero, i.e. the probability of finding a free server.
-    meanWT = float(wait_alpha @ np.linalg.solve(-Smat, np.ones(len(nonz))))
+    # Closed-form means: ql is truncated at max_num_comp and the waiting-time PH stops its
+    # Sylvester fixed point on a 1e-10 step, both far off once sp(R) nears 1
+    meanQL = res.mean_L
+    meanWT = res.mean_Lq / lambda_val
     meanST = meanWT + 1.0 / mu
 
     return QueueResult(
@@ -431,23 +309,31 @@ def qsys_mapmc(D0: np.ndarray, D1: np.ndarray,
         meanWaitingTime=meanWT,
         meanSojournTime=meanST,
         utilization=rho,
-        queueLengthDist=ql,
+        queueLengthDist=res.queue_length,
         analyzer="Q-MAM:MAP/M/%d" % c
     )
 
 
 def qsys_mapmap1(D0_arr: np.ndarray, D1_arr: np.ndarray,
-                 D0_srv: np.ndarray, D1_srv: np.ndarray) -> QueueResult:
+                 D0_srv: np.ndarray, D1_srv: np.ndarray,
+                 numQLMoms: int = 3,
+                 numQLProbs: int = 100,
+                 numSTMoms: int = 3) -> QueueResult:
     """
-    Analyze a MAP/MAP/1 queue.
+    Analyze a MAP/MAP/1 queue using BuTools MMAPPH1FCFS.
 
-    Both arrival and service processes are Markovian Arrival Processes.
+    Both arrival and service processes are Markovian Arrival Processes. The
+    service MAP is converted to an equivalent PH representation (sigma, S) with
+    sigma = theta*D1/sum(theta*D1) and S = D0 (MATLAB mapToPh).
 
     Args:
-        D0_arr: Arrival MAP hidden transition matrix
-        D1_arr: Arrival MAP observable transition matrix
-        D0_srv: Service MAP hidden transition matrix
-        D1_srv: Service MAP observable transition matrix
+        D0_arr: Arrival MAP hidden transition matrix (C0)
+        D1_arr: Arrival MAP observable transition matrix (C1)
+        D0_srv: Service MAP hidden transition matrix (D0)
+        D1_srv: Service MAP observable transition matrix (D1)
+        numQLMoms: Number of queue length moments (default: 3)
+        numQLProbs: Number of queue length probabilities (default: 100)
+        numSTMoms: Number of sojourn time moments (default: 3)
 
     Returns:
         QueueResult with queue performance metrics
@@ -455,26 +341,57 @@ def qsys_mapmap1(D0_arr: np.ndarray, D1_arr: np.ndarray,
     References:
         Original MATLAB: matlab/src/api/qsys/qsys_mapmap1.m
     """
-    # Convert service MAP to equivalent PH representation
-    # The service MAP can be viewed as PH with the MAP structure
+    from line_solver.lib.thirdparty.butools.queues import MMAPPH1FCFS
+    from ..mc import ctmc_solve
 
+    C0 = np.atleast_2d(np.asarray(D0_arr, dtype=float))
+    C1 = np.atleast_2d(np.asarray(D1_arr, dtype=float))
     D0_srv = np.atleast_2d(np.asarray(D0_srv, dtype=float))
     D1_srv = np.atleast_2d(np.asarray(D1_srv, dtype=float))
 
     m = D0_srv.shape[0]
+    n = C0.shape[0]
 
-    # Service PH initial distribution (stationary distribution of embedded chain)
-    D_srv = D0_srv + D1_srv
-    pi = np.ones(m) / m
-    for _ in range(1000):
-        pi_new = pi @ np.linalg.matrix_power(np.eye(m) + D_srv / 100, 100)
-        pi_new /= np.sum(pi_new)
-        if np.linalg.norm(pi_new - pi) < 1e-12:
-            break
-        pi = pi_new
+    # mapToPh: initial distribution proportional to how customers enter service
+    thetaSvc = np.asarray(ctmc_solve(D0_srv + D1_srv), dtype=float).flatten()
+    sigma = thetaSvc @ D1_srv
+    total = float(np.sum(sigma))
+    if total > 0:
+        sigma = sigma / total
+    else:
+        sigma = np.ones(m) / m
+    S = D0_srv
 
-    # Use pi as initial distribution and D0_srv as sub-generator
-    return qsys_mapph1(D0_arr, D1_arr, pi, D0_srv)
+    D = [np.matrix(C0), np.matrix(C1)]
+    ncMoms, ncDistr, stMoms = MMAPPH1FCFS(
+        D, [np.matrix(sigma)], [np.matrix(S)],
+        'ncMoms', numQLMoms, 'ncDistr', numQLProbs, 'stMoms', numSTMoms
+    )
+
+    # Utilization from arrival and service MAP rates
+    thetaArr = np.asarray(ctmc_solve(C0 + C1), dtype=float).flatten()
+    lambda_val = float(thetaArr @ C1 @ np.ones(n))
+    mu = float(thetaSvc @ D1_srv @ np.ones(m))
+    rho = lambda_val / mu
+
+    meanQL = ncMoms[0] if len(ncMoms) > 0 else 0.0
+    meanST = stMoms[0] if len(stMoms) > 0 else 0.0
+
+    # Mean service time from PH
+    negSinv = np.linalg.inv(-S)
+    mean_service = float(sigma @ negSinv @ np.ones(m))
+    meanWT = max(0, meanST - mean_service)
+
+    return QueueResult(
+        meanQueueLength=meanQL,
+        meanWaitingTime=meanWT,
+        meanSojournTime=meanST,
+        utilization=rho,
+        queueLengthDist=ncDistr,
+        queueLengthMoments=ncMoms,
+        sojournTimeMoments=stMoms,
+        analyzer="BuTools:MMAPPH1FCFS"
+    )
 
 
 def qsys_mapg1(
@@ -514,64 +431,30 @@ def qsys_mapg1(
     D1 = np.atleast_2d(np.asarray(D1, dtype=float))
     service_moments = np.asarray(service_moments, dtype=float).flatten()
 
+    from line_solver.lib.thirdparty.butools.queues import MMAPPH1FCFS
+    from ..mc import ctmc_solve
+
     # Fit service distribution to PH using moment matching
     sigma, S = _fit_service_to_ph(service_moments)
 
     # Build arrival MMAP structure for BuTools (single class)
-    D = [D0, D1]
+    D = [np.matrix(D0), np.matrix(D1)]
 
     # Service parameters as cell arrays
-    sigma_list = [sigma]
-    S_list = [S]
+    sigma_list = [np.matrix(np.asarray(sigma, dtype=float).reshape(1, -1))]
+    S_list = [np.matrix(np.atleast_2d(np.asarray(S, dtype=float)))]
 
-    # Call BuTools solver
-    try:
-        from line_solver.lib.thirdparty.butools.queues import MMAPPH1FCFS
-        nc_moms, nc_distr, st_moms = MMAPPH1FCFS(
-            D, sigma_list, S_list,
-            'ncMoms', num_ql_moms,
-            'ncDistr', num_ql_probs,
-            'stMoms', num_st_moms
-        )
-    except Exception as e:
-        # Fallback to simpler approximation
-        from ..mam import map_lambda
-        lambda_val = map_lambda(D0, D1)
-        mean_service = service_moments[0]
-        mu = 1.0 / mean_service
-        rho = lambda_val * mean_service
-
-        if rho >= 1:
-            return QueueResult(
-                meanQueueLength=np.inf,
-                meanWaitingTime=np.inf,
-                meanSojournTime=np.inf,
-                utilization=rho,
-                analyzer=f"native:fallback_failed:{e}"
-            )
-
-        # Simple M/G/1 approximation
-        if len(service_moments) >= 2:
-            cv2 = (service_moments[1] - service_moments[0]**2) / service_moments[0]**2
-        else:
-            cv2 = 1.0
-
-        # Pollaczek-Khintchine formula
-        mean_ql = rho + (rho**2 * (1 + cv2)) / (2 * (1 - rho))
-        mean_st = mean_ql / lambda_val
-        mean_wt = max(0, mean_st - mean_service)
-
-        return QueueResult(
-            meanQueueLength=mean_ql,
-            meanWaitingTime=mean_wt,
-            meanSojournTime=mean_st,
-            utilization=rho,
-            analyzer="native:MG1_approx"
-        )
+    # Call BuTools solver (as in MATLAB, any failure propagates to the caller)
+    nc_moms, nc_distr, st_moms = MMAPPH1FCFS(
+        D, sigma_list, S_list,
+        'ncMoms', num_ql_moms,
+        'ncDistr', num_ql_probs,
+        'stMoms', num_st_moms
+    )
 
     # Compute utilization from arrival and service rates
-    from ..mam import map_lambda
-    lambda_val = map_lambda(D0, D1)
+    theta = np.asarray(ctmc_solve(D0 + D1), dtype=float).flatten()
+    lambda_val = float(theta @ D1 @ np.ones(D0.shape[0]))
     mean_service = service_moments[0]
     rho = lambda_val * mean_service
 
@@ -596,8 +479,9 @@ def _fit_service_to_ph(moments: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
     """
     Fit a general service time distribution to a PH distribution.
 
-    Uses moment matching with APH2From3Moments when 3 moments are available,
-    otherwise falls back to simpler approximations.
+    Uses moment matching with APHFrom3Moments when 3 moments are available
+    (falling back to PH2From3Moments, then exponential), otherwise simpler
+    two-moment approximations (MATLAB fitServiceToPH in qsys_mapg1.m).
 
     Args:
         moments: Raw moments [E[S], E[S^2], ...] (at least mean required)
@@ -607,29 +491,39 @@ def _fit_service_to_ph(moments: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
     """
     m1 = moments[0]
 
-    if len(moments) >= 3:
-        # Try to use BuTools APH from 3 moments
-        try:
-            from line_solver.lib.thirdparty.butools.ph import APH2From3Moments
-            sigma, S = APH2From3Moments(moments[:3])
-            return sigma, S
-        except:
-            pass
+    def _round(x):
+        # MATLAB round (half away from zero) for positive arguments
+        return int(np.floor(x + 0.5))
 
-    if len(moments) >= 2:
+    if len(moments) >= 3:
+        # Use APH from 3 moments for best accuracy
+        try:
+            from line_solver.lib.thirdparty.butools.ph import APHFrom3Moments
+            sigma, S = APHFrom3Moments(list(moments[:3]))
+            return np.asarray(sigma, dtype=float).flatten(), np.atleast_2d(np.asarray(S, dtype=float))
+        except Exception:  # noqa: BLE001 - butools raises bare Exception on infeasible moments
+            # Fallback to 2-phase PH
+            try:
+                from line_solver.lib.thirdparty.butools.ph import PH2From3Moments
+                sigma, S = PH2From3Moments(list(moments[:3]))
+                return np.asarray(sigma, dtype=float).flatten(), np.atleast_2d(np.asarray(S, dtype=float))
+            except Exception:  # noqa: BLE001 - butools raises bare Exception on infeasible moments
+                # Ultimate fallback to exponential
+                return _create_exponential_ph(m1)
+    elif len(moments) >= 2:
         # Use 2 moments - create PH(2) with matching mean and variance
         m2 = moments[1]
         cv2 = m2 / (m1 * m1) - 1.0  # Squared coefficient of variation
 
-        if cv2 <= 0.001:
-            # Near-deterministic: use Erlang with many phases
-            k = max(1, min(100, int(round(1.0 / max(cv2, 0.001)))))
+        if cv2 <= 0:
+            # Deterministic or near-deterministic: use Erlang approximation
+            k = max(1, _round(1.0 / max(cv2, 0.01)))
             return _create_erlang_ph(m1, k)
         elif cv2 < 1:
             # Hypoexponential: use Erlang-k approximation
-            k = max(2, int(round(1.0 / cv2)))
+            k = max(2, _round(1.0 / cv2))
             return _create_erlang_ph(m1, k)
-        elif abs(cv2 - 1.0) < 0.001:
+        elif cv2 == 1:
             # Exponential
             return _create_exponential_ph(m1)
         else:

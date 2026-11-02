@@ -80,6 +80,7 @@ solver_nc = NC(model, options)
 pr = solver_nc.getProbAggr(stations[M-1])
 print(f'NC:   Pmarga = {pr}')
 
+# one SSA solver answers all four SSA queries below from a single simulated path
 solver_ssa = SSA(model, options)
 pr = solver_ssa.getProbAggr(stations[M-1])
 print(f'SSA:  Pmarga = {pr}')
@@ -95,7 +96,6 @@ solver_ctmc = CTMC(model, options)
 pr = solver_ctmc.getProb(stations[M-1])
 print(f'CTMC: Pmarg = {pr}')
 
-solver_ssa = SSA(model, options)
 pr = solver_ssa.getProb(stations[M-1])
 print(f'SSA:  Pmarg = {pr}')
 
@@ -110,7 +110,6 @@ solver_nc = NC(model, options)
 pr = solver_nc.getProbSysAggr()
 print(f'NC:   Pjointa = {pr}')
 
-solver_ssa = SSA(model, options)
 pr = solver_ssa.getProbSysAggr()
 print(f'SSA:  Pjointa = {pr}')
 
@@ -125,7 +124,6 @@ solver_ctmc = CTMC(model, options)
 pr = solver_ctmc.getProbSys()
 print(f'CTMC: Pjoint = {pr}')
 
-solver_ssa = SSA(model, options)
 pr = solver_ssa.getProbSys()
 print(f'SSA:  Pjoint = {pr}')
 

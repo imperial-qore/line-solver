@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 from .network_struct import NetworkStruct, NodeType
+from line_solver.api.io.errors import LineUnsupportedError, LineUnsupportedValueError
 
 
 @dataclass
@@ -35,6 +36,13 @@ class SnDeaggregateResult:
     X: np.ndarray
 
 
+def _demand_share(alpha_ik, st_ik, stchain_ic):
+    """Class k's share of chain c's demand at a station, alpha*ST/STchain; alpha when the chain has no time there."""
+    if stchain_ic > 0 and np.isfinite(st_ik):
+        return alpha_ik * st_ik / stchain_ic
+    return alpha_ik
+
+
 def sn_deaggregate_chain_results(
     sn: NetworkStruct,
     Lchain: np.ndarray,
@@ -52,7 +60,7 @@ def sn_deaggregate_chain_results(
     """
     Calculate class-based performance metrics from chain-level performance measures.
 
-    This function disaggregates chain-level performance metrics (queue lengths,
+    Disaggregates chain-level performance metrics (queue lengths,
     utilizations, response times, throughputs) to class-level metrics using
     the aggregation factors (alpha).
 
@@ -67,12 +75,9 @@ def sn_deaggregate_chain_results(
         Uchain: (M, C) Mean utilization per chain (optional)
         Rchain: (M, C) Mean response time per chain
         Tchain: (M, C) Mean throughput per chain
-        Cchain: (1, C) Mean system response time per chain. MATLAB
-            (sn_deaggregate_chain_results.m) rejects a non-empty Cchain and always
-            derives C from Little's law; callers therefore pass None/empty and C is
-            computed as njobs/X, matching MATLAB. A non-empty Cchain is accepted
-            here as an optional extension (disaggregated via alpha at the reference
-            station) but is never supplied on the standard solver paths.
+        Cchain: (1, C) Mean system response time per chain. Must be None or
+            empty, as in MATLAB: C is always derived from Little's law (njobs/X)
+            and a non-empty Cchain raises ValueError.
         Xchain: (1, C) Mean system throughput per chain
 
     Returns:
@@ -83,6 +88,9 @@ def sn_deaggregate_chain_results(
             - T: (M, K) throughputs
             - C: (1, K) system response times (Little's law: njobs/X)
             - X: (1, K) system throughputs
+
+    Raises:
+        ValueError: if a non-empty Cchain is supplied (as MATLAB errors).
     """
     # Compute ST from rates if not provided
     if ST is None or (hasattr(ST, 'size') and ST.size == 0):
@@ -94,10 +102,8 @@ def sn_deaggregate_chain_results(
         else:
             ST = np.zeros((sn.nstations, sn.nclasses))
 
-    # If Cchain is provided, disaggregate chain-level system response times to class level
-    has_Cchain = Cchain is not None and (hasattr(Cchain, 'size') and Cchain.size > 0)
-    if has_Cchain:
-        Cchain = np.atleast_2d(Cchain)
+    if Cchain is not None and (hasattr(Cchain, 'size') and Cchain.size > 0):
+        raise LineUnsupportedValueError('Cchain input to sn_deaggregate_chain_results not yet supported', error_id='LINE:unsupported:Argument')
 
     M = sn.nstations
     K = sn.nclasses
@@ -120,20 +126,6 @@ def sn_deaggregate_chain_results(
         nservers = np.ones((M, 1))
     nservers = nservers.flatten()
 
-    # see _kb/03-api-layer.md for rationale
-    zero_util_stations = set()
-    source_stations = set()
-    if sn.nodetype is not None and len(sn.nodetype) > 0:
-        stationToNode = sn.stationToNode if hasattr(sn, 'stationToNode') else np.arange(M)
-        for i in range(M):
-            node_idx = int(stationToNode[i]) if i < len(stationToNode) else i
-            if node_idx < len(sn.nodetype):
-                if sn.nodetype[node_idx] == NodeType.SOURCE:
-                    zero_util_stations.add(i)
-                    source_stations.add(i)
-                elif sn.nodetype[node_idx] == NodeType.SINK:
-                    zero_util_stations.add(i)
-
     # Get refstat
     refstat = sn.refstat
     if refstat is None or len(refstat) == 0:
@@ -144,103 +136,66 @@ def sn_deaggregate_chain_results(
     if Xchain.ndim == 1:
         Xchain = Xchain.reshape(1, -1)
 
-    # Process each chain
-    for c in range(sn.nchains):
-        if c not in sn.inchain:
-            continue
-        inchain = sn.inchain[c].flatten().astype(int)
+    has_Uchain = Uchain is not None and (hasattr(Uchain, 'size') and Uchain.size > 0)
+    has_Qchain = Qchain is not None and (hasattr(Qchain, 'size') and Qchain.size > 0)
 
-        # Check if chain is open
-        is_open_chain = np.isinf(np.sum(N[inchain]))
-
-        for k in inchain:
-            if k >= K:
+    # Process each chain; division by zero yields Inf/NaN which the final
+    # cleanup zeroes, as in MATLAB
+    with np.errstate(divide='ignore', invalid='ignore'):
+        for c in range(sn.nchains):
+            if c not in sn.inchain:
                 continue
+            inchain = sn.inchain[c].flatten().astype(int)
 
-            # Calculate system throughput X
-            if is_open_chain:
-                X[0, k] = Xchain[0, c] * Vsink[k] if k < len(Vsink) else 0.0
-            else:
-                # see _kb/03-api-layer.md for rationale
-                ref_station = refstat[k] if k < len(refstat) else 0
-                alpha_at_ref = alpha[ref_station, k] if ref_station < alpha.shape[0] and k < alpha.shape[1] else 0.0
-                if alpha_at_ref > 0:
-                    # see _kb/03-api-layer.md for rationale
-                    alpha_sum = sum(
-                        alpha[ref_station, kk] if kk < alpha.shape[1] else 0.0
-                        for kk in inchain
-                    )
-                    if alpha_sum > 0:
-                        X[0, k] = Xchain[0, c] * alpha_at_ref / alpha_sum
-                    else:
-                        X[0, k] = Xchain[0, c] * alpha_at_ref
+            # Check if chain is open
+            is_open_chain = np.isinf(np.sum(N[inchain]))
+
+            for k in inchain:
+                if k >= K:
+                    continue
+                ref_station = refstat[k]
+
+                # Calculate system throughput X
+                if is_open_chain:
+                    X[0, k] = Xchain[0, c] * Vsink[k] if k < len(Vsink) else 0.0
                 else:
-                    # Class doesn't visit its reference station (class switching case)
-                    # Use system throughput from chain directly
-                    X[0, k] = Xchain[0, c]
+                    X[0, k] = Xchain[0, c] * alpha[ref_station, k]
 
-            for i in range(M):
-                # Reference station for this class
-                ref_station = refstat[k] if k < len(refstat) else 0
-
-                # Calculate utilization U
-                # Source and Sink stations always have U=0
-                if i in zero_util_stations:
-                    U[i, k] = 0.0
-                else:
-                    Vchain_ref = Vchain[ref_station, c] if Vchain[ref_station, c] != 0 else 1.0
-
-                    if Uchain is None or (hasattr(Uchain, 'size') and Uchain.size == 0):
-                        # Compute U from ST and Xchain
+                for i in range(M):
+                    # Calculate utilization U
+                    if not has_Uchain:
                         if np.isinf(nservers[i]):
-                            U[i, k] = ST[i, k] * (Xchain[0, c] * Vchain[i, c] / Vchain_ref) * alpha[i, k]
+                            U[i, k] = ST[i, k] * (Xchain[0, c] * Vchain[i, c] / Vchain[ref_station, c]) * alpha[i, k]
                         else:
-                            U[i, k] = ST[i, k] * (Xchain[0, c] * Vchain[i, c] / Vchain_ref) * alpha[i, k] / nservers[i]
+                            U[i, k] = ST[i, k] * (Xchain[0, c] * Vchain[i, c] / Vchain[ref_station, c]) * alpha[i, k] / nservers[i]
                     else:
                         if np.isinf(nservers[i]):
-                            U[i, k] = ST[i, k] * (Xchain[0, c] * Vchain[i, c] / Vchain_ref) * alpha[i, k]
+                            U[i, k] = ST[i, k] * (Xchain[0, c] * Vchain[i, c] / Vchain[ref_station, c]) * alpha[i, k]
                         else:
-                            U[i, k] = Uchain[i, c] * alpha[i, k]
+                            # busy time splits by the class's share of the chain
+                            # DEMAND (alpha*ST/STchain), an identity (U = T*S/c);
+                            # alpha alone held only for equal service times
+                            U[i, k] = Uchain[i, c] * _demand_share(alpha[i, k], ST[i, k], STchain[i, c])
 
-                # see _kb/03-api-layer.md for rationale
-                if i in zero_util_stations:
-                    Q[i, k] = 0.0
-                    R[i, k] = 0.0
-                    # For Source stations, compute throughput from Tchain
-                    if i in source_stations and Lchain[i, c] > 0:
+                    if Lchain[i, c] > 0:
+                        if has_Qchain:
+                            # within a product-form chain the classes at a station
+                            # split the chain's jobs by demand, not by visits: a
+                            # 3-class re-entrant chain with service times 3:1.5:1
+                            # came back as three equal thirds (sn_deaggregate_chain_results.m)
+                            Q[i, k] = Qchain[i, c] * _demand_share(alpha[i, k], ST[i, k], STchain[i, c])
+                        else:
+                            Q[i, k] = (Rchain[i, c] * ST[i, k] / STchain[i, c] *
+                                       Xchain[0, c] * Vchain[i, c] / Vchain[ref_station, c] * alpha[i, k])
                         T[i, k] = Tchain[i, c] * alpha[i, k]
-                    else:
-                        T[i, k] = 0.0
-                elif Lchain[i, c] > 0:
-                    if Qchain is not None and (hasattr(Qchain, 'size') and Qchain.size > 0):
-                        Q[i, k] = Qchain[i, c] * alpha[i, k]
-                    else:
-                        STchain_val = STchain[i, c] if STchain[i, c] != 0 else 1.0
-                        Q[i, k] = (Rchain[i, c] * ST[i, k] / STchain_val *
-                                   Xchain[0, c] * Vchain[i, c] / Vchain_ref * alpha[i, k])
-
-                    T[i, k] = Tchain[i, c] * alpha[i, k]
-
-                    if T[i, k] != 0:
                         R[i, k] = Q[i, k] / T[i, k]
                     else:
+                        T[i, k] = 0.0
                         R[i, k] = 0.0
-                else:
-                    T[i, k] = 0.0
-                    R[i, k] = 0.0
-                    Q[i, k] = 0.0
+                        Q[i, k] = 0.0
 
-            # Calculate system response time C
-            if has_Cchain:
-                # Disaggregate chain-level C to class level using alpha at reference station
-                ref_station = refstat[k] if k < len(refstat) else 0
-                alpha_at_ref = alpha[ref_station, k] if ref_station < alpha.shape[0] and k < alpha.shape[1] else 0.0
-                C[0, k] = Cchain[0, c] * alpha_at_ref if alpha_at_ref > 0 else 0.0
-            elif X[0, k] != 0:
                 # Little's law: C = N / X
                 C[0, k] = N[k] / X[0, k]
-            else:
-                C[0, k] = 0.0
 
     # Final cleanup: take absolute values and remove non-finite values
     Q = np.abs(Q)

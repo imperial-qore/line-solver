@@ -66,7 +66,7 @@ def stage_aggregate(model, T, layer_factory):
 def _env_tput_sum(env, layer_factory, T):
     ln_factory = lambda m: SolverLN(m, layer_factory, timespan=[0, T],
                                     verbose=False)
-    s = SolverENV(env, ln_factory, {'iter_max': 10, 'iter_tol': 0.03, 'verbose': False})
+    s = SolverENV(env, ln_factory, {'iter_max': 30, 'iter_tol': 0.03, 'verbose': False})
     _, _, TN = s.avg()
     TN = np.atleast_2d(TN)
     return float(np.nansum(TN[np.isfinite(TN)]))
@@ -134,7 +134,7 @@ def env3_stage_ctmc(T):
     env.addTransition(1, 0, Exp(0.6))
     ctmc = lambda mm: SolverCTMC(mm, 'exact', verbose=False)
     ln_factory = lambda m: SolverLN(m, ctmc, timespan=[0, T], iter_max=6, verbose=False)
-    s = SolverENV(env, ln_factory, {'iter_max': 2, 'iter_tol': 0.1, 'verbose': False})
+    s = SolverENV(env, ln_factory, {'iter_max': 30, 'iter_tol': 0.1, 'verbose': False})
     _, _, TN = s.avg()
     TN = np.atleast_2d(TN)
     x_env = float(np.nansum(TN[np.isfinite(TN)]))

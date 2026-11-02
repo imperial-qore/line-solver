@@ -6,12 +6,16 @@ function [CNchain,XNchain] = getAvgSys(self,R,T)
 % Copyright (c) 2012-2026, Imperial College London
 % All rights reserved.
 
-sn = self.model.getStruct();
 if nargin < 3
     R = self.getAvgRespTHandles;
     T = self.getAvgTputHandles;
 end
 [~,~,RN,TN] = self.getAvg([],[],R,T,[],[]);
+% Read the struct only AFTER the solve: a Cache's hit/miss routing is set by
+% the analyzer (actualHitProb), and the struct taken before it carries NaN in
+% the cache rows of sn.rt, which made a fresh SSA(...).avgSysTable() report
+% SysRespT and SysTput as NaN on Tutorial 6.
+sn = self.model.getStruct();
 RN(sn.nodeToStation(find(sn.nodetype == NodeType.Join)), :) = 0;
 for f=find(sn.nodetype == NodeType.Fork)'
     % find join associated to fork f
@@ -84,7 +88,7 @@ for c=1:sn.nchains
             end
         else
             for k=inchain % for all classes within the chain (a class belongs to a single chain, the reference station must be identical for all classes within a chain )
-                alpha(i,k) = alpha(i,k) + sn.visits{c}(i,k)/sum(sn.visits{c}(sn.stationToStateful(sn.refstat(k)),completingclasses));
+                alpha(i,k) = alpha(i,k) + sn.visits{c}(sn.stationToStateful(i),k)/sum(sn.visits{c}(sn.stationToStateful(sn.refstat(k)),completingclasses));
             end
         end
     end
@@ -93,6 +97,9 @@ alpha(~isfinite(alpha))=0;
 %end
 
 % compute average chain metrics
+% sn.rt is indexed by stateful node: absorb the non-station ones (e.g. a Cache)
+% so that rows and columns below are station indexed like TN
+rtst = sn_rt_stations(sn);
 CNchain = zeros(1,sn.nchains);
 XNchain = zeros(1,sn.nchains);
 for c=1:sn.nchains
@@ -109,13 +116,13 @@ for c=1:sn.nchains
                 if any(intersect(find(sn.refclass), inchain))
                     for s=intersect(find(sn.refclass), inchain)
                         if ~isnan(TN(i,r))
-                            XNchain(c) = XNchain(c) + sn.rt((i-1)*sn.nclasses + r, (ref-1)*sn.nclasses + s )*TN(i,r);
+                            XNchain(c) = XNchain(c) + rtst((i-1)*sn.nclasses + r, (ref-1)*sn.nclasses + s )*TN(i,r);
                         end
                     end
                 else
                     for s=inchain(:)'
                         if ~isnan(TN(i,r))
-                            XNchain(c) = XNchain(c) + sn.rt((i-1)*sn.nclasses + r, (ref-1)*sn.nclasses + s )*TN(i,r);
+                            XNchain(c) = XNchain(c) + rtst((i-1)*sn.nclasses + r, (ref-1)*sn.nclasses + s )*TN(i,r);
                         end
                     end
                 end
@@ -127,7 +134,7 @@ for c=1:sn.nchains
     nJobsChain = sum(sn.njobs(find(sn.chains(c,:)))); %#ok<FNDSB>
     if isinf(nJobsChain)
         if length(inchain) ~= length(completingclasses)
-            line_error(mfilename,'Edge-based chain definition not yet supported for open queueing networks.');
+            line_error('LINE:unsupported:OpenClass', mfilename,'Edge-based chain definition not yet supported for open queueing networks.');
             %else
             % we use nan sum to disregard response at stations where
             % the class is not defined

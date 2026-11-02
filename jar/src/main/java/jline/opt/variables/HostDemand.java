@@ -14,7 +14,7 @@ import java.util.Map;
  * D is the mean service requirement the activity places on its processor; the
  * processor-layer service rate is mu = 1/D. This is the primary LQN tuning knob
  * (analogous to {@link ServiceRate} for a flat station). It exposes the hooks
- * the partial-sensitivity gradient path needs ({@link #sensKey},
+ * the partial-sensitivity gradient path needs ({@link #sensKeys},
  * {@link #sensMetricTargets}, {@link #rateJacobian}, {@link #decodeJacobian}).
  * Mirrors native-Python {@code HostDemand}.
  */
@@ -84,7 +84,8 @@ public class HostDemand extends LqnDecisionVariable {
     // ---- partial-sensitivity gradient hooks --------------------------------
 
     /**
-     * Row key {@code station||jobclass} in the per-layer sensitivity table. The
+     * Row key {@code station||jobclass} in the per-layer sensitivity table, in the
+     * 'srvn.cs' spelling ({@link #sensKeys} is what the caller reads). The
      * host-layer rows are (Layer=processor, Station=processor,
      * JobClass=activity); the sensitivity value is d(metric)/d(service rate).
      * Returns null if the activity is not deployed on a processor.
@@ -95,6 +96,31 @@ public class HostDemand extends LqnDecisionVariable {
             return null;
         }
         return proc + "||" + activity;
+    }
+
+    /**
+     * Candidate row keys of this variable, most specific first. The LN method
+     * decides how a host layer names its classes: 'srvn.cs' after the ACTIVITY,
+     * 'srvn.ph' (what the 'srvn' default resolves to on every model that admits
+     * it) collapses each caller into ONE phase-type class named after the TASK.
+     * Both spellings are returned so the gradient reads the table the solver
+     * actually produced. The task row is coarser (one row for every activity of
+     * the task), a further bias that 'fd'/'partial_plus_fd' correct. Mirrors
+     * native-Python {@code HostDemand.sensKeys} and C++ {@code sensitivity_keys}.
+     * Empty if the activity is not deployed on a processor.
+     */
+    public List<String> sensKeys(LayeredNetwork model) {
+        List<String> keys = new ArrayList<String>();
+        String proc = LqnAdapter.activityProcessorName(model, activity);
+        if (proc == null) {
+            return keys;
+        }
+        keys.add(proc + "||" + activity);
+        String task = LqnAdapter.activityTaskName(model, activity);
+        if (task != null && !task.equals(activity)) {
+            keys.add(proc + "||" + task);
+        }
+        return keys;
     }
 
     /**

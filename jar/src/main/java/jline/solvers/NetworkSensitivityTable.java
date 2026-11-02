@@ -180,7 +180,6 @@ public class NetworkSensitivityTable extends AvgTable {
     /**
      * Sets the job class names, one per row.
      *
-     * @param classNames the class names
      */
     public void setClassNames(List<String> classNames) {
         this.classNames = classNames;
@@ -196,7 +195,6 @@ public class NetworkSensitivityTable extends AvgTable {
     /**
      * Sets the station names, one per row.
      *
-     * @param stationNames the station names
      */
     public void setStationNames(List<String> stationNames) {
         this.stationNames = stationNames;
@@ -229,7 +227,6 @@ public class NetworkSensitivityTable extends AvgTable {
      * Returns the index of the row for a (station, class) pair, or -1 if absent. A
      * pair is absent when the class does not visit the station.
      *
-     * @param stationName the station name
      * @param className   the job class name
      * @return the row index, or -1
      */

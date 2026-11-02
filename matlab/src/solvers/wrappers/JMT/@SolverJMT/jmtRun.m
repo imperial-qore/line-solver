@@ -44,7 +44,7 @@ end
 
 image = jmtDockerImage(options);
 if isempty(image)
-    line_error(mfilename, ['SolverJMT requires a Java runtime and JMT.jar. No JVM was found ', ...
+    line_error('LINE:external:JMT', mfilename, ['SolverJMT requires a Java runtime and JMT.jar. No JVM was found ', ...
         'on the path, and Docker is not usable either. Install Java, or start a JMT REST ', ...
         'server and set options.rest_url.']);
 end
@@ -157,15 +157,9 @@ end
 function tf = jmtIsHeadless()
 % TF = JMTISHEADLESS()
 % True in an unattended MATLAB session (started with -batch), where input()
-% must not be reached. Guarded so it also works on releases without
-% batchStartupOptionUsed.
-tf = false;
-try
-    tf = batchStartupOptionUsed;
-catch
-    % Older MATLAB: no batchStartupOptionUsed; fall back to false and rely on
-    % input() returning '' for the non-interactive case.
-end
+% must not be reached. batchStartupOptionUsed exists since R2019a, below the
+% R2023b floor, so it needs no guard.
+tf = batchStartupOptionUsed;
 end
 
 
@@ -220,7 +214,7 @@ switch mode
     case 'mva'
         ext = 'jmva';
     otherwise
-        line_error(mfilename, sprintf('Unknown JMT analysis mode: %s', mode));
+        line_error('LINE:unsupported:Analysis', mfilename, sprintf('Unknown JMT analysis mode: %s', mode));
 end
 end
 

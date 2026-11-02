@@ -1,8 +1,8 @@
 function tranSysState = sampleSysAggr(self, numEvents)
 % TRANSYSSTATE = SAMPLESYSAGGR(NUMSAMPLES)
 
-if isfield(self.options,'lang') && strcmp(self.options.lang,'cpp')
-    tranSysState = CPPLINE.sysSamplePath(self.name, self.model, self.options, numEvents, true);
+[served, tranSysState] = LineBackend.serve(self, 'sampleSysAggr', numEvents);
+if served
     return
 end
 

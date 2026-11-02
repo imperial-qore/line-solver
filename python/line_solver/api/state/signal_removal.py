@@ -56,10 +56,7 @@ def is_catastrophe_signal(sn, job_class):
     st = getattr(sn, 'signaltype', None)
     if st is not None and job_class < len(st) and st[job_class] is not None:
         from ...lang.classes import SignalType
-        try:
-            return st[job_class] == SignalType.CATASTROPHE
-        except Exception:
-            return False
+        return st[job_class] == SignalType.CATASTROPHE
     return False
 
 

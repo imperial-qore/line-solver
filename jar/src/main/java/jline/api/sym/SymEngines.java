@@ -67,12 +67,13 @@ public class SymEngines {
      * Resolves an engine.
      *
      * @param requested "" or "auto" to search, a URL to use a specific service,
-     *                  "none" to disable the backend, or an image name to start
+     *                  "none"/"native" to disable the backend, or an image name to start
      * @return an engine, or null if no backend could be resolved
      */
     public static synchronized SymEngine resolve(String requested) {
         String req = requested == null ? "auto" : requested.trim();
-        if ("none".equalsIgnoreCase(req) || "off".equalsIgnoreCase(req)) {
+        // "native" is a documented value, not an image name
+        if ("none".equalsIgnoreCase(req) || "off".equalsIgnoreCase(req) || "native".equalsIgnoreCase(req)) {
             return null;
         }
         if (req.startsWith("http://") || req.startsWith("https://")) {

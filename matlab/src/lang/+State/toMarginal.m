@@ -5,7 +5,7 @@ function [ni, nir, sir, kir] = toMarginal(sn, ind, state_i, phasesz, phaseshift,
 %
 % @brief Extracts marginal job statistics from global state information for a specific node
 %
-% This function processes the global network state to compute marginal 
+% Processes the global network state to compute marginal 
 % distributions and job counts for a specific node, considering different
 % scheduling strategies, service phases, and node types.
 %

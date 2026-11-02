@@ -61,7 +61,7 @@ class M3aCompressor:
         """
         Compress an MMAP using hyper-exponential approximation.
 
-        This method approximates the MMAP using a mixture of hyperexponential
+        Approximates the MMAP using a mixture of hyperexponential
         distributions while preserving the first three moments.
 
         Args:

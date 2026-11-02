@@ -25,6 +25,7 @@ from ..options import SolverFLDOptions, FLDResult
 from ..utils.ratemult import fluid_interpcols
 from .closing import ClosingMethod
 from line_solver.api.sn import SchedStrategy, NodeType
+from line_solver.api.io.errors import LineUnsupportedError, LineUnsupportedValueError
 
 
 def tbi_partition(sn, options: SolverFLDOptions) -> List[List[int]]:
@@ -159,17 +160,17 @@ class TBIMethod(ClosingMethod):
 
     def _assert_closed(self):
         if not hasattr(self.sn, 'njobs') or self.sn.njobs is None:
-            raise ValueError("TBI method requires a closed network (njobs unset)")
+            raise LineUnsupportedValueError("TBI method requires a closed network (njobs unset)", error_id='LINE:unsupported:OpenClass')
         njobs = np.asarray(self.sn.njobs).flatten()
         if len(njobs) == 0 or not np.all(np.isfinite(njobs)):
-            raise ValueError("TBI method requires a closed network (open classes present)")
+            raise LineUnsupportedValueError("TBI method requires a closed network (open classes present)", error_id='LINE:unsupported:OpenClass')
 
     def _assert_no_cache(self):
         nodetype = getattr(self.sn, 'nodetype', None)
         if nodetype is not None:
             for nt in nodetype:
                 if nt == NodeType.CACHE:
-                    raise ValueError("TBI method does not support Cache nodes")
+                    raise LineUnsupportedValueError("TBI method does not support Cache nodes", error_id='LINE:unsupported:Cache')
 
     def _resolve_initial_state(self, M: int, K: int, phases: np.ndarray) -> np.ndarray:
         """Initial ODE state, using options.init_sol when supplied."""
@@ -194,9 +195,17 @@ class TBIMethod(ClosingMethod):
             M, K, Mu, Phi, phases, rt, enabled, q_indices, Kic)
         ndim = int(np.sum(Kic))
 
-        def rates_h(x):
-            return self._ode_rates_closing(
-                x, M, K, enabled, q_indices, Kic, nservers, w, sched, rateBase, eventIdx)
+        # the drift with its station dispatch resolved once, bit-identical to
+        # _ode_rates_closing (see ClosingMethod._rate_factors_fn)
+        _factors = self._rate_factors_fn(
+            M, K, enabled, q_indices, Kic, nservers, w, sched, None, None, None)
+        if _factors is not None:
+            def rates_h(x):
+                return _factors(x)[eventIdx] * rateBase
+        else:
+            def rates_h(x):
+                return self._ode_rates_closing(
+                    x, M, K, enabled, q_indices, Kic, nservers, w, sched, rateBase, eventIdx)
 
         # see _kb/06-solver-catalog.md (Fluid: method='tbi') for the cell
         # partitioning / restricted-jump-matrix rationale

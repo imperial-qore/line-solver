@@ -167,7 +167,7 @@ LinearizerResult<T> pfqn_linearizermx(const std::vector<T>& lambda, const Matrix
         const T slack = one - Ut[i];
         // saturated-station rationale: see _kb/03-api-layer.md (cpp port notes: pfqn)
         if (!(slack > zero))
-            throw NumericError(
+            throw NumericError(ErrorKind{"Instability"},
                 "pfqn_linearizermx: open-class traffic saturates a station, the closed-class "
                 "demand correction 1/(1 - U_open) is not positive");
         for (std::size_t k = 0; k < Rc; ++k) Dc(i, k) = L(i, closedC[k]) / slack;

@@ -34,11 +34,13 @@ public final class Q_DT_PH_PH_1 {
      */
     public static DTQueueResult qDtPhPh1(Matrix alpha, Matrix T, Matrix beta, Matrix S,
                                          MAPMAP1Options options) {
+        Q_ParsePara.dtPh(alpha, "alpha", T, "T");
+        Q_ParsePara.dtPh(beta, "beta", S, "S");
         Matrix C0 = T.copy();
         Matrix C1 = absorptionBlock(T, alpha);
         Matrix D0 = S.copy();
         Matrix D1 = absorptionBlock(S, beta);
-        return Q_DT_MAP_MAP_1.qDtMapMap1(C0, C1, D0, D1, options);
+        return Q_DT_MAP_MAP_1.qDtMapMap1(C0, C1, D0, D1, options, false);
     }
 
     /** Builds {@code (e - A*e) * alpha}, the event block of the renewal DMAP. */

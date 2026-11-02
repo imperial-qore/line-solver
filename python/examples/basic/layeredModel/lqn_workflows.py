@@ -15,12 +15,12 @@ E1 = Entry(model, 'Entry').on(T1)
 
 # Layer 2 - Service task
 P2 = Processor(model, 'P2', GlobalConstants.MaxInt, SchedStrategy.INF)
-T2 = Task(model, 'T2', 1, SchedStrategy.INF).on(P2).set_think_time(Immediate())
+T2 = Task(model, 'T2', GlobalConstants.MaxInt, SchedStrategy.INF).on(P2).set_think_time(Immediate())
 E2 = Entry(model, 'E2').on(T2)
 
 # Layer 3 - Backend task
 P3 = Processor(model, 'P3', 5, SchedStrategy.PS)
-T3 = Task(model, 'T3', 20, SchedStrategy.INF).on(P3)
+T3 = Task(model, 'T3', GlobalConstants.MaxInt, SchedStrategy.INF).on(P3)
 T3.set_think_time(Exp.fit_mean(10))
 E3 = Entry(model, 'E1').on(T3)  # Note: Entry named 'E1' in original
 
@@ -60,11 +60,15 @@ T3.add_precedence(ActivityPrecedence.OrJoin([C2, C3, C4], C5))
 # %%
 # Solve with different solvers
 
+# T3 is not a reference task yet has a think time, which lqns cannot express: LQNS refuses the model
 if LQNS.isAvailable():
-    solver_lqns = LQNS(model)
-    avg_table_lqns = solver_lqns.avg_table()
-    print('\nLQNS Results:')
-    print(avg_table_lqns)
+    try:
+        solver_lqns = LQNS(model)
+        avg_table_lqns = solver_lqns.avg_table()
+        print('\nLQNS Results:')
+        print(avg_table_lqns)
+    except LineUnsupportedError as e:
+        print('\nLQNS Results: not available.', e)
 # %%
 solver_ln = LN(model)
 avg_table_ln = solver_ln.avg_table()

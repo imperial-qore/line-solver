@@ -67,7 +67,7 @@ Map<T> map2_fit_form(const T& r1, const T& h2, const T& h3, const T& b, const T&
     const T two = num_traits<T>::from_int(2);
     const T one = num_traits<T>::from_int(1);
     const T den = (one - a) * (two * h2 + b - c) + two * c;
-    if (den == num_traits<T>::from_int(0)) throw NumericError("map2_fit: degenerate canonical form");
+    if (den == num_traits<T>::from_int(0)) throw NumericError(ErrorKind{"Degenerate"}, "map2_fit: degenerate canonical form");
     const T d1 = ((one - a) * (two * h2 * g2 + b - c) + g2 * (b + c) - (b - c)) / den;
     const T d2 = ((g2 - one) * (b - c)) / den;
     const T s = one / (two * r1 * h3);
@@ -93,7 +93,7 @@ Map<T> map2_fit_hyper_diag(const T& r1, const T& h2, const T& h3, const T& b, co
     const T one = num_traits<T>::from_int(1);
     const T two = num_traits<T>::from_int(2);
     const T four = num_traits<T>::from_int(4);
-    if (c == num_traits<T>::from_int(0)) throw NumericError("map2_fit: zero discriminant root");
+    if (c == num_traits<T>::from_int(0)) throw NumericError(ErrorKind{"Infeasible"}, "map2_fit: zero discriminant root");
     const T u = two * h2 + b - c;
     const T v = two * h2 + b + c;
     const T s0 = one / (two * r1 * h3);
@@ -185,7 +185,7 @@ Map2FitResult<T> map2_fit(const T& e1, const T& e2, const T& e3_in, const T& g2)
     const T h3 = (r3 * r1 - r2 * r2) / pw(r1, 4);
     const T b = h3 + h2 * h2 - h2;
     const T crad = b * b + num_traits<T>::from_int(4) * pw(h2, 3);
-    if (crad < zero) throw NumericError("map2_fit: negative discriminant b^2 + 4 h2^3");
+    if (crad < zero) throw NumericError(ErrorKind{"Infeasible"}, "map2_fit: negative discriminant b^2 + 4 h2^3");
     const T c = num_sqrt(crad);
 
     if (r1 <= zero) {

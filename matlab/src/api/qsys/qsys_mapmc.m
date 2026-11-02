@@ -28,7 +28,7 @@ parse(p, varargin{:});
 maxNumComp = p.Results.maxNumComp;
 
 % Call Q-MAM solver
-[ql, wait_alpha, Smat] = Q_CT_MAP_M_C(D0, D1, mu, c, 'MaxNumComp', maxNumComp);
+[ql, wait_alpha, Smat, meanQ] = Q_CT_MAP_M_C(D0, D1, mu, c, 'MaxNumComp', maxNumComp);
 
 % Compute arrival rate from MAP
 theta = ctmc_solve(D0 + D1);
@@ -37,22 +37,10 @@ lambda = sum(theta * D1);
 % Compute utilization
 rho = lambda / (mu * c);
 
-% Compute mean queue length from distribution
-meanQL = 0;
-for i = 1:length(ql)
-    meanQL = meanQL + (i - 1) * ql(i);
-end
-
-% Compute mean waiting time from PH representation. Q_CT_MAP_M_C already
-% restricts (wait_alpha,Smat) to the support of the arrival-epoch vector, and
-% wait_alpha is DEFECTIVE by design: its deficit 1-sum(wait_alpha) is the atom
-% at zero, i.e. the probability of finding a free server. E[W] = alpha(-T)^-1 e
-% carries that atom correctly, so no further row selection is admissible here.
-if ~isempty(wait_alpha) && ~isempty(Smat)
-    meanWT = wait_alpha(:).' * ((-Smat) \ ones(size(Smat, 1), 1));
-else
-    meanWT = 0;
-end
+% Mean queue length and waiting time in closed form: ql is truncated at maxNumComp, and the
+% waiting-time PH stops its fixed point at a 1e-10 step, both far off at high load
+meanQL = meanQ.L;
+meanWT = meanQ.Lq / lambda;
 
 % Mean service time
 meanService = 1.0 / mu;

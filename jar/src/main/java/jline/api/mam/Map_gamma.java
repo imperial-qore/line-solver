@@ -216,7 +216,6 @@ public final class Map_gamma {
     /**
      * Returns the median of the given values. The array is sorted in place.
      *
-     * @param values the values
      * @return their median
      */
     private static double median(double[] values) {

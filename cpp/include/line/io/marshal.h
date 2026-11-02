@@ -52,7 +52,7 @@ namespace io {
 template <class T, class S>
 Matrix<T> from_column_major(const S* data, std::size_t rows, std::size_t cols) {
     if (rows > 0 && cols > 0 && data == nullptr)
-        throw InputError("from_column_major: null buffer with nonzero dimensions");
+        throw InputError(ErrorKind{"Argument"}, "from_column_major: null buffer with nonzero dimensions");
     Matrix<T> m(rows, cols);
     for (std::size_t j = 0; j < cols; ++j)
         for (std::size_t i = 0; i < rows; ++i)
@@ -64,7 +64,7 @@ Matrix<T> from_column_major(const S* data, std::size_t rows, std::size_t cols) {
 template <class T, class S>
 Matrix<T> from_row_major(const S* data, std::size_t rows, std::size_t cols) {
     if (rows > 0 && cols > 0 && data == nullptr)
-        throw InputError("from_row_major: null buffer with nonzero dimensions");
+        throw InputError(ErrorKind{"Argument"}, "from_row_major: null buffer with nonzero dimensions");
     Matrix<T> m(rows, cols);
     for (std::size_t i = 0; i < rows; ++i)
         for (std::size_t j = 0; j < cols; ++j)
@@ -75,7 +75,7 @@ Matrix<T> from_row_major(const S* data, std::size_t rows, std::size_t cols) {
 /** Write a Matrix into a column-major host buffer, as doubles. */
 template <class T>
 void to_column_major(const Matrix<T>& m, double* out) {
-    if (!m.empty() && out == nullptr) throw InputError("to_column_major: null destination");
+    if (!m.empty() && out == nullptr) throw InputError(ErrorKind{"Argument"}, "to_column_major: null destination");
     for (std::size_t j = 0; j < m.cols(); ++j)
         for (std::size_t i = 0; i < m.rows(); ++i)
             out[j * m.rows() + i] = num_traits<T>::to_double(m(i, j));
@@ -84,7 +84,7 @@ void to_column_major(const Matrix<T>& m, double* out) {
 /** Write a vector into a host buffer, as doubles. */
 template <class T>
 void to_host(const std::vector<T>& v, double* out) {
-    if (!v.empty() && out == nullptr) throw InputError("to_host: null destination");
+    if (!v.empty() && out == nullptr) throw InputError(ErrorKind{"Argument"}, "to_host: null destination");
     for (std::size_t i = 0; i < v.size(); ++i) out[i] = num_traits<T>::to_double(v[i]);
 }
 

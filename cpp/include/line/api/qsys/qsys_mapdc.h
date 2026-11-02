@@ -90,28 +90,23 @@
  * terminate in a finite number of field operations. Steps 2 and 4 are finite
  * exact matrix algebra and add no error of their own.
  *
- * REFERENCE DEFECTS.
- *  - FIXED IN MATLAB, and this port matches the fixed behaviour.
- *    qsys_mapdc.m used to return meanWaitingTime as a one-point left-rectangle
- *    quadrature of the Q-MAM waiting-time survival function (numSteps
- *    defaulting to 1). On the M/D/1 instance D0 = [-2], D1 = [2], s = 1/3 it
- *    returned 0.4444444443 against the exact Pollaczek-Khinchin value 1/3, an
- *    error of +33%. It now uses Little's law, meanQueueLength/lambda - s. This
- *    port reproduces the FIXED behaviour and is asserted against 1/3, never
- *    against the superseded number.
- *  - STILL OPEN. qsys_mapdc.m computes the utilization as rho = lambda s / c
- *    and returns the Q-MAM queue-length vector unchanged, so meanQueueLength is
- *    the mean number in SYSTEM; the Little's law line is consistent with that
- *    reading. No defect is claimed here, but note that the field is documented
- *    as "Mean number of customers in system" while the inline comment on the
- *    Q-MAM output says "ql(i) = Prob[(i-1) customers in the queue]". The two
- *    readings differ by rho c, and only the system reading makes
- *    meanWaitingTime non-negative at high load, so the system reading is the
- *    one implemented on both sides.
+ * meanWaitingTime is Little's law, meanQueueLength/lambda - s, as in MATLAB;
+ * the test asserts the M/D/1 instance D0 = [-2], D1 = [2], s = 1/3 against the
+ * Pollaczek-Khinchin value 1/3. Do not return to a one-point quadrature of the
+ * Q-MAM waiting-time survival function, which gives 0.444 there (+33%).
+ *
+ * meanQueueLength is the mean number in SYSTEM: qsys_mapdc.m computes
+ * rho = lambda s / c and returns the Q-MAM queue-length vector unchanged. The
+ * .m header documents the field as "Mean number of customers in system" while
+ * the inline comment on the Q-MAM output says "ql(i) = Prob[(i-1) customers in
+ * the queue]". The two readings differ by rho c, and only the system reading
+ * makes meanWaitingTime non-negative at high load, so it is the one implemented
+ * on both sides.
  */
 
 #include <cmath>
 #include <cstddef>
+#include <string>
 #include <vector>
 
 #include "line/api/mam/map_moment.h"
@@ -135,6 +130,13 @@ struct MapDcResult {
     T meanSojournTime;               ///< W = Wq + s = E[N]/lambda
     T utilization;                   ///< rho = lambda s / c, per server
     std::vector<T> queueLengthDist;  ///< P(N = n), n = 0, 1, ...
+    /**
+     * Waiting time CDF at the points {0, s/numSteps, 2 s/numSteps, ...}, the
+     * reference's Q-MAM `w` output (Q_CT_MAP_D_C), laid out as MATLAB's
+     * reshape(w, 1, []) of its numSteps x nw table.
+     */
+    std::vector<T> waitingTimeDist;
+    std::string analyzer;            ///< the reference's 'Q-MAM:MAP/D/c'
 };
 
 /**
@@ -148,11 +150,13 @@ struct MapDcResult {
  * @param max_levels   cap on the number of super-levels generated
  * @param tol          tolerance on the counting-mass truncation, on the G
  *                     iteration and on the level-tail truncation
+ * @param num_steps    the reference's numSteps: waitingTimeDist is evaluated
+ *                     at {0, s/numSteps, 2 s/numSteps, ...} (default 1)
  */
 template <class T>
 MapDcResult<T> qsys_mapdc(const mam::Map<T>& arrival, const T& s, unsigned c,
                           std::size_t dist_size, unsigned max_arrivals, std::size_t max_levels,
-                          const T& tol) {
+                          const T& tol, std::size_t num_steps) {
     static_assert(num_traits<T>::has_transcendental,
                   "qsys_mapdc requires transcendental arithmetic");
     const T zero = num_traits<T>::from_int(0), one = num_traits<T>::from_int(1);
@@ -308,7 +312,30 @@ MapDcResult<T> qsys_mapdc(const mam::Map<T>& arrival, const T& s, unsigned c,
     const T wq = r.meanSojournTime - s;
     r.meanWaitingTime = (wq > zero) ? wq : zero;
     r.utilization = rho;
+
+    // ---- waitingTimeDist: the reference's Q-MAM w from the lattice chain's
+    // stationary law, level n = L c + u, phase j, read off the super-levels.
+    {
+        std::vector<std::vector<T>> pi(x.size() * cs, std::vector<T>(m, zero));
+        for (std::size_t lvl = 0; lvl < x.size(); ++lvl)
+            for (std::size_t u = 0; u < cs; ++u)
+                for (std::size_t j = 0; j < m; ++j) pi[lvl * cs + u][j] = x[lvl][u * m + j];
+        const std::vector<T> thetaA = mam::map_prob(arrival);
+        r.waitingTimeDist = detail::mapd_waiting_time(pi, m, cs, D0, D1, s,
+                                                      num_steps == 0 ? 1 : num_steps, thetaA,
+                                                      max_arrivals, tol);
+    }
+    r.analyzer = "Q-MAM:MAP/D/" + std::to_string(c);
     return r;
+}
+
+/** qsys_mapdc with the reference's numSteps = 1. */
+template <class T>
+MapDcResult<T> qsys_mapdc(const mam::Map<T>& arrival, const T& s, unsigned c,
+                          std::size_t dist_size, unsigned max_arrivals, std::size_t max_levels,
+                          const T& tol) {
+    return qsys_mapdc(arrival, s, c, dist_size, max_arrivals, max_levels, tol,
+                      static_cast<std::size_t>(1));
 }
 
 /**

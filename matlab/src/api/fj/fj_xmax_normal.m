@@ -100,7 +100,7 @@ switch lower(method)
         Xmax = mu + sigma * GK;
 
     otherwise
-        line_error(mfilename, 'Unknown method: %s. Valid: johnson, arnold, corrected.', method);
+        line_error('LINE:unsupported:Method', mfilename, 'Unknown method: %s. Valid: johnson, arnold, corrected.', method);
 end
 
 % Compute variance if requested

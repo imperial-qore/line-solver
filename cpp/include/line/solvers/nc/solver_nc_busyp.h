@@ -66,7 +66,7 @@ std::vector<double> solver_nc_busyp(const qn::NetworkStruct<T>& sn,
                                     const std::vector<std::size_t>& subnet,
                                     const std::vector<std::size_t>& orders) {
     if (sn.nchains > 1)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"MultiClass"},
             "solver_nc_busyp: the busy period of a subnetwork is defined for "
             "single-chain models only; Section 5 of Daduna (1988) sketches the "
             "multichain extension, which is not implemented");

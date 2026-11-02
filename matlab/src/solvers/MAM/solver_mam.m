@@ -50,7 +50,7 @@ for ist=1:sn.nstations
         case {SchedStrategy.FCFS, SchedStrategy.HOL, SchedStrategy.FCFSPRPRIO, SchedStrategy.PS}
             % no-op
         otherwise
-            line_error(mfilename, sprintf(['The dec.mmap method does not support the %s ' ...
+            line_error('LINE:unsupported:Scheduling', mfilename, sprintf(['The dec.mmap method does not support the %s ' ...
                 'scheduling strategy at station %d: the departure-process fixed point is ' ...
                 'built for EXT, FCFS, HOL, FCFSPRPRIO and PS stations only. Use the ' ...
                 'dec.source method.'], SchedStrategy.toText(sn.sched(ist)), ist));
@@ -93,7 +93,7 @@ if all(isinf(sn.njobs)) % is open
         line_printf('\nMAM parametric decomposition completed in %d iterations.',totiter);
     end
 else
-    line_error(mfilename, ['The dec.mmap method supports open models only: the ' ...
+    line_error('LINE:unsupported:ClosedClass', mfilename, ['The dec.mmap method supports open models only: the ' ...
         'departure-process fixed point iterates on arrival streams that a closed ' ...
         'population does not have. Use the dec.source method, or method ''default'', ' ...
         'which routes a closed model to an analyzer that solves it.']);
@@ -218,7 +218,11 @@ runtime = toc(Tstart);
                                         DEP{ist,r} = qbd_depproc_etaqa_ps(A, S, etaqa_n);
                                 end
                                 DEP{ist,r} = map_normalize(DEP{ist,r});
-                            catch
+                            catch ME
+                                % refusals are id-less error() (third-party QBD) or LINE:*; any other id is a fault
+                                if ~isempty(ME.identifier) && ~startsWith(ME.identifier, 'LINE:')
+                                    rethrow(ME);
+                                end
                                 % fall back to scaled service on ETAQA failure
                                 DEP{ist,r} = PH{ist}{r};
                             end

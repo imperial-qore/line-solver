@@ -13,9 +13,11 @@ import jline.lang.nodeparam.CacheNodeParam;
 import jline.lang.nodes.Cache;
 import jline.solvers.SolverOptions;
 import jline.solvers.SolverResult;
+import jline.util.SerialCopy;
 import jline.util.matrix.Matrix;
 import jline.api.sn.SnRefreshVisits;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -62,7 +64,15 @@ public class Da_cacheqn_retrieval {
         public int it;
     }
 
-    public static Result da_cacheqn_retrieval(NetworkStruct sn, NetSolve netfun, SolverOptions options) {
+    public static Result da_cacheqn_retrieval(NetworkStruct snIn, NetSolve netfun, SolverOptions options) {
+        // MATLAB passes sn by value: the relabelled Cache, the coalescing lldscaling and the rewired
+        // routing below must not leak into the caller's struct, which the solver keeps for its tables.
+        final NetworkStruct sn;
+        try {
+            sn = SerialCopy.deepCopy(snIn);
+        } catch (IOException | ClassNotFoundException e) {
+            throw new RuntimeException("da_cacheqn_retrieval could not copy the NetworkStruct.", e);
+        }
         final int I = sn.nnodes;
         final int K = sn.nclasses;
 
@@ -75,8 +85,11 @@ public class Da_cacheqn_retrieval {
         }
 
         int ciTmp = -1;
-        for (int i = 0; i < I; i++) if (sn.nodetype.get(i) == NodeType.Cache) { ciTmp = i; break; }
-        if (ciTmp < 0) throw new RuntimeException("da_cacheqn_retrieval requires exactly one Cache node.");
+        int ncaches = 0;
+        for (int i = 0; i < I; i++) {
+            if (sn.nodetype.get(i) == NodeType.Cache) { if (ciTmp < 0) ciTmp = i; ncaches++; }
+        }
+        if (ncaches != 1) throw new RuntimeException("da_cacheqn_retrieval requires exactly one Cache node.");
         final int ci = ciTmp;
         final CacheNodeParam ch = (CacheNodeParam) sn.nodeparam.get(sn.nodes.get(ci));
 

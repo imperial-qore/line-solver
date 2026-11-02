@@ -461,7 +461,7 @@ inline std::string fetch_https(const std::string& url, int timeout_ms) {
     } else {
         const std::string wget = which_on_path("wget");
         if (wget.empty())
-            throw UnsupportedError("WfCommonsLoader: " + url + " is https, which this port fetches with curl or "
+            throw UnsupportedError(ErrorKind{"Download"}, "WfCommonsLoader: " + url + " is https, which this port fetches with curl or "
                                    "wget, and neither is on PATH. Install one, or download the file and read it "
                                    "with wfcommons_load");
         argv = {wget, "-q", "--https-only", "--tries=1", "-O", dest};

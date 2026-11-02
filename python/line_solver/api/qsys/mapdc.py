@@ -123,8 +123,8 @@ def qsys_mapdc(
         prob_cum = np.min(np.sum(Ptot, axis=1))
         k += 1
 
-    # Build A matrix: A = [P0s Ps{1} Ps{2} ... ]
-    num_blocks = 1 + len(Ps)
+    # Build A matrix: A = [P0s Ps{1} Ps{2} ... ] (MATLAB: zeros(m, max(c+1,k)*m))
+    num_blocks = max(c + 1, 1 + len(Ps))
     A = np.zeros((m, m * num_blocks))
     A[:, :m] = P0s
     for i, Psk in enumerate(Ps):
@@ -133,8 +133,8 @@ def qsys_mapdc(
     # Compute G using NSF-GHT algorithm
     G = _nsf_ght(A, c, max_num_it=10000, verbose=verbose)
 
-    # Compute stationary distribution pi
-    pi = _nsf_pi(A, G, c, max_num_comp=max_num_comp, verbose=verbose)
+    # Compute stationary distribution pi (Q-MAM NSF_pi -> MG1_pi Ramaswami recursion)
+    pi = _nsf_pi(None, A, G, max_num_comp=max_num_comp, verbose=verbose)
 
     # Queue length distribution
     num_levels = pi.shape[0] // m
@@ -161,6 +161,61 @@ def qsys_mapdc(
         i += 1
 
     w = np.array(w)
+
+    # Waiting time distribution at t = {tau, s+tau, 2s+tau, ...}, tau = step*s/numSteps
+    # for step = 1,...,numSteps-1 (Q_CT_MAP_D_C.m, NumSteps option)
+    num_steps = int(np.floor(num_steps))
+    if num_steps > 1:
+        w_rows = [w]
+        n_w = len(w)
+        num_blocks_pi = len(pi) // m
+        for step in range(1, num_steps):
+            tau = step * s / num_steps
+            h_tau = _compute_poisson_terms(lam * tau, epsilon)
+            Pterms_tau = len(h_tau)
+            Kold = [np.linalg.matrix_power(P0, j) for j in range(Pterms_tau)]
+            P0tau = linalg.expm(D0 * tau)
+            Ptot_tau = P0tau.copy()
+            Ptau = []
+            k = 1
+            prob_cum = np.min(np.sum(Ptot_tau, axis=1))
+            while prob_cum < 1 - epsilon:
+                K = [P1 @ Kold[0]]
+                htemp = _poisson_pdf(k, lam * tau) if k > Pterms_tau else h_tau[k - 1]
+                Ptauk = htemp * K[0]
+                for j in range(1, Pterms_tau):
+                    K.append(P0 @ K[j - 1] + P1 @ Kold[j])
+                    htemp = htemp * lam * tau / (k + j)
+                    Ptauk = Ptauk + htemp * K[j]
+                Ptau.append(Ptauk)
+                Ptot_tau = Ptot_tau + Ptauk
+                Kold = K
+                prob_cum = np.min(np.sum(Ptot_tau, axis=1))
+                k += 1
+            Kmax = len(Ptau)
+            # vectors g (h in Neuts)
+            sum_pi = pi[:m].copy()
+            transP0tau = P0tau.T
+            g = np.zeros((num_blocks_pi, m))
+            g[0, :] = np.linalg.solve(transP0tau, sum_pi)
+            i = 2
+            while np.sum(g[i - 2, :]) < wt_accum and i <= num_blocks_pi:
+                sum_pi = sum_pi + pi[(i - 1) * m:i * m]
+                Kstart = max(0, i - 1 - Kmax)
+                sumG = g[Kstart, :] @ Ptau[i - 2 - Kstart]
+                for kk in range(Kstart + 2, i):
+                    sumG = sumG + g[kk - 1, :] @ Ptau[i - kk - 1]
+                g[i - 1, :] = np.linalg.solve(transP0tau, sum_pi - sumG)
+                i += 1
+            g[i - 1:num_blocks_pi, :] = np.ones((num_blocks_pi - i + 1, 1)) * theta.reshape(1, -1)
+            wt = np.zeros(n_w)
+            wt[-1] = 1.0
+            wt[0] = np.sum(g[c - 1, :])
+            for i in range(2, n_w):
+                wt[i - 1] = np.sum(g[i * c - 1, :])
+            w_rows.append(wt)
+        # MATLAB reshape(w,1,[]) is column-major: interleave the sub-step points
+        w = np.vstack(w_rows).flatten(order='F')
 
     # Utilization
     rho = lambda_arr * s / c
@@ -310,100 +365,218 @@ def _nsf_ght(
     return G
 
 
-def _nsf_pi(
+def _stat(A: np.ndarray) -> np.ndarray:
+    """Stationary vector of a stochastic matrix (Q-MAM stat.m: K = [0 ... 0 1] / [A-I, e])."""
+    A = np.asarray(A, dtype=np.float64)
+    S = A.shape[0]
+    Bm = np.hstack([A - np.eye(S), np.ones((S, 1))])
+    y = np.zeros(S + 1)
+    y[-1] = 1.0
+    # K = y / Bm  <=>  K @ Bm = y  <=>  Bm.T @ K.T = y.T (least squares, Bm is S x (S+1))
+    K, _, _, _ = np.linalg.lstsq(Bm.T, y, rcond=None)
+    return K
+
+
+def _mg1_pi(
+    B,
     A: np.ndarray,
     G: np.ndarray,
-    N: int,
-    max_num_comp: int = 1000,
-    verbose: int = 0
+    max_num_comp: float = 500,
+    verbose: int = 0,
+    boundary=None,
+    input_pi_zero=None
 ) -> np.ndarray:
     """
-    Compute stationary distribution of NSF Markov chain.
+    Stationary vector of an M/G/1-type Markov chain (port of Q-MAM MG1_pi.m,
+    stable Ramaswami formula).
 
     Args:
-        A: Block matrix [A0 A1 ... A_max]
-        G: G matrix from NSF-GHT
-        N: Skip factor
-        max_num_comp: Maximum components
-        verbose: Verbosity level
+        B: Boundary blocks [B0 B1 ... Bbmax] or None (then Bij = Aj).
+        A: Blocks [A0 A1 ... Aamax] (m x m*(amax+1)).
+        G: Minimal nonnegative solution of G = A0 + A1 G + A2 G^2 + ...
+        max_num_comp: Maximum number of components (default 500).
+        verbose: Print accumulated mass every `verbose` steps (default 0).
+        boundary: Optional C0 matrix for a more general boundary.
+        input_pi_zero: Optional first component pi_0 of the stationary vector.
 
     Returns:
-        Stationary distribution vector
+        Row vector [pi_0 pi_1 pi_2 ...].
     """
+    A = np.array(A, dtype=np.float64, copy=True)
+    G = np.asarray(G, dtype=np.float64)
+    m = A.shape[0]
+    dega = A.shape[1] // m - 1
+
+    if B is None or np.size(B) == 0:
+        B = None
+        mb = m
+        degb = dega
+        if boundary is not None:
+            B = A.copy()
+    else:
+        B = np.array(B, dtype=np.float64, copy=True)
+        mb = B.shape[0]
+        if (B.shape[1] - mb) % m != 0:
+            raise ValueError('Matrix B has an incorrect number of columns')
+        degb = (B.shape[1] - mb) // m
+
+    if boundary is None and mb != m:
+        raise ValueError('The Boundary option must be used as dimension of B0 is not identical to A0')
+    if boundary is not None:
+        boundary = np.asarray(boundary, dtype=np.float64)
+        if boundary.shape[0] != m or boundary.shape[1] != mb:
+            raise ValueError('The Boundary parameter value has an incorrect dimension')
+
+    # theta, beta, sum_v>=0 Av and sum_v>=k Av G^(v-1) (stored in A)
+    sumA = A[:, dega * m:].copy()
+    beta = np.sum(sumA, axis=1)
+    for i in range(dega - 1, 0, -1):
+        sumA = sumA + A[:, i * m:(i + 1) * m]
+        A[:, i * m:(i + 1) * m] = A[:, i * m:(i + 1) * m] + A[:, (i + 1) * m:(i + 2) * m] @ G
+        beta = beta + np.sum(sumA, axis=1)
+    sumA = sumA + A[:, :m]
+    theta = _stat(sumA)
+    drift = float(theta @ beta)
+
+    if drift >= 1:
+        raise ValueError('The Markov chain characterized by A is not positive recurrent')
+
+    def _reduce_B(B):
+        sumBB0 = B[:, mb + (degb - 1) * m:].copy()
+        Bbeta = np.zeros(mb)
+        for i in range(degb - 1, 0, -1):
+            Bbeta = Bbeta + np.sum(sumBB0, axis=1)
+            sumBB0 = sumBB0 + B[:, mb + (i - 1) * m:mb + i * m]
+            B[:, mb + (i - 1) * m:mb + i * m] = (B[:, mb + (i - 1) * m:mb + i * m]
+                                                 + B[:, mb + i * m:mb + (i + 1) * m] @ G)
+        return sumBB0, Bbeta
+
+    if input_pi_zero is None:
+        g = _stat(G)
+        if B is None:
+            pi0 = (1 - drift) * g
+        else:
+            sumBB0, Bbeta = _reduce_B(B)
+            if boundary is None:
+                Kmat = B[:, :mb] + B[:, mb:mb + m] @ G
+            else:
+                L = np.linalg.solve(np.eye(m) - A[:, m:2 * m], boundary)
+                Kmat = B[:, :mb] + B[:, mb:mb + m] @ L
+            kappa = _stat(Kmat)
+            temp = np.linalg.solve(np.eye(m) - sumA - np.outer(np.ones(m) - beta, g), np.ones(m))
+            psi1 = (np.eye(m) - A[:, :m] - A[:, m:2 * m]) @ temp + np.sum(A[:, :m], axis=1) / (1 - drift)
+            psi2 = np.ones(mb) + (sumBB0 - B[:, mb:mb + m]) @ temp + Bbeta / (1 - drift)
+            tildekappa1 = psi2 + B[:, mb:mb + m] @ np.linalg.solve(np.eye(m) - A[:, m:2 * m], psi1)
+            pi0 = kappa / float(kappa @ tildekappa1)
+    else:
+        if B is not None:
+            _reduce_B(B)
+        pi0 = np.asarray(input_pi_zero, dtype=np.float64).reshape(-1)
+
+    numit = 1
+    sumpi = float(np.sum(pi0))
+    pi_rows = []
+
+    # Stable Ramaswami formula
+    invbarA1 = np.linalg.inv(np.eye(m) - A[:, m:2 * m])
+    while sumpi < 1 - 1e-10 and numit < max_num_comp:
+        if numit <= degb:
+            if B is None:
+                row = pi0 @ A[:, numit * mb:(numit + 1) * mb]
+            else:
+                row = pi0 @ B[:, mb + (numit - 1) * m:mb + numit * m]
+        else:
+            row = np.zeros(m)
+        for j in range(1, min(numit - 1, dega - 1) + 1):
+            row = row + pi_rows[numit - j - 1] @ A[:, (j + 1) * m:(j + 2) * m]
+        row = row @ invbarA1
+        sumpi += float(np.sum(row))
+        pi_rows.append(row)
+        if verbose > 0 and numit % verbose == 0:
+            print(f"Accumulated mass of the first {numit} (reblocked) components: {sumpi}")
+        numit += 1
+
+    pi = np.concatenate([pi0] + pi_rows) if pi_rows else pi0.copy()
+    if numit == max_num_comp:
+        print(f"Warning: MG1_pi - Maximum Number of Components {numit} reached")
+    return pi
+
+
+def _nsf_pi(
+    B,
+    A: np.ndarray,
+    G: np.ndarray,
+    max_num_comp: float = 500,
+    verbose: int = 0,
+    first_block_row: bool = False
+) -> np.ndarray:
+    """
+    Stationary vector of a Non-Skip-Free Markov chain (port of Q-MAM NSF_pi.m).
+
+    Args:
+        B: Boundary blocks (N*m x m*(bmax+1)) or None for the homogeneous
+           M/G/1-type chain with Bij = Aj.
+        A: Block matrix [A0 A1 ... A_max] (m rows).
+        G: G matrix from NSF-GHT ((m*N) x (m*N), or first block row only
+           when first_block_row=True).
+        max_num_comp: Maximum number of components (default 500).
+        verbose: Verbosity level.
+        first_block_row: Only the first block row of G is given.
+
+    Returns:
+        Stationary distribution vector (row), in reblocked components of size m*N.
+    """
+    A = np.asarray(A, dtype=np.float64)
+    G = np.array(G, dtype=np.float64, copy=True)
     m = A.shape[0]
     K = A.shape[1] // m - 1
+    N = G.shape[1] // m
 
-    # Construct reblocked C matrices
-    extra_blocks_C = (N - 1) - ((K - 1) % N) if K > 0 else 0
-    C_width = m * (N - 1) + A.shape[1] + m * extra_blocks_C
-    C = np.zeros((N * m, C_width))
+    if first_block_row:
+        full_G = np.zeros((N * m, N * m))
+        full_G[:m, :] = G[:m, :]
+        for j in range(2, N + 1):
+            prev_row = full_G[(j - 2) * m:(j - 1) * m, :]
+            shifted = np.zeros((m, m * N))
+            shifted[:, m:] = prev_row[:, :(N - 1) * m]
+            full_G[(j - 1) * m:j * m, :] = shifted + prev_row[:, (N - 1) * m:] @ full_G[:m, :]
+        G = full_G
 
-    # Fill C with shifted copies of A
-    for row_block in range(N):
-        row_start = row_block * m
-        col_start = row_block * m
-        for col in range(A.shape[1]):
-            if col_start + col < C_width:
-                C[row_start:row_start+m, col_start+col] = A[:, col].reshape(-1, 1).flatten()
+    # construct reblocked Ci matrices
+    extra_blocks_C = N - 1 - ((K - 1) % N)
+    C = np.zeros((N * m, m * (N - 1) + A.shape[1] + m * extra_blocks_C))
+    C[:m, :(K + 1) * m] = A
+    for i in range(1, N):
+        C[i * m:(i + 1) * m, i * m:(i + K + 1) * m] = A
 
-    # Homogeneous case
-    # Compute FirstRowSumsG
+    if B is not None and np.size(B) > 0:
+        B = np.asarray(B, dtype=np.float64)
+        extra_blocks_B = N - 1 - (K % N)
+        B = np.hstack([B, np.zeros((N * m, m * extra_blocks_B))])
+        return _mg1_pi(B, C, G, max_num_comp=max_num_comp / N, verbose=verbose)
+
     first_row_sums_G = np.zeros((m, N * m))
-    G1 = G[:m, :] if G.shape[0] >= m else G
-
-    for i in range(m):
-        for block in range(N):
-            if block == 0:
-                first_row_sums_G[i, block*m:(block+1)*m] = G1[i, block*m:(block+1)*m]
-            else:
-                first_row_sums_G[i, block*m:(block+1)*m] = (
-                    first_row_sums_G[i, (block-1)*m:block*m] + G1[i, block*m:(block+1)*m]
-                )
-
-    # ghat = stat(FirstRowSumsG[:, (N-1)*m:])
-    last_block = first_row_sums_G[:, (N-1)*m:N*m]
-    # Compute stationary distribution of last_block
-    try:
-        eigenvalues, eigenvectors = linalg.eig(last_block.T)
-        idx = np.argmin(np.abs(eigenvalues))
-        ghat = np.real(eigenvectors[:, idx])
-        ghat = ghat / np.sum(ghat)
-        ghat = ghat.reshape(1, -1)
-    except:
-        ghat = np.ones((1, m)) / m
-
-    # pi0 = ghat @ G1
-    pi0 = ghat @ G1
-
-    # Compute normalization factor
+    first_row_sums_G[:, :m] = G[:m, :m]
+    for i in range(2, N + 1):
+        first_row_sums_G[:, (i - 1) * m:i * m] = (first_row_sums_G[:, (i - 2) * m:(i - 1) * m]
+                                                  + G[:m, (i - 1) * m:i * m])
+    ghat = _stat(first_row_sums_G[:, (N - 1) * m:])
+    pi0 = ghat @ G[:m, :]
+    # to normalize pi0 we need to compute the first m components of mu1
     g = ghat @ first_row_sums_G
-
-    # see _kb/03-api-layer.md for rationale
-
-    # Compute R matrix: R = sum(A_i * G^i)
-    R = A[:, :m].copy()
-    G_pow = G1.copy()
-    for i in range(1, K + 1):
-        if (i+1)*m <= A.shape[1]:
-            R = R + A[:, i*m:(i+1)*m] @ G_pow
-        G_pow = G_pow @ G1
-
-    # Compute stationary vector using R
-    pi_list = [pi0.flatten()]
-    total_mass = np.sum(pi0)
-
-    R_pow = R.copy()
-    for i in range(1, max_num_comp):
-        pi_i = pi0 @ R_pow
-        mass = np.sum(pi_i)
-        if mass < 1e-15:
-            break
-        pi_list.append(pi_i.flatten())
-        total_mass += mass
-        R_pow = R_pow @ R
-
-    # Normalize
-    pi = np.concatenate(pi_list)
-    pi = pi / np.sum(pi)
-
-    return pi
+    mN = m * N
+    beta = np.zeros(mN)
+    # beta = Cmax e + (Cmax + Cmax-1) e + ... (Cmax + ... + C1) e
+    CSum = np.zeros((mN, mN))
+    for i in range(C.shape[1] // mN, 1, -1):
+        CSum = CSum + C[:, (i - 1) * mN:i * mN]
+        beta = beta + np.sum(CSum, axis=1)
+    CSum = CSum + C[:, :mN]
+    temp = np.linalg.solve(np.eye(mN) - CSum + np.outer(np.ones(mN) - beta, g), np.ones(mN))
+    temp = (np.hstack([np.eye(m), np.zeros((m, (N - 1) * m))]) - G[:m, :] + np.outer(np.ones(m), g)) @ temp
+    pi0 = pi0 / float(ghat @ temp)
+    # compute B matrices of M/G/1
+    B = np.kron(np.ones((N, 1)), A)
+    extra_blocks_B = N - 1 - (K % N)
+    B = np.hstack([B, np.zeros((N * m, m * extra_blocks_B))])
+    return _mg1_pi(B, C, G, max_num_comp=max_num_comp / N, verbose=verbose, input_pi_zero=pi0)

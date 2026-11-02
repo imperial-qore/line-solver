@@ -18,7 +18,7 @@ public final class Mmap_lambda {
     /**
      * Alias for mmap_count_lambda.
      *
-     * This method provides an alternative name for `mmap_count_lambda`, offering the same functionality.
+     * Provides an alternative name for `mmap_count_lambda`, offering the same functionality.
      *
      * @param MMAP the Marked MAP represented by a MatrixCell
      * @return a matrix (vector) with the arrival rate for each job class

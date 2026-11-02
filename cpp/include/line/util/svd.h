@@ -48,7 +48,7 @@ struct SvdFactors {
 inline SvdFactors svd_full(const Matrix<double>& A) {
 #ifndef LINE_MP_HAVE_LAPACK
     (void)A;
-    throw UnsupportedError(
+    throw ExternalError(ErrorKind{"LAPACK"},
         "svd_full requires LAPACK: reconfigure with -DLINE_MP_USE_LAPACK=ON and liblapack "
         "available");
 #else
@@ -67,12 +67,12 @@ inline SvdFactors svd_full(const Matrix<double>& A) {
     double wopt = 0.0;
     dgesvd_("A", "A", &mi, &nj, a.data(), &mi, s.data(), u.data(), &mi, vt.data(), &nj, &wopt,
             &lwork, &info);
-    if (info != 0) throw NumericError("svd_full: LAPACK workspace query failed");
+    if (info != 0) throw NumericError(ErrorKind{"Lapack"}, "svd_full: LAPACK workspace query failed");
     lwork = static_cast<int>(wopt);
     std::vector<double> work(static_cast<std::size_t>(lwork));
     dgesvd_("A", "A", &mi, &nj, a.data(), &mi, s.data(), u.data(), &mi, vt.data(), &nj, work.data(),
             &lwork, &info);
-    if (info != 0) throw NumericError("svd_full: LAPACK dgesvd failed to converge");
+    if (info != 0) throw NumericError(ErrorKind{"NonConvergence"}, "svd_full: LAPACK dgesvd failed to converge");
 
     SvdFactors out;
     out.s = s;

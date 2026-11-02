@@ -129,7 +129,7 @@ TraceSummary<T> trace_summary(const std::vector<T>& S) {
 
     const T varp = trace_var(S, false);
     if (varp == num_traits<T>::from_int(0))
-        throw NumericError("trace_summary: the trace is constant");
+        throw NumericError(ErrorKind{"Degenerate"}, "trace_summary: the trace is constant");
     T k4 = num_traits<T>::from_int(0);
     for (std::size_t i = 0; i < S.size(); ++i) {
         const T d = S[i] - out.mean;

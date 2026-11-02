@@ -46,6 +46,8 @@ struct CacheSojournResult {
     std::vector<T> xbar;
     T wtot = num_traits<T>::from_int(0);
     std::vector<T> MU;  ///< per-user miss rate of xbar, filled by the policy
+    std::vector<T> tout;  ///< the reference's tout: accepted time points of the integration
+    Matrix<T> xtraj;      ///< the reference's xtraj: (n x nt) occupancy at tout
     bool empty() const { return xbar.empty(); }
 };
 
@@ -102,14 +104,45 @@ CacheSojournResult<T> cache_sojourn_ode(const F& f, const T& t0, const T& t1,
     OdeOptions<T> opt;
     opt.rtol = num_traits<T>::from_double(1e-8);
     opt.atol = num_traits<T>::from_double(1e-10);
-    opt.store_trajectory = false;
-    const std::vector<T> z1 = ode_rosenbrock4(rhs, t0, t1, z0, opt).final_state();
+    opt.store_trajectory = true;
+    const OdeSolution<T> sol = ode_rosenbrock4(rhs, t0, t1, z0, opt);
+    const std::vector<T> z1 = sol.final_state();
     CacheSojournResult<T> r;
     r.wtot = z1[dim - 1];
     if (num_traits<T>::to_double(r.wtot) > 0.0) {
         r.xbar.assign(n, zero);
         for (std::size_t i = 0; i < n; ++i) r.xbar[i] = T(z1[n + nph + i] / r.wtot);
     }
+    // the reference's [tout, xtraj]: xtraj = Z(:, 1:n)', one column per time point
+    r.tout = sol.t;
+    r.xtraj = Matrix<T>(n, sol.y.size(), zero);
+    for (std::size_t k = 0; k < sol.y.size(); ++k)
+        for (std::size_t i = 0; i < n; ++i) r.xtraj(i, k) = sol.y[k][i];
+    return r;
+}
+
+/**
+ * The reference's clock-less form, cache_sojourn_ode(drift, tspan, x0): a plain
+ * integration of dx/dt = f(t, x) over [t0, t1] from x0 with ode15s's default
+ * tolerances as the reference passes them (RelTol 1e-8, AbsTol 1e-10). Only
+ * `tout` and `xtraj` are filled; `xbar` stays empty and `wtot` zero, which is
+ * the reference's `sj = []`.
+ */
+template <class T, class F>
+CacheSojournResult<T> cache_sojourn_ode(const F& f, const T& t0, const T& t1,
+                                        const std::vector<T>& x0) {
+    const std::size_t n = x0.size();
+    const T zero = num_traits<T>::from_int(0);
+    OdeOptions<T> opt;
+    opt.rtol = num_traits<T>::from_double(1e-8);
+    opt.atol = num_traits<T>::from_double(1e-10);
+    opt.store_trajectory = true;
+    const OdeSolution<T> sol = ode_rosenbrock4(f, t0, t1, x0, opt);
+    CacheSojournResult<T> r;
+    r.tout = sol.t;
+    r.xtraj = Matrix<T>(n, sol.y.size(), zero);
+    for (std::size_t k = 0; k < sol.y.size(); ++k)
+        for (std::size_t i = 0; i < n; ++i) r.xtraj(i, k) = sol.y[k][i];
     return r;
 }
 

@@ -87,13 +87,8 @@ def weaklyconncomp(G: np.ndarray) -> ConnectedComponents:
     n = G.shape[0]
 
     # Make symmetric (undirected) for weakly connected components
-    adj = np.zeros((n, n))
-    for i in range(n):
-        for j in range(n):
-            if (np.isnan(G[i, j]) or G[i, j] != 0.0) or \
-               (np.isnan(G[j, i]) or G[j, i] != 0.0):
-                adj[i, j] = 1.0
-                adj[j, i] = 1.0
+    nz_or_nan = np.isnan(G) | (G != 0.0)
+    adj = (nz_or_nan | nz_or_nan.T).astype(np.float64)
 
     # BFS-based connected component finding
     visited = np.zeros(n, dtype=bool)
@@ -157,11 +152,7 @@ def ctmc_solve_full(Q: np.ndarray) -> CTMCSolveResult:
     normalized_Q = ctmc_makeinfgen(Q)
 
     # Check for connected components
-    sym_matrix = np.zeros((n, n))
-    for i in range(n):
-        for j in range(n):
-            if np.abs(normalized_Q[i, j]) + np.abs(normalized_Q[j, i]) > 0:
-                sym_matrix[i, j] = 1.0
+    sym_matrix = ((np.abs(normalized_Q) + np.abs(normalized_Q.T)) > 0).astype(np.float64)
 
     cc = weaklyconncomp(sym_matrix)
 
@@ -170,14 +161,9 @@ def ctmc_solve_full(Q: np.ndarray) -> CTMCSolveResult:
         p = np.zeros(n)
         for c in range(1, cc.num_components + 1):
             indices = np.where(cc.component_assignment == c)[0]
-            m = len(indices)
-            Qc = np.zeros((m, m))
-            for ii, i in enumerate(indices):
-                for jj, j in enumerate(indices):
-                    Qc[ii, jj] = normalized_Q[i, j]
+            Qc = normalized_Q[np.ix_(indices, indices)].copy()
             pc = ctmc_solve(ctmc_makeinfgen(Qc))
-            for ii, i in enumerate(indices):
-                p[i] = pc[ii]
+            p[indices] = pc
 
         # Normalize
         total = np.sum(p)
@@ -212,7 +198,7 @@ def ctmc_solve_full(Q: np.ndarray) -> CTMCSolveResult:
         try:
             lu, piv = lu_factor(Q_mod)
             p = lu_solve((lu, piv), b)
-        except Exception:
+        except (np.linalg.LinAlgError, ValueError):
             p = np.full(n, np.nan)
 
     # Ensure non-negative
@@ -240,11 +226,9 @@ def ctmc_timereverse(Q: np.ndarray) -> np.ndarray:
     n = Q.shape[0]
     pie = ctmc_solve(Q)
 
-    Q_rev = np.zeros((n, n))
-    for i in range(n):
-        for j in range(n):
-            if i != j and pie[j] > 1e-14:
-                Q_rev[j, i] = Q[i, j] * pie[i] / pie[j]
+    with np.errstate(divide='ignore', invalid='ignore'):
+        Q_rev = np.where(pie[:, None] > 1e-14, Q.T * (pie[None, :] / np.where(pie[:, None] > 1e-14, pie[:, None], 1.0)), 0.0)
+    np.fill_diagonal(Q_rev, 0.0)
 
     # Normalize to valid infinitesimal generator (row sums = 0)
     return ctmc_makeinfgen(Q_rev)
@@ -386,11 +370,8 @@ def ctmc_relsolve(Q: np.ndarray, refstate: int = 0) -> np.ndarray:
     b[last_row] = 1.0
 
     # Solve
-    try:
-        lu, piv = lu_factor(Q_mod)
-        p = lu_solve((lu, piv), b)
-    except Exception:
-        p = np.ones(n) / n
+    lu, piv = lu_factor(Q_mod)
+    p = lu_solve((lu, piv), b)
 
     return p
 
@@ -1040,10 +1021,7 @@ def ctmc_multi(Q: np.ndarray, MS: list, MSS: list) -> Tuple:
     for i in range(nMacroStates):
         ms_len = len(MS[i])
         Qblock = Qdec[procRows:procRows + ms_len, procRows:procRows + ms_len]
-        try:
-            pi_block = ctmc_solve(Qblock)
-        except Exception:
-            pi_block = np.ones(ms_len) / ms_len
+        pi_block = ctmc_solve(Qblock)
         pmicro[procRows:procRows + ms_len] = pi_block
         procRows += ms_len
 

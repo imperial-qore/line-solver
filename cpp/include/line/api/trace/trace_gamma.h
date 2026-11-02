@@ -85,7 +85,7 @@ TraceGammaResult<T> trace_gamma(const std::vector<T>& S, long limit = 1000,
     // M2 - M1^2 explicitly rather than calling var).
     const T scv = trace_scv(S, false);
     if (scv == num_traits<T>::from_int(0))
-        throw NumericError("trace_gamma: the trace has zero scv, rho0 is undefined");
+        throw NumericError(ErrorKind{"Degenerate"}, "trace_gamma: the trace has zero scv, rho0 is undefined");
     TraceGammaResult<T> out;
     out.rho0 = num_traits<T>::from_rational(1, 2) *
                (num_traits<T>::from_int(1) - num_traits<T>::from_int(1) / scv);

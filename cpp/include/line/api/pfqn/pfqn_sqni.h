@@ -75,7 +75,7 @@ SqniResult<T> pfqn_sqni(const std::vector<T>& N, const std::vector<T>& L, const 
     if (Nt == one) {
         for (std::size_t s = 0; s < C; ++s) {
             const T den = T(Z[s] + L[s]);
-            if (den == zero) throw NumericError("pfqn_sqni: zero cycle time");
+            if (den == zero) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_sqni: zero cycle time");
             r.X[s] = T(N[s] / den);
             r.U[s] = T(r.X[s] * L[s]);
             r.Q[s] = r.U[s];
@@ -123,7 +123,7 @@ SqniResult<T> pfqn_sqni(const std::vector<T>& N, const std::vector<T>& L, const 
     for (const T& v : r.Q) Qtot += v;
     for (std::size_t s = 0; s < C; ++s) {
         if (Z[s] != zero) continue;
-        if (L[s] == zero) throw NumericError("pfqn_sqni: a class has neither demand nor think time");
+        if (L[s] == zero) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_sqni: a class has neither demand nor think time");
         r.X[s] = T(N[s] / T(L[s] * T(one + Qtot)));
         r.U[s] = T(r.X[s] * L[s]);
         r.Q[s] = T(N[s] - r.X[s] * Z[s]);

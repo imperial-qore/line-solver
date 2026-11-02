@@ -133,7 +133,6 @@ public class ClosedSignal extends ClosedClass implements Serializable {
     /**
      * Sets the signal type for this signal class.
      *
-     * @param signalType the new signal type
      */
     public void setSignalType(SignalType signalType) {
         this.signalType = signalType;

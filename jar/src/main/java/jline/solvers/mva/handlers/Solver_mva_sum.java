@@ -1,5 +1,7 @@
 package jline.solvers.mva.handlers;
 
+import jline.io.LineUnsupportedException;
+import jline.io.ErrorId;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -52,7 +54,7 @@ public final class Solver_mva_sum {
                 rows.add(ist);
                 miList.add(sn.nservers.get(ist));
             } else {
-                throw new RuntimeException("The summation method does not support "
+                throw new LineUnsupportedException(ErrorId.unsupported("SchedStrategy_" + s.name()), "The summation method does not support "
                         + SchedStrategy.toText(s) + " scheduling.");
             }
         }

@@ -57,7 +57,7 @@ rho = lambda * E_H;
 
 % Check stability: without discarding the backlog of stale updates must drain
 if rho >= 1
-    line_error(mfilename, 'System unstable: rho = lambda*E_H = %.4f >= 1', rho);
+    line_error('LINE:numerical:Instability', mfilename, 'System unstable: rho = lambda*E_H = %.4f >= 1', rho);
 end
 
 % H*(lambda) = P(no arrival during a service), -H*'(lambda) = E[H exp(-lambda H)]

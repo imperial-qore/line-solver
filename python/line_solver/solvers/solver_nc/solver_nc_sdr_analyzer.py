@@ -12,6 +12,7 @@ import numpy as np
 
 from ...api.pfqn.sdr import pfqn_sdr, pfqn_sdrmva, pfqn_sdrvisits
 from ...api.sn.network_struct import SchedStrategy
+from line_solver.api.io.errors import LineUnsupportedError, LineUnsupportedValueError
 
 __all__ = ['solver_nc_sdr_analyzer']
 
@@ -28,9 +29,9 @@ def solver_nc_sdr_analyzer(sn, options=None):
         raise ValueError('state-dependent routing is defined for closed networks '
                          'only; the model has an open class')
     if int(getattr(sn, 'nchains', R)) != R:
-        raise ValueError('state-dependent routing does not support class switching: '
+        raise LineUnsupportedValueError('state-dependent routing does not support class switching: '
                          'the product form of Krzesinski (1987) is stated over closed '
-                         'chains whose customers keep their class')
+                         'chains whose customers keep their class', error_id='LINE:unsupported:ClassSwitch')
     if int(sn.nstateful) != M:
         raise ValueError('state-dependent routing requires every stateful node to be '
                          'a station: the product form is over queue lengths, and a '

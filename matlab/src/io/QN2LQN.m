@@ -69,6 +69,7 @@ for i=1:sn.nnodes
 end
 
 usedInORFork = zeros(sn.nnodes,sn.nclasses);
+forks = cell(1, sn.nchains); % {pre activity, post activities, probs, isAndFork}, emitted below
 routingNodeTypes = [NodeType.Queue, NodeType.Delay, NodeType.ClassSwitch, NodeType.Router, NodeType.Logger, NodeType.Fork, NodeType.Join];
 for c=1:sn.nchains
     inchain = sn.inchain{c};
@@ -107,15 +108,51 @@ for c=1:sn.nchains
             end
             if ~isempty(orfork_prec)
                 if ~isempty(PA{c,i,r})
-                    if sn.nodetype(i) == NodeType.Fork
-                        % Fork node: AND-Fork (all branches taken simultaneously)
-                        RT{c}.addPrecedence(ActivityPrecedence.AndFork(PA{c,i,r}, orfork_prec));
-                    else
-                        RT{c}.addPrecedence(ActivityPrecedence.OrFork(PA{c,i,r}, orfork_prec, orfork_prob));
-                    end
+                    forks{c}(end+1,:) = {PA{c,i,r}, orfork_prec, orfork_prob, sn.nodetype(i) == NodeType.Fork};
                     usedInORFork(i,r) = usedInORFork(i,r) + 1;
                 end
             end
+        end
+    end
+end
+
+% lqns admits an activity in the post list of ONE precedence only, so a target
+% reached from several forks (two queues feeding a third, or two classes
+% switching into one) is entered through a stub per fork and an OR-join of the
+% stubs.
+for c=1:sn.nchains
+    if isempty(forks{c})
+        continue
+    end
+    names = {};
+    for f=1:size(forks{c},1)
+        for k=1:numel(forks{c}{f,2})
+            names{end+1} = forks{c}{f,2}{k}.name; %#ok<AGROW>
+        end
+    end
+    [unames, ~, ic] = unique(names, 'stable');
+    nin = accumarray(ic(:), 1);
+    stubs = cell(1, numel(unames));
+    for f=1:size(forks{c},1)
+        posts = forks{c}{f,2};
+        for k=1:numel(posts)
+            u = find(strcmp(unames, posts{k}.name), 1);
+            if nin(u) > 1
+                stub = Activity(lqn, sprintf('In_%s_%d', unames{u}, numel(stubs{u})+1), Immediate()).on(RT{c});
+                stubs{u}{end+1} = stub;
+                posts{k} = stub;
+            end
+        end
+        if forks{c}{f,4}
+            % Fork node: AND-Fork (all branches taken simultaneously)
+            RT{c}.addPrecedence(ActivityPrecedence.AndFork(forks{c}{f,1}, posts));
+        else
+            RT{c}.addPrecedence(ActivityPrecedence.OrFork(forks{c}{f,1}, posts, forks{c}{f,3}));
+        end
+    end
+    for u=1:numel(unames)
+        if ~isempty(stubs{u})
+            RT{c}.addPrecedence(ActivityPrecedence.OrJoin(stubs{u}, unames{u}));
         end
     end
 end

@@ -21,6 +21,6 @@ switch pinfo.ptype
     case PollingType.DECREMENTING
         budget = nbufq - 1; % serve until the population drops one below the level found
     otherwise
-        line_error(mfilename, sprintf('Unsupported polling type: %d.', pinfo.ptype));
+        line_error('LINE:unsupported:SchedStrategy_POLLING', mfilename, sprintf('Unsupported polling type: %d.', pinfo.ptype));
 end
 end

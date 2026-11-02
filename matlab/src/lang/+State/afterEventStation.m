@@ -370,6 +370,20 @@ switch event
                             preempt_k = preempt_k(wbuf_empty);
                             empty_slots = empty_slots(wbuf_empty);
                             space_buf_k(sub2ind(size(space_buf_k),1:size(space_buf_k,1),empty_slots')) = class;
+                            if sn.sched(ist) == SchedStrategy.LCFSPRIO
+                                % keep the buffer priority-canonical (State.priorityCanonicalBuffers):
+                                % the job moves right past every waiting job of a strictly less
+                                % urgent level, landing at the tail of its own level
+                                for row = 1:size(space_buf_k,1)
+                                    c = empty_slots(row);
+                                    while c < size(space_buf_k,2) && space_buf_k(row,c+1) > 0 ...
+                                            && sn.classprio(space_buf_k(row,c+1)) > sn.classprio(class)
+                                        space_buf_k(row,c) = space_buf_k(row,c+1);
+                                        space_buf_k(row,c+1) = class;
+                                        c = c + 1;
+                                    end
+                                end
+                            end
                             %outspace(all_busy_srv(wbuf_empty),:) = [space_buf, space_srv, space_var];
                         elseif any(all_busy_srv) && ~State.arrivalIsLost(sn, ist, class)
                             % The arrival cannot be placed (all servers busy, no room).
@@ -818,7 +832,7 @@ switch event
                             case SchedStrategy.DPS
                                 space_srv(en,Ks(class)+k) = space_srv(en,Ks(class)+k) - 1; % record departure
                                 if S(ist) > 1
-                                    line_error(mfilename,'Multi-server DPS stations are not supported yet.');
+                                    line_error('LINE:unsupported:MultiServer', mfilename,'Multi-server DPS stations are not supported yet.');
                                 end
                                 % in GPS, the scheduling parameter are the weights
                                 w_i = sn.schedparam(ist,:);
@@ -837,7 +851,7 @@ switch event
                                     % n <= c: all jobs get service, behave like regular DPS
                                     space_srv(en,Ks(class)+k) = space_srv(en,Ks(class)+k) - 1; % record departure
                                     if S(ist) > 1
-                                        line_error(mfilename,'Multi-server DPS stations are not supported yet.');
+                                        line_error('LINE:unsupported:MultiServer', mfilename,'Multi-server DPS stations are not supported yet.');
                                     end
                                     w_i = sn.schedparam(ist,:);
                                     w_i = w_i / sum(w_i);
@@ -855,7 +869,7 @@ switch event
                                     niprio = sum(nirprio);
                                     space_srv(en,Ks(class)+k) = space_srv(en,Ks(class)+k) - 1; % record departure
                                     if S(ist) > 1
-                                        line_error(mfilename,'Multi-server DPS stations are not supported yet.');
+                                        line_error('LINE:unsupported:MultiServer', mfilename,'Multi-server DPS stations are not supported yet.');
                                     end
                                     % in GPS, the scheduling parameter are the weights
                                     w_i = sn.schedparam(ist,:);
@@ -877,7 +891,7 @@ switch event
                             case SchedStrategy.GPS
                                 space_srv(en,Ks(class)+k) = space_srv(en,Ks(class)+k) - 1; % record departure
                                 if S(ist) > 1
-                                    line_error(mfilename,'Multi-server GPS stations are not supported yet.');
+                                    line_error('LINE:unsupported:MultiServer', mfilename,'Multi-server GPS stations are not supported yet.');
                                 end
                                 % in GPS, the scheduling parameter are the weights
                                 w_i = sn.schedparam(ist,:);
@@ -897,7 +911,7 @@ switch event
                                     % n <= c: all jobs get service, behave like regular GPS
                                     space_srv(en,Ks(class)+k) = space_srv(en,Ks(class)+k) - 1; % record departure
                                     if S(ist) > 1
-                                        line_error(mfilename,'Multi-server GPS stations are not supported yet.');
+                                        line_error('LINE:unsupported:MultiServer', mfilename,'Multi-server GPS stations are not supported yet.');
                                     end
                                     w_i = sn.schedparam(ist,:);
                                     w_i = w_i / sum(w_i);
@@ -916,7 +930,7 @@ switch event
                                     niprio = sum(nirprio);
                                     space_srv(en,Ks(class)+k) = space_srv(en,Ks(class)+k) - 1; % record departure
                                     if S(ist) > 1
-                                        line_error(mfilename,'Multi-server DPS stations are not supported yet.');
+                                        line_error('LINE:unsupported:MultiServer', mfilename,'Multi-server DPS stations are not supported yet.');
                                     end
                                     % in GPS, the scheduling parameter are the weights
                                     w_i = sn.schedparam(ist,:);
@@ -1752,7 +1766,7 @@ switch event
                                     space_srv(en_wbuf,Ks(sept_class)+kentry) = space_srv(en_wbuf,Ks(sept_class)+kentry) - 1; % bring job in service
                                 end
                             otherwise
-                                line_error(mfilename,sprintf('Scheduling strategy %s is not supported.', SchedStrategy.toText(sn.sched(ist))));
+                                line_error('LINE:unsupported:Scheduling', mfilename,sprintf('Scheduling strategy %s is not supported.', SchedStrategy.toText(sn.sched(ist))));
                         end
                     end
                 end
@@ -1835,14 +1849,14 @@ switch event
                                 end
                             case SchedStrategy.DPS
                                 if S(ist) > 1
-                                    line_error(mfilename,'Multi-server DPS not supported yet');
+                                    line_error('LINE:unsupported:MultiServer', mfilename,'Multi-server DPS not supported yet');
                                 end
                                 w_i = sn.schedparam(ist,:);
                                 w_i = w_i / sum(w_i);
                                 rate = proc{ist}{class}{1}(k,kdest)*kir(:,class,k)*w_i(class)./(sum(repmat(w_i,size(nir,1),1)*nir',2)); % assume active
                             case SchedStrategy.GPS
                                 if S(ist) > 1
-                                    line_error(mfilename,'Multi-server GPS not supported yet');
+                                    line_error('LINE:unsupported:MultiServer', mfilename,'Multi-server GPS not supported yet');
                                 end
                                 cir = min(nir,ones(size(nir)));
                                 w_i = sn.schedparam(ist,:); w_i = w_i / sum(w_i);

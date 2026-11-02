@@ -5,6 +5,7 @@ import jline.VerboseLevel;
 import jline.examples.java.basic.StochPetriNetModel;
 import jline.lang.Network;
 import jline.solvers.NetworkAvgTable;
+import jline.solvers.ctmc.SolverCTMC;
 import jline.solvers.wrappers.jmt.SolverJMT;
 import jline.solvers.ldes.LDESOptions;
 import jline.solvers.ldes.SolverLDES;
@@ -67,9 +68,31 @@ public class StochPetriNetLDESTest {
         compare(name, "RespT", jmt.getRespT(), ldes.getRespT());
     }
 
+    private void validateLDESAgainstCTMC(String name, Network ctmcModel, Network ldesModel) {
+        final NetworkAvgTable[] ctmcHolder = new NetworkAvgTable[1];
+        jline.TestTools.withSuppressedOutput(() -> {
+            ctmcHolder[0] = new SolverCTMC(ctmcModel, "verbose", VerboseLevel.SILENT).getAvgTable();
+        });
+        NetworkAvgTable ctmc = ctmcHolder[0];
+
+        LDESOptions opt = new LDESOptions();
+        opt.verbose = VerboseLevel.SILENT;
+        opt.seed = SEED;
+        opt.samples = SAMPLES;
+        NetworkAvgTable ldes = new SolverLDES(ldesModel, opt).getAvgTable();
+
+        compare(name, "CTMC", "QLen", ctmc.getQLen(), ldes.getQLen());
+        compare(name, "CTMC", "Tput", ctmc.getTput(), ldes.getTput());
+        compare(name, "CTMC", "RespT", ctmc.getRespT(), ldes.getRespT());
+    }
+
     private void compare(String name, String metric, List<Double> jmt, List<Double> ldes) {
+        compare(name, "JMT", metric, jmt, ldes);
+    }
+
+    private void compare(String name, String refName, String metric, List<Double> jmt, List<Double> ldes) {
         assertEquals(jmt.size(), ldes.size(),
-                name + ": " + metric + " row count mismatch (JMT " + jmt.size()
+                name + ": " + metric + " row count mismatch (" + refName + " " + jmt.size()
                         + " vs LDES " + ldes.size() + ")");
         for (int i = 0; i < jmt.size(); i++) {
             double ref = jmt.get(i);
@@ -79,14 +102,15 @@ public class StochPetriNetLDESTest {
             }
             double relErr = Math.abs(got - ref) / Math.abs(ref);
             assertTrue(relErr <= REL_TOL,
-                    String.format("%s: %s[%d] LDES=%.6f deviates from JMT=%.6f by %.1f%% (> %.0f%%)",
-                            name, metric, i, got, ref, relErr * 100, REL_TOL * 100));
+                    String.format("%s: %s[%d] LDES=%.6f deviates from %s=%.6f by %.1f%% (> %.0f%%)",
+                            name, metric, i, got, refName, ref, relErr * 100, REL_TOL * 100));
         }
     }
 
     @Test
     public void testSpnBasicClosedLDESvsJMT() {
-        validateLDESAgainstJMT("spn_basic_closed",
+        // LDES now fires with CTMC race semantics (X=3.003 vs CTMC 3.000); JMT's firing semantics give 2.778 here.
+        validateLDESAgainstCTMC("spn_basic_closed",
                 StochPetriNetModel.spn_basic_closed(), StochPetriNetModel.spn_basic_closed());
     }
 

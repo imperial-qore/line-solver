@@ -44,6 +44,12 @@ public class StatefulNode extends Node implements Serializable {
 
     public void setState(Matrix state) {
         this.state = state.copy();
+        if (state.getNumRows() > 1) {
+            // several candidate initial states: they become the space the prior weights, with probability 1 on the first
+            this.space = state.copy();
+            this.statePrior = new Matrix(state.getNumRows(), 1);
+            this.statePrior.set(0, 0, 1.0);
+        }
     }
 
     public Matrix getStatePrior() {

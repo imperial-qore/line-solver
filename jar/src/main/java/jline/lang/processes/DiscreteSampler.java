@@ -79,14 +79,31 @@ public class DiscreteSampler extends DiscreteDistribution {
         System.out.println((double) c1 / S.length);
     }
 
+    /** P(X <= t) over the support x, not over the ranks 1..n: the two differ whenever x is not 1:n. */
     @Override
     public double evalCDF(double t) {
-        Matrix f = (Matrix) this.getParam(3).getValue();
-        if (t >= 0 && t < f.length()) {
-            return f.get((int) t);
-        } else {
-            return 0;
+        Matrix p = (Matrix) this.getParam(1).getValue();
+        Matrix x = (Matrix) this.getParam(2).getValue();
+        double num = 0.0;
+        for (int i = 0; i < p.length(); i++) {
+            if (x.get(i) <= t) {
+                num += p.get(i);
+            }
         }
+        return num / p.elementSum();
+    }
+
+    /** The mass at the support point k; a point outside the support carries none. */
+    @Override
+    public double evalPMF(double k) {
+        Matrix p = (Matrix) this.getParam(1).getValue();
+        Matrix x = (Matrix) this.getParam(2).getValue();
+        for (int i = 0; i < x.length(); i++) {
+            if (x.get(i) == k) {
+                return p.get(i);
+            }
+        }
+        return 0.0;
     }
 
     public List<Double> evalPMF() {
@@ -100,15 +117,9 @@ public class DiscreteSampler extends DiscreteDistribution {
 
     @Override
     public Matrix evalPMF(List<Double> t) {
-        Matrix p = (Matrix) this.getParam(1).getValue();
-        Matrix x = (Matrix) this.getParam(2).getValue();
         List<Double> retList = new ArrayList<>();
         for (int i = 0; i < t.size(); i++) {
-            int j = 0;
-            while (j < x.length() && x.get(j) != t.get(i)) {
-                j++;
-            }
-            retList.add(p.get(j));
+            retList.add(evalPMF(t.get(i).doubleValue()));
         }
         return new Matrix(retList);
     }

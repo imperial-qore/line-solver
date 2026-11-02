@@ -11,6 +11,9 @@ classdef Place < Station
         queueing;             % true if this is a queueing place (has an embedded queue)
         serviceProcess;       % per-class service (queue) processes; empty for ordinary places
         departureDiscipline;  % per-class depository departure discipline
+        fluid;                % true if this is a FLUID place (FSPN): one real level, no tokens
+        fluidCapacity;        % fluid capacity B of a fluid place, Inf when unbounded
+        fluidLevel;           % initial fluid level of a fluid place
     end
 
     methods
@@ -43,6 +46,9 @@ classdef Place < Station
                 self.queueing = false;
                 self.serviceProcess = {};
                 self.departureDiscipline = [];
+                self.fluid = false;
+                self.fluidCapacity = Inf;
+                self.fluidLevel = 0;
             elseif model.isJavaNative()
                 self.setModel(model);
                 if nargin>=3 && ~isempty(schedStrategy)
@@ -188,6 +194,67 @@ classdef Place < Station
             if ~isempty(self.obj)
                 self.obj.setDepartureDiscipline(class.obj, jline.lang.constant.DepartureDiscipline.fromID(discipline));
             end
+        end
+
+        function self = setFluid(self, isFluid)
+            % SELF = SETFLUID(ISFLUID)
+            % Declares a FLUID place (Fluid Stochastic Petri Net): the place holds
+            % one real-valued level in [0, fluidCapacity] instead of a token count
+            % per class. Fluid moves only through Transition.setFluidRate (a flow
+            % while a mode runs), Transition.setFluidImpulse (a jump on firing),
+            % and is read by Transition.setFluidGuard and
+            % Transition.setFluidRateDependence. Token arcs into or out of a fluid
+            % place are refused by the solvers.
+            if nargin < 2
+                isFluid = true;
+            end
+            self.fluid = logical(isFluid);
+            if ~isempty(self.obj)
+                self.obj.setFluid(self.fluid);
+            end
+        end
+
+        function bool = isFluid(self)
+            % BOOL = ISFLUID()
+            bool = ~isempty(self.fluid) && self.fluid;
+            if ~isempty(self.obj)
+                bool = self.obj.isFluid();
+            end
+        end
+
+        function self = setFluidCapacity(self, capacity)
+            % SELF = SETFLUIDCAPACITY(CAPACITY)
+            % Upper bound B of a fluid place. Inflow that would push the level
+            % past B is lost, as a token deposit past a place capacity is.
+            if ~isnumeric(capacity) || ~isscalar(capacity) || isnan(capacity) || capacity <= 0
+                line_error(mfilename, 'The fluid capacity must be a positive scalar, or Inf for an unbounded place.');
+            end
+            self.fluidCapacity = capacity;
+            if ~isempty(self.obj)
+                self.obj.setFluidCapacity(capacity);
+            end
+        end
+
+        function capacity = getFluidCapacity(self)
+            % CAPACITY = GETFLUIDCAPACITY()
+            capacity = self.fluidCapacity;
+        end
+
+        function self = setFluidLevel(self, level)
+            % SELF = SETFLUIDLEVEL(LEVEL)
+            % Initial fluid level of a fluid place.
+            if ~isnumeric(level) || ~isscalar(level) || ~isfinite(level) || level < 0
+                line_error(mfilename, 'The initial fluid level must be a finite non-negative scalar.');
+            end
+            self.fluidLevel = level;
+            if ~isempty(self.obj)
+                self.obj.setFluidLevel(level);
+            end
+        end
+
+        function level = getFluidLevel(self)
+            % LEVEL = GETFLUIDLEVEL()
+            level = self.fluidLevel;
         end
 
         function self = setMarking(self, state)

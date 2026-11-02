@@ -92,7 +92,6 @@ public class Exp extends Markovian implements Serializable {
      * parameter, so a rescaled Exp would otherwise keep reporting its old rate
      * and every estimator's model update would be silently lost.
      *
-     * @param newMean the new mean value
      */
     @Override
     public void setMean(double newMean) {
@@ -175,7 +174,6 @@ public class Exp extends Markovian implements Serializable {
     /**
      * Updates the rate parameter of this exponential distribution.
      * 
-     * @param rate the new rate parameter
      */
     public void updateRate(double rate) {
         this.setParam(1, "lambda", rate);

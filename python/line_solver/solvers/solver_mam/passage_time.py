@@ -28,6 +28,7 @@ from ...api.mam.mmap_ops import mmap_super
 from ...api.mam.mapm1ps import map_m1ps_cdf_respt
 from ...constants import GlobalConstants
 from .algorithms.transient_qbd import _read_map
+from line_solver.api.io.errors import LineUnsupportedError
 
 
 def _sched_name(sn, ist):
@@ -199,7 +200,7 @@ def solver_mam_passage_time(sn, options=None):
             idx_q = ist
             is_ps = True
         else:
-            raise RuntimeError('Unsupported scheduling strategy')
+            raise LineUnsupportedError('Unsupported scheduling strategy', error_id='LINE:unsupported:Scheduling')
 
     if A is None or idx_q is None:
         warnings.warn('This model is not supported by SolverMAM yet. '
@@ -216,8 +217,8 @@ def solver_mam_passage_time(sn, options=None):
         prio = np.asarray(classprio, dtype=float).flatten()[:K]
         if np.any(prio != prio[0]):
             if len(np.unique(prio)) != K:
-                raise RuntimeError('SolverMAM requires either identical priorities '
-                                   'or all distinct priorities')
+                raise LineUnsupportedError('SolverMAM requires either identical priorities '
+                                   'or all distinct priorities', error_id='LINE:unsupported:Priority')
             return _priority_passage_time(sn, A, pies, S, idx_arv, idx_q,
                                           sched_q, prio, n_cdf_pts)
 
@@ -228,10 +229,10 @@ def solver_mam_passage_time(sn, options=None):
         # exponential service
         for k in range(K):
             if S[k].shape[0] != 1:
-                raise RuntimeError('PS queue requires exponential (Markovian) service times')
+                raise LineUnsupportedError('PS queue requires exponential (Markovian) service times', error_id='LINE:unsupported:NonExponential')
         mu_vec = np.array([-S[k][0, 0] for k in range(K)])
         if np.any(np.abs(mu_vec - mu_vec[0]) > GlobalConstants.FineTol):
-            raise RuntimeError('Multi-class PS currently requires identical service rates')
+            raise LineUnsupportedError('Multi-class PS currently requires identical service rates', error_id='LINE:unsupported:Structure')
         mu = float(mu_vec[0])
 
         C_map = np.asarray(A[0], dtype=float)

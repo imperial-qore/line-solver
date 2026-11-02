@@ -68,10 +68,22 @@ for ist=1:M
     end
     % see _kb/06-solver-catalog.md for rationale (SSA utilization estimator)
     canDropClass = isinf(sn.njobs(:)') & (isfinite(userCap(ist)) | isfinite(userClasscap(ist,:)));
+    % A RENEGING job abandons without a service completion, so the offered load
+    % overstates the work served (SolverCTMC: 0.8 against 0.595 on an M/M/1 with
+    % Exp(0.5) patience); only the carried-load estimator holds.
+    if isfield(sn,'impatienceClass') && ~isempty(sn.impatienceClass) && ist <= size(sn.impatienceClass,1)
+        canDropClass = canDropClass | (sn.impatienceClass(ist,1:K) == ImpatienceType.RENEGING);
+    end
     switch sched(ist)
         case SchedStrategy.INF
             for k=1:K
-                UN(ist,k) = QN(ist,k);
+                if hasGd && ~isempty(PH{ist}{k}) && sn.gdscalingpeak(ist,k) > 0
+                    % a global dependence re-times the think time too, so its declared peak
+                    % normalizes the delay row as well (T*E[S]/peak, as SolverCTMC and LDES)
+                    UN(ist,k) = TN(ist,k)*map_mean(PH{ist}{k})/sn.gdscalingpeak(ist,k);
+                else
+                    UN(ist,k) = QN(ist,k);
+                end
             end
         case {SchedStrategy.PS, SchedStrategy.DPS, SchedStrategy.GPS, ...
               SchedStrategy.PSPRIO, SchedStrategy.DPSPRIO, SchedStrategy.GPSPRIO, SchedStrategy.LPS}
@@ -199,7 +211,7 @@ XNcache = zeros(sn.nstateful, K);
 DNcache = zeros(sn.nstateful, K);
 for k=1:K
     for isf=1:sn.nstateful
-        if sn.nodetype(isf) == NodeType.Cache
+        if sn.nodetype(sn.statefulToNode(isf)) == NodeType.Cache % nodetype is node-indexed
             TNcache(isf,k) = probSysState*depRates(:,isf,k);
             XNcache(isf,k) = probSysState*arvRates(:,isf,k);
             if ~isempty(dlyRates)
@@ -213,7 +225,7 @@ end
 retrievalLatencyWarned = false;
 for k=1:K
     for isf=1:sn.nstateful
-        if sn.nodetype(isf) == NodeType.Cache
+        if sn.nodetype(sn.statefulToNode(isf)) == NodeType.Cache
             ind = sn.statefulToNode(isf);
             np = sn.nodeparam{ind};
             if length(np.hitclass)>=k

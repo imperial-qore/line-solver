@@ -31,7 +31,7 @@ pql = [];
 % asks for every method on a slotted model: one body, two callers.
 [dtOk, dtWhy] = mam_dt_supports(sn);
 if ~dtOk
-    line_error(mfilename, dtWhy);
+    line_error('LINE:unsupported:Structure', mfilename, dtWhy);
 end
 
 % Per-station discrete-time processes, in slots
@@ -83,7 +83,7 @@ if procType == ProcessType.DMAP
     % the (D0,D1) pair survives verbatim in sn.proc: it already has MAP shape
     DMAP = sn.proc{ist}{r};
     if slotLength ~= 1
-        line_error(mfilename, ['A DMAP is defined on its own slot, so it cannot be combined with ' ...
+        line_error('LINE:unsupported:DMAP', mfilename, ['A DMAP is defined on its own slot, so it cannot be combined with ' ...
             'options.config.slotlength=%g. Set the slot length to 1 or rescale the DMAP.'], slotLength);
     end
 else
@@ -206,7 +206,7 @@ for j = 1:numel(DEP)
     end
 end
 if isempty(ARV)
-    line_error(mfilename, 'Queue %d receives no arrivals in the discrete-time routing matrix.', idx);
+    line_error('LINE:input:Model', mfilename, 'Queue %d receives no arrivals in the discrete-time routing matrix.', idx);
 end
 end
 

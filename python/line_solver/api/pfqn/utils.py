@@ -19,10 +19,10 @@ References:
 """
 
 import numpy as np
-from scipy.interpolate import interp1d
 from scipy.special import gammaln
 from typing import Tuple, Optional, List
 from itertools import combinations_with_replacement
+from ...constants import SchedStrategy
 
 
 def factln(n: float) -> float:
@@ -258,13 +258,10 @@ def pfqn_lldfun(n: np.ndarray, lldscaling: Optional[np.ndarray] = None,
         if lldscaling is not None and smax > 0:
             if i < lldscaling.shape[0]:
                 row = lldscaling[i, :smax]
-                # A CONSTANT ROW IS A NO-OP ONLY WHEN IT IS ONE. The test here
-                # used to be np.ptp(row) > 0, which skipped alpha(n) = c for
-                # EVERY c: a station declaring a uniform rate multiplier was then
-                # solved at its UNSCALED rate, while the exact recursions
-                # (solver_mvald, pfqn_mvaldmx) and SolverCTMC applied it, so AMVA
-                # contradicted them on the same model -- silently, and by the
-                # whole factor c. Only a row of ones divides by 1.
+                # A CONSTANT ROW IS A NO-OP ONLY WHEN IT IS ONE. Do not weaken
+                # this to np.ptp(row) > 0: that skips alpha(n) = c for every c,
+                # so a uniform multiplier runs unscaled and AMVA silently
+                # contradicts solver_mvald, pfqn_mvaldmx and SolverCTMC by c.
                 # see _kb/03-api-layer.md for rationale
                 if np.any(row != 1.0):
                     x_vals = np.arange(1, smax + 1)
@@ -568,7 +565,6 @@ def _amva_is_fcfs(sched_val) -> bool:
     while `linearizer.py` kept a STRING-valued copy of the enum, because that
     one made the same call produce an object array of members.
     """
-    from ...lang.base import SchedStrategy
     if isinstance(sched_val, str):          # np.str_ subclasses str, so this is first
         return sched_val.upper() == 'FCFS'
     if isinstance(sched_val, (int, np.integer)):   # an IntEnum member lands here too

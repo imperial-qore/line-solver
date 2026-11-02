@@ -130,7 +130,7 @@ MomlinResult<T> pfqn_momlin(const Matrix<T>& L, const std::vector<int>& N,
                 Rtot += Rm(i, r);
             }
             const T den = Z[r] + Rtot;
-            if (den <= zero) throw NumericError("pfqn_momlin: degenerate residence time");
+            if (den <= zero) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_momlin: degenerate residence time");
             X[r] = num_traits<T>::from_int(N[r]) / den;
             for (std::size_t i = 0; i < M; ++i) Q(i, r) = X[r] * Rm(i, r);
         }

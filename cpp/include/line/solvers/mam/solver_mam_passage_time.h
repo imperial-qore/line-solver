@@ -78,7 +78,7 @@ template <class T>
 std::vector<RespTCdf<T>> solver_mam_passage_time(const qn::NetworkStruct<T>& L,
                                                  const MamOptions& opt) {
     if constexpr (!num_traits<T>::has_transcendental) {
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_mam_passage_time: the sojourn-time law comes from the age process, whose "
             "first-return matrix is a tolerance-terminated Riccati doubling; rerun with "
             "--arith double or --arith real");
@@ -92,11 +92,11 @@ std::vector<RespTCdf<T>> solver_mam_passage_time(const qn::NetworkStruct<T>& L,
     for (const qn::JobClass& c : L.classes)
         if (!std::isinf(c.population)) allopen = false;
     if (M != 2 || !allopen)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Topology"},
             "solver_mam_passage_time: the MAM response-time distribution covers a single open "
             "queue only (exactly two stations, a Source and one queue, every class open); this "
-            "model has " + std::to_string(M) +
-            " stations. The reference warns and returns no result at all for it");
+            "model has " + std::to_string(M) + " stations" + (allopen ? "" : " and a closed class") +
+            ". The reference warns and returns no result at all for it");
 
     std::size_t src = 0, q = 0;
     for (std::size_t i = 1; i <= M; ++i) {
@@ -104,13 +104,13 @@ std::vector<RespTCdf<T>> solver_mam_passage_time(const qn::NetworkStruct<T>& L,
         else q = i;
     }
     if (src == 0 || q == 0)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Topology"},
             "solver_mam_passage_time: the model must have a Source and one queueing station");
 
     const SchedStrategy qs = L.stations[q - 1].sched;
     if (!(qs == SchedStrategy::FCFS || qs == SchedStrategy::HOL ||
           qs == SchedStrategy::FCFSPRPRIO || qs == SchedStrategy::PS))
-        throw UnsupportedError(std::string("solver_mam_passage_time: the ") +
+        throw UnsupportedError(ErrorKind{"SchedStrategy"}, std::string("solver_mam_passage_time: the ") +
                                lang::sched_to_text(qs) +
                                " discipline is not covered; the reference supports FCFS, HOL, "
                                "FCFSPRPRIO and PS only");
@@ -151,7 +151,7 @@ std::vector<RespTCdf<T>> solver_mam_passage_time(const qn::NetworkStruct<T>& L,
         for (std::size_t r = 0; r < K; ++r) {
             const Map<T> sv = lang::dist_to_map(L.service[q - 1][r]);
             if (sv.D0.rows() != 1)
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"NonExponential"},
                     "solver_mam_passage_time: a PS queue requires exponential (order-1) service "
                     "times; the MAP/M/1-PS sojourn law has no phase-type generalization here");
             mu[r] = T(-sv.D0(0, 0));
@@ -159,7 +159,7 @@ std::vector<RespTCdf<T>> solver_mam_passage_time(const qn::NetworkStruct<T>& L,
         for (std::size_t r = 1; r < K; ++r)
             if (std::fabs(num_traits<T>::to_double(mu[r]) - num_traits<T>::to_double(mu[0])) >
                 GlobalConstants::FineTol)
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"MultiClass"},
                     "solver_mam_passage_time: multi-class PS requires identical service rates");
 
         Matrix<T> Dagg(A.order(), A.order(), zero);
@@ -169,7 +169,7 @@ std::vector<RespTCdf<T>> solver_mam_passage_time(const qn::NetworkStruct<T>& L,
         const T lambda = map_lambda(Map<T>{A.D0, Dagg});
         const T rho = T(lambda / mu[0]);
         if (!(num_traits<T>::to_double(rho) < 1.0))
-            throw NumericError(
+            throw NumericError(ErrorKind{"Instability"},
                 "solver_mam_passage_time: the PS queue is unstable, so it has no sojourn-time "
                 "distribution");
         const T mean = T(one / T(mu[0] * T(one - rho)));
@@ -213,7 +213,7 @@ std::vector<RespTCdf<T>> solver_mam_passage_time(const qn::NetworkStruct<T>& L,
         });
         for (std::size_t j = 1; j < K; ++j)
             if (L.classes[iK[j]].prio == L.classes[iK[j - 1]].prio)
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Priority"},
                     "solver_mam_passage_time: SolverMAM requires either identical priorities or "
                     "all distinct priorities");
         Mmap<T> pa;
@@ -276,7 +276,7 @@ std::vector<RespTCdf<T>> solver_mam_passage_time(const qn::NetworkStruct<T>& L,
             const std::vector<T> c = map_cdf(RDph, std::vector<T>{probe});
             if (num_traits<T>::to_double(c[0]) >= 1.0 - GlobalConstants::FineTol) break;
             if (++nsig > 1000)
-                throw NumericError(
+                throw NumericError(ErrorKind{"NonConvergence"},
                     "solver_mam_passage_time: the sojourn-time CDF did not reach one within 1000 "
                     "standard deviations");
         }
@@ -302,9 +302,9 @@ std::vector<RespTCdf<T>> solver_mam_passage_time(const qn::NetworkStruct<T>& L,
  * `unique(probs,'last')` does, so a flat tail interpolates from the largest
  * time carrying that probability rather than the smallest.
  *
- * The FJ_codes branch of the reference is not reachable here: it reads
- * percentiles stored by `solver_mam_fj`, which is not ported and whose models
- * the dispatch refuses.
+ * The FJ_codes branch of the reference is not taken here: it lives in
+ * `solver_mam_get_perct_respt`, which reads `solver_mam_fj_percentiles` for a
+ * homogeneous fork-join and refuses any other fork-join before calling this.
  */
 template <class T>
 std::vector<T> mam_percentiles_from_cdf(const RespTCdf<T>& cdf, const std::vector<double>& pcts) {

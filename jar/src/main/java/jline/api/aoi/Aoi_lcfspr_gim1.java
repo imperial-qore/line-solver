@@ -8,6 +8,9 @@
  */
 package jline.api.aoi;
 
+
+import jline.io.ErrorId;
+import jline.io.LineNumericalException;
 public final class Aoi_lcfspr_gim1 {
     private Aoi_lcfspr_gim1() {}
 
@@ -34,7 +37,7 @@ public final class Aoi_lcfspr_gim1 {
         double lambda = 1.0 / E_Y;
         double rho = lambda / mu;
         if (!(rho < 1)) {
-            throw new IllegalArgumentException(String.format("System unstable: rho = 1/(E_Y*mu) = %.4f >= 1", rho));
+            throw new LineNumericalException(ErrorId.numerical("Instability"), String.format("System unstable: rho = 1/(E_Y*mu) = %.4f >= 1", rho));
         }
 
         // Mean AoI for preemptive LCFS: mean backward recurrence time plus 1/mu

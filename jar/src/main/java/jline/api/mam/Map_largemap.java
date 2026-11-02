@@ -14,7 +14,7 @@ public final class Map_largemap {
     /**
      * Returns the maximum size considered for large MAPs.
      *
-     * This method provides a standard size threshold for determining what constitutes a large MAP.
+     * Provides a standard size threshold for determining what constitutes a large MAP.
      * This threshold might be used in performance optimizations or to decide when to switch to more efficient algorithms.
      *
      * @return the size threshold for large MAPs

@@ -106,7 +106,7 @@ T fj_xmax_erlang(unsigned K, unsigned k, const T& mu) {
     if constexpr (num_traits<T>::has_transcendental) {
         return detail::fj_xmax_erlang_quad<T>(K, k, mu);
     } else {
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "fj_xmax_erlang: only k = 2 has a closed form; any other stage count needs a "
             "quadrature of the Erlang CDF and therefore transcendental arithmetic");
     }

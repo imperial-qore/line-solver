@@ -91,7 +91,7 @@ std::vector<T> map_pie(const Map<T>& m) {
     std::vector<T> a = vecmul(p, m.D1);
     T s = num_traits<T>::from_int(0);
     for (const T& v : a) s += v;
-    if (s == num_traits<T>::from_int(0)) throw NumericError("map_pie: the MAP has zero arrival rate");
+    if (s == num_traits<T>::from_int(0)) throw NumericError(ErrorKind{"Degenerate"}, "map_pie: the MAP has zero arrival rate");
     for (T& v : a) v /= s;
     return a;
 }
@@ -100,7 +100,7 @@ std::vector<T> map_pie(const Map<T>& m) {
 template <class T>
 T map_mean(const Map<T>& m) {
     const T lam = map_lambda(m);
-    if (lam == num_traits<T>::from_int(0)) throw NumericError("map_mean: zero arrival rate");
+    if (lam == num_traits<T>::from_int(0)) throw NumericError(ErrorKind{"Degenerate"}, "map_mean: zero arrival rate");
     return num_traits<T>::from_int(1) / lam;
 }
 
@@ -177,7 +177,7 @@ std::vector<T> map_acf(const Map<T>& m, const std::vector<unsigned>& lags) {
 
     const T scv = map_scv(m);
     if (scv == num_traits<T>::from_int(0))
-        throw NumericError("map_acf: the inter-arrival time is deterministic, the autocorrelation "
+        throw NumericError(ErrorKind{"Degenerate"}, "map_acf: the inter-arrival time is deterministic, the autocorrelation "
                            "coefficient is undefined (zero variance)");
 
     std::vector<T> out;

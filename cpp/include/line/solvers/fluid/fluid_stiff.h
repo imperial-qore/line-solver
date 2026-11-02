@@ -187,6 +187,30 @@ inline std::vector<FluidEvent> fluid_events_from_generator(
 }  // namespace detail
 
 /**
+ * Whether this model's fluid drift is built on the stochastic complement of its
+ * INSTANTANEOUS coordinates.
+ *
+ * Every fluid route that builds its drift from the station/class/phase event set
+ * or from the linear generator asks here rather than reading the flag directly,
+ * so the answer is the same across matrix, closing, statedep, tbi, minnormal,
+ * refined and dae. The flag defaults to TRUE: a coordinate whose exit rate is
+ * `GlobalConstants::Immediate` is LINE's stand-in for infinity, and integrating
+ * it is meaningless work no integrator does well.
+ *
+ * THE STOCHASTIC PETRI NET ROUTE IS THE ONE EXCEPTION, and it is not a refusal.
+ * It carries immediate firings as ALGEBRAIC unknowns of an index-1 DAE, a
+ * stronger treatment than absorbing them, and never builds the event set this
+ * reduction acts on, so the answer here is simply false.
+ */
+template <class T, class Opt>
+bool fluid_hide_immediate(const qn::NetworkStruct<T>& sn, const Opt& opt) {
+    if (!opt.hide_immediate) return false;
+    for (std::size_t i = 0; i < sn.nodes.size(); ++i)
+        if (sn.nodes[i].nodetype == lang::NodeType::Transition) return false;
+    return true;
+}
+
+/**
  * Stochastic complementation of the INSTANTANEOUS coordinates of a fluid drift,
  * the twin of `ode_eliminate_immediate.m`.
  *
@@ -226,30 +250,6 @@ inline std::vector<FluidEvent> fluid_events_from_generator(
  * parked on an eliminated one would otherwise be frozen there for the whole
  * integration, because nothing moves it any more.
  */
-/**
- * Whether this model's fluid drift is built on the stochastic complement of its
- * INSTANTANEOUS coordinates.
- *
- * Every fluid route that builds its drift from the station/class/phase event set
- * or from the linear generator asks here rather than reading the flag directly,
- * so the answer is the same across matrix, closing, statedep, tbi, minnormal,
- * refined and dae. The flag defaults to TRUE: a coordinate whose exit rate is
- * `GlobalConstants::Immediate` is LINE's stand-in for infinity, and integrating
- * it is meaningless work no integrator does well.
- *
- * THE STOCHASTIC PETRI NET ROUTE IS THE ONE EXCEPTION, and it is not a refusal.
- * It carries immediate firings as ALGEBRAIC unknowns of an index-1 DAE, a
- * stronger treatment than absorbing them, and never builds the event set this
- * reduction acts on, so the answer here is simply false.
- */
-template <class T, class Opt>
-bool fluid_hide_immediate(const qn::NetworkStruct<T>& sn, const Opt& opt) {
-    if (!opt.hide_immediate) return false;
-    for (std::size_t i = 0; i < sn.nodes.size(); ++i)
-        if (sn.nodes[i].nodetype == lang::NodeType::Transition) return false;
-    return true;
-}
-
 inline FluidImmediateResult fluid_eliminate_immediate(
     const FluidOdeSystem& sys, double imm_tol = fluid_immediate_transition_tol()) {
     const std::size_t n = sys.layout.nstates;
@@ -446,7 +446,7 @@ FluidImmediateResult fluid_eliminate_immediate(const qn::NetworkStruct<T>& sn,
                                                double imm_tol = fluid_immediate_transition_tol()) {
     (void)sn;
     if (!std::is_same<T, double>::value)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "fluid_eliminate_immediate: the fluid solver integrates its drift with LSODA, whose "
             "coefficients assume double precision; rerun with --arith double");
     return fluid_eliminate_immediate(sys, imm_tol);
@@ -579,7 +579,7 @@ inline OdeSolution<double> fluid_ode_solve_stiff(
     const std::function<void(double, const double*, double*)>& f, double t0, double t1,
     const std::vector<double>& y0, const FluidStiffOptions& opt = FluidStiffOptions()) {
     if (!(opt.solver == "default" || opt.solver == "rosenbrock4"))
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Option"},
             "fluid_ode_solve_stiff: the '" + opt.solver +
             "' integrator is a MATLAB solver handle this port does not carry; the stiff arm here "
             "is one four-stage L-stable Rosenbrock method (util/ode.h), asked for as 'default'");

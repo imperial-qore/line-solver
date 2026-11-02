@@ -699,7 +699,7 @@ template <class T>
 FluidAoiResult fluid_aoi(const qn::NetworkStruct<T>& sn, const AoiTopology& top,
                          double preempt_override) {
     if (!top.ok)
-        throw UnsupportedError("fluid aoi: " +
+        throw UnsupportedError(ErrorKind{"Topology"}, "fluid aoi: " +
                                (top.error.empty() ? std::string("not an AoI topology") : top.error));
     const AoiParams par = aoi_extract_params(sn, top, preempt_override);
 

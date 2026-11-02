@@ -22,26 +22,13 @@ from typing import Optional, Any, Dict
 from dataclasses import dataclass, field
 
 
-class LineError(RuntimeError):
-    """The exception every deliberate LINE diagnostic raises.
-
-    A refusal such as "finite station capacity at station 'Queue2' is not
-    supported by SolverNC" is a policy decision LINE made on purpose, not a
-    crash, and its message says everything the caller needs. Giving it a type
-    of its own lets that be caught (``except LineError``) and reported without
-    being confused with an arbitrary ``RuntimeError`` raised by numpy, scipy or
-    a bug in a solver.
-
-    It subclasses ``RuntimeError``, which is what these sites raised before, so
-    existing ``except RuntimeError`` handlers are unaffected.
-
-    Unlike the MATLAB twin (``matlab/src/io/line_error.m``, which throws with an
-    EMPTY stack so the console prints the message alone) this keeps a traceback:
-    pdb, IDEs and Jupyter all navigate by it, and a Python user expects one.
-    What is trimmed instead is its LENGTH -- ``NetworkSolver._ensureAvgResults``
-    re-raises it with the internal analyzer frames dropped, so what survives is
-    the line the user wrote plus the accessor they called.
-    """
+# LineError and its per-category subclasses live in errors.py, with the error
+# vocabulary they carry; re-exported here because callers import them from this
+# module.
+from line_solver.api.io.errors import (  # noqa: F401
+    LineError, LineUnsupportedError, LineNumericalError, LineInputError,
+    LineExternalError, LineInternalError, make_line_error,
+)
 
 
 # ONE ENUM, NOT TWO -- the companion of the "ONE STORE, NOT TWO" rule on
@@ -139,11 +126,8 @@ class LineLogger:
         # an interrupted solve that left a run open must not colour the next
         # one: a fresh setting starts clean. Imported lazily -- console reads
         # this module back for the session level.
-        try:
-            from line_solver.api.io import console as _console
-            _console.reset()
-        except Exception:
-            pass
+        from line_solver.api.io import console as _console
+        _console.reset()
 
     def get_verbosity(self) -> VerboseLevel:
         """Get the current verbosity level."""
@@ -255,28 +239,30 @@ class LineLogger:
 
         self.printf(f"Warning [{caller}]: {formatted_msg}\n")
 
-    def error(self, caller: str, msg: str) -> None:
+    def error(self, caller: str, msg: str, error_id: Optional[str] = None) -> None:
         """
         Raise an error with caller information.
 
         Args:
             caller: Name of the calling function/module
             msg: Error message
+            error_id: Identifier of the error vocabulary (``LINE:<category>:<kind>``);
+                None raises the unclassified ``LINE:Error``
 
         Raises:
             LineError: Always raises with formatted message
         """
-        # Get call stack info
-        stack = traceback.extract_stack()
-        if len(stack) >= 2:
-            line_num = stack[-2].lineno
-            filename = stack[-2].filename
+        # Get call stack info; drop this module's own frames so a call through line_error reports its caller's line
+        stack = [f for f in traceback.extract_stack() if f.filename != __file__]
+        if stack:
+            line_num = stack[-1].lineno
+            filename = stack[-1].filename
         else:
             line_num = 0
             filename = caller
 
         error_str = f"[{caller} @ line {line_num}] {msg}"
-        raise LineError(error_str)
+        raise make_line_error(error_str, error_id)
 
     def debug(self, msg: str, *args, options: Optional[Dict] = None) -> None:
         """
@@ -373,13 +359,16 @@ def line_warning_always(caller: str, msg: str, *args) -> None:
     _logger.warning_always(caller, msg, *args)
 
 
-def line_error(caller: str, msg: str) -> None:
+def line_error(caller: str, msg: str, error_id: Optional[str] = None) -> None:
     """
     Raise an error with caller information.
 
     Args:
         caller: Name of the calling function/module
         msg: Error message
+        error_id: Identifier of the error vocabulary, e.g.
+            ``'LINE:unsupported:Cache'`` (see ``errors.py``); None raises the
+            unclassified ``LINE:Error``. The raised class matches the category.
 
     Raises:
         LineError: Always raises with formatted message
@@ -387,7 +376,7 @@ def line_error(caller: str, msg: str) -> None:
     References:
         MATLAB: matlab/src/io/line_error.m
     """
-    _logger.error(caller, msg)
+    _logger.error(caller, msg, error_id)
 
 
 def line_debug(msg: str, *args, options: Optional[Dict] = None) -> None:

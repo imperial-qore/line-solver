@@ -31,5 +31,7 @@ T2 = S + X*kron(eye(ms), D1);
 e2 = toc;
 
 
-res_norm=norm(T2*X+X*kron(eye(ms),D0)+kron(A_jump,eye(ma)),inf)
-fprintf('Final Residual Error for T matrix: %d\n',res_norm);
+res_norm=norm(T2*X+X*kron(eye(ms),D0)+kron(A_jump,eye(ma)),inf);
+if GlobalConstants.Verbose == VerboseLevel.DEBUG % LINE: diagnostics printed only at DEBUG
+    fprintf('Final Residual Error for T matrix: %d\n',res_norm);
+end

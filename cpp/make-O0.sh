@@ -102,11 +102,6 @@ o2=0
 # that hands a binary to someone else asks for it by name: upload-line-cli.sh,
 # upload-ldes.sh, and the binaries release/pre-release.sh stages into an archive.
 portable=0
-# STATIC DEPENDENCIES: OFF unless asked for, and asked for only when the binary
-# is going to another machine. See LINE_MP_STATIC_DEPS in CMakeLists.txt -- it
-# carries HiGHS, LAPACK/BLAS and the C++/Fortran runtimes INTO the binary, which
-# is what lets a downloader who has never heard of HiGHS run it.
-static=0
 
 # INSTALLING INTO common/ IS THE DEFAULT AND STAYS THE DEFAULT; -I is for the one
 # caller that must not, the C++ TEST phase. See the install block below.
@@ -122,9 +117,8 @@ while [ $# -gt 0 ]; do
         -O|--optimized) quick=0; o2=0 ;;
         -2|--o2)     quick=0; o2=1 ;;
         -P|--portable) quick=0; o2=0; portable=1 ;;
-        -S|--static) static=1 ;;
         -h|--help)
-            echo "usage: $0 [-f|--fresh] [-t|--tests] [-n|--no-run] [-I|--no-install] [-q|--quick] [-2|--o2] [-O|--optimized] [-P|--portable] [-S|--static]"
+            echo "usage: $0 [-f|--fresh] [-t|--tests] [-n|--no-run] [-I|--no-install] [-q|--quick] [-2|--o2] [-O|--optimized] [-P|--portable]"
             echo "  -f  reconfigure from scratch (needed when tests/ gains a file)"
             echo "  -t  build and run the doctest suite as well"
             echo "  -n  with -t, BUILD the doctest binary but do not run it. This is"
@@ -149,11 +143,6 @@ while [ $# -gt 0 ]; do
             echo "      what every PUBLISHED binary is built with. Same -O3 cost, but"
             echo "      it runs on any x86-64 CPU instead of only those as new as this"
             echo "      build host. Its own build dir."
-            echo "  -S  link HiGHS, LAPACK/BLAS and the C++/Fortran runtimes STATICALLY,"
-            echo "      leaving only libc and libm. The other half of publishing: a"
-            echo "      downloader has no libhighs.so.1 and cannot get one from a"
-            echo "      package. Combines with any mode and adds -static to the build"
-            echo "      dir; the publisher uses -P -S."
             echo "env: LINE_MP_BUILD_DIR (default /tmp/line-mp-build), LINE_MP_JOBS (default 4)"
             # The help must describe THIS tree, not the one it was written in:
             # a released tree is pinned to the optimized build, and telling its
@@ -222,17 +211,6 @@ elif [ "$portable" = 1 ]; then
     cxxflags="-O3 -DNDEBUG -march=x86-64 -mtune=generic"
 else
     cxxflags="-O3 -DNDEBUG -march=native"
-fi
-
-# The static link is orthogonal to the optimization mode, so it appends rather
-# than replaces -- `-P -S` builds in <dir>-portable-static. It still needs a
-# directory of its own: the archives are chosen at CONFIGURE time, and sharing a
-# directory with the dynamic build would silently serve whichever configure ran
-# last (the cmake options below are only passed on a fresh configure).
-cmake_static=()
-if [ "$static" = 1 ]; then
-    build="${build}-static"
-    cmake_static=(-DLINE_MP_STATIC_DEPS=ON)
 fi
 
 # ccache turns a rebuild of UNCHANGED translation units into a copy, which is
@@ -327,7 +305,6 @@ if [ ! -f "${build}/CMakeCache.txt" ] || [ ! -f "${build}/CMakeFiles/TargetDirec
         -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_CXX_FLAGS_RELEASE="$cxxflags" \
         "${launcher[@]}" \
-        "${cmake_static[@]}" \
         -DLINE_MP_BUILD_TESTS="$tests" \
         -DLINE_MP_BUILD_BENCH=OFF
 fi

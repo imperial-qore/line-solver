@@ -74,6 +74,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "line/api/sn/sn_predicates.h"
 #include "line/io/docker_image.h"
 #include "line/io/jmva_writer.h"
 #include "line/io/jmt_writer.h"
@@ -87,6 +88,7 @@
 #include "line/util/subprocess.h"
 #include "line/util/tempdir.h"
 #include "line/util/xml.h"
+#include "line/solvers/method_registry.h"
 
 namespace line {
 namespace jmt {
@@ -123,6 +125,7 @@ struct JmtOptions {
     bool keep = false;               ///< keep the scratch directory after the solve
     double confint = 0.99;           ///< 0 disables the confidence interval columns
     double max_simulated_time = std::numeric_limits<double>::infinity();
+    double max_events = -1.0;        ///< JSIM event budget, -1 unlimited; set by the samplers as MATLAB's maxEvents
     std::string rest_url;            ///< a JMT REST server; empty selects the local JVM
     std::string container;           ///< `options.config.container`, an image override
     int timeout = 3600;              ///< seconds, for the REST and subprocess arms
@@ -616,7 +619,7 @@ inline util::ProcResult jmt_run(const std::string& mode, const std::string& mode
         // merely SLOW on a loaded host is exactly the case that hits it. Same
         // rule the LQNS, QNS and LDES wrappers already apply to util::capture.
         if (r.timedOut)
-            throw NumericError("SolverJMT: the JMT run did not finish within " +
+            throw ExternalError(ErrorKind{"JMT"}, "SolverJMT: the JMT run did not finish within " +
                                std::to_string(opt.timeout) + "s and was killed");
         return r;
     }
@@ -633,10 +636,17 @@ inline util::ProcResult jmt_run(const std::string& mode, const std::string& mode
         if (have) return jmt_run_docker(image, mode, model_path, seed, opt);
     }
 
-    throw UnsupportedError(
-        "SolverJMT: no way to reach JMT. Install a Java runtime and put JMT.jar in common/ "
-        "(" + std::string(JMT_JAR_URL) +
-        "), or set LINE_JMT_DOWNLOAD=1 to let curl or wget fetch and verify that jar for you, or "
+    // Say which half was missing: a jar outside the searched roots reads like a missing JVM otherwise.
+    const std::string found =
+        std::string(java.empty() ? "no Java runtime (LINE_JAVA, JAVA_HOME or PATH)" : "a Java runtime") +
+        (jar_dir.empty() ? " and no JMT.jar (LINE_JMT_DIR, else JMT.jar or common/JMT.jar in the "
+                           "executable's or working directory or up to 6 levels above)"
+                         : " and JMT.jar in " + jar_dir);
+    throw ExternalError(ErrorKind{"JMT"},
+        "SolverJMT: no way to reach JMT: found " + found + ". Install a Java runtime and put "
+        "JMT.jar in common/ (" + std::string(JMT_JAR_URL) +
+        ") or in the directory LINE_JMT_DIR names, or set LINE_JMT_DOWNLOAD=1 to let curl or wget "
+        "fetch and verify that jar for you, or "
         "point options.rest_url at a JMT REST server, or set LINE_JMT_DOCKER=1 to allow the " +
         image + " image to be pulled and used");
 }
@@ -680,7 +690,7 @@ inline util::ProcResult jmt_run_docker(const std::string& image, const std::stri
     argv.push_back(std::to_string(seed));
     const util::ProcResult r = util::capture(argv, opt.timeout, true);
     if (r.timedOut)
-        throw NumericError("SolverJMT: the JMT container run did not finish within " +
+        throw ExternalError(ErrorKind{"JMT"}, "SolverJMT: the JMT container run did not finish within " +
                            std::to_string(opt.timeout) + "s and was killed");
 
     const std::string produced = staged + "-result." + jmt_result_ext(mode);
@@ -712,7 +722,7 @@ inline std::vector<JmtMeasure> jmt_parse_measures(const std::string& result_path
         std::string msg =
             "SolverJMT: JMT did not output a result file, the simulation has likely failed.";
         if (!command_output.empty()) msg += " JMT output: " + command_output;
-        throw NumericError(msg);
+        throw ExternalError(ErrorKind{"JMT"}, msg);
     }
     const std::unique_ptr<xml::Element> doc = xml::parse_file(result_path);
     std::vector<JmtMeasure> out;
@@ -751,6 +761,9 @@ struct JmtResult {
     Matrix<T> QCI, UCI, RCI, TCI, ACI;   ///< confidence half-widths, empty when disabled
     Matrix<T> Weight, MemOcc;            ///< FCR-only: weighted and memory occupation
     Matrix<T> TNfcr, DropRateNfcr;       ///< (nregions x nclasses) carried and lost rate
+    /** getResults.m `result.Avg.Tard` (stations x classes) and `.SysTard` (1 x classes). */
+    Matrix<T> Tard, SysTard;
+    Matrix<T> TardCI, SysTardCI;         ///< their half-widths, empty when disabled
     /** Per Cache node (1-based node index), the per-class hit probability. */
     std::map<std::size_t, std::vector<T>> cache_hit_prob;
     /**
@@ -793,7 +806,11 @@ JmtResult<T> jmt_map_measures(const qn::NetworkStruct<T>& sn,
         res.RCI = Matrix<T>(M, K, zero);
         res.TCI = Matrix<T>(M, K, zero);
         res.ACI = Matrix<T>(M, K, zero);
+        res.TardCI = Matrix<T>(M, K, zero);
+        res.SysTardCI = Matrix<T>(1, K, zero);
     }
+    res.Tard = Matrix<T>(M, K, zero);
+    res.SysTard = Matrix<T>(1, K, zero);
     // JMT reports no utilization and no arrival rate for a region.
     for (std::size_t f = 0; f < F; ++f)
         for (std::size_t r = 0; r < K; ++r) {
@@ -816,9 +833,26 @@ JmtResult<T> jmt_map_measures(const qn::NetworkStruct<T>& sn,
         for (std::size_t r : sn.inchain[c]) chainpop[r - 1] = tot;
     }
 
+    // Fork-join section measures, per (fork node, class), see JmtWriter::save_fj_metrics. 1-based keys.
+    std::map<std::pair<std::size_t, std::size_t>, double> fj_respt, fj_qlen;
+
     for (std::size_t i = 0; i < measures.size(); ++i) {
         const JmtMeasure& m = measures[i];
         const double half = m.has_bounds ? (m.upper - m.lower) / 2.0 : 0.0;
+
+        if (m.measure_type == "Fork Join Response Time" ||
+            m.measure_type == "Fork Join Number of Customers") {
+            const auto ni = station_of.find(m.station);
+            const auto ci = class_of.find(m.job_class);
+            if (ni != station_of.end() && ci != class_of.end()) {
+                const std::pair<std::size_t, std::size_t> key(ni->second, ci->second);
+                if (m.measure_type == "Fork Join Response Time")
+                    fj_respt[key] = m.mean;
+                else
+                    fj_qlen[key] = m.mean;
+            }
+            continue;
+        }
 
         // A region measure is identified by its nodeType, or by the name the
         // writer gave it -- JMT does not always echo the nodeType back.
@@ -870,6 +904,19 @@ JmtResult<T> jmt_map_measures(const qn::NetworkStruct<T>& sn,
             continue;
         }
 
+        // A SYSTEM measure names no station (saveMetric.m blanks referenceNode), so it is
+        // matched on the class alone, with the same recurrence test as a station measure.
+        if (m.measure_type == "System Tardiness") {
+            const auto ci = class_of.find(m.job_class);
+            if (ci == class_of.end()) continue;
+            const std::size_t r = ci->second;
+            const bool open = !std::isfinite(sn.classes[r - 1].population);
+            const bool recurrent = open || m.analyzed_samples > chainpop[r - 1];
+            res.SysTard(0, r - 1) = num_traits<T>::from_double(recurrent ? m.mean : 0.0);
+            if (confint) res.SysTardCI(0, r - 1) = num_traits<T>::from_double(recurrent ? half : 0.0);
+            continue;
+        }
+
         const auto ni = station_of.find(m.station);
         const auto ci = class_of.find(m.job_class);
         if (ni == station_of.end() || ci == class_of.end()) continue;
@@ -896,10 +943,42 @@ JmtResult<T> jmt_map_measures(const qn::NetworkStruct<T>& sn,
         } else if (m.measure_type == "Arrival Rate") {
             res.avg.AN(ist - 1, r - 1) = v;
             if (confint) res.ACI(ist - 1, r - 1) = ci_v;
+        } else if (m.measure_type == "Tardiness") {
+            res.Tard(ist - 1, r - 1) = v;
+            if (confint) res.TardCI(ist - 1, r - 1) = ci_v;
         }
         // `Residence Time` is deliberately neither requested nor read: JMT's
         // definition disagrees with LINE's on class-switching models, and the
         // residence time is recomputed below from the response time.
+    }
+    // JMT keeps no utilization at an ORDINARY Place (a storage section with no server). A Place is an
+    // INF station, so U == Q, the value SolverCTMC, SolverSSA and SolverNC report. A queueing place
+    // keeps the busy-server utilization JMT measures for its embedded queue.
+    for (std::size_t i = 0; i < sn.nstations; ++i) {
+        if (sn.stations[i].nodetype != lang::NodeType::Place || sn.is_queueing_place(i)) continue;
+        for (std::size_t r = 0; r < K; ++r) {
+            res.avg.UN(i, r) = res.avg.QN(i, r);
+            if (confint) res.UCI(i, r) = res.QCI(i, r);
+        }
+    }
+    // getResults.m's FJ block, carried as `avg.fj`: FJRespT and FJQLen as measured at the Fork (FJQLen is an
+    // independent measurement, so Little holds only up to noise), FJTput the Join's class throughput.
+    if (!solvers::fj_sorted_pairs(sn).empty()) {
+        solvers::FjMetrics<T>& fjm = res.avg.fj;
+        fjm = solvers::fj_metrics_zero<T>(sn, K);
+        for (std::size_t p = 0; p < fjm.npairs(); ++p) {
+            const std::size_t jst = sn.nodes[fjm.joins[p] - 1].station;
+            for (std::size_t r = 1; r <= K; ++r) {
+                const std::pair<std::size_t, std::size_t> key(fjm.forks[p], r);
+                const auto rt = fj_respt.find(key);
+                if (rt == fj_respt.end() || !std::isfinite(rt->second)) continue;
+                fjm.RespT(p, r - 1) = num_traits<T>::from_double(rt->second);
+                const auto ql = fj_qlen.find(key);
+                if (ql != fj_qlen.end() && std::isfinite(ql->second))
+                    fjm.QLen(p, r - 1) = num_traits<T>::from_double(ql->second);
+                if (jst != 0 && jst <= M) fjm.Tput(p, r - 1) = res.avg.TN(jst - 1, r - 1);
+            }
+        }
     }
     return res;
 }
@@ -920,13 +999,15 @@ void jmt_region_losses(const qn::NetworkStruct<T>& sn, JmtResult<T>& res) {
     const T zero = num_traits<T>::from_int(0);
     res.TNfcr = Matrix<T>(F, K, zero);
     res.DropRateNfcr = Matrix<T>(F, K, zero);
-    for (std::size_t f = 0; f < F; ++f)
-        for (std::size_t r = 0; r < K; ++r) res.TNfcr(f, r) = res.avg.TN(M + f, r);
 
     for (std::size_t f = 0; f < F; ++f) {
         const typename qn::NetworkStruct<T>::Region& rg = sn.regions[f];
         for (std::size_t r = 1; r <= K; ++r) {
             double acc = 0.0;
+            // JMT's region Throughput is one value for all classes and its even split gave every class
+            // the same carried rate; the per-class carried rate is the class-r flow LEAVING the region
+            // (departures to the Sink are routed to the Source in sn.rt).
+            double carried = 0.0;
             for (std::size_t ii = 1; ii <= M; ++ii) {
                 if (!(ii <= rg.members.size() && rg.members[ii - 1])) continue;
                 for (std::size_t j = 1; j <= M; ++j) {
@@ -938,10 +1019,14 @@ void jmt_region_losses(const qn::NetworkStruct<T>& sn, JmtResult<T>& res) {
                         const double w = num_traits<T>::to_double(sn.rt(a, b));
                         if (w != 0.0)
                             acc += num_traits<T>::to_double(res.avg.TN(j - 1, rp - 1)) * w;
+                        const std::size_t ao = (ii - 1) * K + (r - 1), bo = (j - 1) * K + (rp - 1);
+                        if (ao < sn.rt.rows() && bo < sn.rt.cols())
+                            carried += num_traits<T>::to_double(res.avg.TN(ii - 1, r - 1)) *
+                                       num_traits<T>::to_double(sn.rt(ao, bo));
                     }
                 }
             }
-            const double carried = num_traits<T>::to_double(res.TNfcr(f, r - 1));
+            res.TNfcr(f, r - 1) = num_traits<T>::from_double(carried);
             const bool drops = r <= rg.rule.size() && rg.rule[r - 1] == lang::DropStrategy::DROP;
             res.DropRateNfcr(f, r - 1) =
                 num_traits<T>::from_double(drops ? std::max(0.0, acc - carried) : 0.0);
@@ -976,7 +1061,7 @@ JmtResult<T> jmt_parse_jmva(const qn::NetworkStruct<T>& sn, const std::string& r
         std::string msg =
             "SolverJMT: JMT did not output a result file, the analysis has likely failed.";
         if (!command_output.empty()) msg += " JMT output: " + command_output;
-        throw NumericError(msg);
+        throw ExternalError(ErrorKind{"JMT"}, msg);
     }
     const std::size_t M = sn.nstations, K = sn.nclasses, C = sn.nchains;
     const T zero = num_traits<T>::from_int(0);
@@ -1094,9 +1179,8 @@ JmtResult<T> jmt_parse_jmva(const qn::NetworkStruct<T>& sn, const std::string& r
  * asking for it now raises `jmt_removed_method_refusal`.
  */
 inline std::vector<std::string> jmt_list_valid_methods() {
-    return {"default",    "jsim",       "jmva",      "jmva.amva", "jmva.mva",
-            "jmva.recal", "jmva.comom", "jmva.chow", "jmva.bs",   "jmva.aql",
-            "jmva.lin",   "jmva.dmlin"};
+    // the names and their order are this solver's row of the method registry (doc/line-methods.json)
+    return ::line::method_registry::methods("JMT");
 }
 
 /**
@@ -1135,6 +1219,49 @@ inline std::string jmt_removed_method_refusal(const std::string& method) {
  * `autosolver::auto_family_refusal` returns it, so findSolver never offers the
  * pair. A second copy of any rule is how the gate and the run drift apart.
  */
+/**
+ * What the JMVA document cannot state; "" otherwise (MATLAB `jmtMethodRefusal`, isJmva arm).
+ *
+ * The document carries a station type, a mean demand and a visit count per chain and nothing else.
+ * A FCFS station whose classes have different mean service times is not BCMP, and the engine answers
+ * for the PS station with the same demands (3+2 jobs, rates 2 and 0.5: QLen 1.99/1.76 against the
+ * exact 2.42/1.65). Every caller here names a jmt method, so all three rules key on the jmva* name.
+ */
+template <class T>
+std::string jmva_document_refusal(const qn::NetworkStruct<T>& sn, const std::string& method) {
+    if (method.compare(0, 4, "jmva") != 0 && method.compare(0, 8, "jmt.jmva") != 0) return std::string();
+    if (api::sn_has_multi_class_heter_fcfs(sn))
+        return method + " requires a product-form model, but a FCFS station serves its classes with "
+               "different mean service times, and the JMVA engine would answer for the "
+               "processor-sharing station with the same demands. Use SolverJMT 'jsim', SolverMVA "
+               "(whose FCFS correction handles it), SolverCTMC or SolverLDES.";
+    if (api::sn_has_fork_join(sn))
+        return "The JMVA document has no fork or join element, so the analytical engine would "
+               "solve the model without the synchronisation. Use a simulator (SolverJMT 'jsim', "
+               "SolverLDES) or SolverMVA, which approximates fork-join.";
+    for (std::size_t i = 0; i < sn.nstations; ++i) {
+        const qn::SchedStrategy sc = sn.stations[i].sched;
+        const char* sname = sc == qn::SchedStrategy::FCFS ? "FCFS"
+                          : sc == qn::SchedStrategy::SIRO ? "SIRO"
+                          : sc == qn::SchedStrategy::LCFS ? "LCFS" : nullptr;
+        if (sname == nullptr) continue;
+        for (std::size_t r = 0; r < sn.nclasses; ++r) {
+            const double rate = num_traits<T>::to_double(sn.rates(i, r));
+            const double scv = num_traits<T>::to_double(sn.scv(i, r));
+            if (!(std::isfinite(rate) && rate > 0.0 && std::isfinite(scv))) continue;
+            if (std::fabs(scv - 1.0) <= qn::GlobalConstants::FineTol) continue;
+            char buf[64];
+            std::snprintf(buf, sizeof(buf), "%.4g", scv);
+            return "Station " + sn.stations[i].name + " serves class " + sn.classes[r].name + " under " +
+                   sname + " with a non-exponential law (SCV " + buf + "). The JMVA document carries "
+                   "the mean demand only, so the analytical engine would answer for the exponential "
+                   "law. Use a simulator (SolverJMT 'jsim', SolverLDES), SolverMVA, whose AMVA "
+                   "corrections read the SCV, or SolverCTMC or SolverSSA.";
+        }
+    }
+    return std::string();
+}
+
 template <class T>
 std::string jmt_method_refusal(const qn::NetworkStruct<T>& sn, const std::string& method,
                                const JmtOptions& opt) {
@@ -1143,6 +1270,27 @@ std::string jmt_method_refusal(const qn::NetworkStruct<T>& sn, const std::string
         const std::string removed = jmt_removed_method_refusal(method);
         if (!removed.empty()) return removed;
     }
+    {
+        const std::string doc = jmva_document_refusal(sn, method);
+        if (!doc.empty()) return doc;
+    }
+    // LINEAR ADMISSION CONSTRAINTS: no JMT region carries A*n <= b, so the writer dropped them.
+    for (const auto& rg : sn.regions)
+        if (rg.lincon_A.rows() > 0)
+            return "SolverJMT does not support linear admission constraints on a finite capacity region (setLinearConstraints): no JMT region carries them, so the region would be simulated without its A*n <= b limit. Use SolverCTMC, SolverNC or SolverLDES.";
+    // EXHAUSTIVE AND K-LIMITED POLLING. The export is JMT's own, but the engine
+    // reports a queue length that grows without bound next to a sane response
+    // time, and a throughput below the arrival rate (QLen 2674, Tput 0.283
+    // against the exact 0.883 and 0.3 on two classes at 0.3/s, Exp(1.5)
+    // service, Exp(1) switchover). GATED polling is simulated correctly.
+    for (std::size_t i = 0; i < sn.nstations; ++i)
+        for (const lang::PollingType pt : sn.stations[i].polling_type)
+            if (pt == lang::PollingType::EXHAUSTIVE || pt == lang::PollingType::KLIMITED)
+                return std::string("SolverJMT does not support ") +
+                       (pt == lang::PollingType::EXHAUSTIVE ? "EXHAUSTIVE" : "K-LIMITED") +
+                       " polling: JMT's polling server for it reports a queue length that grows "
+                       "without bound and a throughput below the arrival rate on a stable station. "
+                       "Use SolverMVA, SolverLDES or SolverSSA; JMT simulates GATED polling correctly.";
     // IMMEDIATE FEEDBACK, which no JMT engine has semantics for: a self-looping
     // job KEEPS the server it just used, and both the JSIM routing block and the
     // JMVA visit count answer for a job that leaves and re-queues. This lived in
@@ -1160,6 +1308,22 @@ std::string jmt_method_refusal(const qn::NetworkStruct<T>& sn, const std::string
         }
         if (maxFinite > 1.0) return "SolverJMT: " + method + " does not support multi-server stations";
     }
+    // JMVA'S MULTICLASS CoMoM ANSWERS A DIFFERENT MODEL EVERY RUN: when its BTF system is singular,
+    // SolverMultiClosedCoMoM perturbs every demand with an unseeded MersenneTwister, re-solves, and
+    // reports the result as an exact CoMoM solution. Keyed on the chain count, as in MATLAB
+    // jmtMethodRefusal, because the singular case cannot be predicted from the demands; a
+    // single-chain model runs SolverSingleClosedRECAL and stays exact. An open or mixed model is
+    // left to the OpenClass refusal of jmt_feature_set: the closed-only CoMoM never runs on it.
+    const std::vector<double> comom_njobs = sn.njobs();
+    const bool comom_closed = std::all_of(comom_njobs.begin(), comom_njobs.end(),
+                                          [](double n) { return std::isfinite(n); });
+    if ((method == "jmva.comom" || method == "jmt.jmva.comom") && sn.nchains > 1 && comom_closed)
+        return method + " is refused on a model with " + std::to_string(sn.nchains) +
+               " chains: JMT's multiclass CoMoM engine silently re-solves a randomly perturbed model "
+               "whenever its exact linear system is singular, and reports that as an exact CoMoM "
+               "solution, so the answer is wrong and different on every run. Use 'jmva.recal', which "
+               "is exact and reproducible on the same document, 'jmva'/'jmva.mva' for exact MVA, or "
+               "SolverNC for a LINE-native normalizing constant.";
     for (std::size_t i = 0; i < sn.nstations; ++i) {
         const std::vector<T>& alpha = sn.stations[i].lldscaling;
         if (alpha.empty()) continue;
@@ -1192,6 +1356,20 @@ std::string jmt_method_refusal(const qn::NetworkStruct<T>& sn, const std::string
         const std::string cap_reason = io::jmt_buffer_capacity_refusal(sn, is_jmva);
         if (!cap_reason.empty()) return cap_reason;
     }
+    // A CACHE THE JSIM WRITER REFUSES (FIFO/SFIFO on a list of capacity above 1, HLRU/CLIMB/QLRU, a promotion
+    // graph JMT cannot carry, a popularity that is neither Zipf nor uniform): the writer's own verdict
+    // (`io::JmtWriter::cache_refusal`), so the gate stops offering jmt.jsim where the run would raise
+    // (MATLAB jmtCachePromotion, asked by jmtMethodRefusal and SolverJMT.supports).
+    // AN EDD OR EDF STATION WHOSE SERVED CLASSES CARRY NO DUE DATE: the JSIM run would abort on it
+    // (jmtMethodRefusal.m asks jmtDeadlineRefusal on the jsim engine only; JMVA has no such discipline).
+    if (is_jsim) {
+        const std::string deadline_reason = io::jmt_deadline_refusal(sn);
+        if (!deadline_reason.empty()) return deadline_reason;
+    }
+    if (is_jsim) {
+        const std::string cache_reason = io::jmt_cache_refusal(sn);
+        if (!cache_reason.empty()) return cache_reason;
+    }
     return std::string();
 }
 
@@ -1209,18 +1387,24 @@ JmtResult<T> solver_jmt_run_analyzer(const qn::NetworkStruct<T>& sn, const JmtOp
     if (opt.samples < 5000.0) opt.samples = 5000.0;
     {
         const std::string removed = jmt_removed_method_refusal(opt.method);
-        if (!removed.empty()) throw UnsupportedError(removed);
+        if (!removed.empty()) throw UnsupportedError(ErrorKind{"Method"}, removed);
     }
     const std::vector<std::string> valid = jmt_list_valid_methods();
     if (std::find(valid.begin(), valid.end(), opt.method) == valid.end())
-        throw UnsupportedError("SolverJMT: unknown method '" + opt.method + "'");
+        throw UnsupportedError(ErrorKind{"Method"}, "SolverJMT: unknown method '" + opt.method + "'");
+    // runAnalyzerChecks, as MATLAB/JAR/Python ask it: without it a closed-only jmva.* algorithm on an open model
+    // reached JMT and came back as "[LINE:external:JMT] ... UnsupportedModelException" instead of a refusal.
+    qn::feature_gate("SolverJMT", qn::jmt_feature_set(opt.method), sn);
     // The structural half of the gate, which `auto_family_refusal` also asks:
     // the single-server restriction of the closed-form JMVA algorithms and the
     // load-dependent shape JMT can carry. A second copy of either rule is how
     // the report and the run come to disagree.
     {
+        // The id follows the sentence, as in the JAR (jmtStructuralRefusalId), MATLAB and Python: a JSIM writer
+        // cache refusal keeps the writer's own LINE:unsupported:Cache, any other structural refusal is Structure.
         const std::string refusal = jmt_method_refusal(sn, opt.method, opt);
-        if (!refusal.empty()) throw UnsupportedError(refusal);
+        if (!refusal.empty())
+            throw UnsupportedError(ErrorKind{refusal == io::jmt_cache_refusal(sn) ? "Cache" : "Structure"}, refusal);
     }
 
     const bool is_mva = opt.method.compare(0, 4, "jmva") == 0;
@@ -1241,6 +1425,7 @@ JmtResult<T> solver_jmt_run_analyzer(const qn::NetworkStruct<T>& sn, const JmtOp
         wopt.seed = opt.seed;
         wopt.max_samples = opt.samples;
         wopt.max_simulated_time = opt.max_simulated_time;
+        wopt.max_events = opt.max_events;
         wopt.sim_conf_int = opt.confint > 0.0 ? opt.confint : 0.99;
         line::util::LineConsole::step("writing the JSIM model file");
         detail::write_file(model_path, io::jmt_write_jsim(sn, wopt));

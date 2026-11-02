@@ -14,6 +14,7 @@ Reference:
 import numpy as np
 from scipy.optimize import brentq
 from scipy.special import digamma, polygamma
+from line_solver.api.io.errors import LineNumericalError
 
 FINE_TOL = 1e-8
 COARSE_TOL = 1e-3
@@ -199,7 +200,7 @@ def fj_tail_forktail(ET, VT, K=1, p=99, P=None):
     while residual(xhi) < 0:
         xhi *= 2.0
         if not np.isfinite(xhi):
-            raise RuntimeError("Could not bracket the ForkTail percentile.")
+            raise LineNumericalError("Could not bracket the ForkTail percentile.", error_id='LINE:numerical:NonConvergence')
     while residual(xlo) > 0 and xlo > np.finfo(float).tiny:
         xlo /= 2.0
     xp = brentq(residual, xlo, xhi, xtol=1e-14, rtol=1e-14)

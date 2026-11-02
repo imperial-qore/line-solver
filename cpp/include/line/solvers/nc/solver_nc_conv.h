@@ -87,7 +87,7 @@ NcSolution<T> solver_nc_conv(const qn::NetworkStruct<T>& sn, const NcSolverOptio
     NcSolution<T> out;
     if constexpr (!num_traits<T>::has_transcendental) {
         (void)sn;
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_nc_conv: the convolution analyzer reports lG = log(G); this backend has no "
             "transcendental arithmetic");
     } else {
@@ -106,7 +106,7 @@ NcSolution<T> solver_nc_conv(const qn::NetworkStruct<T>& sn, const NcSolverOptio
         std::vector<int> NK(K, 0);
         for (std::size_t c = 0; c < K; ++c) {
             if (std::isinf(d.Nchain[c]))
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"OpenClass"},
                     "solver_nc_conv: the multichain convolution requires a closed queueing "
                     "network; this model has an open class");
             NK[c] = static_cast<int>(std::llround(d.Nchain[c]));
@@ -201,7 +201,7 @@ NcSolution<T> solver_nc_conv(const qn::NetworkStruct<T>& sn, const NcSolverOptio
                             row[j] = num_traits<T>::from_int(n[j]);
                         const std::vector<T> bval = cd_conv[q](row);
                         if (bval.empty())
-                            throw UnsupportedError(
+                            throw UnsupportedError(ErrorKind{"ClassDependence"},
                                 "solver_nc_conv: a class-dependence map returned no value");
                         const T beta = bval.size() > 1 ? bval[r] : bval[0];
                         const int nr = n[r];
@@ -267,11 +267,11 @@ NcSolution<T> solver_nc_conv(const qn::NetworkStruct<T>& sn, const NcSolverOptio
             const bool has_cd = static_cast<bool>(st.cdscaling);
             const bool has_jd = static_cast<bool>(st.jdscaling);
             if (has_cd && st.cdscalingpeak.empty())
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"ClassDependence"},
                     "solver_nc_conv: a class-dependent station has no declared peak rate; pass "
                     "peakRatePerClass to setClassDependence");
             if (has_jd && st.jdscalingpeak.empty())
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"JointDependence"},
                     "solver_nc_conv: a joint-dependent station has no declared peak rate; pass "
                     "peakRatePerClass to setJointDependence");
             for (std::size_t c = 0; c < K; ++c) {

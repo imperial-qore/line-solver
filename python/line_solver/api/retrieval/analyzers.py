@@ -18,7 +18,7 @@ from .retrieval_fpi import retrieval_fpi
 from .retrieval_fpi_latency import retrieval_fpi_latency
 
 
-def _station_metrics(sn, inp, pdh, pmiss, QN, UN, RN, TN):
+def _station_metrics(sn, inp, pdh, pmiss, QN, UN, RN, TN, AN=None):
     """QN=UN=phi_s, TN=fetch throughput, RN=Little.
 
     ``pmiss`` is the per-item miss probability pi_{i,0}: only a MISS is fetched
@@ -44,6 +44,7 @@ def _station_metrics(sn, inp, pdh, pmiss, QN, UN, RN, TN):
         # rate: 1.0 where MATLAB gives 0.462797.
         tot_lambda = float(np.sum(inp['lambda']))
         tput = 0.0
+        arvr = 0.0
         for i in range(n):
             R = inp['R'][i]
             a = R[0, 1:S + 1]
@@ -52,9 +53,13 @@ def _station_metrics(sn, inp, pdh, pmiss, QN, UN, RN, TN):
             w = (inp['lambda'][i] / tot_lambda) if tot_lambda > 0 else 0.0
             miss_i = float(pmiss[i]) if pmiss is not None and i < len(pmiss) else 1.0
             tput += inp['source_rate'] * w * miss_i * visits[s]
+            # fetches entering s: from the Cache (a[s]) plus those routed in from the other fetch stations
+            arvr += inp['source_rate'] * w * miss_i * (a[s] + float(P[:, s] @ visits))
         QN[ist, inp['jobin_class']] = phi_s
         UN[ist, inp['jobin_class']] = phi_s
         TN[ist, inp['jobin_class']] = tput
+        if AN is not None:
+            AN[ist, inp['jobin_class']] = arvr
         if tput > 0:
             RN[ist, inp['jobin_class']] = phi_s / tput
 
@@ -76,6 +81,8 @@ def _result(sn, inp, hit, miss, delayed, pdh, lG, latency_val, method, phit=None
     M = sn.nstations
     XN = np.zeros((1, K))
     QN = np.zeros((M, K)); UN = np.zeros((M, K)); RN = np.zeros((M, K)); TN = np.zeros((M, K))
+    # arrival rates from the fetch flows; the Source row stays 0 as in sn_get_arvr_from_tput
+    AN = np.zeros((M, K))
 
     ch = sn.nodeparam[inp['cache_idx']]
     hc = int(ch.hitclass[inp['jobin_class']])
@@ -95,7 +102,7 @@ def _result(sn, inp, hit, miss, delayed, pdh, lG, latency_val, method, phit=None
                     TN[sist, k] = rt
             break
 
-    _station_metrics(sn, inp, pdh, pmiss, QN, UN, RN, TN)
+    _station_metrics(sn, inp, pdh, pmiss, QN, UN, RN, TN, AN)
 
     hitprob = np.full((1, K), np.nan)
     missprob = np.full((1, K), np.nan)
@@ -123,7 +130,7 @@ def _result(sn, inp, hit, miss, delayed, pdh, lG, latency_val, method, phit=None
         itemprob[:, 0] = pmiss
         for l in range(h):
             itemprob[:, l + 1] = phit[l, :]
-    return SimpleNamespace(QN=QN, UN=UN, RN=RN, TN=TN, XN=XN, lG=lG,
+    return SimpleNamespace(QN=QN, UN=UN, RN=RN, TN=TN, XN=XN, lG=lG, AN=AN,
                            method=method, runtime=0.0, it=1, pij=None,
                            hitprob=hitprob, missprob=missprob,
                            delayedprob=delayedprob, hitproblist=hitproblist,
@@ -255,7 +262,11 @@ def solver_mva_cacheqn_retrieval_analyzer(sn, options=None):
     t0 = time.time()
     from ..da import da_cacheqn_retrieval
     from ..solvers.mva.analyzers import solver_mva_analyzer
+    from ..solvers.mva.mvald import solver_mvald_analyzer
 
+    # da_cacheqn_retrieval relabels the cache as a class switch and rewrites the routing IN PLACE. MATLAB
+    # passes sn by value; mutating the solver's own struct left it with no Cache node afterwards.
+    sn = _copy_sn(sn)
     cache_idx = -1
     for i, nt in enumerate(sn.nodetype):
         if nt == NodeType.CACHE or int(nt) == int(NodeType.CACHE):
@@ -263,11 +274,10 @@ def solver_mva_cacheqn_retrieval_analyzer(sn, options=None):
             break
 
     def netfun(snit):
-        # Exact (load-independent) MVA aggregation. solver_mva_analyzer's load-
-        # dependent amvald path is incompatible with the mutated class-switch struct;
-        # the exact MVA still yields the correct cache hit/miss probabilities (the
-        # fetch-station coalescing scaling only affects the throughput magnitude, which
-        # is EXPERIMENTAL / understated - see da_cacheqn_retrieval LIMITATIONS).
+        # The coalescing lldscaling installed on the fetch station needs the load-dependent MVA, as MATLAB
+        # solver_mva_cacheqn_retrieval_analyzer and the JAR; solver_mva_analyzer would ignore it.
+        if _has_scaling(snit):
+            return solver_mvald_analyzer(snit, _copy_options(options))
         return solver_mva_analyzer(snit, _copy_options(options))
 
     res, hitprob, missprob, delayedprob, it, sn = da_cacheqn_retrieval(sn, netfun, options)
@@ -283,6 +293,7 @@ def solver_nc_cacheqn_retrieval_analyzer(sn, options=None):
     from ..da import da_cacheqn_retrieval
     from ..solvers.nc.analyzers import solver_nc_analyzer, solver_ncld_analyzer
 
+    sn = _copy_sn(sn)  # da_cacheqn_retrieval mutates its struct; MATLAB passes it by value
     cache_idx = -1
     for i, nt in enumerate(sn.nodetype):
         if nt == NodeType.CACHE or int(nt) == int(NodeType.CACHE):
@@ -290,12 +301,8 @@ def solver_nc_cacheqn_retrieval_analyzer(sn, options=None):
             break
 
     def netfun(snit):
-        lld = getattr(snit, 'lldscaling', None)
-        cds = getattr(snit, 'cdscaling', None)
-        jds = getattr(snit, 'jdscaling', None)
         opts = _copy_options(options)
-        if (lld is not None and np.size(lld) > 0) or (cds is not None and np.size(cds) > 0) \
-                or (jds is not None and np.size(jds) > 0):
+        if _has_scaling(snit):
             return solver_ncld_analyzer(snit, opts)
         return solver_nc_analyzer(snit, opts)
 
@@ -303,14 +310,25 @@ def solver_nc_cacheqn_retrieval_analyzer(sn, options=None):
     return _closed_retrieval_result(sn, cache_idx, res, hitprob, missprob, delayedprob, it, "fpi", t0)
 
 
+def _has_scaling(snit):
+    """True when snit carries load-, class- or joint-dependent scaling (MATLAB ~isempty tests)."""
+    for name in ('lldscaling', 'cdscaling', 'jdscaling'):
+        v = getattr(snit, name, None)
+        if v is not None and np.size(v) > 0:
+            return True
+    return False
+
+
+def _copy_sn(sn):
+    import copy as _copy
+    return _copy.deepcopy(sn)
+
+
 def _copy_options(options):
     import copy as _copy
     if options is None:
         return None
-    try:
-        return _copy.copy(options)
-    except Exception:
-        return options
+    return _copy.copy(options)
 
 
 def has_retrieval_cache(sn):

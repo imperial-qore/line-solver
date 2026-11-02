@@ -159,6 +159,20 @@ public class MatrixCell implements Serializable {
     }
 
     /**
+     * Returns the matrices in index order, each as {@code {k} = } followed by {@link Matrix#toString()}.
+     *
+     * @return the string representation of the collection
+     */
+    @Override
+    public String toString() {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < data.size(); i++) {
+            sb.append("{").append(i).append("} =\n").append(data.get(i));
+        }
+        return sb.toString();
+    }
+
+    /**
      * Removes the matrix at the specified index.
      *
      * @param i the index of the matrix to remove
@@ -169,7 +183,7 @@ public class MatrixCell implements Serializable {
 
     /**
      * Removes all null matrices from the collection.
-     * This method iterates backwards through the indices to safely remove entries
+     * Iterates backwards through the indices to safely remove entries
      * without affecting the iteration process.
      */
     public void removeNull() {
@@ -203,7 +217,7 @@ public class MatrixCell implements Serializable {
 
     /**
      * Creates a copy of the internal mapping from indices to matrices.
-     * This method provides access to the underlying data structure while maintaining encapsulation.
+     * Provides access to the underlying data structure while maintaining encapsulation.
      *
      * @return a new Map containing copies of the index-to-matrix mappings
      */

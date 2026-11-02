@@ -7,7 +7,7 @@ function result = runRemoteLQNS(self, filename, options)
 % @param options Solver options including remote configuration
 % @return result Response from the remote server
 %
-% This method sends the LQNX model to a remote lqns-rest server for execution.
+% Sends the LQNX model to a remote lqns-rest server for execution.
 % The server URL is configured via options.config.remote_url.
 % Upon successful execution, the LQXO response is written to disk for parsing.
 
@@ -85,7 +85,7 @@ webOpts = weboptions(...
 try
     response = webwrite(url, request, webOpts);
 catch ME
-    line_error(mfilename, 'Remote LQNS execution failed: %s', ME.message);
+    line_error('LINE:external:LQNS', mfilename, 'Remote LQNS execution failed: %s', ME.message);
     result = struct('status', 'error', 'error', ME.message);
     return;
 end
@@ -97,7 +97,7 @@ if isfield(response, 'status')
         if isfield(response, 'error')
             errorMsg = response.error;
         end
-        line_error(mfilename, 'Remote solver returned error: %s', errorMsg);
+        line_error('LINE:external:LQNS', mfilename, 'Remote solver returned error: %s', errorMsg);
         result = response;
         return;
     end

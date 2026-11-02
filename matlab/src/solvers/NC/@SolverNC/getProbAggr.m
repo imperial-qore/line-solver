@@ -28,26 +28,15 @@ function Pnir = getProbAggr_impl(self, node, state_a)
 % GETPROBAGGR_IMPL Implementation of GETPROBAGGR; see the wrapper above.
 
 
-% lang='cpp' answers this from -a prob; a state prior over several rows is
-% refused there by name. See CPPLINE.assertSingleState.
-%
-% ONLY FOR THE MODEL'S OWN STATE. `-a prob` reports every station's marginal at
-% the state model.json carries; a state_a named in the CALL would have to be
-% written onto the node first, and doing that here would edit the caller's model
-% to ask a question about it. So an explicit state_a stays with the native path,
-% where the reference substitutes it into a COPY of sn.
-if isfield(self.options,'lang') && strcmp(self.options.lang,'cpp')
-    if nargin >= 3
-        CPPLINE.cppUnsupported(self.name, 'getProbAggr(node, state_a)', ...
-            ['line-cli reports every station''s marginal at the state the model carries and ' ...
-            'takes no per-call state, so answering a named state_a would mean writing it ' ...
-            'onto the caller''s model first']);
-    end
-    CPPLINE.assertSingleState(self.name, 'getProbAggr', self.model);
-    sncpp = self.model.getStruct();
-    Pnir = CPPLINE.probEntry(CPPLINE.probAggr(self.name, self.model, self.options), ...
-        'ProbAggr', sncpp.nodeToStation(node.index), self.name, 'getProbAggr');
+if nargin >= 3, args = {node, state_a}; else, args = {node}; end
+[served, Pnir] = LineBackend.serve(self, 'ncGetProbAggr', args{:});
+if served
     return
+end
+% Normalizing constants are defined on CLOSED populations: an open class carried its infinite
+% population into the recursion and failed with 'NaN and Inf not allowed', naming no requirement.
+if any(isinf(self.model.getNumberOfJobs()))
+    line_error('LINE:unsupported:OpenClass', mfilename, 'getProbAggr in SolverNC is defined on a CLOSED network; this model has an open class. Use SolverCTMC, SolverSSA or SolverLDES for state probabilities with open classes.');
 end
 
 if GlobalConstants.DummyMode

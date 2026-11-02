@@ -66,13 +66,8 @@ if ~isfinite(options.timespan(2))
     options.timespan = [0, max(10, 30/slow)];
 end
 
-% lang='cpp' takes the second moments from line-cli (-s fluid -a tranvar),
-% which integrates the same kp fluid AND diffusion limits over the horizon
-% resolved just above. It is handed the RESOLVED options, so both paths use
-% the same slowest-rate rule when the caller left the timespan unbounded.
-if isfield(self.options,'lang') && strcmp(self.options.lang,'cpp')
-    [t, QVart, Sigmat] = CPPLINE.tranAvgVar(self.name, self.model, options);
-    QCovt = [];
+[served, t, QVart, Sigmat, QCovt] = LineBackend.serve(self, 'fldGetTranAvgVar', options);
+if served
     return
 end
 
@@ -84,7 +79,7 @@ if isdae
     % say so rather than returning zeros that look like a computed answer.
     [~,~,~,~,~,~,~,~,~,~,~,~,moments] = solver_fluid_dae(self.model.getStruct(), options);
     if isempty(moments.Sigmat)
-        line_error(mfilename, ['The dae method held the covariance at its stationary value because ' ...
+        line_error('LINE:unsupported:Analysis', mfilename, ['The dae method held the covariance at its stationary value because ' ...
             'the model exceeds options.config.dae_maxcov, so there is no transient second moment ' ...
             'to report. Raise that limit, or read the stationary covariance with getMoments.']);
     end

@@ -17,6 +17,8 @@ import jline.solvers.SolverOptions;
 import jline.solvers.SolverResult;
 import jline.util.matrix.Matrix;
 
+import jline.io.ErrorId;
+import jline.io.LineUnsupportedException;
 /**
  * Main facade for workflow management and optimization in LINE.
  */
@@ -208,7 +210,7 @@ public class WorkflowManager {
         if (fmt.equals("JSON")) return exportToJson(analysis);
         if (fmt.equals("CSV")) return exportToCsv(analysis);
         if (fmt.equals("SUMMARY")) return exportToSummary(analysis);
-        throw new IllegalArgumentException("Unsupported export format: " + format);
+        throw new LineUnsupportedException(ErrorId.unsupported("Format"), "Unsupported export format: " + format);
     }
 
     public String exportAnalysis() {

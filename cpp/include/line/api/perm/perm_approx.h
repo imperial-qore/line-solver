@@ -141,12 +141,6 @@ inline double log_det_cholesky(const std::vector<double>& h, std::size_t k, cons
 }  // namespace approxdetail
 
 /**
- * Sinkhorn scaling toward double stochasticity.
- *
- * Returns the scaled matrix and the two diagonal scalings, since undoing them
- * is what turns an estimate on the scaled matrix back into one on the original.
- */
-/**
  * Refuse a matrix the permanent approximations cannot take.
  *
  * The approximations rest, directly or through the Sinkhorn scaling they
@@ -171,6 +165,12 @@ inline void require_full_support(const Matrix<double>& m, const char* who) {
                                  " engine.");
 }
 
+/**
+ * Sinkhorn scaling toward double stochasticity.
+ *
+ * Returns the scaled matrix and the two diagonal scalings, since undoing them
+ * is what turns an estimate on the scaled matrix back into one on the original.
+ */
 inline void sinkhorn_scaling(const Matrix<double>& in, Matrix<double>* B, std::vector<double>* r,
                              std::vector<double>* c, double tolerance = 1e-10,
                              std::size_t max_iterations = 1000) {

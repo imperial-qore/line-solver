@@ -15,14 +15,8 @@ function [Pnir,logPn] = getProbSysAggr_impl(self)
 % GETPROBSYSAGGR_IMPL Implementation of GETPROBSYSAGGR; see the wrapper above.
 
 
-if isfield(self.options,'lang') && strcmp(self.options.lang,'cpp')
-    p = CPPLINE.probAggr(self.name, self.model, self.options);
-    if isempty(p.ProbSysAggr)
-        CPPLINE.cppUnsupported(self.name, 'getProbSysAggr', ...
-            'line-cli''s -a prob answer for this solver carries no ProbSysAggr value');
-    end
-    Pnir = p.ProbSysAggr;
-    logPn = log(Pnir);
+[served, Pnir, logPn] = LineBackend.serve(self, 'mvaGetProbSysAggr');
+if served
     return
 end
 
@@ -35,7 +29,7 @@ N = sn.njobs;
 if all(isfinite(N))
     switch self.options.method
         case 'exact'
-            line_error(mfilename,'Exact joint state probabilities not available yet in SolverMVA.');
+            line_error('LINE:unsupported:Analysis', mfilename,'Exact joint state probabilities not available yet in SolverMVA.');
         otherwise
             state = sn.state;
             % Binomial approximation with mean fitted to queue-lengths.

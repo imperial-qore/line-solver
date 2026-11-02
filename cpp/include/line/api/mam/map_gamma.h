@@ -173,7 +173,7 @@ MapGammaResult<T> map_gamma_full(const Map<T>& m, long limit = 1000) {
     const T m1 = map_mean(m);
     const T m2 = map_moment(m, 2u);
     const T scv = (m2 - m1 * m1) / (m1 * m1);
-    if (scv == zero) throw NumericError("map_gamma: the MAP has zero scv, rho0 is undefined");
+    if (scv == zero) throw NumericError(ErrorKind{"Degenerate"}, "map_gamma: the MAP has zero scv, rho0 is undefined");
     out.rho0 = num_traits<T>::from_rational(1, 2) * (num_traits<T>::from_int(1) -
                                                      num_traits<T>::from_int(1) / scv);
     const std::vector<T> acf = map_acf(m, lags);

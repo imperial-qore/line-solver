@@ -97,7 +97,7 @@ BaSolution<T> solver_ba_spnlp_analyzer(const qn::NetworkStruct<T>& L, const BaOp
         markovian = false;
         upper = false;
     } else {
-        throw UnsupportedError("solver_ba_spnlp_analyzer: unknown SPN bound method '" +
+        throw UnsupportedError(ErrorKind{"Method"}, "solver_ba_spnlp_analyzer: unknown SPN bound method '" +
                                opt.method +
                                "'. Valid: spnlp2.upper, spnlp2.lower, spnlp1.upper, "
                                "spnlp1.lower");
@@ -112,14 +112,14 @@ BaSolution<T> solver_ba_spnlp_analyzer(const qn::NetworkStruct<T>& L, const BaOp
     for (std::size_t i = 0; i < L.nodes.size() && !hasTransition; ++i)
         hasTransition = L.nodes[i].nodetype == lang::NodeType::Transition;
     if (!hasTransition)
-        throw UnsupportedError("solver_ba_spnlp_analyzer: method '" + opt.method +
+        throw UnsupportedError(ErrorKind{"Topology"}, "solver_ba_spnlp_analyzer: method '" + opt.method +
                                "' bounds a stochastic Petri net; this model has no Transition "
                                "node. Use the queueing-network bound families");
     for (std::size_t i = 0; i < L.nodes.size(); ++i) {
         if (L.nodes[i].nodetype != lang::NodeType::Place) continue;
         const std::size_t ist = L.nodes[i].station;
         if (ist >= 1 && ist <= M && L.stations[ist - 1].sched != SchedStrategy::INF)
-            throw UnsupportedError("solver_ba_spnlp_analyzer: method '" + opt.method +
+            throw UnsupportedError(ErrorKind{"QueueingPlace"}, "solver_ba_spnlp_analyzer: method '" + opt.method +
                                    "' does not support queueing places: place " + L.nodes[i].name +
                                    " serves under a non-INF discipline, and the relaxation "
                                    "carries one variable per place marking with no notion of an "
@@ -130,15 +130,18 @@ BaSolution<T> solver_ba_spnlp_analyzer(const qn::NetworkStruct<T>& L, const BaOp
     lpopt.markovian = markovian;
     const spn::SpnLpBounds bnd = spn::spn_lpbnd(L, lpopt);
 
-    for (std::size_t pp = 0; pp < bnd.places.size(); ++pp) {
+    // place levels are place-major, l = pp * R + k (spn_lpbnd)
+    const std::size_t Rl = bnd.nclasses > 0 ? bnd.nclasses : 1;
+    for (std::size_t l = 0; l < bnd.nplacelevels; ++l) {
+        const std::size_t pp = l / Rl, k = l % Rl;
         const std::size_t ist = L.nodes[bnd.places[pp] - 1].station;
         if (ist < 1 || ist > M) continue;
-        const double q = upper ? bnd.tokens_hi[pp] : bnd.tokens_lo[pp];
-        const double t = upper ? bnd.place_tput_hi[pp] : bnd.place_tput_lo[pp];
-        s.Q(ist - 1, 0) = num_traits<T>::from_double(q);
-        s.U(ist - 1, 0) = num_traits<T>::from_double(q);
-        s.Tp(ist - 1, 0) = num_traits<T>::from_double(t);
-        if (t > 0) s.R(ist - 1, 0) = num_traits<T>::from_double(q / t);
+        const double q = upper ? bnd.tokens_hi[l] : bnd.tokens_lo[l];
+        const double t = upper ? bnd.place_tput_hi[l] : bnd.place_tput_lo[l];
+        s.Q(ist - 1, k) = num_traits<T>::from_double(q);
+        s.U(ist - 1, k) = num_traits<T>::from_double(q);
+        s.Tp(ist - 1, k) = num_traits<T>::from_double(t);
+        if (t > 0) s.R(ist - 1, k) = num_traits<T>::from_double(q / t);
     }
 
     if (!L.classes.empty()) {

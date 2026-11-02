@@ -27,30 +27,15 @@
  * is returned as a value of T, so the rational path never leaves the field,
  * and lGremaind is provided alongside for the double callers.
  *
- * Two divergences from the reference, both deliberate.
+ * Two invariants the reference once broke, kept here because both fail silently:
  *
- * 1. REFERENCE DEFECT, corrected here. MATLAB's zero-demand branch reads
+ * 1. The delay term of a class confined to the think-time node is
+ *    Z_r^{N_r}/N_r!, so its log subtracts factln(N_r), not log(N_r); the two
+ *    agree only at N_r = 1 and 2.
  *
- *      lGremaind = lGremaind + N(zerodemands)*log(Z(zerodemands))' ...
- *                            - sum(log(N(zerodemands)));
- *
- *    The delay balance function of a class confined to the think-time node is
- *    Z_r^{N_r}/N_r!, whose log is N_r log Z_r - log(N_r!), i.e. -factln(N_r).
- *    The reference subtracted log(N_r) instead of log(N_r!), which agrees only
- *    at N_r = 1 and 2 (1! = 1, 2! = 2) and diverges like log((N_r-1)!) after
- *    that. Measured on L = [0 0.5], N = [3 2], Z = [1 0]: MATLAB reconstructed
- *    lG = -2.484906649788 against the exact -3.178053830348, short by exactly
- *    log 2. FIXED IN MATLAB (commit "m fix: pfqn_nc_sanitize delay term uses
- *    factln and column selection"), which now reconstructs the exact constant
- *    to 0. `Pfqn_nc_sanitize.java` still carries the old form.
- *
- * 2. MATLAB indexes the zero-demand and zero-think-time tests with find() on a
- *    MATRIX, e.g. `zerodemands = find(L < atol)`, and then uses the resulting
- *    LINEAR indices as COLUMN indices. That is only equivalent to the intended
- *    per-class test when L has a single row, which is exactly the case for the
- *    repairman callers this routine was written for. This port applies the test
- *    to the column sums; MATLAB now does the same, and the M = 2 case
- *    reconstructs the exact constant to 0 where it previously could not.
+ * 2. The zero-demand and zero-think-time tests are PER CLASS, on the column
+ *    sums of L and Z. find() on the matrix itself returns linear indices,
+ *    which equal column indices only when L has a single row.
  *
  * Arithmetic: EXACT-CAPABLE. Every operation is a comparison, a division or a
  * multiplication in the field of the inputs. Pass atol = 0 at T = Rational to

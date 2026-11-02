@@ -30,11 +30,18 @@
  *
  * and `da_fpi` drives the sweeps to a fixed point on the queue lengths.
  *
- * SCOPE. OPEN CHAINS ONLY. The reference reaches `State.toMarginal` to seed a
- * closed chain's queue length (`solver_qna.m:94`), which needs a state-encoding
- * layer this port does not have, and `SolverMVA.listValidMethods` advertises
- * `qna` only for a fully open model in the first place. A closed chain is
- * refused by name rather than seeded with a guess.
+ * CLOSED CHAINS. The reference seeds a closed chain from `State.toMarginal` of
+ * its reference station (`solver_qna.m:94`): the TOTAL number of jobs the
+ * initial state holds there, written into every class column of that row. This
+ * port reads the same quantity from `sn_declared_marginal`, which decodes a
+ * declared state and falls back to `initDefault`'s placement. Each sweep then
+ * rescales a closed chain's column to its population, which, unlike the open
+ * case below, is a finite factor, so the sweeps genuinely iterate to a fixed
+ * point; the PS station takes the finite-population geometric bound
+ * (U - U^(N+1)) / (1 - U), and the result is rescaled to the population once
+ * more on the way out. `SolverMVA` still advertises `qna` for fully open models
+ * only (its feature set withdraws ClosedClass), exactly as the reference does,
+ * so the closed path is reached by calling the analyzer directly.
  *
  * REFERENCE INDEXING, REPRODUCED AND CHECKED. `solver_qna.m` indexes `sn.rt`,
  * which is STATEFUL-indexed, with STATION indices, and reads `sn.njobs`, which
@@ -58,6 +65,7 @@
 #include <vector>
 
 #include "line/api/da/da_fpi.h"
+#include "line/api/sn/sn_state.h"
 #include "line/api/da/da_traffic_superpos.h"
 #include "line/api/npfqn/npfqn_traffic_split_rr.h"
 #include "line/lang/qn/network_struct.h"
@@ -69,7 +77,7 @@ namespace mva {
 /**
  * Port of `solver_qna.m`.
  *
- * @param L    the model; open chains only
+ * @param L    the model; open, closed or mixed chains
  * @param opt  tol drives the saturation test, iter_max / iter_tol the sweeps
  */
 template <class T>
@@ -79,7 +87,7 @@ MvaSolution<T> solver_qna(const qn::NetworkStruct<T>& L, const MvaOptions& opt) 
     if constexpr (!num_traits<T>::has_transcendental) {
         (void)L;
         (void)opt;
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_qna: the decomposition sweeps stop on a tolerance and the multiserver "
             "correction takes a real power, so exact rational arithmetic cannot run it");
     } else {
@@ -87,19 +95,14 @@ MvaSolution<T> solver_qna(const qn::NetworkStruct<T>& L, const MvaOptions& opt) 
     const T one = num_traits<T>::from_int(1);
     const std::size_t M = L.nstations, K = L.nclasses, C = L.nchains;
 
-    for (const auto& c : L.classes)
-        if (std::isfinite(c.population))
-            throw UnsupportedError(
-                "solver_qna: QNA is an open-network decomposition; a closed chain needs the "
-                "state-encoding layer the reference seeds it from, which is not ported");
     if (L.nof_stateful() != M)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Topology"},
             "solver_qna: the reference indexes the stateful-indexed sn.rt with station indices, "
             "which is only correct when every stateful node is a station; this model has " +
             std::to_string(L.nof_stateful()) + " stateful nodes and " + std::to_string(M) +
             " stations");
     if (C != K)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"MultiClass"},
             "solver_qna: the reference reads the class-indexed sn.njobs with a chain index, which "
             "is only correct when each chain holds exactly one class");
     // One predicate for the gate and the run: qn::mva_feature_set withholds 'qna'
@@ -108,7 +111,7 @@ MvaSolution<T> solver_qna(const qn::NetworkStruct<T>& L, const MvaOptions& opt) 
     // and returning the table as a solution.
     {
         const std::string qna_reason = mva_qna_scheduling_reason(L);
-        if (!qna_reason.empty()) throw UnsupportedError(qna_reason);
+        if (!qna_reason.empty()) throw UnsupportedError(ErrorKind{"Model"}, qna_reason);
     }
 
     // S = 1/rates, with a NaN scv read as zero, as the reference does
@@ -157,8 +160,16 @@ MvaSolution<T> solver_qna(const qn::NetworkStruct<T>& L, const MvaOptions& opt) 
     // per-chain arrival rate and the SCV of the superposed source stream
     std::vector<T> lambda(C, zero), d2c(C, zero);
     Matrix<T> Tp(M, K, zero), Q(M, K, zero), U(M, K, zero), Rt(M, K, zero);
+    // the closed chains' seed: the total job count of the initial state at the
+    // reference station, in every class column of that row (`State.toMarginal`)
+    const Matrix<T> n0 = api::sn_declared_marginal<T>(L);
     for (std::size_t c = 0; c < C; ++c) {
         const std::size_t ref = L.classes[L.inchain[c][0] - 1].refstat;
+        if (std::isfinite(L.classes[c].population)) {
+            T ni = zero;
+            for (std::size_t k = 0; k < K; ++k) ni += n0(ref - 1, k);
+            for (std::size_t k = 0; k < K; ++k) Q(ref - 1, k) = ni;
+        }
         std::vector<T> lam_in, scv_in;
         for (std::size_t k : L.inchain[c]) {
             lam_in.push_back(L.rates(ref - 1, k - 1));
@@ -169,8 +180,10 @@ MvaSolution<T> solver_qna(const qn::NetworkStruct<T>& L, const MvaOptions& opt) 
             if (std::isfinite(num_traits<T>::to_double(x))) s += x;
         lambda[c] = s;
         d2c[c] = da::da_traffic_superpos(lam_in, scv_in);
-        for (std::size_t a = 0; a < L.inchain[c].size(); ++a)
-            Tp(ref - 1, L.inchain[c][a] - 1) = lam_in[a];
+        // only an OPEN chain's throughput is known at its reference station
+        if (!std::isfinite(L.classes[c].population))
+            for (std::size_t a = 0; a < L.inchain[c].size(); ++a)
+                Tp(ref - 1, L.inchain[c][a] - 1) = lam_in[a];
     }
     // d2(i): the SCV of the departure stream of station i. Every reference
     // station is seeded with the SAME rate-weighted mean over the chains, which
@@ -276,14 +289,18 @@ MvaSolution<T> solver_qna(const qn::NetworkStruct<T>& L, const MvaOptions& opt) 
                         T usum = zero;
                         for (std::size_t k = 0; k < K; ++k) usum += U(i, k);
                         const T uden = usum < T(one - tol) ? usum : T(one - tol);
-                        // Nc is infinite on an open chain, so U^(Nc+1) vanishes
-                        // for a stable station and the geometric bound is
-                        // U/(1-Uden); the reference writes the finite-population
-                        // form, whose limit this is.
+                        // the reference's finite-population geometric bound
+                        // (U - U^(Nc+1)) / (1 - Uden); Nc is infinite on an open
+                        // chain, where U^(Nc+1) vanishes for a stable station
+                        double Nc = 0.0;
+                        for (std::size_t k : L.inchain[c]) Nc += L.classes[k - 1].population;
                         for (std::size_t k : L.inchain[c]) {
-                            Q(i, k - 1) = T(one - uden) > zero
-                                              ? T(U(i, k - 1) / T(one - uden))
-                                              : zero;
+                            using std::pow;
+                            const T Uk = U(i, k - 1);
+                            const T num = std::isfinite(Nc)
+                                              ? T(Uk - T(pow(Uk, num_traits<T>::from_double(Nc + 1.0))))
+                                              : Uk;
+                            Q(i, k - 1) = T(one - uden) > zero ? T(num / T(one - uden)) : zero;
                             Rt(i, k - 1) =
                                 Tp(i, k - 1) > zero ? T(Q(i, k - 1) / Tp(i, k - 1)) : zero;
                         }
@@ -349,7 +366,7 @@ MvaSolution<T> solver_qna(const qn::NetworkStruct<T>& L, const MvaOptions& opt) 
                     // discipline is one the reference's switch does not handle,
                     // and falling through would leave the station unsolved.
                     if (L.stations[i].sched != SchedStrategy::EXT)
-                        throw UnsupportedError(
+                        throw UnsupportedError(ErrorKind{"SchedStrategy"},
                             std::string("solver_qna: no isolated-station solution for ") +
                             lang::sched_to_text(L.stations[i].sched) + " scheduling");
                     break;
@@ -382,9 +399,24 @@ MvaSolution<T> solver_qna(const qn::NetworkStruct<T>& L, const MvaOptions& opt) 
     fo.iter_max = static_cast<std::size_t>(opt.iter_max) + 1;
     fo.iter_tol = opt.iter_tol;
     fo.nanstop = true;
-    const da::FpiResult<T> fr = da::da_fpi<T>(sweep, std::vector<T>(M * K, zero), fo);
+    // the first iterate is Q as seeded above: zero, except a closed chain's
+    // reference-station row
+    std::vector<T> q0(M * K, zero);
+    for (std::size_t i = 0; i < M; ++i)
+        for (std::size_t k = 0; k < K; ++k) q0[i * K + k] = Q(i, k);
+    const da::FpiResult<T> fr = da::da_fpi<T>(sweep, q0, fo);
     for (std::size_t i = 0; i < M; ++i)
         for (std::size_t k = 0; k < K; ++k) Q(i, k) = fr.x[i * K + k];
+
+    // a closed chain's column is rescaled to its population on the way out
+    for (std::size_t c = 0; c < C; ++c) {
+        const double nc = L.classes[c].population;
+        if (!std::isfinite(nc)) continue;
+        T colsum = zero;
+        for (std::size_t i = 0; i < M; ++i) colsum += Q(i, c);
+        for (std::size_t i = 0; i < M; ++i)
+            Q(i, c) = T(num_traits<T>::from_double(nc) * Q(i, c) / colsum);
+    }
 
     // an infinite server's utilization IS its queue length
     for (std::size_t i = 0; i < M; ++i)

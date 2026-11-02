@@ -82,7 +82,12 @@ for idx = stationIdxs
     outgoing = adjMatrix(idx, :);
     outgoing(idx) = 0;  % Exclude self-loop
 
-    if sum(outgoing) == 0
+    % Absorbing only if jobs can ENTER from elsewhere: a station that nothing
+    % else routes to and that routes only to itself (e.g. a single-queue
+    % re-entrant line cycling through classes) is a closed recurrent class.
+    incoming = adjMatrix(:, idx);
+    incoming(idx) = 0;
+    if sum(outgoing) == 0 && sum(incoming) > 0
         % No outgoing transitions except possibly self-loop
         % Check if there's routing defined for this node
         hasRouting = false;

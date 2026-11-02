@@ -38,7 +38,7 @@ if nargin < 4 || isempty(Z)
     Z = 0;
 end
 if Z ~= 0
-    line_error(mfilename, ...
+    line_error('LINE:unsupported:Delay', mfilename, ...
         'pfqn_harel_ub is only valid for networks with zero think time; the provided think time is nonzero.');
 end
 if N < 1

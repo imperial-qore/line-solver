@@ -56,7 +56,7 @@ public class SolverMVAOIAnalyzer {
         }
         this.oiList = findOIStations();
         if (this.oiList.isEmpty()) {
-            throw new RuntimeException("OI solver requires at least one order-independent station");
+            throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("Structure"), "OI solver requires at least one order-independent station");
         }
         // ---- reject class switching (OI rank rates are per raw class) ------
         // The recursion is driven by the per-class population vector sn.njobs,
@@ -66,7 +66,7 @@ public class SolverMVAOIAnalyzer {
         // return that silently.
         for (int c = 0; c < sn.nchains; c++) {
             if (sn.inchain.get(c).getNumElements() > 1) {
-                throw new RuntimeException("solver_mva_oi requires one class per chain (no class switching).");
+                throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("ClassSwitch"), "solver_mva_oi requires one class per chain (no class switching).");
             }
         }
         this.visits = new double[M][R];

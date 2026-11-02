@@ -41,6 +41,11 @@ classdef StatefulNode < Node
             % SELF = SETSTATE(STATE)
             % state can be stacked in a matrix of states, a state space
             self.state = state;
+            if size(state,1) > 1
+                % several candidate initial states: they become the space the prior weights, with probability 1 on the first
+                self.space = state;
+                self.statePrior = [1; zeros(size(state,1)-1,1)];
+            end
         end
         
         function state = getState(self)

@@ -292,12 +292,16 @@ SsaSamplePath<T> ssa_sample_node(const qn::NetworkStruct<T>& sn, const SsaSerial
  * state rather than at a state of the simulator's choosing.
  */
 template <class T>
-SsaProbReport solver_ssa_prob(const qn::NetworkStruct<T>& sn_arg, const SsaSerialOptions& opt) {
+SsaProbReport solver_ssa_prob(const qn::NetworkStruct<T>& sn_arg, const SsaSerialOptions& opt_in) {
+    // A stationary probability is a steady-state estimate, so the warmup default
+    // applies here as in `solver_ssa` (`getProb.m` reaches `solver_ssa_analyzer`).
+    SsaSerialOptions opt = opt_in;
+    opt.warmupfrac = ssa_resolve_warmupfrac(sn_arg, opt_in.warmupfrac);
     const SsaSerialSolution<T> sim = solver_ssa_serial_analyzer(sn_arg, opt);
     // the path's rows are in the layout of the struct it ran on (pair form, `ctmc_mapc`)
     const qn::NetworkStruct<T>& sn = sim.solved_sn ? *sim.solved_sn : sn_arg;
     if (!sim.fjclassmap.empty())
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Fork"},
             "SolverSSA: a probability query on a fork-join model would be asked in the CALLER's "
             "class space and answered in the tag-augmented one, whose sibling classes the caller "
             "never declared and cannot name a state in; SolverCTMC reports the same query on the "
@@ -341,7 +345,7 @@ SsaProbReport solver_ssa_prob(const qn::NetworkStruct<T>& sn_arg, const SsaSeria
  * distribution. Reproducing THAT would be the defect.
  */
 inline void ssa_cdf_respt_refuse() {
-    throw UnsupportedError(
+    throw UnsupportedError(ErrorKind{"Analysis"},
         "SolverSSA does not record per-job response times, so it cannot return an empirical "
         "response time CDF; the inherited exponential fit would carry no information about the "
         "tail while looking measured. Use SolverJMT for a measured CDF, SolverFluid or SolverMAM "

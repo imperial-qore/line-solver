@@ -46,6 +46,7 @@
 #include "line/solvers/ba/solver_ba_qrf_analyzer.h"
 #include "line/solvers/ba/solver_ba_spnlp.h"
 #include "line/solvers/mva/solver_mva_runner.h"
+#include "line/solvers/method_registry.h"
 
 namespace line {
 namespace ba {
@@ -96,52 +97,15 @@ inline bool ignores_blocking(const std::string& method) {
  * exactly. The four no-blocking `qrf.*` arms and the supported BAS-blocking
  * bounds are listed too, served by `solver_ba_qrf_analyzer`.
  *
- * `qrf.bas.mmi` was the one name here that used to be always refused, and it is listed
- * because the reference lists it: `SolverBA.listAllMethods` names it and
- * `solver_ba_qrf_analyzer.m:119` then refuses it by name, having lost
- * `qrf_bas_mmi_simple.m` on 2026-08-01. Omitting it here made the C++ answer
- * "unsupported method" where the reference answers with the analyzer's own
- * reason, so a caller could not tell a missing port from a retired bound.
+ * `qrf.bas.mmi` was refused by name in the reference between 2026-08-01 and
+ * 2026-09-03, when `solver_ba_qrf_analyzer.m` began serving it again; it is
+ * listed here, as in `SolverBA.listAllMethods`, and served like the other BAS bounds.
  */
 inline std::vector<std::string> list_valid_methods() {
-    return {"default",
-            "auto.upper", "auto.lower",
-            "aba.upper",  "aba.lower",
-            "bjb.upper",  "bjb.lower",
-            "pb.upper",   "pb.lower",
-            "gb.upper",   "gb.lower",
-            "sb.upper",   "sb.lower",
-            "harel.upper", "harel.lower",
-            "mw.upper", "mw.lower",
-            "pbh.upper",  "pbh.lower",
-            "bjbh.upper", "bjbh.lower",
-            "cbh.upper",  "cbh.lower",
-            "ssd.upper",  "ssd.lower",
-            "cub.upper",  "mbjb.lower",
-            "looping.upper", "looping.lower",
-            "bpt.lower", "bgt.upper", "snc.upper",
-            "sib.upper",  "sib.lower",
-            "scb.upper",  "scb.lower",
-            "ldac.lower",
-            "lr",         "lr.upper",   "lr.lower",
-            "mapamva.upper", "mapamva.lower",
-            "qr",         "qrf.mmi",    "qrf.mem",    "qrf.bethe",
-            "qrf.mmi.ld", "qrf.mmi.linear",
-            "qrf.bas",    "qrf.bas.mmi", "qrf.bas.mem", "qrf.bas.bethe",
-            "qrf.rsrd",
-            "spnlp2.upper", "spnlp2.lower", "spnlp1.upper", "spnlp1.lower"};
+    // the names and their order are this solver's row of the method registry (doc/line-methods.json)
+    return ::line::method_registry::methods("BA");
 }
 
-/**
- * The same list, narrowed to what THIS model can run.
- *
- * The QR/LR/QRF reduction bounds share one premise -- a single-class closed
- * network of single-server stations -- which `solver_ba_qrf_analyzer` enforces
- * and the `lr` family shares. A listed name that always throws is a method a
- * caller is invited to ask for and cannot have, so the model-aware overload
- * drops them; `SolverMVA` gates `sqni` the same way. Mirrors `SolverBA.m`,
- * `SolverBA.java` and the python `list_valid_methods`.
- */
 /**
  * What `default`/`auto` must mean on a model with finite buffers: the QRF BAS
  * bound, or nothing.
@@ -191,6 +155,7 @@ std::pair<std::string, std::string> blocking_default(const qn::NetworkStruct<T>&
     // here judges the LP the analyzer would actually build.
     int Ktot = 0;
     for (std::size_t i = 0; i < L.stations.size(); ++i) {
+        if (L.service[i][0].disabled) { Ktot += 1; continue; }  // a Join: one phase, as in MATLAB
         const mam::Map<T> mp = lang::dist_to_map(L.service[i][0]);
         Ktot += mp.D0.rows() == 0 ? 1 : static_cast<int>(mp.D0.rows());
     }
@@ -204,6 +169,34 @@ inline bool is_default_request(const std::string& method) {
     return method == "default" || method == "auto" || method == "auto.upper";
 }
 
+/**
+ * Port of `ba_resolve_model_method.m` (`SolverBA.resolveMethod`): the method
+ * METHOD runs as on THIS model. The model-free aliases of `resolve_method`, then
+ * the finite-buffer routing of `blocking_default`, under which `default`, `auto`
+ * and `auto.upper` run as `qrf.bas` on a blocked model of the right shape -- the
+ * same resolution `solver_ba_solve` dispatches on, so findSolver gates the name
+ * the run serves.
+ */
+template <class T>
+std::string resolve_model_method(const qn::NetworkStruct<T>& L, const std::string& method) {
+    std::string resolved = resolve_method(method);
+    if (is_default_request(method) && ignores_blocking(resolved) && api::sn_has_blocking(L)) {
+        const std::pair<std::string, std::string> routed = blocking_default(L);
+        if (!routed.first.empty()) resolved = routed.first;
+    }
+    return resolved;
+}
+
+/**
+ * The same list, narrowed to what THIS model can run.
+ *
+ * The QR/LR/QRF reduction bounds share one premise -- a single-class closed
+ * network of single-server stations -- which `solver_ba_qrf_analyzer` enforces
+ * and the `lr` family shares. A listed name that always throws is a method a
+ * caller is invited to ask for and cannot have, so the model-aware overload
+ * drops them; `SolverMVA` gates `sqni` the same way. Mirrors `SolverBA.m`,
+ * `SolverBA.java` and the python `list_valid_methods`.
+ */
 template <class T>
 std::vector<std::string> list_valid_methods(const qn::NetworkStruct<T>& L) {
     std::vector<std::string> all = list_valid_methods();
@@ -354,7 +347,7 @@ inline void check_method(const std::string& method) {
     const std::string m = resolve_method(method);
     const std::vector<std::string> valid = list_valid_methods();
     if (std::find(valid.begin(), valid.end(), m) != valid.end()) return;
-    throw UnsupportedError("SolverBA: unknown bound method '" + method + "'");
+    throw UnsupportedError(ErrorKind{"Method"}, "SolverBA: unknown bound method '" + method + "'");
 }
 
 /**
@@ -374,7 +367,7 @@ mva::AvgResult<T> solver_ba_run_analyzer(const qn::NetworkStruct<T>& L, const Ba
     if (!(L.nclosedjobs() > 0.0) && opt_in.method.compare(0, 3, "bpt") != 0 &&
         opt_in.method.compare(0, 3, "bgt") != 0 && opt_in.method.compare(0, 3, "snc") != 0 &&
         !is_spnlp_method(opt_in.method))
-        throw UnsupportedError("SolverBA: supports closed queueing networks only");
+        throw UnsupportedError(ErrorKind{"OpenClass"}, "SolverBA: supports closed queueing networks only");
     check_method(opt_in.method);
     BaOptions opt = opt_in;
     opt.method = resolve_method(opt_in.method);
@@ -399,7 +392,7 @@ mva::AvgResult<T> solver_ba_run_analyzer(const qn::NetworkStruct<T>& L, const Ba
     }
 
     if (ignores_blocking(opt.method) && api::sn_has_blocking(L))
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"FiniteCapacity"},
             "SolverBA: method '" + opt_in.method +
             "' does not support finite-buffer blocking: every SolverBA bound family but the"
             " QRF blocking ones is parameterized by demands and a population alone, so it"
@@ -497,7 +490,7 @@ BaBounds<T> ba_bounds(const qn::NetworkStruct<T>& L, const BaOptions& opt) {
     if (ignores_blocking(m) && api::sn_has_blocking(L) && is_default_request(opt.method)) {
         const std::pair<std::string, std::string> routed = blocking_default(L);
         if (!routed.first.empty())
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"FiniteCapacity"},
                 "SolverBA: '" + opt.method + "' resolves to '" + routed.first +
                 "' on this model, which has a binding finite buffer, and that bound is"
                 " UPPER-only: there is no bracket to return. Call getAvg for the upper"

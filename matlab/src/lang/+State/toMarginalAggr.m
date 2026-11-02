@@ -5,7 +5,7 @@ function [ni, nir] = toMarginalAggr(sn, ind, state_i, K, Ks, space_buf, space_sr
 %
 % @brief Computes aggregate marginal job counts from state information without phase details
 %
-% This function provides a simplified version of toMarginal that computes
+% Provides a simplified version of toMarginal that computes
 % aggregate job counts per node and per class, without considering individual
 % service phases. It is more efficient when phase-level detail is not required.
 %

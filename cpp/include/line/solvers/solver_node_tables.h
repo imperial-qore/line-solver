@@ -25,11 +25,14 @@
  * ARITHMETIC: field. Sums, quotients and the two `sn_*` ports it delegates to.
  */
 
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <map>
 #include <string>
 #include <vector>
 
+#include "line/api/sn/sn_arvr_state_dependent_balance.h"
 #include "line/api/sn/sn_node_metrics.h"
 #include "line/lang/qn/network_struct.h"
 #include "line/num/number.h"
@@ -99,6 +102,9 @@ line::mva::AvgResult<T> avg_result_from_sim(const line::qn::NetworkStruct<T>& sn
     // already do in this port; the Source mask is `getAvg`'s own zeroMask.
     r.AN = line::mva::filter_metric(sn, line::mva::sn_get_arvr_from_tput(sn, r.TN),
                                     line::mva::MetricKind::ArvR, &srcmask);
+    // A JSQ/SQ dispatcher's routing row holds only the static split, so the
+    // stations it feeds take their arrival rate (and residence time) from flow balance.
+    line::sn::sn_arvr_state_dependent_balance(sn, r.AN, r.TN, &r.WN);
     for (std::size_t c = 0; c < CN.size(); ++c)
         r.CN.push_back(line::num_traits<T>::from_double(CN[c]));
     for (std::size_t c = 0; c < XN.size(); ++c)
@@ -198,24 +204,62 @@ NodeMetrics<T> node_metrics(const line::qn::NetworkStruct<T>& sn,
     m.AN = line::api::sn_get_node_arvr_from_tput(refsn, r.TN, r.AN);
     m.TN = line::api::sn_get_node_tput_from_tput(refsn, r.TN, m.AN, cacheprob);
     // WHAT A CACHE SENDS ON IS WHAT THE NEXT NODE RECEIVES, and the visit ratios
-    // cannot say so: `sn.nodevisits` still carries the 1/2-1/2 `link()` offered,
-    // so a ClassSwitch or a Sink downstream of a Cache reported that guess as its
-    // hit and miss ARRIVAL rate even once the departure rate above it was right.
-    // `getAvgNode.m` lines 73-92 close the same gap with the same assignment, and
-    // AFTER both tables are formed rather than before: the fix is to ANn alone
-    // and must not feed back into the TNn that produced it.
-    for (std::size_t cind = 1; cind <= I; ++cind) {
-        if (refsn.nodes[cind - 1].nodetype != line::qn::NodeType::Cache) continue;
-        typename std::map<std::size_t, line::qn::CacheParam<T>>::const_iterator np =
-            refsn.nodeparam.find(cind);
-        if (np == refsn.nodeparam.end()) continue;
-        for (std::size_t ind = 1; ind <= I; ++ind) {
-            const line::qn::NodeType nt = refsn.nodes[ind - 1].nodetype;
-            if (nt != line::qn::NodeType::ClassSwitch && nt != line::qn::NodeType::Sink) continue;
-            for (std::size_t rr = 1; rr <= R; ++rr)
-                if (line::api::detail::sn_is_cache_class(np->second.hitclass,
-                                                         np->second.missclass, rr))
-                    m.AN(ind - 1, rr - 1) = m.TN(cind - 1, rr - 1);
+    // cannot say so: `sn.nodevisits` still carries the 1/2-1/2 `link()` offered.
+    // As getAvgNode.m does, re-derive the arrivals at the non-station nodes a
+    // cache feeds (ClassSwitch, Sink, a further Cache) from its solved hit/miss
+    // throughput along rtnodes, then the node throughputs from those arrivals. A
+    // cache feeding a cache needs one pass per level, so iterate to the fixed point.
+    bool hascache = false;
+    for (std::size_t pass = 0; pass < I; ++pass) {
+        bool changed = false;
+        for (std::size_t cind = 1; cind <= I; ++cind) {
+            if (refsn.nodes[cind - 1].nodetype != line::qn::NodeType::Cache) continue;
+            hascache = true;
+            typename std::map<std::size_t, line::qn::CacheParam<T>>::const_iterator np =
+                refsn.nodeparam.find(cind);
+            if (np == refsn.nodeparam.end()) continue;
+            for (std::size_t ind = 1; ind <= I; ++ind) {
+                if (ind == cind || refsn.nodes[ind - 1].station != 0) continue;
+                for (std::size_t s = 0; s < R; ++s) {
+                    T arv = zero;
+                    bool fed = false;
+                    for (std::size_t c = 1; c <= R; ++c) {
+                        if (!line::api::detail::sn_is_cache_class(np->second.hitclass, np->second.missclass, c))
+                            continue;
+                        const T p = refsn.rtnodes((cind - 1) * R + (c - 1), (ind - 1) * R + s);
+                        if (p > zero) {
+                            arv = T(arv + m.TN(cind - 1, c - 1) * p);
+                            fed = true;
+                        }
+                    }
+                    if (!fed) continue;
+                    const double d = line::num_traits<T>::to_double(T(m.AN(ind - 1, s) - arv));
+                    const double scale = std::max(1.0, line::num_traits<T>::to_double(arv));
+                    if (std::fabs(d) > line::lang::GlobalConstants::FineTol * scale) {
+                        m.AN(ind - 1, s) = arv;
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if (!changed) break;
+        m.TN = line::api::sn_get_node_tput_from_tput(refsn, r.TN, m.AN, cacheprob);
+    }
+    // The station arrivals were derived from routing that still split each read
+    // evenly; with the node throughputs settled, re-derive them by flow balance.
+    if (hascache) {
+        for (std::size_t ist = 0; ist < refsn.nstations; ++ist) {
+            const std::size_t ind = refsn.station_to_node[ist];
+            if (!ind || refsn.nodes[ind - 1].nodetype == line::qn::NodeType::Source) continue;
+            for (std::size_t rr = 0; rr < R; ++rr) {
+                T arv = zero;
+                for (std::size_t j = 0; j < I; ++j)
+                    for (std::size_t s = 0; s < R; ++s) {
+                        const T p = refsn.rtnodes(j * R + s, (ind - 1) * R + rr);
+                        if (p > zero) arv = T(arv + m.TN(j, s) * p);
+                    }
+                m.AN(ind - 1, rr) = arv;
+            }
         }
     }
     return m;

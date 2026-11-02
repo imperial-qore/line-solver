@@ -15,6 +15,7 @@ from .base import (
     RoutingStrategy
 )
 from ..distributions.continuous import Immediate
+from line_solver.api.io.errors import LineInputError, LineUnsupportedError, LineUnsupportedValueError
 
 
 class Queue(Station):
@@ -142,10 +143,7 @@ class Queue(Station):
         if previous is None or distribution is None:
             return False
         from .network import Network
-        try:
-            return Network._dist_num_phases(previous) == Network._dist_num_phases(distribution)
-        except Exception:
-            return False
+        return Network._dist_num_phases(previous) == Network._dist_num_phases(distribution)
 
     def get_service_process(self, jobclass: JobClass):
         """Get the service process (distribution) for a job class (wrapper-compatible name)."""
@@ -241,9 +239,9 @@ class Queue(Station):
             raise ValueError("set_service_rate_function is only applicable to PAS (pass-and-swap) "
                              "and OI (order-independent) queues.")
         if not callable(mu_fun):
-            raise ValueError("PAS queues require a service rate function mu(c); "
+            raise LineInputError("PAS queues require a service rate function mu(c); "
                              "per-class service distributions are not supported. "
-                             "Use set_service(lambda c: ...).")
+                             "Use set_service(lambda c: ...).", error_id='LINE:input:Argument')
         self._svc_rate_fun = mu_fun
         # see _kb/04-networkstruct.md (Node/process construction notes) for rationale
         import numpy as _np
@@ -511,9 +509,9 @@ class Queue(Station):
         """
         if getattr(self._sched_strategy, 'name', None) in ('DPS', 'GPS') and \
                 not np.isinf(value) and value != 1:
-            raise ValueError(
+            raise LineUnsupportedValueError(
                 f"Cannot use multi-server stations with "
-                f"{getattr(self._sched_strategy, 'name', self._sched_strategy)} scheduling.")
+                f"{getattr(self._sched_strategy, 'name', self._sched_strategy)} scheduling.", error_id='LINE:unsupported:MultiServer')
         # An infinite server has no server count to set: MATLAB's
         # setNumberOfServers ignores the request on this branch rather than
         # turning the station into a finite-server queue behind its scheduling.
@@ -626,12 +624,19 @@ class Queue(Station):
             server_type: ServerType object
             distribution: Service distribution
         """
+        if not any(st is server_type for st in (self._server_types or [])):
+            raise ValueError("Server type '%s' is not added to this queue. Call add_server_type() first."
+                             % server_type.get_name())
         if not hasattr(self, '_hetero_service'):
             self._hetero_service = {}
 
         key = (jobclass, server_type)
         self._hetero_service[key] = distribution
+        # a pool given a law for a class serves that class, as MATLAB Queue.setHeteroService and the JAR do
+        if not server_type.is_compatible(jobclass):
+            server_type.add_compatible(jobclass)
         self._invalidate_java()
+        self._invalidate_struct()
 
     def get_hetero_service(self, jobclass, server_type):
         """
@@ -855,7 +860,7 @@ class Queue(Station):
         Args:
             state: Array of initial job counts per class
         """
-        self._state = np.asarray(state)
+        self._state = self._split_candidate_states(state)
         self._state_explicitly_set = True
         self._invalidate_java()
         # Invalidate the model struct so _refresh_state() runs again
@@ -1063,11 +1068,11 @@ class Queue(Station):
                 not isinstance(repair_distribution, Distribution):
             raise ValueError('set_breakdown requires a failure and a repair Distribution.')
         if not isinstance(failure_distribution, Exp) or not isinstance(repair_distribution, Exp):
-            raise ValueError(
+            raise LineUnsupportedValueError(
                 "Station '%s': only exponential failure and repair distributions are supported "
                 "by set_breakdown. A non-exponential failure or repair process needs its own "
                 "phase in the joint chain, which is not implemented; use an Environment "
-                "ensemble for that case." % self.get_name())
+                "ensemble for that case." % self.get_name(), error_id='LINE:unsupported:Breakdown')
         if failure_distribution.getMean() <= 0 or repair_distribution.getMean() <= 0:
             raise ValueError('set_breakdown requires strictly positive failure and repair means.')
 
@@ -1114,10 +1119,10 @@ class Queue(Station):
         proc_name = type(distribution).__name__
         if proc_name in ('BMAP', 'MAP', 'DMAP', 'MMPP2',
                          'MAPt', 'PHt', 'MMAPt', 'MPHt', 'BMMAPt'):
-            raise ValueError(
+            raise LineUnsupportedValueError(
                 "Modulated processes (BMAP, MAP, DMAP, MMPP2) and schedule-bearing "
                 "ones (MAPt, PHt, MMAPt, MPHt, BMMAPt) are not supported "
-                "for orbit impatience distributions.")
+                "for orbit impatience distributions.", error_id='LINE:unsupported:Retrial')
         if not hasattr(self, '_orbit_impatience'):
             self._orbit_impatience = {}
         self._orbit_impatience[jobclass] = distribution
@@ -1183,13 +1188,26 @@ class Queue(Station):
             jobclass: JobClass object
             distribution: Patience distribution
             impatience_type: ImpatienceType enum value (default: RENEGING)
+
+        The MATLAB/JAR order ``set_patience(jobclass, impatience_type, distribution)`` is accepted too; it used to
+        store the enum as the distribution and fail later, inside refresh_struct.
         """
         if not hasattr(self, '_patience_distributions'):
             self._patience_distributions = {}
             self._impatience_types = {}
         from .base import ImpatienceType
+        if isinstance(distribution, (ImpatienceType, str)):
+            distribution, impatience_type = impatience_type, distribution
         if impatience_type is None:
             impatience_type = ImpatienceType.RENEGING
+        if isinstance(impatience_type, str):
+            impatience_type = ImpatienceType.from_text(impatience_type)
+        if not isinstance(impatience_type, ImpatienceType):
+            raise TypeError("impatience_type must be an ImpatienceType, got %r" % (impatience_type,))
+        from .classes import ClosedClass
+        if impatience_type == ImpatienceType.RENEGING and isinstance(jobclass, ClosedClass):
+            from .base import closed_reneging_refusal
+            closed_reneging_refusal(jobclass.name, ' at queue "%s"' % self.name)
         self._patience_distributions[jobclass] = distribution
         self._impatience_types[jobclass] = impatience_type
         self._invalidate_java()
@@ -1347,6 +1365,12 @@ class Source(Station):
             name: Source node name
         """
         super().__init__(NodeType.SOURCE, name)
+        # sn carries ONE source station: a second one used to be dropped silently, with its classes' throughput
+        if any(isinstance(node, Source) for node in getattr(model, '_nodes', [])):
+            raise LineInputError(
+                "Network '%s' already has a Source; a network holds at most one. Give every open class its "
+                "arrival process on that Source." % model.get_name(),
+                error_id='LINE:input:Model')
         self.set_model(model)
         model.add_node(self)
 
@@ -1394,6 +1418,12 @@ class Source(Station):
         if not isinstance(batch_size, DiscreteDistribution):
             raise ValueError("arrival batch size must be a DiscreteDistribution, got %s"
                              % type(batch_size).__name__)
+        lo = batch_size.getSupport()[0]
+        if lo < 1.0:
+            # the mean test alone lets through a law with mean >= 1 that can still return zero, e.g. Poisson(2)
+            raise ValueError("arrival batch size for class '%s' is a %s with support starting at %r; a "
+                             "batch must carry at least one job, so its support must be {1,2,...}"
+                             % (jobclass.name, type(batch_size).__name__, lo))
         if batch_size.getMean() < 1.0:
             raise ValueError("arrival batch size for class '%s' has mean %r; a batch must "
                              "carry at least one job, so its support must be {1,2,...}"
@@ -1437,7 +1467,7 @@ class Source(Station):
         from .base import JobClassType
         for cls in classes:
             if getattr(cls, '_jobclass_type', None) != JobClassType.OPEN:
-                raise ValueError("set_marked_arrival requires open classes.")
+                raise LineInputError("set_marked_arrival requires open classes.", error_id='LINE:input:Argument')
         if len({id(c) for c in classes}) != K:
             raise ValueError("set_marked_arrival requires distinct classes for the marks.")
         # see _kb/04-networkstruct.md (Node/process construction notes) for rationale
@@ -1529,6 +1559,12 @@ class Sink(Node):
             name: Sink node name
         """
         super().__init__(NodeType.SINK, name)
+        # sn carries ONE sink node: a second one used to be accepted and double-counted the open throughput
+        if any(isinstance(node, Sink) for node in getattr(model, '_nodes', [])):
+            raise LineInputError(
+                "Network '%s' already has a Sink; a network holds at most one. Route every open class to "
+                "that Sink." % model.get_name(),
+                error_id='LINE:input:Model')
         self.set_model(model)
         model.add_node(self)
 
@@ -2146,9 +2182,9 @@ class Cache(Station):
         Raises:
             RuntimeError: always
         """
-        raise RuntimeError(
+        raise LineUnsupportedError(
             "Cannot dynamically remove classes in models with caches. "
-            "You need to re-instantiate the model.")
+            "You need to re-instantiate the model.", error_id='LINE:unsupported:Cache')
 
     removeJobClass = remove_job_class
 
@@ -2286,10 +2322,10 @@ class Cache(Station):
         classes minted on next_cache so the caller can route them onward.
         """
         if next_cache._num_items != self._num_items:
-            raise ValueError(
+            raise LineInputError(
                 f"Cache {self.name} holds {self._num_items} items but "
                 f"{next_cache.name} holds {next_cache._num_items}; "
-                "a cache network requires one common item set.")
+                "a cache network requires one common item set.", error_id='LINE:input:Model')
         self_cls = self._item_classes.get(jobin_class)
         if self_cls is None:
             raise ValueError(
@@ -2402,8 +2438,8 @@ class Cache(Station):
         if np.any(caps < 0) or np.any(caps != np.round(caps)):
             raise ValueError("Storage cost caps must be non-negative integers.")
         if self._replacement_strategy == ReplacementStrategy.CLIMB:
-            raise ValueError("Storage cost caps are not supported with the CLIMB "
-                             "replacement strategy.")
+            raise LineUnsupportedValueError("Storage cost caps are not supported with the CLIMB "
+                             "replacement strategy.", error_id='LINE:unsupported:CacheItemSize')
         self._cost_cap = caps
         self._invalidate_java()
 
@@ -2466,16 +2502,54 @@ class Cache(Station):
         ABSENT CLEARS: a None here means the solve did not produce the quantity,
         and the previous solver's value must not survive into the next answer.
         """
-        self._actual_hit_prob = None if hit_prob is None else np.asarray(hit_prob)
+        self._actual_hit_prob = self._pad_per_class(hit_prob)
 
     def set_result_miss_prob(self, miss_prob: Optional[np.ndarray]) -> None:
         """Set the computed miss probability (called by solver). None clears."""
-        self._actual_miss_prob = None if miss_prob is None else np.asarray(miss_prob)
+        self._actual_miss_prob = self._pad_per_class(miss_prob)
 
     def set_result_delayed_hit_prob(self, delayed_hit_prob: Optional[np.ndarray]) -> None:
         """Set the computed delayed-hit fraction (retrieval system). None clears."""
-        self._actual_delayed_hit_prob = None if delayed_hit_prob is None \
-            else np.asarray(delayed_hit_prob)
+        self._actual_delayed_hit_prob = self._pad_per_class(delayed_hit_prob)
+
+    def _pad_per_class(self, v):
+        """A per-class cache result widened to nclasses, NaN for non-reading classes.
+
+        A class that does not read the cache reads NaN, in every solver and every
+        codebase (BUG-101): NaN is the "not applicable" sentinel the node-throughput
+        reconstruction branches on, while 0 would claim a measured hit ratio of
+        zero. The fill keys on reads_cache, never on the value, so a reading class
+        whose hit ratio is genuinely 0 keeps it. None and empty are left as they
+        are: they mean "this solver wrote nothing". Twin of MATLAB/JAR
+        Cache.padPerClass.
+        """
+        if v is None:
+            return None
+        v = np.asarray(v)
+        if v.size == 0 or self._model is None:
+            return v
+        shape2d = v.ndim == 2
+        flat = np.asarray(v, dtype=float).ravel()
+        R = len(self._model.get_classes())
+        out = np.full(max(flat.size, R), np.nan)
+        reads = self.reads_cache(out.size)
+        out[:flat.size] = flat
+        out[~reads] = np.nan
+        return out.reshape(1, -1) if shape2d else out
+
+    def reads_cache(self, R: int) -> np.ndarray:
+        """Length-R boolean mask: class r (0-based) reads this cache, i.e. it has a
+        read distribution other than Disabled, or a hit or miss class."""
+        from ..distributions import Disabled
+        mask = np.zeros(R, dtype=bool)
+        classes = self._model.get_classes() if self._model is not None else []
+        for r, cls in enumerate(classes[:R]):
+            dist = self._read_process.get(cls)
+            if dist is not None and not isinstance(dist, Disabled):
+                mask[r] = True
+            elif cls in self._hit_class or cls in self._miss_class:
+                mask[r] = True
+        return mask
 
     def set_result_hit_prob_list(self, hit_prob_list: Optional[np.ndarray]) -> None:
         """Set the per-list (per-level) hit fractions [classes x lists]. None clears."""
@@ -2607,6 +2681,42 @@ class Cache(Station):
         """Number of items that can be in the retrieval system simultaneously
         (0 when no retrieval system is configured)."""
         return self._retrieval_system_capacity
+
+    def get_retrieval_system_capacity(self) -> int:
+        """Number of items that can be in the retrieval system at once, nitems minus the total cache
+        capacity (0 when no retrieval system is configured). Mirrors MATLAB Cache.getRetrievalSystemCapacity."""
+        return self._retrieval_system_capacity
+
+    def get_retrieval_classes(self) -> np.ndarray:
+        """[nitems x nclasses] 0-based class-index array: entry (i, r) is the class a read of item i in
+        class r switches to when its retrieval begins, -1 where none is set. The same layout as
+        ``sn.nodeparam[cache].retrieval_classes``; MATLAB Cache.getRetrievalClasses holds it 1-based."""
+        model = self.get_model()
+        classes = list(getattr(model, '_classes', []) or []) if model is not None else []
+        rc = np.full((max(self._num_items, 1), max(len(classes), 1)), -1, dtype=int)
+        for (item, in_class), out_class in self._retrieval_classes.items():
+            if in_class in classes and out_class in classes and item < rc.shape[0]:
+                rc[item, classes.index(in_class)] = classes.index(out_class)
+        return rc
+
+    def get_retrieval_class_indices(self) -> set:
+        """0-based indices of the retrieval classes created by set_retrieval_system."""
+        return set(self._retrieval_class_indices)
+
+    def get_retrieval_system_queue_indices(self, jobin_class_idx: Optional[int] = None):
+        """Node indices (0-based) of the queues of the retrieval system. With ``jobin_class_idx`` (the
+        0-based index of the read class) returns that class's list, or [] when it has no retrieval
+        system, as MATLAB Cache.getRetrievalSystemQueueIndicesFor; without it returns the whole
+        {read class index: [queue node indices]} map, as the JAR no-argument overload."""
+        if jobin_class_idx is None:
+            return {k: list(v) for k, v in self._retrieval_system_queue_indices.items()}
+        return list(self._retrieval_system_queue_indices.get(int(jobin_class_idx), []))
+
+    getRetrievalSystemCapacity = get_retrieval_system_capacity
+    getRetrievalClasses = get_retrieval_classes
+    getRetrievalClassIndices = get_retrieval_class_indices
+    getRetrievalSystemQueueIndices = get_retrieval_system_queue_indices
+    getRetrievalSystemQueueIndicesFor = get_retrieval_system_queue_indices
 
     def set_result_delayed_hit_qlen(self, d1: np.ndarray, dfull: np.ndarray) -> None:
         """Set the per-item delayed-hit queue length (called by solver).
@@ -2902,6 +3012,10 @@ class Place(Station):
         self._queueing = False
         self._service_process = {}       # per-class embedded-queue service processes
         self._departure_discipline = {}  # per-class depository departure discipline
+        # Fluid-place fields (FSPN): one real level in [0, _fluid_capacity] instead of tokens
+        self._fluid = False
+        self._fluid_capacity = np.inf
+        self._fluid_level = 0.0
 
     def set_service(self, jobclass: JobClass, distribution) -> None:
         """
@@ -3011,6 +3125,89 @@ class Place(Station):
 
     getState = get_state
 
+    def _fluid_changed(self) -> None:
+        self._invalidate_java()
+        if hasattr(self, '_model') and self._model is not None:
+            self._model._sn = None
+
+    def set_fluid(self, is_fluid: bool = True) -> None:
+        """
+        Declare a FLUID place (Fluid Stochastic Petri Net).
+
+        The place holds one real-valued level in [0, fluid capacity] instead of
+        a token count per class. Fluid moves only through
+        Transition.set_fluid_rate (a flow while a mode runs) and
+        Transition.set_fluid_impulse (a jump on firing), and is read by
+        Transition.set_fluid_guard and Transition.set_fluid_rate_dependence.
+        Token arcs into or out of a fluid place are refused by the solvers.
+
+        Args:
+            is_fluid: True (default) to make the place fluid, False to revert
+        """
+        self._fluid = bool(is_fluid)
+        self._fluid_changed()
+
+    setFluid = set_fluid
+
+    def is_fluid(self) -> bool:
+        """True when this place is a fluid place."""
+        return bool(getattr(self, '_fluid', False))
+
+    isFluid = is_fluid
+
+    def set_fluid_capacity(self, capacity) -> None:
+        """
+        Upper bound B of a fluid place.
+
+        Inflow that would push the level past B is lost, as a token deposit
+        past a place capacity is.
+
+        Args:
+            capacity: positive scalar, or inf for an unbounded place
+        """
+        try:
+            c = float(capacity)
+        except (TypeError, ValueError):
+            c = np.nan
+        if np.ndim(capacity) != 0 or np.isnan(c) or c <= 0:
+            raise LineInputError('The fluid capacity must be a positive scalar, or Inf for an unbounded place.',
+                                 error_id='LINE:input:Argument')
+        self._fluid_capacity = c
+        self._fluid_changed()
+
+    setFluidCapacity = set_fluid_capacity
+
+    def get_fluid_capacity(self) -> float:
+        """Fluid capacity B of the place (inf when unbounded)."""
+        return getattr(self, '_fluid_capacity', np.inf)
+
+    getFluidCapacity = get_fluid_capacity
+
+    def set_fluid_level(self, level) -> None:
+        """
+        Initial fluid level of a fluid place.
+
+        Args:
+            level: finite non-negative scalar
+        """
+        try:
+            v = float(level)
+        except (TypeError, ValueError):
+            v = np.nan
+        if np.ndim(level) != 0 or not np.isfinite(v) or v < 0:
+            raise LineInputError('The initial fluid level must be a finite non-negative scalar.',
+                                 error_id='LINE:input:Argument')
+        self._fluid_level = v
+        self._fluid_changed()
+
+    setFluidLevel = set_fluid_level
+
+    def get_fluid_level(self) -> float:
+        """Initial fluid level of the place."""
+        return getattr(self, '_fluid_level', 0.0)
+
+    getFluidLevel = get_fluid_level
+
 
 class Transition(StatefulNode):
     """
@@ -3054,6 +3251,33 @@ class Transition(StatefulNode):
         self._firing_weights = []  # List of weights per mode
         # Marking-dependent firing-rate multiplier g_mode(marking); None == unit.
         self._firing_rate_dependence = []
+        # Fluid arcs (FSPN), per mode, place indices 0-based node indices:
+        # rates (F x 2) [place, flow per running server], guards (G x 3) [place, +1 '>=' / -1 '<=', threshold],
+        # impulses (F x 2) [place, jump on firing], rate dependence list of (place, h(level)) tuples.
+        self._fluid_rates = []
+        self._fluid_guards = []
+        self._fluid_impulses = []
+        self._fluid_rate_dependence = []
+        # marking-dependent flow multipliers per mode: list of dicts {node, fun, read}, read 0-based Place indices
+        self._fluid_flow_dependence = []
+
+    def _grow_modes(self) -> None:
+        """Pad every mode matrix to the model's CURRENT (nnodes, nclasses).
+
+        A mode is sized when it is added, so a node or class created afterwards left it short: a closed SPN whose
+        T2 was created after T1's mode crashed CTMC ("shapes (4,1) (3,1)") and SSA (index out of bounds). New rows
+        and columns get the neutral value: 0 for enabling and firing, inf (no inhibitor) for inhibiting.
+        """
+        nn = self._model.get_number_of_nodes()
+        nc = self._model.get_number_of_classes()
+        for lst, fill in ((self._enabling_conditions, 0.0), (self._inhibiting_conditions, np.inf),
+                          (self._firing_outcomes, 0.0)):
+            for i, M in enumerate(lst):
+                M = np.asarray(M, dtype=float)
+                if M.shape[0] < nn or M.shape[1] < nc:
+                    G = np.full((max(nn, M.shape[0]), max(nc, M.shape[1])), fill)
+                    G[:M.shape[0], :M.shape[1]] = M
+                    lst[i] = G
 
     def add_mode(self, mode_name: str) -> Mode:
         """
@@ -3082,6 +3306,11 @@ class Transition(StatefulNode):
         self._firing_priorities.append(1.0)
         self._firing_weights.append(1.0)
         self._firing_rate_dependence.append(None)
+        self._fluid_rates.append(np.zeros((0, 2)))
+        self._fluid_guards.append(np.zeros((0, 3)))
+        self._fluid_impulses.append(np.zeros((0, 2)))
+        self._fluid_rate_dependence.append([])
+        self._fluid_flow_dependence.append([])
 
         # Create and store Mode object
         mode = Mode(self, mode_name, len(self._modes) + 1)  # 1-based index
@@ -3156,6 +3385,7 @@ class Transition(StatefulNode):
         else:
             class_idx = int(jobclass)
 
+        self._grow_modes()
         self._enabling_conditions[mode_idx][node_idx, class_idx] = enabling_condition
         self._invalidate_java()
 
@@ -3192,6 +3422,7 @@ class Transition(StatefulNode):
         else:
             class_idx = int(jobclass)
 
+        self._grow_modes()
         self._inhibiting_conditions[mode_idx][node_idx, class_idx] = inhibiting_condition
         self._invalidate_java()
 
@@ -3226,6 +3457,7 @@ class Transition(StatefulNode):
         else:
             class_idx = int(jobclass)
 
+        self._grow_modes()
         self._firing_outcomes[mode_idx][node_idx, class_idx] = firing_outcome
         self._invalidate_java()
 
@@ -3265,12 +3497,12 @@ class Transition(StatefulNode):
         mode_idx = self._get_mode_index(mode)
         if g is not None:
             if self._timing_strategies[mode_idx] == TimingStrategy.IMMEDIATE:
-                raise ValueError("Firing-rate dependence is not supported for IMMEDIATE modes; "
-                                 "use set_firing_weights for immediate transitions.")
+                raise LineUnsupportedValueError("Firing-rate dependence is not supported for IMMEDIATE modes; "
+                                 "use set_firing_weights for immediate transitions.", error_id='LINE:unsupported:FiringRateDependence')
             dist = self._distributions[mode_idx]
             if dist is None or type(dist).__name__ != 'Exp':
-                raise ValueError("Firing-rate dependence is supported only for exponentially "
-                                 "distributed (memoryless) firing; set an Exp distribution first.")
+                raise LineUnsupportedValueError("Firing-rate dependence is supported only for exponentially "
+                                 "distributed (memoryless) firing; set an Exp distribution first.", error_id='LINE:unsupported:FiringRateDependence')
         self._firing_rate_dependence[mode_idx] = g
         self._invalidate_java()
 
@@ -3282,6 +3514,216 @@ class Transition(StatefulNode):
         return self._firing_rate_dependence[mode_idx]
 
     getFiringRateDependence = get_firing_rate_dependence
+
+    def _fluid_place_index(self, place) -> int:
+        """0-based node index of a Place argument of a fluid setter."""
+        if not isinstance(place, Place):
+            raise LineInputError('A fluid arc must name a Place.', error_id='LINE:input:Argument')
+        return int(place.get_index0())
+
+    @staticmethod
+    def _fluid_set_row(A, ind, val):
+        """Replace the [node, value] row of ind in A, dropping it when val is 0."""
+        A = np.asarray(A, dtype=float).reshape(-1, 2)
+        A = A[A[:, 0] != ind, :]
+        if val != 0:
+            A = np.vstack([A, [float(ind), float(val)]])
+        return A
+
+    def _fluid_changed(self) -> None:
+        self._invalidate_java()
+        if hasattr(self, '_model') and self._model is not None:
+            self._model._sn = None
+
+    @staticmethod
+    def _finite_scalar(v, what):
+        try:
+            f = float(v)
+        except (TypeError, ValueError):
+            f = np.nan
+        if np.ndim(v) != 0 or not np.isfinite(f):
+            raise LineInputError('The fluid %s must be a finite scalar.' % what, error_id='LINE:input:Argument')
+        return f
+
+    def set_fluid_rate(self, mode, place, rate) -> None:
+        """
+        Fluid flow of a TIMED mode into (rate > 0) or out of (rate < 0) a fluid place, per running server.
+
+        While the marking keeps k servers of the mode running, the level moves
+        at k*rate. For a single-server mode this is the classical FSPN rule
+        "fluid flows while the transition is enabled". A flow stops at the
+        place's bounds: an empty place supplies no outflow beyond its inflow, a
+        full place admits no inflow beyond its outflow. rate = 0 removes the arc.
+        """
+        m = self._get_mode_index(mode)
+        ind = self._fluid_place_index(place)
+        r = self._finite_scalar(rate, 'rate')
+        self._fluid_rates[m] = self._fluid_set_row(self._fluid_rates[m], ind, r)
+        self._fluid_changed()
+
+    setFluidRate = set_fluid_rate
+
+    def set_fluid_guard(self, mode, place, op, threshold=None) -> None:
+        """
+        Enable a mode only while the level of a fluid place satisfies level op threshold.
+
+        op is '>=' or '<='. A mode may carry one guard per fluid place; all of
+        them must hold. An empty op (None or '') removes the guard.
+        """
+        m = self._get_mode_index(mode)
+        ind = self._fluid_place_index(place)
+        G = np.asarray(self._fluid_guards[m], dtype=float).reshape(-1, 3)
+        if op is None or (isinstance(op, str) and op == ''):
+            self._fluid_guards[m] = G[G[:, 0] != ind, :]
+            self._fluid_changed()
+            return
+        if op == '>=':
+            sgn = 1.0
+        elif op == '<=':
+            sgn = -1.0
+        else:
+            raise LineInputError("The fluid guard operator must be '>=' or '<='.", error_id='LINE:input:Argument')
+        try:
+            thr = float(threshold)
+        except (TypeError, ValueError):
+            thr = np.nan
+        if np.ndim(threshold) != 0 or not np.isfinite(thr) or thr < 0:
+            raise LineInputError('The fluid guard threshold must be a finite non-negative scalar.',
+                                 error_id='LINE:input:Argument')
+        G = G[G[:, 0] != ind, :]
+        self._fluid_guards[m] = np.vstack([G, [float(ind), sgn, thr]])
+        self._fluid_changed()
+
+    setFluidGuard = set_fluid_guard
+
+    def set_fluid_impulse(self, mode, place, delta) -> None:
+        """
+        Every firing of the mode moves the level of a fluid place by delta at once.
+
+        A deposit for delta > 0, a withdrawal for delta < 0. The jump is
+        truncated at the place's bounds; the firing itself is never blocked.
+        delta = 0 removes the impulse.
+        """
+        m = self._get_mode_index(mode)
+        ind = self._fluid_place_index(place)
+        d = self._finite_scalar(delta, 'impulse')
+        self._fluid_impulses[m] = self._fluid_set_row(self._fluid_impulses[m], ind, d)
+        self._fluid_changed()
+
+    setFluidImpulse = set_fluid_impulse
+
+    def set_fluid_rate_dependence(self, mode, place, h) -> None:
+        """
+        Fluid-dependent firing rate of a TIMED, exponentially distributed mode.
+
+        The firing rate is multiplied by h(level), a non-negative function of
+        the level of the fluid place. Several places multiply. h = None removes
+        the dependence on the place. The restriction to memoryless firing is the
+        one set_firing_rate_dependence carries, for the same reason.
+        """
+        m = self._get_mode_index(mode)
+        ind = self._fluid_place_index(place)
+        D = [(n, f) for (n, f) in self._fluid_rate_dependence[m] if n != ind]
+        if h is not None:
+            if not callable(h):
+                raise LineInputError('Fluid rate dependence must be a function h(level) or None.',
+                                     error_id='LINE:input:Argument')
+            if self._timing_strategies[m] == TimingStrategy.IMMEDIATE:
+                raise LineUnsupportedValueError('Fluid rate dependence is not supported for IMMEDIATE modes.',
+                                                error_id='LINE:unsupported:Transition')
+            dist = self._distributions[m]
+            if dist is None or type(dist).__name__ != 'Exp':
+                raise LineUnsupportedValueError('Fluid rate dependence is supported only for exponentially distributed '
+                                                '(memoryless) firing; set an Exp distribution on the mode first.',
+                                                error_id='LINE:unsupported:Distribution')
+            D.append((ind, h))
+        self._fluid_rate_dependence[m] = D
+        self._fluid_changed()
+
+    setFluidRateDependence = set_fluid_rate_dependence
+
+    def set_fluid_flow_dependence(self, mode, place, phi, read_places=None) -> None:
+        """
+        Marking-dependent fluid flow of a mode into or out of a fluid place.
+
+        The flow becomes k*rate*phi(M), with k the running servers and rate the
+        one set by set_fluid_rate. phi is a function of the (nnodes x nclasses)
+        marking matrix M returning a non-negative scalar, as for
+        set_firing_rate_dependence. M carries the token places read_places (a
+        Place or a list of Place) and holds every other row at 0; without
+        read_places it carries the input places of the mode, the marking
+        set_firing_rate_dependence reads. phi = None removes the dependence.
+        """
+        m = self._get_mode_index(mode)
+        ind = self._fluid_place_index(place)
+        while len(self._fluid_flow_dependence) <= m:
+            self._fluid_flow_dependence.append([])
+        D = [d for d in self._fluid_flow_dependence[m] if d['node'] != ind]
+        if phi is not None:
+            if not callable(phi):
+                raise LineInputError('Fluid flow dependence must be a function phi(m) or None.',
+                                     error_id='LINE:input:Argument')
+            read = []
+            if read_places is not None:
+                if not isinstance(read_places, (list, tuple)):
+                    read_places = [read_places]
+                for rp in read_places:
+                    if not isinstance(rp, Place):
+                        raise LineInputError('The places a fluid flow dependence reads must be Place nodes.',
+                                             error_id='LINE:input:Argument')
+                    read.append(int(rp.get_index0()))
+                read = sorted(set(read))
+            D.append({'node': ind, 'fun': phi, 'read': read})
+        self._fluid_flow_dependence[m] = D
+        self._fluid_changed()
+
+    setFluidFlowDependence = set_fluid_flow_dependence
+
+    def get_fluid_flow_dependence(self, mode):
+        """List of {node, fun, read} dicts of a mode (0-based node indices; empty read = the input places)."""
+        m = self._get_mode_index(mode)
+        lst = getattr(self, '_fluid_flow_dependence', [])
+        return [dict(d) for d in lst[m]] if m < len(lst) else []
+
+    getFluidFlowDependence = get_fluid_flow_dependence
+
+    def get_fluid_rates(self, mode):
+        """(F x 2) array of [place node index (0-based), flow] rows of a mode."""
+        return self._fluid_rates[self._get_mode_index(mode)]
+
+    getFluidRates = get_fluid_rates
+
+    def get_fluid_guards(self, mode):
+        """(G x 3) array of [place node index (0-based), +1 '>=' / -1 '<=', threshold] rows of a mode."""
+        return self._fluid_guards[self._get_mode_index(mode)]
+
+    getFluidGuards = get_fluid_guards
+
+    def get_fluid_impulses(self, mode):
+        """(F x 2) array of [place node index (0-based), jump] rows of a mode."""
+        return self._fluid_impulses[self._get_mode_index(mode)]
+
+    getFluidImpulses = get_fluid_impulses
+
+    def get_fluid_rate_dependence(self, mode):
+        """List of (place node index (0-based), h(level)) tuples of a mode."""
+        return list(self._fluid_rate_dependence[self._get_mode_index(mode)])
+
+    getFluidRateDependence = get_fluid_rate_dependence
+
+    def has_fluid_arcs(self) -> bool:
+        """True when any mode declares a flow, guard, impulse or fluid rate dependence."""
+        for lst in (getattr(self, '_fluid_rates', []), getattr(self, '_fluid_guards', []),
+                    getattr(self, '_fluid_impulses', [])):
+            for A in lst:
+                if A is not None and np.asarray(A).size > 0:
+                    return True
+        for D in list(getattr(self, '_fluid_rate_dependence', [])) + list(getattr(self, '_fluid_flow_dependence', [])):
+            if D:
+                return True
+        return False
+
+    hasFluidArcs = has_fluid_arcs
 
     def set_number_of_servers(self, mode, num_servers: int) -> None:
         """
@@ -3520,8 +3962,16 @@ class Logger(Node):
     filePath = property(lambda self: self._file_path)
 
 
+class QueueingStation(Queue):
+    """Alias of Queue, as MATLAB's QueueingStation (manual 3.2.1)."""
+
+
+class DelayStation(Delay):
+    """Alias of Delay, as MATLAB's DelayStation (manual 3.2.1)."""
+
+
 __all__ = [
-    'Queue', 'Delay', 'Source', 'Sink', 'Fork', 'Join',
+    'Queue', 'Delay', 'QueueingStation', 'DelayStation', 'Source', 'Sink', 'Fork', 'Join',
     'Router', 'ClassSwitch', 'Cache', 'ReplacementStrategy',
     'Place', 'Transition', 'Mode', 'TimingStrategy', 'Logger'
 ]

@@ -367,9 +367,11 @@ switch event
                                     else
                                         for inew = i:h
                                             varp = var;
-                                            varp(cpos(i,j)) = var(cpos(inew,m(inew)));
-                                            varp(cpos(inew,2):cpos(inew,m(inew))) = var(cpos(inew,1):cpos(inew,m(inew)-1));
-                                            varp(cpos(inew,1)) = k;
+                                            if inew ~= i % staying in list i is a leaf hit: no change
+                                                varp(cpos(i,j)) = var(cpos(inew,m(inew)));
+                                                varp(cpos(inew,2):cpos(inew,m(inew))) = var(cpos(inew,1):cpos(inew,m(inew)-1));
+                                                varp(cpos(inew,1)) = k;
+                                            end
                                             space_srv_k = [space_srv_k; space_srv_e];
                                             space_var_k = [space_var_k; varp];
                                             outrate(end+1,1) = ac{class,k}(1+i,1+inew) * p(k) * GlobalConstants.Immediate;
@@ -379,15 +381,23 @@ switch event
                                     if isSimulation
                                         inew = i+probchoose(ac{class,k}(1+i,(1+i):end)/sum(ac{class,k}(1+i,(1+i):end)))-1; % can choose i
                                         varp = var;
-                                        r = randi(m(inew),1,1);
-                                        varp(cpos(i,j)) = var(cpos(inew,r));
-                                        varp(cpos(inew,r)) = k;
+                                        if inew ~= i % staying in list i is a leaf hit: no change
+                                            r = randi(m(inew),1,1);
+                                            varp(cpos(i,j)) = var(cpos(inew,r));
+                                            varp(cpos(inew,r)) = k;
+                                        end
                                         space_srv_k = [space_srv_k; space_srv_e];
                                         space_var_k = [space_var_k; varp];
                                         outrate(end+1,1) = GlobalConstants.Immediate;
                                         outprob(end+1,1) = ac{class,k}(1+i,1+inew) * p(k)/m(inew);
                                     else
                                         for inew = i:h
+                                            if inew == i % staying in list i is a leaf hit: no change
+                                                space_srv_k = [space_srv_k; space_srv_e];
+                                                space_var_k = [space_var_k; var];
+                                                outrate(end+1,1) = ac{class,k}(1+i,1+i) * p(k) * GlobalConstants.Immediate;
+                                                continue
+                                            end
                                             for r=1:m(inew) % random position in new list
                                                 varp = var;
                                                 varp(cpos(i,j)) = var(cpos(inew,r));
@@ -402,21 +412,14 @@ switch event
                                     if isSimulation
                                         varp = var;
                                         inew = i+probchoose(ac{class,k}(1+i,(1+i):end)/sum(ac{class,k}(1+i,(1+i):end)))-1; % can choose i
-                                        varp(cpos(i,2):cpos(i,j)) = var(cpos(i,1):cpos(i,j-1));
-                                        varp(cpos(i,1)) = var(cpos(inew,m(inew)));
-                                        varp(cpos(inew,2):cpos(inew,m(inew))) = var(cpos(inew,1):cpos(inew,m(inew)-1));
-                                        varp(cpos(inew,1)) = k;
+                                        varp = cacheHitPromoteOrdered(var, k, i, j, inew, replacement_id);
                                         space_srv_k = [space_srv_k; space_srv_e];
                                         space_var_k = [space_var_k; varp];
                                         outrate(end+1,1) = GlobalConstants.Immediate;
                                         outprob(end+1,1) = ac{class,k}(1+i,1+inew) * p(k);
                                     else
                                         for inew = i:h
-                                            varp = var;
-                                            varp(cpos(i,2):cpos(i,j)) = var(cpos(i,1):cpos(i,j-1));
-                                            varp(cpos(i,1)) = var(cpos(inew,m(inew)));
-                                            varp(cpos(inew,2):cpos(inew,m(inew))) = var(cpos(inew,1):cpos(inew,m(inew)-1));
-                                            varp(cpos(inew,1)) = k;
+                                            varp = cacheHitPromoteOrdered(var, k, i, j, inew, replacement_id);
                                             space_srv_k = [space_srv_k; space_srv_e];
                                             space_var_k = [space_var_k; varp];
                                             outrate(end+1,1) = ac{class,k}(1+i,1+inew) * p(k) * GlobalConstants.Immediate;
@@ -462,6 +465,24 @@ end
         % POS = CPOS(I,J)
 
         pos = sum(m(1:i-1)) + j;
+    end
+
+    function varp = cacheHitPromoteOrdered(var, k, i, j, inew, replacement_id)
+        % Hit at position j of list i < h under LRU(m)/SFIFO(m), target list inew (Gast-Van Houdt, QUESTA 2016).
+        % inew > i: the item goes to position 1 of list inew, whose tail goes to position 1 of list i.
+        % inew == i: a hit that stays is a leaf hit: LRU moves the item to position 1 of list i, SFIFO changes nothing.
+        varp = var;
+        if inew == i
+            if replacement_id ~= ReplacementStrategy.SFIFO
+                varp(cpos(i,2):cpos(i,j)) = var(cpos(i,1):cpos(i,j-1));
+                varp(cpos(i,1)) = var(cpos(i,j));
+            end
+            return
+        end
+        varp(cpos(i,2):cpos(i,j)) = var(cpos(i,1):cpos(i,j-1));
+        varp(cpos(i,1)) = var(cpos(inew,m(inew)));
+        varp(cpos(inew,2):cpos(inew,m(inew))) = var(cpos(inew,1):cpos(inew,m(inew)-1));
+        varp(cpos(inew,1)) = k;
     end
 
 end

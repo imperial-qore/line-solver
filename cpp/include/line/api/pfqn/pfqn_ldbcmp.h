@@ -123,7 +123,7 @@ LdBcmpBound<T> pfqn_ldbcmp(const std::vector<T>& L, const T& N, const T& Z, cons
         const T Xprev = Xlo;
         const T denom = T(Dm * T(num_traits<T>::from_int(bmax) + N - Qhat) -
                           num_traits<T>::from_int(bmax) * num_pow_int(T(Dm * Xprime), Nu) * Dm);
-        if (denom == zero) throw NumericError("pfqn_ldbcmp: zero denominator in the fixed point");
+        if (denom == zero) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_ldbcmp: zero denominator in the fixed point");
         Xlo = T(a / denom);
         Xprime = Xlo;
         if (Xprev > zero && T(num_abs(T(Xprev - Xlo)) / Xprev) <= tol) break;
@@ -138,7 +138,7 @@ LdBcmpBound<T> pfqn_ldbcmp(const std::vector<T>& L, const T& N, const T& Z, cons
             r.Rhi = num_traits<T>::from_double(std::numeric_limits<double>::infinity());
             return r;
         } else {
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Arithmetic"},
                 "pfqn_ldbcmp: at N == Qhat the throughput bound degenerates to zero and the "
                 "response-time bound is infinite, which exact arithmetic cannot represent");
         }

@@ -4,6 +4,8 @@
  */
 package jline.solvers.mva.analyzers;
 
+import jline.io.LineUnsupportedException;
+import jline.io.ErrorId;
 import jline.lang.NetworkStruct;
 import jline.solvers.SolverOptions;
 import jline.solvers.mva.MVAResult;
@@ -28,10 +30,10 @@ public final class Solver_mvald_analyzer {
         MVAResult ret = null;
         if ("exact".equals(method) || "mva".equals(method)) {
             if (sn.cdscaling != null && !sn.cdscaling.isEmpty()) {
-                throw new RuntimeException("Exact class-dependent solver not available in MVA.");
+                throw new LineUnsupportedException(ErrorId.unsupported("ClassDependence"), "Exact class-dependent solver not available in MVA.");
             }
             if (sn.jdscaling != null && !sn.jdscaling.isEmpty()) {
-                throw new RuntimeException("Exact joint-dependent solver not available in MVA.");
+                throw new LineUnsupportedException(ErrorId.unsupported("JointDependence"), "Exact joint-dependent solver not available in MVA.");
             }
             ret = Solver_mvald.solver_mvald(sn, options);
         } else if ("default".equals(method) || "amva".equals(method) || "qd".equals(method)
@@ -44,7 +46,7 @@ public final class Solver_mvald_analyzer {
                 ret = Solver_amva.solver_amva(sn, options);
             }
         } else {
-            throw new RuntimeException("The " + method + " method is not supported by the load-dependent MVA solver.");
+            throw new LineUnsupportedException(ErrorId.unsupported("Method"), "The " + method + " method is not supported by the load-dependent MVA solver.");
         }
         long endTime = System.nanoTime();
         res.QN = ret.QN;
@@ -64,8 +66,8 @@ public final class Solver_mvald_analyzer {
 
     /**
      * True when the LD model qualifies for the exact load-dependent MVA under
-     * the default method: closed-only, no class-dependent scaling, at most 4
-     * chains and 20 jobs, product-form, integral populations.
+     * the default method: no class- or joint-dependent scaling, product-form, and
+     * either all-open or closed with at most 4 chains, 20 jobs and integral populations.
      */
     private static boolean qualifiesForExactLd(NetworkStruct sn) {
         if (sn.cdscaling != null && !sn.cdscaling.isEmpty()) {
@@ -73,6 +75,17 @@ public final class Solver_mvald_analyzer {
         }
         if (sn.jdscaling != null && !sn.jdscaling.isEmpty()) {
             return false;
+        }
+        // An open product-form LD network is a set of independent birth-death queues: the exact recursion is
+        // free, while AMVA evaluates alpha at the mean queue length (M/M/3 as alpha=[1,2,3] gave 4.0, exact 4.989).
+        boolean allOpen = sn.njobs.getNumElements() > 0;
+        for (int r = 0; r < sn.njobs.getNumElements(); r++) {
+            if (Double.isFinite(sn.njobs.get(r))) {
+                allOpen = false;
+            }
+        }
+        if (allOpen) {
+            return jline.api.sn.SnHasProductForm.snHasProductForm(sn);
         }
         double totJobs = 0.0;
         for (int r = 0; r < sn.njobs.getNumElements(); r++) {

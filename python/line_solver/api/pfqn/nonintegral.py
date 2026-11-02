@@ -9,6 +9,7 @@ from typing import Tuple
 
 import numpy as np
 from scipy.special import gammaln
+from line_solver.api.io.errors import LineUnsupportedError, LineUnsupportedValueError
 
 __all__ = ['pfqn_dnc', 'pfqn_nintmva']
 
@@ -55,8 +56,8 @@ def pfqn_dnc(L, N) -> Tuple[float, float, float]:
     L = np.asarray(L, dtype=float).ravel()
     N = np.asarray(N, dtype=float).ravel()
     if N.size > 1:
-        raise ValueError('pfqn_dnc is a single-class method, but the population '
-                         'vector has more than one entry.')
+        raise LineUnsupportedValueError('pfqn_dnc is a single-class method, but the population '
+                         'vector has more than one entry.', error_id='LINE:unsupported:MultiClass')
     n = float(N[0])
     L = L[L > 0]
     if L.size == 0:
@@ -145,9 +146,9 @@ def pfqn_nintmva(L, N, Z: float = 0.0):
     L = np.asarray(L, dtype=float).ravel()
     N = np.asarray(N, dtype=float).ravel()
     if N.size > 1:
-        raise ValueError('pfqn_nintmva is a single-class method, but the '
+        raise LineUnsupportedValueError('pfqn_nintmva is a single-class method, but the '
                          'population vector has more than one entry. Use '
-                         'pfqn_bs for fractional multiclass populations.')
+                         'pfqn_bs for fractional multiclass populations.', error_id='LINE:unsupported:MultiClass')
     n_target = float(N[0])
     Z = float(np.sum(np.asarray(Z, dtype=float)))
     if n_target < 0:

@@ -18,36 +18,31 @@ function [Pmarg, logPmarg] = getProbMarg(self, ist, jobclass, state_m)
 
 
 if nargin < 3
-    line_error(mfilename,'getProbMarg requires station and job class parameters.');
+    line_error('LINE:input:Argument', mfilename,'getProbMarg requires station and job class parameters.');
 end
 if nargin < 4
     state_m = [];
 end
 
 sn = self.getStruct;
+if isa(ist, 'Node') % accept a station object, as getProbMarg of MVA and NC do
+    ist = sn.nodeToStation(ist.index);
+end
+if isa(jobclass, 'JobClass')
+    jobclass = jobclass.index;
+end
 
-if isfield(self.options,'lang') && strcmp(self.options.lang,'cpp')
-    [~, marginal] = CPPLINE.mamProb(self.name, self.model, self.options, ...
-        sn.stationToNode(ist));
-    Pmarg = marginal{jobclass};
-    logPmarg = log(Pmarg);
-    logPmarg(Pmarg == 0) = -Inf;
-    if ~isempty(state_m)
-        if max(state_m) > length(Pmarg) - 1
-            line_error(mfilename,'Requested state exceeds maximum population for this class.');
-        end
-        Pmarg = Pmarg(state_m + 1);
-        logPmarg = logPmarg(state_m + 1);
-    end
+[served, Pmarg, logPmarg] = LineBackend.serve(self, 'mamGetProbMarg', ist, jobclass, state_m);
+if served
     return
 end
 
 % Check if station index is valid
 if ist > sn.nstations
-    line_error(mfilename,'Station number exceeds the number of stations in the model.');
+    line_error('LINE:input:Argument', mfilename,'Station number exceeds the number of stations in the model.');
 end
 if jobclass > sn.nclasses
-    line_error(mfilename,'Job class index exceeds the number of classes in the model.');
+    line_error('LINE:input:Argument', mfilename,'Job class index exceeds the number of classes in the model.');
 end
 
 % Check if this is a network (more than one queue station)
@@ -59,12 +54,16 @@ for i=1:sn.nstations
 end
 
 if queueStations > 1
-    line_error(mfilename,'getProbMarg is not supported for networks with multiple queues in SolverMAM. The MAM solver uses QBD (quasi-birth-death) analysis, which is fundamentally a single-queue method. Use SolverCTMC or SolverSSA for marginal probabilities in networks with multiple queues.');
+    line_error('LINE:unsupported:Topology', mfilename,'getProbMarg is not supported for networks with multiple queues in SolverMAM. The MAM solver uses QBD (quasi-birth-death) analysis, which is fundamentally a single-queue method. Use SolverCTMC or SolverSSA for marginal probabilities in networks with multiple queues.');
 end
 
 % Check if the model has only one queue
 if queueStations == 0
-    line_error(mfilename,'Model does not contain any queue stations.');
+    line_error('LINE:unsupported:Topology', mfilename,'Model does not contain any queue stations.');
+end
+% The QBD describes the one queue of the model, so any other station (e.g. a Delay) is refused by name
+if sn.nodetype(sn.stationToNode(ist)) ~= NodeType.Queue
+    line_error('LINE:unsupported:Topology', mfilename,'getProbMarg in SolverMAM analyzes the queue station of the model; station %s is not a queue. Use SolverCTMC or SolverSSA for its probabilities.', sn.nodenames{sn.stationToNode(ist)});
 end
 
 % Ensure results are available
@@ -112,7 +111,7 @@ if all(isfinite(N))
 
         if ~isempty(state_m)
             if max(state_m) > length(Pmarg) - 1
-                line_error(mfilename,'Requested state exceeds maximum population.');
+                line_error('LINE:input:Argument', mfilename,'Requested state exceeds maximum population.');
             end
             Pmarg = Pmarg(state_m + 1); % +1 for MATLAB indexing
             logPmarg = logPmarg(state_m + 1);
@@ -155,13 +154,13 @@ if all(isfinite(N))
             logPmarg = log(Pmarg);
             logPmarg(Pmarg == 0) = -Inf;
         else
-            line_error(mfilename,'Invalid class index or zero population for class.');
+            line_error('LINE:input:Argument', mfilename,'Invalid class index or zero population for class.');
         end
 
         % Filter based on state_m if provided
         if ~isempty(state_m)
             if max(state_m) > length(Pmarg) - 1
-                line_error(mfilename,'Requested state exceeds maximum population for this class.');
+                line_error('LINE:input:Argument', mfilename,'Requested state exceeds maximum population for this class.');
             end
             Pmarg = Pmarg(state_m + 1); % +1 for MATLAB indexing
             logPmarg = logPmarg(state_m + 1);
@@ -283,7 +282,7 @@ else
     % Filter based on state_m if provided
     if ~isempty(state_m)
         if max(state_m) > length(Pmarg) - 1
-            line_error(mfilename, 'Requested state exceeds maximum queue length.');
+            line_error('LINE:input:Argument', mfilename, 'Requested state exceeds maximum queue length.');
         end
         Pmarg = Pmarg(state_m + 1);
         logPmarg = logPmarg(state_m + 1);

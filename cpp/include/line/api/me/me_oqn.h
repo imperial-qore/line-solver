@@ -71,18 +71,18 @@ T ge_gec_mql(const T& lambda, const T& Ca, const T& mu, const T& Cs, long c) {
         const T jt = num_traits<T>::from_int(j);
         const T den = jt * mu2 * (one - alpha1 * beta1);
         if (den == num_traits<T>::from_int(0))
-            throw NumericError("me_oqn: degenerate GE/GE/c building block");
+            throw NumericError(ErrorKind{"Degenerate"}, "me_oqn: degenerate GE/GE/c building block");
         g[static_cast<std::size_t>(j - 1)] =
             (lambda2 + num_traits<T>::from_int(j - 1) * mu2 * beta1) * alpha2 / den;
     }
     const T ct = num_traits<T>::from_int(c);
     const T denc = lambda2 * alpha1 + ct * mu2;
     if (denc == num_traits<T>::from_int(0))
-        throw NumericError("me_oqn: degenerate GE/GE/c building block");
+        throw NumericError(ErrorKind{"Degenerate"}, "me_oqn: degenerate GE/GE/c building block");
     g[static_cast<std::size_t>(c - 1)] =
         (lambda2 + num_traits<T>::from_int(c - 1) * mu2 * beta1) * alpha2 / denc;
     const T x = (lambda2 + ct * mu2 * beta1) / denc;
-    if (x >= one) throw NumericError("me_oqn: the multiserver station is unstable");
+    if (x >= one) throw NumericError(ErrorKind{"Instability"}, "me_oqn: the multiserver station is unstable");
 
     std::vector<T> Gn(static_cast<std::size_t>(c));
     T acc = num_traits<T>::from_int(1);
@@ -178,7 +178,7 @@ MeResult<T> me_oqn(std::size_t M, std::size_t R, const Matrix<T>& lambda0, const
         if (detail::is_is(c, i)) continue;
         T s = zero;
         for (std::size_t r = 0; r < R; ++r) s += out.rho(i, r);
-        if (s >= one) throw NumericError("me_oqn: the network is unstable, utilization >= 1");
+        if (s >= one) throw NumericError(ErrorKind{"Instability"}, "me_oqn: the network is unstable, utilization >= 1");
     }
 
     out.Ca = Matrix<T>(M, R, one);

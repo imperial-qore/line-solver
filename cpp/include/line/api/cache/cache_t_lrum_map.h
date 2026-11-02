@@ -111,7 +111,7 @@ std::vector<T> cache_t_lrum_map(const std::vector<mam::Map<T>>& items, const std
             T lo = num_traits<T>::from_double(1e-12);
             T hi = Tv[l] > lo ? Tv[l] : num_traits<T>::from_int(1);
             if (!(resid(lo) < zero))
-                throw NumericError("cache_t_lrum_map: list occupancy exceeds its capacity even at "
+                throw NumericError(ErrorKind{"Degenerate"}, "cache_t_lrum_map: list occupancy exceeds its capacity even at "
                                    "a vanishing characteristic time");
             bracket_expand<T>(resid, lo, hi, 200);
             const RootResult<T> r = root_bisect<T>(resid, lo, hi, T(tol * hi), 400);

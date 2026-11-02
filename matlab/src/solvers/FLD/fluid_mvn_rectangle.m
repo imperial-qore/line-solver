@@ -76,7 +76,7 @@ if nw == 0
     W = zeros(1,0);
 else
     if nw > 100
-        line_error(mfilename, sprintf(['The lattice rule carries generators for at most 100 integration ' ...
+        line_error('LINE:numerical:StateSpace', mfilename, sprintf(['The lattice rule carries generators for at most 100 integration ' ...
             'dimensions, but this rectangle has %d. Aggregate classes before evaluating the cell.'], nw));
     end
     pr = local_primes(nw);

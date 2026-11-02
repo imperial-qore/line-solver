@@ -29,12 +29,10 @@ function [Pnir,logPnir] = getProbAggr_impl(self, ist)
 
 
 if nargin<2 %~exist('ist','var')
-    line_error(mfilename,'getProbAggr requires to pass a parameter the station of interest.');
+    line_error('LINE:input:Argument', mfilename,'getProbAggr requires to pass a parameter the station of interest.');
 end
-if isfield(self.options,'lang') && strcmp(self.options.lang,'cpp')
-    p = CPPLINE.probAggr(self.name, self.model, self.options);
-    Pnir = CPPLINE.probEntry(p, 'ProbAggr', ist, self.name, 'getProbAggr');
-    logPnir = log(Pnir);
+[served, Pnir, logPnir] = LineBackend.serve(self, 'mvaGetProbAggr', ist);
+if served
     return
 end
 if isempty(self.result)
@@ -44,14 +42,14 @@ end
 % initialized, and State.toMarginal indexes the phase block off its width.
 sn = self.getStruct;
 if ist > sn.nstations
-    line_error(mfilename,'Station number exceeds the number of stations in the model.');
+    line_error('LINE:input:Argument', mfilename,'Station number exceeds the number of stations in the model.');
 end
 Q = self.result.Avg.Q;
 N = sn.njobs;
 if all(isfinite(N))
     switch self.options.method
         case 'exact'
-            line_error(mfilename,'Exact marginal state probabilities not available yet in SolverMVA.');
+            line_error('LINE:unsupported:Analysis', mfilename,'Exact marginal state probabilities not available yet in SolverMVA.');
         otherwise
             state = sn.state{sn.stationToStateful(ist)};
             [~, nir, ~, ~] = State.toMarginal(sn, ist, state);

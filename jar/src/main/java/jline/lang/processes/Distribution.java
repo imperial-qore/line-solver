@@ -263,8 +263,6 @@ abstract public class Distribution implements Copyable {
      * Sets a parameter value for this distribution.
      * 
      * @param id the parameter ID (1-based index)
-     * @param name the parameter name
-     * @param value the parameter value
      */
     public void setParam(int id, String name, Object value) {
         if (id < 1) {
@@ -289,7 +287,6 @@ abstract public class Distribution implements Copyable {
      * Returns the parameter carrying a given name, twin of reading the MATLAB
      * {@code params} cell by its {@code paramName} field.
      *
-     * @param name the parameter name
      * @return the parameter, or null when no parameter carries that name
      */
     public NamedParam getParam(String name) {

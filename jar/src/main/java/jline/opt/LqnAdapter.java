@@ -113,6 +113,22 @@ public final class LqnAdapter {
         return (proc != null) ? proc.getName() : null;
     }
 
+    /**
+     * Name of the task an activity is bound to, or null if unbound. The LN method
+     * decides how a host layer names its classes: 'srvn.cs' after the ACTIVITY,
+     * 'srvn.ph' (what the 'srvn' default resolves to when the model admits it)
+     * after the caller TASK, so {@link jline.opt.variables.HostDemand#sensKeys}
+     * needs both names to read the sensitivity table.
+     */
+    public static String activityTaskName(LayeredNetwork model, String activityName) {
+        Activity act = resolveActivity(model, activityName);
+        if (act == null) {
+            return null;
+        }
+        Task task = act.getParent();
+        return (task != null) ? task.getName() : null;
+    }
+
     /** Name of the processor a task is deployed on (null if undeployed). */
     public static String taskProcessorName(LayeredNetwork model, String taskName) {
         Task task = resolveTask(model, taskName);
@@ -164,7 +180,7 @@ public final class LqnAdapter {
         Map<String, Map<String, Double>> out = new LinkedHashMap<String, Map<String, Double>>();
         int n = stations.size();
         for (int i = 0; i < n; i++) {
-            String key = stations.get(i) + "||" + classes.get(i);
+            String key = untag(stations.get(i)) + "||" + untag(classes.get(i));
             Map<String, Double> row = out.get(key);
             if (row == null) {
                 row = new LinkedHashMap<String, Double>();
@@ -176,6 +192,20 @@ public final class LqnAdapter {
             row.put("Util", cell(dUtil, i));
         }
         return out;
+    }
+
+    /**
+     * Drop the layer-node type tag SolverLN puts on JAR table names ("P:P1", "A:AS1", "R:T1"
+     * for a reference task; any of P, R, T, C, E, I, A), so the rows are keyed by element name
+     * as in MATLAB and Python and {@link jline.opt.variables.HostDemand#sensKeys} can find them. Call rows ("A:AS1=>E:E2") keep
+     * their target tag, being keyed by no variable.
+     */
+    static String untag(String name) {
+        if (name != null && name.length() > 2 && name.charAt(1) == ':'
+                && "PRTCEIA".indexOf(name.charAt(0)) >= 0) {
+            return name.substring(2);
+        }
+        return name;
     }
 
     private static double cell(List<Double> col, int i) {

@@ -41,7 +41,7 @@ def sn_get_demands_chain(sn: NetworkStruct) -> SnGetDemandsResult:
     """
     Calculate new queueing network parameters after aggregating classes into chains.
 
-    This function computes chain-level demands, service times, visit ratios,
+    Computes chain-level demands, service times, visit ratios,
     and other parameters by aggregating class-level data based on chain membership.
 
     Args:

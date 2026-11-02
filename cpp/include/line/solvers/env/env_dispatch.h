@@ -37,8 +37,10 @@
  * same way, at the TOP of `runAnalyzer` and before `iterate`, because there is
  * no inter-stage coupling to choose when nothing crosses a switch.
  *
- * WHICH COUPLINGS TAKE A LAYERED STAGE. Only the mean-field one, and that is
- * the reference's split rather than this port's: a `statevec` run needs
+ * WHICH COUPLINGS TAKE A LAYERED STAGE. The mean-field one and the
+ * `occupation` limit (each layered stage solved by SolverLN and read over its
+ * LQN elements), and that is the reference's split rather than this port's:
+ * a `statevec` run needs
  * one generator per stage to propagate a joint law across, which an LQN does not
  * have (it decomposes into a network per layer), and the `avg`/`dec` limits read
  * a stage's station rate table, which an LQN does not carry. Both refuse a
@@ -70,6 +72,7 @@
 #include "line/solvers/env/solver_env_meanfield.h"
 #include "line/solvers/env/solver_env_statevec.h"
 #include "line/util/matrix.h"
+#include "line/solvers/method_registry.h"
 
 namespace line {
 namespace env {
@@ -98,7 +101,10 @@ struct EnvAnalyzerSolution {
     EnvMeanfieldSolution<T> meanfield{};
     /** Populated on the state-vector path. */
     EnvStatevecSolution<T> statevec{};
-    /** Populated on the closed-form limit path (`avg`, `dec`). */
+    /**
+     * Populated on the closed-form limit path (`avg`, `dec`, `occupation`);
+     * `limit.occupation` / `limit.occupation_weight` are `getStageOccupation`.
+     */
     EnvLimitSolution limit{};
     /**
      * The environment-blended cache surface, whichever coupling produced it.
@@ -251,8 +257,13 @@ void env_take_limit(EnvAnalyzerSolution<T>& out) {
 /** True for the one name the reference's `init` installs the state-vector analyzer on. */
 inline bool env_is_statevec(const std::string& m) { return m == "statevec"; }
 
-/** True for the two names `runAnalyzer` sends to `solveEnvLimit`. */
-inline bool env_is_limit(const std::string& m) { return m == "avg" || m == "dec"; }
+/**
+ * True for the names `runAnalyzer` sends to `solveEnvLimit`, plus `occupation`
+ * (`solveEnvOccupation`), which `SolverEnvLimit` serves as the weighted `dec`.
+ */
+inline bool env_is_limit(const std::string& m) {
+    return m == "avg" || m == "dec" || m == "occupation";
+}
 
 }  // namespace dispatch_detail
 
@@ -282,15 +293,15 @@ inline bool env_is_limit(const std::string& m) { return m == "avg" || m == "dec"
  * environment-averaged BLEND they both compute, which is what it described.
  */
 inline std::vector<std::string> env_list_valid_methods() {
-    return {"default", "meanfield", "mean",     "meancov",  "blend",
-            "blending", "smp",      "statedep", "statevec", "avg",   "dec"};
+    // the names and their order are this solver's row of the method registry (doc/line-methods.json)
+    return ::line::method_registry::methods("ENV");
 }
 
 /** Port of `runAnalyzerChecks`' method gate: an unlisted method is refused. */
 inline void env_check_method(const std::string& method) {
     const std::vector<std::string> valid = env_list_valid_methods();
     if (std::find(valid.begin(), valid.end(), method) != valid.end()) return;
-    throw UnsupportedError("SolverENV: the '" + method + "' method is unsupported by this solver");
+    throw UnsupportedError(ErrorKind{"Method"}, "SolverENV: the '" + method + "' method is unsupported by this solver");
 }
 
 /**
@@ -346,7 +357,7 @@ EnvAnalyzerSolution<T> solver_env(Environment<T>& e, const EnvOptions& o,
                                   EnvStageAvgFn<T> stage_fn) {
     if (!stage_fn) return solver_env(e, o);
     if (!dispatch_detail::env_is_limit(o.method))
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Option"},
             "SolverENV: the '" + o.method +
             "' coupling cannot run an injected stage solver; it carries a per-stage object across "
             "an environment switch that only its own backend produces (the mean-field coupling "

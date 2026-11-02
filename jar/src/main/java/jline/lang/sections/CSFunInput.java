@@ -12,7 +12,7 @@ import java.io.Serializable;
 /**
  * Input class for ClassSwitcher function.
  *
- * This class is the input parameter for the class switching function (csFun).
+ * Input parameter for the class switching function (csFun).
  * It contains the row index (r), column index (s), and optional state information.
  *
  * Note: This was previously an inner class of ClassSwitcher but has been moved

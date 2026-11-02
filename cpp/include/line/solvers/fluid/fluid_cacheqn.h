@@ -177,7 +177,7 @@ std::vector<T> fluid_cacheqn_miss(const std::vector<int>& m, const Matrix<T>& la
         case lang::ReplacementStrategy::SFIFO:
             return cache::cache_miss_sfifo_rmf(std::vector<T>(), m, lam, ch.accost).MU;
         default:
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Cache"},
                 "solver_fld_cacheqn: replacement strategy " +
                 std::to_string(static_cast<int>(ch.replacestrat)) +
                 " has no drift-based fluid model");
@@ -213,7 +213,7 @@ void fluid_cacheqn_gate(const qn::NetworkStruct<T>& sn, const std::vector<std::s
             default:
                 // Verbatim the reference's refusal: the FPI characteristic-time
                 // approximation those policies use is not a fluid method.
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Cache"},
                     who + ": SolverFLD supports only RANDOM(m)/FIFO(m) (refined mean field) and "
                           "strict FIFO(m) (position-resolved mean field) cache replacement; "
                           "strategy " +
@@ -281,7 +281,7 @@ FluidCacheqnSolution<T> solver_fld_cacheqn_analyzer(const qn::NetworkStruct<T>& 
     if constexpr (!std::is_same<T, double>::value) {
         (void)sn;
         (void)opt;
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_fld_cacheqn_analyzer: the fluid network solve integrates its drift with LSODA "
             "and the cache drift with an adaptive Rosenbrock, both of which assume double "
             "precision; rerun with --arith double");
@@ -328,10 +328,11 @@ FluidCacheqnSolution<T> solver_fld_cacheqn_analyzer(const qn::NetworkStruct<T>& 
         };
 
         std::function<std::vector<T>(const Matrix<T>&, const std::vector<int>&,
-                                     const std::vector<Matrix<T> >&, const qn::CacheParam<T>&)>
+                                     const std::vector<Matrix<T> >&, const qn::CacheParam<T>&,
+                                     const std::vector<int>&)>
             missfun = [](const Matrix<T>& gamma, const std::vector<int>& m,
                          const std::vector<Matrix<T> >& lambda_cache,
-                         const qn::CacheParam<T>& ch) -> std::vector<T> {
+                         const qn::CacheParam<T>& ch, const std::vector<int>&) -> std::vector<T> {
             (void)gamma;  // every drift here is built from the request rates alone
             const std::size_t u = lambda_cache.size();
             std::vector<T> missrate(u, num_traits<T>::from_int(0));
@@ -351,7 +352,7 @@ FluidCacheqnSolution<T> solver_fld_cacheqn_analyzer(const qn::NetworkStruct<T>& 
 
         const da::CacheqnResult<T> r = da::da_cacheqn<T>(sn, false, mopt, netfun, missfun);
         if (!solved)
-            throw NumericError(
+            throw NumericError(ErrorKind{"NonConvergence"},
                 "solver_fld_cacheqn_analyzer: the decomposition ran no sweep, so there is no fluid "
                 "solution; iter_max must be at least one");
 
@@ -424,7 +425,7 @@ std::vector<FluidCacheqnTranCache<T> > solver_fld_cacheqn_tran(
         (void)x0cell;
         (void)hold_D0;
         (void)hold_pie;
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_fld_cacheqn_tran: the cache drift is integrated by an adaptive Rosenbrock and "
             "the network by LSODA, both double precision; rerun with --arith double");
     } else {
@@ -456,10 +457,11 @@ std::vector<FluidCacheqnTranCache<T> > solver_fld_cacheqn_tran(
             return ms;
         };
         std::function<std::vector<T>(const Matrix<T>&, const std::vector<int>&,
-                                     const std::vector<Matrix<T> >&, const qn::CacheParam<T>&)>
+                                     const std::vector<Matrix<T> >&, const qn::CacheParam<T>&,
+                                     const std::vector<int>&)>
             missfun = [](const Matrix<T>& gamma, const std::vector<int>& m,
                          const std::vector<Matrix<T> >& lambda_cache,
-                         const qn::CacheParam<T>& ch) -> std::vector<T> {
+                         const qn::CacheParam<T>& ch, const std::vector<int>&) -> std::vector<T> {
             (void)gamma;
             const std::size_t u = lambda_cache.size();
             std::vector<T> missrate(u, num_traits<T>::from_int(0));

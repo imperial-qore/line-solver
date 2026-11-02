@@ -765,7 +765,7 @@ public class M2M {
                                     ((Transition) node.get(i)).setDistribution(mode, new Lognormal(lambda, lambda1));
                                     break;
                                 default:
-                                    line_error(mfilename(new Object() {}), 
+                                    line_error(ErrorId.unsupported("Distribution"), mfilename(new Object() {}), 
                                         "The model includes a timing distribution not supported by the model-to-model transformation from JMT.");
                                     ((Transition) node.get(i)).setDistribution(mode, new Exp(1));
                             }
@@ -1143,7 +1143,7 @@ public class M2M {
                                 ((Source) node.get(i)).setArrival(jobclass.get(r), ax1);
                                 break;
                             default:
-                                line_error(
+                                line_error(ErrorId.unsupported("Distribution"), 
                                         mfilename(new Object() {
                                         }),
                                         "The model includes an arrival distribution not supported by the model-to-model transformation from JMT.");
@@ -1481,7 +1481,7 @@ public class M2M {
                                 ((Queue) node.get(i)).setService(jobclass.get(r), new Uniform(lambda, lambda1));
                                 break;
                             default:
-                                line_error(
+                                line_error(ErrorId.unsupported("Distribution"), 
                                         mfilename(new Object() {
                                         }),
                                         "The model includes a service distribution not supported by the model-to-model transformation from JMT.");
@@ -1561,7 +1561,7 @@ public class M2M {
                             }
                             break;
                         case "Power of k":
-                            line_error(mfilename(new Object() {
+                            line_error(ErrorId.unsupported("RoutingStrategy"), mfilename(new Object() {
                             }), "Power of k import not supported yet.");
                             break;
                         case "Round Robin":
@@ -1610,7 +1610,7 @@ public class M2M {
         }
 
         if (model.getIndexSourceStation() > 1) {
-            line_error(mfilename(new Object(){}),
+            line_error(ErrorId.unsupported("MultipleSources"), mfilename(new Object(){}),
                     "LINE supports JMT models with at most a single source node. You can refactor your JMT model in several ways:\n - If you are mapping in JMT each class to a different source, this is not required. You can instead assign the same reference station to each class and configure class routing in the routing panel of the source node.\n - In more general cases, you may follow these three steps:\n    (1) give a different name to each class of arrival, assigning these classes to a single source as reference station.\n    (2) put a class-switch node after the source to switch the new classes into the original classes they were in the model with multiple sources.\n    (3) configure the routing section of this class-switch node to set the same routing for the classes as they were in the original model.\n");
         }
 
@@ -1841,21 +1841,31 @@ public class M2M {
      * Reads and parses an XML file into a Document object.
      * 
      * @param filename The path to the XML file to read
-     * @return A parsed Document object, or null if reading fails
+     * @return A parsed Document object; a missing or unparsable file raises LINE:input:File
      */
     private Document xml_read(String filename) {
+        File file = new File(filename);
+        if (!file.isFile()) {
+            line_error(ErrorId.input("File"), mfilename(new Object() {
+            }), String.format("File not found: %s", file.getAbsolutePath()));
+        }
         try {
-            File file = new File(filename);
             DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
             DocumentBuilder db = dbf.newDocumentBuilder();
             Document doc = db.parse(file);
             doc.getDocumentElement().normalize();
-
             return doc;
         } catch (Exception e) {
-            e.printStackTrace();
+            line_error(ErrorId.input("File"), mfilename(new Object() {
+            }), String.format("Cannot parse %s as XML: %s", file.getAbsolutePath(), e.getMessage()));
+            return null;
         }
-        return null;
+    }
+
+    /** The id a re-reported failure already carries, or FALLBACK when it carries none. */
+    private static ErrorId classifiedOr(Throwable e, ErrorId fallback) {
+        ErrorId id = LineException.errorIdOf(e);
+        return id.getCategory() == null ? fallback : id;
     }
 
     /**
@@ -1873,7 +1883,7 @@ public class M2M {
         try {
             return LayeredNetwork.parseXML(filename);
         } catch (Exception e) {
-            line_error(mfilename(new Object() {}), "Failed to parse LQN file: " + filename + ". Error: " + e.getMessage());
+            line_error(classifiedOr(e, ErrorId.input("Format")), mfilename(new Object() {}), "Failed to parse LQN file: " + filename + ". Error: " + e.getMessage());
             return null;
         }
     }
@@ -1899,7 +1909,7 @@ public class M2M {
             }
             return model;
         } catch (Exception e) {
-            line_error(mfilename(new Object() {}), "Failed to parse LQN file: " + filename + ". Error: " + e.getMessage());
+            line_error(classifiedOr(e, ErrorId.input("Format")), mfilename(new Object() {}), "Failed to parse LQN file: " + filename + ". Error: " + e.getMessage());
             return null;
         }
     }
@@ -1925,7 +1935,7 @@ public class M2M {
             solver.writeJSIM(sn, outputFileName);
             return true;
         } catch (Exception e) {
-            line_error(mfilename(new Object() {}), "Error during LINE to JSIMG conversion: " + e.getMessage());
+            line_error(LineException.errorIdOf(e), mfilename(new Object() {}), "Error during LINE to JSIMG conversion: " + e.getMessage());
             return false;
         }
     }

@@ -4,6 +4,8 @@ import jline.api.mdd.Mdd_rec;
 import jline.api.mdd.MddStruct;
 import jline.api.spn.Spn_mdd.SpnMode;
 
+import jline.io.ErrorId;
+import jline.io.LineInputException;
 /**
  * Enabling-degree distribution of one mode of a product-form stochastic Petri
  * net, by the masked MDD-rec recursion.
@@ -67,7 +69,7 @@ public class Spn_rec_enabled {
             hasInput = true;
         }
         if (!hasInput) {
-            throw new RuntimeException("spn_rec_enabled: the mode consumes from no place, so its "
+            throw new LineInputException(ErrorId.input("Model"), "spn_rec_enabled: the mode consumes from no place, so its "
                     + "enabling degree is unbounded");
         }
 

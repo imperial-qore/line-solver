@@ -20,7 +20,7 @@ K = sn.nchains;
 % promises an answer, so erroring here would contradict its own message. Only
 % an implicit or 'exact' request is refused.
 if ~sn_has_product_form(sn) && ~(isfield(options,'method') && strcmp(options.method,'mva'))
-    line_error(mfilename, 'Unsupported exact MVA analysis, the model does not have a product form');
+    line_error('LINE:unsupported:Structure', mfilename, 'Unsupported exact MVA analysis, the model does not have a product form');
 end
 
 % Check for special LCFS + LCFS-PR 2-station network. The pairing, the station
@@ -31,7 +31,7 @@ lcfsStat = find(sched == SchedStrategy.LCFS);
 if ~isempty(lcfsStat)
     [lcfsOk, lcfsReason] = SolverMVA.supportsLcfs(sn, 'mva');
     if ~lcfsOk
-        line_error(mfilename, lcfsReason);
+        line_error('LINE:unsupported:Structure', mfilename, lcfsReason);
     end
     lcfsprStat = find(sched == SchedStrategy.LCFSPR);
     % Call specialized LCFS MVA solver
@@ -52,7 +52,7 @@ for ist=1:M
         case {SchedStrategy.FCFS, SchedStrategy.SIRO}
             qSET(end+1) = ist;
         otherwise
-            line_error(mfilename, sprintf('Unsupported exact MVA analysis for %s scheduling.',SchedStrategy.toText(sched(ist))));
+            line_error('LINE:unsupported:Scheduling', mfilename, sprintf('Unsupported exact MVA analysis for %s scheduling.',SchedStrategy.toText(sched(ist))));
     end
 end
 

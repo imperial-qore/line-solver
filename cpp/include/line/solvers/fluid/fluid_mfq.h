@@ -143,7 +143,7 @@ inline double mfq_me_mean(const mam::MeRepresentation<double>& me) {
 template <class T>
 MfqResult fluid_mfq(const qn::NetworkStruct<T>& sn, const MfqTopology& top, double tol) {
     if (!top.ok)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Topology"},
             "fluid mfq: the method solves a single Markov-modulated fluid queue and needs a model "
             "of exactly one open class flowing Source -> Queue -> Sink");
     const lang::Distrib<T>& arr = sn.service[top.source][top.cls];

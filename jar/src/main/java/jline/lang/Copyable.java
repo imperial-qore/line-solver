@@ -1,5 +1,6 @@
 package jline.lang;
 
+import jline.util.SerialCopy;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -25,15 +26,7 @@ public interface Copyable extends Serializable {
     @SuppressWarnings("unchecked")
     default <T extends Copyable> T copy() {
         try {
-            ByteArrayOutputStream bos = new ByteArrayOutputStream();
-            ObjectOutputStream out = new ObjectOutputStream(bos);
-            out.writeObject(this);
-            out.close();
-            
-            ByteArrayInputStream bis = new ByteArrayInputStream(bos.toByteArray());
-            ObjectInputStream in = new ObjectInputStream(bis);
-            T copy = (T) in.readObject();
-            in.close();
+            T copy = (T) SerialCopy.deepCopy(this);
             
             return copy;
         } catch (IOException | ClassNotFoundException e) {

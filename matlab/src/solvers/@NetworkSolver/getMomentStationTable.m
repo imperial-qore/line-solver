@@ -72,13 +72,13 @@ Ztot = sum(Z, 1);
 
 % see _kb/06-solver-catalog.md for rationale (product-form identity Cov=L dQ/dL)
 if ~sn_has_product_form(sn)
-    line_error(mfilename, 'getMomentStationTable requires a product-form model: the moment identity Cov[n,n] = L dQ/dL holds only under product form, so no correct value exists here. Use SolverCTMC (exact distribution) or SolverLDES with setReward for the moments of a non-product-form model.');
+    line_error('LINE:unsupported:Structure', mfilename, 'getMomentStationTable requires a product-form model: the moment identity Cov[n,n] = L dQ/dL holds only under product form, so no correct value exists here. Use SolverCTMC (exact distribution) or SolverLDES with setReward for the moments of a non-product-form model.');
 end
 if any(isinf(N))
-    line_error(mfilename, 'getMomentStationTable supports closed models only. Per-class second moments of an open or mixed model are available from getMomentTable.');
+    line_error('LINE:unsupported:OpenClass', mfilename, 'getMomentStationTable supports closed models only. Per-class second moments of an open or mixed model are available from getMomentTable.');
 end
 if any(Ssrv > 1)
-    line_error(mfilename, 'getMomentStationTable supports single-server stations only: the higher-moment recursion of the reference is stated for load-independent stations. Per-class second moments of a multiserver model are available from getMomentTable.');
+    line_error('LINE:unsupported:MultiServer', mfilename, 'getMomentStationTable supports single-server stations only: the higher-moment recursion of the reference is stated for load-independent stations. Per-class second moments of a multiserver model are available from getMomentTable.');
 end
 
 % see _kb/06-solver-catalog.md for rationale (Linearizer vs exact vs FD oracle)
@@ -228,10 +228,10 @@ function order = validateMomentOrder(order, maxorder)
 % Non-integers are rejected on BOTH paths. Rounding them silently would accept
 % [1 2.5] as [1 3], i.e. answer a question that was not asked.
 if ~isnumeric(order) || isempty(order) || any(~isfinite(order(:)))
-    line_error(mfilename, sprintf('order must be an integer in 1..%d, or a vector of such integers.', maxorder));
+    line_error('LINE:input:Argument', mfilename, sprintf('order must be an integer in 1..%d, or a vector of such integers.', maxorder));
 end
 if any(order(:) ~= round(order(:))) || any(order(:) < 1) || any(order(:) > maxorder)
-    line_error(mfilename, sprintf('order must be an integer in 1..%d, or a vector of such integers.', maxorder));
+    line_error('LINE:input:Argument', mfilename, sprintf('order must be an integer in 1..%d, or a vector of such integers.', maxorder));
 end
 if isscalar(order)
     order = 1:order;

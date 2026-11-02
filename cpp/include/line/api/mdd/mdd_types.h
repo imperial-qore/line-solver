@@ -214,7 +214,7 @@ struct MddMcdOptions {
     double tol = 1e-12;
     /** Maximum coupled sweeps before the iteration is declared non-convergent. */
     int maxiter = 500;
-    /**
+    /*
      * The reference's 'verbose' knob is NOT carried: it is a console trace of
      * the level sizes and the iteration count, and this port keeps the api layer
      * silent, as `infer_lqn_ekf` does. `MddMcdResult` returns level_sizes and

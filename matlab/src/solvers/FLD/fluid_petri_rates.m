@@ -12,6 +12,10 @@ function [r, th] = fluid_petri_rates(terms, x, s2, phi, mu, th)
 %   kind 4  firing of an IMMEDIATE mode: PHI(j), an algebraic unknown
 %   kind 5  the server latch of a multi-phase mode: MU(j), a free-sign
 %           algebraic unknown depositing at the firing process's entry vector
+%   kind 6  fluid flow of mode j: rateBase * theta_j * fmul, |rate| per
+%           running server times the flow's own marking multiplier
+%           (setFluidFlowDependence); the firing multiplier DEP does not scale
+%           it, since it times the firing and not the flow
 %
 % THETA_J IS THE NUMBER OF RUNNING SERVERS a marking supports, closed by
 % FLUID_PETRI_THETA. A SINGLE-PHASE mode holds no coordinate of its own, so its
@@ -66,6 +70,15 @@ for e = 1:terms.nev
             r(e) = phi(immPos(terms.evMode(e)));
         case 5
             r(e) = mu(latchPos(terms.evMode(e)));
+        case 6
+            % a fluid flow per running server; THETA is the running-server
+            % count for a single-phase mode, and the latch pins the phase
+            % block of a multi-phase mode to it, so it is right for both
+            j = terms.evMode(e);
+            r(e) = terms.rateBase(e) * th.theta(j);
+            if ~isempty(th.fmul{j})
+                r(e) = r(e) * th.fmul{j}(terms.evFlow(e));
+            end
         otherwise
             j = terms.evMode(e);
             md = terms.modes(j);

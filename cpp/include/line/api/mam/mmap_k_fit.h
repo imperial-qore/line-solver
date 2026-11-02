@@ -316,7 +316,7 @@ MmapKFitResult<T> mmap3k_fit(const Matrix<T>& D0, const Matrix<T>& D1, const std
         try {
             x = solve(M, y);
         } catch (const NumericError&) {
-            throw NumericError(
+            throw NumericError(ErrorKind{"Degenerate"},
                 "mmap3k_fit: the underlying MAP is on the degenerate locus of the marking system, "
                 "where the characteristics do not determine the split");
         }

@@ -85,21 +85,28 @@ def infer_gibbs(data, nb_cores, tol=1e-3):
 
             sample_index += 1
 
-        if k == 1:
+        # MATLAB's block counter is 1-based: k_m = k + 1
+        k_m = k + 1
+        if k_m == 2:
             demand_old = np.mean(smpl[50:sample_index, :], axis=0)
-        elif k > 1:
-            demand_now = np.mean(smpl[k * 50:(k + 1) * 50, :], axis=0)
-            demand_now = demand_now / (k + 1) + demand_old / (k + 1) * k
-            if np.mean(np.abs((demand_now - demand_old) / (demand_old + 1e-300))) < tol:
-                N_cut = sample_index // 2
-                demand = np.mean(smpl[N_cut:sample_index, :] * used_cores, axis=0)
-                return demand
+        elif k_m > 2:
+            demand_now = np.mean(smpl[(k_m - 1) * 50:sample_index, :], axis=0)
+            demand_now = demand_now / (k_m + 1) + demand_old / (k_m + 1) * k_m
+            if np.mean(np.abs((demand_now - demand_old) / demand_old)) < tol:
+                return _gibbs_final_demand(smpl, sample_index, used_cores)
             else:
                 demand_old = demand_now
 
-    N_cut = sample_index // 2
-    demand = np.mean(smpl[N_cut:sample_index, :] * used_cores, axis=0)
-    return demand
+    return _gibbs_final_demand(smpl, sample_index, used_cores)
+
+
+def _gibbs_final_demand(smpl, sample_index, used_cores):
+    """MATLAB: nbSample = sample_index-1; N = round(nbSample/2)+1;
+    demand = mean(smpl(N:nbSample,:)*usedCores), i.e. 0-based rows
+    round(nbSample/2) .. nbSample-1 (round = half away from zero)."""
+    nb_sample = sample_index - 1
+    start = int(np.floor(nb_sample / 2.0 + 0.5))
+    return np.mean(smpl[start:nb_sample, :] * used_cores, axis=0)
 
 
 def _analyse_data(data, nb_jobs, nb_classes, nb_nodes, data_needed):
@@ -129,9 +136,13 @@ def _analyse_data(data, nb_jobs, nb_classes, nb_nodes, data_needed):
     class_id = temp_class[order]
     logger_id = temp_logger[order]
 
-    burnin = max(0, len(ts) - data_needed)
-    if data_needed == 0:
+    # MATLAB: burnin = length(ts)-data_needed (1-based row); burnin = 1 when
+    # negative or data_needed == 0; count = count(burnin:end,:)
+    burnin = len(ts) - data_needed
+    if burnin < 0 or data_needed == 0:
         burnin = 0
+    else:
+        burnin = max(0, burnin - 1)
 
     total_length = len(ts)
     count = np.zeros((total_length, K, nb_nodes))

@@ -143,7 +143,7 @@ def pfqn_mva_single_class(N: int, L: np.ndarray, Z: float = 0.0,
 
 def pfqn_mva(L: np.ndarray, N: np.ndarray, Z: np.ndarray = None,
              mi: np.ndarray = None) -> Tuple[np.ndarray, np.ndarray, np.ndarray,
-                                              np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+                                              np.ndarray, np.ndarray, np.ndarray, np.ndarray, float]:
     """
     Mean Value Analysis for multi-class closed product-form network.
 
@@ -164,14 +164,15 @@ def pfqn_mva(L: np.ndarray, N: np.ndarray, Z: np.ndarray = None,
             load-dependent recursion with mu(i,n)=min(n,S(i)).
 
     Returns:
-        Tuple of (XN, CN, QN, UN, RN, TN, AN) where:
+        Tuple of (XN, CN, QN, UN, RN, TN, AN, lGN) where:
             - XN: Throughputs per class (1 x R)
             - CN: Response times per class (1 x R) - total cycle time
             - QN: Queue lengths (M x R)
             - UN: Utilizations (M x R)
-            - RN: Residence times (M x R)
+            - RN: Residence times (M x R), MATLAB's CN
             - TN: Node throughputs (M x R)
             - AN: Arrival rates (M x R)
+            - lGN: Logarithm of the normalizing constant (MATLAB's 5th output)
     """
     L = np.asarray(L, dtype=np.float64)
     N = np.asarray(N, dtype=np.float64).flatten()
@@ -209,7 +210,8 @@ def pfqn_mva(L: np.ndarray, N: np.ndarray, Z: np.ndarray = None,
     # Empty population check
     if not np.any(N > 0):
         return (np.zeros((1, R)), np.zeros((1, R)), np.zeros((M_original, R)),
-                np.zeros((M_original, R)), np.zeros((M_original, R)), np.zeros((M_original, R)), np.zeros((M_original, R)))
+                np.zeros((M_original, R)), np.zeros((M_original, R)), np.zeros((M_original, R)), np.zeros((M_original, R)),
+                0.0)
 
     # For single class, use simpler algorithm
     if R == 1:
@@ -226,15 +228,16 @@ def pfqn_mva(L: np.ndarray, N: np.ndarray, Z: np.ndarray = None,
         TN = XN * np.ones((M_original, 1))  # Node throughputs = system throughput
         AN = TN.copy()  # Arrival rates = throughputs
         CN = np.array([[RN.sum() + Z[0]]])
-        return XN, CN, QN, UN, RN, TN, AN
+        return XN, CN, QN, UN, RN, TN, AN, float(result['lG'])
 
     # Multi-class MVA using population recursion
     totpop = int(np.prod(N + 1))
 
     # Pure Python: Compute product of (N[i]+1) for indexing
-    prods = np.zeros(R - 1)
+    prods = np.zeros(R - 1, dtype=int)
     for w in range(R - 1):
-        prods[w] = np.prod(np.ones(R - w - 1) + N[w + 1:])
+        prods[w] = int(np.prod(np.ones(R - w - 1, dtype=int) + N[w + 1:]))
+    strides = np.concatenate((prods, np.array([1], dtype=int)))
 
     # Find first non-empty class (from the end)
     first_non_empty = R - 1
@@ -243,7 +246,8 @@ def pfqn_mva(L: np.ndarray, N: np.ndarray, Z: np.ndarray = None,
 
     if first_non_empty < 0:
         return (np.zeros((1, R)), np.zeros((1, R)), np.zeros((M_original, R)),
-                np.zeros((M_original, R)), np.zeros((M_original, R)), np.zeros((M_original, R)), np.zeros((M_original, R)))
+                np.zeros((M_original, R)), np.zeros((M_original, R)), np.zeros((M_original, R)), np.zeros((M_original, R)),
+                0.0)
 
     # Q[pop_idx, station] stores cumulative queue length at population index
     Q = np.zeros((totpop, M))
@@ -255,6 +259,15 @@ def pfqn_mva(L: np.ndarray, N: np.ndarray, Z: np.ndarray = None,
 
     # Log normalizing constant
     lGN = 0.0
+    # Precompute boundary population indices for lGN: n = [N_0, ..., N_{k-1}, n_k, 0, ...]
+    lgn_pops = {}
+    prefix_pop = 0
+    for k_cls in range(R):
+        n_k_max = int(N[k_cls])
+        stride_k = int(strides[k_cls])
+        for nk_val in range(1, n_k_max + 1):
+            lgn_pops[prefix_pop + nk_val * stride_k] = k_cls
+        prefix_pop += n_k_max * stride_k
 
     # Initialize population vector
     n = np.zeros(R, dtype=int)
@@ -264,42 +277,30 @@ def pfqn_mva(L: np.ndarray, N: np.ndarray, Z: np.ndarray = None,
     ctr = totpop  # Process all populations including empty state indexing
 
     while ctr > 0:
+        Q_curr = Q[currentpop]
         for s in range(R):
-            if n[s] > 0:
-                # Compute index for n - e_s (one less job in class s)
-                n[s] -= 1
-                pos_n_1s = int(n[R - 1])
-                for w in range(R - 1):
-                    pos_n_1s += int(n[w] * prods[w])
-                n[s] += 1
-            else:
-                pos_n_1s = 0
+            ns = n[s]
+            pos_n_1s = (currentpop - int(strides[s])) if ns > 0 else 0
 
-            # Compute residence times: CN[i,s] = L_reduced[i,s] * (mi[i] + Q[pos_n_1s, i])
-            CNtot = 0.0
-            for i in range(M):
-                qarv = Q[pos_n_1s, i]
-                CN[i, s] = L_reduced[i, s] * (mi[i] + qarv)
-                CNtot += CN[i, s]
+            # Compute residence times: CN[:,s] = L_reduced[:,s] * (mi + Q[pos_n_1s, :])
+            cn_s = L_reduced[:, s] * (mi + Q[pos_n_1s])
+            CN[:, s] = cn_s
+            CNtot = float(cn_s.sum())
 
             # Compute throughput for class s
-            XN[0, s] = n[s] / (Z[s] + CNtot) if (Z[s] + CNtot) > 0 else 0.0
+            denom = Z[s] + CNtot
+            xn_s = ns / denom if denom > 0 else 0.0
+            XN[0, s] = xn_s
 
             # Compute queue lengths and accumulate
-            for i in range(M):
-                QN[i, s] = XN[0, s] * CN[i, s]
-                Q[currentpop, i] += QN[i, s]
+            qn_s = xn_s * cn_s
+            QN[:, s] = qn_s
+            Q_curr += qn_s
 
-        # Update log normalizing constant
-        # Find last non-zero class position
-        nonzero_idx = np.where(n > 0)[0]
-        if len(nonzero_idx) > 0:
-            last_nnz = nonzero_idx[-1]
-            sumn = np.sum(n[:last_nnz])
-            sumN = np.sum(N[:last_nnz])
-            sumnprime = np.sum(n[last_nnz + 1:])
-            if sumn == sumN and sumnprime == 0 and XN[0, last_nnz] > 0:
-                lGN -= log(XN[0, last_nnz])
+        # Update log normalizing constant if currentpop is on the boundary path
+        last_nnz = lgn_pops.get(currentpop, -1)
+        if last_nnz >= 0 and XN[0, last_nnz] > 0:
+            lGN -= log(XN[0, last_nnz])
 
         # Find next population vector
         s = R - 1
@@ -317,10 +318,7 @@ def pfqn_mva(L: np.ndarray, N: np.ndarray, Z: np.ndarray = None,
         currentpop += 1
 
     # Compute utilizations
-    UN = np.zeros((M, R))
-    for m in range(M):
-        for r in range(R):
-            UN[m, r] = XN[0, r] * L_reduced[m, r]
+    UN = XN * L_reduced
 
     # Compute residence times (waiting times)
     RN = np.zeros((M, R))
@@ -350,7 +348,7 @@ def pfqn_mva(L: np.ndarray, N: np.ndarray, Z: np.ndarray = None,
     for r in range(R):
         CN_total[0, r] = RN[:, r].sum() + Z[r]
 
-    return XN, CN_total, QN, UN, RN, TN, AN
+    return XN, CN_total, QN, UN, RN, TN, AN, float(lGN)
 
 
 
@@ -365,11 +363,13 @@ def pfqn_mva_ilock(L: np.ndarray, N: np.ndarray, Z: np.ndarray = None,
     per-class queue lengths that pfqn_mva does not need. Closed single-server
     models only.
 
-    The discounted arrival-instant queue is floored at the in-service component,
-    as in lqns MVA::queueOnly_adjusted, so the correction damps itself out as a
-    station saturates. That is a self-limiting guard, NOT a hard capacity test:
-    sum_s XN[s]*L[i,s] <= mi[i] is still asserted nowhere.
-    See git show 8bad654e7:_kb/log.md.
+    The discount splits each class's queue at the in-service component, as lqns
+    MVA::queueOnly_adjusted does: the queue-only part max(ILw*Qc-Uc, 0) is floored at
+    zero, and the in-service part is discounted on its own as ILw*Uc. Flooring the
+    whole term at Uc instead cancelled the correction wherever a class holds one
+    customer (Qc == Uc), i.e. every task-layer chain (BUGS.md BUG-103).
+    A level whose full discount would take a station past mi[i] applies only the
+    feasible fraction of it (BUG-107).
 
     Args:
         L: Service demand matrix (M x R) where M is stations, R is classes
@@ -479,7 +479,7 @@ def pfqn_mva_ilock(L: np.ndarray, N: np.ndarray, Z: np.ndarray = None,
     Q = np.zeros((totpop, M))
     # per-class queue lengths, needed by the interlock
     Qc = np.zeros((totpop, M, R))
-    # per-class in-service component, the interlock's floor
+    # per-class in-service component, where the interlock splits each queue
     Uc = np.zeros((totpop, M, R))
 
     # Output arrays
@@ -497,38 +497,55 @@ def pfqn_mva_ilock(L: np.ndarray, N: np.ndarray, Z: np.ndarray = None,
     currentpop = 1
     ctr = totpop  # Process all populations including empty state indexing
 
+    cap = mi * (1.0 + 1e-12)
+
+    def level(theta, qfull, qdisc):
+        """Throughput, residence and station utilization of the current level with a
+        fraction THETA of the interlock discount applied."""
+        Cl = L_reduced * (mi[:, None] + qfull - theta * (qfull - qdisc))
+        tot = Z + Cl.sum(axis=0)
+        Xl = np.where(tot > 0, n / np.where(tot > 0, tot, 1.0), 0.0)
+        return Xl, Cl, L_reduced @ Xl
+
     while ctr > 0:
+        # Arrival-instant queues seen at this level, in full and discounted, as lqns
+        # MVA::queueOnly_adjusted splits them: the queue-only part max(ILw*Qc-Uc, 0)
+        # floored at zero plus the in-service part ILw*Uc.
+        qfull = np.zeros((M, R))
+        qdisc = np.zeros((M, R))
         for s in range(R):
-            if n[s] > 0:
-                # Compute index for n - e_s (one less job in class s)
-                n[s] -= 1
-                pos_n_1s = int(n[R - 1])
-                for w in range(R - 1):
-                    pos_n_1s += int(n[w] * prods[w])
-                n[s] += 1
-            else:
-                pos_n_1s = 0
-
-            # Compute residence times: CN[i,s] = L_reduced[i,s] * (mi[i] + Q[pos_n_1s, i])
-            CNtot = 0.0
-            for i in range(M):
-                # In-service protection, as in lqns MVA::queueOnly_adjusted: the
-                # discount bites on the WAITING part only, never on the job already
-                # in service, so it damps itself out as the station saturates.
-                qarv = float(np.sum(np.maximum(ILw[s, :] * Qc[pos_n_1s, i, :],
-                                               Uc[pos_n_1s, i, :])))
-                CN[i, s] = L_reduced[i, s] * (mi[i] + qarv)
-                CNtot += CN[i, s]
-
-            # Compute throughput for class s
-            XN[0, s] = n[s] / (Z[s] + CNtot) if (Z[s] + CNtot) > 0 else 0.0
-
-            # Compute queue lengths and accumulate
-            for i in range(M):
-                QN[i, s] = XN[0, s] * CN[i, s]
-                Q[currentpop, i] += QN[i, s]
-                Qc[currentpop, i, s] = QN[i, s]
-                Uc[currentpop, i, s] = XN[0, s] * L_reduced[i, s]
+            if n[s] == 0:
+                continue
+            n[s] -= 1
+            pos_n_1s = int(n[R - 1])
+            for w in range(R - 1):
+                pos_n_1s += int(n[w] * prods[w])
+            n[s] += 1
+            qc = Qc[pos_n_1s]
+            uc = Uc[pos_n_1s]
+            qfull[:, s] = qc.sum(axis=1)
+            qdisc[:, s] = (np.maximum(ILw[s, :] * qc - uc, 0.0) + ILw[s, :] * uc).sum(axis=1)
+        # THE DISCOUNT MAY NOT TAKE A STATION PAST ITS CAPACITY. Two classes that each
+        # remove the other's interlocked share, in service included, break Little's law
+        # at the station: two single-thread tasks on one PS processor reported Util 1.02,
+        # a throughput above the demand bound lqsim sits on (BUGS.md BUG-107). The full
+        # discount is kept where feasible, else the largest feasible fraction of it.
+        Xl, Cl, Ul = level(1.0, qfull, qdisc)
+        if np.any(Ul > cap):
+            lo, hi = 0.0, 1.0
+            for _ in range(60):
+                mid = 0.5 * (lo + hi)
+                if np.any(level(mid, qfull, qdisc)[2] > cap):
+                    hi = mid
+                else:
+                    lo = mid
+            Xl, Cl, Ul = level(lo, qfull, qdisc)
+        XN[0, :] = Xl
+        CN[:, :] = Cl
+        QN[:, :] = Cl * Xl[None, :]
+        Q[currentpop, :] += QN.sum(axis=1)
+        Qc[currentpop] = QN
+        Uc[currentpop] = L_reduced * Xl[None, :]
 
         # Update log normalizing constant
         # Find last non-zero class position
@@ -657,6 +674,10 @@ def pfqn_bs(L: np.ndarray, N: np.ndarray, Z: np.ndarray = None,
     # Default scheduling: PS
     if type_sched is None:
         type_sched = [SchedStrategy.PS] * M
+    is_fcfs = [bool(_amva_is_fcfs(type_sched[ist])) for ist in range(M)]
+    self_factor = np.where(N > 0, (N - 1.0) / np.where(N > 0, N, 1.0), 0.0)
+    nz = N > 0
+    any_nz = bool(np.any(nz))
 
     CN = np.zeros((M, R))
     XN = np.zeros(R)
@@ -666,54 +687,47 @@ def pfqn_bs(L: np.ndarray, N: np.ndarray, Z: np.ndarray = None,
     for it in range(1, maxiter + 1):
         QN_old = QN.copy()
 
-        for r in range(R):
-            for ist in range(M):
-                CN[ist, r] = L[ist, r]
-                if L[ist, r] == 0:
-                    continue
-
-                for s in range(R):
-                    if s != r:
-                        # Different class contribution
-                        if _amva_is_fcfs(type_sched[ist]):
-                            CN[ist, r] += L[ist, s] * QN[ist, s]
-                        else:
-                            CN[ist, r] += L[ist, r] * QN[ist, s]
+        for ist in range(M):
+            L_ist = L[ist]
+            Q_ist = QN[ist]
+            if is_fcfs[ist]:
+                lq_tot = float(np.dot(L_ist, Q_ist))
+                for r in range(R):
+                    l_ir = L_ist[r]
+                    if l_ir == 0.0:
+                        CN[ist, r] = 0.0
                     else:
-                        # Same class contribution with arrival theorem correction
-                        if N[r] > 0:
-                            CN[ist, r] += L[ist, r] * QN[ist, r] * (N[r] - 1) / N[r]
-
-            # Compute throughput
-            CN_sum = np.sum(CN[:, r])
-            if Z[r] + CN_sum > 0:
-                XN[r] = N[r] / (Z[r] + CN_sum)
+                        CN[ist, r] = l_ir + (lq_tot - l_ir * Q_ist[r]) + l_ir * Q_ist[r] * self_factor[r]
             else:
-                XN[r] = 0
+                q_tot = float(Q_ist.sum())
+                for r in range(R):
+                    l_ir = L_ist[r]
+                    if l_ir == 0.0:
+                        CN[ist, r] = 0.0
+                    else:
+                        CN[ist, r] = l_ir + l_ir * (q_tot - Q_ist[r]) + l_ir * Q_ist[r] * self_factor[r]
 
-        # Update queue lengths
-        for r in range(R):
-            for ist in range(M):
-                QN[ist, r] = XN[r] * CN[ist, r]
+        CN_sum = CN.sum(axis=0)
+        denom = Z + CN_sum
+        XN = np.where(denom > 0, N / np.where(denom > 0, denom, 1.0), 0.0)
 
-        # Update utilizations
-        for r in range(R):
-            for ist in range(M):
-                UN[ist, r] = XN[r] * L[ist, r]
+        # Update queue lengths and utilizations
+        QN = CN * XN
+        UN = L * XN
 
         # Check convergence
         if cntest:
             # Chandy and Neuse (1982), p.129: absolute queue-length change
             # scaled by the class population, over the non-empty classes only.
-            nz = N > 0
-            if not np.any(nz):
+            if not any_nz:
                 break
-            change = np.max(np.abs(QN[:, nz] - QN_old[:, nz]) / N[nz])
+            change = float(np.max(np.abs(QN[:, nz] - QN_old[:, nz]) / N[nz]))
         else:
             with np.errstate(divide='ignore', invalid='ignore'):
-                rel_change = np.abs(1 - QN / QN_old)
-                rel_change = np.nan_to_num(rel_change, nan=0.0, posinf=0.0, neginf=0.0)
-            change = np.max(rel_change)
+                rel_change = np.where(QN_old != 0.0, np.abs(1.0 - QN / QN_old), 0.0)
+                if not np.isfinite(rel_change).all():
+                    rel_change = np.nan_to_num(rel_change, nan=0.0, posinf=0.0, neginf=0.0)
+            change = float(np.max(rel_change))
         if change < tol:
             break
 

@@ -187,7 +187,7 @@ PasIsResult<T> pfqn_pas_is(const std::vector<int>& N, const std::vector<OiRateFu
                 if (!blocked) avail[na++] = j;
             }
             if (na == 0)
-                throw NumericError(
+                throw NumericError(ErrorKind{"Infeasible"},
                     "pfqn_pas_is: swap graph induces no feasible ordering (cyclic placement "
                     "order)");
             const std::size_t pick = avail[mc_uniform_int(rng, na)];
@@ -206,7 +206,7 @@ PasIsResult<T> pfqn_pas_is(const std::vector<int>& N, const std::vector<OiRateFu
             const std::size_t cls = c[k];
             occ[cls] += 1;
             const T rate = mu[0](occ);
-            if (rate == zero) throw NumericError("pfqn_pas_is: zero rank rate at station 1");
+            if (rate == zero) throw NumericError(ErrorKind{"Singular"}, "pfqn_pas_is: zero rank rate at station 1");
             phi /= rate;
             Phi1[k + 1] = phi;
             if (want_qlen)
@@ -221,7 +221,7 @@ PasIsResult<T> pfqn_pas_is(const std::vector<int>& N, const std::vector<OiRateFu
         for (std::size_t k = ell; k >= 1; --k) {
             occ2[c[k - 1]] += 1;
             const T rate = mu[1](occ2);
-            if (rate == zero) throw NumericError("pfqn_pas_is: zero rank rate at station 2");
+            if (rate == zero) throw NumericError(ErrorKind{"Singular"}, "pfqn_pas_is: zero rank rate at station 2");
             phi /= rate;
             Phi2cut[k - 1] = phi;
         }

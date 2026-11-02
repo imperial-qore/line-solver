@@ -11,6 +11,8 @@ import jline.api.spn.Spn_pf;
 import jline.io.LineCitations;
 import jline.lang.Network;
 import jline.lang.NetworkStruct;
+import jline.lang.nodes.Place;
+import jline.solvers.SolverOptions;
 import jline.solvers.NetworkAvgTable;
 import jline.solvers.ba.BA;
 import jline.solvers.ctmc.CTMC;
@@ -28,7 +30,7 @@ import java.util.Scanner;
 /**
  * Stochastic Petri net examples mirroring the example notebooks in stochPetriNet.
  * <p>
- * This class contains Java implementations that mirror the example notebooks
+ * Contains Java implementations that mirror the example notebooks
  * found in jar/src/main/java/jline/examples/java/basic/stochPetriNet/. Each method
  * demonstrates a specific Petri net concept using models from the basic package.
  * <p>
@@ -58,18 +60,6 @@ public class StochPetriNetExamples {
     }
 
     /**
-     * Basic closed stochastic Petri net (spn_basic_closed.ipynb).
-     * <p>
-     * Demonstrates a simple closed Petri net with cyclic token flow
-     * between two places using multiple solvers.
-     * <p>
-     * Features:
-     * - 3 tokens initially in Place1, cycling between Place1 and Place2
-     * - Exponential firing rates for transitions T1 and T2
-     * - Multiple solver comparison (CTMC and JMT)
-     * - Token conservation analysis
-     */
-    /**
      * Pareto-distributed transition firing (spn_pareto_service.ipynb).
      *
      * <p>Simulation only: the golden holds the JMT row at the reference's seed
@@ -86,6 +76,18 @@ public class StochPetriNetExamples {
         }
     }
 
+    /**
+     * Basic closed stochastic Petri net (spn_basic_closed.ipynb).
+     * <p>
+     * Demonstrates a simple closed Petri net with cyclic token flow
+     * between two places using multiple solvers.
+     * <p>
+     * Features:
+     * - 3 tokens initially in Place1, cycling between Place1 and Place2
+     * - Exponential firing rates for transitions T1 and T2
+     * - Multiple solver comparison (CTMC and JMT)
+     * - Token conservation analysis
+     */
     public static void spn_basic_closed() throws Exception {
         Network model = StochPetriNetModel.spn_basic_closed();
         
@@ -494,6 +496,65 @@ public class StochPetriNetExamples {
     }
 
     /**
+     * `spn_fluid_onoff.m`: a fluid stochastic Petri net, an on-off source feeding a fluid buffer.
+     *
+     * <p>A FLUID place holds one real level instead of tokens. The transitions
+     * move it: a FLOW changes the level continuously while its mode runs, an
+     * IMPULSE jumps it when the mode fires, a GUARD enables a mode only while the
+     * level is on one side of a threshold, and a level-dependent multiplier
+     * re-times an exponential mode. The level stays in [0, B].</p>
+     *
+     * <p>FLD {@code dae} solves the level as one more coordinate of the
+     * mean-field drift, with the two bounds as rows of its active set; a level
+     * pinned to a bound is reported there ({@code fluid_boundary=reflect}) or
+     * replaced by the mean of a reflected Brownian motion
+     * ({@code fluid_boundary=diffusion}). SSA simulates the piecewise-deterministic
+     * sample path on its NRM Petri runner.</p>
+     *
+     * @throws Exception if a solver encounters an error
+     */
+    public static void spn_fluid_onoff() throws Exception {
+        // The classical on-off buffer, against its exact solution. The mean inflow r*a/(a+b) = 1 is below c.
+        double a = 1, b = 2, r = 3, c = 1.5;
+        Network model = StochPetriNetModel.spn_fluid_onoff(a, b, r, c);
+
+        // The fixed point pins a stable buffer to its empty level; the diffusion
+        // refinement reports the level its fluctuations hold it at.
+        new FLD(model, "method", "dae").getAvgTable().print();
+        SolverOptions options = FLD.defaultOptions();
+        options.method = "dae";
+        options.config.fluid_boundary = "diffusion";
+        new FLD(model, options).getAvgTable().print();
+        new SSA(model, "samples", 2e5, "seed", 23000).getAvgTable().print();
+
+        // The exact mean level (Anick-Mitra-Sondhi, one source): F(x) = c0*pi + k*v*e^(z*x)
+        // on [0, B), with z the nonzero root of det(Q - z*Rd) = 0, no On mass at 0 and no Off mass at B.
+        double B = ((Place) model.getNodeByName("Buf")).getFluidCapacity();
+        double[] pi0 = {b / (a + b), a / (a + b)};
+        double z = a / c - b / (r - c);
+        // Left null vector of M = Q - z*Rd, with Q = [-a a; b -b] and Rd = diag(-c, r-c).
+        double m11 = -a + z * c, m21 = b;
+        double[] v = {m21, -m11};
+        double sv = v[0] + v[1];
+        v[0] /= sv;
+        v[1] /= sv;
+        // Solve [pi0(2) v(2); pi0(1) v(1)*e^(zB)] * [c0; k] = [0; pi0(1)].
+        double e11 = pi0[1], e12 = v[1], e21 = pi0[0], e22 = v[0] * Math.exp(z * B);
+        double det = e11 * e22 - e12 * e21;
+        double c0 = (0 * e22 - e12 * pi0[0]) / det;
+        double k = (e11 * pi0[0] - e21 * 0) / det;
+        double exactLevel = B - (c0 * B + k * (v[0] + v[1]) * (Math.exp(z * B) - 1) / z);
+        System.out.printf("exact mean buffer level: %.6f%n", exactLevel);
+
+        // A level guard and an impulse: the guard binds, and the level settles at the threshold.
+        Network gmodel = StochPetriNetModel.spn_fluid_guard();
+        new FLD(gmodel, "method", "dae").getAvgTable().print();
+        new SSA(gmodel, "samples", 2e5, "seed", 23000).getAvgTable().print();
+        // The MATLAB transient part is omitted: the JAR has no Petri transient DAE.
+        pauseForUser();
+    }
+
+    /**
      * `test_spn_nrm_open.m`: the SSA Next-Reaction-Method path on OPEN nets.
      *
      * <p>A Source feeds a Place whose tokens drain through a Transition to a
@@ -680,6 +741,14 @@ public class StochPetriNetExamples {
             spn_fluid_dae();
         } catch (Exception e) {
             System.err.println("spn_fluid_dae failed: " + e.getMessage());
+            e.printStackTrace();
+        }
+        
+        System.out.println("\n=== Running example: spn_fluid_onoff ===");
+        try {
+            spn_fluid_onoff();
+        } catch (Exception e) {
+            System.err.println("spn_fluid_onoff failed: " + e.getMessage());
             e.printStackTrace();
         }
         

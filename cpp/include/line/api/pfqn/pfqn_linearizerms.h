@@ -110,7 +110,7 @@ void linms_forward_mva(const Matrix<T>& L, std::size_t M, std::size_t R,
         if (N_1[r] <= 0) {
             X[r] = zero;
         } else {
-            if (den == zero) throw NumericError("pfqn_linearizerms: zero total residence time");
+            if (den == zero) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_linearizerms: zero total residence time");
             X[r] = num_traits<T>::from_int(N_1[r]) / den;
         }
         for (std::size_t i = 0; i < M; ++i) Q(i, r) = X[r] * W(i, r);
@@ -139,7 +139,7 @@ void linms_forward_mva(const Matrix<T>& L, std::size_t M, std::size_t R,
         }
         const T msT = num_traits<T>::from_int(ms);
         if (!(A < msT))
-            throw NumericError(
+            throw NumericError(ErrorKind{"Instability"},
                 "pfqn_linearizerms: the station offers as many busy servers as it has, so the "
                 "model is saturated and its queue-length marginals do not exist");
         std::vector<T> alpha(msz, zero), beta(msz, zero);
@@ -167,12 +167,10 @@ void linms_forward_mva(const Matrix<T>& L, std::size_t M, std::size_t R,
  * Estimate step of the multiserver Linearizer.
  *
  * It returns the queue lengths AND the marginals at each reduced population.
- * The marginals used to be a plain copy of the current P, PB at population N,
- * on the reading that the reference's (M x c x 1+R) arrays are constant in the
- * third index. They are not, once DeltaP/DeltaPB exist: mixing queue lengths
- * reduced to N - e_s with marginals still at N breaks the identity
- * Q + sum_{j<=m-2} (m-1-j) p_j >= m-1 that guarantees W >= D, which is exactly
- * how the residence time came out below the mean service time.
+ * Do not copy P, PB at population N into every slot: the reference's
+ * (M x c x 1+R) arrays vary in the third index once DeltaP/DeltaPB exist, and
+ * mixing queue lengths at N - e_s with marginals at N breaks the identity
+ * Q + sum_{j<=m-2} (m-1-j) p_j >= m-1 that guarantees W >= D.
  */
 template <class T>
 void linms_estimate(std::size_t M, std::size_t R, const std::vector<int>& N_1, const Matrix<T>& Q,

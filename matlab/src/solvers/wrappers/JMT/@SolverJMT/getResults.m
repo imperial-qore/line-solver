@@ -76,6 +76,10 @@ if confintEnabled
     result.Avg.SysTardCI = zeros(1, sn.nclasses);
 end
 
+% Fork-join section measures, per (fork node, class); see saveFJMetrics
+fjRespT = NaN(sn.nnodes, sn.nclasses);
+fjQLen = NaN(sn.nnodes, sn.nclasses);
+
 for m=1:length(result.metric)
     metric = result.metric{m};
     % Compute CI half-width from JMT bounds
@@ -300,6 +304,17 @@ for m=1:length(result.metric)
                 end
             end
 
+        case {'Fork Join Response Time', 'Fork Join Number of Customers'}
+            f = find(strcmp(sn.nodenames, metric.station), 1);
+            r = find(strcmp(sn.classnames, metric.class), 1);
+            if ~isempty(f) && ~isempty(r)
+                if strcmp(metric.measureType, 'Fork Join Response Time')
+                    fjRespT(f,r) = metric.meanValue;
+                else
+                    fjQLen(f,r) = metric.meanValue;
+                end
+            end
+
         case 'Cache Hit Rate'
             % Store cache hit rate for later processing
             % Find the cache node by station name
@@ -328,6 +343,19 @@ for m=1:length(result.metric)
     end
 end
 
+% JMT keeps no utilization at an ordinary Place (a storage section with no server). A Place is an
+% INF station, so U == Q, the value SolverCTMC, SolverSSA and SolverNC report. A queueing place keeps
+% the busy-server utilization JMT measures for its embedded queue.
+for ist = 1:sn.nstations
+    pnode = self.model.nodes{sn.stationToNode(ist)};
+    if isa(pnode, 'Place') && ~pnode.isQueueing()
+        result.Avg.U(ist, :) = result.Avg.Q(ist, :);
+        if confintEnabled
+            result.Avg.UCI(ist, :) = result.Avg.QCI(ist, :);
+        end
+    end
+end
+
 % Region loss metrics for getAvgRegionLossTable. JMT exposes no region drop
 % measure and its region Throughput is the carried (admitted) rate, so the
 % offered rate is reconstructed by flow balance: the rate at which external
@@ -337,15 +365,24 @@ end
 % table is solver-agnostic.
 if sn.nregions > 0
     M = sn.nstations; K = sn.nclasses;
-    fcrRows = (M + 1):(M + sn.nregions);
-    TNfcr = result.Avg.T(fcrRows, :);
     TNstat = result.Avg.T(1:M, :);
     rt = sn.rt;  % (M*K) x (M*K), station-major (station-1)*K + class
     offered = zeros(sn.nregions, K);
+    % The region Throughput JMT reports is ONE value for all classes, and its
+    % even split gave every class the same carried rate. The per-class carried
+    % rate is the class-r flow LEAVING the region, from the per-class station
+    % throughputs (departures to the Sink are routed to the Source in sn.rt).
+    TNfcr = zeros(sn.nregions, K);
     for f = 1:sn.nregions
         mask = sn_region_members(sn, f, sn.region{f}, []);
         member = find(mask);
         for r = 1:K
+            for ii = member
+                for j = 1:M
+                    if any(member == j), continue; end
+                    TNfcr(f, r) = TNfcr(f, r) + TNstat(ii, r) * sum(rt((ii-1)*K + r, (j-1)*K + (1:K)));
+                end
+            end
             acc = 0;
             for ii = member
                 for j = 1:M
@@ -368,6 +405,31 @@ if sn.nregions > 0
     end
     result.FCR.TNfcr = TNfcr;
     result.FCR.DropRateNfcr = DropRateNfcr;
+end
+
+% Fork-join section metrics for getAvgFJ: FJRespT and FJQLen as JMT measured
+% them at the Fork, FJTput the class throughput at the matching Join.
+if isfield(sn, 'fj') && ~isempty(sn.fj) && any(sn.fj(:))
+    [forks, joins] = find(sn.fj);
+    fjpairs = sortrows([forks(:), joins(:)]);
+    P = size(fjpairs, 1);
+    FJ = struct('forks', fjpairs(:,1)', 'joins', fjpairs(:,2)', ...
+        'QLen', zeros(P, sn.nclasses), 'RespT', zeros(P, sn.nclasses), 'Tput', zeros(P, sn.nclasses));
+    for p = 1:P
+        jst = sn.nodeToStation(fjpairs(p,2));
+        for r = 1:sn.nclasses
+            if isfinite(fjRespT(fjpairs(p,1), r))
+                FJ.RespT(p,r) = fjRespT(fjpairs(p,1), r);
+                if isfinite(fjQLen(fjpairs(p,1), r))
+                    FJ.QLen(p,r) = fjQLen(fjpairs(p,1), r);
+                end
+                if ~isnan(jst)
+                    FJ.Tput(p,r) = result.Avg.T(jst, r);
+                end
+            end
+        end
+    end
+    result.FJ = FJ;
 end
 
 % Set self.result AFTER the for loop completes, so FCR metrics are included

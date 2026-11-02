@@ -212,7 +212,7 @@ LsResult<T> pfqn_ls(const Matrix<T>& L0, const std::vector<T>& N, const std::vec
 
     Matrix<T> Ci;
     if (!detail::ls_chol_upper(iA, Ci))
-        throw NumericError(
+        throw NumericError(ErrorKind{"Singular"},
             "pfqn_ls: the proposal covariance (inverse Hessian at the mode) is not positive "
             "definite, so no Gaussian proposal exists there");
 

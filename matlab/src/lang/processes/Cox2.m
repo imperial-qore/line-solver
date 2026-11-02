@@ -57,10 +57,13 @@ classdef (Sealed)  Cox2 < Markovian
             % Verified in io/sage/proofs/distribution_fitters.py: with this phi
             % the Coxian matches e1, e2 and e3 exactly on both branches.
             phi = 1 - mu2.*e1 + mu2./mu1;
-            if phi(1)>=0 && phi(1)<=1 && mu1(1) >= 0 && mu2(1) >= 0
+            % Rates must be strictly positive: at SCV 1 a branch degenerates to an
+            % exponential with an unreachable zero-rate phase 2 (phi = 1), which
+            % matches no third moment.
+            if phi(1)>=0 && phi(1)<=1 && mu1(1) > 0 && mu2(1) > 0
                 % if the first solution is feasible
                 cx = Coxian([mu1(1),mu2(1)],[phi(1),1]);
-            elseif phi(2) >=0 && phi(2) <=1 && mu1(2) >= 0 && mu2(2) >= 0
+            elseif phi(2) >=0 && phi(2) <=1 && mu1(2) > 0 && mu2(2) > 0
                 % if the second solution is feasible
                 cx = Coxian([mu1(2),mu2(2)],[phi(2),1]);
             else

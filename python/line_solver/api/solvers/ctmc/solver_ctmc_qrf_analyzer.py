@@ -6,6 +6,7 @@ Port of MATLAB solver_ctmc_qrf_analyzer.m.
 
 import time
 import numpy as np
+from line_solver.api.io.errors import LineUnsupportedError, LineUnsupportedValueError
 
 
 def _proc_entry_to_map(entry):
@@ -68,12 +69,12 @@ def solver_ctmc_qrf_analyzer(sn, options):
 
     # QRF only supports single-class closed networks
     if K != 1:
-        raise ValueError(
+        raise LineUnsupportedValueError(
             f"QRF methods only support single-class networks (found {K} classes)."
-        )
+        , error_id='LINE:unsupported:MultiClass')
     njobs = np.asarray(sn.njobs).flatten()
     if np.any(np.isinf(njobs)):
-        raise ValueError("QRF methods only support closed networks.")
+        raise LineUnsupportedValueError("QRF methods only support closed networks.", error_id='LINE:unsupported:OpenClass')
 
     # THE LOAD-DEPENDENT ARMS SERVE DELAY, MULTISERVER AND LOAD-DEPENDENT
     # STATIONS; THE REST STILL CANNOT. alpha(i,n) multiplies every rate out of
@@ -94,13 +95,13 @@ def solver_ctmc_qrf_analyzer(sn, options):
     _method_raw = options.method if hasattr(options, 'method') else 'qrf.mmi'
     method_is_ld = _method_raw in ('qrf.mmi.ld', 'qrf.mmi.linear')
     if is_ld and not method_is_ld:
-        raise ValueError(
+        raise LineUnsupportedValueError(
             "the '%s' method models every station as a single server: its transition rates "
             "carry no population index, so it has nowhere to put the rate of a delay, a "
             "multiserver or a load-dependent station. Use 'qrf.mmi.ld' or 'qrf.mmi.linear', "
-            "which do." % _method_raw)
+            "which do." % _method_raw, error_id='LINE:unsupported:Structure')
     if alpha_msg:
-        raise ValueError("The '%s' method cannot be applied: %s" % (_method_raw, alpha_msg))
+        raise LineUnsupportedValueError("The '%s' method cannot be applied: %s" % (_method_raw, alpha_msg), error_id='LINE:unsupported:Structure')
 
     # see _kb/06-solver-catalog.md (BA: QRF "Correction (2026-07-24): native
     # Python HAS ported the no-blocking QRF family") for the fix history
@@ -190,10 +191,10 @@ def solver_ctmc_qrf_analyzer(sn, options):
         if not qp:
             qp, blk_msg = sn_to_qrf_blocking(sn, options)
             if blk_msg:
-                raise ValueError(
+                raise LineUnsupportedValueError(
                     "The '%s' method cannot be applied to this model: %s Supply "
                     "options.config['qrf_params'] explicitly to override the derivation."
-                    % (method, blk_msg))
+                    % (method, blk_msg), error_id='LINE:unsupported:Structure')
         from ...mapqn.qrf_bas_nlp import (
             qrf_bas_bethe, qrf_bas_mem, qrf_bas_mmi)
         from ...mapqn.parameters import QRBoundsBasParameters
@@ -223,7 +224,7 @@ def solver_ctmc_qrf_analyzer(sn, options):
         # does not.
         F_derived, _binding, cap_msg = sn_to_qrf_capacity(sn)
         if cap_msg:
-            raise ValueError("The '%s' method cannot be applied: %s" % (method, cap_msg))
+            raise LineUnsupportedValueError("The '%s' method cannot be applied: %s" % (method, cap_msg), error_id='LINE:unsupported:Structure')
         qp = config.get('qrf_params')
 
         if method == 'qrf.bas':
@@ -238,10 +239,10 @@ def solver_ctmc_qrf_analyzer(sn, options):
                 # are built instead of guessed.
                 qp, blk_msg = sn_to_qrf_blocking(sn, options)
                 if blk_msg:
-                    raise ValueError(
+                    raise LineUnsupportedValueError(
                         "The 'qrf.bas' method cannot be applied to this model: %s Supply "
                         "options.config['qrf_params'] explicitly to override the derivation."
-                        % blk_msg)
+                        % blk_msg, error_id='LINE:unsupported:Structure')
             # NOTE: the dataclass fields are _M/_N (M/N are read-only
             # properties), so these must be passed positionally-named as _M/_N.
             params = QRBoundsBasParameters(
@@ -286,7 +287,7 @@ def solver_ctmc_qrf_analyzer(sn, options):
             UN_qrf = np.array([sol.get_utilization(i + 1) for i in range(M)])
             QN_qrf = _derive_qn_from_bounds(UN_qrf, M, N, S, MAPs, sn)
     else:
-        raise ValueError(f"Unknown QRF method: {method}")
+        raise LineUnsupportedValueError(f"Unknown QRF method: {method}", error_id='LINE:unsupported:Method')
 
     # The alpha-free arms return no BN because their alpha is identically 1,
     # and there BN = P(n >= 1) = UN_qrf: a single server's departure rate is
@@ -368,7 +369,19 @@ def solver_ctmc_qrf_analyzer(sn, options):
 
 
 def _get_visit_ratios(sn):
-    """Get visit ratios from sn struct."""
+    """Get visit ratios from sn struct, refreshing sn.visits once if it is unset."""
+    V = _sum_visits(sn)
+    if V is None:
+        from ...sn.transforms import sn_refresh_visits
+        sn_refresh_visits(sn)
+        V = _sum_visits(sn)
+    if V is None:
+        raise ValueError("sn.visits is unset after sn_refresh_visits")
+    return V
+
+
+def _sum_visits(sn):
+    """Sum the per-chain visit matrices in sn.visits, or None when there are none."""
     if hasattr(sn, 'visits') and sn.visits is not None:
         # Sum visit matrices across chains
         V = None
@@ -387,55 +400,43 @@ def _get_visit_ratios(sn):
                         V = v_arr.copy()
                     else:
                         V += v_arr
-        if V is not None:
-            return V
-
-    # Fallback: compute from routing matrix
-    try:
-        from ...sn.transforms import sn_refresh_visits
-        sn_refresh_visits(sn)
-        return _get_visit_ratios(sn)
-    except Exception:
-        # Final fallback: ones
-        return np.ones((sn.nstations, sn.nclasses))
+        return V
+    return None
 
 
 def _map_mean_from_ph(ph_entry):
     """Compute mean service time from PH representation.
 
-    Returns 0 if the PH entry is None or invalid.
+    Returns 0 if the PH entry is None or disabled.
     """
     if ph_entry is None:
         return 0.0
-    try:
-        mp = _proc_entry_to_map(ph_entry)
-        if mp is None:
-            return 0.0
-        D0 = np.atleast_2d(np.asarray(mp[0], dtype=float))
-        D1 = np.atleast_2d(np.asarray(mp[1], dtype=float))
-
-        # map_mean = 1/map_lambda = 1/(pi @ D1 @ e)
-        # where pi = stationary distribution of D0+D1
-        Q = D0 + D1
-        n = Q.shape[0]
-        if n == 1:
-            rate = D1[0, 0]
-            return 1.0 / rate if rate > 0 else 0.0
-
-        # Solve pi*(D0+D1) = 0, pi*e = 1
-        A = Q.T.copy()
-        A[-1, :] = 1.0
-        b = np.zeros(n)
-        b[-1] = 1.0
-        try:
-            pi = np.linalg.solve(A, b)
-        except np.linalg.LinAlgError:
-            return 0.0
-
-        lam = pi @ np.sum(D1, axis=1)
-        return 1.0 / lam if lam > 0 else 0.0
-    except Exception:
+    mp = _proc_entry_to_map(ph_entry)
+    if mp is None:
         return 0.0
+    D0 = np.atleast_2d(np.asarray(mp[0], dtype=float))
+    D1 = np.atleast_2d(np.asarray(mp[1], dtype=float))
+
+    # map_mean = 1/map_lambda = 1/(pi @ D1 @ e)
+    # where pi = stationary distribution of D0+D1
+    Q = D0 + D1
+    n = Q.shape[0]
+    if n == 1:
+        rate = D1[0, 0]
+        return 1.0 / rate if rate > 0 else 0.0
+
+    # Solve pi*(D0+D1) = 0, pi*e = 1
+    A = Q.T.copy()
+    A[-1, :] = 1.0
+    b = np.zeros(n)
+    b[-1] = 1.0
+    try:
+        pi = np.linalg.solve(A, b)
+    except np.linalg.LinAlgError:
+        return 0.0
+
+    lam = pi @ np.sum(D1, axis=1)
+    return 1.0 / lam if lam > 0 else 0.0
 
 
 def _derive_qn_from_bounds(U_bounds, M, N, S, MAPs, sn):

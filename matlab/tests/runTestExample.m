@@ -1,6 +1,38 @@
 evalc(exampleName);
 cwd = fileparts(which(mfilename));
 
+% PER-TEST SOLVER CONFIG PINS. A test may set testSolverConfig before calling
+% this script, a struct keyed by solver name (e.g. SolverSSA) whose fields are
+% options.config keys. The example's own solvers of that name are re-solved
+% with those keys and their AvgTable entries replaced, so a baseline recorded
+% under an earlier DEFAULT keeps describing the run it was recorded from. Used
+% by the open-model SSA tests to pin config.warmupfrac=0 after the SSA default
+% became a 20% warmup discard on open steady-state runs (2026-10-16). It
+% changes no tolerance and no default, and is cleared so it cannot leak into a
+% later test sharing this workspace.
+if exist('testSolverConfig','var') && isstruct(testSolverConfig)
+    for s = 1:length(solver)
+        sname = solver{s}.getName;
+        if ~isfield(testSolverConfig, sname)
+            continue
+        end
+        pinOpts = solver{s}.getOptions;
+        pinKeys = fieldnames(testSolverConfig.(sname));
+        for k = 1:numel(pinKeys)
+            pinOpts.config.(pinKeys{k}) = testSolverConfig.(sname).(pinKeys{k});
+        end
+        model.reset;
+        solver{s}.setOptions(pinOpts);
+        solver{s}.reset();
+        if ismember('Node', AvgTable{s}.Properties.VariableNames)
+            AvgTable{s} = solver{s}.getAvgNodeTable;
+        else
+            AvgTable{s} = solver{s}.getAvgTable;
+        end
+    end
+    clear testSolverConfig pinOpts pinKeys sname
+end
+
 % Under a non-MATLAB backend the baselines describe a different implementation,
 % see LINETESTSMOKEMODE: assert that every solver completed and returned a
 % usable AvgTable, and leave the recorded values alone.

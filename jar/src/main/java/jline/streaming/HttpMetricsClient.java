@@ -5,6 +5,8 @@
 
 package jline.streaming;
 
+import jline.io.ErrorId;
+import jline.io.LineExternalException;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
@@ -86,7 +88,7 @@ public class HttpMetricsClient {
             return postJson(json);
         } catch (Exception e) {
             if (failOnConnectionError) {
-                throw new RuntimeException("Failed to send metrics: " + e.getMessage(), e);
+                throw new LineExternalException(ErrorId.external("Metrics"), "Failed to send metrics: " + e.getMessage(), e);
             }
             connectionFailed = true;
             logger.log(Level.WARNING, "Failed to send metrics - switching to dry-run mode: {0}", e.getMessage());

@@ -60,7 +60,7 @@ struct CacheNodeMetrics {
     std::vector<T> hitprob;            ///< (K) TRUE hit fraction, EMPTY = not computed
     std::vector<T> missprob;           ///< (K)
     std::vector<T> delayedprob;        ///< (K) delayed-hit fraction, EMPTY off a retrieval system
-    std::vector<T> latency;            ///< (K) expected retrieval latency, EMPTY = not computed
+    std::vector<T> latency;            ///< (K) expected latency per read request (hits wait 0), EMPTY = not computed
     Matrix<T> hitproblist;             ///< (K x h) per-list hit fraction, EMPTY = not computed
     Matrix<T> itemprob;                ///< (n x h+1), column 0 = miss; EMPTY = not computed
     std::vector<T> listcost;           ///< (h) mean storage cost held by each list
@@ -156,8 +156,44 @@ CacheMetrics<T> cache_metrics_of(const qn::NetworkStruct<T>& sn, const std::vect
 }
 
 /**
+ * Whether 0-based class `r` reads the cache described by `cp`: it has a read
+ * distribution (a non-empty `pread` row) or a hit or miss class.
+ */
+template <class T>
+bool cache_reads_class(const qn::CacheParam<T>& cp, std::size_t r) {
+    if (r < cp.pread.size() && !cp.pread[r].empty()) return true;
+    if (r < cp.hitclass.size() && cp.hitclass[r] != 0) return true;
+    return r < cp.missclass.size() && cp.missclass[r] != 0;
+}
+
+/**
+ * A CLASS THAT DOES NOT READ THE CACHE READS NaN, in every solver and every
+ * codebase (BUG-101): NaN is the "not applicable" sentinel the node-throughput
+ * reconstruction branches on, while 0 would claim a measured hit ratio of zero.
+ * The fill keys on `cache_reads_class`, never on the value, so a reading class
+ * whose hit ratio is genuinely 0 keeps it. An empty vector stays empty: it means
+ * "not computed". Twin of MATLAB/JAR `Cache.padPerClass`.
+ */
+template <class T>
+void cache_mark_nonreading(const qn::NetworkStruct<T>& sn, CacheNodeMetrics<T>& m) {
+    const typename std::map<std::size_t, qn::CacheParam<T>>::const_iterator it =
+        sn.nodeparam.find(m.node);
+    if (it == sn.nodeparam.end()) return;
+    const T nan = num_traits<T>::from_double(std::numeric_limits<double>::quiet_NaN());
+    std::vector<T>* rows[3] = {&m.hitprob, &m.missprob, &m.delayedprob};
+    for (std::vector<T>* v : rows) {
+        if (v->empty()) continue;
+        if (v->size() < sn.nclasses) v->resize(sn.nclasses, nan);
+        for (std::size_t r = 0; r < v->size(); ++r)
+            if (!cache_reads_class(it->second, r)) (*v)[r] = nan;
+    }
+}
+
+/**
  * The same, for the integrated caching-queueing branch, whose hit and miss
  * probabilities are (ncaches x nclasses) rather than one vector per model.
+ * This branch writes 0 for a class that does not read the cache, so the
+ * NaN sentinel is restored here (see `cache_mark_nonreading`).
  */
 template <class T>
 CacheMetrics<T> cache_metrics_of_matrix(const qn::NetworkStruct<T>& sn, const Matrix<T>& hitprob,
@@ -173,6 +209,7 @@ CacheMetrics<T> cache_metrics_of_matrix(const qn::NetworkStruct<T>& sn, const Ma
             out.caches[c].hitprob.push_back(hitprob(c, r));
             out.caches[c].missprob.push_back(missprob(c, r));
         }
+        cache_mark_nonreading(sn, out.caches[c]);
     }
     return out;
 }

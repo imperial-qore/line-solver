@@ -82,7 +82,7 @@ MvaCacheqnRetrievalSolution<T> solver_mva_cacheqn_retrieval_analyzer(const qn::N
     if constexpr (!num_traits<T>::has_transcendental) {
         (void)L;
         (void)opt;
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_mva_cacheqn_retrieval_analyzer: the closed delayed-hit decomposition alternates "
             "two tolerance-stopped solves and needs transcendental arithmetic; rerun with --arith "
             "double or --arith real");

@@ -62,7 +62,7 @@ T trace_skew(const std::vector<T>& S) {
     m2 /= nt;
     m3 /= nt;
     if (m2 == num_traits<T>::from_int(0))
-        throw NumericError("trace_skew: the trace is constant, the skewness is undefined");
+        throw NumericError(ErrorKind{"Degenerate"}, "trace_skew: the trace is constant, the skewness is undefined");
     const T corr = detail::num_sqrt(T(nt * num_traits<T>::from_int(n - 1))) / num_traits<T>::from_int(n - 2);
     return corr * m3 / (m2 * detail::num_sqrt(m2));
 }

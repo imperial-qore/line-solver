@@ -6,6 +6,7 @@ import jline.GlobalConstants;
 import jline.lang.JobClass;
 import jline.lang.NetworkStruct;
 import jline.lang.nodes.Station;
+import jline.util.SerializableFunction;
 import jline.util.matrix.Matrix;
 
 /**
@@ -83,18 +84,15 @@ public final class Mapqn_parameters_factory {
         if (networkStruct.cdscaling != null && networkStruct.stations != null) {
             for (int i = 0; i < M; i++) {
                 Station station = networkStruct.stations.get(i);
-                Object scalingFunc = networkStruct.cdscaling.get(station);
+                SerializableFunction<Matrix, Matrix> scalingFunc = networkStruct.cdscaling.get(station);
                 if (scalingFunc != null) {
+                    // was reflective getMethod("apply", Matrix.class): a lambda only has apply(Object), so the swallowed
+                    // NoSuchMethodException left alpha at 1. The state vector is per class, with the jobs in the first one.
+                    int R = Math.max(1, networkStruct.nclasses);
                     for (int n = 1; n <= N; n++) {
-                        Matrix stateMatrix = new Matrix(1, 1);
+                        Matrix stateMatrix = new Matrix(1, R);
                         stateMatrix.set(0, 0, (double) n);
-                        try {
-                            java.lang.reflect.Method m = scalingFunc.getClass().getMethod("apply", Matrix.class);
-                            Object result = m.invoke(scalingFunc, stateMatrix);
-                            if (result instanceof Number) alpha[i][n - 1] = ((Number) result).doubleValue();
-                        } catch (Exception e) {
-                            // ignore
-                        }
+                        alpha[i][n - 1] = scalingFunc.apply(stateMatrix).get(0);
                     }
                 }
             }

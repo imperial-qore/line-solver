@@ -30,6 +30,7 @@ import urllib.request
 from typing import Optional, Tuple
 
 from ...io.viewers import get_java_exe
+from line_solver.api.io.errors import LineExternalError, LineUnsupportedError, LineUnsupportedValueError
 
 DEFAULT_IMAGES = ('imperialqore/jmt-rest:latest', 'imperialqore/jmt-rest')
 
@@ -45,14 +46,18 @@ _JAVA_PROBE_TIMEOUT = 60
 _DOCKER_DECISION = None
 
 
-class JMTBackendError(RuntimeError):
-    """Raised when no backend can run JMT, or the chosen backend failed."""
+class JMTBackendError(LineExternalError):
+    """Raised when no backend can run JMT, or the chosen backend failed.
+
+    ``LINE:external:JMT``; still a ``RuntimeError``, as before.
+    """
+    default_kind = 'JMT'
 
 
 def result_path_for(model_path: str, mode: str) -> str:
     """Return the path JMT writes its result to for this model and mode."""
     if mode not in RESULT_SUFFIX:
-        raise ValueError(f"Unknown JMT analysis mode: {mode}")
+        raise LineUnsupportedValueError(f"Unknown JMT analysis mode: {mode}", error_id='LINE:unsupported:Analysis')
     return model_path + RESULT_SUFFIX[mode]
 
 
@@ -244,7 +249,7 @@ def run_jmt(mode: str, model_path: str, seed: int, jmt_jar: Optional[str] = None
         JMTBackendError: if no backend can run JMT, or the remote one failed.
     """
     if mode not in RESULT_SUFFIX:
-        raise ValueError(f"Unknown JMT analysis mode: {mode}")
+        raise LineUnsupportedValueError(f"Unknown JMT analysis mode: {mode}", error_id='LINE:unsupported:Analysis')
 
     rest_url = getattr(options, 'rest_url', None) if options is not None else None
     if rest_url:

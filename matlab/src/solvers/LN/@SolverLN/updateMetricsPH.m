@@ -57,7 +57,13 @@ for hidx = 1:lqn.nhosts
         % because the caller calls it once per invocation. The matching per
         % replica quantity is ph.xdemand, which the think-time closure divides
         % down for the same reason.
-        taskTput(c) = taskTput(c) + lqn.repl(c) * X;
+        % A host with fewer replicas than C holds ALL of C's threads in the one
+        % class (see phLayerPopulation), so X is already the total (BUG-110).
+        rc = lqn.repl(c);
+        if rc > 1 && self.njobs(c, hidx) >= lqn.maxmult(c) * rc
+            rc = 1;
+        end
+        taskTput(c) = taskTput(c) + rc * X;
         for eidx = lqn.entriesof{c}
             w = max(ph.share(eidx),0) * X;
             inflNum(eidx) = inflNum(eidx) + w * f;

@@ -263,16 +263,17 @@ inline std::shared_ptr<SageRestEngine> start_container(const std::string& image)
  * Resolves an engine.
  *
  * @param requested "" or "auto" to search, a URL to use a specific service,
- *                  "none" to disable the backend, or an image name to start
+ *                  "none"/"native" to disable the backend, or an image name to start
  * @return an engine, or a null pointer if no backend could be resolved
  */
 inline std::shared_ptr<SymEngine> sym_resolve(const std::string& requested = "auto") {
     const std::string req = util::trim(requested);
     const std::string reqLower = detail::lower(req);
-    if (reqLower == "none" || reqLower == "off") return std::shared_ptr<SymEngine>();
+    // "native" is a documented value, not an image name
+    if (reqLower == "none" || reqLower == "off" || reqLower == "native") return std::shared_ptr<SymEngine>();
 
     if (req.compare(0, 8, "https://") == 0)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Https"},
             "SymEngines: this port's HTTP client has no TLS, so the symbolic service must be "
             "reached over http://; terminate TLS in front of it or use a local container");
     if (req.compare(0, 7, "http://") == 0) {

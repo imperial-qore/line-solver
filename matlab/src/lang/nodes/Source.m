@@ -61,6 +61,11 @@ classdef Source < Station
             if model.isMatlabNative()
                 self.numberOfServers = 1;
                 if(model ~= 0)
+                    % sn carries ONE source station: a second one was silently dropped or crashed later in refreshStruct
+                    if any(cellfun(@(nd) isa(nd,'Source'), model.getNodes()))
+                        line_error('LINE:input:Model', mfilename, ['Network ''%s'' already has a Source; a network holds ' ...
+                            'at most one. Give every open class its arrival process on that Source.'], model.getName());
+                    end
                     classes = model.getClasses();
                     self.classCap = Inf*ones(1,length(classes));
                     self.output = Dispatcher(classes);
@@ -98,6 +103,12 @@ classdef Source < Station
             end
             if ~isa(batchSize, 'DiscreteDistribution')
                 line_error(mfilename, 'arrival batch size must be a DiscreteDistribution');
+            end
+            if batchSize.support(1) < 1
+                % the mean test alone lets through a law with mean >= 1 that can still return zero, e.g. Poisson(2)
+                line_error(mfilename, sprintf(['arrival batch size for class ''%s'' is a %s with support starting at %g; ' ...
+                    'a batch must carry at least one job, so its support must be {1,2,...}'], ...
+                    class.name, batchSize.name, batchSize.support(1)));
             end
             if batchSize.getMean() < 1
                 line_error(mfilename, sprintf(['arrival batch size for class ''%s'' has mean %g; ' ...
@@ -180,6 +191,7 @@ classdef Source < Station
                     c = class.index;
                     procTypeId = ProcessType.toId(ProcessType.fromText(builtin('class', distribution)));
                     self.model.sn.procid(ist, c) = procTypeId;
+                    self.model.ratesDirty = true;
                 end
             else
                 self.obj.setArrival(class.obj, distribution.obj);
@@ -206,6 +218,7 @@ classdef Source < Station
                     c = class.index;
                     procTypeId = ProcessType.toId(ProcessType.fromText(builtin('class', distribution)));
                     self.model.sn.procid(ist, c) = procTypeId;
+                    self.model.ratesDirty = true;
                 end
             end
         end
@@ -248,7 +261,7 @@ classdef Source < Station
             for k = 1:K
                 cls = classList{k};
                 if ~isa(cls, 'OpenClass')
-                    line_error(mfilename, 'setMarkedArrival requires open classes.');
+                    line_error('LINE:input:Argument', mfilename, 'setMarkedArrival requires open classes.');
                 end
                 markClasses(k) = cls.index;
             end

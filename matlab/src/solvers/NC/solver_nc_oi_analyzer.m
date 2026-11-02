@@ -42,7 +42,7 @@ K = sn.nclasses;
 % accepts ------------------------------------------------------------------
 oiReason = nc_oi_refusal(sn, 'oi');
 if ~isempty(oiReason)
-    line_error(mfilename, oiReason);
+    line_error('LINE:unsupported:Structure', mfilename, oiReason);
 end
 N = round(sn.njobs(:)');
 
@@ -65,12 +65,12 @@ for ist = 1:M
             sg = sn.nodeparam{ind}.swapGraph;
         end
         if isempty(sg) || any(sg(:) ~= 0)
-            line_error(mfilename, 'solver_nc_oi supports OI stations only (PAS with a non-empty swap graph is not order-independent).');
+            line_error('LINE:unsupported:Scheduling', mfilename, 'solver_nc_oi supports OI stations only (PAS with a non-empty swap graph is not order-independent).');
         end
         isOI(ist) = true;
         svc{ist} = sn.nodeparam{ind}.svcRateFun;
         if isempty(svc{ist})
-            line_error(mfilename, 'OI station %d has no service rate function; set it via setService(@(c) ...).', ist);
+            line_error('LINE:input:Model', mfilename, 'OI station %d has no service rate function; set it via setService(@(c) ...).', ist);
         end
     elseif any(sn.sched(ist) == [SchedStrategy.PS, SchedStrategy.LCFSPR, SchedStrategy.FCFS, SchedStrategy.SIRO])
         isQ(ist) = true;
@@ -81,11 +81,11 @@ for ist = 1:M
             rr = sn.rates(ist, :);
             rr = rr(isfinite(rr) & sn.njobs > 0);
             if ~isempty(rr) && (max(rr) - min(rr)) > 1e-9 * max(rr)
-                line_error(mfilename, 'Station %d has class-dependent FCFS/SIRO rates and is not product form; solver_nc_oi requires class-independent rates.', ist);
+                line_error('LINE:unsupported:Structure', mfilename, 'Station %d has class-dependent FCFS/SIRO rates and is not product form; solver_nc_oi requires class-independent rates.', ist);
             end
         end
     else
-        line_error(mfilename, 'solver_nc_oi supports only INF (delay), OI, PS, LCFS-PR, SIRO and class-independent FCFS stations.');
+        line_error('LINE:unsupported:Scheduling', mfilename, 'solver_nc_oi supports only INF (delay), OI, PS, LCFS-PR, SIRO and class-independent FCFS stations.');
     end
 end
 

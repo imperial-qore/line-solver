@@ -72,21 +72,40 @@ Mmap<T> m3pp2m_interleave(const std::vector<Mmap<T>>& parts) {
     const T zero = num_traits<T>::from_int(0);
     const std::size_t L = parts.size();
     if (L == 0) throw InputError("m3pp2m_interleave: no components");
-    for (std::size_t i = 0; i < L; ++i)
-        if (parts[i].order() != 2)
-            throw InputError("m3pp2m_interleave: every component must have order 2");
+    // a one-phase component is a marked Poisson flow (what m3pp2m_fitc returns when
+    // the flow is not overdispersed): it switches no level and fires at every level
+    std::vector<bool> deg(L, false);
+    bool all_deg = true;
+    for (std::size_t i = 0; i < L; ++i) {
+        if (parts[i].order() != 1 && parts[i].order() != 2)
+            throw InputError("m3pp2m_interleave: every component must have order 1 or 2");
+        deg[i] = parts[i].order() == 1;
+        all_deg = all_deg && deg[i];
+    }
+    if (all_deg) {
+        Mmap<T> p;
+        p.D1 = Matrix<T>(1, 1, zero);
+        for (std::size_t i = 0; i < L; ++i)
+            for (std::size_t c = 0; c < parts[i].classes(); ++c) {
+                p.Dc.push_back(parts[i].Dc[c]);
+                p.D1(0, 0) += parts[i].Dc[c](0, 0);
+            }
+        p.D0 = Matrix<T>(1, 1, zero);
+        p.D0(0, 0) = zero - p.D1(0, 0);
+        return p;
+    }
 
     // r(0, i): upper off-diagonal rate contributed by component i, differenced
     // from the top down; r(1, i): lower rate, differenced from the bottom up.
     std::vector<T> r0(L, zero), r1(L, zero);
-    r0[L - 1] = parts[L - 1].D0(0, 1);
-    for (std::size_t k = L - 1; k-- > 0;) {
+    for (std::size_t k = L; k-- > 0;) {
+        if (deg[k]) continue;
         T acc = zero;
         for (std::size_t j = k + 1; j < L; ++j) acc += r0[j];
         r0[k] = parts[k].D0(0, 1) - acc;
     }
-    r1[0] = parts[0].D0(1, 0);
-    for (std::size_t i = 1; i < L; ++i) {
+    for (std::size_t i = 0; i < L; ++i) {
+        if (deg[i]) continue;
         T acc = zero;
         for (std::size_t j = 0; j < i; ++j) acc += r1[j];
         r1[i] = parts[i].D0(1, 0) - acc;
@@ -110,7 +129,7 @@ Mmap<T> m3pp2m_interleave(const std::vector<Mmap<T>>& parts) {
         for (std::size_t c = 0; c < parts[i].classes(); ++c) {
             Matrix<T> Dc(n, n, zero);
             for (std::size_t h = 0; h < n; ++h)
-                Dc(h, h) = h <= i ? parts[i].Dc[c](0, 0) : parts[i].Dc[c](1, 1);
+                Dc(h, h) = (h <= i || deg[i]) ? parts[i].Dc[c](0, 0) : parts[i].Dc[c](1, 1);
             s.Dc.push_back(Dc);
         }
     }
@@ -144,7 +163,7 @@ Mmap<T> m3pp2m_fitc_theoretical(const Mmap<T>& mm, const std::string& method, co
     const std::size_t m = mm.classes();
     if (m == 0) throw InputError("m3pp2m_fitc_theoretical: the MMAP has no classes");
     if (method == "approx_cov" && m > 2)
-        throw InputError("m3pp2m_fitc_theoretical: approximate covariance fitting only supports "
+        throw InputError(ErrorKind{"Argument"}, "m3pp2m_fitc_theoretical: approximate covariance fitting only supports "
                          "two classes");
 
     const T t1 = t, t2 = t, t3 = t;
@@ -301,7 +320,7 @@ M3pp22InterleaveResult<T> m3pp22_interleave_fitc(const Matrix<T>& av, const std:
     }
     const lp::LpSolution<T> sol = lp::simplex_solve(model);
     if (!sol.ok())
-        throw NumericError("m3pp22_interleave_fitc: no feasible set of off-diagonal rates (" +
+        throw NumericError(ErrorKind{"Infeasible"}, "m3pp22_interleave_fitc: no feasible set of off-diagonal rates (" +
                            std::string(lp::lp_status_name(sol.status)) + ")");
 
     M3pp22InterleaveResult<T> out;

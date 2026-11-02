@@ -54,7 +54,7 @@ FJXmaxApproxResult<T> fj_xmax_approx(unsigned K, const T& mu_X, const T& sigma_X
         if constexpr (num_traits<T>::has_transcendental) {
             GK = fj_gk_bound<T>(K, type);
         } else {
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Arithmetic"},
                 "fj_xmax_approx: only the exponential G(K) is rational; the uniform, EVD and "
                 "bound families need sqrt or log and therefore transcendental arithmetic");
         }

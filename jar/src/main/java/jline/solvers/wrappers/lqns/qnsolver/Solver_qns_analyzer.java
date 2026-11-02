@@ -33,7 +33,11 @@ public class Solver_qns_analyzer {
             Process process = pb.start();
             process.waitFor();
             return true;
-        } catch (Exception e) {
+        } catch (java.io.IOException e) {
+            // qnsolver is not on PATH
+            return false;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
             return false;
         }
     }
@@ -72,9 +76,9 @@ public class Solver_qns_analyzer {
             options.config.multiserver = "reiser";
         } else if ("schmidt".equals(options.method)) {
             options.config.multiserver = "schmidt";
-        } else if ("default".equals(options.method)) {
-            options.config.multiserver = "default";
         }
+        // "default" keeps the caller's config.multiserver: SolverLQNS sets rolia there, and resetting it
+        // to "default" here made qnsolver run -mconway under a default/qns.rolia contract (MATLAB keeps it)
 
         Solver_qns handler = new Solver_qns(sn, options);
         SolverResult result = handler.solve();

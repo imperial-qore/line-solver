@@ -68,13 +68,8 @@ classdef Uniform < ContinuousDistribution
             
             minVal = self.getParam(1).paramValue;
             maxVal = self.getParam(2).paramValue;
-            if t < minVal
-                Ft = 0;
-            elseif t > maxVal
-                Ft = 1;
-            else
-                Ft = (t - minVal)/(maxVal - minVal);
-            end
+            % elementwise, so a grid of instants is one call (smp_stage_cif)
+            Ft = min(max((t - minVal)/(maxVal - minVal), 0), 1);
         end
         
         function L = evalLST(self, s)

@@ -12,20 +12,22 @@ end
 disp('Checking MATLAB toolboxes...')
 if ~any(strcmp('Statistics and Machine Learning Toolbox', {v.Name}))
     warning('ERROR: the Statistics and Machine Learning toolbox is not installed, this is required for LINE.')
+    hasWarnings = true;
 end
 if ~any(strcmp('Optimization Toolbox', {v.Name}))
-    warning('ERROR: the Optimization Toolbox is not installed, this is required for LINE.')
+    warning('WARNING: the Optimization Toolbox is not installed, this may be required by some LINE methods.')
+    hasWarnings = true;
 end
 if ~any(strcmp('Global Optimization Toolbox', {v.Name}))
-    warning('ERROR: The Global Optimization Toolbox is not installed, this is required for LINE.')
+    warning('WARNING: the Global Optimization Toolbox is not installed, this may be required by some LINE methods.')
     hasWarnings = true;
 end
 if ~any(strcmp('Parallel Computing Toolbox', {v.Name}))
-    warning('ERROR: The Parallel Computing Toolbox is not installed, this is required for LINE.')
+    warning('WARNING: the Parallel Computing Toolbox is not installed, this may be required by some LINE methods.')
     hasWarnings = true;
 end
 if ~any(strcmp('Symbolic Math Toolbox', {v.Name}))
-    warning('ERROR: The Symbolic Math Toolbox is not installed, this may be required by some LINE methods.')
+    warning('WARNING: the Symbolic Math Toolbox is not installed, this may be required by some LINE methods.')
     hasWarnings = true;
 end
 disp('Checking LQNS...')

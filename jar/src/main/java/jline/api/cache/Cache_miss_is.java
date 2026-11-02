@@ -34,7 +34,7 @@ public final class Cache_miss_is {
      *
      * @param gamma Cache access factors (n x h).
      * @param m Cache capacity vector (1 x h).
-     * @param lambda Request rates per user per item.
+     * @param lambda Request rates per user per item; null or empty to return the mean miss probability as M.
      * @param samples Number of Monte Carlo samples.
      * @param sigma Item storage costs (sizes); null or empty for none.
      * @param cap Per-list storage cost caps; null or empty for none.
@@ -54,6 +54,16 @@ public final class Cache_miss_is {
         double[] pi0 = new double[n];
         for (int i = 0; i < n; i++) {
             pi0[i] = pij.get(i, 0);
+        }
+
+        if (lambda == null || lambda.size() == 0) {
+            // Without lambda, return just the mean miss probability (as MATLAB)
+            double Mmean = 0.0;
+            for (int k = 0; k < n; k++) {
+                Mmean += pi0[k];
+            }
+            Mmean = (n > 0) ? Mmean / n : Double.NaN;
+            return new Ret.cacheMissSpm(Mmean, new double[0], new double[0], pi0, lE);
         }
 
         int u = lambda.size();

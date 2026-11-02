@@ -30,7 +30,7 @@ public class Forker extends OutputSection {
      * connmatrix traversal and renumbers whenever the model is relinked; an
      * empty name means every connected link of that class.
      */
-    public static class ForkOverride {
+    public static class ForkOverride implements java.io.Serializable {
         public final String dest;
         public final int jobClass;      // 1-based, as JobClass.getIndex() returns
         public final double value;      // tasks per link, or branch probability

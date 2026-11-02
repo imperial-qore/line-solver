@@ -4,7 +4,7 @@ function [fesModel, fesStation, deaggInfo] = aggregateFES(model, stationSubset, 
 % [fesModel, fesStation, deaggInfo] = AGGREGATEFES(model, stationSubset)
 % [fesModel, fesStation, deaggInfo] = AGGREGATEFES(model, stationSubset, options)
 %
-% This function replaces a subset of stations in a closed product-form
+% Replaces a subset of stations in a closed product-form
 % queueing network with a single Flow-Equivalent Server (FES). The FES has
 % Limited Joint Dependence (LJD) service rates where the rate for class-c
 % in state (n1,...,nK) equals the throughput of class-c in an isolated
@@ -77,7 +77,7 @@ end
 % Validate inputs using sn struct and indices
 [isValid, errorMsg] = fes_validate(sn, subsetIndices);
 if ~isValid
-    line_error(mfilename, errorMsg);
+    line_error('LINE:unsupported:Structure', mfilename, errorMsg);
 end
 
 % Get complement indices (stations not in subset)
@@ -186,7 +186,7 @@ for i = complementIndices
         case 'Delay'
             newStation = Delay(fesModel, origStation.name);
         otherwise
-            line_error(mfilename, sprintf('Unsupported station type %s.', class(origStation)));
+            line_error('LINE:unsupported:Node', mfilename, sprintf('Unsupported station type %s.', class(origStation)));
     end
 
     nodeMap{nodeIdx} = newStation;

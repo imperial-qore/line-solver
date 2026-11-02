@@ -26,10 +26,10 @@ if nargin < 3
     options = self.getOptions;
 end
 if nargin < 2 || isempty(eventType)
-    line_error(mfilename,'getEventFiltration requires an event type, either EventType.START or EventType.PREEMPT.');
+    line_error('LINE:input:Argument', mfilename,'getEventFiltration requires an event type, either EventType.START or EventType.PREEMPT.');
 end
 if eventType ~= EventType.START && eventType ~= EventType.PREEMPT
-    line_error(mfilename, sprintf(['getEventFiltration serves the derived events only (START, PREEMPT); ' ...
+    line_error('LINE:unsupported:Analysis', mfilename, sprintf(['getEventFiltration serves the derived events only (START, PREEMPT); ' ...
         '%s is a synchronization and its filtration is the one getGenerator returns.'], EventType.toText(eventType)));
 end
 
@@ -37,7 +37,7 @@ if isempty(self.result) || ~isfield(self.result,'auxFilt') || isempty(self.resul
     self.getGenerator(options);
 end
 if ~isfield(self.result,'auxFilt') || isempty(self.result.auxFilt)
-    line_error(mfilename,'This model produced no derived event filtration; it is not available for lang=''cpp'' generators taken from line-cli.');
+    line_error('LINE:unsupported:Backend', mfilename,'This model produced no derived event filtration; it is not available for lang=''cpp'' generators taken from line-cli.');
 end
 
 sn = self.getStruct;

@@ -24,10 +24,10 @@ K = sn.nchains;
 % that runs and a refusal reads the same either way.
 [mvacOk, mvacReason] = SolverMVA.supportsMvac(sn, 'mvac');
 if ~mvacOk
-    line_error(mfilename, mvacReason);
+    line_error('LINE:unsupported:Structure', mfilename, mvacReason);
 end
 if any(isinf(Nchain))
-    line_error(mfilename, 'MVAC supports closed models only; use method ''exact'' for open/mixed networks.');
+    line_error('LINE:unsupported:OpenClass', mfilename, 'MVAC supports closed models only; use method ''exact'' for open/mixed networks.');
 end
 
 infSET =[]; % set of infinite server stations
@@ -41,7 +41,7 @@ for ist=1:M
         case {SchedStrategy.PS, SchedStrategy.LCFSPR, SchedStrategy.FCFS, SchedStrategy.SIRO}
             qSET(1,end+1) = ist;
         otherwise
-            line_error(mfilename, sprintf('MVAC does not support %s scheduling.',SchedStrategy.toText(sched(ist))));
+            line_error('LINE:unsupported:Scheduling', mfilename, sprintf('MVAC does not support %s scheduling.',SchedStrategy.toText(sched(ist))));
     end
 end
 

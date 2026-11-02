@@ -21,10 +21,10 @@ function [Q,U,R,T,C,X,lG,totiter] = solver_rqna(sn, options)
 % reads here is the sentence that kept the row off the report.
 [rqnaOk, rqnaReason] = SolverMVA.supportsSingleClassOpen(sn, 'rqna');
 if ~rqnaOk
-    line_error(mfilename, rqnaReason);
+    line_error('LINE:unsupported:Structure', mfilename, rqnaReason);
 end
 if any(isfinite(sn.njobs))
-    line_error(mfilename, 'RQNA supports open networks only (no closed classes).');
+    line_error('LINE:unsupported:ClosedClass', mfilename, 'RQNA supports open networks only (no closed classes).');
 end
 
 M = sn.nstations;
@@ -50,7 +50,7 @@ rtS = full(sn.rt);                % (nstateful x nstateful) for single class
 
 % ----- external arrival process (from the source) -----
 if isempty(srcList)
-    line_error(mfilename, 'RQNA requires an open network with a Source station.');
+    line_error('LINE:unsupported:ClosedClass', mfilename, 'RQNA requires an open network with a Source station.');
 end
 src = srcList(1);
 arvMAP = sn.proc{src,1}{1};

@@ -40,7 +40,6 @@ public final class SnJoinSiblings {
      * and the remaining N-k are discarded when they arrive.</p>
      *
      * @param sn       the network structure
-     * @param joinNode the Join node
      * @param r        the class index, or -1 for the widest fork over the classes
      * @return the number of siblings forked per parent job, 0 when it cannot be determined
      */

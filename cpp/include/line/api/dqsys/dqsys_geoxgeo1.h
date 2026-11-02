@@ -173,7 +173,7 @@ T dqsys_geoxgeo1_pgf(const GeoXGeo1Result<T>& r, const T& z, const T& Az) {
     if (z == one) return one;
     const T s = r.serviceProb;
     const T denom = z - Az * (s + (one - s) * z);
-    if (denom == zero) throw NumericError("dqsys_geoxgeo1: pgf denominator vanishes");
+    if (denom == zero) throw NumericError(ErrorKind{"Degenerate"}, "dqsys_geoxgeo1: pgf denominator vanishes");
     const T boundary = r.boundaryEmptyProb * s * (z - one) * Az / denom;
     if (r.convention == GeoConvention::LAS_DA) return boundary;
     return boundary * (s / z + one - s) + r.boundaryEmptyProb * s * (one - one / z);

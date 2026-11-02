@@ -159,6 +159,8 @@ struct RcatComponent {
     T lam_neg = num_traits<T>::from_int(0);
     T lam_cat = num_traits<T>::from_int(0);
     std::vector<std::pair<T, std::size_t>> batch;  ///< (rate, signal class)
+    /** Departures turned into a signal that finds no positive process. */
+    T prob_void = num_traits<T>::from_int(0);
 };
 
 /** Row/column offset of level N (0-based) in a component with MPH phases. */
@@ -752,6 +754,9 @@ Matrix<T> build_local_rates(const qn::NetworkStruct<T>& L, const RcatComponent<T
                 if (from < L.rtnodes.rows() && to < L.rtnodes.cols())
                     prob_sink += L.rtnodes(from, to);
             }
+    // A departure turned into a signal at a station with no positive process
+    // removes nothing and leaves, exactly as a departure to a Sink does.
+    prob_sink += c.prob_void;
     const T prob_self = L.rt(c.ist * K + c.r, c.ist * K + c.r);
 
     if (prob_sink > zero)
@@ -877,6 +882,55 @@ RcatModel<T> build_rcat(const qn::NetworkStruct<T>& L, std::size_t max_states) {
                     a.is_catastrophe = is_cat;
                     a.has_removal_dist = has_dist;
                     a.removal_class = r;
+                    m.actions.push_back(a);
+                }
+
+            // A departure that class-switches into a signal. The signal has no
+            // process of its own: it acts on arrival at jst and is annihilated
+            // there, so it is an action whose passive side is the positive
+            // process it removes from. Skipping it, as the loop above does for
+            // any destination without a process, deletes that share of the
+            // service completions and inflates the queue (SUS-9).
+            for (std::size_t jst : queue_stations)
+                for (std::size_t s = 0; s < K; ++s) {
+                    if (!is_signal_class(L, s)) continue;
+                    const T pr = L.rt(ist * K + r, jst * K + s);
+                    if (!(pr > zero)) continue;
+                    const SignalType st = signal_type_of(L, s);
+                    const bool s_cat = st == SignalType::CATASTROPHE;
+                    if (!s_cat && st != SignalType::NEGATIVE)
+                        throw UnsupportedError(ErrorKind{"Signal"},
+                            "solver_ag: class '" + L.classes[r].name + "' switches into signal class '" +
+                            L.classes[s].name + "' at station '" + L.stations[jst].name +
+                            "', but only a NEGATIVE or CATASTROPHE signal has a G-network effect RCAT "
+                            "can represent");
+                    std::vector<std::size_t> targets;
+                    for (std::size_t t = 0; t < K; ++t)
+                        if (m.process_map[jst][t] != 0) targets.push_back(t);
+                    if (targets.size() > 1)
+                        throw UnsupportedError(ErrorKind{"Signal"},
+                            "solver_ag: signal class '" + L.classes[s].name +
+                            "', produced by departures of class '" + L.classes[r].name +
+                            "', reaches station '" + L.stations[jst].name + "', which serves " +
+                            std::to_string(targets.size()) +
+                            " positive classes. A departure synchronizes with ONE component in RCAT, "
+                            "so the removal cannot be split across classes");
+                    if (targets.empty()) {
+                        // nothing to remove: the job leaves the network
+                        comp[m.process_map[ist][r] - 1].prob_void += pr;
+                        continue;
+                    }
+                    RcatAction a;
+                    a.from_station = ist;
+                    a.from_class = r;
+                    a.to_station = jst;
+                    a.to_class = targets[0];
+                    a.prob = num_traits<T>::to_double(pr);
+                    a.is_negative = true;
+                    a.is_catastrophe = s_cat;
+                    a.has_removal_dist =
+                        !s_cat && s < L.signalremdist.size() && !L.signalremdist[s].empty();
+                    a.removal_class = s;
                     m.actions.push_back(a);
                 }
         }
@@ -1309,7 +1363,7 @@ AgResult<T> solver_ag(const qn::NetworkStruct<T>& L, const AgOptions& opt,
                           std::size_t max_states = 0) {
     if (max_states == 0) max_states = opt.max_states;
     if constexpr (!num_traits<T>::has_transcendental) {
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_ag: the RCAT analyzers stop on a tolerance and the matrix-geometric "
             "variant takes a square root, so they need transcendental arithmetic; rerun this "
             "model with --arith double or --arith real");
@@ -1326,7 +1380,7 @@ AgResult<T> solver_ag(const qn::NetworkStruct<T>& L, const AgOptions& opt,
         method = "inap";
     }
     if (method != "inap" && method != "inaprc" && method != "inapinf")
-        throw UnsupportedError("solver_ag: unknown method '" + opt.method + "'");
+        throw UnsupportedError(ErrorKind{"Method"}, "solver_ag: unknown method '" + opt.method + "'");
 
     AgResult<T> out;
     out.actualmethod = method;
@@ -1337,7 +1391,7 @@ AgResult<T> solver_ag(const qn::NetworkStruct<T>& L, const AgOptions& opt,
         // matrix and the scalar-tail detection that precedes it -- which the
         // worker does not carry, and answering with the finite solve instead
         // would silently change the method.
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Method"},
             "solver_ag: the 'cluster' execution backend does not carry the 'inapinf' agent "
             "solve (the matrix-geometric tail of an open agent runs on the coordinator "
             "only); use exec 'serial' or 'parallel' with 'inapinf', or method 'inap'/"

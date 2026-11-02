@@ -337,70 +337,59 @@ public class LoadDependentModel {
     }
 
     /**
-     * Balance function of balanced fairness over the bounded lattice:
+     * Balance function of balanced fairness on the WHOLE lattice:
      * Phi(n) = max_l (1/C_l) sum_{s in l} Phi(n-e_s), with Phi(0) = 1.
      *
-     * @param A      link/route incidence, one row per link
-     * @param C      link capacities
-     * @param cutoff per-route truncation
-     * @return the balance function indexed by the mixed-radix state code
+     * <p>Evaluated on demand and memoized, so it is defined at every state an open
+     * model can reach. A table tabulated up to a cutoff is not: a solver that does
+     * not truncate the open state space at that cutoff (LDES, SSA, AUTO, or CTMC at
+     * its default cutoff) indexed past it, or, worse, aliased a state with a route
+     * above the cutoff onto another state of the mixed-radix code.
      */
-    private static double[] bfBalanceFunction(int[][] A, double[] C, int cutoff) {
-        int S = A[0].length;
-        int base = cutoff + 1;
-        int ns = 1;
-        for (int s = 0; s < S; s++) ns *= base;
-        double[] Phi = new double[ns];
-        Phi[0] = 1.0;
-        // walk the states in increasing total population, so that every
-        // Phi(n-e_s) the recursion reads has already been assigned
-        java.util.List<int[]> order = new java.util.ArrayList<int[]>();
-        for (int k = 0; k < ns; k++) {
-            int[] n = new int[S];
-            int rem = k;
-            for (int s = 0; s < S; s++) {
-                n[s] = rem % base;
-                rem /= base;
-            }
-            order.add(n);
+    private static final class BalancedFairness implements java.io.Serializable {
+        private static final long serialVersionUID = 1L;
+        private final int[][] A;
+        private final double[] C;
+        private final java.util.HashMap<String, Double> memo = new java.util.HashMap<String, Double>();
+
+        BalancedFairness(int[][] A, double[] C) {
+            this.A = A;
+            this.C = C;
         }
-        java.util.Collections.sort(order, new java.util.Comparator<int[]>() {
-            public int compare(int[] a, int[] b) {
-                int sa = 0, sb = 0;
-                for (int i = 0; i < a.length; i++) { sa += a[i]; sb += b[i]; }
-                return Integer.compare(sa, sb);
+
+        synchronized double phi(int[] n) {
+            String key = java.util.Arrays.toString(n);
+            Double cached = memo.get(key);
+            if (cached != null) {
+                return cached;
             }
-        });
-        for (int oi = 0; oi < order.size(); oi++) {
-            int[] n = order.get(oi);
             int tot = 0;
-            for (int s = 0; s < S; s++) tot += n[s];
-            if (tot == 0) continue;
-            double best = 0;
-            for (int l = 0; l < A.length; l++) {
-                double acc = 0;
-                for (int s = 0; s < S; s++) {
-                    if (A[l][s] > 0 && n[s] > 0) {
-                        n[s] -= 1;
-                        acc += Phi[bfIndex(n, base)];
-                        n[s] += 1;
+            for (int s = 0; s < n.length; s++) tot += n[s];
+            double val;
+            if (tot == 0) {
+                val = 1.0;
+            } else {
+                double best = 0;
+                for (int l = 0; l < A.length; l++) {
+                    double acc = 0;
+                    for (int s = 0; s < n.length; s++) {
+                        if (A[l][s] > 0 && n[s] > 0) {
+                            int[] m = n.clone();
+                            m[s] -= 1;
+                            acc += phi(m);
+                        }
                     }
+                    best = Math.max(best, acc / C[l]);
                 }
-                best = Math.max(best, acc / C[l]);
+                val = best;
             }
-            Phi[bfIndex(n, base)] = best;
+            memo.put(key, val);
+            return val;
         }
-        return Phi;
     }
 
-    private static int bfIndex(int[] n, int base) {
-        int idx = 0, mult = 1;
-        for (int s = 0; s < n.length; s++) {
-            idx += n[s] * mult;
-            mult *= base;
-        }
-        return idx;
-    }
+    /** Per-route truncation of {@link #ld_whittle_bandwidth()}; the CTMC cutoff must match it. */
+    public static final int WHITTLE_CUTOFF = 3;
 
     /**
      * Open Whittle network: a bandwidth-sharing model in which one route holds
@@ -415,6 +404,12 @@ public class LoadDependentModel {
      * the queue populations ARE the coordinates of the Whittle state n. Solve with
      * SolverCTMC and an options.cutoff matching CUTOFF below.
      *
+     * <p>Phi is evaluated on demand over the whole lattice, so the rate function is
+     * defined at every reachable state and LDES, SSA and AUTO solve the untruncated
+     * open model. CUTOFF is the per-route truncation of the exact CTMC run of the
+     * example, and is also passed to setGlobalDependence as the range written to the
+     * JSON wire, as the MATLAB twin does.
+     *
      * <p>CUTOFF is 3 here rather than the 6 the MATLAB twin uses: the JAR sizes the
      * open state space of this model more conservatively and its memory guard
      * refuses 6. At the same cutoff all four codebases agree to the digit, and to
@@ -427,10 +422,9 @@ public class LoadDependentModel {
         final double[] C = {1.0, 1.0};
         final double[] nu = {0.20, 0.30, 0.30};
         final double[] mu = {1.00, 1.00, 1.00};
-        final int CUTOFF = 3;
+        final int CUTOFF = WHITTLE_CUTOFF;
         final int S = 3;
-        final int base = CUTOFF + 1;
-        final double[] Phi = bfBalanceFunction(A, C, CUTOFF);
+        final BalancedFairness bf = new BalancedFairness(A, C);
 
         Network model = new Network("model");
         Source source = new Source(model, "Source");
@@ -474,18 +468,18 @@ public class LoadDependentModel {
             int tot = 0;
             for (int s = 0; s < S; s++) tot += npop[s];
             if (tot == 0) return v;
-            double den = Phi[bfIndex(npop, base)];
+            double den = bf.phi(npop);
             for (int s = 0; s < S; s++) {
                 if (npop[s] > 0) {
                     npop[s] -= 1;
-                    v.set(idx[s], s, Phi[bfIndex(npop, base)] / den);
+                    v.set(idx[s], s, bf.phi(npop) / den);
                     npop[s] += 1;
                 } else {
                     v.set(idx[s], s, 0.0);
                 }
             }
             return v;
-        }, Matrix.ones(1, 1));
+        }, Matrix.ones(1, 1), CUTOFF);
 
         return model;
     }

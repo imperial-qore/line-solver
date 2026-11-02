@@ -1,4 +1,4 @@
-function [QN,UN,RN,TN,CN,XN,lG,hitprob,missprob,delayedprob,hitproblist,itemprob,latency,runtime,method] = solver_nc_retrieval_analyzer(sn, options)
+function [QN,UN,RN,TN,CN,XN,lG,hitprob,missprob,delayedprob,hitproblist,itemprob,latency,runtime,method,AN] = solver_nc_retrieval_analyzer(sn, options)
 % [Q,U,R,T,C,X,LG,HITPROB,MISSPROB,DELAYEDPROB,HITPROBLIST,LATENCY,RUNTIME,METHOD] = SOLVER_NC_RETRIEVAL_ANALYZER(SN, OPTIONS)
 %
 % Exact analysis of a delayed-hit (retrieval-system) cache via the product-form
@@ -24,13 +24,16 @@ QN = zeros(sn.nstations, sn.nclasses);
 UN = zeros(sn.nstations, sn.nclasses);
 RN = zeros(sn.nstations, sn.nclasses);
 TN = zeros(sn.nstations, sn.nclasses);
+% AN: fetch-station arrival rates from the traffic equations below; NaN = not set here (the caller's routing
+% derivation fills it). The fetches are booked to the READ class, which sn.rt does not route from the Cache.
+AN = NaN(sn.nstations, sn.nclasses);
 method = 'exact';
 
 line_debug('NC retrieval analyzer starting: nclasses=%d', sn.nclasses);
 
 [m, lambda, gamma, eta, alpha, T, R, station_type] = cache_retrieval_inputs(sn); %#ok<ASGLU>
 n = numel(lambda);
-r = sum(station_type == "PS");
+r = size(eta, 2) - 1;   % one eta column per PS/SIRO/FCFS/LCFSPR fetch station
 
 useray = isfield(options, 'method') && any(strcmpi(options.method, {'rayint','ray'}));
 if useray
@@ -149,13 +152,17 @@ for s = 1:S
     end
     % fetch throughput through station s = sum_i (item fetch rate)*visits_{s,i}
     tput_s = 0;
+    arvr_s = 0;
     for i = 1:n
         Ri = R(:, :, i);
         a = Ri(1, 2:S+1);
         Pmat = Ri(2:S+1, 2:S+1);
         vis = a / (eye(S) - Pmat);
         tput_s = tput_s + sourceRate(jobinClass) * (lambda(i)/sum(lambda)) * pi0(i) * vis(s);
+        % fetches entering s: from the Cache (a(s)) plus those routed in from the other fetch stations
+        arvr_s = arvr_s + sourceRate(jobinClass) * (lambda(i)/sum(lambda)) * pi0(i) * (a(s) + vis * Pmat(:, s));
     end
+    AN(sst, jobinClass) = arvr_s;
     QN(sst, jobinClass) = phi_s;
     UN(sst, jobinClass) = phi_s;
     TN(sst, jobinClass) = tput_s;

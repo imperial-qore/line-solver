@@ -10,11 +10,11 @@ public final class Qsys_gigk_approx_cosmetatos {
     /**
      * GI/G/k approximation by interpolation of the M/M/k, M/D/k and D/M/k
      * queues (Cosmetatos 1982; Page 1982):
-     * Wq = [ca2*cs2 + ca2*(1-cs2)*phi1/2 + (1-ca2)*cs2*phi3/2]*Wq(M/M/k),
+     * Wq = [ca^2*cs^2 + ca^2*(1-cs^2)*phi1/2 + (1-ca^2)*cs^2*phi3/2]*Wq(M/M/k),
      * where phi1 and phi3 are the Cosmetatos (1975) correction factors for
      * M/D/k and D/M/k, with the safeguards of Whitt (1993). The D/D/k corner
-     * has Wq=0. The interpolation requires ca2&lt;=1 and cs2&lt;=1; outside
-     * this region the Lee-Longton scaling Wq = ((ca2+cs2)/2)*Wq(M/M/k) is used.
+     * has Wq=0. The interpolation requires ca^2&lt;=1 and cs^2&lt;=1; outside
+     * this region the Lee-Longton scaling Wq = ((ca^2+cs^2)/2)*Wq(M/M/k) is used.
      *
      * <p>References: Cosmetatos, G.P. (1975). Approximate explicit formulae
      * for the average queueing time in the processes (M/D/r) and (D/M/r).
@@ -24,15 +24,19 @@ public final class Qsys_gigk_approx_cosmetatos {
      *
      * @param lambda arrival rate
      * @param mu service rate per server
-     * @param ca2 squared coefficient of variation of inter-arrival time
-     * @param cs2 squared coefficient of variation of service time
+     * @param ca coefficient of variation of inter-arrival time
+     * @param cs coefficient of variation of service time
      * @param k number of servers
-     * @return HashMap containing L, W, Q, U
+     * @return HashMap containing W (mean response time), rhohat (modified
+     *         utilization so that M/M/1 formulas still hold), plus L, Q, U
      */
     public static HashMap<String, Object> qsys_gigk_approx_cosmetatos(
-            double lambda, double mu, double ca2, double cs2, int k) {
+            double lambda, double mu, double ca, double cs, int k) {
         HashMap<String, Object> result = new HashMap<String, Object>();
 
+        // ca and cs are coefficients of variation, as in MATLAB; squared here
+        double ca2 = ca * ca;
+        double cs2 = cs * cs;
         double rho = lambda / (k * mu);
 
         // Exact M/M/k baseline waiting time (Erlang-C based)
@@ -53,12 +57,15 @@ public final class Qsys_gigk_approx_cosmetatos {
         }
         double W = Wq + 1.0 / mu;
 
+        double rhohat = W * lambda / (1.0 + W * lambda); // so that M/M/1 formulas still hold
+
         double L = lambda * W;
         double Q = lambda * Wq;
         double U = rho;
 
-        result.put("L", L);
         result.put("W", W);
+        result.put("rhohat", rhohat);
+        result.put("L", L);
         result.put("Q", Q);
         result.put("U", U);
 

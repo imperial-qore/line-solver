@@ -5,6 +5,8 @@
 
 package jline.lang.nodes;
 
+import jline.io.ErrorId;
+import jline.io.LineInputException;
 import jline.lang.Network;
 import jline.lang.constant.RoutingStrategy;
 import jline.lang.constant.SchedStrategy;
@@ -30,6 +32,13 @@ public class Sink extends Node implements Serializable {
 
 
         if (model != null) {
+            // sn carries ONE sink node: a second one used to be accepted and double-counted the open throughput
+            for (Node node : model.getNodes()) {
+                if (node instanceof Sink) {
+                    throw new LineInputException(ErrorId.input("Model"), "Network '" + model.getName()
+                            + "' already has a Sink; a network holds at most one. Route every open class to that Sink.");
+                }
+            }
             this.setModel(model);
 
             this.server = new ServiceSection("JobSink");

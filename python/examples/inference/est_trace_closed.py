@@ -18,7 +18,8 @@ P.set(jobclass[0], jobclass[0], node[0], node[1], 1.0)
 P.set(jobclass[0], jobclass[0], node[1], node[0], 1.0)
 model.link(P)
 
-# Generate synthetic trace data
+# Synthetic trace: uniform draws, NOT sampled from the model above, so there is no true demand to
+# recover. The three estimators read it through different likelihoods and are expected to disagree.
 n = 200
 arrival_times = np.sort(np.random.rand(n) * 100)
 response_times = 0.5 + np.random.rand(n) * 0.3
@@ -82,7 +83,7 @@ except Exception as e:
 mlps_val = estVal_mlps[0] if hasattr(estVal_mlps, '__len__') else estVal_mlps
 fmlps_val = estVal_fmlps[0] if hasattr(estVal_fmlps, '__len__') else estVal_fmlps
 gibbs_val = estVal_gibbs[0] if hasattr(estVal_gibbs, '__len__') else estVal_gibbs
-print(f'\n=== Comparison (true demand ~ 0.5) ===')
+print(f'\n=== Comparison (synthetic trace, no ground truth) ===')
 print(f'MLPS:  {mlps_val:.4f}')
 print(f'FMLPS: {fmlps_val:.4f}')
 print(f'Gibbs: {gibbs_val:.4f}')

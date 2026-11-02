@@ -63,15 +63,26 @@ std::vector<T> pbh_residence(const std::vector<T>& L, int N, const T& Z, int lev
     for (const T& x : L) Lsum += x;
 
     std::vector<T> Rk(K, zero);
-    if (optimistic) {
-        T asym = T(num_traits<T>::from_int(n0) * L[b] - Z);
-        if (asym < Lsum) asym = Lsum;
-        const T v = T(asym / num_traits<T>::from_int(static_cast<long>(K)));
-        Rk.assign(K, v);
-    } else {
-        Rk.assign(K, zero);
-        Rk[b] = num_traits<T>::from_int(n0);
+    if (!optimistic) {
+        // Pessimistic start, carried in QUEUE LENGTHS: all n0 customers at the
+        // bottleneck (eq 13), Rk = L.*(1+Q); then the MVA step Rk = L.*(1+Q),
+        // Q = n Rk/(Z + sum Rk) for n = n0+1..N (MATLAB pbh_residence 'pess').
+        std::vector<T> Q(K, zero);
+        Q[b] = num_traits<T>::from_int(n0);
+        for (std::size_t i = 0; i < K; ++i) Rk[i] = T(L[i] * T(one + Q[i]));
+        for (int n = n0 + 1; n <= N; ++n) {
+            for (std::size_t i = 0; i < K; ++i) Rk[i] = T(L[i] * T(one + Q[i]));
+            T Rtot = zero;
+            for (const T& x : Rk) Rtot += x;
+            const T f = T(num_traits<T>::from_int(n) / T(Z + Rtot));
+            for (std::size_t i = 0; i < K; ++i) Q[i] = T(f * Rk[i]);
+        }
+        return Rk;
     }
+    T asym = T(num_traits<T>::from_int(n0) * L[b] - Z);
+    if (asym < Lsum) asym = Lsum;
+    const T v = T(asym / num_traits<T>::from_int(static_cast<long>(K)));
+    Rk.assign(K, v);
     if (n0 == 0) Rk.assign(K, zero);
 
     for (int n = n0 + 1; n <= N; ++n) {
@@ -126,7 +137,7 @@ PbhBounds<T> pfqn_pbh(const std::vector<T>& L, int N, const T& Z, int level) {
     if (RoC < asym) RoC = asym;
 
     PbhBounds<T> r;
-    if (Lmax == zero) throw NumericError("pfqn_pbh: all demands are zero");
+    if (Lmax == zero) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_pbh: all demands are zero");
     r.Xhi = T(num_traits<T>::from_int(1) / Lmax);
     const T alt = T(num_traits<T>::from_int(N) / T(Z + RoC));
     if (alt < r.Xhi) r.Xhi = alt;

@@ -167,7 +167,6 @@ public final class Mmap_modulate {
      *
      * @param mmap1                     First MMAP
      * @param mmap2                     Second MMAP
-     * @param crossModulationStrength   Strength of cross-modulation
      * @return Cross-modulated MMAP system
      */
     public static MatrixCell mmap_cross_modulate(MatrixCell mmap1, MatrixCell mmap2,

@@ -30,8 +30,10 @@
  * Nothing is silently mapped onto a neighbour.
  */
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <iostream>
 #include <limits>
 #include <map>
 #include <string>
@@ -39,6 +41,7 @@
 #include <vector>
 
 #include "line/api/sn/sn_fj_nodevisits_mmt.h"
+#include "line/api/sn/sn_validate_contract.h"
 #include "line/lang/distribution.h"
 #include "line/lang/prior.h"
 #include "line/lang/qn/network_struct.h"
@@ -159,7 +162,9 @@ class Network {
      * the EXT discipline and one server, exactly as MATLAB's Source is built.
      */
     std::size_t add_source(const std::string& nm) {
-        if (sn_.sourceIdx != 0) throw InputError("Network: the model already has a Source");
+        if (sn_.sourceIdx != 0)
+            throw InputError(ErrorKind{"Model"}, "Network '" + sn_.name + "' already has a Source; a network holds at most one. "
+                             "Give every open class its arrival process on that Source.");
         Station<T> st;
         st.name = nm;
         st.nodetype = NodeType::Source;
@@ -173,7 +178,7 @@ class Network {
 
     /** The external departure node. It is NOT a station and holds no jobs. */
     std::size_t add_sink(const std::string& nm) {
-        if (sn_.sinkNode != 0) throw InputError("Network: the model already has a Sink");
+        if (sn_.sinkNode != 0) throw InputError(ErrorKind{"Model"}, "Network '" + sn_.name + "' already has a Sink; a network holds at most one. Route every open class to that Sink.");
         const std::size_t nd = sn_.add_node(nm, NodeType::Sink, false);
         sn_.sinkNode = nd;
         init_node(nd);
@@ -478,6 +483,11 @@ class Network {
         tp.firingprio.push_back(1.0);
         tp.fireweight.push_back(num_traits<T>::from_int(1));
         tp.firingdep.push_back(std::function<T(const std::vector<T>&)>());
+        tp.fluidrate.emplace_back();
+        tp.fluidguard.emplace_back();
+        tp.fluidimpulse.emplace_back();
+        tp.fluiddep.emplace_back();
+        tp.fluidflowdep.emplace_back();
         // Placeholders: the arcs are sparse until `materialize_transitions()`
         // sizes them, but every per-mode vector must stay the same length.
         tp.enabling.push_back(Matrix<T>());
@@ -516,6 +526,112 @@ class Network {
     void set_mode_firing_dependence(std::size_t node, std::size_t mode,
                                     const std::function<T(const std::vector<T>&)>& g) {
         mode_param(node, mode, "set_mode_firing_dependence").firingdep[mode - 1] = g;
+    }
+
+    /**
+     * `Transition.setFluidRate(mode, place, rate)`: the FSPN flow of a TIMED mode into (rate > 0) or out of
+     * (rate < 0) a fluid place, per running server. A zero rate removes the arc.
+     */
+    void set_mode_fluid_rate(std::size_t node, std::size_t mode, std::size_t place, double rate) {
+        TransitionParam<T>& tp = fluid_mode(node, mode, "set_mode_fluid_rate");
+        fluid_place_arg(place, "set_mode_fluid_rate");
+        if (!std::isfinite(rate))
+            throw InputError("set_mode_fluid_rate: the fluid rate must be a finite scalar");
+        set_fluid_row(tp.fluidrate[mode - 1], place, rate);
+    }
+
+    /**
+     * `Transition.setFluidGuard(mode, place, op, threshold)`: the mode is enabled only while the level of the
+     * fluid place satisfies `level op threshold`, op ">=" or "<=". One guard per place; an empty op removes it.
+     */
+    void set_mode_fluid_guard(std::size_t node, std::size_t mode, std::size_t place,
+                              const std::string& op, double threshold) {
+        TransitionParam<T>& tp = fluid_mode(node, mode, "set_mode_fluid_guard");
+        fluid_place_arg(place, "set_mode_fluid_guard");
+        std::vector<typename TransitionParam<T>::FluidGuard>& g = tp.fluidguard[mode - 1];
+        for (std::size_t k = g.size(); k-- > 0;)
+            if (g[k].node == place) g.erase(g.begin() + static_cast<std::ptrdiff_t>(k));
+        if (op.empty()) return;
+        int sgn = 0;
+        if (op == ">=") sgn = 1;
+        else if (op == "<=") sgn = -1;
+        else throw InputError("set_mode_fluid_guard: the fluid guard operator must be '>=' or '<='");
+        if (!std::isfinite(threshold) || threshold < 0.0)
+            throw InputError(
+                "set_mode_fluid_guard: the fluid guard threshold must be a finite non-negative scalar");
+        typename TransitionParam<T>::FluidGuard fg;
+        fg.node = place;
+        fg.sgn = sgn;
+        fg.thr = threshold;
+        g.push_back(fg);
+    }
+
+    /**
+     * `Transition.setFluidImpulse(mode, place, delta)`: every firing of the mode moves the level of the fluid
+     * place by `delta` at once, truncated at the place's bounds. A zero delta removes the impulse.
+     */
+    void set_mode_fluid_impulse(std::size_t node, std::size_t mode, std::size_t place, double delta) {
+        TransitionParam<T>& tp = fluid_mode(node, mode, "set_mode_fluid_impulse");
+        fluid_place_arg(place, "set_mode_fluid_impulse");
+        if (!std::isfinite(delta))
+            throw InputError("set_mode_fluid_impulse: the fluid impulse must be a finite scalar");
+        set_fluid_row(tp.fluidimpulse[mode - 1], place, delta);
+    }
+
+    /**
+     * `Transition.setFluidRateDependence(mode, place, h)`: the firing rate of a TIMED, exponential mode is
+     * multiplied by h(level) of the fluid place; several places multiply. An empty `h` removes the dependence.
+     * The memoryless restriction is the one `set_mode_firing_dependence` carries, so set the Exp law first.
+     */
+    void set_mode_fluid_dependence(std::size_t node, std::size_t mode, std::size_t place,
+                                   const std::function<double(double)>& h) {
+        TransitionParam<T>& tp = fluid_mode(node, mode, "set_mode_fluid_dependence");
+        fluid_place_arg(place, "set_mode_fluid_dependence");
+        std::vector<typename TransitionParam<T>::FluidDep>& d = tp.fluiddep[mode - 1];
+        for (std::size_t k = d.size(); k-- > 0;)
+            if (d[k].node == place) d.erase(d.begin() + static_cast<std::ptrdiff_t>(k));
+        if (!h) return;
+        if (tp.timing[mode - 1] == lang::TimingStrategy::IMMEDIATE)
+            throw UnsupportedError(ErrorKind{"Transition"},
+                "set_mode_fluid_dependence: fluid rate dependence is not supported for IMMEDIATE modes");
+        if (tp.firingproc[mode - 1].disabled || tp.firingproc[mode - 1].type != lang::ProcessType::EXP)
+            throw UnsupportedError(ErrorKind{"Distribution"},
+                "set_mode_fluid_dependence: fluid rate dependence is supported only for exponentially "
+                "distributed (memoryless) firing; set an Exp distribution on the mode first");
+        typename TransitionParam<T>::FluidDep fd;
+        fd.node = place;
+        fd.fun = h;
+        d.push_back(fd);
+    }
+
+    /**
+     * `Transition.setFluidFlowDependence(mode, place, phi, readPlaces)`: the flow of the mode into or out of the
+     * fluid place becomes k * rate * phi(M), k the running servers. M is the flattened marking described at
+     * `TransitionParam::FluidFlowDep`, filled on the token places `read` (1-based node indices); an empty `read`
+     * means the mode's input places, resolved at `get_struct()`. An empty `phi` removes the dependence.
+     */
+    void set_mode_fluid_flow_dependence(std::size_t node, std::size_t mode, std::size_t place,
+                                        const std::function<double(const std::vector<double>&)>& phi,
+                                        const std::vector<std::size_t>& read = std::vector<std::size_t>()) {
+        TransitionParam<T>& tp = fluid_mode(node, mode, "set_mode_fluid_flow_dependence");
+        fluid_place_arg(place, "set_mode_fluid_flow_dependence");
+        std::vector<typename TransitionParam<T>::FluidFlowDep>& d = tp.fluidflowdep[mode - 1];
+        for (std::size_t k = d.size(); k-- > 0;)
+            if (d[k].node == place) d.erase(d.begin() + static_cast<std::ptrdiff_t>(k));
+        if (!phi) return;
+        typename TransitionParam<T>::FluidFlowDep fd;
+        fd.node = place;
+        fd.fun = phi;
+        for (std::size_t q : read) {
+            if (q == 0 || q > sn_.nodes.size() || sn_.nodes[q - 1].nodetype != NodeType::Place)
+                throw InputError("set_mode_fluid_flow_dependence: the places a fluid flow dependence reads must be "
+                                 "Place nodes");
+            fd.read.push_back(q);
+        }
+        std::sort(fd.read.begin(), fd.read.end());
+        fd.read.erase(std::unique(fd.read.begin(), fd.read.end()), fd.read.end());
+        fd.read_given = !fd.read.empty();
+        d.push_back(fd);
     }
 
     /**
@@ -579,9 +695,39 @@ class Network {
             rp.retrial_rate.resize(K, num_traits<T>::from_int(0));
             rp.max_attempts.resize(K, 0);
         }
+        if (rp.policy.size() < K) rp.policy.resize(K, 1);
+        if (rp.max_orbit.size() < K) rp.max_orbit.resize(K, -1);
         rp.retrial_proc[cls - 1] = proc;
         rp.retrial_rate[cls - 1] = rate;
         rp.max_attempts[cls - 1] = max_attempts;
+        // As `Queue.setRetrial` does, the orbit is also declared as the class's drop rule,
+        // which is what MAM and LDES read to recognise a retrial station.
+        set_drop_rule(node, cls, max_attempts > 0 ? DropStrategy::RETRIAL_WITH_LIMIT
+                                                  : DropStrategy::RETRIAL);
+    }
+
+    /**
+     * The policy and bound of `Queue.setOrbit(class, dist, policy, maxOrbit)`
+     * on a class already declared by set_retrial: policy 1 = LINEAR (every
+     * orbiting job retries at its own rate), 2 = CONSTANT (the orbit retries as
+     * a whole); max_orbit = -1 leaves the orbit unbounded. The capacity is NOT
+     * set here: the reference sets it to nservers + maxOrbit, and the document
+     * carries it on its own.
+     */
+    void set_orbit_policy(std::size_t node, std::size_t cls, int policy, int max_orbit) {
+        if (node == 0 || node > sn_.nodes.size())
+            throw InputError("set_orbit_policy: node index is out of range");
+        const std::size_t ist = sn_.nodes[node - 1].station;
+        typename std::map<std::size_t, RetrialParam<T> >::iterator it = sn_.retrialparam.find(ist);
+        if (ist == 0 || it == sn_.retrialparam.end() || cls == 0 ||
+            cls > it->second.retrial_proc.size() || it->second.retrial_proc[cls - 1].disabled)
+            throw InputError("set_orbit_policy: the class has no retrial declared at this station");
+        if (policy != 1 && policy != 2)
+            throw InputError("set_orbit_policy: the policy must be 1 (LINEAR) or 2 (CONSTANT)");
+        if (max_orbit < -1)
+            throw InputError("set_orbit_policy: max_orbit must be -1 (unbounded) or non-negative");
+        it->second.policy[cls - 1] = policy;
+        it->second.max_orbit[cls - 1] = max_orbit;
     }
 
     /**
@@ -591,6 +737,8 @@ class Network {
     void set_patience(std::size_t node, std::size_t cls, const Distrib<T>& dist,
                       lang::ImpatienceType kind = lang::ImpatienceType::RENEGING) {
         Station<T>& st = station_ref(node, cls, "set_patience");
+        if (kind == lang::ImpatienceType::RENEGING && std::isfinite(sn_.classes[cls - 1].population))
+            closed_reneging_refusal(sn_.classes[cls - 1].name, " at queue \"" + sn_.nodes[node - 1].name + "\"");
         grow_class_slot(st.patience, cls, Distrib<T>::disabled_dist());
         grow_class_slot(st.impatience, cls, lang::ImpatienceType::NONE);
         st.patience[cls - 1] = dist;
@@ -665,6 +813,32 @@ class Network {
      */
     void set_arrival_batch(std::size_t node, std::size_t cls, const Distrib<T>& dist) {
         Station<T>& st = station_ref(node, cls, "set_arrival_batch");
+        if (!dist.disabled) {
+            // A batch must carry at least one job: a law that can return zero is rejected, not clamped, as in the other codebases.
+            const T one = num_traits<T>::from_int(1);
+            bool zero_in_support = false;
+            switch (dist.type) {
+                case lang::ProcessType::BERNOULLI:
+                case lang::ProcessType::BINOMIAL:
+                case lang::ProcessType::POISSON:
+                    zero_in_support = true;
+                    break;
+                case lang::ProcessType::DUNIFORM:
+                    zero_in_support = !dist.params.empty() && dist.params[0] < one;
+                    break;
+                case lang::ProcessType::DISCRETESAMPLER:
+                    for (const T& x : dist.trace) zero_in_support = zero_in_support || x < one;
+                    break;
+                default:
+                    break;
+            }
+            if (zero_in_support)
+                throw InputError("set_arrival_batch: the batch-size law can return a value below one; a batch must carry "
+                                 "at least one job, so its support must be {1,2,...}");
+            if (dist.mean < one)
+                throw InputError("set_arrival_batch: the batch-size law has mean below one; a batch must carry at least "
+                                 "one job, so its support must be {1,2,...}");
+        }
         grow_class_slot(st.arrival_batch, cls, Distrib<T>::disabled_dist());
         st.arrival_batch[cls - 1] = dist;
     }
@@ -689,6 +863,43 @@ class Network {
         if (sn_.nodes[node - 1].nodetype != NodeType::Place)
             throw InputError("set_initial_marking: only a Place carries an initial marking");
         sn_.initmarking[node] = tokens;
+    }
+
+    /**
+     * `Place.setFluid(flag)`: the place holds one real level in [0, fluid capacity] instead of tokens, the fluid
+     * place of an FSPN. Fluid moves only through the fluid arcs of the transitions; token arcs on it are refused
+     * by the solvers rather than here, because the arcs may be declared before the flag.
+     */
+    void set_place_fluid(std::size_t node, bool fluid) {
+        place_station(node, "set_place_fluid").fluid = fluid;
+    }
+
+    /** `Place.setFluidCapacity(B)`: the level ceiling of a fluid place, Inf when unbounded. */
+    void set_fluid_capacity(std::size_t node, double cap) {
+        if (std::isnan(cap) || cap <= 0.0)
+            throw InputError("set_fluid_capacity: the fluid capacity must be a positive scalar, or Inf "
+                             "for an unbounded place");
+        place_station(node, "set_fluid_capacity").fluidcap = cap;
+    }
+
+    /** `Place.setFluidLevel(x0)`: the initial level of a fluid place. */
+    void set_fluid_level(std::size_t node, double level) {
+        if (!std::isfinite(level) || level < 0.0)
+            throw InputError("set_fluid_level: the initial fluid level must be a finite non-negative scalar");
+        place_station(node, "set_fluid_level").fluidinit = level;
+    }
+
+    /** `Place.isFluid()`, `getFluidCapacity()` and `getFluidLevel()`. */
+    bool is_place_fluid(std::size_t node) { return place_station(node, "is_place_fluid").fluid; }
+    double get_fluid_capacity(std::size_t node) {
+        return place_station(node, "get_fluid_capacity").fluidcap;
+    }
+    double get_fluid_level(std::size_t node) { return place_station(node, "get_fluid_level").fluidinit; }
+
+    /** `Transition.hasFluidArcs()`: any mode declares a flow, guard, impulse or fluid rate dependence. */
+    bool has_fluid_arcs(std::size_t node) const {
+        const auto it = sn_.transparam.find(node);
+        return it != sn_.transparam.end() && it->second.has_fluid_arcs();
     }
 
     /**
@@ -798,7 +1009,7 @@ class Network {
             const Distrib<T>& d = down_service[r];
             if (d.disabled) continue;
             if (d.type != lang::ProcessType::EXP)
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Breakdown"},
                     "set_breakdown: station '" + sn_.stations[ist - 1].name +
                     "': the down-server service distribution must be exponential; a phase-type "
                     "degraded service would need its own phase block in the joint chain");
@@ -851,6 +1062,63 @@ class Network {
             cp.classitem[read_classes[i] - 1] = i + 1;
         }
         cache_item_classes_[cache_node] = read_classes;
+    }
+
+    /**
+     * `Cache.setRead(jobclass, popularity)`: class `r` (1-based) reads the cache, drawing items
+     * from the pmf `pmf` over the ranks 1..nitems. May be called after the classes exist, which is
+     * what a CacheParam given at construction cannot do once the node precedes its classes.
+     */
+    void set_cache_read(std::size_t cache_node, std::size_t r, const std::vector<T>& pmf) {
+        CacheParam<T>& cp = cache_param_for_class(cache_node, r, "set_read");
+        if (pmf.size() != cp.nitems)
+            throw InputError("set_read: the popularity has " + std::to_string(pmf.size()) +
+                             " entries and the cache '" + sn_.nodes[cache_node - 1].name + "' " +
+                             std::to_string(cp.nitems) + " items");
+        cp.pread[r - 1] = pmf;
+        cp.preadkind[r - 1] = typename CacheParam<T>::Popularity();
+    }
+
+    /**
+     * `Cache.setRead(jobclass, Zipf(s, n))` or `DiscreteSampler(p)`: the law is expanded to its pmf,
+     * which every solver reads, and kept in `preadkind` because JMT's Cache section takes it as is.
+     */
+    void set_cache_read(std::size_t cache_node, std::size_t r, const lang::Distrib<T>& d) {
+        std::vector<T> pmf;
+        typename CacheParam<T>::Popularity kind;
+        if (d.type == lang::ProcessType::ZIPF && d.params.size() >= 2) {
+            const double sv = num_traits<T>::to_double(d.params[0]);
+            const std::size_t n = static_cast<std::size_t>(num_traits<T>::to_double(d.params[1]));
+            double h = 0.0;
+            for (std::size_t k = 1; k <= n; ++k) h += std::pow(double(k), -sv);
+            for (std::size_t k = 1; k <= n; ++k)
+                pmf.push_back(num_traits<T>::from_double(std::pow(double(k), -sv) / h));
+            kind.type = lang::ProcessType::ZIPF;
+            kind.s = sv;
+            kind.n = n;
+        } else if (d.type == lang::ProcessType::DISCRETESAMPLER) {
+            pmf = d.params;
+            kind.type = lang::ProcessType::DISCRETESAMPLER;
+            kind.n = pmf.size();
+        } else {
+            throw InputError("set_read: an item popularity is a Zipf or a DiscreteSampler over the item ranks");
+        }
+        set_cache_read(cache_node, r, pmf);
+        cache_param_for_class(cache_node, r, "set_read").preadkind[r - 1] = kind;
+    }
+
+    /** `Cache.setHitClass(jobclass, hitclass)`: a class-`r` read that hits leaves as class `h`. */
+    void set_cache_hit_class(std::size_t cache_node, std::size_t r, std::size_t h) {
+        CacheParam<T>& cp = cache_param_for_class(cache_node, r, "set_hit_class");
+        check_class(h, "set_hit_class");
+        cp.hitclass[r - 1] = h;
+    }
+
+    /** `Cache.setMissClass(jobclass, missclass)`: a class-`r` read that misses leaves as class `m`. */
+    void set_cache_miss_class(std::size_t cache_node, std::size_t r, std::size_t m) {
+        CacheParam<T>& cp = cache_param_for_class(cache_node, r, "set_miss_class");
+        check_class(m, "set_miss_class");
+        cp.missclass[r - 1] = m;
     }
 
     /**
@@ -963,12 +1231,18 @@ class Network {
         cp.retrieval_capacity = static_cast<int>(nitems) - totalcap;
         cp.retrieval_queues[read_class - 1] = queue_nodes;  // 0-based key, 1-based nodes
 
-        // capture the read class's service distribution at each queue up front
+        // capture the read class's service distribution at each queue up front; an unset (disabled) entry is the
+        // reference's empty serviceProcess{r}, refused with its text (Cache.m setRetrievalSystem)
         std::vector<Distrib<T> > svc;
         svc.reserve(queue_nodes.size());
         for (std::size_t q : queue_nodes) {
             const std::size_t st = station_of(q, "setRetrievalSystem");
-            svc.push_back(sn_.service[st - 1][read_class - 1]);
+            const Distrib<T>& d = sn_.service[st - 1][read_class - 1];
+            if (d.type == lang::ProcessType::DISABLED)
+                throw InputError("No service distribution for the read class at queue \"" +
+                                 sn_.nodes[q - 1].name +
+                                 "\"; call queue.setService(readClass, ...) before setRetrievalSystem.");
+            svc.push_back(d);
         }
 
         cp.retrieval_classes.assign(nitems, std::vector<std::size_t>(sn_.classes.size(), 0));
@@ -1006,6 +1280,40 @@ class Network {
             cp.pread[rc - 1] = onehot;
             cp.missclass[rc - 1] = miss_class;
         }
+    }
+
+    /** `Cache.setRetrievalSystem(readClass, missClass, queue)` with a single Queue, as the reference accepts. */
+    void set_retrieval_system(std::size_t cache_node, std::size_t read_class, std::size_t miss_class,
+                              std::size_t queue_node) {
+        set_retrieval_system(cache_node, read_class, miss_class, std::vector<std::size_t>(1, queue_node));
+    }
+
+    /**
+     * `queue.setItemServiceRate(cache, readClass, item, rate)` (Queue.m): override, at `queue_node`, the
+     * retrieval service of one item of `read_class` with Exp(rate). `item` is 1-based. The default is the read
+     * class's own service at that queue, copied by set_retrieval_system.
+     */
+    void set_item_service_rate(std::size_t queue_node, std::size_t cache_node, std::size_t read_class,
+                               std::size_t item, const T& rate) {
+        set_service(queue_node, retrieval_class_of(cache_node, read_class, item), Distrib<T>::exp_rate(rate));
+    }
+
+    /**
+     * `Cache.setItemRoutingProbability(readClass, item, source, dest, p)`: the probability of routing the
+     * retrieval class of `item` from `source_node` to `dest_node` (a retrieval queue or the cache itself).
+     * Applied by link() after the read-class template, so it overrides that single edge; p = 0 deletes it.
+     */
+    void set_item_routing_probability(std::size_t cache_node, std::size_t read_class, std::size_t item,
+                                      std::size_t source_node, std::size_t dest_node, const T& p) {
+        const std::size_t rc = retrieval_class_of(cache_node, read_class, item);
+        if (num_traits<T>::to_double(p) < 0) return;  // addRetrievalRoutingEntry drops a negative probability
+        retrieval_routing_entries_.push_back(RetrievalRoutingEntry(rc, source_node, dest_node, p));
+    }
+
+    /** Short alias of set_item_routing_probability (Cache.setItemRoutingProb). */
+    void set_item_routing_prob(std::size_t cache_node, std::size_t read_class, std::size_t item,
+                               std::size_t source_node, std::size_t dest_node, const T& p) {
+        set_item_routing_probability(cache_node, read_class, item, source_node, dest_node, p);
     }
 
     // -----------------------------------------------------------------------
@@ -1096,6 +1404,8 @@ class Network {
                             lang::ImpatienceType kind = lang::ImpatienceType::RENEGING) {
         const std::size_t K = sn_.classes.size();
         if (cls == 0 || cls > K) throw InputError("set_class_patience: class index out of range");
+        if (kind == lang::ImpatienceType::RENEGING && std::isfinite(sn_.classes[cls - 1].population))
+            closed_reneging_refusal(sn_.classes[cls - 1].name, "");
         for (std::size_t ist = 0; ist < sn_.stations.size(); ++ist) {
             const std::size_t ind = sn_.station_to_node[ist];
             const lang::NodeType nt = sn_.nodes[ind - 1].nodetype;
@@ -1177,7 +1487,9 @@ class Network {
     void set_number_of_servers(std::size_t node, double n) {
         const std::size_t ist = station_of(node, "setNumberOfServers");
         if (sn_.stations[ist - 1].sched == SchedStrategy::INF) return;
-        if (!(n >= 1.0)) throw InputError("setNumberOfServers: the server count must be >= 1");
+        // ZERO IS A COUNT, as in the reference: a station that never completes a
+        // job, whose visiting closed chains `sn_zero_capacity` parks there.
+        if (!(n >= 0.0)) throw InputError("setNumberOfServers: the server count must be >= 0");
         sn_.stations[ist - 1].nservers = n;
         // getNodeTypes reads the COUNT: a queue given infinitely many servers is
         // reported as a Delay station, which is the field the analyzers partition on
@@ -1478,6 +1790,9 @@ class Network {
         nd.routing[cls - 1] = rs;
     }
 
+    /** `jobclass.completes = flag`: whether a passage through the reference station counts as a completion. */
+    void set_class_completes(std::size_t cls, bool flag) { sn_.classes[cls - 1].completes = flag; }
+
     /**
      * `node.setStateDepRouting(class, departure, branches, level, C, d)`.
      *
@@ -1639,6 +1954,16 @@ class Network {
             const CacheMissArc& mc = cache_miss_arcs_[a];
             P.set(mc.cls, mc.cls, mc.from_node, mc.to_node, one);
         }
+        // A SELF-LOOPING CLASS IS ROUTED HERE, NOT BY THE CALLER (`link.m:78-86`): any row it was given is
+        // dropped and replaced by the unit loop at its reference station. Without it the class had no route
+        // at all, so its chain had zero visits and MVA failed on a zero residence time, CTMC on an empty space.
+        for (std::size_t r = 1; r <= K; ++r) {
+            if (!sn_.classes[r - 1].self_looping) continue;
+            for (auto it = P.entries.begin(); it != P.entries.end();)
+                it = it->first.r == r ? P.entries.erase(it) : std::next(it);
+            const std::size_t ref = sn_.node_of_station(sn_.classes[r - 1].refstat);
+            P.set(r, r, ref, ref, one);
+        }
         std::map<std::pair<std::size_t, std::size_t>, std::size_t> csid;  // (i,j) -> 1-based node
         for (std::size_t i = 1; i <= I; ++i)
             for (std::size_t j = 1; j <= I; ++j) {
@@ -1759,6 +2084,9 @@ class Network {
                                 sn_.set_route(rd, rd, a, b, num_traits<T>::from_int(0));
             }
         }
+        // the per-item overrides of set_item_routing_probability, after the template; later entries win
+        for (const RetrievalRoutingEntry& e : retrieval_routing_entries_)
+            sn_.set_route(e.cls, e.cls, e.from_node, e.to_node, e.p);
 
         // A (node, class) PAIR THE CALLER NEVER ROUTED IS LEFT ON RAND, which is
         // where `addLink` leaves it in the reference: `setProbRouting` is what
@@ -1830,8 +2158,22 @@ class Network {
         // refreshChains. fj_tag's own refresh_struct() therefore skips it, which
         // is what `~isFJAugmented` buys the reference.
         api::sn_fj_nodevisits_mmt(sn_);
+        // THE STRUCT'S CONTRACT, checked on each rebuild in debug mode: see sn_contract.h. This port
+        // rebuilds the struct on every call, so every call is a rebuild.
+        if (api::sn_validate_requested()) {
+            std::vector<std::string> violations = api::sn_validate_contract(sn_);
+            if (!violations.empty()) {
+                std::string msg;
+                for (const auto& x : violations) msg += "\n  " + x;
+                std::cerr << "[LINE] Warning: The NetworkStruct of model " << sn_.name
+                          << " violates sn_contract:" << msg << std::endl;
+            }
+        }
         return sn_;
     }
+
+    /** `model.getClassSwitchingMask()`: entry (r-1, s-1) is true if some node can switch class r into s. */
+    std::vector<std::vector<bool>> get_class_switching_mask() { return get_struct().csmask; }
 
     /** The struct WITHOUT refreshing it, for a caller that is still building. */
     NetworkStruct<T>& raw_struct() { return sn_; }
@@ -2140,6 +2482,45 @@ class Network {
         return tp;
     }
 
+    /** The station block of a Place node, for the fluid setters. */
+    Station<T>& place_station(std::size_t node, const char* what) {
+        if (node == 0 || node > sn_.nodes.size())
+            throw InputError(std::string(what) + ": node index is out of range");
+        if (sn_.nodes[node - 1].nodetype != NodeType::Place)
+            throw InputError(std::string(what) + ": node '" + sn_.nodes[node - 1].name +
+                             "' is not a Place");
+        return sn_.stations[sn_.nodes[node - 1].station - 1];
+    }
+
+    /** `mode_param`, with the four fluid lists grown to the mode count (a mode added before they existed). */
+    TransitionParam<T>& fluid_mode(std::size_t node, std::size_t mode, const char* what) {
+        TransitionParam<T>& tp = mode_param(node, mode, what);
+        if (tp.fluidrate.size() < tp.nmodes) tp.fluidrate.resize(tp.nmodes);
+        if (tp.fluidguard.size() < tp.nmodes) tp.fluidguard.resize(tp.nmodes);
+        if (tp.fluidimpulse.size() < tp.nmodes) tp.fluidimpulse.resize(tp.nmodes);
+        if (tp.fluiddep.size() < tp.nmodes) tp.fluiddep.resize(tp.nmodes);
+        if (tp.fluidflowdep.size() < tp.nmodes) tp.fluidflowdep.resize(tp.nmodes);
+        return tp;
+    }
+
+    /** A fluid arc must name a Place, as `Transition.fluidPlaceIndex` checks. */
+    void fluid_place_arg(std::size_t place, const char* what) const {
+        if (place == 0 || place > sn_.nodes.size() || sn_.nodes[place - 1].nodetype != NodeType::Place)
+            throw InputError(std::string(what) + ": a fluid arc must name a Place");
+    }
+
+    /** `Transition.setRow`: replace the [node, value] entry of `place`, dropping it when the value is 0. */
+    static void set_fluid_row(std::vector<typename TransitionParam<T>::FluidArc>& a, std::size_t place,
+                              double val) {
+        for (std::size_t k = a.size(); k-- > 0;)
+            if (a[k].node == place) a.erase(a.begin() + static_cast<std::ptrdiff_t>(k));
+        if (val == 0.0) return;
+        typename TransitionParam<T>::FluidArc fa;
+        fa.node = place;
+        fa.value = val;
+        a.push_back(fa);
+    }
+
     /** Check the (mode, class, node) an arc names; a pre-arc must name a Place. */
     void arc_target(std::size_t node, std::size_t mode, std::size_t cls, std::size_t target,
                     bool must_be_place, const char* what) {
@@ -2242,6 +2623,33 @@ class Network {
                         ? 0
                         : lang::dist_to_map(tp.firingproc[m]).order();
         }
+        resolve_fluid_flow_reads();
+    }
+
+    /**
+     * The default read set of a fluid flow dependence, as refreshPetriNetNodes resolves it: the input places of the
+     * mode, the rows of its enabling matrix with a positive entry. Recomputed on every refresh, so an arc added
+     * after the setter is still read.
+     */
+    void resolve_fluid_flow_reads() {
+        for (typename std::map<std::size_t, TransitionParam<T> >::iterator it = sn_.transparam.begin();
+             it != sn_.transparam.end(); ++it) {
+            TransitionParam<T>& tp = it->second;
+            for (std::size_t m = 0; m < tp.fluidflowdep.size(); ++m) {
+                for (typename TransitionParam<T>::FluidFlowDep& fd : tp.fluidflowdep[m]) {
+                    if (fd.read_given) continue;
+                    fd.read.clear();
+                    if (m >= tp.enabling.size()) continue;
+                    const Matrix<T>& en = tp.enabling[m];
+                    for (std::size_t q = 0; q < en.rows(); ++q)
+                        for (std::size_t r = 0; r < en.cols(); ++r)
+                            if (num_traits<T>::to_double(en(q, r)) > 0.0) {
+                                fd.read.push_back(q + 1);
+                                break;
+                            }
+                }
+            }
+        }
     }
 
     /** Per-item read classes of each cache in a cache network, keyed by cache node. */
@@ -2254,6 +2662,51 @@ class Network {
             : cls(c), from_node(f), to_node(t) {}
     };
     std::vector<CacheMissArc> cache_miss_arcs_;
+
+    /** A per-item retrieval edge from `set_item_routing_probability`, injected by `link()` (link.m:213-226). */
+    struct RetrievalRoutingEntry {
+        std::size_t cls, from_node, to_node;
+        T p;
+        RetrievalRoutingEntry(std::size_t c, std::size_t f, std::size_t t, const T& q)
+            : cls(c), from_node(f), to_node(t), p(q) {}
+    };
+    std::vector<RetrievalRoutingEntry> retrieval_routing_entries_;
+
+    /** The 1-based retrieval class of `item` (1-based) of `read_class` at `cache_node`, or the reference's error. */
+    std::size_t retrieval_class_of(std::size_t cache_node, std::size_t read_class, std::size_t item) const {
+        const auto it = sn_.nodeparam.find(cache_node);
+        std::size_t rc = 0;
+        if (it != sn_.nodeparam.end() && item >= 1 && item <= it->second.retrieval_classes.size() &&
+            read_class >= 1 && read_class <= it->second.retrieval_classes[item - 1].size())
+            rc = it->second.retrieval_classes[item - 1][read_class - 1];
+        if (rc == 0)
+            throw InputError("No retrieval class defined for the given class/item; call setRetrievalSystem first.");
+        return rc;
+    }
+
+    /** The CacheParam of `cache_node`, its per-class vectors padded to the classes declared so far. */
+    CacheParam<T>& cache_param_for_class(std::size_t cache_node, std::size_t r, const char* who) {
+        auto it = sn_.nodeparam.find(cache_node);
+        if (cache_node == 0 || cache_node > sn_.nodes.size() || it == sn_.nodeparam.end() ||
+            sn_.nodes[cache_node - 1].nodetype != NodeType::Cache)
+            throw InputError(std::string(who) + ": node is not a Cache");
+        check_class(r, who);
+        CacheParam<T>& cp = it->second;
+        const std::size_t K = sn_.classes.size();
+        if (cp.pread.size() < K) cp.pread.resize(K);
+        if (cp.preadkind.size() < K) cp.preadkind.resize(K);
+        if (cp.hitclass.size() < K) cp.hitclass.resize(K, 0);
+        if (cp.missclass.size() < K) cp.missclass.resize(K, 0);
+        if (cp.classitem.size() < K) cp.classitem.resize(K, 0);
+        return cp;
+    }
+
+    /** Refuse a 1-based class index that names no declared class. */
+    void check_class(std::size_t r, const char* who) const {
+        if (r == 0 || r > sn_.classes.size())
+            throw InputError(std::string(who) + ": class index " + std::to_string(r) +
+                             " names no declared class; create the class before passing it");
+    }
 
     /** One class shared by every item, or one per item. */
     static std::vector<std::size_t> per_item_classes(const std::vector<std::size_t>& spec,
@@ -2318,15 +2771,6 @@ class Network {
         return ist;
     }
 
-    /**
-     * The fork's node record, with its variable-forking-level matrices sized on
-     * first use.
-     *
-     * They start EMPTY on every fork, so a consumer can tell a plain fork from
-     * one with overrides without inspecting entries; the first override is what
-     * allocates them, seeded from `tasks_per_link` and probability 1 on the
-     * links the model actually declares.
-     */
     /** One recorded `Fork.set*` call, replayed once the routing is installed. */
     struct ForkOverride {
         enum Kind { TASKS, DIST, PROB };
@@ -2395,6 +2839,15 @@ class Network {
         refresh_fork_scalar(sn_.nodes[ov.fork - 1], f);
     }
 
+    /**
+     * The fork's node record, with its variable-forking-level matrices sized on
+     * first use.
+     *
+     * They start EMPTY on every fork, so a consumer can tell a plain fork from
+     * one with overrides without inspecting entries; the first override is what
+     * allocates them, seeded from `tasks_per_link` and probability 1 on the
+     * links the model actually declares.
+     */
     qn::ForkParam<T>& fork_param(std::size_t fork_node) {
         if (fork_node == 0 || fork_node > sn_.nodes.size() ||
             sn_.nodes[fork_node - 1].nodetype != NodeType::Fork)

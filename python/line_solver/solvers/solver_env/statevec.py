@@ -24,6 +24,7 @@ from ...api.mam.ldqbd_mphc import ldqbd_mphc
 from ...api.sn.predicates import sn_has_load_dependence
 from ...api.sn.network_struct import NodeType
 from ...constants import SchedStrategy
+from line_solver.api.io.errors import LineInputError, LineNumericalError, LineUnsupportedError
 
 
 # ---------------------------------------------------------------------------
@@ -51,7 +52,7 @@ def ldqbd_ld(sn, cutoff=None):
     M = sn.nstations
     K = sn.nclasses
     if K != 1:
-        raise RuntimeError("LDQBD method requires a single-class model.")
+        raise LineUnsupportedError("LDQBD method requires a single-class model.", error_id='LINE:unsupported:MultiClass')
     njobs = np.asarray(sn.njobs).flatten()
     Npop = njobs[0]
     is_open = not np.isfinite(Npop)
@@ -68,10 +69,10 @@ def ldqbd_ld(sn, cutoff=None):
             n_source += 1; src_idx = i
     if is_open:
         if n_source != 1 or n_queue != 1 or M != 2:
-            raise RuntimeError("Open LDQBD method requires exactly one Source and one Queue station.")
+            raise LineUnsupportedError("Open LDQBD method requires exactly one Source and one Queue station.", error_id='LINE:unsupported:Structure')
     else:
         if n_delay != 1 or n_queue != 1 or M != 2:
-            raise RuntimeError("Closed LDQBD method requires exactly one Delay and one Queue station.")
+            raise LineUnsupportedError("Closed LDQBD method requires exactly one Delay and one Queue station.", error_id='LINE:unsupported:Structure')
 
     rates = np.asarray(sn.rates)
     nservers = np.asarray(sn.nservers).flatten()
@@ -113,12 +114,12 @@ def ldqbd_ld(sn, cutoff=None):
     if is_open:
         arr_D0, _ = _proc_d0d1(sn.proc[src_idx][0])
         if np.asarray(arr_D0).shape[0] > 1:
-            raise RuntimeError("Open LDQBD method currently supports Poisson (exponential) arrivals only.")
+            raise LineUnsupportedError("Open LDQBD method currently supports Poisson (exponential) arrivals only.", error_id='LINE:unsupported:NonExponential')
         lam = rates[src_idx, 0]
         lambda_eff = lam * rt[src_idx, queue_idx]
         rho = lambda_eff * mean_service / sf_max
         if rho >= 1:
-            raise RuntimeError("Open LDQBD method requires a stable queue (rho = %.4f >= 1)." % rho)
+            raise LineNumericalError("Open LDQBD method requires a stable queue (rho = %.4f >= 1)." % rho, error_id='LINE:numerical:Instability')
         if cutoff is not None and np.isscalar(cutoff) and np.isfinite(cutoff):
             Nlev = max(n_servers + 1, int(round(cutoff)))
         elif cutoff is not None and np.size(cutoff) >= 1 and np.isfinite(np.asarray(cutoff).flatten()[0]):
@@ -514,8 +515,8 @@ def solver_env_statevec(env, solvers, options):
         timespan = _inner_opt(solver_e, 'timespan')
         cutoff = _inner_opt(solver_e, 'cutoff')
         if timespan is None or len(timespan) < 2 or not np.isfinite(timespan[1]):
-            raise RuntimeError("The statevec analyzer requires a finite inner-solver timespan "
-                               "for stage %d, e.g. CTMC(model,'timespan',[0,T])." % e)
+            raise LineInputError("The statevec analyzer requires a finite inner-solver timespan "
+                               "for stage %d, e.g. CTMC(model, timespan=[0, T])." % e, error_id='LINE:input:Option')
         sn_e = ensemble[e].get_struct()
         backend = type(solver_e).__name__
         st = {'timespan': list(timespan)}
@@ -641,8 +642,8 @@ def solver_env_statevec(env, solvers, options):
                 if po > 0 and pi_exit_dest[h][e] is not None:
                     pex = reset_state(h, e, pi_exit_dest[h][e])
                     if pex.size != ns:
-                        raise RuntimeError("resetStateFun[%d][%d] returned a %d-element vector but stage %d "
-                                           "has %d states." % (h, e, pex.size, e, ns))
+                        raise LineInputError("resetStateFun[%d][%d] returned a %d-element vector but stage %d "
+                                           "has %d states." % (h, e, pex.size, e, ns), error_id='LINE:input:Argument')
                     acc = acc + po * pex
                     wsum += po
             if wsum > 0:

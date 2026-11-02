@@ -72,7 +72,7 @@ FJResptBulkResult<T> fj_respt_bulk(unsigned K, const T& lambda, const T& mu, uns
     const T ct = num_traits<T>::from_int(static_cast<long>(c));
     const T rho = lambda * Kt / (ct * mu);
     if (rho >= one)
-        throw NumericError("fj_respt_bulk: unstable system, rho = lambda*K/(c*mu) >= 1");
+        throw NumericError(ErrorKind{"Instability"}, "fj_respt_bulk: unstable system, rho = lambda*K/(c*mu) >= 1");
 
     if (nmax == 0) {
         const double rd = num_traits<T>::to_double(rho);

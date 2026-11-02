@@ -56,7 +56,7 @@ def verify_output(actual, expected, solver_name):
     """
     Verify that actual output matches expected output.
 
-    This function handles:
+    Handles:
     - Stochastic solvers (JMT, SSA, LDES) with tolerance for numerical values
     - Exact solvers (MVA, CTMC, etc.) with exact numerical matching
     - Whitespace and formatting variations

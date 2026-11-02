@@ -95,7 +95,7 @@ CacheMvaResult<T> cache_mva(const Matrix<T>& gamma, const std::vector<int>& m) {
             T den = zero;
             for (std::size_t k = 0; k < n; ++k) den += gamma(k, l) * (one - pi(s_l, k));
             if (den == zero)
-                throw NumericError(
+                throw NumericError(ErrorKind{"Degenerate"},
                     "cache_mva: list has zero aggregate access factor, the throughput is undefined");
             x[l] = num_traits<T>::from_int(static_cast<long>(mcur[l])) / den;
             for (std::size_t k = 0; k < n; ++k) {

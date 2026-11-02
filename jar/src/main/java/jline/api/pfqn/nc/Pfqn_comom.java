@@ -13,6 +13,8 @@ import jline.util.Maths;
 import jline.util.matrix.Matrix;
 import org.apache.commons.math3.util.FastMath;
 
+import jline.io.ErrorId;
+import jline.io.LineNumericalException;
 public final class Pfqn_comom {
     private Pfqn_comom() {}
 
@@ -395,7 +397,7 @@ public final class Pfqn_comom {
             }
 
             if (FastMath.abs(aug[col][col]) < 1e-30)
-                throw new RuntimeException("pfqn_comom: singular CoMoM system");
+                throw new LineNumericalException(ErrorId.numerical("Singular"), "pfqn_comom: singular CoMoM system");
 
             for (int row = col + 1; row < n; row++) {
                 double factor = aug[row][col] / aug[col][col];
@@ -408,7 +410,7 @@ public final class Pfqn_comom {
         double[] x = new double[n];
         for (int row = n - 1; row >= 0; row--) {
             if (FastMath.abs(aug[row][row]) < 1e-30)
-                throw new RuntimeException("pfqn_comom: singular CoMoM system");
+                throw new LineNumericalException(ErrorId.numerical("Singular"), "pfqn_comom: singular CoMoM system");
             double sum = aug[row][n];
             for (int col = row + 1; col < n; col++) {
                 sum -= aug[row][col] * x[col];

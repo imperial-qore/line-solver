@@ -36,6 +36,8 @@
  * change.
  */
 
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <vector>
 
@@ -44,6 +46,7 @@
 #include "line/lang/lang_types.h"
 #include "line/num/number.h"
 #include "line/util/error.h"
+#include "line/util/linalg.h"
 #include "line/util/lu.h"
 #include "line/util/matrix.h"
 
@@ -415,6 +418,233 @@ inline bool dph2_from_3moments(double m1, double m2, double m3, double* b_out, d
     return false;
 }
 
+/** BuTools FactorialMomsFromMoms: E[X(X-1)...(X-i+1)] from the raw moments. */
+inline std::vector<double> butools_factorial_moms(const std::vector<double>& m) {
+    const std::size_t n = m.size();
+    std::vector<double> fm(n, 0.0);
+    for (std::size_t i = 1; i <= n; ++i) {
+        // coefficients of prod_{j=0}^{i-1} (x - j), ascending in x
+        std::vector<double> c(1, 1.0);
+        for (std::size_t j = 0; j < i; ++j) {
+            std::vector<double> nc(c.size() + 1, 0.0);
+            for (std::size_t q = 0; q < c.size(); ++q) {
+                nc[q + 1] += c[q];
+                nc[q] -= static_cast<double>(j) * c[q];
+            }
+            c = nc;
+        }
+        double acc = 0.0;
+        for (std::size_t q = 1; q <= i; ++q) acc += c[q] * m[q - 1];
+        fm[i - 1] = acc;
+    }
+    return fm;
+}
+
+/** BuTools ReducedMomsFromMoms: m_i / i!. */
+inline std::vector<double> butools_reduced_moms(const std::vector<double>& m) {
+    std::vector<double> rm = m;
+    double f = 1.0;
+    for (std::size_t i = 0; i < m.size(); ++i) {
+        f /= static_cast<double>(i + 1);
+        rm[i] *= f;
+    }
+    return rm;
+}
+
+/**
+ * BuTools MEFromMoments (van de Liefvoort's "appie" construction) for a list of
+ * raw moments: the matrix-exponential pair (alpha, A) of order ceil(n/2).
+ * Throws NumericError where BuTools errors ("Insufficient matrix order!").
+ */
+inline void butools_me_from_moments(const std::vector<double>& moms, std::vector<double>& alpha_out,
+                                    std::vector<std::vector<double>>& A_out) {
+    using std::pow;
+    const std::vector<double> rmom = butools_reduced_moms(moms);
+    // ---- appie ----
+    std::size_t m = rmom.size();
+    std::vector<double> rm;
+    if (m % 2 == 0) {
+        rm.assign(rmom.begin(), rmom.begin() + static_cast<std::ptrdiff_t>(m - 1));
+        m = m / 2;
+    } else {
+        rm = rmom;
+        m = (m + 1) / 2;
+    }
+    rm.insert(rm.begin(), 1.0);
+    const std::size_t L = 2 * m;
+    std::vector<double> f(L, 0.0), y(L, 0.0);
+    f[0] = 1.0;
+    // dd: subdiagonal ones; dd*v shifts v down by one
+    auto shift = [L](const std::vector<double>& v) {
+        std::vector<double> o(L, 0.0);
+        for (std::size_t i = 1; i < L; ++i) o[i] = v[i - 1];
+        return o;
+    };
+    long n = 0;
+    std::size_t k = 0;
+    double q = 1.0;
+    std::vector<double> d(L + 1, 0.0), beta(L + 1, 0.0);
+    std::vector<std::vector<double>> alpha(L + 1, std::vector<double>(L + 1, 0.0));
+    for (std::size_t i = 0; i < L; ++i) {
+        double ro = 0.0;
+        for (std::size_t j = 0; j < L && j < rm.size(); ++j) ro += rm[j] * f[j];
+        ro *= q;
+        const long nold = n;
+        n = nold + 1;
+        const std::vector<double> yold = y;
+        if (n > 0 && ro != 0.0) {
+            if (k > 0) beta[k] = ro / pow(rm[1], d[k] + static_cast<double>(n) - 1.0);
+            k = k + 1;
+            d[k] = static_cast<double>(n);
+            n = -n;
+            q = q / ro;
+            y = shift(f);
+        } else if (n <= 0) {
+            const long j = nold + static_cast<long>(d[k]) + 1;
+            if (j >= 1 && static_cast<std::size_t>(j) <= L)
+                alpha[k][static_cast<std::size_t>(j)] = ro / pow(rm[1], static_cast<double>(j - 1));
+        }
+        const std::vector<double> sf = shift(f);
+        for (std::size_t j = 0; j < L; ++j) f[j] = sf[j] - ro * yold[j];
+    }
+    double dsum = 0.0;
+    for (std::size_t i = 1; i <= k; ++i) dsum += d[i];
+    if (static_cast<std::size_t>(dsum) != m || dsum != std::floor(dsum))
+        throw NumericError(ErrorKind{"Infeasible"}, "MEFromMoments: Insufficient matrix order!");
+    std::vector<std::vector<double>> K(m, std::vector<double>(m, 0.0));
+    K[0][0] = rm[1];
+    for (std::size_t i = 0; i + 1 < m; ++i) K[i][i + 1] = rm[1];
+    double ind = d[1];
+    for (std::size_t i = 2; i <= m; ++i) {
+        if (ind < static_cast<double>(m)) {
+            const double inc = d[i];
+            ind = ind + inc;
+            if (ind <= static_cast<double>(m)) {
+                const std::size_t row = static_cast<std::size_t>(ind) - 1;
+                const long col = static_cast<long>(ind - inc - d[i - 1] + 1.0) - 1;
+                if (col >= 0 && static_cast<std::size_t>(col) < m) K[row][static_cast<std::size_t>(col)] = beta[i - 1];
+                for (std::size_t j = 1; j <= static_cast<std::size_t>(inc); ++j) {
+                    const long c2 = static_cast<long>(ind) - static_cast<long>(j);  // ind-j+1, 0-based
+                    if (c2 >= 0 && static_cast<std::size_t>(c2) < m)
+                        K[row][static_cast<std::size_t>(c2)] = alpha[i][j];
+                }
+            }
+        }
+    }
+    // ---- alpha = e1 inv(T) U, A = inv(-inv(U) T K inv(T) U) ----
+    const std::size_t N = m;
+    Matrix<double> Tm(N, N, 0.0), U(N, N, 0.0), Km(N, N, 0.0);
+    for (std::size_t i = 0; i < N; ++i)
+        for (std::size_t j = 0; j < N; ++j) {
+            if (j <= i) Tm(i, j) = 1.0;
+            if (j >= i) U(i, j) = 1.0 / static_cast<double>(N - i);
+            Km(i, j) = K[i][j];
+        }
+    const Matrix<double> Ti = inverse(Tm), Ui = inverse(U);
+    const Matrix<double> TiU = matmul(Ti, U);
+    alpha_out.assign(N, 0.0);
+    for (std::size_t j = 0; j < N; ++j) alpha_out[j] = TiU(0, j);
+    Matrix<double> M = matmul(matmul(matmul(Ui, Tm), Km), TiU);
+    for (std::size_t i = 0; i < N; ++i)
+        for (std::size_t j = 0; j < N; ++j) M(i, j) = -M(i, j);
+    const Matrix<double> A = inverse(M);
+    A_out.assign(N, std::vector<double>(N, 0.0));
+    for (std::size_t i = 0; i < N; ++i)
+        for (std::size_t j = 0; j < N; ++j) A_out[i][j] = A(i, j);
+}
+
+/**
+ * BuTools DPH2From3Moments: MGFromMoments on the three raw moments, then
+ * CanonicalFromDPH2 (with its CheckMGRepresentation input test). Returns false
+ * wherever BuTools errors or the canonical form comes out complex, which is
+ * what the reference's try/catch turns into the Geometric fallback.
+ */
+inline bool dph2_from_3moments_butools(double m1, double m2, double m3, double alpha_out[2],
+                                       double A_out[2][2]) {
+    using std::sqrt;
+    // ---- MGFromMoments ----
+    std::vector<double> moms{m1, m2, m3};
+    std::vector<double> rfmoms = butools_reduced_moms(butools_factorial_moms(moms));
+    rfmoms.insert(rfmoms.begin(), 1.0);
+    std::vector<double> vlist(3, 0.0), tmp(4, 0.0);
+    double kf = 1.0;
+    tmp[0] = rfmoms[0];
+    for (std::size_t i = 1; i <= 3; ++i) {
+        tmp[i] = (i % 2 == 0 ? 1.0 : -1.0) * rfmoms[i];
+        kf *= static_cast<double>(i);
+        double acc = 0.0;
+        for (std::size_t j = 0; j <= i; ++j) acc += tmp[j];
+        vlist[i - 1] = kf * acc;
+    }
+    std::vector<double> beta;
+    std::vector<std::vector<double>> Cv;
+    try {
+        butools_me_from_moments(vlist, beta, Cv);
+    } catch (const Error&) {
+        return false;
+    }
+    if (beta.size() != 2) return false;
+    Matrix<double> C(2, 2, 0.0);
+    for (std::size_t i = 0; i < 2; ++i)
+        for (std::size_t j = 0; j < 2; ++j) C(i, j) = Cv[i][j];
+    Matrix<double> iC, B;
+    try {
+        iC = inverse(C);
+        Matrix<double> iCpI = iC;
+        iCpI(0, 0) += 1.0;
+        iCpI(1, 1) += 1.0;
+        B = matmul(iC, inverse(iCpI));
+    } catch (const Error&) {
+        return false;
+    }
+    for (std::size_t i = 0; i < 2; ++i) {
+        if (!std::isfinite(beta[i])) return false;
+        for (std::size_t j = 0; j < 2; ++j)
+            if (!std::isfinite(B(i, j))) return false;
+    }
+    // ---- CheckMGRepresentation (prec 1e-14) and CanonicalFromDPH2 ----
+    const double prec = 1e-14;
+    const double bsum = beta[0] + beta[1];
+    if (bsum < -prec || bsum > 1.0 + prec) return false;
+    const double tr = B(0, 0) + B(1, 1), det = B(0, 0) * B(1, 1) - B(0, 1) * B(1, 0);
+    const double disc = tr * tr / 4.0 - det;
+    if (disc < 0.0) return false;  // complex eigenvalues: the largest is not real
+    double l1 = tr / 2.0 + sqrt(disc), l2 = tr / 2.0 - sqrt(disc);
+    // EigSort: descending |lambda|, ties by real part
+    if (std::abs(l1) < std::abs(l2) || (std::abs(l1) == std::abs(l2) && l1 < l2)) std::swap(l1, l2);
+    if (l1 > 1.0 + prec) return false;
+    const double p1 = beta[0] * (1.0 - B(0, 0) - B(0, 1)) + beta[1] * (1.0 - B(1, 0) - B(1, 1));
+    double b0, b1, B00, B01, B10, B11;
+    if (l1 > 0.0 && l2 > 0.0 && l1 != l2) {
+        const double d1 = (1.0 - l1) * (1.0 - p1 - l2) / (l1 - l2);
+        const double d2 = p1 - d1;
+        b0 = d1 * (l1 - l2) / ((1.0 - l1) * (1.0 - l2));
+        b1 = (d1 + d2) / (1.0 - l2);
+        B00 = l1; B01 = 1.0 - l1; B10 = 0.0; B11 = l2;
+    } else if (l1 > 0.0 && l1 == l2) {
+        const double d2 = p1;
+        const double d1 = (1.0 - l1) * (1.0 - d2 - l1) / l1;
+        b0 = d1 * l1 / ((1.0 - l1) * (1.0 - l1));
+        b1 = d2 / (1.0 - l1);
+        B00 = l1; B01 = 1.0 - l1; B10 = 0.0; B11 = l1;
+    } else if (l1 > 0.0) {
+        const double d1 = (1.0 - l1) * (1.0 - p1 - l2) / (l1 - l2);
+        const double d2 = p1 - d1;
+        b0 = (d1 * l1 + d2 * l2) / ((1.0 - l1) * (1.0 - l2));
+        b1 = (d1 + d2) * (1.0 - l1 - l2) / ((1.0 - l1) * (1.0 - l2));
+        B00 = l1 + l2; B01 = 1.0 - l1 - l2; B10 = l1 * l2 / (l1 + l2 - 1.0); B11 = 0.0;
+    } else {
+        return false;  // the reference leaves beta, B undefined here, which errors
+    }
+    if (!std::isfinite(b0) || !std::isfinite(b1) || !std::isfinite(B00) || !std::isfinite(B01) ||
+        !std::isfinite(B10) || !std::isfinite(B11))
+        return false;
+    alpha_out[0] = b0;
+    alpha_out[1] = b1;
+    A_out[0][0] = B00; A_out[0][1] = B01; A_out[1][0] = B10; A_out[1][1] = B11;
+    return true;
+}
+
 }  // namespace detail
 
 /**
@@ -428,11 +658,10 @@ inline bool dph2_from_3moments(double m1, double m2, double m3, double* b_out, d
  * fallback keeps the exact mean with a Geometric, so the event rate of the
  * decomposition is conserved in every branch.
  *
- * The MATLAB twin reaches the same three moments through BuTools
- * (MGFromMoments then CanonicalFromDPH2), which admits the wider
- * matrix-geometric class; this port solves the acyclic DPH(2) directly, so a
- * triple that is MG(2)-feasible but not DPH(2)-feasible takes the Geometric
- * fallback here and the two-phase fit there.
+ * The two-phase fit is BuTools' DPH2From3Moments as the MATLAB twin calls it
+ * (MGFromMoments then CanonicalFromDPH2, transcribed in detail above), so the
+ * port takes the two-phase branch on exactly the triples the reference does;
+ * the Geometric fallback floor is GlobalConstants::Zero.
  */
 template <class T>
 Dmap<T> dmap_compress(const Dmap<T>& d, std::size_t max_order) {
@@ -443,23 +672,26 @@ Dmap<T> dmap_compress(const Dmap<T>& d, std::size_t max_order) {
     const double m2 = num_traits<T>::to_double(moms[1]);
     const double m3 = num_traits<T>::to_double(moms[2]);
 
-    double b = 0, p1 = 0, p2 = 0;
-    if (detail::dph2_from_3moments(m1, m2, m3, &b, &p1, &p2)) {
+    double al[2] = {0.0, 0.0}, Am[2][2] = {{0.0, 0.0}, {0.0, 0.0}};
+    if (detail::dph2_from_3moments_butools(m1, m2, m3, al, Am)) {
         Dph<T> fit;
         fit.alpha.assign(2, num_traits<T>::from_int(0));
-        fit.alpha[0] = num_traits<T>::from_double(b);
-        fit.alpha[1] = num_traits<T>::from_double(1 - b);
+        fit.alpha[0] = num_traits<T>::from_double(al[0]);
+        fit.alpha[1] = num_traits<T>::from_double(al[1]);
         fit.A = Matrix<T>(2, 2, num_traits<T>::from_int(0));
-        fit.A(0, 0) = num_traits<T>::from_double(1 - p1);
-        fit.A(0, 1) = num_traits<T>::from_double(p1);
-        fit.A(1, 1) = num_traits<T>::from_double(1 - p2);
-        Dmap<T> cand = dph_to_dmap(fit);
-        if (dmap_isfeasible(cand)) return cand;
+        for (std::size_t i = 0; i < 2; ++i)
+            for (std::size_t j = 0; j < 2; ++j) fit.A(i, j) = num_traits<T>::from_double(Am[i][j]);
+        try {
+            Dmap<T> cand = dph_to_dmap(fit);
+            if (dmap_isfeasible(cand)) return cand;
+        } catch (const Error&) {
+            // the reference's try/catch: fall through to the Geometric
+        }
     }
 
     // the moment triple is not DPH(2)-feasible: keep the rate, drop the shape
     double p = 1 / m1;
-    p = std::min(1.0, std::max(1e-12, p));
+    p = std::min(1.0, std::max(lang::GlobalConstants::Zero, p));
     Dph<T> geo;
     geo.alpha.assign(1, num_traits<T>::from_int(1));
     geo.A = Matrix<T>(1, 1, num_traits<T>::from_double(1 - p));

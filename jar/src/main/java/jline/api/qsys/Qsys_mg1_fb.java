@@ -8,6 +8,8 @@ package jline.api.qsys;
 import jline.io.Ret;
 import jline.util.matrix.Matrix;
 
+import jline.io.ErrorId;
+import jline.io.LineNumericalException;
 public final class Qsys_mg1_fb {
     private Qsys_mg1_fb() {}
 
@@ -38,7 +40,7 @@ public final class Qsys_mg1_fb {
             rhoTotal += rhoI[i];
         }
         if (rhoTotal >= 1.0) {
-            throw new IllegalStateException("System is unstable: utilization rho = " + rhoTotal + " >= 1");
+            throw new LineNumericalException(ErrorId.numerical("Instability"), "System is unstable: utilization rho = " + rhoTotal + " >= 1");
         }
 
         boolean allExp = true;

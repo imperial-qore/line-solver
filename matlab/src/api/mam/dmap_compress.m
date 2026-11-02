@@ -53,7 +53,11 @@ try
             DMAPc = cand;
         end
     end
-catch
+catch ME
+    % BuTools refuses an infeasible triple with an id-less error(); faults carry an id
+    if ~isempty(ME.identifier)
+        rethrow(ME);
+    end
     DMAPc = [];
 end
 

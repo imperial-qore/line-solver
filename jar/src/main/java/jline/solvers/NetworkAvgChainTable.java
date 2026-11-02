@@ -133,8 +133,8 @@ public class NetworkAvgChainTable extends AvgTable {
      * The message for a tget name that matches nothing in this table.
      *
      * <p>A name that matches nothing is a typo, not an empty result, and the
-     * two have to be told apart: a filter returning no rows used to print a
-     * bare header and say nothing, so a mistyped name looked exactly like a
+     * two have to be told apart: a filter returning no rows would print a
+     * bare header and say nothing, so a mistyped name would look exactly like a
      * row that legitimately had no data. Listing what IS there turns the
      * mistake into a one-line fix.</p>
      *

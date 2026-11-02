@@ -1,5 +1,7 @@
 package jline.solvers.mam.handlers;
 
+import jline.io.LineUnsupportedException;
+import jline.io.ErrorId;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -114,7 +116,7 @@ public final class Solver_mam_traffic {
                                 if (depr != null && !depr.isEmpty() && depr.size() > 1
                                         && depr.get(1).elementSum() > GlobalConstants.FineTol
                                         && depr != shared) {
-                                    throw new RuntimeException("SolverMAM: mixing a marked "
+                                    throw new LineUnsupportedException(ErrorId.unsupported("MMAP"), "SolverMAM: mixing a marked "
                                             + "(setMarkedArrival) source with independent per-class "
                                             + "arrivals at the same Source is not supported yet.");
                                 }

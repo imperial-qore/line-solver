@@ -60,6 +60,7 @@ from ..utils.phase_type import (extract_mu_phi_from_phase_type, is_mapt, is_pht,
 from ..utils.ratemult import ratemult_max_step
 from line_solver.api.sn import SchedStrategy
 from line_solver.constants import GlobalConstants
+from line_solver.api.io.errors import LineNumericalError
 
 
 class KoPenderMethod:
@@ -563,7 +564,7 @@ class KoPenderMethod:
             method='LSODA' if self.options.stiff else 'RK45',
             rtol=tol, atol=tol * 1e-3, dense_output=True, max_step=max_step)
         if not sol.success:
-            raise RuntimeError('kp: the augmented ODE failed to integrate (%s)' % sol.message)
+            raise LineNumericalError('kp: the augmented ODE failed to integrate (%s)' % sol.message, error_id='LINE:numerical:Integration')
 
         # The period average below is a quadrature, and the integrator's adaptive grid
         # is chosen for ACCURACY OF THE SOLUTION, not for quadrature: at a tight tol it

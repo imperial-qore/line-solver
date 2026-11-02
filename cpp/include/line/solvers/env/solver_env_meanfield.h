@@ -141,7 +141,7 @@ namespace meanfield_detail {
 
 /** Every kernel is seeded by Courtois, whose epsMAX is an eigenvalue modulus. */
 inline void refuse_inexact(const std::string& da) {
-    throw UnsupportedError(
+    throw UnsupportedError(ErrorKind{"Arithmetic"},
         "SolverENV compression: the '" + da +
         "' decomposition needs transcendental arithmetic, because every one of ctmc_courtois, "
         "ctmc_kms, ctmc_takahashi and ctmc_multi reports epsMAX, a subdominant eigenvalue "
@@ -254,7 +254,7 @@ EnvDecomp<T> env_ctmc_decompose(const Matrix<T>& Q, const MacroPartition& MS,
             out.epsMAX = r.epsMAX;
             out.q = qdefault;
         } else {
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Option"},
                 "SolverENV compression: unknown decomposition '" + opt.da +
                 "'; options.config.da is one of courtois, kms, takahashi, multi");
         }
@@ -417,6 +417,12 @@ EnvCompression<T> env_compress(const Environment<T>& e0, const EnvCompressOption
         "its members' station rates, and a layered model has no such rate table -- only the "
         "layers SolverLN derives from it");
 
+    if (e0.is_semi_markov())
+        throw UnsupportedError(ErrorKind{"Structure"},
+            "SolverENV compression: Compression aggregates the environment through its transition "
+            "RATES, which a semi-Markov environment (a non-Markovian or kernel transition) does "
+            "not have.");
+
     // The whole construction reads the environment as a CTMC, so a transition
     // that is not exponential cannot survive it: the macro arc would be built as
     // an Exp of the aggregated rate, and the analyzer would then integrate the
@@ -425,7 +431,7 @@ EnvCompression<T> env_compress(const Environment<T>& e0, const EnvCompressOption
         for (std::size_t b = 0; b < E; ++b) {
             if (!e0.arc(a, b).enabled) continue;
             if (e0.arc(a, b).dist.type != lang::ProcessType::EXP)
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"NonExponential"},
                     "SolverENV compression: the transition from stage " + std::to_string(a + 1) +
                     " to " + std::to_string(b + 1) +
                     " is not exponential, and the NCD decomposition reads the environment as a "
@@ -535,7 +541,7 @@ EnvCompression<T> env_compress(const Environment<T>& e0, const EnvCompressOption
             for (std::size_t a : c.MS[i])
                 for (std::size_t b : c.MS[j])
                     if (e0.arc(a, b).enabled && static_cast<bool>(e0.arc(a, b).reset) != want)
-                        throw UnsupportedError(
+                        throw UnsupportedError(ErrorKind{"Environment"},
                             "SolverENV compression: the arcs folding into the macro transition " +
                             std::to_string(i + 1) + " -> " + std::to_string(j + 1) +
                             " do not agree on whether a reset policy applies, and one macro arc "
@@ -579,6 +585,8 @@ void env_apply_macro_probabilities(Environment<T>& e, const EnvCompression<T>& c
         throw InputError(
             "SolverENV compression: the macro probabilities do not match the environment they "
             "are being applied to");
+    // No merge: keep the exact law Environment::init derived, the Courtois vector of a singleton partition is approximate
+    if (Ec == c.p.size()) return;
     e.prob_env.assign(Ec, 0.0);
     for (std::size_t i = 0; i < Ec; ++i) e.prob_env[i] = num_traits<T>::to_double(c.pmacro[i]);
     e.prob_orig = c.prob_orig;
@@ -701,7 +709,7 @@ solvers::CacheMetrics<T> aggregate_cache_meanfield(Environment<T>& e, const EnvO
     std::vector<double> tend(E, 0.0);
     for (std::size_t s = 0; s < E; ++s) {
         double t1 = o.timespan_end;
-        if (!std::isfinite(t1) || !(t1 > 0.0)) t1 = 20.0 * mam::map_mean(e.hold_time[s].map());
+        if (!std::isfinite(t1) || !(t1 > 0.0)) t1 = 20.0 * e.hold_time_mean(s);
         tend[s] = t1;
     }
 

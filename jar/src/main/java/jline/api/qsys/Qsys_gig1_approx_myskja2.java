@@ -9,14 +9,14 @@ public final class Qsys_gig1_approx_myskja2 {
 
     /**
      * G/G/1 queue approximation using Myskja's enhanced third-moment method,
-     * returning the mean response time (time in system). For ca2=1 the
+     * returning the mean response time (time in system). For ca=1 the
      * interpolation parameter theta is a 0/0 form, so the exact M/G/1 result
      * is returned instead (also the interpolation anchor of the method).
      *
      * @param lambda arrival rate
      * @param mu service rate
-     * @param ca squared coefficient of variation of inter-arrival time
-     * @param cs squared coefficient of variation of service time
+     * @param ca coefficient of variation of inter-arrival time
+     * @param cs coefficient of variation of service time
      * @param q0 lowest value of the relative third moment for a given mean and SCV
      * @param qa third relative moment E[X^3]/6/E[X]^3, X=inter-arrival time r.v.
      * @return HashMap containing W (mean response time) and rhohat
@@ -26,17 +26,17 @@ public final class Qsys_gig1_approx_myskja2 {
                                                                    double q0, double qa) {
         HashMap<String, Object> result = new HashMap<String, Object>();
 
-        if (Math.abs(ca - 1.0) < 1e-8) {
-            // M/G/1 case: exact (qsys_mg1 expects the coefficient of variation)
-            Qsys_mg1.qsys_mg1(lambda, mu, Math.sqrt(cs));
+        if (Math.abs(ca * ca - 1.0) < 1e-8) {
+            // M/G/1 case: exact (also the interpolation anchor of the method)
+            Qsys_mg1.qsys_mg1(lambda, mu, cs);
             double W = Ret.qsys.W;
             result.put("W", W);
             result.put("rhohat", Ret.qsys.rho);
             return result;
         }
 
-        double ra = (1.0 + ca) / 2.0;
-        double rs = (1.0 + cs) / 2.0;
+        double ra = (1.0 + ca * ca) / 2.0;
+        double rs = (1.0 + cs * cs) / 2.0;
         double rho = lambda / mu;
 
         double theta = (rho * (qa - ra) - (qa - ra * ra)) / (2.0 * rho * (ra - 1.0));

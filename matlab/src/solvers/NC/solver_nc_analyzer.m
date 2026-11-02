@@ -24,7 +24,7 @@ elseif strcmpi(options.method,'morrison')
     % submodels) call this analyzer directly, and without it the method would
     % fall through to the ordinary normalizing-constant path and answer a
     % product-form model under the caller's label.
-    line_error(mfilename, ['Method ''morrison'' requires a CLOSED network of exactly two stations, ' ...
+    line_error('LINE:unsupported:Topology', mfilename, ['Method ''morrison'' requires a CLOSED network of exactly two stations, ' ...
         'one infinite-server (think) station and one single-server DPS station with exponential ' ...
         'service, which this model is not.']);
 end
@@ -60,7 +60,7 @@ end
 % plain 'is' is the sample-an-ordering family for closed product-form networks;
 % no open-class form. see _kb/06-solver-catalog.md (NC section, analyzer routing)
 if strcmpi(options.method, 'is') && any(isinf(sn.njobs))
-    line_error(mfilename, 'The ''is'' importance-sampling method requires a closed queueing network. Use ''sampling'' (pfqn_mci/pfqn_ls) for open or mixed models.');
+    line_error('LINE:unsupported:OpenClass', mfilename, 'The ''is'' importance-sampling method requires a closed queueing network. Use ''sampling'' (pfqn_mci/pfqn_ls) for open or mixed models.');
 end
 
 % Maximum Entropy Method (Kouvatsos 1994): explicit request only. The
@@ -76,7 +76,7 @@ end
 
 nservers = sn.nservers;
 if max(nservers(nservers<Inf))>1 & any(isinf(sn.njobs)) & strcmpi(options.method,'exact') %#ok<AND2>
-    line_error(mfilename,'NC solver cannot provide exact solutions for open or mixed queueing networks. Remove the ''exact'' option.');
+    line_error('LINE:unsupported:OpenClass', mfilename,'NC solver cannot provide exact solutions for open or mixed queueing networks. Remove the ''exact'' option.');
 end
 
 % interpolate for non-integer closed populations

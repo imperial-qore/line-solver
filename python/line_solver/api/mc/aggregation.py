@@ -553,7 +553,33 @@ def ctmc_multi(Q: np.ndarray, MS: List[List[int]],
     # NCD degree of coupling is the induced infinity norm of the coupling
     # matrix, i.e. the largest ROW sum (see ctmc_courtois).
     eps = np.max(np.sum(B, axis=1))
-    epsMAX = 0.0
+
+    # Compute epsMAX (ctmc_multi.m): make each diagonal block stochastic by a
+    # normalization condition in the diagonal position, then take the second
+    # largest eigenvalue modulus of each block.
+    procRows = 0
+    A_norm = A.copy()
+    for i in range(nMacroStates):
+        block_size = len(MS[i])
+        for j in range(block_size):
+            row_idx = procRows + j
+            col_idx = procRows + j
+            other_cols = list(range(procRows, procRows + block_size))
+            other_cols.remove(col_idx)
+            A_norm[row_idx, col_idx] = 1 - np.sum(A_norm[row_idx, other_cols])
+        procRows += block_size
+
+    eigMS = np.zeros(nMacroStates)
+    procRows = 0
+    for i in range(nMacroStates):
+        block_size = len(MS[i])
+        block = A_norm[procRows:procRows + block_size, procRows:procRows + block_size]
+        e = np.sort(np.abs(linalg.eigvals(block)))
+        if len(e) > 1:
+            eigMS[i] = e[-2]  # second largest eigenvalue of the block
+        procRows += block_size
+
+    epsMAX = (1 - np.max(eigMS)) / 2
 
     # Compute microprobabilities
     pmicro = np.zeros(nStates)

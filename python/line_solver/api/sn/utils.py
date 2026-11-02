@@ -86,8 +86,9 @@ def sn_print(sn: NetworkStruct, file=None) -> None:
     """
     Print comprehensive information about a NetworkStruct object.
 
-    This function displays all fields, matrices, lists, and maps in a formatted
-    manner useful for debugging and inspection of network structures.
+    Displays all fields, matrices, lists, and maps in a formatted
+    manner useful for debugging and inspection of network structures. The
+    fields and their order follow MATLAB sn_print.m.
 
     Args:
         sn: Network structure to inspect
@@ -102,23 +103,121 @@ def sn_print(sn: NetworkStruct, file=None) -> None:
     def p(s):
         print(s, file=file)
 
-    def format_matrix(m, name=''):
-        """Format a matrix for compact display."""
+    def fmt_scalar(x):
+        try:
+            xf = float(x)
+        except (TypeError, ValueError):
+            return str(x)
+        if np.isfinite(xf) and xf == int(xf):
+            return str(int(round(xf)))
+        return '%g' % xf
+
+    def format_matrix(m):
+        """Format a matrix for compact display (MATLAB printMatrixCompact)."""
         if m is None:
-            return 'null'
+            return '[]'
         if isinstance(m, np.ndarray):
             if m.size == 0:
                 return '[]'
-            if m.ndim == 1:
-                items = [str(int(x)) if x == int(x) and not np.isinf(x) else str(x) for x in m]
-                return '[' + ' '.join(items) + ']'
-            else:
-                rows = []
-                for i in range(m.shape[0]):
-                    items = [str(int(x)) if x == int(x) and not np.isinf(x) else str(x) for x in m[i, :]]
-                    rows.append(' '.join(items))
-                return '[' + '; '.join(rows) + ']'
+            if m.ndim <= 1:
+                return '[' + ' '.join(fmt_scalar(x) for x in m.ravel()) + ']'
+            rows = []
+            for i in range(m.shape[0]):
+                rows.append(' '.join(fmt_scalar(x) for x in m[i, :]))
+            return '[' + '; '.join(rows) + ']'
+        if isinstance(m, (list, tuple)):
+            return format_matrix(np.asarray(m))
         return str(m)
+
+    def print_matrix(name, m):
+        """MATLAB printMatrix: [] when empty, null when all NaN."""
+        if m is None:
+            p(f'{name}: []')
+            return
+        if isinstance(m, (list, tuple)) and len(m) == 0:
+            p(f'{name}: []')
+            return
+        try:
+            arr = np.asarray(m, dtype=float)
+        except (TypeError, ValueError):
+            p(f'{name}: {m}')
+            return
+        if arr.size == 0:
+            p(f'{name}: []')
+        elif np.all(np.isnan(arr)):
+            p(f'{name}: null')
+        else:
+            p(f'{name}: {format_matrix(arr)}')
+
+    def format_value(value):
+        """MATLAB printValue for the python struct contents."""
+        if value is None:
+            return 'null'
+        if isinstance(value, (bool, np.bool_)):
+            return 'true' if value else 'false'
+        if isinstance(value, str):
+            return f'"{value}"'
+        if isinstance(value, (int, float, np.integer, np.floating)):
+            return fmt_scalar(value)
+        if isinstance(value, np.ndarray):
+            if value.size == 0:
+                return 'null'
+            if value.size > 1 or value.ndim > 1:
+                if value.dtype == object:
+                    return '[' + ', '.join(format_value(v) for v in value.ravel()) + ']'
+                return format_matrix(value)
+            return fmt_scalar(value.ravel()[0])
+        if hasattr(value, 'value') and hasattr(value, 'name') and not isinstance(value, dict):
+            return str(value.name)  # enum member
+        if isinstance(value, dict):
+            if len(value) == 0:
+                return '{}'
+            return '{' + ', '.join(f'{format_key(k)}: {format_value(v)}' for k, v in value.items()) + '}'
+        if isinstance(value, (list, tuple)):
+            if len(value) == 0:
+                return 'null'
+            if any(isinstance(v, (list, tuple)) for v in value):
+                return '{' + ', '.join(f'[{i}]: {format_value(v)}' for i, v in enumerate(value)) + '}'
+            return '[' + ', '.join(format_value(v) for v in value) + ']'
+        if callable(value):
+            return getattr(value, '__name__', 'function')
+        if hasattr(value, '__dataclass_fields__'):
+            return '{' + ', '.join(f'"{k}": {format_value(getattr(value, k))}'
+                                   for k in value.__dataclass_fields__) + '}'
+        if hasattr(value, '__dict__') and value.__dict__:
+            return '{' + ', '.join(f'"{k}": {format_value(v)}' for k, v in vars(value).items()) + '}'
+        return str(value)
+
+    def format_key(k):
+        if isinstance(k, (int, np.integer)):
+            return str(int(k))
+        if isinstance(k, tuple):
+            return '"' + ','.join(str(x) for x in k) + '"'
+        return f'"{k}"'
+
+    def print_map_if_exists(name):
+        """MATLAB printMapIfExists: a dict/list prints as a map, else as a matrix."""
+        if not hasattr(sn, name):
+            return
+        value = getattr(sn, name)
+        if value is None:
+            p(f'{name}: null')
+        elif isinstance(value, dict):
+            if len(value) == 0:
+                p(f'{name}: {{}}')
+            else:
+                p(f'{name}: ' + '{' + ', '.join(f'{format_key(k)}: {format_value(v)}' for k, v in value.items()) + '}')
+        elif isinstance(value, (list, tuple)):
+            if len(value) == 0:
+                p(f'{name}: {{}}')
+            elif len(value) == 1 and isinstance(value[0], np.ndarray):
+                p(f'{name}: {format_matrix(value[0])}')
+            else:
+                p(f'{name}: ' + '{' + ', '.join(f'{i}: {format_value(v)}' for i, v in enumerate(value)) + '}')
+        elif isinstance(value, np.ndarray) and value.dtype == object:
+            p(f'{name}: {format_value(value)}')
+        else:
+            print_matrix(name, value)
 
     # Basic integer fields
     p(f'nstations: {sn.nstations}')
@@ -128,37 +227,49 @@ def sn_print(sn: NetworkStruct, file=None) -> None:
     p(f'nclosedjobs: {sn.nclosedjobs}')
     p(f'nchains: {sn.nchains}')
 
-    # Matrix fields
-    p(f'refstat: {format_matrix(sn.refstat)}')
-    p(f'njobs: {format_matrix(sn.njobs)}')
-    p(f'nservers: {format_matrix(sn.nservers)}')
-    if sn.connmatrix is not None:
-        p(f'connmatrix: {format_matrix(sn.connmatrix)}')
-    p(f'scv: {format_matrix(sn.scv)}')
-
-    # Mapping arrays
-    p(f'nodeToStateful: {format_matrix(sn.nodeToStateful)}')
-    p(f'nodeToStation: {format_matrix(sn.nodeToStation)}')
-    p(f'stationToNode: {format_matrix(sn.stationToNode)}')
-    p(f'stationToStateful: {format_matrix(sn.stationToStateful)}')
-    p(f'statefulToStation: {format_matrix(sn.statefulToStation)}')
-    p(f'statefulToNode: {format_matrix(sn.statefulToNode)}')
-
-    # Rate fields
-    p(f'rates: {format_matrix(sn.rates)}')
-    if sn.classprio is not None:
-        p(f'classprio: {format_matrix(sn.classprio)}')
-    if sn.phases is not None:
-        p(f'phases: {format_matrix(sn.phases)}')
+    # Matrix fields (MATLAB order)
+    print_matrix('refstat', sn.refstat)
+    print_matrix('njobs', sn.njobs)
+    print_matrix('nservers', sn.nservers)
+    print_matrix('connmatrix', sn.connmatrix)
+    print_matrix('scv', sn.scv)
+    print_matrix('isstation', sn.isstation)
+    print_matrix('isstateful', sn.isstateful)
+    print_matrix('isstatedep', sn.isstatedep)
+    print_matrix('nodeToStateful', sn.nodeToStateful)
+    print_matrix('nodeToStation', sn.nodeToStation)
+    print_matrix('stationToNode', sn.stationToNode)
+    print_matrix('stationToStateful', sn.stationToStateful)
+    print_matrix('statefulToStation', sn.statefulToStation)
+    print_matrix('statefulToNode', sn.statefulToNode)
+    print_matrix('rates', sn.rates)
+    print_matrix('classprio', sn.classprio)
+    print_matrix('phases', sn.phases)
+    print_matrix('phasessz', sn.phasessz)
+    print_matrix('phaseshift', sn.phaseshift)
+    print_matrix('schedparam', sn.schedparam)
+    print_matrix('chains', sn.chains)
+    print_matrix('rt', sn.rt)
+    print_matrix('nvars', sn.nvars)
+    print_matrix('rtnodes', sn.rtnodes)
+    print_matrix('csmask', sn.csmask)
+    print_matrix('isslc', sn.isslc)
+    print_matrix('cap', sn.cap)
+    print_matrix('classcap', sn.classcap)
+    print_matrix('refclass', sn.refclass)
+    print_matrix('lldscaling', sn.lldscaling)
+    print_matrix('fj', sn.fj)
 
     # Node type list
-    if sn.nodetype is not None:
+    if sn.nodetype is None or len(sn.nodetype) == 0:
+        p('nodetype: []')
+    else:
         nodetype_names = [NodeType.toText(nt) for nt in sn.nodetype]
         p(f'nodetype: [{", ".join(nodetype_names)}]')
 
     # Class names
     if sn.classnames is not None:
-        if isinstance(sn.classnames, list):
+        if isinstance(sn.classnames, (list, tuple)):
             classnames_str = ', '.join(f'"{n}"' for n in sn.classnames)
             p(f'classnames: [{classnames_str}]')
         else:
@@ -166,42 +277,18 @@ def sn_print(sn: NetworkStruct, file=None) -> None:
 
     # Node names
     if sn.nodenames is not None:
-        if isinstance(sn.nodenames, list):
+        if isinstance(sn.nodenames, (list, tuple)):
             nodenames_str = ', '.join(f'"{n}"' for n in sn.nodenames)
             p(f'nodenames: [{nodenames_str}]')
+        else:
+            p(f'nodenames: ["{sn.nodenames}"]')
 
-    # Routing tables
-    if sn.rt is not None:
-        p(f'rt: {format_matrix(sn.rt)}')
-    if sn.rtnodes is not None:
-        p(f'rtnodes: {format_matrix(sn.rtnodes)}')
-
-    # Visit ratios
-    if sn.visits:
-        p('visits: {')
-        for chain_id, visits in sn.visits.items():
-            p(f'  {chain_id}: {format_matrix(visits)}')
-        p('}')
-
-    # Node visits
-    if sn.nodevisits:
-        p('nodevisits: {')
-        for chain_id, nodevisits in sn.nodevisits.items():
-            p(f'  {chain_id}: {format_matrix(nodevisits)}')
-        p('}')
-
-    # Chain info
-    if sn.inchain:
-        p('inchain: {')
-        for chain_id, classes in sn.inchain.items():
-            if isinstance(classes, np.ndarray):
-                classes_str = ', '.join(str(int(c)) for c in classes.flatten())
-            elif isinstance(classes, list):
-                classes_str = ', '.join(str(c) for c in classes)
-            else:
-                classes_str = str(classes)
-            p(f'  {chain_id}: [{classes_str}]')
-        p('}')
+    # Map-like fields (MATLAB printMapIfExists order)
+    for name in ('rtorig', 'state', 'stateprior', 'space', 'routing', 'procid',
+                 'mu', 'phi', 'proc', 'pie', 'sched', 'inchain', 'visits',
+                 'nodevisits', 'droprule', 'nodeparam', 'sync', 'gsync',
+                 'cdscaling', 'jdscaling'):
+        print_map_if_exists(name)
 
 
 def sn_print_routing_matrix(
@@ -212,7 +299,7 @@ def sn_print_routing_matrix(
     """
     Print the routing matrix of the network.
 
-    This function displays the routing probabilities between nodes and classes
+    Displays the routing probabilities between nodes and classes
     in a human-readable format.
 
     Args:
@@ -269,93 +356,109 @@ def sn_print_routing_matrix(
                                     print(f'{node_names[i]} [{classnames[r]}] => {node_names[j]} [{classnames[s]}] : Pr={pr_str}', file=file)
 
 
+def _set_nested(container, ist, r, value, nstations, nclasses):
+    """Store value at [ist][r] of a station -> class container (dict or list)."""
+    if container is None:
+        container = {}
+    if isinstance(container, dict):
+        if ist not in container or container[ist] is None:
+            container[ist] = {}
+        container[ist][r] = value
+    else:
+        while len(container) <= ist:
+            container.append([None] * nclasses)
+        if container[ist] is None:
+            container[ist] = [None] * nclasses
+        while len(container[ist]) <= r:
+            container[ist].append(None)
+        container[ist][r] = value
+    return container
+
+
 def sn_refresh_process_fields(
     sn: NetworkStruct,
     station_idx: int,
     class_idx: int
 ) -> NetworkStruct:
     """
-    Refresh process fields based on rate and SCV values.
+    Refresh the process fields of a (station, class) pair from its rate and SCV.
 
-    Updates mu, phi, proc, pie, phases based on current rate and SCV values.
-    - SCV = 1.0: Exponential (1 phase)
-    - SCV < 1.0: Erlang approximation
-    - SCV > 1.0: Hyperexponential(2) approximation
+    Rebuilds the service process of the pair as a MAP matching the mean 1/rate
+    and the SCV: Exponential (SCV = 1), Erlang with ceil(1/SCV) phases
+    (SCV < 1) or the two-phase hyperexponential of map_hyperexp (SCV > 1,
+    falling back to Exponential when the fit is infeasible), and updates proc,
+    procid, phases, phasessz, phaseshift, mu, phi and pie accordingly.
 
     Args:
-        sn: Network structure (modified in place)
+        sn: NetworkStruct object
         station_idx: Station index (0-based)
         class_idx: Class index (0-based)
 
     Returns:
-        Modified network structure
+        Modified NetworkStruct
 
     References:
         MATLAB: matlab/src/api/sn/sn_refresh_process_fields.m
     """
+    from ..mam import map_exponential, map_erlang, map_hyperexp, map_pie
+    from ...constants import ProcessType
+
     if sn.rates is None or station_idx >= sn.rates.shape[0] or class_idx >= sn.rates.shape[1]:
         return sn
 
     rate = sn.rates[station_idx, class_idx]
     scv = sn.scv[station_idx, class_idx] if sn.scv is not None else 1.0
 
-    # Skip if rate is invalid
     if np.isnan(rate) or rate <= 0 or np.isinf(rate):
         return sn
 
     mean = 1.0 / rate
 
-    # Determine number of phases and create MAP representation
     if np.isnan(scv) or abs(scv - 1.0) < 1e-10:
         # Exponential
+        MAP = map_exponential(mean)
         n_phases = 1
-        D0 = np.array([[-rate]])
-        D1 = np.array([[rate]])
+        proc_type = ProcessType.EXP
     elif scv < 1.0:
         # Erlang: k = ceil(1/scv)
         k = max(1, int(np.ceil(1.0 / scv)))
+        MAP = map_erlang(mean, k)
         n_phases = k
-        # Erlang-k phase rate
-        phase_rate = k * rate
-        D0 = np.zeros((k, k))
-        for i in range(k - 1):
-            D0[i, i] = -phase_rate
-            D0[i, i + 1] = phase_rate
-        D0[k - 1, k - 1] = -phase_rate
-        D1 = np.zeros((k, k))
-        D1[k - 1, 0] = phase_rate
+        proc_type = ProcessType.ERLANG
     else:
         # Hyperexponential (scv > 1)
-        n_phases = 2
-        # Fit H2 to match mean and scv
-        cv2 = scv
-        if cv2 <= 1:
-            cv2 = 1.01
+        MAP = map_hyperexp(mean, scv)
+        if MAP is not None:
+            n_phases = 2
+            proc_type = ProcessType.HYPEREXP
+        else:
+            # Fallback to exponential
+            MAP = map_exponential(mean)
+            n_phases = 1
+            proc_type = ProcessType.EXP
 
-        # Two-moment matching for H2
-        # Using balanced means approach
-        p = 0.5 * (1 + np.sqrt((cv2 - 1) / (cv2 + 1)))
-        p = min(max(p, 0.01), 0.99)
+    D0 = np.asarray(MAP[0], dtype=float)
+    D1 = np.asarray(MAP[1], dtype=float)
 
-        mu1 = 2 * p / mean
-        mu2 = 2 * (1 - p) / mean
+    # Update proc (MAP representation)
+    sn.proc = _set_nested(sn.proc, station_idx, class_idx, [D0, D1], sn.nstations, sn.nclasses)
 
-        D0 = np.array([[-mu1, 0], [0, -mu2]])
-        D1 = np.array([[mu1, 0], [0, mu2]])
+    # Update procid
+    if sn.procid is None:
+        sn.procid = np.empty((sn.nstations, sn.nclasses), dtype=object)
+    sn.procid[station_idx, class_idx] = proc_type
 
     # Update phases
     if sn.phases is None:
         sn.phases = np.ones((sn.nstations, sn.nclasses))
-    if station_idx < sn.phases.shape[0] and class_idx < sn.phases.shape[1]:
-        sn.phases[station_idx, class_idx] = n_phases
+    sn.phases[station_idx, class_idx] = n_phases
 
     # Update phasessz (integer dtype: state-space slicing indexes with these)
     if sn.phasessz is None:
         sn.phasessz = np.ones((sn.nstations, sn.nclasses), dtype=int)
     elif not np.issubdtype(sn.phasessz.dtype, np.integer):
         sn.phasessz = sn.phasessz.astype(int)
-    if station_idx < sn.phasessz.shape[0] and class_idx < sn.phasessz.shape[1]:
-        sn.phasessz[station_idx, class_idx] = max(int(n_phases), 1)
+    sn.phasessz[station_idx, class_idx] = max(int(n_phases), 1)
 
     # Recompute phaseshift for this station
     if sn.phaseshift is None:
@@ -365,39 +468,26 @@ def sn_refresh_process_fields(
     cum_sum = 0
     sn.phaseshift[station_idx, 0] = 0
     for c in range(sn.nclasses):
-        if sn.phasessz is not None:
-            cum_sum += sn.phasessz[station_idx, c]
+        cum_sum += sn.phasessz[station_idx, c]
         if c + 1 < sn.phaseshift.shape[1]:
             sn.phaseshift[station_idx, c + 1] = cum_sum
 
     # Update mu (rates from -diag(D0))
-    if sn.mu is None:
-        sn.mu = {}
     mu_vec = -np.diag(D0)
-    sn.mu[(station_idx, class_idx)] = mu_vec
+    sn.mu = _set_nested(sn.mu, station_idx, class_idx, mu_vec, sn.nstations, sn.nclasses)
 
     # Update phi (completion probabilities)
-    if sn.phi is None:
-        sn.phi = {}
     phi_vec = np.zeros(n_phases)
     for i in range(n_phases):
         d1_row_sum = np.sum(D1[i, :])
         d0_diag = -D0[i, i]
         if d0_diag != 0:
             phi_vec[i] = d1_row_sum / d0_diag
-    sn.phi[(station_idx, class_idx)] = phi_vec
+    sn.phi = _set_nested(sn.phi, station_idx, class_idx, phi_vec, sn.nstations, sn.nclasses)
 
-    # Update pie (initial phase distribution)
-    if sn.pie is None:
-        sn.pie = {}
-    pie_vec = np.zeros(n_phases)
-    pie_vec[0] = 1.0  # Start in first phase
-    sn.pie[(station_idx, class_idx)] = pie_vec
-
-    # Update proc (MAP representation)
-    if sn.proc is None:
-        sn.proc = {}
-    sn.proc[(station_idx, class_idx)] = [D0, D1]
+    # Update pie (initial phase distribution of the MAP)
+    pie_vec = np.asarray(map_pie(D0, D1), dtype=float).ravel()
+    sn.pie = _set_nested(sn.pie, station_idx, class_idx, pie_vec, sn.nstations, sn.nclasses)
 
     return sn
 
@@ -406,7 +496,7 @@ def sn_rtnodes_to_rtorig(sn: NetworkStruct) -> Tuple[Dict, np.ndarray]:
     """
     Convert node routing matrix to the original routing matrix format.
 
-    This function converts the node-level routing matrix to the original
+    Converts the node-level routing matrix to the original
     routing matrix format, excluding class-switching nodes.
 
     Args:

@@ -334,12 +334,22 @@ def qbd_pi(B0: np.ndarray, B1: np.ndarray, R: np.ndarray,
     R = np.asarray(R, dtype=float)
 
     m = R.shape[0]
+    if boundary is not None:
+        boundary = np.asarray(boundary, dtype=float).copy()
 
     # Check if continuous time
     B1_diag = np.diag(B1)
     if np.min(B1_diag) < 0 or rap_comp:
         lamb = -np.min(B1_diag)
-        B1 = B1 / lamb + np.eye(m)
+        if boundary is not None:
+            # QBD_pi.m: uniformize by the largest rate of the boundary levels as well.
+            mb = B1.shape[0]
+            lamb = max(lamb, np.max(-np.diag(boundary[mb:, :])))
+            boundary = boundary / lamb
+            boundary[mb:, :] = boundary[mb:, :] + np.eye(m)
+            B1 = B1 / lamb + np.eye(mb)
+        else:
+            B1 = B1 / lamb + np.eye(m)
         B0 = B0 / lamb
 
     # Check spectral radius of R. Positive recurrence is sp(R) < 1. For a
@@ -352,6 +362,27 @@ def qbd_pi(B0: np.ndarray, B1: np.ndarray, R: np.ndarray,
     temp = la.inv(np.eye(m) - R)
     if np.max(np.abs(np.linalg.eigvals(R))) >= 1.0:
         raise ValueError("The spectral radius of R is not below 1: QBD is not positive recurrent")
+
+    if boundary is not None:
+        # General boundary (QBD_pi.m 'Boundary'): level 0 has mb states, B1 is its mb x mb block, B0 the m x mb
+        # block from level 1 down, and boundary = [B_up; A1 + R*A0] the (mb+m) x m blocks into level 1.
+        # The loop bound is QBD_pi.m's own numit < MaxNumComp in this branch.
+        mb = B1.shape[0]
+        pi01 = stat(np.hstack([np.vstack([B1, B0]), boundary]))
+        pi01 = pi01 / (np.sum(pi01[:mb]) + float(pi01[mb:] @ temp @ np.ones(m)))
+        comps = [pi01[mb:]]
+        pi0b = pi01[:mb]
+        sumpi = np.sum(pi0b) + np.sum(comps[0])
+        numit = 1
+        while sumpi < 1 - 1e-10 and numit < max_num_comp:
+            comps.append(comps[-1] @ R)
+            numit += 1
+            sumpi += np.sum(comps[-1])
+            if verbose > 0 and numit % verbose == 0:
+                print(f"Accumulated mass after {numit} iterations: {sumpi}")
+        if numit + 1 == 1 + max_num_comp:
+            warnings.warn(f"Maximum Number of Components {numit} reached")
+        return np.concatenate([pi0b] + comps)
 
     # Compute pi_0
     pi0 = stat(B1 + R @ B0)
@@ -377,6 +408,317 @@ def qbd_pi(B0: np.ndarray, B1: np.ndarray, R: np.ndarray,
 
     # Concatenate all components
     return np.concatenate(pi_components)
+
+
+def _qbd_parse_para(A0: np.ndarray, A1: np.ndarray, A2: np.ndarray) -> None:
+    """Input checks of QBD_ParsePara.m for a (uniformized) discrete-time QBD."""
+    for nm, X in (('A0', A0), ('A1', A1), ('A2', A2)):
+        if not np.isrealobj(X):
+            raise ValueError(f"{nm} has to be a real matrix")
+        if X.ndim != 2 or X.shape[0] != X.shape[1]:
+            raise ValueError(f"{nm} is not a square matrix")
+    if A0.shape[0] != A1.shape[0]:
+        raise ValueError("The matrices A0 and A1 do not have the same dimension")
+    if A0.shape[0] != A2.shape[0]:
+        raise ValueError("The matrices A0 and A2 do not have the same dimension")
+    for nm, X in (('A0', A0), ('A1', A1), ('A2', A2)):
+        if np.min(X) < -1e-14:
+            raise ValueError(f"The matrix {nm} contains negative data")
+    if np.max(np.sum(A0 + A1 + A2, axis=1)) > 1 + 1e-14:
+        raise ValueError("The matrix A0+A1+A2 has to be (sub)stochastic")
+
+
+def _qbd_rap_parse_para(A0: np.ndarray, A1: np.ndarray, A2: np.ndarray) -> None:
+    """Input checks of QBD_RAP_ParsePara.m for a continuous-time QBD with RAP components."""
+    for nm, X in (('A0', A0), ('A1', A1), ('A2', A2)):
+        if not np.isrealobj(X):
+            raise ValueError(f"{nm} has to be a real matrix")
+        if X.ndim != 2 or X.shape[0] != X.shape[1]:
+            raise ValueError(f"{nm} is not a square matrix")
+    if A0.shape[0] != A1.shape[0]:
+        raise ValueError("The matrices A0 and A1 do not have the same dimension")
+    if A0.shape[0] != A2.shape[0]:
+        raise ValueError("The matrices A0 and A2 do not have the same dimension")
+    rs = np.sum(A0 + A1 + A2, axis=1)
+    if np.max(rs) > 1e-14 or np.min(rs) < -1e-14:
+        raise ValueError("The matrix A0+A1+A2 must have zero row sum")
+    if np.max(np.real(la.eigvals(A1))) > -1e-14:
+        raise ValueError("The dominant eigenvalue of the matrix A1 must have negative real part")
+    ev = np.max(np.real(la.eigvals(A0 + A1 + A2)))
+    if ev > 1e-14 or ev < -1e-14:
+        raise ValueError("The dominant eigenvalue of the matrix A0+A1+A2 must have zero real part")
+
+
+def _qbd_prepare(A0, A1, A2, rap_comp):
+    """The common prologue of QBD_FI/IS/NI.m: uniformize a continuous-time QBD and check the blocks.
+
+    Returns (A0, A1, A2, continues, lamb).
+    """
+    A0 = np.asarray(A0, dtype=float).copy()
+    A1 = np.asarray(A1, dtype=float).copy()
+    A2 = np.asarray(A2, dtype=float).copy()
+    m = A1.shape[0]
+    continues = False
+    lamb = 1.0
+    if not rap_comp:
+        if np.sum(np.diag(A1) < 0):
+            continues = True
+            lamb = np.max(-np.diag(A1))
+            A0, A1, A2 = A0 / lamb, A1 / lamb + np.eye(m), A2 / lamb
+        _qbd_parse_para(A0, A1, A2)
+    else:
+        _qbd_rap_parse_para(A0, A1, A2)
+        continues = True
+        lamb = np.max(-np.diag(A1))
+        A0, A1, A2 = A0 / lamb, A1 / lamb + np.eye(m), A2 / lamb
+    return A0, A1, A2, continues, lamb
+
+
+def _qbd_eg_result(eg, continues, lamb, m):
+    """QBD_EG's explicit solution; U rescaled to the original time scale as qbd_cr/qbd_lr do (the .m files skip that)."""
+    U = eg['U']
+    if continues and U is not None:
+        U = lamb * (U - np.eye(m))
+    return {'G': eg['G'], 'R': eg['R'], 'U': U}
+
+
+def _qbd_finish(G, A0, A1, A2, continues, lamb, verbose):
+    """R and U from G, with the residual report of the .m files."""
+    m = A1.shape[0]
+    if verbose:
+        print(f"Final Residual Error for G: {la.norm(G - A0 - (A1 + A2 @ G) @ G, np.inf)}")
+    R = A2 @ la.inv(np.eye(m) - (A1 + A2 @ G))
+    if verbose:
+        print(f"Final Residual Error for R: {la.norm(R - A2 - R @ (A1 + R @ A0), np.inf)}")
+    U = A1 + R @ A0
+    if verbose:
+        print(f"Final Residual Error for U: {la.norm(U - A1 - A2 @ la.inv(np.eye(m) - U) @ A0, np.inf)}")
+    if continues:
+        U = lamb * (U - np.eye(m))
+    return {'G': G, 'R': R, 'U': U}
+
+
+def qbd_fi(A0: np.ndarray, A1: np.ndarray, A2: np.ndarray, mode: str = 'U-Based',
+           max_num_it: int = 10000, verbose: int = 0, start_value: Optional[np.ndarray] = None,
+           rap_comp: bool = False) -> Dict[str, np.ndarray]:
+    """
+    QBD_FI: Functional Iterations for QBD Markov chains [Neuts]. Port of QBD_FI.m.
+
+    A0, A1, A2 are the down, local and up blocks (discrete or continuous time). Modes: 'Traditional', 'Natural',
+    'U-Based' (default) and their 'Shift' variants ('ShiftTraditional', 'ShiftNatural', 'ShiftU-Based').
+    start_value is the initial G (zeros by default); verbose prints the check every verbose iterations.
+
+    Returns:
+        Dictionary with 'G', 'R', 'U' matrices
+    """
+    if mode not in ('Traditional', 'Natural', 'U-Based', 'ShiftTraditional', 'ShiftNatural', 'ShiftU-Based'):
+        raise ValueError(f"Mode '{mode}' is not supported by QBD_FI")
+    A0, A1, A2, continues, lamb = _qbd_prepare(A0, A1, A2, rap_comp)
+    m = A1.shape[0]
+    eg = qbd_eg(A0, A1, A2, verbose == 1)
+    if eg.get('G') is not None:
+        return _qbd_eg_result(eg, continues, lamb, m)
+
+    numit = 0
+    check = 1.0
+    G = np.zeros((m, m)) if start_value is None else np.asarray(start_value, dtype=float).copy()
+    shift = 'Shift' in mode
+    if shift:
+        theta = stat(A0 + A1 + A2)
+        drift = theta @ np.sum(A0, axis=1) - theta @ np.sum(A2, axis=1)
+        if drift < 0:  # transient: use the dual chain
+            A2old = A2.copy()
+            A2 = A2 - np.outer(np.ones(m), theta @ A2)
+            A1 = A1 + np.outer(np.ones(m), theta @ A0)
+        else:
+            uT = np.ones((1, m)) / m
+            A0old = A0.copy()
+            A0 = A0 - np.sum(A0, axis=1, keepdims=True) @ uT
+            A1 = A1 + np.sum(A2, axis=1, keepdims=True) @ uT
+
+    if 'Natural' in mode:
+        step = lambda G: (A2 @ G + A1) @ G + A0
+    elif 'Traditional' in mode:
+        invA1 = la.inv(np.eye(m) - A1)
+        step = lambda G: invA1 @ (A0 + A2 @ G @ G)
+    else:
+        step = lambda G: la.solve(np.eye(m) - A1 - A2 @ G, A0)
+    while check > 1e-14 and numit < max_num_it:
+        Gold = G
+        G = step(G)
+        check = la.norm(G - Gold, np.inf)
+        numit += 1
+        if verbose > 0 and numit % verbose == 0:
+            print(f"Check after {numit} iterations: {check}")
+    if numit == max_num_it:
+        warnings.warn(f"Maximum Number of Iterations {numit} reached")
+
+    if shift:
+        if drift < 0:
+            A1 = A1 - np.outer(np.ones(m), theta @ A0)
+            A2 = A2old
+        else:
+            G = G + np.ones((m, 1)) @ uT
+            A1 = A1 - np.sum(A2, axis=1, keepdims=True) @ uT
+            A0 = A0old
+    return _qbd_finish(G, A0, A1, A2, continues, lamb, verbose > 0)
+
+
+def qbd_is(A0: np.ndarray, A1: np.ndarray, A2: np.ndarray, mode: str = 'Schur', verbose: int = 0,
+           max_num_it: int = 50, rap_comp: bool = False) -> Dict[str, np.ndarray]:
+    """
+    QBD_IS: Invariant Subspace method for QBD Markov chains [Akar, Sohraby]. Port of QBD_IS.m.
+
+    The matrix polynomial is mapped by a Cayley transform and G is read off the invariant subspace of its
+    companion matrix for the left half plane: by an ordered real Schur form ('Schur', default) or by the matrix
+    sign function iteration ('MSignStandard', 'MSignBalzer').
+
+    Returns:
+        Dictionary with 'G', 'R', 'U' matrices
+    """
+    if mode not in ('MSignStandard', 'MSignBalzer', 'Schur'):
+        raise ValueError(f"Mode '{mode}' is not supported by QBD_IS")
+    A0, A1, A2, continues, lamb = _qbd_prepare(A0, A1, A2, rap_comp)
+    m = A1.shape[0]
+    eg = qbd_eg(A0, A1, A2, verbose == 1)
+    if eg.get('G') is not None:
+        return _qbd_eg_result(eg, continues, lamb, m)
+
+    epsilon = 1e-12
+    f = 2
+    theta = stat(A0 + A1 + A2)
+    drift = theta @ np.sum(A0, axis=1) - theta @ np.sum(A2, axis=1)
+    F = [-A0, np.eye(m) - A1, -A2]
+    H = [np.zeros((m, m)) for _ in range(f + 1)]
+    for i in range(f + 1):
+        con1 = np.array([1.0])
+        con2 = np.array([1.0])
+        for _ in range(f - i):
+            con1 = np.convolve(con1, [1.0, -1.0])
+        for _ in range(i):
+            con2 = np.convolve(con2, [1.0, 1.0])
+        contrib = np.convolve(con1, con2)
+        for j in range(f + 1):
+            H[j] = H[j] + contrib[j] * F[i]
+    H[f] = la.inv(H[f])
+    hatH = [H[f] @ H[i] for i in range(f)]
+
+    y = np.concatenate([np.ones(m), np.zeros(m * (f - 1))])
+    rhs = np.concatenate([np.zeros(m), [1.0]])
+    x0T = la.lstsq(np.hstack([hatH[0], np.ones((m, 1))]).T, rhs)[0]  # x0T = [0 1] / [hatH{1} 1], least squares as mrdivide
+    xT = np.zeros(m * f)
+    for i in range(1, f):
+        xT[(i - 1) * m:i * m] = x0T @ hatH[i]
+    xT[(f - 1) * m:f * m] = x0T
+
+    Zold = np.zeros((m * f, m * f))
+    for i in range(1, f):
+        Zold[(i - 1) * m:i * m, i * m:(i + 1) * m] = np.eye(m)
+    for i in range(f):
+        Zold[m * (f - 1):m * f, i * m:(i + 1) * m] = -hatH[i]
+    y = y / (xT @ y)
+    Zold = Zold - np.sign(drift) * np.outer(y, xT)
+
+    if mode != 'Schur':
+        numit = 0
+        check = 1.0
+        while check > epsilon and numit < max_num_it:
+            numit += 1
+            if mode == 'MSignStandard':
+                determ = 0.5
+            else:
+                determ = min(1.0 / (1 + abs(la.det(Zold)) ** (1.0 / (m * f))), 1 - 1e-3)
+            Znew = determ * Zold + (1 - determ) * la.inv(Zold)
+            check = la.norm(Znew - Zold, 1) / la.norm(Zold, 1)
+            if verbose == 1:
+                print(f"Check after {numit} iterations: {check}")
+            Zold = Znew
+        if numit == max_num_it and check > epsilon:
+            warnings.warn(f"Maximum Number of Iterations {numit} reached: T may not have m columns")
+        T = la.orth(Znew - np.eye(m * f))
+    else:
+        _, T, _ = la.schur(Zold, output='real', sort='lhp')
+        T = T[:, :m]
+
+    G = (T[:m, :] + T[m:2 * m, :]) @ la.inv(T[:m, :] - T[m:2 * m, :])
+    G = np.real(G)
+    return _qbd_finish(G, A0, A1, A2, continues, lamb, verbose == 1)
+
+
+def _qbd_ni_sylvest(A: np.ndarray, B: np.ndarray, C: np.ndarray, D: np.ndarray) -> np.ndarray:
+    """Solve A*X*B + C*X = D, port of QBD_NI_Sylvest.m.
+
+    The reference reduces (A, C) by hess(A,C) to Hessenberg-triangular form; the complex QZ form used here is a
+    special case of that reduction (both triangular), so the column recursion is unchanged.
+    """
+    LBAR, NBAR, Q, Z = la.qz(A, C, output='complex')  # A = Q*LBAR*Z', C = Q*NBAR*Z'
+    T, U = la.schur(B, output='complex')
+    F = Q.conj().T @ D @ U
+    n = F.shape[1]
+    Y = np.zeros((A.shape[0], n), dtype=complex)
+    for k in range(n):
+        temp = F[:, k] - LBAR @ (Y[:, :k] @ T[:k, k])
+        Y[:, k] = la.solve(NBAR + T[k, k] * LBAR, temp)
+    return np.real(Z @ Y @ U.conj().T)
+
+
+def qbd_ni(A0: np.ndarray, A1: np.ndarray, A2: np.ndarray, mode: str = 'Sylvest', max_num_it: int = 50,
+           verbose: int = 0, rap_comp: bool = False) -> Dict[str, np.ndarray]:
+    """
+    QBD_NI: Newton Iteration for QBD Markov chains. Port of QBD_NI.m.
+
+    Newton's method on R = A2 + R*A1 + R^2*A0 from R = 0. Each step solves a Sylvester equation, by a
+    Hessenberg/Schur method ('Sylvest', default), by its Kronecker (direct sum) form ('DirectSum'), or replaces
+    it by a cheaper estimate ('Estimat').
+
+    Returns:
+        Dictionary with 'G', 'R', 'U' matrices
+    """
+    if mode not in ('Sylvest', 'Estimat', 'DirectSum'):
+        raise ValueError(f"Mode '{mode}' is not supported by QBD_NI")
+    A0, A1, A2, continues, lamb = _qbd_prepare(A0, A1, A2, rap_comp)
+    m = A1.shape[0]
+    eg = qbd_eg(A0, A1, A2, verbose == 1)
+    if eg.get('G') is not None:
+        return _qbd_eg_result(eg, continues, lamb, m)
+
+    R = np.zeros((m, m))
+    check = 1.0
+    numit = 0
+    I = np.eye(m)
+    while check > 1e-12 and numit < max_num_it:
+        numit += 1
+        if numit == 1:
+            Yk = A2 @ la.inv(I - A1)
+        elif mode == 'Estimat':
+            FRk = A2 + R @ (A1 - I + R @ A0)
+            Zk = FRk @ la.inv(I - A1)
+            Yk = FRk + Zk @ A1 + (R @ Zk + Zk @ R) @ A0
+        else:
+            D = -(A2 + R @ (A1 - I + R @ A0))
+            C = A1 + R @ A0 - I
+            if mode == 'Sylvest':
+                Yk = _qbd_ni_sylvest(A0.T, R.T, C.T, D.T).T
+            else:
+                Yk = la.solve(np.kron(A0.T, R) + np.kron(C.T, I), D.reshape(-1, order='F'))
+                Yk = Yk.reshape((m, m), order='F')
+        R = R + Yk
+        check = la.norm(Yk, np.inf)
+        if verbose == 1:
+            print(f"Check after {numit} iterations: {check}")
+    if numit == max_num_it and check > 1e-12:
+        warnings.warn(f"Maximum Number of Iterations {numit} reached")
+
+    G = la.inv(I - (A1 + R @ A0)) @ A0
+    if verbose == 1:
+        print(f"Final Residual Error for G: {la.norm(G - A0 - (A1 + A2 @ G) @ G, np.inf)}")
+        print(f"Final Residual Error for R: {la.norm(R - A2 - R @ (A1 + R @ A0), np.inf)}")
+    U = A1 + R @ A0
+    if verbose == 1:
+        print(f"Final Residual Error for U: {la.norm(U - A1 - A2 @ la.inv(I - U) @ A0, np.inf)}")
+    if continues:
+        U = lamb * (U - I)
+    return {'G': G, 'R': R, 'U': U}
 
 
 def qbd_lr(A0: np.ndarray, A1: np.ndarray, A2: np.ndarray,
@@ -419,8 +761,12 @@ def qbd_lr(A0: np.ndarray, A1: np.ndarray, A2: np.ndarray,
     # Check whether G is known explicitly
     result = qbd_eg(A0, A1, A2, verbose)
     G_eg = result.get('G')
-    if G_eg is None or G_eg.size == 0:
-        return result
+    if G_eg is not None:
+        # QBD_LR.m returns as soon as QBD_EG finds G; the test was inverted, so every non-explicit QBD got R=None.
+        U_eg = result['U']
+        if continues:
+            U_eg = lamb * (U_eg - np.eye(m))
+        return {'G': G_eg, 'R': result['R'], 'U': U_eg}
 
     # Shift technique
     drift = 0.0
@@ -776,79 +1122,161 @@ def _max_eig(M: np.ndarray) -> complex:
     return best
 
 
-def mg1_decay(blocks: List[np.ndarray]) -> float:
+def _pf_index(ev: np.ndarray) -> int:
+    """Index of max(eig(.)) under MATLAB's ordering: largest modulus, then larger phase."""
+    best = 0
+    for k in range(1, len(ev)):
+        z, b = ev[k], ev[best]
+        if abs(z) > abs(b) or (abs(z) == abs(b) and np.angle(z) > np.angle(b)):
+            best = k
+    return best
+
+
+def mg1_decay(blocks: List[np.ndarray], return_vector: bool = False):
     """
     Decay rate of a recurrent M/G/1-type chain: the unique z > 1 with
-    PF(A(z)) = z. Port of MG1_Decay.m (the eigenvector output is not returned,
-    since its only caller is the 'tau' shift, which is refused below).
+    PF(A(z)) = z. Port of MG1_Decay.m.
+
+    With return_vector, also returns uT, the left eigenvector of the last
+    A(eta) evaluated for the Perron-Frobenius eigenvalue, as the reference's
+    second output (its scale and sign are arbitrary; MG1_Shifts normalizes).
     """
     eta, new_eta = 1.0, 0.0
+    temp = None
     while new_eta - eta < 0:
         eta += 1.0
-        new_eta = _max_eig(_poly_at(blocks, eta)).real
+        temp = _poly_at(blocks, eta)
+        new_eta = _max_eig(temp).real
     eta_min, eta_max = eta - 1.0, eta
     eta = eta_min + 0.5
     while eta_max - eta_min > 1e-15:
-        new_eta = _max_eig(_poly_at(blocks, eta)).real
+        temp = _poly_at(blocks, eta)
+        new_eta = _max_eig(temp).real
         if new_eta < eta:
             eta_min = eta
         else:
             eta_max = eta
         eta = (eta_min + eta_max) / 2.0
-    return eta
+    if not return_vector:
+        return eta
+    ev, V = np.linalg.eig(temp.T)
+    uT = np.real_if_close(V[:, _pf_index(ev)])
+    return eta, np.real(uT)
 
 
-def gim1_caudal(blocks: List[np.ndarray]) -> float:
+def gim1_caudal(blocks: List[np.ndarray], return_vector: bool = False):
     """
     Caudal characteristic of a GI/M/1-type chain: the spectral radius of R, the
     unique z in (0,1) with PF(A(z)) = z. Port of GIM1_Caudal.m.
+
+    With return_vector, also returns v, the right eigenvector of the last A(eta)
+    evaluated for the Perron-Frobenius eigenvalue, as the reference's second output.
     """
     eta_min, eta_max, eta = 0.0, 1.0, 0.5
+    temp = None
     while eta_max - eta_min > 1e-15:
-        new_eta = _max_eig(_poly_at(blocks, eta)).real
+        temp = _poly_at(blocks, eta)
+        new_eta = _max_eig(temp).real
         if new_eta > eta:
             eta_min = eta
         else:
             eta_max = eta
         eta = (eta_min + eta_max) / 2.0
-    return eta
+    if not return_vector:
+        return eta
+    ev, V = np.linalg.eig(temp)
+    return eta, np.real(V[:, _pf_index(ev)])
+
+
+MG1_SHIFT_TYPES = ('one', 'tau', 'dbl')
 
 
 def mg1_shifts(blocks: List[np.ndarray], shift_type: str = 'one'
-               ) -> Tuple[List[np.ndarray], float]:
+               ) -> Tuple[List[np.ndarray], float, float, np.ndarray]:
     """
-    Shift technique for an M/G/1-type sequence. Port of MG1_Shifts.m,
-    ShiftType 'one', which is the default and the only type ETAQA uses: for a
-    positive recurrent chain the eigenvalue 1 of A(z) is shifted to zero, so
-    cyclic reduction converges on the second largest root instead of stalling
-    on the unit one; the shift is undone on G afterwards.
+    Shift technique for an M/G/1-type sequence. Port of MG1_Shifts.m, every
+    ShiftType at either drift. Returns (hatA, drift, tau, v) as the reference.
 
-    'tau' and 'dbl', and 'one' at drift > 1, are REFUSED rather than
-    transcribed: their reference branches write rowhatA(1,maxd*i:end) with `i`
-    undefined at that point, so the line does not compute the last block it
-    needs and cannot run in MATLAB either.
+    For a positive recurrent chain (drift < 1) 'one' shifts the eigenvalue 1 of
+    A(z) to zero by subtracting (A0+...+Ai)e u^T, u^T = e^T/m, and 'tau' shifts
+    the decay rate tau to infinity by subtracting e rowhat_i built on the left
+    PF vector of A(tau); for a transient one 'one' shifts 1 to infinity through
+    the row theta(Amax+...+Ai) and 'tau' shifts the caudal value to zero through
+    the column built on the right PF vector v of A(tau). 'dbl' applies both, in
+    the reference's order.
+
+    The reference writes the last block of a row shift as
+    rowhatA(1,maxd*i:end) = uT*A(:,maxd*i:end) with `i` the 1 left over from the
+    beta loop: both sides take the same columns, so block maxd receives exactly
+    uT*A_maxd and the stray columns before it are overwritten by the loop that
+    follows. That is the last block computed here. (With maxd = 1 the row shifts
+    are unreachable: such a chain cannot be transient, and MG1_Decay finds no
+    decay rate for it.)
     """
-    if shift_type != 'one':
-        raise NotImplementedError(
-            "MG1_Shifts: ShiftType '%s' is not ported; its reference branch writes "
-            "rowhatA(1,maxd*i:end) with `i` undefined at that point. ETAQA uses 'one'"
-            % shift_type)
+    if shift_type not in MG1_SHIFT_TYPES:
+        raise ValueError("MG1_Shifts: ShiftType '%s' is not one of 'one', 'tau', 'dbl'"
+                         % shift_type)
     A = [b.copy() for b in blocks]
     m = A[0].shape[0]
-    drift, _ = mg1_drift(A)
-    if not drift < 1.0:
-        raise NotImplementedError(
-            "MG1_Shifts: the drift > 1 branch of ShiftType 'one' is not ported; it shifts "
-            "one to infinity through the same defective rowhatA(1,maxd*i:end) line")
+    maxd = len(A) - 1
+    drift, theta = mg1_drift(A)
+    v = np.zeros(m)
+    tau = 1.0
+    hatA = [np.zeros((m, m)) for _ in range(maxd + 1)]
 
-    A[1] = A[1] - np.eye(m)
-    col = np.zeros(m)
-    hatA = []
-    for b in range(len(A)):
-        col = col + np.sum(A[b], axis=1)
-        hatA.append(A[b] - np.outer(col, np.ones(m)) / m)
+    def row_shift(X, u, f):
+        row = [None] * (maxd + 1)
+        row[maxd] = u @ X[maxd]
+        for i in range(maxd - 1, -1, -1):
+            row[i] = f * row[i + 1] + u @ X[i]
+        return [X[b] - np.outer(np.ones(m), row[b]) for b in range(maxd + 1)]
+
+    if drift < 1.0:
+        if shift_type in ('tau', 'dbl'):  # shift tau to infinity
+            tau, uT = mg1_decay(A, return_vector=True)
+            A[1] = A[1] - np.eye(m)
+            uT = uT / np.sum(uT)
+            hatA = row_shift(A, uT, tau)
+        if shift_type == 'dbl':
+            A = hatA
+        if shift_type == 'one':
+            A[1] = A[1] - np.eye(m)
+        if shift_type in ('one', 'dbl'):  # shift one to zero
+            col = np.zeros(m)
+            hatA = []
+            for b in range(maxd + 1):
+                col = col + np.sum(A[b], axis=1)
+                hatA.append(A[b] - np.outer(col, np.ones(m)) / m)
+    else:
+        if shift_type in ('one', 'dbl'):  # shift one to infinity
+            A[1] = A[1] - np.eye(m)
+            hatA = row_shift(A, theta, 1.0)
+        if shift_type == 'dbl':
+            A = [b.copy() for b in hatA]
+            A[1] = A[1] + np.eye(m)
+        if shift_type in ('tau', 'dbl'):  # shift tau to zero
+            tau, v = gim1_caudal(A, return_vector=True)
+            A[1] = A[1] - np.eye(m)
+            v = v / np.sum(v)
+            col = A[0] @ v
+            hatA = []
+            for b in range(maxd + 1):
+                if b > 0:
+                    col = col / tau + A[b] @ v
+                hatA.append(A[b] - np.outer(col, np.ones(m)))
     hatA[1] = hatA[1] + np.eye(m)
-    return hatA, drift
+    return hatA, drift, tau, v
+
+
+def _mg1_unshift(G: np.ndarray, shift_type: str, drift: float, tau: float,
+                 v: np.ndarray) -> np.ndarray:
+    """Put back on G the rank-one term MG1_Shifts removed (the switch MG1_CR/FI/NI share)."""
+    m = G.shape[0]
+    if shift_type in ('one', 'dbl') and drift < 1.0:
+        G = G + np.ones((m, m)) / m
+    if shift_type in ('tau', 'dbl') and drift > 1.0:
+        G = G + tau * np.outer(v, np.ones(m))
+    return G
 
 
 def _cr_block_fft(blocks: List[np.ndarray], n: int, use: int) -> np.ndarray:
@@ -901,9 +1329,9 @@ def mg1_cr(A: np.ndarray, mode: str = 'ShiftPWCR', shift_type: str = 'one',
         return Geg
 
     blocks = _blocks_of(A, m)
-    drift = 0.0
+    drift, tau, v = 0.0, 1.0, np.zeros(m)
     if mode == 'ShiftPWCR':
-        blocks, drift = mg1_shifts(blocks, shift_type)
+        blocks, drift, tau, v = mg1_shifts(blocks, shift_type)
 
     maxd = len(blocks) - 1
     if maxd == 0:
@@ -997,9 +1425,8 @@ def mg1_cr(A: np.ndarray, mode: str = 'ShiftPWCR', shift_type: str = 'one',
         G = D[0] @ la.inv(np.eye(m) - Ahatnew[0])
 
     G = G.T
-    # Undo the shift: shifting one to zero removed the rank-one term e u^T.
-    if mode == 'ShiftPWCR' and drift < 1.0:
-        G = G + np.ones((m, m)) / m
+    if mode == 'ShiftPWCR':
+        G = _mg1_unshift(G, shift_type, drift, tau, v)
     return G
 
 
@@ -1043,10 +1470,10 @@ def mg1_fi(A: np.ndarray, mode: str = 'U-Based', shift_type: str = 'one',
         return Geg
 
     blocks = _blocks_of(A, m)
-    drift = 0.0
+    drift, tau, v = 0.0, 1.0, np.zeros(m)
     shifted = 'Shift' in mode
     if shifted:
-        blocks, drift = mg1_shifts(blocks, shift_type)
+        blocks, drift, tau, v = mg1_shifts(blocks, shift_type)
 
     natural = 'Natural' in mode
     traditional = 'Traditional' in mode
@@ -1077,57 +1504,124 @@ def mg1_fi(A: np.ndarray, mode: str = 'U-Based', shift_type: str = 'one',
         check = np.linalg.norm(G - Gold, np.inf)
         numit += 1
 
-    if shifted and drift < 1.0:
-        G = G + np.ones((m, m)) / m
+    if shifted:
+        G = _mg1_unshift(G, shift_type, drift, tau, v)
     return G
 
 
 def _solve_sylv_powers(Amat: np.ndarray, B: np.ndarray, C: np.ndarray) -> np.ndarray:
-    """Solve sum_{j=1}^N B_j Y A^{j-1} = C for Y.
-
-    Port of solveSylvPowersDirectSum.m: the equation is linear in vec(Y) with
-    coefficient sum_j kron((A^{j-1})', B_j), so it is assembled and solved
-    directly. The reference's Schur variants only reorganize the SAME solve for
-    speed on large blocks; on the block sizes reached here the direct sum is
-    both exact and cheaper than a Schur reduction.
-    """
+    """Solve sum_{j=1}^N B_j Y A^{j-1} = C for Y. Port of solveSylvPowersDirectSum.m:
+    the equation is linear in vec(Y) with coefficient sum_j kron((A^{j-1})', B_j)."""
     m = Amat.shape[0]
     n = B.shape[0]
     N = B.shape[1] // n
-    avec = [np.eye(m), Amat.T.copy()]
-    for i in range(2, N):
-        avec.append(avec[i - 1] @ avec[1])
     Z = np.zeros((m * n, m * n))
+    P = np.eye(m)
     for j in range(N):
-        Aj = avec[j] if j < len(avec) else np.linalg.matrix_power(Amat.T, j)
-        Z = Z + np.kron(Aj, B[:, j * n:(j + 1) * n])
+        if j > 0:
+            P = P @ Amat.T
+        Z = Z + np.kron(P, B[:, j * n:(j + 1) * n])
     y = np.linalg.solve(Z, C.reshape(m * n, order='F'))
     return y.reshape((n, m), order='F')
 
 
+def _sylv_coeff(B: np.ndarray, Tpow: List[np.ndarray], i: int, k: int, n: int) -> np.ndarray:
+    """sum_j B_j T^j(i,k): the coefficient of X_i in column k of the transformed system."""
+    Z = np.zeros((n, n), dtype=Tpow[0].dtype)
+    for j, Tj in enumerate(Tpow):
+        Z = Z + Tj[i, k] * B[:, j * n:(j + 1) * n]
+    return Z
+
+
+def _solve_sylv_powers_real_schur(Amat: np.ndarray, B: np.ndarray, C: np.ndarray) -> np.ndarray:
+    """Port of solveSylvPowersRealSchur_FW.m: with A = U T U' (real Schur) and Y = X U',
+    the system is solved column by column of X, two at a time across a 2x2 block of T."""
+    m = Amat.shape[0]
+    n = B.shape[0]
+    N = B.shape[1] // n
+    T, U = la.schur(Amat, output='real')
+    E = C @ U
+    Tpow = [np.eye(m)]
+    for _ in range(1, N):
+        Tpow.append(Tpow[-1] @ T)
+    X = np.zeros((n, m))
+    epsilon = 10e-14
+
+    def known(upto, col):
+        w = np.zeros(n)
+        for i in range(upto):
+            w = w + _sylv_coeff(B, Tpow, i, col, n) @ X[:, i]
+        return w
+
+    k = 0
+    while k <= m - 2:
+        if abs(T[k + 1, k]) < epsilon:
+            X[:, k] = np.linalg.solve(_sylv_coeff(B, Tpow, k, k, n), E[:, k] - known(k, k))
+            k += 1
+        else:
+            W = np.concatenate([known(k, k), known(k, k + 1)])
+            Z = np.block([[_sylv_coeff(B, Tpow, k, k, n), _sylv_coeff(B, Tpow, k + 1, k, n)],
+                          [_sylv_coeff(B, Tpow, k, k + 1, n), _sylv_coeff(B, Tpow, k + 1, k + 1, n)]])
+            x = np.linalg.solve(Z, np.concatenate([E[:, k], E[:, k + 1]]) - W)
+            X[:, k] = x[:n]
+            X[:, k + 1] = x[n:]
+            k += 2
+    if k == m - 1:
+        X[:, k] = np.linalg.solve(_sylv_coeff(B, Tpow, k, k, n), E[:, k] - known(k, k))
+    return X @ U.T
+
+
+def _solve_sylv_powers_complex_schur(Amat: np.ndarray, B: np.ndarray, C: np.ndarray) -> np.ndarray:
+    """Port of solveSylvPowersComplexSchur_FW.m: as the real variant on the complex
+    (triangular) Schur form, one column of X at a time; Y = real(X U')."""
+    m = Amat.shape[0]
+    n = B.shape[0]
+    N = B.shape[1] // n
+    T, U = la.schur(Amat.astype(complex), output='complex')
+    E = C @ U
+    Tpow = [np.eye(m, dtype=complex)]
+    for _ in range(1, N):
+        Tpow.append(Tpow[-1] @ T)
+    Bc = B.astype(complex)
+    X = np.zeros((n, m), dtype=complex)
+    for k in range(m):
+        w = np.zeros(n, dtype=complex)
+        for i in range(k):
+            w = w + _sylv_coeff(Bc, Tpow, i, k, n) @ X[:, i]
+        X[:, k] = np.linalg.solve(_sylv_coeff(Bc, Tpow, k, k, n), E[:, k] - w)
+    return np.real(X @ U.conj().T)
+
+
+MG1_NI_MODES = ('DirectSum', 'DirectSumShift', 'RealSchur', 'RealSchurShift',
+                'ComplexSchur', 'ComplexSchurShift')
+
+
 def mg1_ni(A: np.ndarray, shift_type: str = 'one', max_num_it: int = 50,
-           epsilon: float = 1e-14) -> np.ndarray:
+           epsilon: float = 1e-14, mode: str = 'RealSchurShift') -> np.ndarray:
     """
     G of an M/G/1-type chain by NEWTON ITERATION. Port of MG1_NI.m
-    (Perez, Telek, Van Houdt), Mode 'RealSchurShift' with the direct-sum
-    Sylvester solve.
+    (Perez, Telek, Van Houdt), every Mode and ShiftType.
 
     Each step linearizes G = sum_i A_i G^i about the current iterate, which
     leaves a Sylvester equation with matrix powers, sum_j B_j Y G^{j-1} = C,
-    solved by _solve_sylv_powers. Newton converges quadratically, so it needs
-    far fewer steps than functional iteration, at one linear solve of size
-    (m^2) per step.
+    solved directly ('DirectSum') or on a real or complex Schur form of G
+    ('RealSchur', 'ComplexSchur'); the 'Shift' suffix applies MG1_Shifts with
+    shift_type ('one', 'tau', 'dbl') first and puts the removed term back after.
 
     Args:
         A: block matrix [A0 A1 ... A_max], m rows
-        shift_type: shift applied before the iteration and undone after; only
-            'one' is available, as for every other solver in this module
-        max_num_it: iteration cap
-        epsilon: convergence tolerance on ||G - Gold||_inf
+        shift_type: 'one' (default), 'tau' or 'dbl'; used by the Shift modes
+        max_num_it: iteration cap (default 50)
+        epsilon: convergence tolerance on ||G - Gold||_inf (default 1e-14)
+        mode: one of MG1_NI_MODES (default 'RealSchurShift')
 
     Returns:
         The minimal nonnegative solution G.
     """
+    if mode not in MG1_NI_MODES:
+        raise ValueError("MG1_NI: Mode '%s' is not one of %s" % (mode, ', '.join(MG1_NI_MODES)))
+    if shift_type not in MG1_SHIFT_TYPES:
+        raise ValueError("MG1_NI: ShiftType '%s' is not one of 'one', 'tau', 'dbl'" % shift_type)
     A = np.asarray(A, dtype=float)
     m = A.shape[0]
 
@@ -1135,9 +1629,18 @@ def mg1_ni(A: np.ndarray, shift_type: str = 'one', max_num_it: int = 50,
     if explicit is not None:
         return explicit
 
-    blocks, drift = mg1_shifts(_blocks_of(A, m), shift_type)
-    A = _hcat(blocks)
+    shift = 'Shift' in mode
+    drift, tau, v = 0.0, 1.0, np.zeros(m)
+    if shift:
+        blocks, drift, tau, v = mg1_shifts(_blocks_of(A, m), shift_type)
+        A = _hcat(blocks)
     N = A.shape[1] // m - 1
+    if 'RealSchur' in mode:
+        solver = _solve_sylv_powers_real_schur
+    elif 'ComplexSchur' in mode:
+        solver = _solve_sylv_powers_complex_schur
+    else:
+        solver = _solve_sylv_powers
 
     G = np.zeros((m, m))
     check = 1.0
@@ -1154,20 +1657,20 @@ def mg1_ni(A: np.ndarray, shift_type: str = 'one', max_num_it: int = 50,
         B = B[:, m:]
         B[:, 0:m] = B[:, 0:m] - np.eye(m)
 
-        Y = _solve_sylv_powers(G, B, C)
+        Y = solver(G, B, C)
         G = G + Y
         check = float(np.linalg.norm(G - Gold, np.inf))
         numit += 1
 
-    if numit == max_num_it and check > epsilon:
+    if numit == max_num_it:
         warnings.warn('MG1_NI: maximum number of iterations %d reached' % numit)
 
-    if drift < 1.0:
-        G = G + np.ones((m, m)) / m
+    if shift:
+        G = _mg1_unshift(G, shift_type, drift, tau, v)
     return G
 
 
-def mg1_is(A: np.ndarray, mode: str = 'Schur', max_num_it: int = 50,
+def mg1_is(A: np.ndarray, mode: str = 'MSignBalzer', max_num_it: int = 50,
            epsilon: float = 1e-14) -> np.ndarray:
     """
     G of an M/G/1-type chain by the INVARIANT SUBSPACE method. Port of MG1_IS.m
@@ -1176,9 +1679,8 @@ def mg1_is(A: np.ndarray, mode: str = 'Schur', max_num_it: int = 50,
     F(z) = z - A(z) is mapped by the Cayley transform z = (1+s)/(1-s) onto a
     matrix polynomial H(s), whose companion pencil is deflated so that the
     stable invariant subspace of the resulting Z carries G. The subspace comes
-    either from an ordered real Schur decomposition ('Schur', the default here
-    since scipy provides ordqz/ordered Schur natively) or from the matrix sign
-    iteration ('MSignStandard', 'MSignBalzer').
+    either from the matrix sign iteration ('MSignStandard', or 'MSignBalzer',
+    the reference's default) or from an ordered real Schur decomposition ('Schur').
 
     Args:
         A: block matrix [A0 A1 ... A_max], m rows
@@ -1281,10 +1783,220 @@ def mg1_is(A: np.ndarray, mode: str = 'Schur', max_num_it: int = 50,
     return (top + bot) @ np.linalg.inv(top - bot)
 
 
-def gim1_r_dual(A: np.ndarray, dual: str = 'A', algor: str = 'FI') -> np.ndarray:
+class _RRDisp:
+    """
+    The displacement representation B = L(b) + L(c1) L(Z r1)' + L(c2) L(Z r2)'
+    of MG1_RR's reduction matrix, L(x) the block lower-triangular Toeplitz
+    matrix with first block column x (N*m x m) and Z the block down-shift. Only
+    the generators are kept; right() is MG1_RR_Btemp.m and left() is
+    MG1_RR_tempB.m, through FFTs (MG1_RR_*FFT.m) when fft is set.
+    """
+
+    def __init__(self, N: int, m: int, fft: bool):
+        self.N, self.m, self.fft = N, m, fft
+        self.b = np.zeros((N * m, m))
+        self.c1 = np.zeros((N * m, m))
+        self.c2 = np.zeros((N * m, m))
+        self.r1 = np.zeros((N * m, m))
+        self.r2 = np.zeros((N * m, m))
+
+    def _conv(self, X: List[np.ndarray], Y: List[np.ndarray]) -> List[np.ndarray]:
+        """Z_k = sum_{i+j=k} X_i Y_j, directly or by blockwise FFTs of length 2*2^ceil(log2 n)."""
+        nx, ny = len(X), len(Y)
+        if not self.fft:
+            Z = [np.zeros((X[0].shape[0], Y[0].shape[1])) for _ in range(nx + ny - 1)]
+            for i in range(nx):
+                for j in range(ny):
+                    Z[i + j] = Z[i + j] + X[i] @ Y[j]
+            return Z
+        n = max(nx, ny)
+        dim = 2 * (1 << (n - 1).bit_length())
+        FX = np.fft.fft(np.stack(X), n=dim, axis=0)
+        FY = np.fft.fft(np.stack(Y), n=dim, axis=0)
+        FZ = np.einsum('fik,fkj->fij', FX, FY)
+        Z = np.real(np.fft.ifft(FZ, axis=0))
+        return [Z[k] for k in range(nx + ny - 1)]
+
+    def _rows(self, a: np.ndarray) -> List[np.ndarray]:
+        m = self.m
+        return [a[i * m:(i + 1) * m, :] for i in range(a.shape[0] // m)]
+
+    def _cols(self, a: np.ndarray) -> List[np.ndarray]:
+        m = self.m
+        return [a[:, i * m:(i + 1) * m] for i in range(a.shape[1] // m)]
+
+    def _zrT(self, r: np.ndarray) -> List[np.ndarray]:
+        m = self.m
+        return [np.zeros((m, m))] + [r[(j - 1) * m:j * m, :].T for j in range(1, self.N)]
+
+    def right(self, temp: np.ndarray) -> np.ndarray:
+        """B * temp."""
+        N = self.N
+
+        def l_times(x, P):
+            return np.vstack(self._conv(self._rows(x), self._rows(P))[:N])
+
+        def lzrT_times(r, P):
+            return np.vstack(self._conv(self._zrT(r)[::-1], self._rows(P))[N - 1:2 * N - 1])
+
+        out = l_times(self.c1, lzrT_times(self.r1, temp))
+        out = out + l_times(self.c2, lzrT_times(self.r2, temp))
+        return out + l_times(self.b, temp)
+
+    def left(self, temp: np.ndarray) -> np.ndarray:
+        """temp * B."""
+        N = self.N
+
+        def times_l(P, x):
+            return np.hstack(self._conv(self._cols(P), self._rows(x)[::-1])[N - 1:2 * N - 1])
+
+        def times_lzrT(P, r):
+            return np.hstack(self._conv(self._cols(P), self._zrT(r))[:N])
+
+        out = times_lzrT(times_l(temp, self.c1), self.r1)
+        out = out + times_lzrT(times_l(temp, self.c2), self.r2)
+        return out + times_l(temp, self.b)
+
+
+MG1_RR_MODES = ('Direct', 'DispStruct', 'DispStructFFT')
+
+
+def mg1_rr(A: np.ndarray, mode: str = 'Direct', max_num_it: int = 50,
+           verbose: bool = False) -> np.ndarray:
+    """
+    G of an M/G/1-type chain by RAMASWAMI REDUCTION [Bini, Meini, Ramaswami].
+    Port of MG1_RR.m with its four helper scripts.
+
+    The chain is reduced to a QBD whose level is N blocks wide and cyclic
+    reduction runs on it in Sherman-Morrison-Woodbury form, carrying only the
+    rank-m corrections uhat and vT; G = (I - [A1 ... AN] uhat)^{-1} A0 at the
+    end. 'Direct' (the reference's default) stores the N*m x N*m matrix B;
+    'DispStruct' keeps it through its displacement generators, recompressed to
+    rank 2m by a QR of each side and an SVD of the core at every step;
+    'DispStructFFT' evaluates the same block-Toeplitz products by FFTs.
+    """
+    if mode not in MG1_RR_MODES:
+        raise ValueError("MG1_RR: Mode '%s' is not one of %s" % (mode, ', '.join(MG1_RR_MODES)))
+    A = np.asarray(A, dtype=float)
+    Geg = mg1_eg(A)
+    if Geg is not None:
+        return Geg
+    m = A.shape[0]
+    N = A.shape[1] // m - 1
+    if N < 1:
+        raise ValueError("MG1_RR: the sequence needs at least two blocks")
+    I = np.eye(m)
+    D0 = A[:, :m].copy()
+    vT = A[:, m:].copy()
+    vT_orig = vT.copy()
+    uhat = np.zeros((N * m, m))
+    uhat[:m, :m] = I
+
+    def zzt(u):
+        z = u.copy()
+        z[:m, :] = 0.0
+        return z
+
+    numit = 0
+    if mode == 'Direct':
+        B = np.zeros((N * m, N * m))
+        B[m:, :(N - 1) * m] = np.eye((N - 1) * m)
+        check = min(np.linalg.norm(B, np.inf), np.linalg.norm(D0, np.inf))
+        while check > 1e-15 and numit < max_num_it:
+            numit += 1
+            S = la.inv(I - vT @ uhat)
+            T = S @ (vT @ zzt(uhat))
+            mid = S @ vT[:, :m] + T + I
+            newD0 = D0 @ mid @ D0
+            newB = B @ (B + uhat @ (S @ (vT @ B)))
+            newuhat = uhat + B @ (uhat @ mid @ D0)
+            newvT = vT + (D0 @ S @ vT) @ B
+            B, vT, uhat, D0 = newB, newvT, newuhat, newD0
+            check = min(np.linalg.norm(B, np.inf), np.linalg.norm(D0, np.inf))
+            if verbose:
+                print('Check value of iteration %d equals %g' % (numit, check))
+    else:
+        if N < 2:
+            raise ValueError("MG1_RR: Mode '%s' needs at least three blocks A0, A1, A2; "
+                             "use Mode 'Direct'" % mode)
+        Bd = _RRDisp(N, m, mode == 'DispStructFFT')
+        Bd.b[m:2 * m, :] = I
+
+        def inv_struct(X, ST):
+            w = X.shape[1]
+            t = ST @ np.vstack([vT @ X, X[:m, :]])
+            out = np.zeros((N * m, w))
+            out[:m, :] = X[:m, :] + t[:m, :]
+            out[m:, :] = X[m:, :] + uhat[m:, :] @ t[m:, :]
+            return out
+
+        first = True
+        check = min(float(np.sum(Bd.b)), np.linalg.norm(D0, np.inf))
+        while (check > 1e-15 or first) and numit < max_num_it:
+            numit += 1
+            first = False
+            # step 1
+            S = la.inv(I - vT @ uhat)
+            T = S @ (vT @ zzt(uhat))
+            mid = S @ vT[:, :m] + T + I
+            # step 2
+            newD0 = D0 @ mid @ D0
+            # step 3
+            newuhat = uhat + Bd.right(uhat @ mid @ D0)
+            newvT = vT + Bd.left(D0 @ S @ vT)
+            ST = np.block([[S, T], [S, I + T]])
+            # step 4
+            newb = Bd.right(inv_struct(Bd.b, ST))
+            # step 5, part 1
+            e1pZu = np.zeros((N * m, m))
+            Z2u = np.zeros((N * m, m))
+            e2pZ2u = np.zeros((N * m, m))
+            e1pZu[:m, :] = I
+            e1pZu[m:, :] = uhat[m:, :]
+            e2pZ2u[m:2 * m, :] = I
+            if N > 2:
+                Z2u[2 * m:, :] = uhat[m:(N - 1) * m, :]
+                e2pZ2u[2 * m:, :] = uhat[m:(N - 1) * m, :]
+            H = np.hstack([e1pZu, e2pZ2u @ S, e2pZ2u @ T + Z2u])
+            vshift = np.zeros((m, N * m))
+            vshift[:, :(N - 1) * m] = vT[:, m:]
+            negI = np.zeros((m, N * m))
+            negI[:, :m] = -I
+            KT = np.vstack([S @ vshift, -vT, negI])
+            C12 = np.hstack([Bd.c1, Bd.c2])
+            W = np.hstack([C12, Bd.right(H), Bd.right(inv_struct(C12, ST))])
+            # step 6, part 1
+            Q1, R1 = la.qr(W, mode='economic')
+            R12t = np.hstack([Bd.r1, Bd.r2]).T
+            tq = np.hstack([R12t[:, :m], R12t @ zzt(uhat)]) @ ST
+            temp2 = tq[:, :m] @ vT
+            temp2[:, :m] = temp2[:, :m] + tq[:, m:]
+            YT = np.vstack([Bd.left(temp2 + R12t), Bd.left(KT), R12t])
+            # step 6, part 2
+            Q2, R2 = la.qr(YT.T, mode='economic')
+            # step 7
+            U, sv, Vt = la.svd(R1 @ R2.T)
+            # step 8
+            cc = Q1 @ (U[:, :2 * m] * sv[:2 * m])
+            rr = Q2 @ Vt[:2 * m, :].T
+            Bd.c1, Bd.c2 = cc[:, :m], cc[:, m:2 * m]
+            Bd.r1, Bd.r2 = rr[:, :m], rr[:, m:2 * m]
+
+            Bd.b, vT, uhat, D0 = newb, newvT, newuhat, newD0
+            check = min(float(np.sum(Bd.b)), np.linalg.norm(D0, np.inf))
+            if verbose:
+                print('Check value of iteration %d equals %g' % (numit, check))
+
+    if numit == max_num_it and check > 1e-15:
+        warnings.warn('MG1_RR: maximum number of iterations %d reached' % numit)
+    return la.inv(I - vT_orig @ uhat) @ A[:, :m]
+
+
+def gim1_r_dual(A: np.ndarray, dual: str = 'A', algor: str = 'FI', **opts) -> np.ndarray:
     """
     R of a GI/M/1-type chain through the G of its DUAL. Port of GIM1_R.m for
-    Dual 'A', 'R', 'B' and Algor 'FI', 'CR'.
+    Dual 'A', 'R', 'B' and every Algor, 'FI', 'CR', 'NI', 'RR' and 'IS'; opts
+    are handed to the G solver, as the reference passes varargin on.
 
     There is no cyclic reduction for R directly, so the chain is transposed
     into an M/G/1-type one whose G carries the same information: the Ramaswami
@@ -1321,17 +2033,15 @@ def gim1_r_dual(A: np.ndarray, dual: str = 'A', algor: str = 'FI') -> np.ndarray
 
     wide = _hcat(blocks)
     if algor == 'FI':
-        G = mg1_fi(wide)
+        G = mg1_fi(wide, **opts)
     elif algor == 'CR':
-        G = mg1_cr(wide)
+        G = mg1_cr(wide, **opts)
     elif algor == 'NI':
-        G = mg1_ni(wide)
-    elif algor == 'IS':
-        G = mg1_is(wide)
+        G = mg1_ni(wide, **opts)
     elif algor == 'RR':
-        raise NotImplementedError(
-            "GIM1_R: Algor 'RR' (Ramaswami Reduction) is not ported; use 'FI', "
-            "'CR', 'NI' or 'IS', which solve the same equation")
+        G = mg1_rr(wide, **opts)
+    elif algor == 'IS':
+        G = mg1_is(wide, **opts)
     else:
         raise ValueError("GIM1_R: Algor '%s' is not supported" % algor)
 
@@ -1864,6 +2574,209 @@ def gim1_qlen_etaqa(B: np.ndarray, A: np.ndarray, R: np.ndarray,
     return float(np.sum(r[-1]) + np.sum(pi1))
 
 
+def mg1_pi(B: Optional[np.ndarray], A: np.ndarray, G: np.ndarray, max_num_comp: float = 500,
+           verbose: int = 0, boundary: Optional[np.ndarray] = None,
+           input_pi_zero: Optional[np.ndarray] = None) -> np.ndarray:
+    """
+    Stationary vector of an M/G/1-type Markov chain [Ramaswami]. Port of MG1_pi.m.
+
+    A = [A0 A1 ... A_amax] holds the blocks of every level above 0; B = [B0 B1 ... B_bmax] the blocks of
+    level 0 (B0 is mb x mb, the others mb x m), or None when level 0 behaves like the others. With mb != m the
+    m x mb block from level 1 to level 0 must be given as `boundary`. `input_pi_zero` skips the computation of
+    pi_0, as NSF_pi uses it. Returns [pi_0 pi_1 ...]; MATLAB's MaxNumComp may be fractional (NSF_pi passes it).
+    """
+    A = np.asarray(A, dtype=float).copy()
+    G = np.asarray(G, dtype=float)
+    m = A.shape[0]
+    dega = A.shape[1] // m - 1
+    if B is None or np.size(B) == 0:
+        B = None
+        mb = m
+        degb = dega
+        if boundary is not None:
+            B = A.copy()
+    else:
+        B = np.asarray(B, dtype=float).copy()
+        mb = B.shape[0]
+        if (B.shape[1] - mb) % m != 0:
+            raise ValueError("Matrix B has an incorrect number of columns")
+        degb = (B.shape[1] - mb) // m
+    if boundary is None and mb != m:
+        raise ValueError("The Boundary option must be used as dimension of B0 is not identical to A0")
+    if boundary is not None:
+        boundary = np.asarray(boundary, dtype=float)
+        if boundary.shape != (m, mb):
+            raise ValueError("The Boundary parameter value has an incorrect dimension")
+
+    def blk(i):
+        return A[:, i * m:(i + 1) * m]
+
+    # Abar_i = sum_{j>=i} A_j G^(j-i), built in place from the top block down as the reference does.
+    sumA = blk(dega).copy()
+    beta = np.sum(sumA, axis=1)
+    for i in range(dega - 1, 0, -1):
+        sumA = sumA + blk(i)
+        A[:, i * m:(i + 1) * m] = blk(i) + blk(i + 1) @ G
+        beta = beta + np.sum(sumA, axis=1)
+    sumA = sumA + blk(0)
+    theta = stat(sumA)
+    drift = float(theta @ beta)
+    if drift >= 1:
+        raise ValueError("The Markov chain characterized by A is not positive recurrent")
+
+    def bblk(i):
+        return B[:, mb + (i - 1) * m:mb + i * m]
+
+    def bar_b():
+        # Bbar_i = sum_{j>=i} B_j G^(j-i) in place; returns the sum of the B_i (i >= 1) and Bbeta.
+        sumBB0 = B[:, mb + (degb - 1) * m:].copy()
+        Bbeta = np.zeros(mb)
+        for i in range(degb - 1, 0, -1):
+            Bbeta = Bbeta + np.sum(sumBB0, axis=1)
+            sumBB0 = sumBB0 + bblk(i)
+            B[:, mb + (i - 1) * m:mb + i * m] = bblk(i) + bblk(i + 1) @ G
+        return sumBB0, Bbeta
+
+    if input_pi_zero is None:
+        g = stat(G)
+        if B is None:
+            pi0 = (1 - drift) * g
+        else:
+            sumBB0, Bbeta = bar_b()
+            invA1 = la.inv(np.eye(m) - blk(1))
+            if boundary is None:
+                K = B[:, :mb] + bblk(1) @ G
+            else:
+                L = invA1 @ boundary
+                K = B[:, :mb] + bblk(1) @ L
+            kappa = stat(K)
+            temp = np.sum(la.inv(np.eye(m) - sumA - np.outer(np.ones(m) - beta, g)), axis=1)
+            psi1 = (np.eye(m) - blk(0) - blk(1)) @ temp + np.sum(blk(0), axis=1) / (1 - drift)
+            psi2 = np.ones(mb) + (sumBB0 - bblk(1)) @ temp + Bbeta / (1 - drift)
+            tildekappa1 = psi2 + bblk(1) @ invA1 @ psi1
+            pi0 = kappa / float(kappa @ tildekappa1)
+    else:
+        if B is not None:
+            bar_b()
+        pi0 = np.asarray(input_pi_zero, dtype=float).reshape(-1)
+
+    numit = 1
+    sumpi = float(np.sum(pi0))
+    rows = []
+    invbarA1 = la.inv(np.eye(m) - blk(1))
+    while sumpi < 1 - 1e-10 and numit < max_num_comp:
+        if numit <= degb:
+            row = pi0 @ (blk(numit) if B is None else bblk(numit))
+        else:
+            row = np.zeros(m)
+        for j in range(1, min(numit - 1, dega - 1) + 1):
+            row = row + rows[numit - j - 1] @ blk(j + 1)
+        row = row @ invbarA1
+        rows.append(row)
+        sumpi += float(np.sum(row))
+        if verbose > 0 and numit % verbose == 0:
+            print(f"Accumulated mass of the first {numit} (reblocked) components: {sumpi}")
+        numit += 1
+    if numit == max_num_comp:
+        warnings.warn(f"Maximum Number of Components {numit} reached")
+    return np.concatenate([pi0] + rows) if rows else pi0.copy()
+
+
+def nsf_ght(A: np.ndarray, N: int, max_num_it: int = 10000, verbose: int = 0,
+            first_block_row: bool = False) -> np.ndarray:
+    """
+    G of a Non-Skip-Free M/G/1-type chain, reblocked into N-blocks [Gail, Hantler, Taylor]. Port of NSF_GHT.m.
+
+    A = [A0 A1 ... AK] (m x m blocks); the chain may drop by up to N levels at once. Returns the mN x mN
+    matrix G, or only its first block row (m x mN) with first_block_row.
+    """
+    A = np.asarray(A, dtype=float)
+    m = A.shape[0]
+    K = A.shape[1] // m - 1
+    numit = 0
+    check = 1.0
+    G = A[:, :m * N].copy()
+    while check > 1e-14 and numit < max_num_it:
+        numit += 1
+        Gold = G
+        temp = G
+        G = A[:, :m * N] + A[:, m * N:m * (N + 1)] @ G
+        for j in range(N + 1, K + 1):
+            temp = np.hstack([np.zeros((m, m)), temp[:, :(N - 1) * m]]) + temp[:, (N - 1) * m:] @ Gold
+            G = G + A[:, j * m:(j + 1) * m] @ temp
+        check = la.norm(G - Gold, np.inf)
+        if verbose > 0 and numit % verbose == 0:
+            print(f"Check after {numit} iterations: {check}")
+    if numit == max_num_it and check > 1e-14:
+        warnings.warn(f"Maximum Number of Iterations {numit} reached")
+    if not first_block_row:
+        G = _nsf_expand(G, m, N)
+        if verbose > 0:
+            Ap = np.hstack([A, np.zeros((m, (N - 1 - K % N) * m))])
+            Nb = Ap.shape[1] // (m * N) - 1
+            Gcheck = Ap[:, Nb * N * m:]
+            for j in range(Nb - 1, -1, -1):
+                Gcheck = Ap[:, j * N * m:(j + 1) * N * m] + Gcheck @ G
+            print(f"Final Residual Error for G: {la.norm(G[:m, :] - Gcheck, np.inf)}")
+    return G
+
+
+def _nsf_expand(G1: np.ndarray, m: int, N: int) -> np.ndarray:
+    """The full mN x mN G of a non-skip-free chain from its first block row, as NSF_GHT.m and NSF_pi.m build it."""
+    G = np.zeros((N * m, N * m))
+    G[:m, :] = G1[:m, :]
+    for j in range(2, N + 1):
+        prev = G[(j - 2) * m:(j - 1) * m, :]
+        G[(j - 1) * m:j * m, :] = (np.hstack([np.zeros((m, m)), prev[:, :(N - 1) * m]])
+                                   + prev[:, (N - 1) * m:] @ G[:m, :])
+    return G
+
+
+def nsf_pi(B: Optional[np.ndarray], A: np.ndarray, G: np.ndarray, max_num_comp: float = 500,
+           verbose: int = 0, first_block_row: bool = False) -> np.ndarray:
+    """
+    Stationary vector of a Non-Skip-Free M/G/1-type chain. Port of NSF_pi.m.
+
+    A = [A0 ... AK] (m x m blocks), G from nsf_ght (the first block row with first_block_row), and B the
+    blocks of the first N levels (N*m rows), or None when they behave like the others. Returns [pi_0 pi_1 ...]
+    in levels of m states.
+    """
+    A = np.asarray(A, dtype=float)
+    G = np.asarray(G, dtype=float)
+    m = A.shape[0]
+    K = A.shape[1] // m - 1
+    N = G.shape[1] // m
+    if first_block_row:
+        G = _nsf_expand(G, m, N)
+    extra_c = N - 1 - ((K - 1) % N)
+    C = np.zeros((N * m, m * (N - 1) + A.shape[1] + m * extra_c))
+    C[:m, :(K + 1) * m] = A
+    for i in range(1, N):
+        C[i * m:(i + 1) * m, i * m:(i + K + 1) * m] = A
+    extra_b = N - 1 - (K % N)
+    if B is not None and np.size(B) > 0:
+        B = np.hstack([np.asarray(B, dtype=float), np.zeros((N * m, m * extra_b))])
+        return mg1_pi(B, C, G, verbose=verbose, max_num_comp=max_num_comp / N)
+    first = np.zeros((m, N * m))
+    first[:, :m] = G[:m, :m]
+    for i in range(2, N + 1):
+        first[:, (i - 1) * m:i * m] = first[:, (i - 2) * m:(i - 1) * m] + G[:m, (i - 1) * m:i * m]
+    ghat = stat(first[:, (N - 1) * m:])
+    pi0 = ghat @ G[:m, :]
+    g = ghat @ first
+    beta = np.zeros(m * N)
+    CSum = np.zeros((m * N, m * N))
+    for i in range(C.shape[1] // (m * N), 1, -1):
+        CSum = CSum + C[:, (i - 1) * m * N:i * m * N]
+        beta = beta + np.sum(CSum, axis=1)
+    CSum = CSum + C[:, :m * N]
+    temp = la.inv(np.eye(m * N) - CSum + np.outer(np.ones(m * N) - beta, g)) @ np.ones(N * m)
+    temp = (np.hstack([np.eye(m), np.zeros((m, (N - 1) * m))]) - G[:m, :] + np.outer(np.ones(m), g)) @ temp
+    pi0 = pi0 / float(ghat @ temp)
+    Bf = np.hstack([np.kron(np.ones((N, 1)), A), np.zeros((N * m, m * extra_b))])
+    return mg1_pi(Bf, C, G, input_pi_zero=pi0, verbose=verbose, max_num_comp=max_num_comp / N)
+
+
 __all__ = [
     'stat',
     'qbd_cr',
@@ -1871,6 +2784,9 @@ __all__ = [
     'qbd_eg',
     'qbd_pi',
     'qbd_lr',
+    'qbd_fi',
+    'qbd_is',
+    'qbd_ni',
     'mg1_g',
     'mg1_eg',
     'gim1_r',
@@ -1882,6 +2798,9 @@ __all__ = [
     'mg1_shifts',
     'mg1_cr',
     'mg1_fi',
+    'mg1_ni',
+    'mg1_rr',
+    'mg1_is',
     'gim1_r_dual',
     'gim1_r_etaqa',
     'gim1_pi_etaqa',
@@ -1889,4 +2808,7 @@ __all__ = [
     'mg1_g_etaqa',
     'mg1_pi_etaqa',
     'mg1_qlen_etaqa',
+    'mg1_pi',
+    'nsf_ght',
+    'nsf_pi',
 ]

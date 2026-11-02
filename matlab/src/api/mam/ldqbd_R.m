@@ -8,7 +8,7 @@
  % @brief Computes all rate matrices R^(n) for a level-dependent QBD
  %
  % @details
- % This function implements the backward recursion algorithm for computing
+ % Implements the backward recursion algorithm for computing
  % rate matrices of level-dependent QBD processes with heterogeneous dimensions.
  %
  % For a level-dependent QBD with levels 0, 1, ..., N:

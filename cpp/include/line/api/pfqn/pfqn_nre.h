@@ -276,7 +276,7 @@ PfqnNreResult<T> pfqn_nre_full(const Matrix<T>& L0, const std::vector<T>& N,
 
     const std::size_t d = R - 1;  // dimension of the quotient torus
     if (d > detail::nre_max_dim())
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"MultiClass"},
             "pfqn_nre: pfqn_nre is limited to 8 classes, use nrl or clw beyond that");
 
     std::vector<T> Nd(d);
@@ -355,7 +355,7 @@ PfqnNreResult<T> pfqn_nre_full(const Matrix<T>& L0, const std::vector<T>& N,
         }
     Matrix<T> chol;
     if (!detail::nre_chol(Sigma, chol))
-        throw NumericError(
+        throw NumericError(ErrorKind{"Singular"},
             "pfqn_nre: the tilted covariance is singular, a class has no demand at any station");
     T logdet = zero;
     for (std::size_t a = 0; a < d; ++a) logdet += num_traits<T>::from_int(2) * log(chol(a, a));

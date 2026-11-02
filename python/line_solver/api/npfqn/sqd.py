@@ -44,7 +44,7 @@ def _is_delay(sched_value) -> bool:
     return name in ('INF', 'EXT')
 
 
-def _mm1k_blocking(K: int, rho: float) -> float:
+def _mm1k_blocking(K: float, rho: float) -> float:
     """Steady-state blocking probability of an M/M/1/K queue at load rho."""
     if rho <= 1e-15:
         return 0.0
@@ -53,10 +53,10 @@ def _mm1k_blocking(K: int, rho: float) -> float:
     return (1.0 - rho) * rho ** K / (1.0 - rho ** (K + 1))
 
 
-def _compute_beta_gamma(K: int, p_block_down: float, mode: int):
+def _compute_beta_gamma(K: float, p_block_down: float, mode: int):
     """Calibrate the (beta, gamma) shape parameters of the load-dependent effective
     service rate from the station capacity K and a downstream blocking probability."""
-    if K <= 2 or K == np.iinfo(np.int64).max:
+    if K <= 2 or np.isinf(K):
         return K, 1.0
 
     a = 2.0
@@ -143,8 +143,6 @@ def npfqn_sqd(
         N = sn.nclosedjobs
     M = sn.nstations
     R = sn.nclasses
-    INT_MAX = np.iinfo(np.int64).max
-
     demands = sn_get_demands_chain(sn)
     Vchain = demands.Vchain
     STchain = demands.STchain
@@ -155,49 +153,18 @@ def npfqn_sqd(
     cap_arr = np.asarray(sn.cap).flatten()
     sched_dict = sn.sched if sn.sched else {}
     is_delay = np.zeros(M, dtype=bool)
-    cap = np.zeros(M, dtype=np.int64)
+    # MATLAB keeps cap as a double (Inf for a delay / unbounded buffer); it is
+    # not truncated to an integer
+    cap = np.zeros(M, dtype=float)
     for i in range(M):
         is_delay[i] = _is_delay(sched_dict.get(i))
         if is_delay[i]:
-            cap[i] = INT_MAX
+            cap[i] = np.inf
         else:
-            c = cap_arr[i]
-            cap[i] = INT_MAX if (not np.isfinite(c) or c > 1e14) else int(c)
+            c = float(cap_arr[i])
+            cap[i] = np.inf if (not np.isfinite(c) or c > 1e14) else c
 
     p_eff = _compute_effective_routing(sn, M, R, is_delay)
-
-    # Exact job-hole duality for a closed two-station cyclic BAS network. Its
-    # throughput is symmetric about C/2 with C = K1 + K2 + 2 (each station holds up
-    # to K_i jobs plus one blocked-from-upstream phantom slot), and the population-N
-    # solution maps onto the accurate low-population dual at C-N:
-    #   X_i(N)  = X_i(C-N)
-    #   Q_i(N)  = (K_i + 1) - Q_other(C-N)     (reverse cycle = swap the two stations)
-    #   U_i(N)  = X_i(N) * ST_i,   W_i(N) = Q_i(N) / X_i(N)
-    # The AMVA recursion below is accurate up to the peak (N <= C/2) but over-predicts
-    # past it because it does not capture the backward blocking that reduces throughput.
-    # Validated against JMT to three digits (see FiniteBufferBASTest Tables 1-3).
-    if (M == 2 and not is_delay[0] and not is_delay[1]
-            and cap[0] < INT_MAX and cap[1] < INT_MAX
-            and p_eff[0, 1] > 1.0 - 1e-9 and p_eff[1, 0] > 1.0 - 1e-9):
-        C = int(cap[0]) + int(cap[1]) + 2
-        Ndual = C - N
-        if 2 * N > C and Ndual >= 1 and Ndual < N:
-            dual = npfqn_sqd(sn, Ndual, calibration_mode, server_blocking_time,
-                             neighbor_mode, v1_policy, initial_v1)
-            XN = np.zeros(M)
-            QN = np.zeros(M)
-            UN = np.zeros(M)
-            WN = np.zeros(M)
-            for i in range(M):
-                T_i = dual.X[i]
-                Q_i = (int(cap[i]) + 1) - dual.Q[1 - i]
-                U_i = min(1.0, T_i * ST[i])
-                W_i = Q_i / T_i if T_i > 1e-15 else 0.0
-                XN[i] = T_i
-                QN[i] = Q_i
-                UN[i] = U_i
-                WN[i] = W_i
-            return NpfqnSqdResult(X=XN, Q=QN, U=UN, R=WN)
 
     V1 = np.zeros(M)
     v1init = np.zeros(M)
@@ -224,11 +191,11 @@ def npfqn_sqd(
                 continue
 
             if ownserver:
-                p_block_down = _mm1k_blocking(cap[i], X * V[i] * ST[i]) if cap[i] < INT_MAX else 0.0
+                p_block_down = _mm1k_blocking(cap[i], X * V[i] * ST[i]) if np.isfinite(cap[i]) else 0.0
             else:
                 p_block_down = 0.0
                 for j in range(M):
-                    if (not is_delay[j]) and p_eff[i, j] > 0 and cap[j] < INT_MAX:
+                    if (not is_delay[j]) and p_eff[i, j] > 0 and np.isfinite(cap[j]):
                         rho_j = X * V[j] * ST[j]
                         p_block_down += p_eff[i, j] * _mm1k_blocking(cap[j], rho_j)
 
@@ -242,7 +209,7 @@ def npfqn_sqd(
             if n < 1e-10:
                 mu_n = V1[i]
             else:
-                beta, gamma = _compute_beta_gamma(int(cap[i]), p_block_down, calibration_mode)
+                beta, gamma = _compute_beta_gamma(cap[i], p_block_down, calibration_mode)
                 base = max(0.0, (n - 1.0) / beta)
                 exp_arg = base ** gamma
                 mu_n = n * V1[i] * np.exp(-exp_arg)   # Eq.13
@@ -255,7 +222,7 @@ def npfqn_sqd(
             if server_blocking_time:
                 bt = 0.0
                 for j in range(M):
-                    if (not is_delay[j]) and p_eff[i, j] > 0 and cap[j] < INT_MAX:
+                    if (not is_delay[j]) and p_eff[i, j] > 0 and np.isfinite(cap[j]):
                         rho_j = X * V[j] * ST[j]
                         p_bj = _mm1k_blocking(cap[j], rho_j)
                         denom = ST[i] + ST[j]
@@ -277,11 +244,11 @@ def npfqn_sqd(
                 if is_delay[i]:
                     continue
                 if ownserver:
-                    p_block = _mm1k_blocking(cap[i], X * V[i] * ST[i]) if cap[i] < INT_MAX else 0.0
+                    p_block = _mm1k_blocking(cap[i], X * V[i] * ST[i]) if np.isfinite(cap[i]) else 0.0
                 else:
                     p_block = 0.0
                     for j in range(M):
-                        if (not is_delay[j]) and p_eff[i, j] > 0 and cap[j] < INT_MAX:
+                        if (not is_delay[j]) and p_eff[i, j] > 0 and np.isfinite(cap[j]):
                             rho_j = X * V[j] * ST[j]
                             p_block += p_eff[i, j] * _mm1k_blocking(cap[j], rho_j)
                 V1[i] = v1init[i] * (1.0 - p_block) if fresh else V1[i] * (1.0 - p_block)

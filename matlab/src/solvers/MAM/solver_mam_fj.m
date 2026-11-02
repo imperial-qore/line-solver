@@ -8,7 +8,7 @@ function [QN,UN,RN,TN,CN,XN,totiter,percResults] = solver_mam_fj(sn, options)
 %   options - Solver options with FJ-specific fields:
 %             - percentiles: percentile levels (default [0.90, 0.95, 0.99])
 %             - fj_accuracy: C parameter for approximation (default 100)
-%             - fj_tmode: 'NARE' or 'Sylves' for T matrix computation (default 'NARE')
+%             - fj_tmode: 'NARE' or 'Sylvester' for T matrix computation (default 'NARE')
 %
 % Returns:
 %   QN, UN, RN, TN, CN, XN - Standard LINE performance metrics matrices
@@ -30,7 +30,7 @@ function [QN,UN,RN,TN,CN,XN,totiter,percResults] = solver_mam_fj(sn, options)
 [isHomogeneous, fjInfo] = fj_is_homogeneous(sn);
 
 if ~isHomogeneous
-    line_error(mfilename, 'Network is not a valid Fork-Join topology for FJ_codes: %s', fjInfo.errorMsg);
+    line_error('LINE:unsupported:Fork', mfilename, 'Network is not a valid Fork-Join topology for FJ_codes: %s', fjInfo.errorMsg);
 end
 
 % Extract FJ parameters

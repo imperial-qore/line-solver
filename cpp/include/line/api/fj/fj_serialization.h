@@ -68,7 +68,7 @@ FJSerializationResult<T> fj_serialization(const std::vector<T>& Rs, const T& R0,
     T R = R0;
     for (std::size_t s = 0; s < S; ++s) R += Rs[s];
     if (!(R > zero))
-        throw NumericError("fj_serialization: the total residence time vanished");
+        throw NumericError(ErrorKind{"Degenerate"}, "fj_serialization: the total residence time vanished");
 
     FJSerializationResult<T> out;
     out.P.resize(S);

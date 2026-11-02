@@ -61,7 +61,7 @@ def example1_basic_failure_repair():
     # Initialize and print stage table
     env.init()
     print("\nStage table for env1:")
-    env.get_stage_table()
+    print(env.get_stage_table())
     print()
 
 
@@ -84,7 +84,7 @@ def example2_separate_calls():
     # Initialize and print stage table
     env.init()
     print("\nStage table for env2:")
-    env.get_stage_table()
+    print(env.get_stage_table())
     print()
 
 
@@ -115,7 +115,7 @@ def example3_custom_reset_policies():
     # Initialize and print stage table
     env.init()
     print("\nStage table for env3:")
-    env.get_stage_table()
+    print(env.get_stage_table())
     print()
 
 
@@ -141,7 +141,7 @@ def example4_modify_reset_policies():
     # Initialize and print stage table
     env.init()
     print("\nStage table for env4:")
-    env.get_stage_table()
+    print(env.get_stage_table())
     print()
 
 

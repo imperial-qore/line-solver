@@ -320,7 +320,8 @@ struct NpfqnTvFluidResult {
  * @param sFuns         staffing of each queue
  * @param muFuns        service rate of each queue
  * @param patienceCcdfs patience ccdf of each queue
- * @param P             routing proportions, substochastic
+ * @param Pfun          routing proportions P(t), substochastic at every grid time;
+ *                      the overload below takes a constant matrix
  * @param T             horizon
  * @param dt            grid step; non-positive takes T/2000
  * @param B0            initial fluid in service, empty for an empty network
@@ -334,9 +335,10 @@ NpfqnTvFluidResult<Tv> npfqn_gtmtst_fluid(
     const std::vector<std::function<Tv(const Tv&)>>& sFuns,
     const std::vector<std::function<Tv(const Tv&)>>& muFuns,
     const std::vector<std::function<Tv(const Tv&)>>& patienceCcdfs,
-    const std::vector<std::vector<Tv>>& P, const Tv& T, const Tv& dt = num_traits<Tv>::from_int(0),
-    const std::vector<Tv>& B0 = std::vector<Tv>(), const std::vector<Tv>& w0 = std::vector<Tv>(),
-    double tol = 1e-6, std::size_t maxIter = 100) {
+    const std::function<std::vector<std::vector<Tv>>(const Tv&)>& Pfun, const Tv& T,
+    const Tv& dt = num_traits<Tv>::from_int(0), const std::vector<Tv>& B0 = std::vector<Tv>(),
+    const std::vector<Tv>& w0 = std::vector<Tv>(), double tol = 1e-6,
+    std::size_t maxIter = 100) {
     static_assert(num_traits<Tv>::has_transcendental,
                   "npfqn_gtmtst_fluid integrates on a grid, so it needs inexact arithmetic");
     const Tv zero = num_traits<Tv>::from_int(0);
@@ -350,25 +352,34 @@ NpfqnTvFluidResult<Tv> npfqn_gtmtst_fluid(
     if (step <= zero) step = T / num_traits<Tv>::from_int(2000);
     const std::size_t n =
         static_cast<std::size_t>(std::llround(num_traits<Tv>::to_double(T / step))) + 1;
-    if (P.size() != m) throw InputError("npfqn_gtmtst_fluid: the routing matrix must be m x m");
-    for (std::size_t i = 0; i < m; ++i) {
-        if (P[i].size() != m)
-            throw InputError("npfqn_gtmtst_fluid: the routing matrix must be m x m");
-        Tv row = zero;
-        for (std::size_t j = 0; j < m; ++j) {
-            if (P[i][j] < -num_traits<Tv>::from_double(1e-12))
-                throw InputError("npfqn_gtmtst_fluid: the routing matrix must be non-negative");
-            row += P[i][j];
-        }
-        if (row > one + num_traits<Tv>::from_double(1e-9))
-            throw InputError("npfqn_gtmtst_fluid: the routing matrix must be substochastic");
-    }
+    if (!Pfun) throw InputError("npfqn_gtmtst_fluid: a routing matrix or a handle P(t) is required");
 
     NpfqnTvFluidResult<Tv> out;
     out.times.resize(n);
     for (std::size_t i = 0; i < n; ++i)
         out.times[i] = T * num_traits<Tv>::from_int(static_cast<long>(i)) /
                        num_traits<Tv>::from_int(static_cast<long>(n - 1));
+
+    // Pgrid[k] = P(t_k): the routing matrix on the grid, as MATLAB evaluates a
+    // handle P(t) (a constant matrix gives the same matrix at every step).
+    std::vector<std::vector<std::vector<Tv>>> Pgrid(n);
+    for (std::size_t k = 0; k < n; ++k) {
+        Pgrid[k] = Pfun(out.times[k]);
+        const std::vector<std::vector<Tv>>& P = Pgrid[k];
+        if (P.size() != m) throw InputError("npfqn_gtmtst_fluid: the routing matrix must be m x m");
+        for (std::size_t i = 0; i < m; ++i) {
+            if (P[i].size() != m)
+                throw InputError("npfqn_gtmtst_fluid: the routing matrix must be m x m");
+            Tv row = zero;
+            for (std::size_t j = 0; j < m; ++j) {
+                if (P[i][j] < -num_traits<Tv>::from_double(1e-12))
+                    throw InputError("npfqn_gtmtst_fluid: the routing matrix must be non-negative");
+                row += P[i][j];
+            }
+            if (row > one + num_traits<Tv>::from_double(1e-9))
+                throw InputError("npfqn_gtmtst_fluid: the routing matrix must be substochastic");
+        }
+    }
 
     std::vector<std::vector<Tv>> ext(m, std::vector<Tv>(n, zero));
     for (std::size_t i = 0; i < m; ++i)
@@ -400,7 +411,7 @@ NpfqnTvFluidResult<Tv> npfqn_gtmtst_fluid(
         std::vector<std::vector<Tv>> newlam = ext;
         for (std::size_t j = 0; j < m; ++j) {
             for (std::size_t k = 0; k < n; ++k) {
-                for (std::size_t i = 0; i < m; ++i) newlam[j][k] += sigma[i][k] * P[i][j];
+                for (std::size_t i = 0; i < m; ++i) newlam[j][k] += sigma[i][k] * Pgrid[k][i][j];
                 const Tv d = newlam[j][k] - lam[j][k];
                 const Tv ad = d < zero ? Tv(-d) : d;
                 if (ad > diff) diff = ad;
@@ -412,6 +423,22 @@ NpfqnTvFluidResult<Tv> npfqn_gtmtst_fluid(
     }
     out.arrivalRates = lam;
     return out;
+}
+
+/** Constant routing matrix: MATLAB's matrix form of P, the same at every step. */
+template <class Tv>
+NpfqnTvFluidResult<Tv> npfqn_gtmtst_fluid(
+    const std::vector<std::function<Tv(const Tv&)>>& lambdaFuns,
+    const std::vector<std::function<Tv(const Tv&)>>& sFuns,
+    const std::vector<std::function<Tv(const Tv&)>>& muFuns,
+    const std::vector<std::function<Tv(const Tv&)>>& patienceCcdfs,
+    const std::vector<std::vector<Tv>>& P, const Tv& T, const Tv& dt = num_traits<Tv>::from_int(0),
+    const std::vector<Tv>& B0 = std::vector<Tv>(), const std::vector<Tv>& w0 = std::vector<Tv>(),
+    double tol = 1e-6, std::size_t maxIter = 100) {
+    const std::function<std::vector<std::vector<Tv>>(const Tv&)> Pfun =
+        [&P](const Tv&) { return P; };
+    return npfqn_gtmtst_fluid<Tv>(lambdaFuns, sFuns, muFuns, patienceCcdfs, Pfun, T, dt, B0, w0,
+                                  tol, maxIter);
 }
 
 }  // namespace qsys

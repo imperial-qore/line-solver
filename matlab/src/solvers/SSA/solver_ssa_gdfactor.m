@@ -30,10 +30,10 @@ if isscalar(v)
 elseif isequal(size(v),[M,1])
     v = repmat(v(:),1,R);
 elseif ~isequal(size(v),[M,R])
-    line_error(mfilename, sprintf('The global dependence handle returned a %s array on a %dx%d population matrix; expected a scalar, an (%d x 1) column or an (%d x %d) matrix.', mat2str(size(v)), M, R, M, M, R));
+    line_error('LINE:input:Model', mfilename, sprintf('The global dependence handle returned a %s array on a %dx%d population matrix; expected a scalar, an (%d x 1) column or an (%d x %d) matrix.', mat2str(size(v)), M, R, M, M, R));
 end
 if any(~isfinite(v(:))) || any(v(:) < 0)
-    line_error(mfilename, 'The global dependence handle returned a non-finite or negative scaling.');
+    line_error('LINE:input:Model', mfilename, 'The global dependence handle returned a non-finite or negative scaling.');
 end
 gdNow = v;
 end

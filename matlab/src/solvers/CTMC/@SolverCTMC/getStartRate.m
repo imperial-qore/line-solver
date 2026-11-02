@@ -27,7 +27,7 @@ if isempty(self.result) || ~isfield(self.result,'startRate') || isempty(self.res
     self.runAnalyzer(options);
 end
 if ~isfield(self.result,'startRate') || isempty(self.result.startRate)
-    line_error(mfilename,'This solver run produced no START rates; they are unavailable for lang=''cpp'' results taken from line-cli.');
+    line_error('LINE:unsupported:Backend', mfilename,'This solver run produced no START rates; they are unavailable for lang=''cpp'' results taken from line-cli.');
 end
 StartN = self.result.startRate;
 end

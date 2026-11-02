@@ -48,7 +48,7 @@ for ind=1:sn.nnodes
                     end
                 end
             otherwise
-                line_error(mfilename,sprintf('Unsupported scheduling policy at station %d',ist));
+                line_error('LINE:unsupported:Scheduling', mfilename,sprintf('Unsupported scheduling policy at station %d',ist));
                 return
         end
         init_sol = [init_sol, init_sol_i];

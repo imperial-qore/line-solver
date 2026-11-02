@@ -94,7 +94,9 @@ elseif strcmpi(variant,'mci') % original mci
         end
     end
 elseif strcmpi(variant,'rm') % repairman problem
-    tput = N./(sum(D,1)+Z+max(D,1)*(sum(N)-1)); % a single queue
+    % balanced job bound with the per-class column maximum over stations;
+    % max(D,1) here was the elementwise max with 1 and broke M>1 (see _kb/07)
+    tput = N./(sum(D,1)+Z+max(D,[],1)*(sum(N)-1));
     util = D*tput';
     %% Original MCI
     for i=1:length(util)
@@ -105,45 +107,41 @@ elseif strcmpi(variant,'rm') % repairman problem
         end
     end
 end
-try
-    for r=1:R
-        logfact(r) = sum(log(1:N(r)));  % log N(r)!
-    end
-    
-    % Uniform sampling. The draws are NOT cached across calls: a persistent
-    % sample matrix made every call in a session reuse one draw, so repeated
-    % estimates were perfectly correlated (zero spread, one fixed bias) and
-    % differed from the JAR and python, which redraw.
-    if strcmpi(variant,'amci')
-        % Antithetic pairs (u, 1-u), the Ross-Wang construction. Not cached,
-        % since the pairing has to span exactly the I samples used.
-        Ih = ceil(I/2);
-        U = rand(Ih,M);
-        VLa = log([U; 1-U]);
-        V = repmat(-1./gamma,I,1).*VLa(1:I,:);
-    elseif strcmpi(variant,'lhsmci')
-        % Latin hypercube: one sample per stratum in every coordinate, so no
-        % region of the tilted density is over- or under-sampled by chance.
-        U = zeros(I,M);
-        for i = 1:M
-            U(:,i) = (randperm(I)' - 1 + rand(I,1))/I;
-        end
-        V = repmat(-1./gamma,I,1).*log(U);
-    else
-        V = repmat(-1./gamma,I,1).*log(rand(I,M));
-    end
-    ZI = repmat(Z,I,1);
-    % importance sampling
-    lZ = -(ones(1,M) - gamma) * V' - sum(log(gamma)) - sum(logfact) + N*log(V*D+ZI)';
-    
-    
-    lG = logmeanexp(lZ); % return average    
-    if isinf(lG)
-        %    line_warning(mfilename,'Floating-point range exception, Monte Carlo integration will return an approximation.');
-        lG = max(lZ);
-    end
-    G=exp(lG);    
-catch ME
-    getReport(ME,'basic')
+for r=1:R
+    logfact(r) = sum(log(1:N(r)));  % log N(r)!
 end
+    
+% Uniform sampling. The draws are NOT cached across calls: a persistent
+% sample matrix made every call in a session reuse one draw, so repeated
+% estimates were perfectly correlated (zero spread, one fixed bias) and
+% differed from the JAR and python, which redraw.
+if strcmpi(variant,'amci')
+    % Antithetic pairs (u, 1-u), the Ross-Wang construction. Not cached,
+    % since the pairing has to span exactly the I samples used.
+    Ih = ceil(I/2);
+    U = rand(Ih,M);
+    VLa = log([U; 1-U]);
+    V = repmat(-1./gamma,I,1).*VLa(1:I,:);
+elseif strcmpi(variant,'lhsmci')
+    % Latin hypercube: one sample per stratum in every coordinate, so no
+    % region of the tilted density is over- or under-sampled by chance.
+    U = zeros(I,M);
+    for i = 1:M
+        U(:,i) = (randperm(I)' - 1 + rand(I,1))/I;
+    end
+    V = repmat(-1./gamma,I,1).*log(U);
+else
+    V = repmat(-1./gamma,I,1).*log(rand(I,M));
+end
+ZI = repmat(Z,I,1);
+% importance sampling
+lZ = -(ones(1,M) - gamma) * V' - sum(log(gamma)) - sum(logfact) + N*log(V*D+ZI)';
+    
+    
+lG = logmeanexp(lZ); % return average    
+if isinf(lG)
+    %    line_warning(mfilename,'Floating-point range exception, Monte Carlo integration will return an approximation.');
+    lG = max(lZ);
+end
+G=exp(lG);    
 end

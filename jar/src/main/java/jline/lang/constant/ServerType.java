@@ -128,6 +128,29 @@ public class ServerType extends Element implements Serializable {
         this.id = -1;
     }
 
+    /**
+     * Creates a pool for a LAYERED server with its operands given BY NAME, as the
+     * {@code serverTypes} key of a LayeredNetwork document carries them. The names
+     * are resolved in {@code getStruct}, exactly as the handle form's are.
+     *
+     * @param name the name identifying this pool
+     * @param numOfServers the number of servers of this pool (must be &gt;= 1)
+     * @param rate the per-server rate of this pool
+     * @param operandNames the names of the layer operands this pool may serve
+     * @throws IllegalArgumentException if numOfServers is less than 1
+     */
+    public ServerType(String name, int numOfServers, double rate, List<String> operandNames) {
+        super(name);
+        if (numOfServers < 1) {
+            throw new IllegalArgumentException("Number of servers must be at least 1");
+        }
+        this.numOfServers = numOfServers;
+        this.compatibleClasses = new ArrayList<JobClass>();
+        this.rate = rate;
+        this.compatibleOperands.addAll(operandNames);
+        this.id = -1;
+    }
+
     /** Per-server rate of this pool; read on a layered server. */
     public double getRate() {
         return rate;

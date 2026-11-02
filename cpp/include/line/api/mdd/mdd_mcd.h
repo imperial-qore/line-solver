@@ -176,7 +176,7 @@ std::vector<T> mcd_solve_stat(const std::vector<std::vector<T>>& Q) {
     }
     const double sd = num_traits<T>::to_double(s);
     if (!(sd > 0) || std::isnan(sd) || std::isinf(sd))
-        throw NumericError("mdd_mcd: level CTMC of order " + std::to_string(n) +
+        throw NumericError(ErrorKind{"Infeasible"}, "mdd_mcd: level CTMC of order " + std::to_string(n) +
                            " admits no proper stationary distribution (the level generator is "
                            "reducible or numerically degenerate).");
     for (std::size_t i = 0; i < n; ++i) p[i] = T(p[i] / s);
@@ -510,7 +510,7 @@ MddMcdResult<T> mdd_mcd(const MddStruct& mdds, const MddDescriptor<T>& desc,
                 dk = std::max(dk, d < 0 ? -d : d);
             }
             if (std::isnan(dk) || std::isinf(dk))
-                throw NumericError("mdd_mcd: level " + std::to_string(k + 1) +
+                throw NumericError(ErrorKind{"Overflow"}, "mdd_mcd: level " + std::to_string(k + 1) +
                                    " iterate is not finite at iteration " + std::to_string(it) +
                                    "; the level CTMC did not yield a proper stationary vector.");
             delta = std::max(delta, dk);
@@ -521,7 +521,7 @@ MddMcdResult<T> mdd_mcd(const MddStruct& mdds, const MddDescriptor<T>& desc,
         }
     }
     if (!converged)
-        throw NumericError("mdd_mcd: the coupled level iteration did not converge in " +
+        throw NumericError(ErrorKind{"NonConvergence"}, "mdd_mcd: the coupled level iteration did not converge in " +
                            std::to_string(options.maxiter) + " sweeps (last change " +
                            std::to_string(delta) + " against tol " + std::to_string(options.tol) +
                            "); the level marginals returned would not be a fixed point. Raise "
@@ -579,7 +579,7 @@ MddMcdResult<T> mdd_mcd(const MddStruct& mdds, const MddDescriptor<T>& desc,
             got += winv[s] * num_traits<T>::to_double(out.QLen[s]);
         const double scale = std::max(1.0, std::fabs(vinv));
         if (std::fabs(got - vinv) > 1e-6 * scale)
-            throw NumericError("mdd_mcd: the level marginals converged to an invariant value of " +
+            throw NumericError(ErrorKind{"Degenerate"}, "mdd_mcd: the level marginals converged to an invariant value of " +
                                std::to_string(got) + " against the model value " +
                                std::to_string(vinv) + ", so the fixed point reached is degenerate "
                                "(the level chains are mutually inconsistent). Supply initpik with "

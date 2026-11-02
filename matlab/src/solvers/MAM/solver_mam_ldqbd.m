@@ -32,7 +32,7 @@ function [QN, UN, RN, TN, CN, XN, totiter, ld] = solver_mam_ldqbd(sn, options)
 % and solver_mam_analyzer ask as well: one body, so the report and this run agree.
 [shapeOk, shapeWhy, regime] = mam_ldqbd_applicable(sn);
 if ~shapeOk
-    line_error(mfilename, shapeWhy);
+    line_error('LINE:unsupported:Structure', mfilename, shapeWhy);
 end
 M = sn.nstations;
 K = sn.nclasses;
@@ -79,11 +79,11 @@ hasSetup = isfield(sn,'hassetup') && numel(sn.hassetup) >= queueIdx && sn.hasset
 alpharate = NaN; alphascv = NaN; betarate = NaN; betascv = NaN;
 if hasSetup
     if isOpen
-        line_error(mfilename, ['Open LDQBD does not model a setup/delay-off server; ' ...
+        line_error('LINE:unsupported:SetupDelayOff', mfilename, ['Open LDQBD does not model a setup/delay-off server; ' ...
             'use options.method=''dec.source'', whose qbd_setupdelayoff covers the open case.']);
     end
     if isPH || nservers(queueIdx) > 1
-        line_error(mfilename, ['Closed LDQBD models a setup/delay-off server with ' ...
+        line_error('LINE:unsupported:SetupDelayOff', mfilename, ['Closed LDQBD models a setup/delay-off server with ' ...
             'exponential service at a single server only; this station has ' ...
             'phase-type service or several servers.']);
     end
@@ -118,7 +118,7 @@ else
     utilPeak = nServers;
 end
 if hasSetup && hasLLD
-    line_error(mfilename, ['Closed LDQBD models a setup/delay-off server at its nominal ' ...
+    line_error('LINE:unsupported:LoadDependence', mfilename, ['Closed LDQBD models a setup/delay-off server at its nominal ' ...
         'rate only; this station also declares a load-dependent scaling.']);
 end
 
@@ -130,7 +130,7 @@ if isOpen
     lambda_eff = lambda * rt(srcIdx, queueIdx);
     rho = lambda_eff * mean_service / sfMax;   % sfMax = saturated capacity factor
     if rho >= 1
-        line_error(mfilename, sprintf(['Open LDQBD method requires a stable queue ' ...
+        line_error('LINE:numerical:Instability', mfilename, sprintf(['Open LDQBD method requires a stable queue ' ...
             '(rho = %.4f >= 1). Increase service capacity or reduce the arrival rate.'], rho));
     end
     % Truncation level: explicit cutoff, else enough levels for a negligible tail.

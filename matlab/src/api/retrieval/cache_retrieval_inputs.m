@@ -130,7 +130,7 @@ for s = 1:S
     elseif sn.sched(sst) == SchedStrategy.LCFSPR
         station_type(s) = "LCFSPR";
     else
-        line_error(mfilename, ['Retrieval analysis supports only IS, PS, SIRO, FCFS and LCFSPR ' ...
+        line_error('LINE:unsupported:Scheduling', mfilename, ['Retrieval analysis supports only IS, PS, SIRO, FCFS and LCFSPR ' ...
             'retrieval stations; station %d uses an unsupported scheduling policy.'], queueNodes(s));
     end
 end

@@ -292,7 +292,7 @@ classdef LayeredNetworkElement < Element
                 case {SchedStrategy.PS, SchedStrategy.FCFS}
                     % the only disciplines whose layer station admits a rate scaling
                 otherwise
-                    line_error(mfilename,'%s-dependence supported only for processor sharing (PS) and first-come first-serve (FCFS) servers, but %s is scheduled %s.', what, self.name, self.scheduling);
+                    line_error('LINE:unsupported:Scheduling', mfilename,'%s-dependence supported only for processor sharing (PS) and first-come first-serve (FCFS) servers, but %s is scheduled %s.', what, self.name, self.scheduling);
             end
         end
     end

@@ -85,6 +85,25 @@ public class MarkovChain extends Process {
     }
 
     /**
+     * Distribution at steps 0 and 1 from the uniform distribution.
+     *
+     * @return matrix with one row per step
+     */
+    public Matrix transientProb() {
+        return transientProb(null, 1);
+    }
+
+    /**
+     * Distribution at steps 0 and 1 from pi0.
+     *
+     * @param pi0 initial distribution, uniform when null
+     * @return matrix with one row per step
+     */
+    public Matrix transientProb(Matrix pi0) {
+        return transientProb(pi0, 1);
+    }
+
+    /**
      * Distribution at each step 0,...,steps.
      *
      * @param pi0   initial distribution, uniform when null
@@ -126,6 +145,35 @@ public class MarkovChain extends Process {
      */
     public Dtmc_stochcomp.DtmcStochCompResult stochCompFull(java.util.List<Integer> I) {
         return dtmc_stochcomp_full(transMat, I);
+    }
+
+    /**
+     * Stochastic complement with the retained states given as ints, the same
+     * call shape MarkovProcess.stochComp(int...) accepts.
+     *
+     * @param I 0-based indices of the states to retain
+     * @return the transition matrix of the complement on those states
+     */
+    public Matrix stochComp(int... I) {
+        return dtmc_stochcomp(transMat, toList(I));
+    }
+
+    /**
+     * stochCompFull with the retained states given as ints.
+     *
+     * @param I 0-based indices of the states to retain
+     * @return the complement and the blocks it was built from
+     */
+    public Dtmc_stochcomp.DtmcStochCompResult stochCompFull(int... I) {
+        return dtmc_stochcomp_full(transMat, toList(I));
+    }
+
+    private static java.util.List<Integer> toList(int[] I) {
+        java.util.List<Integer> L = new java.util.ArrayList<Integer>(I.length);
+        for (int i : I) {
+            L.add(i);
+        }
+        return L;
     }
 
     /**

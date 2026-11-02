@@ -48,11 +48,14 @@ public final class LineInstall {
         System.out.println("  Java " + (javaVersion == null ? "unknown" : javaVersion));
 
         System.out.println("Checking LQNS...");
-        if (!commandOk(30, "lqns", "--help")) {
+        // lqns --help exits non-zero (4 on 6.2.x), so the exit code says nothing; ask the probe SolverLQNS itself runs.
+        if (!jline.solvers.wrappers.lqns.SolverLQNS.isAvailable()) {
             System.err.println("WARNING: LQNS is not on PATH, so SolverLQNS cannot run. "
                     + "It needs the lqns, lqsim and qnsolver "
                     + "commands. Download them at: https://github.com/layeredqueuing/V6");
             hasWarnings = true;
+        } else {
+            System.out.println("  lqns found on PATH");
         }
 
         System.out.println("Checking JMT...");
@@ -79,6 +82,8 @@ public final class LineInstall {
                     + "may be required by some LINE methods. Pull it with: "
                     + "docker pull " + SymEngines.DOCKER_IMAGE);
             hasWarnings = true;
+        } else {
+            System.out.println("  " + SymEngines.findImage() + " (present locally)");
         }
 
         if (hasWarnings) {

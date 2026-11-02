@@ -95,7 +95,7 @@ DmlinCore<T> dmlin_core(const Matrix<T>& L, const std::vector<int>& N1, const st
             const T zs = Z.empty() ? zero : Z[s];
             if (N1[s] > 0) {
                 const T den = T(zs + wsum);
-                if (den == zero) throw NumericError("pfqn_dmlin: zero cycle time");
+                if (den == zero) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_dmlin: zero cycle time");
                 out.X[s] = num_traits<T>::from_int(static_cast<long>(N1[s])) / den;
             } else {
                 out.X[s] = zero;

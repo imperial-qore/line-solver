@@ -64,21 +64,7 @@ def extract_mam_params(sn: NetworkStruct) -> Dict:
     params['rates'] = rates
     params['scv'] = scv
 
-    # Extract visit counts
-    try:
-        if hasattr(sn, 'visits') and sn.visits is not None:
-            visits = np.asarray(sn.visits, dtype=np.float64)
-            if visits.ndim == 1:
-                visits = visits.reshape(-1, 1)
-            if visits.shape[0] != M or visits.shape[1] != K:
-                visits = np.ones((M, K), dtype=np.float64)
-        else:
-            # Fallback: use unit visits
-            visits = np.ones((M, K), dtype=np.float64)
-    except:
-        visits = np.ones((M, K), dtype=np.float64)
-
-    params['visits'] = visits
+    params['visits'] = extract_visit_counts(sn)
 
     # Extract number of servers
     nservers = np.asarray(sn.nservers, dtype=np.float64).flatten()
@@ -335,25 +321,23 @@ def extract_visit_counts(sn: NetworkStruct) -> np.ndarray:
     M = sn.nstations
     K = sn.nclasses
 
-    # Try to use visits from network
-    try:
-        if hasattr(sn, 'visits') and sn.visits is not None:
-            visits = np.asarray(sn.visits, dtype=np.float64)
-            if visits.ndim == 1:
-                visits = visits.reshape(-1, 1)
-            if visits.shape[0] < M:
-                # Pad with unit visits
-                visits = np.pad(visits, ((0, M - visits.shape[0]), (0, 0)), constant_values=1)
-            if visits.shape[1] < K:
-                # Pad with unit visits
-                visits = np.pad(visits, ((0, 0), (0, K - visits.shape[1])), constant_values=1)
-            return visits[:M, :K]
-        else:
-            # Fallback: unit visits
-            return np.ones((M, K), dtype=np.float64)
-    except:
-        # Fallback: unit visits on any error
+    # sn.visits maps chain -> (nstateful, K) visit ratios, zero outside the chain's classes, so the
+    # station view is the chain sum on station rows. np.asarray(dict) raised TypeError here and a bare
+    # except turned every model into unit visits, which hid self-looping classes from mna.
+    visits = getattr(sn, 'visits', None)
+    if visits is None or (isinstance(visits, dict) and not visits):
         return np.ones((M, K), dtype=np.float64)
+    if isinstance(visits, dict):
+        chains = [np.asarray(v, dtype=np.float64) for v in visits.values() if v is not None]
+        total = np.sum(chains, axis=0) if chains else np.ones((M, K), dtype=np.float64)
+    else:
+        total = np.asarray(visits, dtype=np.float64)
+    if total.ndim == 1:
+        total = total.reshape(-1, 1)
+    if total.shape[0] != M:
+        rows = np.ravel(np.asarray(sn.stationToStateful)).astype(int)
+        total = total[rows, :]
+    return total[:, :K]
 
 
 def check_singleclass_network(sn: NetworkStruct) -> bool:
@@ -371,7 +355,8 @@ def check_singleclass_network(sn: NetworkStruct) -> bool:
 
 def check_closed_network(sn: NetworkStruct) -> bool:
     """
-    Check if network is closed (no sources or sinks with infinite arrivals).
+    Check if network is closed: every class has a finite population (MATLAB sn_is_closed_model).
+    A class with population 0 is still closed; requiring n > 0 sent such models to dec.source.
 
     Args:
         sn: Compiled NetworkStruct
@@ -381,7 +366,7 @@ def check_closed_network(sn: NetworkStruct) -> bool:
     """
     if sn.njobs is None or len(sn.njobs) == 0:
         return False
-    return all(np.isfinite(n) and n > 0 for n in sn.njobs)
+    return all(np.isfinite(n) for n in sn.njobs)
 
 
 def check_product_form(sn: NetworkStruct) -> Tuple[bool, Optional[str]]:

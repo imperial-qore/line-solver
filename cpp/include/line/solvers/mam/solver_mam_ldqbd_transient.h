@@ -104,7 +104,7 @@ bool mam_transient_qbd_applicable(const qn::NetworkStruct<T>& L) {
 template <class T>
 TranResult<T> solver_mam_ldqbd_transient(const qn::NetworkStruct<T>& L, const MamOptions& opt) {
     if constexpr (!num_traits<T>::has_transcendental) {
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_mam_ldqbd_transient: the transient law is a matrix exponential (finite "
             "buffer) or a tolerance-truncated Taylor series with an incomplete-gamma error bound "
             "(infinite buffer); rerun with --arith double or --arith real");
@@ -113,10 +113,10 @@ TranResult<T> solver_mam_ldqbd_transient(const qn::NetworkStruct<T>& L, const Ma
     const T zero = num_traits<T>::from_int(0), one = num_traits<T>::from_int(1);
     const std::size_t M = L.nstations, K = L.nclasses;
     if (K != 1)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"MultiClass"},
             "solver_mam_ldqbd_transient: the transient QBD method requires a single-class model");
     if (!std::isinf(L.classes[0].population))
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"ClosedClass"},
             "solver_mam_ldqbd_transient: the transient QBD method requires an open model");
 
     std::size_t src = 0, q = 0, nsrc = 0, nq = 0;
@@ -125,7 +125,7 @@ TranResult<T> solver_mam_ldqbd_transient(const qn::NetworkStruct<T>& L, const Ma
         else if (L.stations[i - 1].sched == SchedStrategy::FCFS) { q = i; ++nq; }
     }
     if (nsrc != 1 || nq != 1)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Topology"},
             "solver_mam_ldqbd_transient: the transient QBD method requires exactly one Source and "
             "one FCFS Queue");
 
@@ -150,7 +150,7 @@ TranResult<T> solver_mam_ldqbd_transient(const qn::NetworkStruct<T>& L, const Ma
         }
     }
     if (isPH && nServers > 1.0)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"MultiServer"},
             "solver_mam_ldqbd_transient: transient QBD with PH service supports single-server "
             "queues only; the level phase would have to carry the multiset of in-service phases");
 

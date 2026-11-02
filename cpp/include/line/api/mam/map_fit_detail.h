@@ -119,13 +119,13 @@ inline Cplx<T> operator*(const Cplx<T>& a, const T& s) {
 template <class T>
 inline Cplx<T> operator/(const Cplx<T>& a, const Cplx<T>& b) {
     const T d = b.re * b.re + b.im * b.im;
-    if (d == num_traits<T>::from_int(0)) throw NumericError("Cplx: division by zero");
+    if (d == num_traits<T>::from_int(0)) throw NumericError(ErrorKind{"Degenerate"}, "Cplx: division by zero");
     return Cplx<T>(T((a.re * b.re + a.im * b.im) / d), T((a.im * b.re - a.re * b.im) / d));
 }
 
 template <class T>
 inline Cplx<T> operator/(const Cplx<T>& a, const T& s) {
-    if (s == num_traits<T>::from_int(0)) throw NumericError("Cplx: division by zero");
+    if (s == num_traits<T>::from_int(0)) throw NumericError(ErrorKind{"Degenerate"}, "Cplx: division by zero");
     return Cplx<T>(T(a.re / s), T(a.im / s));
 }
 

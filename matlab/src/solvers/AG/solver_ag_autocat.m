@@ -1630,8 +1630,10 @@ for k = 1:M
             end
 
             % Add infinity constraint: z * (I-Aa)^{-1} * Q = 0
-            try
-                Aa_inv = inv(eye(N(k)) - Aa{b});
+            % inv() only warns on a singular I-Aa, so the bare catch never fired; test it
+            IA = eye(N(k)) - Aa{b};
+            if rcond(IA) >= eps
+                Aa_inv = inv(IA);
 
                 for s = 1:N(k)
                     row = zeros(1, nVar);
@@ -1654,8 +1656,6 @@ for k = 1:M
                     Aineq = [Aineq; row; -row];
                     bineq = [bineq; PFTOL; PFTOL];
                 end
-            catch
-                % Matrix not invertible, skip infinity constraints
             end
         end
     end
@@ -2188,8 +2188,10 @@ for k = 1:M
             end
 
             % Infinity constraint
-            try
-                Aa_inv = inv(eye(N(k)) - Aa{b});
+            % inv() only warns on a singular I-Aa, so the bare catch never fired; test it
+            IA = eye(N(k)) - Aa{b};
+            if rcond(IA) >= eps
+                Aa_inv = inv(IA);
 
                 for s = 1:N(k)
                     row = zeros(1, nVar);
@@ -2211,8 +2213,6 @@ for k = 1:M
                     Aineq = [Aineq; row; -row];
                     bineq = [bineq; PFTOL; PFTOL];
                 end
-            catch
-                % Matrix not invertible
             end
         end
     end

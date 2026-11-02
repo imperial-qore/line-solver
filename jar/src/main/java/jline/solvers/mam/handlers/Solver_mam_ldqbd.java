@@ -30,14 +30,12 @@ import jline.util.matrix.Matrix;
  *
  * <p>Exactness: exact for exponential service at any number of servers, and for
  * PH service at any number of servers. The multiserver PH chain carries the
- * MULTISET of the phases the min(n,c) busy servers sit in; the collapsed
- * single-phase approximation this solver used until 2026-08-18 is gone.
+ * MULTISET of the phases the min(n,c) busy servers sit in, not a collapsed
+ * single-phase approximation.
  *
  * <p>The blocks come from {@link Solver_mam_ldqbd_statevec#solver_mam_ldqbd_ld},
- * the one construction shared with the SolverENV state-vector analyzer. This
- * class kept a second, closed-only copy until 2026-08-18, which silently ignored
- * sn.lldscaling (though the featset declared LoadDependence for this method) and
- * refused the open regime that MATLAB, Python and C++ all served.
+ * the one construction shared with the SolverENV state-vector analyzer. Do not
+ * keep a second copy here: it would drift from sn.lldscaling and the open regime.
  */
 public final class Solver_mam_ldqbd {
     private Solver_mam_ldqbd() {}
@@ -86,11 +84,10 @@ public final class Solver_mam_ldqbd {
         //
         // Without load dependence sf(n) = min(n,c) and utilPeak = c, giving the
         // mean fraction of the c servers in use, and at c = 1 that is sf(n) = 1
-        // for every n >= 1, so the sum collapses to 1 - pi(0). It used to report
-        // 1 - pi(0) under load dependence, i.e. P(busy), which reads a station
+        // for every n >= 1, so the sum collapses to 1 - pi(0). Under load
+        // dependence 1 - pi(0) is P(busy), not utilization: it reads a station
         // running alpha(n) times faster as no busier than one at its nominal
-        // rate: 0.9587 against CTMC's 0.6612 on a 4-job closed model with
-        // alpha = [1 1.5 2 2.5].
+        // rate.
         double util_queue = 0.0;
         if (ld.hasSetup) {
             // With a setup the server is DELIVERING work only in the busy phase,

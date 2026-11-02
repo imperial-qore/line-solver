@@ -30,6 +30,7 @@ public final class RcatComponent {
     public int N;
     public double lamNeg;    // single-removal negative signal rate
     public double lamCat;    // catastrophe rate
+    public double probVoid;  // departures turned into a signal that finds no process
     public final List<Double> batchRates = new ArrayList<Double>();
     public final List<DiscreteDistribution> batchDists = new ArrayList<DiscreteDistribution>();
 }

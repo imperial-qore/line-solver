@@ -38,6 +38,14 @@
  *   prob_env[e]  the stationary probability of being in stage e
  *   prob_orig    prob_orig(h, e) = P(the previous stage was h | now entering e)
  *
+ * A SEMI-MARKOV STAGE has no such MAP form: a stage with a non-Markovian arc
+ * (Det, Gamma, Weibull, ...) or with KERNEL arcs (`add_kernel_transition`, a
+ * jump probability and a conditional sojourn law per arc). `init()` then reads
+ * its embedded jump row and mean holding time off the arc CDFs by
+ * `mc::smp_stage_quad`, leaves `hold_time[e]` and `proc[e][h]` as the disabled
+ * pair, and `hold_time_cdf` / `hold_time_mean` evaluate the holding-time law
+ * from the arcs. Only SolverENV method `smp` solves such an environment.
+ *
  * A DISABLED transition is the 1 x 1 zero pair, exactly as in the reference:
  * krons(A, 0) leaves A unchanged, so a disabled arc costs nothing and needs no
  * special case anywhere below.
@@ -55,14 +63,20 @@
  */
 
 #include <cctype>
+#include <cmath>
 #include <cstddef>
+#include <cstdio>
 #include <functional>
+#include <limits>
 #include <string>
 #include <vector>
 
+#include "line/api/mam/map_cdf.h"
 #include "line/api/mam/map_moment.h"
 #include "line/api/mam/mmap_lambda.h"
 #include "line/api/mc/ctmc_courtois.h"
+#include "line/api/mc/smp_stage_cif.h"
+#include "line/api/mc/smp_stage_quad.h"
 #include "line/lang/distribution.h"
 #include "line/lang/lang_types.h"
 #include "line/lang/lqn/lqn_struct.h"
@@ -228,7 +242,8 @@ template <class T>
 class Environment {
 public:
     Environment(const std::string& nm, std::size_t nstages)
-        : name_(nm), stages_(nstages), arcs_(nstages, std::vector<EnvArc<T>>(nstages)) {
+        : name_(nm), stages_(nstages), arcs_(nstages, std::vector<EnvArc<T>>(nstages)),
+          kernel_prob_(nstages, nstages, std::numeric_limits<double>::quiet_NaN()) {
         if (nstages == 0) throw InputError("Environment: a random environment needs a stage");
     }
 
@@ -263,6 +278,14 @@ public:
     void set_lqn_stage(std::size_t e, const std::string& nm, const std::string& type,
                        const lqn::LqnStruct<T>& model) {
         check(e);
+        // compare LQN elements, not layers: a zero-capacity stage drops the layers
+        // only its trapped reference tasks reach (SolverLN, ln_zero_capacity)
+        for (std::size_t h = 0; h < stages_.size(); ++h)
+            if (h != e && stages_[h].has_lqn &&
+                (stages_[h].lqn_model.nidx != model.nidx || stages_[h].lqn_model.tshift != model.tshift))
+                throw InputError(ErrorKind{"Model"},
+                    "Unsupported feature. Random environment stages must map to layered networks "
+                    "with the same hosts, tasks, entries and activities.");
         stages_[e].name = nm;
         stages_[e].type = type;
         stages_[e].lqn_model = model;
@@ -297,14 +320,21 @@ public:
     void reject_lqn_stages(const std::string& who, const std::string& why) const {
         for (std::size_t e = 0; e < stages_.size(); ++e)
             if (stages_[e].has_lqn)
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"LayeredNetwork"},
                     who + ": stage " + std::to_string(e + 1) + " ('" + stages_[e].name +
                     "') holds a LayeredNetwork, and " + why +
                     ". The mean-field coupling (method 'default' / 'meanfield') is the one that "
                     "solves a layered stage, through SolverLN");
     }
 
-    /** `addTransition`: enable e -> h with a distribution and a reset policy. */
+    /**
+     * `addTransition`: enable e -> h with a distribution and a reset policy.
+     *
+     * A COMPETING arc: `d` is a latent clock started on entry to the stage, and
+     * the first of the stage's clocks to ring picks the destination. Any law is
+     * accepted; a non-Markovian one makes the environment semi-Markov, which
+     * only SolverENV method `smp` solves.
+     */
     void add_transition(std::size_t e, std::size_t h, const lang::Distrib<T>& d,
                         const ResetMarginal& reset = ResetMarginal()) {
         check(e);
@@ -312,6 +342,180 @@ public:
         arcs_[e][h].enabled = true;
         arcs_[e][h].dist = d;
         arcs_[e][h].reset = reset;
+        kernel_prob_(e, h) = std::numeric_limits<double>::quiet_NaN();
+    }
+
+    /**
+     * `addKernelTransition`: a KERNEL arc of Q(e,h,t) = prob * F(t).
+     *
+     * On entry to e the next stage is h with probability `prob`, and the sojourn
+     * is then distributed as `d`: the sojourn-time parameterization (Approach I
+     * of Asanjarani et al.), beside `add_transition`'s competing clocks (Approach
+     * II). A stage's arcs must be all kernel or all competing, and the
+     * probabilities of a kernel stage must sum to one (`stage_arcs`). Only
+     * SolverENV method `smp` solves an environment with kernel arcs.
+     */
+    void add_kernel_transition(std::size_t e, std::size_t h, double prob,
+                               const lang::Distrib<T>& d,
+                               const ResetMarginal& reset = ResetMarginal()) {
+        if (!(prob > 0.0 && prob <= 1.0))
+            throw InputError("Environment: the probability of a kernel transition must be a "
+                             "scalar in (0,1].");
+        add_transition(e, h, d, reset);
+        kernel_prob_(e, h) = prob;
+    }
+
+    /** `kernelProb(e,h)`: the kernel arc's probability, NaN for a competing arc or none. */
+    double kernel_prob(std::size_t e, std::size_t h) const {
+        check(e);
+        check(h);
+        return kernel_prob_(e, h);
+    }
+
+    /** `isKernelStage`: true if stage e's arcs are kernel arcs. */
+    bool is_kernel_stage(std::size_t e) const {
+        check(e);
+        for (std::size_t h = 0; h < stages_.size(); ++h)
+            if (!std::isnan(kernel_prob_(e, h))) return true;
+        return false;
+    }
+
+    /**
+     * `isSemiMarkovStage`: true if stage e's holding time has no Markovian (MAP)
+     * form, i.e. it has kernel arcs or a competing arc whose law is not
+     * Markovian (the reference's `isa(arc, 'Markovian')`).
+     */
+    bool is_semi_markov_stage(std::size_t e) const {
+        if (is_kernel_stage(e)) return true;
+        for (std::size_t h = 0; h < stages_.size(); ++h) {
+            const EnvArc<T>& a = arcs_[e][h];
+            if (a.enabled && !a.dist.disabled && !arc_is_markovian(a.dist)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * `isAbsorbingStage`: true if stage e has no outgoing transition, so once
+     * entered the environment stays there with an infinite holding time. A
+     * self arc does not count as a way out.
+     */
+    bool is_absorbing_stage(std::size_t e) const {
+        check(e);
+        if (is_kernel_stage(e)) return false;
+        for (std::size_t h = 0; h < stages_.size(); ++h)
+            if (h != e && arcs_[e][h].enabled && !arcs_[e][h].dist.disabled) return false;
+        return true;
+    }
+
+    /**
+     * Refuse a stage with no model. Runs ahead of the structural refusals, since
+     * an undeclared stage also has no arcs and would otherwise be reported as absorbing.
+     */
+    void require_declared() const {
+        for (std::size_t e = 0; e < stages_.size(); ++e)
+            if (!stages_[e].declared())
+                throw InputError("Environment: stage " + std::to_string(e + 1) + " has no model");
+    }
+
+    /** True if some stage is absorbing, i.e. `init()` left probEnv empty. */
+    bool is_absorbing() const {
+        for (std::size_t e = 0; e < stages_.size(); ++e)
+            if (is_absorbing_stage(e)) return true;
+        return false;
+    }
+
+    /**
+     * Refuse an absorbing environment for a coupling that reads probEnv: its
+     * limit depends on the initial stage, so it has no single steady state.
+     */
+    void refuse_absorbing(const std::string& method) const {
+        for (std::size_t e = 0; e < stages_.size(); ++e)
+            if (is_absorbing_stage(e))
+                throw UnsupportedError(ErrorKind{"Structure"},
+                    "Stage " + std::to_string(e + 1) + " ('" + stages_[e].name +
+                    "') has no outgoing transition, so the environment is absorbing and has no "
+                    "single steady state: its limit depends on the initial stage. Method '" +
+                    method + "' reads the stationary stage probabilities; use method "
+                    "'occupation', with options.config.env_init naming the initial stage law.");
+    }
+
+    /** `isSemiMarkov`: true if any stage is semi-Markov. */
+    bool is_semi_markov() const {
+        for (std::size_t e = 0; e < stages_.size(); ++e)
+            if (is_semi_markov_stage(e)) return true;
+        return false;
+    }
+
+    /**
+     * `getStageArcs`: the transitions out of stage e in the form
+     * `mc::smp_stage_cif` takes. `arcs[h]` is the law of e -> h, DISABLED where
+     * there is none (and for h == e), and `probs` is empty for competing arcs or
+     * holds the kernel probabilities, validated as the reference does.
+     */
+    void stage_arcs(std::size_t e, std::vector<lang::Distrib<T>>& arcs,
+                    std::vector<double>& probs) const {
+        check(e);
+        const std::size_t E = stages_.size();
+        arcs.assign(E, lang::Distrib<T>());
+        for (std::size_t h = 0; h < E; ++h)
+            if (h != e && arcs_[e][h].enabled && !arcs_[e][h].dist.disabled)
+                arcs[h] = arcs_[e][h].dist;
+        probs.clear();
+        if (!is_kernel_stage(e)) return;
+        probs.assign(E, 0.0);
+        double tot = 0.0;
+        for (std::size_t h = 0; h < E; ++h) {
+            if (!arcs[h].disabled) {
+                if (std::isnan(kernel_prob_(e, h)))
+                    throw InputError("Environment: stage " + std::to_string(e + 1) +
+                                     " mixes kernel and competing transitions (the one to stage " +
+                                     std::to_string(h + 1) +
+                                     " was added by addTransition). Declare all of a stage's "
+                                     "transitions with addKernelTransition, or none.");
+                probs[h] = kernel_prob_(e, h);
+                tot += probs[h];
+            } else if (!std::isnan(kernel_prob_(e, h))) {
+                throw InputError("Environment: the kernel transition " + std::to_string(e + 1) +
+                                 "->" + std::to_string(h + 1) + " has no law.");
+            }
+        }
+        if (std::fabs(tot - 1.0) > 1e-8) {
+            char buf[64];
+            std::snprintf(buf, sizeof buf, "%.12g", tot);
+            throw InputError("Environment: the kernel probabilities out of stage " +
+                             std::to_string(e + 1) + " sum to " + buf + ", not 1.");
+        }
+    }
+
+    /**
+     * The `methodRefusal` rule for every coupling but `smp`: refuse a kernel
+     * stage, or a competing arc that is not Markovian, with the reference's
+     * sentences. Those couplings read each stage's holding time as a (D0,D1)
+     * race of its transitions, which neither has.
+     */
+    void refuse_semi_markov(const std::string& method) const {
+        if (method == "smp") return;
+        const std::size_t E = stages_.size();
+        for (std::size_t e = 0; e < E; ++e) {
+            if (is_kernel_stage(e))
+                throw UnsupportedError(ErrorKind{"Structure"},
+                    "Stage " + std::to_string(e + 1) +
+                    " has kernel transitions (addKernelTransition), which only method 'smp' of "
+                    "SolverENV solves: the other couplings read each stage's holding time as a "
+                    "Markovian (D0,D1) race of its transitions.");
+            for (std::size_t h = 0; h < E; ++h) {
+                const EnvArc<T>& a = arcs_[e][h];
+                if (!a.enabled || a.dist.disabled || arc_is_markovian(a.dist)) continue;
+                throw UnsupportedError(ErrorKind{"Structure"},
+                    "The distribution of the environment transition from stage " +
+                    std::to_string(e + 1) + " to " + std::to_string(h + 1) + " is a " +
+                    lang::process_to_text(a.dist.type) + ", which is not Markovian: method '" +
+                    method +
+                    "' reads every arc as a (D0,D1) process to build the holding-time laws. Use "
+                    "method 'smp', which solves the semi-Markov environment, or fit the arc to a "
+                    "phase-type law, e.g. APH.fitMeanAndSCV.");
+            }
+        }
     }
 
     const EnvStage<T>& stage(std::size_t e) const {
@@ -506,23 +710,53 @@ public:
      *
      * Superpose the outgoing transitions of each stage, read the embedded jump
      * chain off the per-destination rates, and solve the resulting semi-Markov
-     * process for its stationary stage probabilities.
+     * process for its stationary stage probabilities. A semi-Markov stage takes
+     * its jump row and mean holding time from `mc::smp_stage_quad` instead, and
+     * keeps its arcs so `hold_time_cdf` can evaluate the law.
+     *
+     * An ABSORBING stage (`is_absorbing_stage`, no outgoing arc) gets an
+     * infinite mean holding time, a zero embedded row and rate 0. The
+     * environment then has no single steady state, so probEnv and probOrig are
+     * left EMPTY; method 'occupation' reads the embedded chain instead.
      */
     void init() {
         const std::size_t E = stages_.size();
-        for (std::size_t e = 0; e < E; ++e)
-            if (!stages_[e].declared())
-                throw InputError("Environment: stage " + std::to_string(e + 1) + " has no model");
+        require_declared();
 
         // proc[e][h], the transition process, as an MMAP marked by destination.
+        // A semi-Markov stage has no MAP form, so its arcs are the disabled pair.
+        sm_stage_.assign(E, 0);
+        sm_arcs_.assign(E, std::vector<lang::Distrib<T>>());
+        sm_probs_.assign(E, std::vector<double>());
+        for (std::size_t e = 0; e < E; ++e) sm_stage_[e] = is_semi_markov_stage(e) ? 1 : 0;
         proc.assign(E, std::vector<mam::Mmap<double>>(E));
         for (std::size_t e = 0; e < E; ++e)
-            for (std::size_t h = 0; h < E; ++h) proc[e][h] = arc_mmap(e, h, E);
+            for (std::size_t h = 0; h < E; ++h)
+                proc[e][h] = sm_stage_[e] ? disabled_mmap(E) : arc_mmap(e, h, E);
 
         hold_time.assign(E, mam::Mmap<double>());
+        hold_mean.assign(E, 0.0);
         Matrix<double> Pemb(E, E, 0.0);
         std::vector<double> lambda(E, 0.0);
         for (std::size_t e = 0; e < E; ++e) {
+            if (is_absorbing_stage(e)) {
+                // No exit: the stage is never left, so it has no jump law and an
+                // infinite mean holding time (lambda[e] = 0, its Pemb row zero).
+                hold_time[e] = disabled_mmap(E);
+                hold_mean[e] = std::numeric_limits<double>::infinity();
+                continue;
+            }
+            if (sm_stage_[e]) {
+                // The embedded jump probabilities and the mean holding time come
+                // from quadrature on the arc CDFs.
+                stage_arcs(e, sm_arcs_[e], sm_probs_[e]);
+                const mc::SmpStageQuad q = mc::smp_stage_quad(sm_arcs_[e], sm_probs_[e]);
+                for (std::size_t h = 0; h < E; ++h) Pemb(e, h) = q.P[h];
+                hold_mean[e] = q.m;
+                hold_time[e] = disabled_mmap(E);
+                lambda[e] = (q.m > 0.0) ? 1.0 / q.m : 0.0;
+                continue;
+            }
             // The reference seeds the superposition with the SELF transition
             // and folds in every other destination.
             mam::Mmap<double> ht = proc[e][e];
@@ -537,17 +771,23 @@ public:
             if (tot > 0.0)
                 for (std::size_t h = 0; h < E; ++h) Pemb(e, h) = cl[h] / tot;
             const double m = mam::map_mean(ht.map());
+            hold_mean[e] = m;
             lambda[e] = (m > 0.0) ? 1.0 / m : 0.0;
         }
 
+        pemb = Pemb;
+        rate = lambda;
         bool all_positive = true;
         for (double v : lambda)
             if (!(v > 0.0)) all_positive = false;
-        if (!all_positive)
-            throw UnsupportedError(
-                "Environment: a stage has no finite holding time, so the environment is "
-                "absorbing; the reference leaves that case unimplemented (Environment.init has "
-                "no branch for it)");
+        if (!all_positive) {
+            // An absorbing environment has no single steady state: its limit
+            // depends on the initial stage, so it is left to the solver
+            // (SolverENV method 'occupation').
+            prob_env.clear();
+            prob_orig = Matrix<double>();
+            return;
+        }
 
         // A = -lambda_e (I - Pemb): the generator of the semi-Markov process
         // observed at its jumps, whose stationary law is the stage probability.
@@ -568,8 +808,6 @@ public:
                     for (std::size_t h = 0; h < E; ++h) prob_orig(h, e) /= s;
             }
         }
-        pemb = Pemb;
-        rate = lambda;
     }
 
     /**
@@ -624,7 +862,7 @@ public:
         std::vector<double> mu, p;
         for (std::size_t e : down)
             if (arcs_[e][up].enabled) {
-                mu.push_back(arc_rate(e, up));
+                mu.push_back(is_semi_markov_stage(e) ? 1.0 / hold_mean[e] : arc_rate(e, up));
                 p.push_back(prob_env[e]);
             }
         if (mu.empty())
@@ -634,6 +872,8 @@ public:
 
         Reliability r;
         r.mttf = 1.0 / lambda_total;
+        // A semi-Markov UP stage has no rates to add: the time to failure is its holding time.
+        if (is_semi_markov_stage(up)) r.mttf = hold_mean[up];
         double ptot = 0.0;
         for (double v : p) ptot += v;
         r.mttr = 0.0;
@@ -646,15 +886,133 @@ public:
         return r;
     }
 
+    /**
+     * `getStageTable`: one row per stage. The reference's HoldT column holds the
+     * MAP or the semi-Markov arc struct; here it is the mean holding time and
+     * whether the stage is semi-Markov, which is what a reader of the table uses.
+     */
+    struct StageRow {
+        std::size_t stage = 0;  ///< 1-based, as the reference prints it
+        std::string name;
+        std::string type;
+        double prob = 0.0;       ///< probEnv
+        double hold_mean = 0.0;  ///< holdMean
+        bool semi_markov = false;
+    };
+
+    std::vector<StageRow> stage_table() const {
+        if (prob_env.empty())
+            throw InputError("Environment: the stage table reads probEnv; call init() first");
+        std::vector<StageRow> rows(stages_.size());
+        for (std::size_t e = 0; e < stages_.size(); ++e) {
+            rows[e].stage = e + 1;
+            rows[e].name = stages_[e].name;
+            rows[e].type = stages_[e].type;
+            rows[e].prob = prob_env[e];
+            rows[e].hold_mean = hold_mean[e];
+            rows[e].semi_markov = hold_time_is_semi_markov(e);
+        }
+        return rows;
+    }
+
+    /**
+     * `printStageTable`, as text: the stages with their networks, then every
+     * enabled arc in (from, to) order, a competing one by its rate and a kernel
+     * one by its probability, sojourn family and mean. A layered stage reports
+     * its task and entry counts, having no node or class count of its own.
+     */
+    std::string stage_table_text() const {
+        std::string s = "Stage Table:\n============\n";
+        char buf[512];
+        for (std::size_t e = 0; e < stages_.size(); ++e) {
+            const EnvStage<T>& st = stages_[e];
+            std::snprintf(buf, sizeof buf, "Stage %zu: %s (Type: %s)\n", e + 1, st.name.c_str(), st.type.c_str());
+            s += buf;
+            if (st.has_model) {
+                std::snprintf(buf, sizeof buf, "  - Network: %s\n  - Nodes: %zu\n  - Classes: %zu\n",
+                              st.model.name.c_str(), st.model.nodes.size(), st.model.nclasses);
+                s += buf;
+            } else if (st.has_lqn) {
+                std::snprintf(buf, sizeof buf, "  - Layered network: %zu tasks, %zu entries\n",
+                              st.lqn_model.ntasks, st.lqn_model.nentries);
+                s += buf;
+            }
+        }
+        std::string tr;
+        for (std::size_t e = 0; e < stages_.size(); ++e)
+            for (std::size_t h = 0; h < stages_.size(); ++h) {
+                const EnvArc<T>& a = arcs_[e][h];
+                if (!a.enabled || a.dist.disabled) continue;
+                const double m = num_traits<T>::to_double(a.dist.mean);
+                if (is_kernel_stage(e))
+                    std::snprintf(buf, sizeof buf, "  %s -> %s: prob = %.4f, sojourn %s, mean = %.4f\n",
+                                  stages_[e].name.c_str(), stages_[h].name.c_str(), kernel_prob_(e, h),
+                                  lang::process_to_text(a.dist.type), m);
+                else
+                    std::snprintf(buf, sizeof buf, "  %s -> %s: rate = %.4f\n", stages_[e].name.c_str(),
+                                  stages_[h].name.c_str(), 1.0 / m);
+                tr += buf;
+            }
+        if (!tr.empty()) s += "\nTransitions:\n" + tr;
+        return s;
+    }
+
+    /** `printStageTable`: writes `stage_table_text()` to `out`. */
+    void print_stage_table(std::FILE* out = stdout) const {
+        std::fputs(stage_table_text().c_str(), out);
+    }
+
+    /**
+     * `Environment.holdTimeCdf(holdTime{e}, t)`: the holding-time CDF of stage e
+     * at the instants `t`, from the MAP for a Markovian stage and from the arc
+     * race or kernel mixture (`mc::smp_stage_cif`) for a semi-Markov one.
+     */
+    std::vector<double> hold_time_cdf(std::size_t e, const std::vector<double>& t) const {
+        check(e);
+        if (e >= sm_stage_.size())
+            throw InputError("Environment: the holding-time law is built by init(); call it first");
+        if (sm_stage_[e]) return mc::smp_stage_cif(sm_arcs_[e], sm_probs_[e], t).Fhold;
+        return mam::map_cdf(hold_time[e].map(), t);
+    }
+
+    /** `Environment.holdTimeMean(holdTime{e})`: the mean holding time of stage e. */
+    double hold_time_mean(std::size_t e) const {
+        check(e);
+        if (e >= hold_mean.size())
+            throw InputError("Environment: the holding-time law is built by init(); call it first");
+        return hold_mean[e];
+    }
+
+    /** True when init() built stage e as a semi-Markov stage (no MAP holding time). */
+    bool hold_time_is_semi_markov(std::size_t e) const {
+        check(e);
+        return e < sm_stage_.size() && sm_stage_[e];
+    }
+
     // ---- what init() produced --------------------------------------------
-    std::vector<std::vector<mam::Mmap<double>>> proc;  ///< proc[e][h]
-    std::vector<mam::Mmap<double>> hold_time;          ///< holdTime[e]
+    std::vector<std::vector<mam::Mmap<double>>> proc;  ///< proc[e][h]; disabled for a semi-Markov stage
+    std::vector<mam::Mmap<double>> hold_time;          ///< holdTime[e]; disabled for a semi-Markov stage
+    std::vector<double> hold_mean;                     ///< holdMean
     std::vector<double> prob_env;                      ///< probEnv
     Matrix<double> prob_orig;                          ///< probOrig(h, e)
-    Matrix<double> pemb;                               ///< the embedded jump chain
+    Matrix<double> pemb;                               ///< probEmb, the embedded jump chain
     std::vector<double> rate;                          ///< 1/E[holding time]
 
 private:
+    /** `isa(arc, 'Markovian')`: a family with a (D0,D1) form that carries one. */
+    static bool arc_is_markovian(const lang::Distrib<T>& d) {
+        return lang::process_is_markovian(d.type) && d.has_map();
+    }
+
+    /** The 1 x 1 zero pair a disabled arc is. */
+    static mam::Mmap<double> disabled_mmap(std::size_t E) {
+        mam::Mmap<double> m;
+        m.D0 = Matrix<double>(1, 1, 0.0);
+        m.D1 = Matrix<double>(1, 1, 0.0);
+        m.Dc.assign(E, Matrix<double>(1, 1, 0.0));
+        return m;
+    }
+
     void check(std::size_t e) const {
         if (e >= stages_.size()) throw InputError("Environment: stage index out of range");
     }
@@ -741,6 +1099,10 @@ private:
     std::vector<EnvStage<T>> stages_;
     std::vector<std::vector<EnvArc<T>>> arcs_;
     std::vector<NodeFailure<T>> node_failures_;
+    Matrix<double> kernel_prob_;  ///< kernelProb, NaN for a competing arc or none
+    std::vector<char> sm_stage_;  ///< per stage, whether init() built it semi-Markov
+    std::vector<std::vector<lang::Distrib<T>>> sm_arcs_;  ///< a semi-Markov stage's arcs
+    std::vector<std::vector<double>> sm_probs_;           ///< and its kernel probabilities
 };
 
 }  // namespace env

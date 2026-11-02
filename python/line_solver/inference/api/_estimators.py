@@ -18,6 +18,7 @@ from line_solver.inference.api.infer_mlps import infer_mlps
 from line_solver.inference.api.infer_fmlps import infer_fmlps
 from line_solver.inference.api.infer_gibbs import infer_gibbs as _infer_gibbs
 from line_solver.inference.api.infer_compute_ql_at_arrival import infer_compute_ql_at_arrival
+from line_solver.api.io.errors import LineUnsupportedError, LineUnsupportedValueError
 
 
 def estimator_ubr(se, nodes):
@@ -182,7 +183,7 @@ def estimator_erps(se, nodes):
     sn = se.model.refreshStruct() or se.model.getStruct()
 
     if node.getSchedStrategy() != SchedStrategy.PS:
-        raise ValueError('ERPS is only available for processor sharing stations.')
+        raise LineUnsupportedValueError('ERPS is only available for processor sharing stations.', error_id='LINE:unsupported:Scheduling')
 
     R = sn.nclasses
     avg_respt = [None] * R
@@ -222,6 +223,41 @@ def estimator_erps(se, nodes):
     return est_val
 
 
+def _eval_struct(model, nodes):
+    """Struct for evaluating the model at candidate demands.
+
+    An Exp(NaN) "to be estimated" service compiles to DISABLED with a NaN rate,
+    which the visit computation reads as a class that cannot reach the station:
+    on an open model every visit then collapses to zero and any solver returns
+    zero metrics. The placeholders at ``nodes`` get a unit mean while the struct
+    is built, then are restored; visits do not depend on the rate value. Same
+    rule as MATLAB's ParamEstimator.getEvalStruct.
+    """
+    from line_solver.distributions.continuous import Disabled
+    classes = model.getClasses()
+    held = []
+    for nd in nodes:
+        for jc in classes:
+            try:
+                dist = nd.getService(jc)
+            except Exception:
+                continue
+            if dist is None or isinstance(dist, Disabled):
+                continue
+            if np.isnan(dist.getMean()):
+                nd.setService(jc, Exp(1.0))
+                held.append((nd, jc, dist))
+    if held:
+        model.reset()
+    model.refreshStruct()
+    sn = copy.deepcopy(model.getStruct())
+    for nd, jc, dist in held:
+        nd.setService(jc, dist)
+    if held:
+        model.reset()
+    return sn
+
+
 def estimator_ekf(se, nodes):
     """Extended Kalman Filter resource demand estimator."""
     node = nodes[0]
@@ -253,11 +289,12 @@ def estimator_ekf(se, nodes):
     x0 = se.options.get('x0', None)
 
     return _ekf_data(avg_u, avg_r, avg_a, node.getNumberOfServers(),
-                     se.options['iter_max'], se.model, node, solver_type, x0)
+                     se.options['iter_max'], se.model, node, solver_type, x0,
+                     _eval_struct(se.model, [node]))
 
 
 def _ekf_data(cpu_util, r_avg_times, avg_arvr, num_servers, iter_max,
-              model, node, solver_type, x0_init):
+              model, node, solver_type, x0_init, sn):
     # Clean NaN
     valid = ~np.isnan(cpu_util)
     cpu_util = cpu_util[valid]
@@ -274,15 +311,19 @@ def _ekf_data(cpu_util, r_avg_times, avg_arvr, num_servers, iter_max,
 
     if x0_init is not None:
         x = np.asarray(x0_init, dtype=float).flatten()
+        if x.size != R or not np.all(x > 0):
+            raise ValueError('ParamEstimator.ekf: x0 must contain one positive demand per class.')
     else:
-        x = np.random.rand(R) * np.max(r_avg_times, axis=0)
+        r_max = np.max(r_avg_times, axis=0)
+        x = np.random.rand(R) * r_max
+        zero_start = ~(x > 0)
+        x[zero_start] = np.maximum(1e-9, 0.5 * r_max[zero_start])
 
     p = np.diag(x ** 2)
     m_cov_noise = np.diag(np.full(R + 1, 0.01))
     p_cov_noise = np.eye(R) * 0.001
 
-    # Initialize solver
-    sn = model.refreshStruct() or model.getStruct()
+    # Initialize solver; sn comes from _eval_struct, which keeps the visits of Exp(NaN) placeholders
     st_idx = node.getStationIndex() - 1  # 0-based
 
     solver = solver_type(model)
@@ -313,8 +354,9 @@ def _ekf_data(cpu_util, r_avg_times, avg_arvr, num_servers, iter_max,
         x_lower = step_bound * a_min + (1 - step_bound) * x
         x_upper = step_bound * a_max + (1 - step_bound) * x
         x = np.minimum(x_upper, np.maximum(x_lower, x))
-        if np.sum(x) < 0:
-            x = -x
+        # positivity guard: a step that would make a demand non-positive shrinks the previous estimate instead
+        non_pos = ~(x > 0)
+        x[non_pos] = (1 - step_bound) * x_n[non_pos]
         p = (np.eye(R) - K_n @ H_n) @ P_n
 
     return x
@@ -402,90 +444,108 @@ def estimator_mcmc(se, nodes):
                     lambda_r = 1.0 / nd.getService(classes[r]).getMean()
                     Z[r] = P_pop[r] / lambda_r
 
-    # Collect aggregate queue-length data, one column per (node, class) pair.
-    # The datum is the AGGREGATE queue length, so the same series fills every
-    # class column of a node; MATLAB's estimator_mcmc builds the identical
-    # avgAQLen{n,r} cell that way. Stacking one column per NODE instead, as this
-    # did, collapses the class axis and leaves the sampler estimating a single
-    # demand for a multiclass station.
+    # Per-class samples when every class of the node has them; otherwise the aggregate, which identifies
+    # only sum_r Q(i,r), so it is shared equally by the classes (the symmetric split, as no sample tells
+    # the classes apart). Mirrors MATLAB estimator_mcmc.m: the aggregate used to fill every class column
+    # in full, so a K-class station was fitted to K times its queue length.
     avg_ql_list = []
     for n_idx in range(len(nodes)):
         node = nodes[n_idx]
-        aqlen = se.get_aggr_qlen(node)
-        if aqlen is None:
-            raise ValueError(f'Transient queue-length data for node {n_idx + 1} missing.')
-        for _r in range(sn.nclasses):
-            avg_ql_list.append(np.asarray(aqlen.data, dtype=float).ravel())
+        cols = []
+        for r in range(sn.nclasses):
+            qr = se.get_qlen(node, classes[r])
+            if qr is None or isinstance(qr, list):
+                cols = None
+                break
+            cols.append(np.asarray(qr.data, dtype=float).ravel())
+        if cols is None:
+            aqlen = se.get_aggr_qlen(node)
+            if aqlen is None:
+                raise ValueError(f'Transient queue-length data for node {n_idx + 1} is missing.')
+            aggr = np.asarray(aqlen.data, dtype=float).ravel()
+            cols = [aggr / sn.nclasses for _ in range(sn.nclasses)]
+        avg_ql_list.extend(cols)
 
     avg_ql = np.column_stack(avg_ql_list)
-    experiments = avg_ql.shape[0]
-    avg_ql_mean = np.mean(avg_ql, axis=0).reshape(len(nodes), int(sn.nclasses))
+    # MATLAB stacks the nodes' series vertically (cell2mat of the node x class cell), so N counts
+    # samples times nodes
+    experiments = avg_ql.shape[0] * len(nodes)
+    avg_ql_mean = np.mean(avg_ql, axis=0).reshape(len(nodes), int(sn.nclasses))  # stations x classes
 
-    return _mcmc_data(avg_ql_mean, sn.visits, experiments, se.options['iter_max'], P_pop, Z)
+    # visit ratio of each class at each estimated node, to turn demands into mean service times
+    esn = _eval_struct(se.model, nodes)
+    V = np.zeros((len(nodes), int(sn.nclasses)))
+    chains = np.atleast_2d(np.asarray(esn.chains))
+    for n_idx, node in enumerate(nodes):
+        ist = int(esn.nodeToStation[se.model.get_node_index(node) - 1])
+        for r in range(sn.nclasses):
+            c = int(np.flatnonzero(chains[:, r])[0])
+            V[n_idx, r] = np.asarray(esn.visits[c])[ist, r]
+
+    return _mcmc_data(avg_ql_mean, V, experiments, se.options['iter_max'], P_pop, Z)
 
 
-def _mcmc_data(avg_ql, visits, experiments, iter_max, P_pop, Z):
-    from line_solver.api.pfqn.mva import pfqn_bs
-    from line_solver.api.pfqn.asymptotic import pfqn_mci
+def _mcmc_data(avg_ql, V, experiments, iter_max, P_pop, Z):
+    """Gibbs sampler over the demand grid (MATLAB estimator_mcmc.m mcmc_data); returns the posterior mean
+    demands divided by the visit ratios V, i.e. mean service times (stations x classes)."""
+    from line_solver.api.pfqn.nc import pfqn_ca, pfqn_nc
 
     M = avg_ql.shape[0]
     R = avg_ql.shape[1] if avg_ql.ndim > 1 else 1
     if avg_ql.ndim == 1:
         avg_ql = avg_ql.reshape(M, 1)
+    P_pop = np.asarray(P_pop, dtype=float).ravel()
+    Z = np.asarray(Z, dtype=float).ravel()
+    N = experiments
 
     S = 100
-    integral_range = [0, np.max(avg_ql)]
+    # a demand cannot exceed 1/X(c) (unit utilization), and X(c) is at least (P(c)-sum_i Q(i,c))/Z(c)
+    # when the rest of the population thinks at Z(c); the grid used to stop at max(Q), below the
+    # demand itself whenever the queues are short
+    upper = float(np.max(avg_ql))
+    for c in range(R):
+        if Z[c] > 0 and P_pop[c] > np.sum(avg_ql[:, c]):
+            upper = max(upper, Z[c] / (P_pop[c] - np.sum(avg_ql[:, c])))
+    integral_range = [0.0, upper]
     theta_step = integral_range[1] / 400
+    log_prior = np.log(theta_step / (integral_range[1] - integral_range[0]))  # uniform prior
 
+    # exact convolution while the population lattice is small, else pfqn_nc
+    exact_g = np.prod(P_pop + 1) <= 1e4
     theta = np.zeros((S + 1, M, R))
-    steps = np.arange(integral_range[0], integral_range[1] + theta_step, theta_step)
+    steps = np.arange(0, 401) * theta_step  # integralRange(1):thetaStep:integralRange(2)
 
     for s in range(S):
         sample_theta = theta[s].copy()
         for i in range(M):
             for c in range(R):
                 log_posteriors = np.zeros(len(steps))
-                log_prior = np.log(theta_step / (integral_range[1] - integral_range[0] + 1e-300))
-                try:
-                    g_nc, _, _ = pfqn_mci(sample_theta, P_pop, Z, experiments, variant='imci')
-                except Exception:
-                    g_nc = 1.0
-
                 for st in range(len(steps)):
-                    log_posteriors[st] = (experiments * avg_ql[i, c] * np.log(steps[st] + 1e-300)
-                                          - experiments * np.log(g_nc + 1e-300) + log_prior)
+                    # the normalizing constant is a function of the candidate demand, so it is
+                    # evaluated with theta(i,c) set to it; it used to be computed once per (i,c)
+                    # at the current sample, which left the posterior a pure power of theta
+                    cand = sample_theta.copy()
+                    cand[i, c] = steps[st]
+                    if exact_g:
+                        _, lG = pfqn_ca(cand, P_pop, Z)
+                    else:
+                        _, lG, _, _, _ = pfqn_nc(cand, P_pop, Z)
+                    with np.errstate(divide='ignore'):
+                        log_posteriors[st] = N * avg_ql[i, c] * np.log(steps[st]) - N * lG + log_prior
 
                 probs = np.exp(log_posteriors - np.max(log_posteriors))
                 probs /= np.sum(probs)
 
                 cum_prob = np.cumsum(probs)
                 u = np.random.rand()
-                index = np.searchsorted(cum_prob, u)
-                if index >= len(steps):
-                    index = len(steps) - 1
+                index = int(np.flatnonzero(u < cum_prob)[0])
                 sample_theta[i, c] = steps[index]
 
         theta[s + 1] = sample_theta
 
-    # see _kb/11-conventions-and-gotchas.md (Python long-tail low-hit gotchas) for rationale
-    visit_per_class = np.ones((M, R))
-    for r in range(R):
-        if r in visits:
-            v = visits[r]
-            if v.ndim == 2 and v.shape[0] >= M:
-                visit_per_class[:, r] = v[:M, r]
-
-    # Avoid division by zero
-    visit_per_class = np.where(visit_per_class > 0, visit_per_class, 1.0)
-
-    # Divide all theta samples by visit ratios
-    for s in range(S + 1):
-        theta[s] = theta[s] / visit_per_class
-
-    cutoff = S // 2
-    theta_avg = np.mean(theta[cutoff:], axis=0)
-
-    return theta_avg
+    # posterior mean over the second half of the chain (MATLAB theta(cutoff:end) with 1-based cutoff)
+    cutoff = int(round(S / 2))
+    return np.mean(theta[cutoff - 1:], axis=0) / V
 
 
 def estimator_mle(se, nodes):
@@ -518,11 +578,12 @@ def estimator_mle(se, nodes):
     solver_type = se.options.get('solver', SolverMVA)
 
     return _mle_data(avg_u, avg_r, avg_a, node.getNumberOfServers(),
-                     se.options['iter_max'], se.model, node, solver_type)
+                     se.options['iter_max'], se.model, node, solver_type,
+                     _eval_struct(se.model, [node]))
 
 
 def _mle_data(cpu_util, r_avg_times, avg_arvr, num_servers, iter_max,
-              model, node, solver_type):
+              model, node, solver_type, sn):
     valid = ~np.isnan(cpu_util)
     cpu_util = cpu_util[valid]
     r_avg_times = r_avg_times[valid]
@@ -535,7 +596,6 @@ def _mle_data(cpu_util, r_avg_times, avg_arvr, num_servers, iter_max,
 
     R = r_avg_times.shape[1]
 
-    sn = model.refreshStruct() or model.getStruct()
     st_idx = node.getStationIndex() - 1
 
     solver = solver_type(model)
@@ -575,7 +635,7 @@ def estimator_mlps(se, nodes):
     R = sn.nclasses
 
     if node.getSchedStrategy() != SchedStrategy.PS:
-        raise ValueError('MLPS is only available for processor sharing stations.')
+        raise LineUnsupportedValueError('MLPS is only available for processor sharing stations.', error_id='LINE:unsupported:Scheduling')
 
     has_open = np.any(sn.njobs == np.inf)
     if has_open:
@@ -632,7 +692,7 @@ def estimator_fmlps(se, nodes):
     R = sn.nclasses
 
     if node.getSchedStrategy() != SchedStrategy.PS:
-        raise ValueError('FMLPS is only available for processor sharing stations.')
+        raise LineUnsupportedValueError('FMLPS is only available for processor sharing stations.', error_id='LINE:unsupported:Scheduling')
 
     has_open = np.any(sn.njobs == np.inf)
     if has_open:
@@ -792,7 +852,7 @@ def estimator_variational(se, nodes):
     R = int(sn.nclasses)
     csmask = np.asarray(sn.csmask, dtype=bool).reshape(R, R)
     if np.any(csmask & ~np.eye(R, dtype=bool)):
-        raise ValueError('The variational estimator does not support class switching.')
+        raise LineUnsupportedValueError('The variational estimator does not support class switching.', error_id='LINE:unsupported:ClassSwitch')
 
     rtst = np.asarray(sn_rt_stations(sn)[0] if isinstance(sn_rt_stations(sn), tuple)
                       else sn_rt_stations(sn), dtype=float)
@@ -814,8 +874,8 @@ def estimator_variational(se, nodes):
         elif s in shared:
             sched[i] = 1
         else:
-            raise ValueError('The variational estimator does not support scheduling %s '
-                             'at station %d.' % (str(s), i + 1))
+            raise LineUnsupportedValueError('The variational estimator does not support scheduling %s '
+                             'at station %d.' % (str(s), i + 1), error_id='LINE:unsupported:Scheduling')
 
     # transitions eta = (i,j,c), one per positive routing probability; the
     # pseudo-closed sink-to-source feedback is not a job transition
@@ -856,7 +916,7 @@ def estimator_variational(se, nodes):
                 P += 1
                 estimated[i, r] = P
     if P == 0:
-        raise ValueError('No station-class pair with a positive service rate was selected.')
+        raise ValueError('No station-class pair with a positive service rate was selected: the variational estimator centres its Gamma priors on the current rates, so give each unknown service an initial guess instead of NaN.')
 
     arcparam = np.zeros(len(arcs), dtype=int)
     arcrate = np.full(len(arcs), np.nan)

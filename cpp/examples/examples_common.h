@@ -123,9 +123,10 @@ struct Registrar {
 
 inline double to_d(double v) { return v; }
 
-/** The banner a reference script prints before each solver block. */
 /**
  * Declare which solver the tables below belong to.
+ *
+ * The banner a reference script prints before each solver block.
  *
  * The printed banner is what the standalone scraper read; the recorder call
  * beside it is the same declaration made structurally, so a twin needs no edit

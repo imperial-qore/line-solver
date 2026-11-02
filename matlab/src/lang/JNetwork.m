@@ -483,14 +483,7 @@ classdef JNetwork < Model
             % If the Java FeatureSet has accessible fields/methods,
             % we would convert them here. For now, return the Java object
             % This may need custom conversion logic depending on FeatureSet implementation
-            try
-                % Attempt to get feature names if FeatureSet has such methods
-                % This is a placeholder - actual implementation depends on FeatureSet API
-                used = javaFeatureSet;
-            catch
-                % Fallback - create empty struct
-                used = struct();
-            end
+            used = javaFeatureSet;
         end
         
         function summary(self)

@@ -41,8 +41,8 @@ public final class Qsys_mapg1 {
      */
     public static QsysMapPhResult qsys_mapg1(Matrix D0, Matrix D1, double[] serviceMoments,
                                              int numQLMoms, int numQLProbs, int numSTMoms) {
-        if (serviceMoments.length < 2) {
-            throw new IllegalArgumentException("At least 2 service moments are required");
+        if (serviceMoments == null || serviceMoments.length < 1) {
+            throw new IllegalArgumentException("At least 1 service moment is required");
         }
 
         // Fit service distribution to PH using moment matching
@@ -118,7 +118,8 @@ public final class Qsys_mapg1 {
             double cv2 = m2 / (m1 * m1) - 1.0;
 
             if (cv2 <= 0.0) {
-                return createErlangPH(m1, Math.max(1, (int) (1.0 / Math.max(cv2, 0.01))));
+                // Deterministic or near-deterministic: Erlang approximation (MATLAB rounds)
+                return createErlangPH(m1, Math.max(1, (int) Math.round(1.0 / Math.max(cv2, 0.01))));
             } else if (cv2 < 1.0) {
                 return createErlang2PH(m1, cv2);
             } else if (cv2 == 1.0) {
@@ -154,7 +155,7 @@ public final class Qsys_mapg1 {
     }
 
     private static Matrix[] createErlang2PH(double mean, double cv2) {
-        int k = Math.max(2, (int) (1.0 / cv2));
+        int k = Math.max(2, (int) Math.round(1.0 / cv2)); // MATLAB: max(2, round(1/cv2))
         return createErlangPH(mean, k);
     }
 

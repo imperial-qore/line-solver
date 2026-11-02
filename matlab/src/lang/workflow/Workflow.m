@@ -1612,40 +1612,30 @@ classdef Workflow < Model
                 return;
             end
 
-            % Use map_sum for efficient convolution if available
-            % Otherwise, compose serially
-            try
-                % Convert to MAP format
-                n = size(T, 1);
-                e = ones(n, 1);
-                D0 = T;
-                D1 = -T * e * alpha;
-                MAP = {D0, D1};
+            % count-fold convolution via map_sum (kpctoolbox, always shipped); a failure here is a fault
+            % Convert to MAP format
+            n = size(T, 1);
+            e = ones(n, 1);
+            D0 = T;
+            D1 = -T * e * alpha;
+            MAP = {D0, D1};
 
-                % Use map_sum for count-fold convolution
-                MAP_conv = map_sum(MAP, count);
+            % Use map_sum for count-fold convolution
+            MAP_conv = map_sum(MAP, count);
 
-                T_out = MAP_conv{1};
-                D1_conv = MAP_conv{2};
+            T_out = MAP_conv{1};
+            D1_conv = MAP_conv{2};
 
-                % Extract alpha from D1
-                n_out = size(T_out, 1);
-                e_out = ones(n_out, 1);
-                absRate = -T_out * e_out;
-                idx = find(absRate > GlobalConstants.FineTol, 1);
-                if ~isempty(idx)
-                    alpha_out = D1_conv(idx, :) / absRate(idx);
-                else
-                    alpha_out = zeros(1, n_out);
-                    alpha_out(1) = 1;
-                end
-            catch
-                % Fallback: serial composition
-                alpha_out = alpha;
-                T_out = T;
-                for i = 2:count
-                    [alpha_out, T_out] = Workflow.composeSerial(alpha_out, T_out, alpha, T);
-                end
+            % Extract alpha from D1
+            n_out = size(T_out, 1);
+            e_out = ones(n_out, 1);
+            absRate = -T_out * e_out;
+            idx = find(absRate > GlobalConstants.FineTol, 1);
+            if ~isempty(idx)
+                alpha_out = D1_conv(idx, :) / absRate(idx);
+            else
+                alpha_out = zeros(1, n_out);
+                alpha_out(1) = 1;
             end
         end
 

@@ -51,6 +51,8 @@ catch me
     switch me.identifier
         case 'MATLAB:catenate:dimensionMismatch'
             error('Sampled metrics have different number of samples, use interpolate() before starting this estimation algorithm.');
+        otherwise
+            rethrow(me);
     end
 end
 

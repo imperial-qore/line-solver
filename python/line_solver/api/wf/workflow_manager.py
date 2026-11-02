@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from .analyzer import WfAnalyzer, WorkflowAnalysis, DetectedPatterns
 from .auto_integration import WfAutoIntegration, ExtendedSolverRecommendation
 from .branch_detector import calculate_branch_diversity
+from line_solver.api.io.errors import LineUnsupportedError, LineUnsupportedValueError
 
 
 @dataclass
@@ -34,7 +35,7 @@ class WorkflowManager:
     """
     Main facade for workflow management and optimization in LINE.
 
-    This class provides a high-level interface for workflow analysis,
+    Provides a high-level interface for workflow analysis,
     pattern detection, optimization, and intelligent solver selection
     based on the AUTO workflow analysis algorithms from the MDN toolbox.
 
@@ -215,7 +216,7 @@ class WorkflowManager:
 
                 results[solver_name] = metrics
 
-            except Exception as e:
+            except Exception as e:  # noqa: BLE001 - the failure is reported in this solver's result entry
                 results[solver_name] = {
                     'success': False,
                     'error': str(e)
@@ -243,7 +244,7 @@ class WorkflowManager:
         elif format_upper == 'SUMMARY':
             return self._export_to_summary(analysis)
         else:
-            raise ValueError(f"Unsupported export format: {format}")
+            raise LineUnsupportedValueError(f"Unsupported export format: {format}", error_id='LINE:unsupported:Format')
 
     def validate_workflow(self) -> Dict[str, Any]:
         """
@@ -285,7 +286,7 @@ class WorkflowManager:
                 routing = self._network.getLinkedRoutingMatrix()
                 validation['hasRouting'] = routing is not None and len(routing) > 0
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - the failure is reported as a validation issue
             validation['isValid'] = False
             validation['issues'] = [f"Validation error: {str(e)}"]
 

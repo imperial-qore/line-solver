@@ -6,29 +6,10 @@ if GlobalConstants.DummyMode
     return
 end
 
-if strcmp(self.getOptions.lang,'java')
-    % SAME AS sampleAggr: getProbSysAggr IS served over the bridge, the raw
-    % trajectory is not. jline's SampleResult holds the whole system state in one
-    % station-major matrix and carries no event column, while this function
-    % returns one cell per station plus an event list.
-    JLINE.javaUnsupported(self.name, 'sampleSysAggr (event trace)', ...
-        ['jline SampleResult carries no per-event data and shapes the system state as one ' ...
-        'station-major matrix rather than one cell per station; getProbSysAggr IS served ' ...
-        'over the bridge']);
-end
-if strcmp(self.getOptions.lang,'cpp')
-    % SAME REASON, AND IT IS NOT THE STATE. The trajectory is read back from the
-    % per-node CSV logs that `linkAndLog` asks JMT to write, and line-cli's
-    % `-s jmt` arm reports the AvgTable of a jsim run: it neither writes those
-    % logs nor exports the logged copy's Logger nodes, so the delegated
-    % runAnalyzer below simulates a model without them (and, on this example's
-    % four-class chain, fails outright). Pinning the inner solve to
-    % lang='matlab' would answer with a MATLAB trajectory under a lang that is
-    % an assertion about which engine produced it, so the limit is named here.
-    CPPLINE.cppUnsupported(self.name, 'sampleSysAggr/getProbSysAggr', ...
-        ['log-based sampling reads the per-node CSV logs linkAndLog asks JMT to write, and ' ...
-        'line-cli''s -s jmt arm reports an AvgTable rather than writing them']);
-end
+% The trajectory is read back from the per-node CSV logs linkAndLog asks JMT to
+% write, which neither the JAR nor line-cli hands back; both backends refuse it
+% by name (the probability getters ARE served). See jmtSampleSysAggr.
+LineBackend.serve(self, 'jmtSampleSysAggr');
 
 if nargin<2 %~exist('numEvents','var')
     numEvents = self.options.samples;
@@ -66,7 +47,7 @@ end
 Plinked = sn.rtorig;
 isNodeLogged = max(isNodeClassLogged,[],2);
 logpath = lineTempDir;
-modelCopy.linkAndLog(Plinked, isNodeLogged, logpath);
+modelCopy.linkAndLog(Plinked, isNodeLogged, logpath, true);
 
 % simulate the model copy and retrieve log data
 options = self.getOptions;
@@ -145,7 +126,13 @@ for i=1:sn.nstations % stations
     if sn.nodetype(ind) ~= NodeType.Source
         for j=1:sn.nclasses % classes
             % we floor the interpolation as we hold the last state
-            if ~isempty(uniqTSi)
+            if isscalar(uniqTSi)
+                % One logged epoch (no event at this station within the timespan): the state holds from that
+                % epoch on, which interp1 cannot express since it needs two grid points.
+                Qijt = NaN*ones(length(tranSysStateAggr{1}),1);
+                Qijt(tranSysStateAggr{1} >= statStateAggr{i}.t(uniqTSi)) = statStateAggr{i}.state(uniqTSi,j);
+                tranSysStateAggr{1+i} = [tranSysStateAggr{1+i}, Qijt];
+            elseif ~isempty(uniqTSi)
                 Qijt = interp1(statStateAggr{i}.t(uniqTSi), statStateAggr{i}.state(uniqTSi,j), tranSysStateAggr{1},'previous');
                 if isnan(Qijt(end))
                     Qijt(end)=Qijt(end-1);

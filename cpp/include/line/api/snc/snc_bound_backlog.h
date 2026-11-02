@@ -43,7 +43,7 @@ namespace snc {
  */
 inline SncResult snc_bound_backlog(const Envelope& arv, const Envelope& srv, double b,
                                    double thetamax = 1e3) {
-    if (b < 0) throw UnsupportedError("snc_bound_backlog: b must be nonnegative");
+    if (b < 0) throw InputError(ErrorKind{"Argument"}, "snc_bound_backlog: b must be nonnegative");
     const SncResult r = snc_thetaopt(
         [&](double theta) {
             const detail::SncPair p = detail::snc_pair(arv, srv, theta);

@@ -607,7 +607,7 @@ inline ShareValue fluid_gps_share(const std::vector<double>& xk, const std::vect
     // The enumeration is 2^K in the classes AT ONE STATION, which is small in
     // every practical model; refuse rather than crawl.
     if (K > 12)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"SchedStrategy_GPS"},
             "fluid_gps_share: GPS closes its capacity share by enumerating the 2^K backlog "
             "patterns of a station, and this station carries " +
             std::to_string(K) +
@@ -633,9 +633,15 @@ inline ShareValue fluid_gps_share(const std::vector<double>& xk, const std::vect
             const double z = (xk[k] - 0.5) / sd;
             p[k] = closure_normcdf(z);
             dp[k] = closure_normpdf(z) / sd;
+            // Markov: P(N_k >= 1) <= E[N_k], or an empty class keeps a departure rate
+            if (xk[k] < p[k]) {
+                p[k] = std::max(xk[k], 0.0);
+                dp[k] = (xk[k] > 0.0) ? 1.0 : 0.0;
+            }
         } else {
-            p[k] = (xk[k] > 0.0) ? 1.0 : 0.0;
-            dp[k] = 0.0;
+            // first-order closure of min(N_k,1), as min(n,c) closes to min(x,c) at PS
+            p[k] = std::min(std::max(xk[k], 0.0), 1.0);
+            dp[k] = (xk[k] > 0.0 && xk[k] < 1.0) ? 1.0 : 0.0;
         }
     }
 

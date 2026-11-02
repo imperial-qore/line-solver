@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional, Tuple, Union, TYPE_CHECKING
 import numpy as np
 
 from .base import JobClass, Node
+from line_solver.api.io.errors import LineInputError
 
 if TYPE_CHECKING:
     from .network import Network
@@ -76,6 +77,8 @@ class RoutingMatrix:
 
         Supports multiple argument patterns:
         - 5 args: set(class_source, class_dest, node_source, node_dest, probability)
+        - 4 args: set(jobclass, node_source, node_dest, probability)
+        - 3 args: set(node_source, node_dest, probability), applied to every class
         - 3 args: set(class_source, class_dest, routing_matrix)
         - 2 args: set(jobclass, routing_matrix)
 
@@ -91,6 +94,21 @@ class RoutingMatrix:
             if key not in self._routes:
                 self._routes[key] = {}
             self._routes[key][(node_source, node_dest)] = prob
+
+        elif len(args) == 4:
+            # set(jobclass, node_source, node_dest, probability): within-class route, as the JAR overload
+            jobclass, node_source, node_dest, prob = args
+            self.set(jobclass, jobclass, node_source, node_dest, prob)
+
+        elif len(args) == 3 and isinstance(args[0], Node) and isinstance(args[1], Node):
+            # set(node_source, node_dest, probability): the same within-class route for every class, as the JAR
+            # set(Node, Node, double); the 3-argument class form below would otherwise drop it without a word
+            node_source, node_dest, prob = args
+            if not np.isscalar(prob):
+                raise LineInputError("RoutingMatrix.set(node_source, node_dest, p) takes a scalar probability",
+                                     error_id='LINE:input:Argument')
+            for jobclass in self.network.get_classes():
+                self.set(jobclass, jobclass, node_source, node_dest, float(prob))
 
         elif len(args) == 3:
             class_source, class_dest, rt = args
@@ -109,6 +127,9 @@ class RoutingMatrix:
                     if cs == class_source and cd == class_dest:
                         for (ns, nd), prob in routes.items():
                             self.set(class_source, class_dest, ns, nd, prob)
+            else:
+                raise LineInputError("RoutingMatrix.set(class_source, class_dest, rt) takes a node-by-node matrix or a "
+                                     "RoutingMatrix, not %s" % type(rt).__name__, error_id='LINE:input:Argument')
 
         elif len(args) == 2:
             jobclass, rt = args
@@ -118,8 +139,11 @@ class RoutingMatrix:
                 self.set(jobclass, jobclass, rt)
             elif isinstance(rt, RoutingMatrix):
                 self.set(jobclass, jobclass, rt)
+            else:
+                raise LineInputError("RoutingMatrix.set(jobclass, rt) takes a node-by-node matrix or a RoutingMatrix, "
+                                     "not %s" % type(rt).__name__, error_id='LINE:input:Argument')
         else:
-            raise ValueError(f"Unsupported number of arguments: {len(args)}. Expected 2, 3, or 5.")
+            raise LineInputError(f"Unsupported number of arguments: {len(args)}. Expected 2, 3, 4, or 5.", error_id='LINE:input:Argument')
 
         self._matrix = None  # Invalidate cached matrix
         self._java_obj = None

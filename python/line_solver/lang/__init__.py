@@ -46,6 +46,7 @@ from .constant import ServerType
 
 # Network model
 from .network import Network
+from .chain import Chain
 from .ensemble import Ensemble
 
 # Finite capacity regions
@@ -55,6 +56,8 @@ from .region import Region
 from .nodes import (
     Queue,
     Delay,
+    QueueingStation,
+    DelayStation,
     Source,
     Sink,
     Fork,
@@ -137,9 +140,12 @@ __all__ = [
     'Station',
     # Network and nodes
     'Network',
+    'Chain',
     'Ensemble',
     'Region',
     'Queue',
+    'QueueingStation',
+    'DelayStation',
     'Delay',
     'Source',
     'Sink',

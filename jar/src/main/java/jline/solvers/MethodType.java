@@ -53,7 +53,7 @@ public class MethodType {
     static {
         // product-form evaluation and the exact single-queue closed forms
         reg(EXACT_DET, "exact", "mva", "mvac", "recal", "conv", "ca", "comom", "comomld",
-                "rd", "nrp", "nrl", "nre", "clw", "gleint", "mmint2", "lcfsqn.ca", "rgf", "dnc", "ger",
+                "gld", "clw", "gleint", "mmint2", "lcfsqn.ca", "rgf", "dnc", "ger",
                 "divdiff",
                 "nintmva", "nc.oi.exact", "sdr", "sdr.mva");
         reg(EXACT_DET, "mm1", "mmk", "mxm1", "mm1k", "mg1", "gm1", "mapm1ps", "pas");
@@ -85,25 +85,29 @@ public class MethodType {
                 "sqni", "sum", "esum", "cl", "chandy-lakshmi", "shadow", "seidmann",
                 "linearizerms", "conway", "rolia", "zhou", "suri", "reiser.ms", "chow",
                 "lcp", "pamb", "pami", "pamt", "clust",
-                "marie", "sqd", "mapqn", "interp", "highvar", "balanced", "tay", "scat");
+                "marie", "sqd", "mvablo", "mapqn", "interp", "highvar", "balanced", "tay", "scat");
         // open-network decomposition and general-service closed forms
         reg(APPROX_DET, "qna", "rqna", "gig1", "gigk", "klb", "kraemer", "mg1k",
                 "mm1k.approx");
         // asymptotic expansions, entropy and fixed-point methods
-        reg(APPROX_DET, "le", "ble", "aghq", "cub", "kt", "bkt", "lekt", "pana", "panald", "mem", "mem.blocking",
+        // nrl/nrp (Laplace), nre (Edgeworth) and the RD heuristic approximate the integral
+        reg(APPROX_DET, "rd", "nrp", "nrl", "nre", "le", "ble", "aghq", "cub", "kt", "bkt", "lekt", "nc.pana", "panald", "mem", "mem.blocking",
                 "gm", "erlangfp", "propfair", "fpi", "spm", "ttl");
         // balanced fairness aggregation is not closed under composition
         reg(APPROX_DET, "oi", "balancedfairness", "stationtime");
         // mean-field, diffusion and ODE methods
         reg(APPROX_DET, "fld", "fluid", "matrix", "closing", "statedep", "softmin", "pnorm",
-                "mfq", "rmf", "tbi", "diffusion", "kp");
+                "mfq", "rmf", "tbi", "kp");
         // phase-type network decomposition
         reg(APPROX_DET, "mam", "dec", "mna", "inap", "inaprc", "inapinf", "ldqbd", "qbd",
                 "qiu", "cdf", "reneging", "retrial");
+        // synchronous approximation: one-sided by construction, but proven only without
+        // losses, so it is not labelled a formal bound
+        reg(APPROX_DET, "sync");
         // layered and environment decomposition
         reg(APPROX_DET, "ln", "ln.mva", "layers", "ln.dec", "enhanced", "ln.fld", "moment3", "lqns",
                 "srvn", "lqns.default", "exactmva", "srvn.exactmva", "qns", "env", "env.blend",
-                "blend", "blending", "mean", "meancov", "env.meancov", "dec.avg");
+                "blend", "blending", "mean", "meancov", "env.meancov", "smp", "env.smp", "dec.avg", "occupation", "env.occupation");
         reg(APPROX_DET, "jmva.amva", "jmva.chow", "jmva.bs", "jmva.aql", "jmva.lin",
                 "jmva.dmlin");
         // solver selection is a meta-method; the selected solver's banner carries the
@@ -126,6 +130,8 @@ public class MethodType {
         reg(APPROX_RND, "mcmc", "nc.mcmc");
         // the approximate sampler stops before coalescence
         reg(APPROX_RND, "cftp.approx");
+        // Euler-Maruyama diffusion draws a seeded Gaussian stream
+        reg(APPROX_RND, "diffusion");
 
         // per-solver default for a method with no entry of its own; '#' keeps the
         // solver name out of the method namespace, since 'mva' is also a method

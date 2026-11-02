@@ -21,7 +21,7 @@
  *        2a homogeneous Fork-Join              -> solver_mam_fj  ("qiu") <- ported
  *        2b any other Fork-Join, open          -> solver_mam_basic_mmap <- ported
  *        2c BMAP/PH/N/N bufferless retrial     -> solver_mam_retrial <- ported
- *        2d reneging (MAP/M/s+G)               -> solver_mam_retrial
+ *        2d reneging (MAP/M/s+G)               -> solver_mam_reneging <- ported
  *        2e single-class closed Delay+Queue    -> solver_mam_ldqbd   <- ported
  *        2f otherwise                          -> solver_mam_basic   <- ported
  *   3  method 'dec.poisson'  -> solver_mam_basic with space_max = 1  <- ported
@@ -32,6 +32,7 @@
  *   6b method 'exact'        -> removed from the reference (SolverMAM.m:39-40:
  *        "'exact' method removed - autocat moved to line-legacy.git"); not in
  *        list_valid_methods either, so unreachable through solver_mam_solve
+ *   6c methods 'sync.faster' / 'sync.slower' -> solver_mam_sync       <- ported
  *   7  method 'dec.source.mmap' -> solver_mam_basic_mmap             <- ported
  *
  * 2a IS DOUBLE ONLY. The FJ_codes engine behind it needs an ordered real Schur
@@ -76,6 +77,7 @@
 #include "line/solvers/mam/solver_mam_dt.h"
 #include "line/solvers/mam/solver_mam_mapmap1_exact.h"
 #include "line/solvers/mam/solver_mam_retrial.h"
+#include "line/solvers/mam/solver_mam_sync.h"
 #include "line/solvers/mam/solver_mna.h"
 #include "line/util/error.h"
 
@@ -330,17 +332,32 @@ void reject_unsupported_nodes(const qn::NetworkStruct<T>& L) {
     for (const qn::NodeDef& nd : L.nodes) {
         switch (nd.nodetype) {
             case qn::NodeType::Cache:
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Cache"},
                     "SolverMAM: Cache nodes are outside the MAM feature set; use SolverMVA, "
                     "SolverNC, SolverCTMC or SolverLDES");
             case qn::NodeType::Place:
             case qn::NodeType::Transition:
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Place"},
                     "SolverMAM: stochastic Petri net models are outside the MAM feature set; "
                     "use SolverCTMC, SolverSSA or SolverLDES");
             default:
                 break;
         }
+    }
+    // A BMAP SERVICE is a BULK SERVER (one firing completes several jobs). No
+    // MAM analyzer reads the batch blocks: every route took the BMAP as the MAP
+    // of its firing epochs, one job per firing, and answered a saturated queue.
+    for (std::size_t i = 0; i < L.nstations; ++i) {
+        if (L.stations[i].nodetype == qn::NodeType::Source) continue;
+        for (std::size_t r = 0; r < L.nclasses; ++r)
+            if (!L.service[i][r].disabled &&
+                (L.service[i][r].type == lang::ProcessType::BMAP ||
+                 L.service[i][r].type == lang::ProcessType::BMMAPT))
+                throw UnsupportedError(ErrorKind{"BMAP"},
+                    "SolverMAM: station '" + L.stations[i].name + "' serves class '" +
+                    L.classes[r].name + "' with a batch (BMAP) process, i.e. a bulk server "
+                    "whose firing completes several jobs; MAM has no bulk-server analysis. "
+                    "Use SolverLDES");
     }
 }
 
@@ -440,7 +457,7 @@ MamSolution<T> mam_dispatch(const qn::NetworkStruct<T>& L, const MamOptions& opt
         if (method != "dec.poisson") {
           if constexpr (!num_traits<T>::has_transcendental) {
             if (dispatch_detail::has_fork(L) || dispatch_detail::has_fork_join(L))
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Arithmetic"},
                     "SolverMAM: model '" + L.name +
                     "' forks, and every fork-join route here first classifies the branches by "
                     "fitting a phase-type to each, which is transcendental and has no exact "
@@ -485,7 +502,7 @@ MamSolution<T> mam_dispatch(const qn::NetworkStruct<T>& L, const MamOptions& opt
             // SILENTLY WRONG answer, not a less accurate one. Do not "restore
             // parity" by deleting this without reopening that decision.
             if (dispatch_detail::has_fork(L))
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Fork"},
                     "SolverMAM: model '" + L.name +
                     "' carries a Fork but is not an open fork-join network, and "
                     "solver_mam_analyzer.m has no branch for it: it falls through to "
@@ -511,7 +528,7 @@ MamSolution<T> mam_dispatch(const qn::NetworkStruct<T>& L, const MamOptions& opt
             const MamRetrialInfo retinfo = mam_retrial_detect(L);
             if (retinfo.ok) {
                 if constexpr (!num_traits<T>::has_transcendental) {
-                    throw UnsupportedError(
+                    throw UnsupportedError(ErrorKind{"Arithmetic"},
                         "SolverMAM: model '" + L.name +
                         "' declares a retrial orbit, whose analyzer fits a phase-type to the "
                         "arrival and service processes and has no exact counterpart; use --arith "
@@ -522,12 +539,31 @@ MamSolution<T> mam_dispatch(const qn::NetworkStruct<T>& L, const MamOptions& opt
                     return finish_dispatch(L, out);
                 }
             }
-            // 2d: reneging (`hasRenegingPatience`) reaches the same analyzer's
-            // OTHER route, the MAP/M/s+G fluid queue. Its gate reads
-            // sn.impatienceClass, sn.patienceProc and ImpatienceType.RENEGING,
-            // none of which NetworkStruct carries, so no model this port can
-            // build enters it. Recorded rather than approximated: a waiting line
-            // whose jobs abandon is not an orbit, and 2c must not claim it.
+            // An orbit OUTSIDE that shape (a non-exponential retrial delay or
+            // orbit abandonment, a finite attempt cap, several classes...) must
+            // not fall through to 2e/2f either: they read no retrial field and
+            // would answer it as an ordinary waiting line.
+            for (std::size_t i = 1; i <= L.nstations; ++i)
+                if (retrial_detail::has_retrial_proc(L, i))
+                    throw UnsupportedError(ErrorKind{"Retrial"},
+                        "SolverMAM: model '" + L.name + "' declares a retrial orbit outside the "
+                        "BMAP/PH/N/N bufferless shape the retrial analyzer solves (" + retinfo.why +
+                        "). Use SolverLDES for any retrial law, or SolverCTMC/SolverSSA for an "
+                        "exponential retrial delay with unlimited attempts and no orbit abandonment.");
+            // 2d: reneging (`mam_has_reneging_patience`) reaches the same
+            // analyzer's OTHER route, the MAP/M/s+G fluid queue of
+            // solver_mam_reneging.h. A declared reneging OUTSIDE that shape (or a
+            // non-Markovian patience) must not fall through to 2e/2f, which read
+            // no patience and would answer it as an ordinary waiting line;
+            // check_model_method refuses it ahead of the dispatch with the same
+            // sentence, which is raised again here for a direct caller.
+            if (mam_declares_reneging(L)) {
+                const std::string renWhy = mam_reneging_default_refusal(L);
+                if (!renWhy.empty()) throw UnsupportedError(ErrorKind{"Reneging"}, renWhy);
+                out.sol = solver_mam_reneging(L, opt, mam_reneging_detect(L));
+                out.actualmethod = "reneging";
+                return finish_dispatch(L, out);
+            }
             //
             // 2e: the level-dependent QBD is EXACT for this shape, and the
             // reference prefers it over dec.source on 'default'. The OPEN
@@ -618,7 +654,7 @@ MamSolution<T> mam_dispatch(const qn::NetworkStruct<T>& L, const MamOptions& opt
             // runner_detail::check_model_method, so this is reachable only by
             // calling mam_dispatch directly; it is transcribed rather than
             // dropped because that caller exists.
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"MixedNetwork"},
                 "SolverMAM: the mna method in SolverMAM does not support mixed models");
         }
         out.actualmethod = "mna";
@@ -637,7 +673,7 @@ MamSolution<T> mam_dispatch(const qn::NetworkStruct<T>& L, const MamOptions& opt
         // The RCAT methods moved to SolverAG. Name them rather than reporting an
         // unknown method, so a caller carrying an old options.method is told
         // where they went.
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Method"},
             "SolverMAM: the '" + method + "' method moved to SolverAG: RCAT decomposes the "
             "model into cooperating agents rather than decomposing traffic, and no MAM "
             "algorithm shares its machinery. Solve it with -s ag, or call "
@@ -653,15 +689,28 @@ MamSolution<T> mam_dispatch(const qn::NetworkStruct<T>& L, const MamOptions& opt
             // so the method the report offers and the method that runs are the
             // same set, with the same sentence when they are not.
             const std::string retrialWhy = mam_retrial_refusal(L);
-            if (!retrialWhy.empty()) throw UnsupportedError(retrialWhy);
+            if (!retrialWhy.empty()) throw UnsupportedError(ErrorKind{"Retrial"}, retrialWhy);
             if constexpr (!num_traits<T>::has_transcendental) {
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"Arithmetic"},
                     "SolverMAM: the retrial analyzer fits a phase-type to the arrival and "
                     "service processes and has no exact counterpart; use --arith double or real");
             } else {
                 out.sol = solver_mam_retrial(L, opt);
                 out.actualmethod = "retrial";
             }
+        }
+    } else if (method == "sync.faster" || method == "sync.slower") {
+        // Synchronous approximation of an M/G/c/K station with dual bounds; the
+        // shape is mam_sync_refusal's, which the gate and solver_mam_sync ask.
+        const std::string syncWhy = mam_sync_refusal(L, opt.sync_phases);
+        if (!syncWhy.empty()) throw UnsupportedError(ErrorKind{"Structure"}, "SolverMAM: " + syncWhy);
+        if constexpr (!num_traits<T>::has_transcendental) {
+            throw UnsupportedError(ErrorKind{"Arithmetic"},
+                "SolverMAM: the sync methods uniformize the service law, whose coefficients need "
+                "exp; use --arith double or real");
+        } else {
+            out.sol = solver_mam_sync(L, opt);
+            out.actualmethod = method;
         }
     } else if (method == "dec.source.mmap") {
         // solver_mam_basic_mmap.m: the inner MMAP decomposition for an open
@@ -671,7 +720,7 @@ MamSolution<T> mam_dispatch(const qn::NetworkStruct<T>& L, const MamOptions& opt
         out.sol = solver_mam_basic_mmap(L, opt);
         out.actualmethod = "dec.source.mmap";
     } else {
-        throw UnsupportedError("SolverMAM: unknown method '" + method + "'");
+        throw UnsupportedError(ErrorKind{"Method"}, "SolverMAM: unknown method '" + method + "'");
     }
 
     return finish_dispatch(L, out);

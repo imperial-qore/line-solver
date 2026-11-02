@@ -22,6 +22,7 @@
 
 #include "line/lang/qn/network_struct.h"
 #include "line/lang/qn/solver_feature_sets.h"
+#include "line/solvers/fj_metrics.h"
 #include "line/util/matrix.h"
 
 namespace line {
@@ -116,9 +117,17 @@ struct MvaSolution {
      * instead of reusing whatever the last solve produced.
      */
     double lG = 0.0;
+    /** Fork-join section metrics set by the fork-join fixed point (fj_driver.h); empty otherwise. */
+    solvers::FjMetrics<T> fj;
+    /**
+     * Analyzer-supplied station arrival rates (M x K), NaN where the runner derives them from the routing; empty
+     * when the analyzer supplies none. The open retrieval analyzers book the fetches to the READ class, which
+     * sn.rt does not route from the Cache, so they set the fetch-station rows from their traffic equations.
+     */
+    Matrix<T> AN;
 };
 
-/**
+/*
  * Per-method structural gates, shared by `list_valid_methods` and by the
  * analyzers themselves.
  *
@@ -245,10 +254,8 @@ template <class T>
 std::string mva_mvac_reason(const qn::NetworkStruct<T>& L, const std::string& method) {
     if (qn::mva_base_method(method) != "mvac") return "";
     if (!L.has_product_form()) return "solver_mvac_analyzer: MVAC requires a product-form model";
-    std::size_t nq = 0;
     for (const qn::Station<T>& st : L.stations) {
         if (st.sched == qn::SchedStrategy::INF || st.sched == qn::SchedStrategy::EXT) continue;
-        ++nq;
         // An infinite count is refused here too, as the reference does: a station
         // scheduled FCFS with infinitely many servers is not an IS centre to MVAC,
         // and `infSET` below is built from the DISCIPLINE, not the count.
@@ -256,9 +263,8 @@ std::string mva_mvac_reason(const qn::NetworkStruct<T>& L, const std::string& me
             return "solver_mvac_analyzer: MVAC supports single-server (SSFR) queues only; use "
                    "method 'exact' for multiserver stations";
     }
-    if (nq == 0)
-        return "solver_mvac_analyzer: MVAC recurs on the queueing centers and needs at least one; "
-               "this model has only delay stations";
+    // A pure-delay network (no queueing station) is answered, as solver_mvac.m does: pfqn_mvac
+    // runs on the IS centers alone and the delay rows follow from Little's law.
     return "";
 }
 

@@ -87,7 +87,7 @@ template <class T>
 MvaSolution<T> solver_mapqn(const qn::NetworkStruct<T>& L, const MvaOptions& opt) {
     using mapqn_detail::is_delay;
     const std::string reason = mva_mapqn_reason(L, "mapqn");
-    if (!reason.empty()) throw UnsupportedError(reason);
+    if (!reason.empty()) throw UnsupportedError(ErrorKind{"Model"}, reason);
     (void)opt;
     const std::size_t M = L.nstations, R = L.nclasses;
     std::size_t id = 0;

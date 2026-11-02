@@ -48,6 +48,7 @@
 #include "line/lang/lqn/lqn_builder.h"
 #include "line/lang/lqn/lqn_reader.h"
 #include "line/lang/lqn/lqn_struct.h"
+#include "line/lang/lqn/srvn_reader.h"
 #include "line/util/error.h"
 
 namespace line {
@@ -66,7 +67,7 @@ inline lang::SchedStrategy lqn_sched_from_json(const std::string& s) {
     if (s == "SIRO" || s == "siro") return S::SIRO;
     if (s == "LCFS" || s == "lcfs") return S::LCFS;
     if (s == "LCFSPR" || s == "lcfspr") return S::LCFSPR;
-    throw UnsupportedError("lqn_json_reader: unsupported scheduling discipline '" + s + "'");
+    throw UnsupportedError(ErrorKind{"Import"}, "lqn_json_reader: unsupported scheduling discipline '" + s + "'");
 }
 
 /**
@@ -103,7 +104,7 @@ inline lang::PrecedenceType lqn_prectype_from_json(const std::string& s, bool pr
         if (s == "post-LOOP" || s == "loop" || s == "POST_LOOP") return P::POST_LOOP;
         if (s == "post-CACHE" || s == "POST_CACHE") return P::POST_CACHE;
     }
-    throw UnsupportedError(std::string("lqn_json_reader: unknown ") + (pre ? "preType" : "postType") +
+    throw UnsupportedError(ErrorKind{"Import"}, std::string("lqn_json_reader: unknown ") + (pre ? "preType" : "postType") +
                            " '" + s + "'; the wire spells pre, pre-AND, pre-OR, post, post-AND, "
                            "post-OR, post-LOOP or post-CACHE");
 }
@@ -120,6 +121,19 @@ void lqn_apply_lincon(lqn::LqnBuilder<T>& b, const std::string& elem, const json
         std::vector<T> coeffs = row.contains("coeffs") ? num_vec_from_json<T>(row.at("coeffs"))
                                                        : std::vector<T>(ops.size(), num_traits<T>::from_int(1));
         b.add_constraint(elem, ops, coeffs, num_traits<T>::from_double(row.at("cap").get<double>()));
+    }
+}
+
+/** `serverTypes`: replay the heterogeneous pools of a host or task (see `lqn_pools_to_json`). */
+template <class T>
+void lqn_apply_pools(lqn::LqnBuilder<T>& b, const std::string& elem, const json& pools) {
+    for (const json& pj : pools) {
+        std::vector<std::string> ops;
+        if (pj.at("operands").is_string()) ops.push_back(pj.at("operands").get<std::string>());
+        else
+            for (const json& o : pj.at("operands")) ops.push_back(o.get<std::string>());
+        b.add_server_type(elem, pj.at("name").get<std::string>(), pj.at("count").get<double>(), ops,
+                          num_traits<T>::from_double(pj.value("rate", 1.0)));
     }
 }
 
@@ -162,7 +176,7 @@ lqn::LqnModel<T> build_lqn_model_from_json(const detail::json& root) {
     const json& model = root.contains("model") ? root.at("model") : root;
     const std::string mtype = model.value("type", std::string("LayeredNetwork"));
     if (mtype != "LayeredNetwork")
-        throw UnsupportedError("lqn_json_reader: model type '" + mtype +
+        throw UnsupportedError(ErrorKind{"Import"}, "lqn_json_reader: model type '" + mtype +
                                "' is not a LayeredNetwork; a Network model is read by "
                                "network_reader.h");
 
@@ -177,6 +191,7 @@ lqn::LqnModel<T> build_lqn_model_from_json(const detail::json& root) {
                             : (model.contains("processors") ? model.at("processors") : empty);
     std::vector<std::pair<double, double>> quantum_speed;  // per host, patched onto the model below
     std::vector<std::pair<std::string, const json*>> host_rows;
+    std::vector<std::pair<std::string, const json*>> host_pools, task_pools;  // operands resolve at build()
     for (const json& h : hosts) {
         const std::string name = h.at("name").get<std::string>();
         const lang::SchedStrategy sched =
@@ -189,6 +204,7 @@ lqn::LqnModel<T> build_lqn_model_from_json(const detail::json& root) {
             std::make_pair(h.value("quantum", 0.001), h.value("speedFactor", 1.0)));
         if (h.contains("admissionConstraints"))
             host_rows.push_back(std::make_pair(name, &h.at("admissionConstraints")));
+        if (h.contains("serverTypes")) host_pools.push_back(std::make_pair(name, &h.at("serverTypes")));
     }
 
     // -- tasks ---------------------------------------------------------------
@@ -202,6 +218,7 @@ lqn::LqnModel<T> build_lqn_model_from_json(const detail::json& root) {
                                                : std::vector<std::pair<std::string, double>>());
         if (t.contains("admissionConstraints"))
             task_rows.push_back(std::make_pair(name, &t.at("admissionConstraints")));
+        if (t.contains("serverTypes")) task_pools.push_back(std::make_pair(name, &t.at("serverTypes")));
         const std::string on = t.at("host").get<std::string>();
         const lang::SchedStrategy sched =
             detail::lqn_sched_from_json(t.value("scheduling", std::string("FCFS")));
@@ -249,7 +266,7 @@ lqn::LqnModel<T> build_lqn_model_from_json(const detail::json& root) {
             const bool has_off_mean =
                 t.contains("delayOffTimeMean") && t.at("delayOffTimeMean").get<double>() > 0;
             if (!has_off_obj && !has_off_mean)
-                throw InputError("lqn_json_reader: task '" + name +
+                throw InputError(ErrorKind{"Format"}, "lqn_json_reader: task '" + name +
                                  "' declares a setup time with no delay-off time; a server that "
                                  "never shuts down pays the setup at most once");
             const lang::Distrib<T> su =
@@ -297,6 +314,7 @@ lqn::LqnModel<T> build_lqn_model_from_json(const detail::json& root) {
                                          : lang::Distrib<T>::immediate();
         b.activity(name, dem, on);
         if (a.contains("thinkTime")) b.act_think_time(name, detail::dist_from_json<T>(a.at("thinkTime")));
+        if (a.contains("phase")) b.activity_phase(name, a.at("phase").get<int>());
         if (a.contains("callOrder")) b.call_order(name, a.at("callOrder").get<std::string>());
         if (a.contains("boundToEntry"))
             b.bound_to(name, a.at("boundToEntry").get<std::string>());
@@ -314,6 +332,17 @@ lqn::LqnModel<T> build_lqn_model_from_json(const detail::json& root) {
                 const T mean = num_traits<T>::from_double(c.value("mean", 1.0));
                 if (which == 0) b.sync_call(name, dest, mean);
                 else b.async_call(name, dest, mean);
+            }
+        }
+        // Routed call groups: the members are the synchCalls read above, so only
+        // the grouping is recorded; lqn_finalize resolves the entry names.
+        if (a.contains("callGroups")) {
+            for (const json& g : a.at("callGroups")) {
+                const lang::RoutingStrategy rs = lqn::detail::callgroup_from_lqnx(
+                    g.value("strategy", std::string()), name);
+                std::vector<std::string> dests;
+                for (const json& d : g.at("dests")) dests.push_back(d.get<std::string>());
+                b.record_call_group(name, dests, rs);
             }
         }
     }
@@ -373,7 +402,7 @@ lqn::LqnModel<T> build_lqn_model_from_json(const detail::json& root) {
                     // loop exits to, which is how `ActivityPrecedence.Loop`
                     // stores it and how the builder takes it back apart.
                     if (posts.size() < 2)
-                        throw InputError(
+                        throw InputError(ErrorKind{"Format"},
                             "lqn_json_reader: a loop's postActs is the body followed by the "
                             "activity it exits to, so it holds at least two entries");
                     T count = num_traits<T>::from_double(p.value("loopCount", 1.0));
@@ -382,10 +411,10 @@ lqn::LqnModel<T> build_lqn_model_from_json(const detail::json& root) {
                            posts.back(), count);
                 } else if (pre == P::PRE_SEQ && post == P::POST_CACHE) {
                     if (posts.size() < 2)
-                        throw InputError("lqn_json_reader: a post-CACHE precedence lists the hit and miss branches");
+                        throw InputError(ErrorKind{"Format"}, "lqn_json_reader: a post-CACHE precedence lists the hit and miss branches");
                     b.cache_access(pres.at(0), posts.at(0), posts.at(1));
                 } else {
-                    throw UnsupportedError("lqn_json_reader: precedence " + p.value("preType", std::string("pre")) +
+                    throw UnsupportedError(ErrorKind{"Import"}, "lqn_json_reader: precedence " + p.value("preType", std::string("pre")) +
                                            " -> " + p.value("postType", std::string("post")) +
                                            " has no builder counterpart");
                 }
@@ -414,10 +443,10 @@ lqn::LqnModel<T> build_lqn_model_from_json(const detail::json& root) {
                 // The trigger is written separately from the body, so `acts` is
                 // the body alone.
                 if (!p.contains("preActivity"))
-                    throw InputError(
+                    throw InputError(ErrorKind{"Format"},
                         "lqn_json_reader: a Loop precedence carries its trigger as 'preActivity'");
                 if (acts.size() < 2)
-                    throw InputError(
+                    throw InputError(ErrorKind{"Format"},
                         "lqn_json_reader: a Loop precedence lists the body followed by the "
                         "activity it exits to, so it holds at least two entries");
                 b.loop(p.at("preActivity").get<std::string>(),
@@ -425,18 +454,20 @@ lqn::LqnModel<T> build_lqn_model_from_json(const detail::json& root) {
                        num_traits<T>::from_double(p.value("loopCount", 1.0)));
             } else if (kind == "CacheAccess") {
                 if (acts.size() < 3)
-                    throw InputError(
+                    throw InputError(ErrorKind{"Format"},
                         "lqn_json_reader: a CacheAccess precedence names the read activity plus "
                         "its hit and miss branches");
                 b.cache_access(acts.at(0), acts.at(1), acts.at(2));
             } else {
-                throw UnsupportedError("lqn_json_reader: precedence type '" + kind +
+                throw UnsupportedError(ErrorKind{"Import"}, "lqn_json_reader: precedence type '" + kind +
                                        "' has no builder counterpart");
             }
         }
     }
     for (const auto& r : host_rows) detail::lqn_apply_lincon(b, r.first, *r.second);
     for (const auto& r : task_rows) detail::lqn_apply_lincon(b, r.first, *r.second);
+    for (const auto& r : host_pools) detail::lqn_apply_pools(b, r.first, *r.second);
+    for (const auto& r : task_pools) detail::lqn_apply_pools(b, r.first, *r.second);
     lqn::LqnModel<T> m = b.model();
     for (std::size_t i = 0; i < quantum_speed.size() && i < m.procs.size(); ++i) {
         m.procs[i].quantum = quantum_speed[i].first;
@@ -511,12 +542,12 @@ inline bool is_layered_json(const std::string& path) {
 template <class T>
 lqn::LqnModel<T> read_lqn_json_model(const std::string& path) {
     std::ifstream in(path.c_str());
-    if (!in) throw InputError("lqn_json_reader: cannot open " + path);
+    if (!in) throw InputError(ErrorKind{"File"}, "lqn_json_reader: cannot open " + path);
     detail::json root;
     try {
         in >> root;
     } catch (const detail::json::parse_error& e) {
-        throw InputError("lqn_json_reader: malformed JSON in " + path + ": " + e.what());
+        throw InputError(ErrorKind{"Format"}, "lqn_json_reader: malformed JSON in " + path + ": " + e.what());
     }
     return build_lqn_model_from_json<T>(root);
 }
@@ -525,19 +556,19 @@ lqn::LqnModel<T> read_lqn_json_model(const std::string& path) {
 template <class T>
 lqn::LqnStruct<T> read_lqn_json(const std::string& path) {
     std::ifstream in(path.c_str());
-    if (!in) throw InputError("lqn_json_reader: cannot open " + path);
+    if (!in) throw InputError(ErrorKind{"File"}, "lqn_json_reader: cannot open " + path);
     detail::json root;
     try {
         in >> root;
     } catch (const detail::json::parse_error& e) {
-        throw InputError("lqn_json_reader: malformed JSON in " + path + ": " + e.what());
+        throw InputError(ErrorKind{"Format"}, "lqn_json_reader: malformed JSON in " + path + ": " + e.what());
     }
     return build_lqn_from_json<T>(root);
 }
 
 /**
- * Read a layered model from either interchange: the LINE `model.json` or the
- * LQNS `.lqnx`.
+ * Read a layered model from any of its interchanges: the LINE `model.json`, the
+ * LQNS `.lqnx`, or the LQNS SRVN text (`.in`, or a `.lqn` that is not XML).
  *
  * Every layered entry point goes through here, so a caller never has to know
  * which of the two it was handed -- and, more to the point, a `model.json`
@@ -546,6 +577,7 @@ lqn::LqnStruct<T> read_lqn_json(const std::string& path) {
  */
 template <class T>
 lqn::LqnStruct<T> read_layered_model(const std::string& path) {
+    if (lqn::is_srvn_path(path)) return lqn::read_srvn<T>(path);
     return is_layered_json(path) ? read_lqn_json<T>(path) : lqn::read_lqnx<T>(path);
 }
 

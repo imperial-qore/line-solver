@@ -8,6 +8,9 @@ of blocking probabilities for circuit-switched networks.
 References:
     Kelly, F.P., "Blocking probabilities in large circuit-switched networks."
     Advances in Applied Probability, 1986.
+    Kaufman, J.S., "Blocking in a shared resource environment." IEEE Trans.
+    Communications, 1981; Roberts, J.W., "A service system with heterogeneous
+    user requirements", 1981 (the per-link occupancy recursion).
 """
 
 import numpy as np
@@ -44,34 +47,77 @@ def _erlang_b(nu: float, C: int) -> float:
     return np.exp(log_block)
 
 
+def _rat_den(x: float, tol: float = 1e-12) -> int:
+    """Denominator of the continued-fraction approximation of x within absolute tol, as MATLAB rat(x, tol)."""
+    if not np.isfinite(x) or x == np.floor(x):
+        return 1
+    p0, q0, p1, q1 = 0, 1, 1, 0
+    y = float(x)
+    for _ in range(64):
+        a = np.floor(y)
+        p0, p1 = p1, int(a) * p1 + p0
+        q0, q1 = q1, int(a) * q1 + q0
+        if abs(x - p1 / q1) <= tol or y == a:
+            break
+        y = 1.0 / (y - a)
+    return abs(q1)
+
+
+def _kaufman_roberts_blocking(rho: np.ndarray, a: np.ndarray, c: int) -> np.ndarray:
+    """Per-route blocking on one link of capacity c, routes asking a[r] units at offered load rho[r]:
+    n q(n) = sum_r a[r] rho[r] q(n - a[r]); route r is blocked when fewer than a[r] units are free."""
+    R = len(rho)
+    q = np.zeros(c + 1)
+    q[0] = 1.0
+    for n in range(1, c + 1):
+        s = 0.0
+        for r in range(R):
+            if a[r] > 0 and n - a[r] >= 0:
+                s += a[r] * rho[r] * q[n - a[r]]
+        q[n] = s / n
+        if q[n] > 1e250:
+            q = q / q[n]  # rescale; only the normalized distribution is used
+    q = q / np.sum(q)
+    b = np.zeros(R)
+    for r in range(R):
+        if a[r] > 0:
+            b[r] = float(np.sum(q[max(0, c - a[r] + 1):]))
+    return b
+
+
 def lossn_erlangfp(nu: np.ndarray, A: np.ndarray, c: np.ndarray,
-                   tol: float = 1e-8, max_iter: int = 1000
+                   tol: float = 1e-10, max_iter: int = 10000
                    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, int]:
     """
-    Erlang fixed point approximation for loss networks.
+    Erlang fixed point (reduced-load) approximation for loss networks.
 
     Calls (jobs) on route (class) r arrive according to Poisson rate nu_r.
-    Call service times on route r have unit mean.
+    Call service times on route r have unit mean. The link capacity
+    requirements are::
 
-    The link capacity requirements are::
-
-        sum_r A[j,r] * n[j,r] < c[j]
+        sum_r A[j,r] * n[j,r] <= c[j]
 
     for all links j, where n[j,r] counts calls on route r on link j.
 
+    Link j sees route r offered at nu_r thinned by the blocking of r on every
+    OTHER link, and its occupancy distribution is the Kaufman-Roberts one
+    (Kaufman 1981, Roberts 1981), so B[j,r] = P(more than c[j]-A[j,r] units
+    busy). Unit requirements reduce this to Kelly's Erlang fixed point. The
+    earlier form fed the multi-unit load to Erlang B, which counted a call of
+    size a as a single unit. Mirrors MATLAB lossn_erlangfp.m.
+
     Args:
         nu: Arrival rates vector (R,) for each route.
-        A: Capacity requirement matrix (J, R) - A[j,r] is capacity
-           required on link j by route r.
-        c: Capacity vector (J,) - c[j] is capacity of link j.
-        tol: Convergence tolerance.
+        A: Capacity requirement matrix (J, R).
+        c: Capacity vector (J,).
+        tol: Convergence tolerance (max abs change of the blocking matrix).
         max_iter: Maximum iterations.
 
     Returns:
         Tuple of (qlen, loss, eblock, niter) where:
-            - qlen: Mean queue-length for each route (R,)
+            - qlen: Mean queue-length (carried load) for each route (R,)
             - loss: Loss probability for each route (R,)
-            - eblock: Blocking probability for each link (J,)
+            - eblock: Blocking probability of route r on link j (J, R)
             - niter: Number of iterations
 
     Example:
@@ -87,58 +133,43 @@ def lossn_erlangfp(nu: np.ndarray, A: np.ndarray, c: np.ndarray,
     R = len(nu)  # Number of routes
     J = len(c)   # Number of links
 
-    # Ensure A has correct shape
     if A.shape != (J, R):
         raise ValueError(f"A must have shape ({J}, {R}), got {A.shape}")
 
+    # A fractional row is the same constraint scaled to integers: multiply row j by the least common
+    # denominator of A[j,:] and c[j], which leaves the admissible set unchanged and gives the
+    # recursion whole units to count
+    from math import gcd
+    Aint = np.zeros((J, R), dtype=int)
+    Cint = np.zeros(J, dtype=int)
+    for j in range(J):
+        m = 1
+        for x in list(A[j, :]) + [c[j]]:
+            d = _rat_den(float(x))
+            m = m * d // gcd(m, d)
+        Aint[j, :] = np.round(m * A[j, :]).astype(int)
+        Cint[j] = int(np.floor(m * c[j] + 1e-9))
+
     from ..da import da_fpi
 
-    # Erlang fixed point on the link blocking probabilities, driven by the
-    # generic DA successive-substitution driver
-    def efp_sweep(E_old, itnum):
-        E = E_old.copy()
-
+    def rl_sweep(B, itnum):
+        Bnew = B.copy()
         for j in range(J):
-            rho_j = 0.0
-
+            rho = nu.copy()
             for r in range(R):
-                if A[j, r] > 0:
-                    term = nu[r] * A[j, r]
+                for i in range(J):
+                    if i != j and Aint[i, r] > 0:
+                        rho[r] = rho[r] * (1 - B[i, r])
+            Bnew[j, :] = _kaufman_roberts_blocking(rho, Aint[j, :], int(Cint[j]))
+        return Bnew, B
 
-                    # Multiply by (1 - E_i)^A[i,r] for all links i
-                    for i in range(J):
-                        if A[i, r] > 1e-10:
-                            term *= (1 - E_old[i]) ** A[i, r]
-
-                    rho_j += term
-
-            # Adjust for self-blocking
-            if E_old[j] < 1:
-                rho_j /= (1 - E_old[j])
-
-            E[j] = _erlang_b(rho_j, int(c[j]))
-        return E, E_old
-
-    E, niter, _ = da_fpi(efp_sweep, np.full(J, 0.5), max_iter, tol,
-                         norm=lambda xn, xr: float(np.linalg.norm(xn - xr)),
+    E, niter, _ = da_fpi(rl_sweep, np.zeros((J, R)), max_iter, tol,
+                         norm=lambda xn, xr: float(np.max(np.abs(xn - xr))),
                          nanstop=True)
 
-    # Compute queue lengths: effective arrival rate * (1 - blocking)
-    qlen = nu.copy()
-    for r in range(R):
-        for j in range(J):
-            qlen[r] *= (1 - E[j]) ** A[j, r]
-
-    qlen = np.maximum(qlen, 0.0)
-
-    # Compute loss probabilities
-    loss = np.zeros(R)
-    for r in range(R):
-        if nu[r] > 0:
-            loss[r] = 1 - qlen[r] / nu[r]
-        else:
-            loss[r] = 0.0
-
+    carried = np.prod(1 - E, axis=0)
+    qlen = nu * carried
+    loss = 1 - carried   # blocking probability = 1 - carried/offered
     return qlen, loss, E, niter
 
 

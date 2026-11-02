@@ -73,7 +73,7 @@ inline const char* node_type_to_json(lang::NodeType t) {
         case lang::NodeType::Join: return "Join";
         case lang::NodeType::Sink: return "Sink";
     }
-    throw UnsupportedError("network_writer: unnamed node type");
+    throw UnsupportedError(ErrorKind{"Export"}, "network_writer: unnamed node type");
 }
 
 inline const char* drop_to_json(lang::DropStrategy d) {
@@ -86,7 +86,7 @@ inline const char* drop_to_json(lang::DropStrategy d) {
         case lang::DropStrategy::RETRIAL: return "retrial";
         case lang::DropStrategy::RETRIAL_WITH_LIMIT: return "retrialWithLimit";
     }
-    throw UnsupportedError("network_writer: unnamed drop strategy");
+    throw UnsupportedError(ErrorKind{"Export"}, "network_writer: unnamed drop strategy");
 }
 
 inline const char* replacement_to_json(lang::ReplacementStrategy r) {
@@ -99,7 +99,7 @@ inline const char* replacement_to_json(lang::ReplacementStrategy r) {
         case lang::ReplacementStrategy::CLIMB: return "CLIMB";
         case lang::ReplacementStrategy::QLRU: return "QLRU";
     }
-    throw UnsupportedError("network_writer: unnamed replacement strategy");
+    throw UnsupportedError(ErrorKind{"Export"}, "network_writer: unnamed replacement strategy");
 }
 
 inline const char* polling_to_json(lang::PollingType p) {
@@ -109,7 +109,7 @@ inline const char* polling_to_json(lang::PollingType p) {
         case lang::PollingType::KLIMITED: return "KLIMITED";
         case lang::PollingType::DECREMENTING: return "DECREMENTING";
     }
-    throw UnsupportedError("network_writer: unnamed polling type");
+    throw UnsupportedError(ErrorKind{"Export"}, "network_writer: unnamed polling type");
 }
 
 inline const char* impatience_to_json(lang::ImpatienceType i) {
@@ -119,7 +119,7 @@ inline const char* impatience_to_json(lang::ImpatienceType i) {
         case lang::ImpatienceType::RETRIAL: return "RETRIAL";
         case lang::ImpatienceType::NONE: break;
     }
-    throw UnsupportedError("network_writer: a patience block with no impatience type");
+    throw UnsupportedError(ErrorKind{"Export"}, "network_writer: a patience block with no impatience type");
 }
 
 inline const char* balking_to_json(lang::BalkingStrategy b) {
@@ -129,7 +129,7 @@ inline const char* balking_to_json(lang::BalkingStrategy b) {
         case lang::BalkingStrategy::COMBINED: return "COMBINED";
         case lang::BalkingStrategy::NONE: break;
     }
-    throw UnsupportedError("network_writer: a balking block with no strategy");
+    throw UnsupportedError(ErrorKind{"Export"}, "network_writer: a balking block with no strategy");
 }
 
 /**
@@ -152,7 +152,7 @@ inline const char* routing_to_json(lang::RoutingStrategy r) {
         case lang::RoutingStrategy::SDR: return "SDR";
         case lang::RoutingStrategy::DISABLED: return "DISABLED";
     }
-    throw UnsupportedError("network_writer: unnamed routing strategy");
+    throw UnsupportedError(ErrorKind{"Export"}, "network_writer: unnamed routing strategy");
 }
 
 inline const char* hetero_to_json(lang::HeteroSchedPolicy h) {
@@ -164,7 +164,7 @@ inline const char* hetero_to_json(lang::HeteroSchedPolicy h) {
         case lang::HeteroSchedPolicy::FSF: return "FSF";
         case lang::HeteroSchedPolicy::RAIS: return "RAIS";
     }
-    throw UnsupportedError("network_writer: unnamed heterogeneous scheduling policy");
+    throw UnsupportedError(ErrorKind{"Export"}, "network_writer: unnamed heterogeneous scheduling policy");
 }
 
 /**
@@ -541,13 +541,13 @@ json dist_to_json(const lang::Distrib<T>& d) {
             return j;
         }
         case ProcessType::PRIOR:
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Export"},
                 "network_writer: a Prior is a set of alternative MODELS rather than one law; save "
                 "the design point SolverUQ built, not the design");
         default:
             break;
     }
-    throw UnsupportedError(std::string("network_writer: distribution family '") +
+    throw UnsupportedError(ErrorKind{"Export"}, std::string("network_writer: distribution family '") +
                            lang::process_to_text(d.type) + "' has no model.json record");
 }
 
@@ -966,6 +966,20 @@ detail::json network_to_json(const qn::NetworkStruct<T>& sn) {
         // the name is what makes the node mean anything on reload.
         if (nd.nodetype == lang::NodeType::Logger && !nd.logger.file_name.empty())
             nj["fileName"] = nd.logger.file_name;
+        // The trace columns and a per-node directory, written only where they leave the
+        // defaults so the documents of existing models are unchanged; `network_reader` reads all.
+        if (nd.nodetype == lang::NodeType::Logger) {
+            const qn::NodeDef::LoggerParam& lg = nd.logger;
+            const qn::NodeDef::LoggerParam def;
+            if (!lg.file_path.empty()) nj["filePath"] = lg.file_path;
+            if (lg.start_time != def.start_time) nj["startTime"] = lg.start_time;
+            if (lg.logger_name != def.logger_name) nj["loggerName"] = lg.logger_name;
+            if (lg.timestamp != def.timestamp) nj["timestamp"] = lg.timestamp;
+            if (lg.job_id != def.job_id) nj["jobID"] = lg.job_id;
+            if (lg.job_class != def.job_class) nj["jobClass"] = lg.job_class;
+            if (lg.time_same_class != def.time_same_class) nj["timeSameClass"] = lg.time_same_class;
+            if (lg.time_any_class != def.time_any_class) nj["timeAnyClass"] = lg.time_any_class;
+        }
         if (nd.nodetype == lang::NodeType::Join) {
             typename std::map<std::size_t, std::pair<std::size_t, std::size_t> >::const_iterator fj;
             for (std::size_t f = 0; f < sn.fj.size(); ++f)
@@ -1091,6 +1105,13 @@ detail::json network_to_json(const qn::NetworkStruct<T>& sn) {
                 std::isfinite(st.nservers) && st.nservers > 1.0)
                 nj["servers"] = st.nservers;
             if (std::isfinite(st.cap) && st.cap > 0) nj["buffer"] = st.cap;
+            // A fluid place (FSPN) holds one level instead of tokens; PlaceCodec.m writes the bound and the
+            // initial level only when they differ from the defaults (Inf, 0).
+            if (nd.nodetype == lang::NodeType::Place && st.fluid) {
+                nj["fluid"] = true;
+                if (std::isfinite(st.fluidcap)) nj["fluidCapacity"] = st.fluidcap;
+                if (st.fluidinit > 0.0) nj["fluidLevel"] = st.fluidinit;
+            }
 
             json svc, cc, dr, sp, imf;
             for (std::size_t r = 0; r < K; ++r) {
@@ -1148,9 +1169,10 @@ detail::json network_to_json(const qn::NetworkStruct<T>& sn) {
                 if (pas != sn.pasparam.end() && static_cast<bool>(pas->second.svc_rate_fun)) {
                     // The extent of Python `save_model`: the saturation box with
                     // `oiCutoffs` when mu saturates, else the simplex up to the
-                    // declared buffer with no cutoffs. Unbounded and uncapped,
-                    // which Python and every LDES path refuse, still saves over the
-                    // population box (exact for closed classes, 10 for open ones).
+                    // declared buffer with no cutoffs. Unbounded and uncapped saves
+                    // over the population box, exact only when every class is closed
+                    // with a finite population; an open class would be clamped at 10
+                    // and read back wrong, so it is refused with Python's message.
                     json tbl;
                     const auto put = [&](const std::vector<int>& cnt, const std::string& key) {
                         std::vector<std::size_t> micro;
@@ -1176,6 +1198,12 @@ detail::json network_to_json(const qn::NetworkStruct<T>& sn) {
                             K, std::max(static_cast<int>(std::floor(st.cap)), 1), put);
                         nj["oiServiceRate"] = tbl;
                     } else {
+                        for (std::size_t r = 0; r < K; ++r)
+                            if (sn.classes[r].type != lang::JobClassType::CLOSED ||
+                                !std::isfinite(sn.classes[r].population))
+                                throw InputError("PAS station '" + st.name +
+                                                 "' has an unbounded order-independent service rate (mu does not "
+                                                 "saturate) and no finite buffer; call setCap(N) on the station.");
                         detail::for_each_lattice_point(cut, put);
                         nj["oiServiceRate"] = tbl;
                         nj["oiCutoffs"] = cut;
@@ -1270,6 +1298,10 @@ detail::json network_to_json(const qn::NetworkStruct<T>& sn) {
                         json e;
                         e["delay"] = detail::dist_to_json(rt->second.retrial_proc[r]);
                         e["maxAttempts"] = rt->second.max_attempts[r];
+                        if (r < rt->second.policy.size() && rt->second.policy[r] == 2)
+                            e["policy"] = "constant";
+                        if (r < rt->second.max_orbit.size() && rt->second.max_orbit[r] >= 0)
+                            e["maxOrbit"] = rt->second.max_orbit[r];
                         rj[sn.classes[r].name] = e;
                     }
                     if (!rj.empty()) nj["retrial"] = rj;
@@ -1415,33 +1447,27 @@ detail::json network_to_json(const qn::NetworkStruct<T>& sn) {
                     if (m < tp->second.firingdep.size() && tp->second.firingdep[m]) {
                         const Matrix<T>& enab = tp->second.enabling[m];
                         json slots = json::array();
-                        std::vector<std::size_t> slot_node;
+                        std::vector<std::size_t> slot_pos;
                         std::vector<long> caps;
-                        // ONE SLOT PER PLACE, not per (place, class): the
-                        // closure's own domain is the node-indexed marking that
-                        // `state_events.h` hands it, and the reader resolves a
-                        // slot by node. The class is the first the mode reads
-                        // there, which is the only one a single-class arc set
-                        // can name and is what labels the slot for the
-                        // reference readers.
-                        for (std::size_t q = 0; q < enab.rows(); ++q) {
-                            std::size_t rq = enab.cols();
-                            for (std::size_t r = 0; r < enab.cols(); ++r)
-                                if (num_traits<T>::to_double(enab(q, r)) > 0.0) { rq = r; break; }
-                            if (rq == enab.cols()) continue;
-                            json sm;
-                            sm["node"] = sn.nodes[q].name;
-                            sm["class"] = sn.classes[rq].name;
-                            slots.push_back(sm);
-                            slot_node.push_back(q);
-                            // The open-place saturation cutoff of the three
-                            // reference writers: an unbounded place would make
-                            // the lattice infinite, so it is tabulated to 10.
-                            const std::size_t sq = sn.nodes[q].station;
-                            const double pc = sq == 0 ? std::numeric_limits<double>::infinity()
-                                                      : sn.stations[sq - 1].cap;
-                            caps.push_back(std::isfinite(pc) ? std::lround(pc) : 10L);
-                        }
+                        // ONE SLOT PER (place, class) the mode reads, as linemodel_save.m writes it; the closure's
+                        // domain is the node-major flattened (node, class) marking `state_events.h` hands it.
+                        const std::size_t KW = sn.classes.size();
+                        for (std::size_t q = 0; q < enab.rows(); ++q)
+                            for (std::size_t rq = 0; rq < enab.cols(); ++rq) {
+                                if (!(num_traits<T>::to_double(enab(q, rq)) > 0.0)) continue;
+                                json sm;
+                                sm["node"] = sn.nodes[q].name;
+                                sm["class"] = sn.classes[rq].name;
+                                slots.push_back(sm);
+                                slot_pos.push_back(q * KW + rq);
+                                // The open-place saturation cutoff of the three
+                                // reference writers: an unbounded place would make
+                                // the lattice infinite, so it is tabulated to 10.
+                                const std::size_t sq = sn.nodes[q].station;
+                                const double pc = sq == 0 ? std::numeric_limits<double>::infinity()
+                                                          : sn.stations[sq - 1].cap;
+                                caps.push_back(std::isfinite(pc) ? std::lround(pc) : 10L);
+                            }
                         if (!slots.empty()) {
                             json frm;
                             frm["slots"] = slots;
@@ -1450,7 +1476,7 @@ detail::json network_to_json(const qn::NetworkStruct<T>& sn) {
                             std::size_t total = 1;
                             for (std::size_t s = 0; s < caps.size(); ++s)
                                 total *= static_cast<std::size_t>(caps[s]) + 1;
-                            std::vector<T> mk(sn.nodes.size(), num_traits<T>::from_int(0));
+                            std::vector<T> mk(sn.nodes.size() * KW, num_traits<T>::from_int(0));
                             for (std::size_t li = 0; li < total; ++li) {
                                 std::size_t rem = li;
                                 std::string key;
@@ -1458,7 +1484,7 @@ detail::json network_to_json(const qn::NetworkStruct<T>& sn) {
                                     const std::size_t shp = static_cast<std::size_t>(caps[s]) + 1;
                                     const std::size_t c = rem % shp;
                                     rem /= shp;
-                                    mk[slot_node[s]] = num_traits<T>::from_int(
+                                    mk[slot_pos[s]] = num_traits<T>::from_int(
                                         static_cast<long>(c));
                                     if (s) key += ',';
                                     key += std::to_string(c);
@@ -1467,11 +1493,130 @@ detail::json network_to_json(const qn::NetworkStruct<T>& sn) {
                                     num_traits<T>::to_double(tp->second.firingdep[m](mk));
                                 scaling[key] = std::isfinite(v) ? v : 0.0;
                             }
-                            for (std::size_t s = 0; s < slot_node.size(); ++s)
-                                mk[slot_node[s]] = num_traits<T>::from_int(0);
+                            for (std::size_t s = 0; s < slot_pos.size(); ++s)
+                                mk[slot_pos[s]] = num_traits<T>::from_int(0);
                             frm["scaling"] = scaling;
                             mj["firingRateDependence"] = frm;
                         }
+                    }
+                    // Fluid arcs (FSPN), each naming its fluid place, as TransitionCodec.m writes them.
+                    const qn::TransitionParam<T>& ftp = tp->second;
+                    if (!ftp.fluid_rates(m).empty()) {
+                        json lst = json::array();
+                        for (const auto& a : ftp.fluid_rates(m)) {
+                            json e;
+                            e["node"] = sn.nodes[a.node - 1].name;
+                            e["rate"] = a.value;
+                            lst.push_back(e);
+                        }
+                        mj["fluidRates"] = lst;
+                    }
+                    if (!ftp.fluid_guards(m).empty()) {
+                        json lst = json::array();
+                        for (const auto& g : ftp.fluid_guards(m)) {
+                            json e;
+                            e["node"] = sn.nodes[g.node - 1].name;
+                            e["op"] = g.sgn > 0 ? ">=" : "<=";
+                            e["threshold"] = g.thr;
+                            lst.push_back(e);
+                        }
+                        mj["fluidGuards"] = lst;
+                    }
+                    if (!ftp.fluid_impulses(m).empty()) {
+                        json lst = json::array();
+                        for (const auto& a : ftp.fluid_impulses(m)) {
+                            json e;
+                            e["node"] = sn.nodes[a.node - 1].name;
+                            e["delta"] = a.value;
+                            lst.push_back(e);
+                        }
+                        mj["fluidImpulses"] = lst;
+                    }
+                    // A level-dependent multiplier is a closure, so it crosses JSON as `fluiddep_table`: 201 equally
+                    // spaced levels on [0, L] and h at each, L being `fluidTableRange` of TransitionCodec.m.
+                    if (!ftp.fluid_deps(m).empty()) {
+                        json lst = json::array();
+                        for (const auto& d : ftp.fluid_deps(m)) {
+                            const std::size_t sq = sn.nodes[d.node - 1].station;
+                            const qn::Station<T>& fst = sn.stations[sq - 1];
+                            double L = fst.fluidcap;
+                            if (!std::isfinite(L)) {
+                                L = std::max(1.0, fst.fluidinit);
+                                for (const auto& kv : sn.transparam)
+                                    for (std::size_t mm = 0; mm < kv.second.nmodes; ++mm)
+                                        for (const auto& g : kv.second.fluid_guards(mm))
+                                            if (g.node == d.node) L = std::max(L, std::fabs(g.thr));
+                                L = std::max(10.0, 10.0 * L);
+                            }
+                            const std::size_t npts = 201;
+                            json levels = json::array(), values = json::array();
+                            for (std::size_t i = 0; i < npts; ++i) {
+                                const double lv = L * static_cast<double>(i) / static_cast<double>(npts - 1);
+                                levels.push_back(lv);
+                                values.push_back(d.fun(lv));
+                            }
+                            json e;
+                            e["node"] = sn.nodes[d.node - 1].name;
+                            e["levels"] = levels;
+                            e["values"] = values;
+                            lst.push_back(e);
+                        }
+                        mj["fluidRateDependence"] = lst;
+                    }
+                    // A marking-dependent flow multiplier is a closure too, materialized like firingRateDependence over
+                    // the box lattice of its (read place, class) slots, place-major and class-minor, slot 0 fastest.
+                    // A slot is cut off at the place capacity, at a closed class's population, and at 10 tokens for
+                    // an open class in an unbounded place, as TransitionCodec.markingSlots does.
+                    if (!ftp.fluid_flow_deps(m).empty()) {
+                        const std::vector<double> pop = sn.njobs();
+                        const std::size_t KF = sn.classes.size();
+                        json lst = json::array();
+                        for (const auto& fd : ftp.fluid_flow_deps(m)) {
+                            json slots = json::array(), readn = json::array();
+                            std::vector<std::size_t> sflat;
+                            std::vector<long> caps;
+                            for (std::size_t q : fd.read) {
+                                readn.push_back(sn.nodes[q - 1].name);
+                                const std::size_t sq = sn.nodes[q - 1].station;
+                                const double pc = sq == 0 ? std::numeric_limits<double>::infinity()
+                                                          : sn.stations[sq - 1].cap;
+                                for (std::size_t r = 0; r < KF; ++r) {
+                                    json sm;
+                                    sm["node"] = sn.nodes[q - 1].name;
+                                    sm["class"] = sn.classes[r].name;
+                                    slots.push_back(sm);
+                                    sflat.push_back((q - 1) * KF + r);
+                                    const double cc = r < pop.size() && std::isfinite(pop[r]) ? pop[r] : 10.0;
+                                    caps.push_back(std::lround(std::min(pc, cc)));
+                                }
+                            }
+                            std::size_t total = 1;
+                            for (long c : caps) total *= static_cast<std::size_t>(c) + 1;
+                            std::vector<double> mk(sn.nodes.size() * KF, 0.0);
+                            json scaling = json::object();
+                            for (std::size_t li = 0; li < total; ++li) {
+                                std::size_t rem = li;
+                                std::string key;
+                                for (std::size_t s = 0; s < caps.size(); ++s) {
+                                    const std::size_t shp = static_cast<std::size_t>(caps[s]) + 1;
+                                    const std::size_t c = rem % shp;
+                                    rem /= shp;
+                                    mk[sflat[s]] = static_cast<double>(c);
+                                    if (s) key += ',';
+                                    key += std::to_string(c);
+                                }
+                                const double v = fd.fun(mk);
+                                scaling[key] = std::isfinite(v) ? v : 0.0;
+                            }
+                            json e;
+                            e["node"] = sn.nodes[fd.node - 1].name;
+                            e["read"] = readn;
+                            e["slots"] = slots;
+                            e["cutoffs"] = caps;
+                            e["scaling"] = scaling;
+                            lst.push_back(e);
+                        }
+                        mj["fluidFlowDependence"] = lst;
                     }
                     modes.push_back(mj);
                 }
@@ -1767,9 +1912,9 @@ detail::json network_json_envelope(const qn::NetworkStruct<T>& sn) {
  * The reference refusal is Python `save_model`'s (`linemodel_io.py`): mu(c)
  * crosses the wire as a table, and LDES state-space generation needs a finite
  * buffer whether or not the rate saturates, since saturation only keeps the
- * table compact and cannot bound the queue length. Without this check the
- * writer's 10-per-open-class box would be read back clamped, so a non-saturating
- * mu would be served silently at its value on the box edge. The messages are the
+ * table compact and cannot bound the queue length. The writer itself refuses
+ * only an open class with a non-saturating mu; a saturating mu, which it saves
+ * exactly, still needs this gate to bound the state. The messages are the
  * reference's, word for word, naming the station.
  */
 template <class T>

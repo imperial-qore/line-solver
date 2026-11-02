@@ -65,7 +65,9 @@ P = nonfjmodel.getLinkedRoutingMatrix;
 nonfjmodel.resetNetwork(true);
 nonfjmodel.resetStruct();
 if isempty(P)
-    line_error(mfilename,'SolverMVA can process fork-join networks only if their routing topology has been generated using Network.link.');
+    % wired with addLink alone: the routing table is the node routing matrix with the class switches complemented away,
+    % as the JAR's getStruct builds it (F62); this used to refuse a model every simulator solves
+    P = RoutingMatrix.rtnodes2rtorig(sn);
 end
 Vnodes = cellsum(sn.nodevisits);
 forkedClasses = {};
@@ -74,8 +76,14 @@ forkIndexes = find(sn.nodetype == NodeType.Fork)';
 fanout = [];
 for f=forkIndexes
     for r=1:size(P,1)
-        if length(model.nodes{f}.output.outputStrategy{r})>2
-            origfanout(f,r) = length(model.nodes{f}.output.outputStrategy{r}{3});
+        % the fan-out is the number of distinct destinations of the fork row of P, as in Python, C++ and the JAR: a Fork
+        % wired with addLink carries no output-strategy list to count (F62)
+        dests = false(1, size(P{r,1},2));
+        for s=1:size(P,2)
+            dests = dests | (P{r,s}(f,:) > 1e-12);
+        end
+        if any(dests)
+            origfanout(f,r) = sum(dests);
             for s=1:size(P,2)
                 P{r,s}(f,:) = P{r,s}(f,:) / origfanout(f,r);
             end
@@ -121,7 +129,7 @@ for f=forkIndexes
     % find join associated to fork f
     joinIdx = find(sn.fj(f,:));
     if length(joinIdx)>1
-        line_error(mfilename,'SolverMVA supports at present only a single join station per fork node.');
+        line_error('LINE:unsupported:Fork', mfilename,'SolverMVA supports at present only a single join station per fork node.');
     end
     % find chains associated to classes forked by f
     forkedChains = find(sum(sn.chains(:,forkedClasses{f}),2));

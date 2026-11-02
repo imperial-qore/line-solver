@@ -20,6 +20,7 @@ import numpy as np
 from math import log, exp, log1p, factorial, lgamma
 from typing import Tuple, Dict, Optional, Any
 from dataclasses import dataclass
+from line_solver.api.io.errors import LineInputError, LineUnsupportedError
 
 
 # Fine tolerance for numerical comparisons
@@ -152,8 +153,8 @@ def pfqn_gldsingle(L: np.ndarray, N: np.ndarray, mu: np.ndarray,
     R = L.shape[1]
 
     if R > 1:
-        raise RuntimeError("pfqn_gldsingle: multiclass model detected. "
-                          "pfqn_gldsingle is for single class models.")
+        raise LineUnsupportedError("pfqn_gldsingle: multiclass model detected. "
+                          "pfqn_gldsingle is for single class models.", error_id='LINE:unsupported:MultiClass')
 
     N_val = int(np.ceil(N[0]))
 
@@ -354,8 +355,8 @@ def pfqn_lldsingle(L: np.ndarray, N: np.ndarray, mu: np.ndarray,
     R = L.shape[1]
 
     if R > 1:
-        raise RuntimeError("pfqn_lldsingle: multiclass model detected. "
-                          "pfqn_lldsingle is for single class models.")
+        raise LineUnsupportedError("pfqn_lldsingle: multiclass model detected. "
+                          "pfqn_lldsingle is for single class models.", error_id='LINE:unsupported:MultiClass')
 
     N_val = int(np.ceil(N[0]))
 
@@ -1360,6 +1361,142 @@ class PfqnFncResult:
     c: np.ndarray
 
 
+def _signedlogsumexp(lterm, sterm) -> Tuple[float, int, float]:
+    """Signed log-sum-exp of S = sum_i sterm[i]*exp(lterm[i]): returns log|S|,
+    sign(S) and the decimal digits lost to cancellation (MATLAB
+    pfqn_divdiff_ld/signedlogsumexp)."""
+    lterm = np.asarray(lterm, dtype=float)
+    sterm = np.asarray(sterm, dtype=float)
+    keep = np.isfinite(lterm) & (sterm != 0)
+    if not np.any(keep):
+        return -np.inf, 0, 0.0
+    lterm = lterm[keep]
+    sterm = sterm[keep]
+    a = np.max(lterm)
+    s = float(np.sum(sterm * np.exp(lterm - a)))
+    sgnS = int(np.sign(s))
+    if s == 0:
+        return -np.inf, 0, np.inf
+    lS = float(a + np.log(abs(s)))
+    # max(exp(lterm-a)) is 1, so -log10|s| is the shortfall of the sum against
+    # its largest term; every one of the n terms carries a rounding error of
+    # order eps*max_term, so the digits lost are that shortfall plus log10(n).
+    lossDigits = max(0.0, float(np.log10(sterm.size / abs(s))))
+    return lS, sgnS, lossDigits
+
+
+def pfqn_divdiff_ld(L: np.ndarray, N: np.ndarray, Z: Optional[np.ndarray] = None,
+                    mu: Optional[np.ndarray] = None,
+                    options: Optional[Dict[str, Any]] = None) -> Tuple[float, float, float]:
+    """
+    Exact load-dependent normalizing constant by divided differences of a
+    single-class constant.
+
+    Evaluates the multiclass load-dependent normalizing constant as the N-th
+    order finite difference, in the class populations, of a SINGLE-CLASS
+    load-dependent constant:
+
+        G(N) = sum_{0<=n<=N} (-1)^(|N|-|n|) / (N_1! ... N_R!)
+                             * prod_r nchoosek(N_r,n_r) * Gld_n(|N|)
+
+    where Gld_n(|N|) is the normalizing constant of the single-class model over
+    the same M stations, with the same load-dependent rates alpha_i(.) = mu(i,.),
+    total population |N| and aggregated demands rho_i(n) = sum_r n_r * L(i,r).
+    The coefficient is evaluated in the equivalent factorial form
+    1/(n_r! (N_r-n_r)!). The identity holds for arbitrary rate functions, so it
+    covers load-independent, infinite-server, multiserver and limited
+    load-dependent stations alike. Cost is prod_r (N_r+1) evaluations of
+    pfqn_gldsingle.
+
+    NUMERICS. The sum alternates in sign and its terms are much larger than the
+    result, so it is evaluated as a signed log-sum-exp: this removes the
+    floating-point RANGE problem but not the cancellation. The third output
+    reports the decimal digits lost to cancellation and a warning is raised
+    once the loss exceeds what double precision carries.
+
+    Args:
+        L: Service demand matrix (M x R).
+        N: Population vector (R,).
+        Z: Think time vector (R,) or (D x R), folded in as an infinite server.
+        mu: Load-dependent rate matrix (M x sum(N)), alpha_i(j) = mu[i, j-1].
+        options: Solver options, forwarded to pfqn_gldsingle.
+
+    Returns:
+        Tuple of (lG, G, lossDigits).
+
+    References:
+        Original MATLAB: matlab/src/api/pfqn/pfqn_divdiff_ld.m
+    """
+    from itertools import product
+    from scipy.special import gammaln
+    from ..io.logging import line_warning
+
+    L = np.atleast_2d(np.asarray(L, dtype=float))
+    N = np.asarray(N, dtype=float).ravel()
+    R = N.size
+    lossDigits = 0.0
+    if np.sum(N) < 0:
+        return -np.inf, 0.0, lossDigits
+    if np.sum(N) == 0:
+        return 0.0, 1.0, lossDigits
+    if Z is None:
+        Z = np.zeros(R)
+    Z = np.asarray(Z, dtype=float)
+    Nt = int(round(float(np.sum(N))))
+    if mu is None or np.size(mu) == 0:
+        mu = np.ones((L.shape[0], Nt))
+    mu = np.atleast_2d(np.asarray(mu, dtype=float))
+    if mu.shape[0] != L.shape[0]:
+        raise ValueError('pfqn_divdiff_ld: the load-dependent rate matrix must have one row per station of L.')
+    if mu.shape[1] < Nt:
+        raise ValueError('pfqn_divdiff_ld: the load-dependent rate matrix must have at least sum(N) columns.')
+    mu = mu[:, :Nt]  # trim so that every rate used downstream is positive
+    if Z.size > 0 and np.sum(Z) > 0:
+        L = np.vstack([L, np.sum(np.atleast_2d(Z), axis=0).reshape(1, -1)])
+        mu = np.vstack([mu, np.arange(1, Nt + 1, dtype=float).reshape(1, -1)])  # the delay is an infinite server
+    if L.size == 0 or L.shape[0] == 0:
+        return -np.inf, 0.0, lossDigits
+    if np.any(L < 0):
+        raise ValueError('pfqn_divdiff_ld: the demand matrix must be nonnegative.')
+    if np.any(mu <= 0):
+        raise ValueError('pfqn_divdiff_ld: the load-dependent rates must be strictly positive.')
+    if R == 1:
+        # in a single class the difference operator is the identity, so the
+        # recursion is used directly and no cancellation is incurred
+        lG = float(pfqn_gldsingle(L, Nt, mu, options).lG)
+        return lG, float(np.exp(lG)), lossDigits
+
+    # ---- alternating sum over the sub-populations 0 <= n <= N ----
+    Nint = np.round(N).astype(int)
+    lterm = []
+    sterm = []
+    for ntuple in product(*[range(int(k) + 1) for k in Nint]):
+        n = np.asarray(ntuple, dtype=float)
+        if np.sum(n) > 0:
+            # n = 0 leaves every induced demand at zero, so its single-class
+            # constant vanishes at sum(N)>0 and the term is left out of the sum
+            lgld = float(pfqn_gldsingle((L @ n).reshape(-1, 1), Nt, mu, options).lG)
+            lterm.append(lgld - float(np.sum(gammaln(n + 1))) - float(np.sum(gammaln(N - n + 1))))
+            sterm.append((-1.0) ** (Nt - int(np.sum(n))))
+
+    lG, sgn, lossDigits = _signedlogsumexp(lterm, sterm)
+    if sgn == 0:
+        return -np.inf, 0.0, lossDigits
+    elif sgn < 0:
+        line_warning('pfqn_divdiff_ld',
+                     'The alternating sum returned a negative value, double precision is '
+                     'exhausted by cancellation (%.1f digits lost). Use an exact method such '
+                     "as 'exact' or 'comomld'." % lossDigits)
+        return float('nan'), float('nan'), lossDigits
+    G = float(np.exp(lG))
+    if lossDigits > 15:
+        line_warning('pfqn_divdiff_ld',
+                     'Cancellation in the alternating sum has consumed about %.1f decimal '
+                     'digits, more than double precision carries. The result is unreliable, '
+                     'multiprecision arithmetic is required.' % lossDigits)
+    return lG, G, lossDigits
+
+
 def pfqn_fnc(alpha: np.ndarray, c: Optional[np.ndarray] = None) -> PfqnFncResult:
     """
     Compute scaling factor of a load-dependent functional server.
@@ -1596,35 +1733,43 @@ def pfqn_ld_is(L, N, Z=None, mu=None, options=None) -> PfqnNcResult:
     if np.any(B <= 0):
         raise ValueError('load-dependent capacities must be strictly positive.')
 
+    # Plain lists in the per-sample loops: numpy scalar indexing cost ~200us/sample. Same draws, same arithmetic order.
+    Dl = D.tolist()
+    Bl = B.tolist()
+    N0 = N.tolist()
+    rint = rng.integers
     acc = 0.0
     for _ in range(nsamples):
         # ---- draw an ordering c (uniformly random present class each step) --
-        x = N.copy()
-        c = np.zeros(ell, dtype=int)
+        x = list(N0)
+        c = [0] * ell
         logp = 0.0
         for ppos in range(ell):
-            avail = np.flatnonzero(x > 0)
-            na = avail.size
-            pick = int(avail[rng.integers(na)])
+            avail = [r for r in range(R) if x[r] > 0]
+            na = len(avail)
+            pick = avail[int(rint(na))]
             c[ppos] = pick
             logp -= log(na)
             x[pick] -= 1
 
         # see _kb/03-api-layer.md for rationale
-        A = np.zeros(ell + 1)
+        A = [0.0] * (ell + 1)
         A[0] = 1.0
         for m in range(S):
-            Anew = np.zeros(ell + 1)
+            Dm = Dl[m]
+            Bm = Bl[m]
+            Anew = [0.0] * (ell + 1)
             for j in range(ell + 1):
-                if A[j] == 0.0:
+                Aj = A[j]
+                if Aj == 0.0:
                     continue
-                Anew[j] += A[j]                       # empty segment
+                Anew[j] += Aj                         # empty segment
                 w = 1.0
                 for k in range(j + 1, ell + 1):
-                    w *= D[m, c[k - 1]] / B[m, k - j - 1]   # position in segment
+                    w *= Dm[c[k - 1]] / Bm[k - j - 1]       # position in segment
                     if w == 0.0:
                         break
-                    Anew[k] += A[j] * w
+                    Anew[k] += Aj * w
             A = Anew
         acc += A[ell] * exp(-logp)
 
@@ -1655,8 +1800,8 @@ def pfqn_panaceald(L: np.ndarray, N: np.ndarray, Z: np.ndarray = None,
         model is not in normal usage
     """
     if terms not in (1, 2, 3):
-        raise ValueError("The terms parameter must be 1, 2, or 3 "
-                         "(higher-order coefficients are not implemented).")
+        raise LineInputError("The terms parameter must be 1, 2, or 3 "
+                         "(higher-order coefficients are not implemented).", error_id='LINE:input:Argument')
     L = np.atleast_2d(np.asarray(L, dtype=float))
     N = np.asarray(N, dtype=float).flatten()
     M, R = L.shape
@@ -1863,6 +2008,7 @@ __all__ = [
     'pfqn_mushift',
     'pfqn_comomrm_ld',
     'pfqn_fnc',
+    'pfqn_divdiff_ld',
     'pfqn_ld_is',
     'PfqnNcResult',
     'PfqnComomrmLdResult',

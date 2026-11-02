@@ -62,7 +62,7 @@ std::vector<std::vector<T>> mmap_backward_moment(const Mmap<T>& m,
             pa = zero;
             for (const T& v : t) pa += v;
             if (pa == zero)
-                throw NumericError(
+                throw NumericError(ErrorKind{"Degenerate"},
                     "mmap_backward_moment: class with zero arrival probability cannot be "
                     "normalized");
         }

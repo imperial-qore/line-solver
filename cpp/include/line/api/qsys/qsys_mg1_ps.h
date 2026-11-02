@@ -53,7 +53,10 @@
  *    the companion matrix, so this header does not require LAPACK. The
  *    polynomial has degree n+1 in the phase count, which is small, and the
  *    iteration converges to machine precision on it; the roots are a SET, and
- *    the residue sum that consumes them does not depend on their order.
+ *    the residue sum that consumes them does not depend on their order. The
+ *    same routine supplies `eig(T)` for the quadrature range, as the roots of
+ *    the characteristic polynomial det(tau I - T) that Faddeev-LeVerrier
+ *    already produces.
  * 2. The Golub-Welsch call behind the panelled quadrature is the tree's own
  *    `gauss_legendre`, which computes the same Legendre nodes by Newton. The
  *    reference notes that the rule is fixed so that every codebase shares it;
@@ -318,6 +321,157 @@ double second_moment(Fn lst, double meanref, double meanscale) {
     return (16.0 * d2(h / 2.0) - d2(h)) / 15.0;
 }
 
+/**
+ * Everything downstream of D(s,x): the transforms, the grids, the moments and
+ * the inversions, shared by the phase-type and the transform-handle forms.
+ *
+ * @param bhat   service LST
+ * @param denom  (s, x, &scale) -> val with D(s,x) = exp(scale x) val
+ * @param bpdf   service density, empty when unavailable (hasPdf false)
+ * @param ymax   range of the panelled quadrature removing the conditioning
+ * @param isPH   phase-type path: the time grid is admissible
+ */
+inline Mg1PsResult mg1ps_finish(double lambda, double rho, double m1, double m2,
+                                const std::function<Cplx(const Cplx&)>& bhat,
+                                const std::function<Cplx(const Cplx&, double, double*)>& denom,
+                                const std::function<double(double)>& bpdf, double ymax, bool isPH,
+                                const Mg1PsOptions& opt) {
+    const bool hasPdf = static_cast<bool>(bpdf);
+    const double nan = std::numeric_limits<double>::quiet_NaN();
+
+    Mg1PsResult res;
+    res.rho = rho;
+    res.m1 = m1;
+    res.m2 = m2;
+    res.meanUncond = m1 / (1.0 - rho);
+    res.atomUncond = (1.0 - rho) * bhat(Cplx(lambda, 0.0)).real();
+
+    auto lst_cond = [denom, rho](const Cplx& s, double x, bool excess) {
+        if (x == 0.0) return Cplx(1.0, 0.0);
+        double scale = 0.0;
+        const Cplx val = denom(s, x, &scale);
+        const Cplx expo = (excess ? s : Cplx(0.0, 0.0)) - Cplx(scale, 0.0);
+        return Cplx(1.0 - rho, 0.0) * std::exp(expo * x) / val;
+    };
+    res.lstCond = [lst_cond](Cplx s, double x) { return lst_cond(s, x, false); };
+    res.lstExcess = [lst_cond](Cplx s, double x) { return lst_cond(s, x, true); };
+    res.dominantRoot = [lambda, bhat, rho](Cplx s) {
+        Cplx tau = s;
+        const int maxit = std::max(200, static_cast<int>(std::ceil(
+                                            3.0 * std::log(1e-15) / std::log(std::max(rho, 1e-3)))));
+        for (int it = 0; it < maxit; ++it) {
+            const Cplx nx = s + Cplx(lambda, 0.0) * (Cplx(1.0, 0.0) - bhat(tau));
+            if (std::abs(nx - tau) <= 1e-14 * std::max(1.0, std::abs(nx))) return nx;
+            tau = nx;
+        }
+        throw InputError("qsys_mg1_ps: the dominant root iteration did not converge");
+    };
+
+    // The quadrature that removes the conditioning. The nodes do not move with
+    // s, so the service density is sampled once.
+    std::vector<double> yq, wq, bq;
+    quad_nodes(ymax, &yq, &wq);
+    if (hasPdf) {
+        bq.resize(yq.size());
+        for (std::size_t k = 0; k < yq.size(); ++k) bq[k] = bpdf(yq[k]);
+    }
+    res.lstUncond = [lst_cond, yq, wq, bq](Cplx s) {
+        if (bq.empty())
+            throw InputError("qsys_mg1_ps: the service density is required to remove the "
+                             "conditioning, pass it as the pdf option");
+        Cplx v(0.0, 0.0);
+        for (std::size_t k = 0; k < yq.size(); ++k)
+            v += wq[k] * bq[k] * lst_cond(s, yq[k], false);
+        return v;
+    };
+
+    res.x = opt.x;
+    res.s = opt.s;
+    res.t = opt.t;
+    res.lstCondVal = Matrix<double>(res.x.size(), res.s.size(), 0.0);
+    for (std::size_t i = 0; i < res.x.size(); ++i)
+        for (std::size_t j = 0; j < res.s.size(); ++j)
+            res.lstCondVal(i, j) = res.lstCond(Cplx(res.s[j], 0.0), res.x[i]).real();
+    res.lstUncondVal.assign(res.s.size(), nan);
+    if (hasPdf)
+        for (std::size_t j = 0; j < res.s.size(); ++j)
+            res.lstUncondVal[j] = res.lstUncond(Cplx(res.s[j], 0.0)).real();
+
+    res.atomCond.assign(res.x.size(), 0.0);
+    res.meanCond.assign(res.x.size(), 0.0);
+    res.m2Cond.assign(res.x.size(), 0.0);
+    res.varCond.assign(res.x.size(), 0.0);
+    for (std::size_t i = 0; i < res.x.size(); ++i) {
+        res.atomCond[i] = (1.0 - rho) * std::exp(-lambda * res.x[i]);
+        res.meanCond[i] = res.x[i] / (1.0 - rho);
+        const double xi = res.x[i];
+        res.m2Cond[i] = second_moment([&res, xi](Cplx u) { return res.lstCond(u, xi); },
+                                      res.meanCond[i], res.meanUncond);
+        res.varCond[i] = res.m2Cond[i] - res.meanCond[i] * res.meanCond[i];
+    }
+
+    // The unconditional second moment is integrated from the conditional one,
+    // which is far better conditioned than differentiating the quadrature that
+    // removed the conditioning.
+    res.m2Uncond = nan;
+    res.varUncond = nan;
+    if (hasPdf) {
+        double m2u = 0.0;
+        for (std::size_t k = 0; k < yq.size(); ++k) {
+            const double yk = yq[k];
+            m2u += wq[k] * bq[k] *
+                   second_moment([&res, yk](Cplx u) { return res.lstCond(u, yk); },
+                                 yk / (1.0 - rho), res.meanUncond);
+        }
+        res.m2Uncond = m2u;
+        res.varUncond = m2u - res.meanUncond * res.meanUncond;
+    }
+
+    if (!res.t.empty() && !isPH)
+        throw InputError("qsys_mg1_ps: the sojourn time distribution needs phase-type service, "
+                         "since inverting a numerically inverted transform is unstable in double "
+                         "precision; with a transform handle only the LST and its moments are "
+                         "available");
+    res.pdfCond = Matrix<double>(res.x.size(), res.t.size(), 0.0);
+    res.cdfCond = Matrix<double>(res.x.size(), res.t.size(), 0.0);
+    for (std::size_t i = 0; i < res.x.size(); ++i) {
+        const double atom = res.atomCond[i], xi = res.x[i];
+        // V(x) >= x with an atom at x, so what is inverted is the EXCESS
+        // V(x)-x net of its atom.
+        auto gpdf = [&res, xi, atom](Cplx u) { return res.lstExcess(u, xi) - Cplx(atom, 0.0); };
+        auto gcdf = [gpdf](Cplx u) { return gpdf(u) / u; };
+        for (std::size_t j = 0; j < res.t.size(); ++j) {
+            const double tj = res.t[j];
+            if (tj < xi) continue;
+            if (tj == xi) {
+                res.cdfCond(i, j) = atom;
+                continue;
+            }
+            res.cdfCond(i, j) = ilt(gcdf, tj - xi, opt.nterms).real() + atom;
+            const double ratio = tj / xi;
+            if (std::fabs(ratio - std::floor(ratio + 0.5)) < 1e-9)
+                res.pdfCond(i, j) = std::numeric_limits<double>::quiet_NaN();
+            else
+                res.pdfCond(i, j) = ilt(gpdf, tj - xi, opt.nterms).real();
+        }
+    }
+
+    res.pdfUncond.assign(res.t.size(), nan);
+    res.cdfUncond.assign(res.t.size(), nan);
+    if (hasPdf)
+        for (std::size_t j = 0; j < res.t.size(); ++j) {
+            if (res.t[j] <= 0.0) {
+                res.pdfUncond[j] = 0.0;
+                res.cdfUncond[j] = 0.0;
+                continue;
+            }
+            res.pdfUncond[j] = ilt(res.lstUncond, res.t[j], opt.nterms).real();
+            res.cdfUncond[j] =
+                ilt([&res](Cplx u) { return res.lstUncond(u) / u; }, res.t[j], opt.nterms).real();
+        }
+    return res;
+}
+
 }  // namespace mg1psdetail
 
 /**
@@ -537,23 +691,64 @@ inline Mg1PsResult qsys_mg1_ps(double lambda, const std::vector<double>& alpha,
         return val;
     };
 
-    Mg1PsResult res;
-    res.rho = rho;
-    res.m1 = m1;
-    res.m2 = m2;
-    res.meanUncond = m1 / (1.0 - rho);
-    res.atomUncond = (1.0 - rho) * bhat(Cplx(lambda, 0.0)).real();
+    // ymax for the quadrature that removes the conditioning: the reference's
+    // max(40 m1, 40 / min(-real(eig(T)))). The eigenvalues of T are the roots
+    // of det(tau I - T) = db(tau), which Faddeev-LeVerrier has just produced,
+    // so they come from the same Durand-Kerner the residue sum uses.
+    double mineig = std::numeric_limits<double>::infinity();
+    {
+        const std::vector<Cplx> ev = poly_roots(db);
+        for (std::size_t i = 0; i < ev.size(); ++i) mineig = std::min(mineig, -ev[i].real());
+        if (ev.empty() || !std::isfinite(mineig))
+            for (std::size_t i = 0; i < n; ++i) mineig = std::min(mineig, -Tmat(i, i));
+    }
+    const double ymax = std::max(40.0 * m1, 40.0 / std::max(mineig, 1e-12));
 
-    auto lst_cond = [denom, rho](const Cplx& s, double x, bool excess) {
-        if (x == 0.0) return Cplx(1.0, 0.0);
-        double scale = 0.0;
-        const Cplx val = denom(s, x, &scale);
-        const Cplx expo = (excess ? s : Cplx(0.0, 0.0)) - Cplx(scale, 0.0);
-        return Cplx(1.0 - rho, 0.0) * std::exp(expo * x) / val;
-    };
-    res.lstCond = [lst_cond](Cplx s, double x) { return lst_cond(s, x, false); };
-    res.lstExcess = [lst_cond](Cplx s, double x) { return lst_cond(s, x, true); };
-    res.dominantRoot = [lambda, bhat, rho](Cplx s) {
+    std::function<Cplx(const Cplx&, double, double*)> denom_fn = denom;
+    std::function<Cplx(const Cplx&)> bhat_fn = bhat;
+    std::function<double(double)> bpdf_fn = opt.pdf ? opt.pdf : std::function<double(double)>(bpdf);
+    return mg1psdetail::mg1ps_finish(lambda, rho, m1, m2, bhat_fn, denom_fn, bpdf_fn, ymax, true,
+                                     opt);
+}
+
+/**
+ * @brief Sojourn-time distribution of the M/G/1-PS queue for a service law
+ * given by its Laplace-Stieltjes transform, the reference's second form
+ * `qsys_mg1_ps(lambda, bhat, m1, ...)`.
+ *
+ * f(tau; s) is inverted in tau numerically on a Bromwich contour placed
+ * 0.25 (1-rho)/m1 to the right of the dominant root tau*(s). The service
+ * density `opt.pdf` is needed to remove the conditioning (lstUncond,
+ * lstUncondVal, m2Uncond, varUncond are NaN or unavailable without it), m2 is
+ * NaN, and a time grid `opt.t` is refused, as in the reference: inverting a
+ * numerically inverted transform is unstable in double precision.
+ *
+ * @param lambda arrival rate, finite and positive
+ * @param bhat   service LST, accepting complex arguments
+ * @param m1     mean service time
+ * @param opt    grids and tuning
+ */
+inline Mg1PsResult qsys_mg1_ps(double lambda, const std::function<Cplx(const Cplx&)>& bhat,
+                               double m1, const Mg1PsOptions& opt) {
+    using namespace mg1psdetail;
+    if (!(lambda > 0.0) || !std::isfinite(lambda))
+        throw InputError("qsys_mg1_ps: lambda must be a finite positive scalar");
+    if (opt.nterms % 2 == 0 || opt.nterms < 11)
+        throw InputError("qsys_mg1_ps: nterms must be an odd integer of at least 11");
+    if (!bhat) throw InputError("qsys_mg1_ps: the service transform handle is empty");
+    if (!std::isfinite(m1) || m1 <= 0.0)
+        throw InputError("qsys_mg1_ps: the mean service time must be a finite positive scalar");
+    const double rho = lambda * m1;
+    if (rho >= 1.0)
+        throw InputError("qsys_mg1_ps: the system is unstable, the utilization is at least one");
+    if (!opt.t.empty())
+        throw InputError("qsys_mg1_ps: the sojourn time distribution needs phase-type service, "
+                         "since inverting a numerically inverted transform is unstable in double "
+                         "precision; with a transform handle only the LST and its moments are "
+                         "available");
+
+    // the dominant root tau*(s), the reference's local_root
+    auto rootfun = [lambda, bhat, rho](const Cplx& s) {
         Cplx tau = s;
         const int maxit = std::max(200, static_cast<int>(std::ceil(
                                             3.0 * std::log(1e-15) / std::log(std::max(rho, 1e-3)))));
@@ -564,93 +759,28 @@ inline Mg1PsResult qsys_mg1_ps(double lambda, const std::vector<double>& alpha,
         }
         throw InputError("qsys_mg1_ps: the dominant root iteration did not converge");
     };
-
-    // The quadrature that removes the conditioning. The nodes do not move with
-    // s, so the service density is sampled once.
-    double mineig = std::numeric_limits<double>::infinity();
-    for (std::size_t i = 0; i < n; ++i) mineig = std::min(mineig, -Tmat(i, i));
-    const double ymax = std::max(40.0 * m1, 40.0 / std::max(mineig, 1e-12));
-    std::vector<double> yq, wq, bq;
-    quad_nodes(ymax, &yq, &wq);
-    bq.resize(yq.size());
-    for (std::size_t k = 0; k < yq.size(); ++k) bq[k] = opt.pdf ? opt.pdf(yq[k]) : bpdf(yq[k]);
-    res.lstUncond = [lst_cond, yq, wq, bq](Cplx s) {
-        Cplx v(0.0, 0.0);
-        for (std::size_t k = 0; k < yq.size(); ++k)
-            v += wq[k] * bq[k] * lst_cond(s, yq[k], false);
-        return v;
-    };
-
-    res.x = opt.x;
-    res.s = opt.s;
-    res.t = opt.t;
-    res.lstCondVal = Matrix<double>(res.x.size(), res.s.size(), 0.0);
-    for (std::size_t i = 0; i < res.x.size(); ++i)
-        for (std::size_t j = 0; j < res.s.size(); ++j)
-            res.lstCondVal(i, j) = res.lstCond(Cplx(res.s[j], 0.0), res.x[i]).real();
-    res.lstUncondVal.assign(res.s.size(), 0.0);
-    for (std::size_t j = 0; j < res.s.size(); ++j)
-        res.lstUncondVal[j] = res.lstUncond(Cplx(res.s[j], 0.0)).real();
-
-    res.atomCond.assign(res.x.size(), 0.0);
-    res.meanCond.assign(res.x.size(), 0.0);
-    res.m2Cond.assign(res.x.size(), 0.0);
-    res.varCond.assign(res.x.size(), 0.0);
-    for (std::size_t i = 0; i < res.x.size(); ++i) {
-        res.atomCond[i] = (1.0 - rho) * std::exp(-lambda * res.x[i]);
-        res.meanCond[i] = res.x[i] / (1.0 - rho);
-        const double xi = res.x[i];
-        res.m2Cond[i] = second_moment([&res, xi](Cplx u) { return res.lstCond(u, xi); },
-                                      res.meanCond[i], res.meanUncond);
-        res.varCond[i] = res.m2Cond[i] - res.meanCond[i] * res.meanCond[i];
-    }
-
-    // The unconditional second moment is integrated from the conditional one,
-    // which is far better conditioned than differentiating the quadrature that
-    // removed the conditioning.
-    double m2u = 0.0;
-    for (std::size_t k = 0; k < yq.size(); ++k) {
-        const double yk = yq[k];
-        m2u += wq[k] * bq[k] *
-               second_moment([&res, yk](Cplx u) { return res.lstCond(u, yk); },
-                             yk / (1.0 - rho), res.meanUncond);
-    }
-    res.m2Uncond = m2u;
-    res.varUncond = m2u - res.meanUncond * res.meanUncond;
-
-    res.pdfCond = Matrix<double>(res.x.size(), res.t.size(), 0.0);
-    res.cdfCond = Matrix<double>(res.x.size(), res.t.size(), 0.0);
-    for (std::size_t i = 0; i < res.x.size(); ++i) {
-        const double atom = res.atomCond[i], xi = res.x[i];
-        // V(x) >= x with an atom at x, so what is inverted is the EXCESS
-        // V(x)-x net of its atom.
-        auto gpdf = [&res, xi, atom](Cplx u) { return res.lstExcess(u, xi) - Cplx(atom, 0.0); };
-        auto gcdf = [gpdf](Cplx u) { return gpdf(u) / u; };
-        for (std::size_t j = 0; j < res.t.size(); ++j) {
-            const double tj = res.t[j];
-            if (tj < xi) continue;
-            if (tj == xi) {
-                res.cdfCond(i, j) = atom;
-                continue;
-            }
-            res.cdfCond(i, j) = ilt(gcdf, tj - xi, opt.nterms).real() + atom;
-            const double ratio = tj / xi;
-            if (std::fabs(ratio - std::floor(ratio + 0.5)) < 1e-9)
-                res.pdfCond(i, j) = std::numeric_limits<double>::quiet_NaN();
-            else
-                res.pdfCond(i, j) = ilt(gpdf, tj - xi, opt.nterms).real();
-        }
-    }
-
-    res.pdfUncond.assign(res.t.size(), 0.0);
-    res.cdfUncond.assign(res.t.size(), 0.0);
-    for (std::size_t j = 0; j < res.t.size(); ++j) {
-        if (res.t[j] <= 0.0) continue;
-        res.pdfUncond[j] = ilt(res.lstUncond, res.t[j], opt.nterms).real();
-        res.cdfUncond[j] =
-            ilt([&res](Cplx u) { return res.lstUncond(u) / u; }, res.t[j], opt.nterms).real();
-    }
-    return res;
+    const double shift = 0.25 * (1.0 - rho) / m1;
+    const std::size_t nterms = opt.nterms;
+    // D(s,x) for a general service transform: f(tau;s) inverted in tau on a
+    // contour just to the right of the dominant singularity (local_denom_gen)
+    std::function<Cplx(const Cplx&, double, double*)> denom =
+        [lambda, rho, bhat, rootfun, shift, nterms](const Cplx& s, double x, double* scale_out) {
+            const double scale = rootfun(s).real() + shift;
+            *scale_out = scale;
+            auto f = [&](const Cplx& u) {
+                const Cplx tau = u + Cplx(scale, 0.0);
+                const Cplx bh = bhat(tau);
+                const Cplx one_m_bh = Cplx(1.0, 0.0) - bh;
+                const Cplx num = Cplx(1.0 - rho, 0.0) * tau * tau -
+                                 Cplx((1.0 - rho) * lambda, 0.0) * one_m_bh * tau +
+                                 s * Cplx(rho, 0.0) * tau - s * Cplx(lambda, 0.0) * one_m_bh;
+                return num / (tau * tau * (tau - s - Cplx(lambda, 0.0) * one_m_bh));
+            };
+            return ilt(f, x, nterms);
+        };
+    const double ymax = 60.0 * m1;
+    return mg1ps_finish(lambda, rho, m1, std::numeric_limits<double>::quiet_NaN(), bhat, denom,
+                        opt.pdf, ymax, false, opt);
 }
 
 }  // namespace qsys

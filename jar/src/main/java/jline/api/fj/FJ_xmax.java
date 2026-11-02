@@ -5,6 +5,8 @@
  */
 package jline.api.fj;
 
+import java.util.function.DoubleUnaryOperator;
+
 import jline.util.Maths;
 
 public final class FJ_xmax {
@@ -287,6 +289,26 @@ public final class FJ_xmax {
             throw new IllegalArgumentException("Rate mu must be positive.");
         }
         return -(1.0 / mu) * Math.log(1.0 - Math.pow(PHI, 1.0 / K));
+    }
+
+    /**
+     * Expected maximum using EMMA for a general distribution given by its inverse
+     * CDF (quantile function): E[Y_K] = F^{-1}(phi^(1/K)) with phi = 0.570376
+     * (the MATLAB 'general' branch of fj_xmax_emma).
+     *
+     * @param K    number of random variables (positive integer)
+     * @param Finv inverse CDF function handle
+     * @return approximate expected maximum
+     */
+    public static double fj_xmax_emma(int K, DoubleUnaryOperator Finv) {
+        double PHI = 0.570376;
+        if (K < 1) {
+            throw new IllegalArgumentException("K must be a positive integer. Got K=" + K + ".");
+        }
+        if (Finv == null) {
+            throw new IllegalArgumentException("For general distribution, param must be a function handle for the inverse CDF.");
+        }
+        return Finv.applyAsDouble(Math.pow(PHI, 1.0 / K));
     }
 
     private static double erlangCdfGeneral(double t, int k, double mu) {

@@ -101,7 +101,16 @@ classdef SolverAUTO < handle
                 % must send the family rather than the delegate's own method.
                 self.selectionMode = tokenFamily;
                 self.options.method = tokenSubmethod;
-                self.solvers{1,1} = self.buildFamilySolver(tokenFamily, model, self.options);
+                if any(strcmp(tokenFamily, {'ln','env','uq'}))
+                    self.solvers{1,1} = self.buildFamilySolver(tokenFamily, model, self.options);
+                else
+                    % As for the candidates below, the delegate keeps its OWN defaults and receives only what the
+                    % caller overrode: AUTO's generic samples=1e4 replaced SolverLDES's 2e5 and SolverNC's 1e5.
+                    userOptions = SolverAUTO.optionsDelta(self.options, Solver.defaultOptions);
+                    userOptions = SolverAUTO.withNamedOptions(userOptions, self.options, varargin);
+                    userOptions.method = tokenSubmethod;
+                    self.solvers{1,1} = self.buildFamilySolver(tokenFamily, model, userOptions);
+                end
                 return
             end
             if SolverAUTO.hasPriorParameters(model)
@@ -155,7 +164,16 @@ classdef SolverAUTO < handle
                             userOptions = SolverAUTO.withNamedOptions(userOptions, self.options, varargin);
                             for s=1:length(self.solvers)
                                 boolSolver(s) = self.solvers{s}.supports(self.model);
-                                self.solvers{s}.setOptions(Solver.mergeOptions(userOptions, self.solvers{s}.getOptions()));
+                                try
+                                    self.solvers{s}.setOptions(Solver.mergeOptions(userOptions, self.solvers{s}.getOptions()));
+                                catch ME
+                                    % A candidate on another lang (LDES runs as 'java') that does not implement a
+                                    % config key the caller set cannot honour the request, so it is not a candidate.
+                                    if ~line_error_is(ME, 'config')
+                                        rethrow(ME);
+                                    end
+                                    boolSolver(s) = false;
+                                end
                             end
                             self.candidates = {self.solvers{find(boolSolver)}}; %#ok<FNDSB>
                         case 'LayeredNetwork'
@@ -234,6 +252,7 @@ classdef SolverAUTO < handle
         function self = setOptions(self, options)
             % SELF = SETOPTIONS(OPTIONS)
             % Set a new options data structure for all candidate solvers
+            lineConfigValidate(options, @() Solver.defaultOptions, 'AUTO');
             self.options = options;
             for s = 1:length(self.solvers)
                 if ~isempty(self.solvers{s})
@@ -371,18 +390,17 @@ classdef SolverAUTO < handle
             probeOptions.method = 'default';
             for f = 1:length(families)
                 try
-                    probe = self.buildFamilySolver(families{f}, self.model, probeOptions);
-                    if ismethod(probe, 'listAllMethods')
-                        declared = probe.listAllMethods();
-                    else
-                        declared = probe.listValidMethods();
-                    end
+                    % Built only to learn whether the family can be INSTANTIATED
+                    % here: one that cannot (SolverLQNS without the lqns binary,
+                    % SolverLN on a flat Network) contributes nothing. Its names
+                    % are its row of the method registry, model-independent as
+                    % this list must be; a family's listValidMethods would narrow
+                    % them to the model.
+                    self.buildFamilySolver(families{f}, self.model, probeOptions);
                 catch
-                    % A family that cannot even be INSTANTIATED here (SolverLQNS
-                    % without the lqns binary, SolverLN on a flat Network)
-                    % contributes nothing.
                     continue
                 end
+                declared = lineMethodRegistry(upper(families{f}));
                 allMethods{end+1} = families{f}; %#ok<AGROW>
                 for m = 1:length(declared)
                     allMethods{end+1} = [families{f},'.',declared{m}]; %#ok<AGROW>
@@ -1550,6 +1568,18 @@ classdef SolverAUTO < handle
             [varargout{1:max(nargout,1)}] = ctmcs.getCdfSysRespT(varargin{:});
         end
 
+        function varargout = getCdfFirstPassT(self, varargin)
+            % [RD, OUT] = GETCDFFIRSTPASST(A, B)
+            ctmcs = self.ctmcSolver();
+            [varargout{1:max(nargout,1)}] = ctmcs.getCdfFirstPassT(varargin{:});
+        end
+
+        function varargout = getFirstPassTMoments(self, varargin)
+            % [M, MALL] = GETFIRSTPASSTMOMENTS(A, B, NMAX)
+            ctmcs = self.ctmcSolver();
+            [varargout{1:max(nargout,1)}] = ctmcs.getFirstPassTMoments(varargin{:});
+        end
+
         % Fluid-only accessors. Like the state-space ones above, these are
         % properties of the ODE representation rather than of the model, so
         % they resolve on the fluid family instead of the ranked selection.
@@ -1618,6 +1648,14 @@ classdef SolverAUTO < handle
         function varargout = getNormalizingConstant(self, varargin)
             % [NORMCONST, LNORMCONST] = GETNORMALIZINGCONSTANT()
             [varargout{1:max(nargout,1)}] = self.ncSolver().getNormalizingConstant(varargin{:});
+        end
+
+        function varargout = getAvgBusyPeriod(self, varargin)
+            % [B, LG, LH] = GETAVGBUSYPERIOD(STATIONS, N)
+            % Daduna (J. ACM 35(3), 1988) is a normalizing-constant transform, so
+            % the NC family owns it here; SolverLDES measures the same quantity
+            % on a sample path and is reached by naming that solver.
+            [varargout{1:max(nargout,1)}] = self.ncSolver().getAvgBusyPeriod(varargin{:});
         end
 
         function ba = baSolver(self)
@@ -1830,6 +1868,20 @@ classdef SolverAUTO < handle
         function ON = getAvgOrbit(self)
             % ON = GETAVGORBIT()
             ON = self.delegate('getAvgOrbit', 1);
+        end
+
+        function varargout = getAvgFJTable(self, varargin)
+            % FJTABLE = GETAVGFJTABLE()
+            % Recorded here, not in the member solver, for the same reason as
+            % getAvgOrbitTable above.
+            [scope, scopeGuard] = LineResultRecorder.enter(); %#ok<ASGLU>
+            [varargout{1:max(nargout,1)}] = self.delegate('getAvgFJTable', max(nargout,1), varargin{:});
+            LineResultRecorder.capture(scope, self, 'fj', varargout{1});
+        end
+
+        function varargout = getAvgFJ(self)
+            % [FJQLEN, FJRESPT, FJTPUT, FORKS, JOINS] = GETAVGFJ()
+            [varargout{1:max(nargout,1)}] = self.delegate('getAvgFJ', max(nargout,1));
         end
 
         function varargout = getAvgTableLayered(self, varargin)

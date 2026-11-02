@@ -241,6 +241,14 @@ class Cache : public Node {
                                const std::vector<std::size_t>& hit_classes) {
         model_->set_item_read_classes(idx_, read_classes, hit_classes);
     }
+    /** `setRead(jobclass, popularity)`: a pmf over the item ranks 1..nitems. */
+    void set_read(std::size_t cls, const std::vector<double>& pmf) { model_->set_cache_read(idx_, cls, pmf); }
+    /** `setRead(jobclass, Zipf(s, n))` or `setRead(jobclass, DiscreteSampler(p))`. */
+    void set_read(std::size_t cls, const lang::Distrib<double>& d) { model_->set_cache_read(idx_, cls, d); }
+    /** `setHitClass(jobclass, hitclass)`. */
+    void set_hit_class(std::size_t cls, std::size_t hit) { model_->set_cache_hit_class(idx_, cls, hit); }
+    /** `setMissClass(jobclass, missclass)`. */
+    void set_miss_class(std::size_t cls, std::size_t miss) { model_->set_cache_miss_class(idx_, cls, miss); }
 };
 
 /** `Place(model, name)`: a Petri-net place. */
@@ -264,6 +272,18 @@ class Place : public Station {
     void set_initial_marking(const std::vector<double>& tokens) {
         model_->set_initial_marking(idx_, tokens);
     }
+    /** `setFluid(flag)`: a FLUID place of an FSPN, holding one real level instead of tokens. */
+    void set_fluid(bool flag = true) { model_->set_place_fluid(idx_, flag); }
+    /** `isFluid()`. */
+    bool is_fluid() const { return model_->is_place_fluid(idx_); }
+    /** `setFluidCapacity(B)`: the level ceiling, Inf when unbounded. */
+    void set_fluid_capacity(double cap) { model_->set_fluid_capacity(idx_, cap); }
+    /** `getFluidCapacity()`. */
+    double get_fluid_capacity() const { return model_->get_fluid_capacity(idx_); }
+    /** `setFluidLevel(x0)`: the initial level. */
+    void set_fluid_level(double level) { model_->set_fluid_level(idx_, level); }
+    /** `getFluidLevel()`. */
+    double get_fluid_level() const { return model_->get_fluid_level(idx_); }
 };
 
 /**
@@ -315,6 +335,37 @@ class Transition : public Node {
         std::size_t mode, const std::function<double(const std::vector<double>&)>& g) {
         model_->set_mode_firing_dependence(idx_, mode, g);
     }
+    /** `setFluidRate(mode, place, rate)`: flow per running server into (> 0) or out of (< 0) a fluid place. */
+    void set_fluid_rate(std::size_t mode, const Place& place, double rate) {
+        model_->set_mode_fluid_rate(idx_, mode, place.get_index(), rate);
+    }
+    /** `setFluidGuard(mode, place, op, threshold)`: op ">=" or "<="; an empty op removes the guard. */
+    void set_fluid_guard(std::size_t mode, const Place& place, const std::string& op, double threshold) {
+        model_->set_mode_fluid_guard(idx_, mode, place.get_index(), op, threshold);
+    }
+    /** `setFluidImpulse(mode, place, delta)`: the level jump on every firing of the mode. */
+    void set_fluid_impulse(std::size_t mode, const Place& place, double delta) {
+        model_->set_mode_fluid_impulse(idx_, mode, place.get_index(), delta);
+    }
+    /** `setFluidRateDependence(mode, place, h)`: h(level) scales the firing rate of a timed Exp mode. */
+    void set_fluid_rate_dependence(std::size_t mode, const Place& place,
+                                   const std::function<double(double)>& h) {
+        model_->set_mode_fluid_dependence(idx_, mode, place.get_index(), h);
+    }
+    /**
+     * `setFluidFlowDependence(mode, place, phi[, readPlaces])`: the flow on the fluid place becomes
+     * k * rate * phi(M), M the flattened (nnodes x nclasses) marking holding the token places `read`
+     * (default: the mode's input places), entry (i-1)*nclasses + (r-1). An empty `phi` removes it.
+     */
+    void set_fluid_flow_dependence(std::size_t mode, const Place& place,
+                                   const std::function<double(const std::vector<double>&)>& phi,
+                                   const std::vector<Place>& read = std::vector<Place>()) {
+        std::vector<std::size_t> rd;
+        for (const Place& p : read) rd.push_back(p.get_index());
+        model_->set_mode_fluid_flow_dependence(idx_, mode, place.get_index(), phi, rd);
+    }
+    /** `hasFluidArcs()`. */
+    bool has_fluid_arcs() const { return model_->has_fluid_arcs(idx_); }
     /** `setEnablingConditions(mode, class, place, tokens)`. */
     void set_enabling_conditions(std::size_t mode, const JobClass& cls, const Place& place,
                                  double tokens);
@@ -339,6 +390,8 @@ class JobClass {
     const std::string& get_name() const { return name_; }
     /** A handle IS its index wherever one is expected. */
     operator std::size_t() const { return idx_; }
+    /** `completes = flag`: whether passing the reference station completes the chain's cycle. */
+    void set_completes(bool flag) { model_->set_class_completes(idx_, flag); }
 
   protected:
     JobClass(NetworkModel& m, std::size_t idx, const std::string& nm)

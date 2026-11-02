@@ -88,7 +88,7 @@ RetrievalMetricsResult<T> retrieval_metrics(const std::vector<int>& m, const std
 
     const T E = retrieval_nc(v0, m, lambda, eta, gamma);
     if (E == num_traits<T>::from_int(0))
-        throw NumericError("retrieval_metrics: the normalizing constant is zero");
+        throw NumericError(ErrorKind{"Degenerate"}, "retrieval_metrics: the normalizing constant is zero");
 
     RetrievalMetricsResult<T> out;
     out.pmiss.assign(n, num_traits<T>::from_int(0));

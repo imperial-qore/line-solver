@@ -168,7 +168,23 @@ LqnBoxBounds<T> lqn_boxbounds(const LqnStruct<T>& lqn) {
     for (std::size_t h = 1; h <= nH; ++h) sched[h - 1] = detail::lqn_disc_code(lqn.sched[h]);
     const std::vector<int> prio(R, 0);  // equal class priority, as the reference sets
 
-    const pfqn::MwrbbBounds<T> b = pfqn::pfqn_mwrbb(V, S, Nref, Zref, sched, prio);
+    // pfqn_mwrbb bounds SINGLE-server stations and a processor may have c cores.
+    // A c-core processor is never faster than one server c times as fast, nor
+    // slower than one server at the per-core speed: the upper bound is taken on
+    // D/c and the lower on D (lqn_boxbounds.m). Feeding D to both read every
+    // processor as one core: gallery_lqn_basic's 2-core P1 capped T1 at 6.67,
+    // half the true 13.3, under the name of an upper bound.
+    std::vector<double> multH(nH + 1, 1.0);
+    Matrix<T> Sup(nH, R, zero);
+    for (std::size_t h = 1; h <= nH; ++h) {
+        const double c = lqn.mult[h];
+        multH[h] = (std::isfinite(c) && c >= 1.0) ? c : 1.0;
+        for (std::size_t r = 0; r < R; ++r)
+            Sup(h - 1, r) = T(S(h - 1, r) / num_traits<T>::from_double(multH[h]));
+    }
+    const pfqn::MwrbbBounds<T> bup = pfqn::pfqn_mwrbb(V, Sup, Nref, Zref, sched, prio);
+    pfqn::MwrbbBounds<T> b = pfqn::pfqn_mwrbb(V, S, Nref, Zref, sched, prio);
+    b.Xup = bup.Xup;
     out.Xlo = b.Xlo;
     out.Xup = b.Xup;
 
@@ -191,9 +207,11 @@ LqnBoxBounds<T> lqn_boxbounds(const LqnStruct<T>& lqn) {
     }
     for (std::size_t h = 1; h <= nH; ++h) {
         out.defined_U[h] = true;
+        // utilization is the busy fraction of the cores, X*D/c
+        const T c = num_traits<T>::from_double(multH[h]);
         for (std::size_t r = 0; r < R; ++r) {
-            out.UN_lo[h] = T(out.UN_lo[h] + b.Xlo[r] * D(h, r));
-            out.UN_up[h] = T(out.UN_up[h] + b.Xup[r] * D(h, r));
+            out.UN_lo[h] = T(out.UN_lo[h] + b.Xlo[r] * D(h, r) / c);
+            out.UN_up[h] = T(out.UN_up[h] + b.Xup[r] * D(h, r) / c);
         }
     }
     out.D = Matrix<T>(nH, R, zero);

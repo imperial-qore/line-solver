@@ -64,11 +64,11 @@ Mg1kLossMgsResult<T> qsys_mg1k_loss_mgs(const T& lambda, const T& mu, const T& m
     const T Kt = num_traits<T>::from_int(static_cast<long>(K));
     const T b = two + sqrt_rho * s * s - sqrt_rho;
     if (b == num_traits<T>::from_int(0))
-        throw NumericError("qsys_mg1k_loss_mgs: degenerate exponent denominator");
+        throw NumericError(ErrorKind{"Degenerate"}, "qsys_mg1k_loss_mgs: degenerate exponent denominator");
     const T num = detail::num_pow(rho, T((sqrt_rho * s * s - sqrt_rho + two * Kt) / b)) * (rho - one);
     const T den = detail::num_pow(rho, T(two * (one + sqrt_rho * s * s - sqrt_rho + Kt) / b)) - one;
     if (den == num_traits<T>::from_int(0))
-        throw NumericError("qsys_mg1k_loss_mgs: rho == 1, the closed form is singular");
+        throw NumericError(ErrorKind{"Singular"}, "qsys_mg1k_loss_mgs: rho == 1, the closed form is singular");
     Mg1kLossMgsResult<T> r;
     r.utilization = rho;
     r.lossProbability = num / den;

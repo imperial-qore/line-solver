@@ -256,7 +256,7 @@ basic_detail::TruncRenorm<T> mam_truncate_renorm(const Mmap<T>& arv,
         (void)arv;
         (void)svc;
         (void)capK;
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "mam_truncate_renorm: the infinite-buffer marginal comes from MMAP[K]/PH[K]/1 FCFS, "
             "whose ADDA doubling iteration terminates on a tolerance; rerun this model with "
             "--arith double or --arith real");
@@ -445,7 +445,7 @@ namespace bmap_detail {
 template <class T>
 void require_double_arith(const std::string& who) {
     if (!std::is_same<T, double>::value)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             who +
             ": the ETAQA mean measures run in double precision only. The solve bisects on a "
             "Perron-Frobenius eigenvalue (LAPACK), evaluates the cyclic reduction at complex "

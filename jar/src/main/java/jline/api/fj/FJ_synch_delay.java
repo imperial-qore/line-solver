@@ -9,6 +9,9 @@
  */
 package jline.api.fj;
 
+
+import jline.io.ErrorId;
+import jline.io.LineNumericalException;
 public final class FJ_synch_delay {
     private FJ_synch_delay() {}
 
@@ -33,7 +36,7 @@ public final class FJ_synch_delay {
     public static double fj_synch_delay(double lambda, double mu) {
         double rho = lambda / mu;
         if (rho >= 1.0) {
-            throw new IllegalArgumentException(
+            throw new LineNumericalException(ErrorId.numerical("Instability"),
                     "System is unstable: rho = lambda/mu = " + String.format("%.4f", rho)
                             + " >= 1. Require lambda < mu.");
         }

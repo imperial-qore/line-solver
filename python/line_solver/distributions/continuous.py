@@ -8,9 +8,20 @@ service time distributions.
 
 from typing import Optional, Tuple, Union, List
 import numpy as np
-from scipy import stats, linalg
+from scipy import linalg
+
+
+class _LazyStats:
+    def __getattr__(self, name):
+        from scipy import stats as _scipy_stats
+        globals()['stats'] = _scipy_stats
+        return getattr(_scipy_stats, name)
+
+
+stats = _LazyStats()
 
 from .base import ContinuousDistribution, Markovian
+
 
 
 class Exp(ContinuousDistribution, Markovian):
@@ -125,10 +136,10 @@ class Exp(ContinuousDistribution, Markovian):
         return 2.0
 
     def evalCDF(self, x: float) -> float:
-        """Evaluate the CDF at point x."""
-        if x < 0:
-            return 0.0
-        return 1.0 - np.exp(-self._rate * x)
+        """Evaluate the CDF at point x; elementwise on an array (smp_stage_cif)."""
+        xv = np.asarray(x, dtype=float)
+        F = np.where(xv < 0, 0.0, 1.0 - np.exp(-self._rate * np.maximum(xv, 0.0)))
+        return float(F) if F.ndim == 0 else F
 
     def evalPDF(self, x: float) -> float:
         """Evaluate the PDF at point x."""
@@ -246,8 +257,9 @@ class Det(ContinuousDistribution):
         return 0.0
 
     def evalCDF(self, x: float) -> float:
-        """Evaluate the CDF at point x."""
-        return 1.0 if x >= self._value else 0.0
+        """Evaluate the CDF at point x; elementwise on an array (smp_stage_cif)."""
+        F = (np.asarray(x, dtype=float) >= self._value).astype(float)
+        return float(F) if F.ndim == 0 else F
 
     def evalPDF(self, x: float) -> float:
         """Evaluate the PDF at point x (delta function, return inf at value)."""
@@ -931,10 +943,10 @@ class Gamma(ContinuousDistribution):
         return 2.0 / np.sqrt(self._shape)
 
     def evalCDF(self, x: float) -> float:
-        """Evaluate the CDF at point x."""
-        if x <= 0:
-            return 0.0
-        return stats.gamma.cdf(x, a=self._shape, scale=self._scale)
+        """Evaluate the CDF at point x; elementwise on an array (smp_stage_cif)."""
+        xv = np.asarray(x, dtype=float)
+        F = np.where(xv <= 0, 0.0, stats.gamma.cdf(np.maximum(xv, 0.0), a=self._shape, scale=self._scale))
+        return float(F) if F.ndim == 0 else F
 
     def evalPDF(self, x: float) -> float:
         """Evaluate the PDF at point x."""
@@ -1032,10 +1044,10 @@ class Lognormal(ContinuousDistribution):
         return (es2 + 2) * np.sqrt(es2 - 1)
 
     def evalCDF(self, x: float) -> float:
-        """Evaluate the CDF at point x."""
-        if x <= 0:
-            return 0.0
-        return stats.lognorm.cdf(x, s=self._sigma, scale=np.exp(self._mu))
+        """Evaluate the CDF at point x; elementwise on an array (smp_stage_cif)."""
+        xv = np.asarray(x, dtype=float)
+        F = np.where(xv <= 0, 0.0, stats.lognorm.cdf(np.maximum(xv, 0.0), s=self._sigma, scale=np.exp(self._mu)))
+        return float(F) if F.ndim == 0 else F
 
     def evalPDF(self, x: float) -> float:
         """Evaluate the PDF at point x."""
@@ -1307,12 +1319,9 @@ class Uniform(ContinuousDistribution):
         return (self._min, self._max)
 
     def evalCDF(self, x: float) -> float:
-        """Evaluate the CDF at point x."""
-        if x < self._min:
-            return 0.0
-        if x > self._max:
-            return 1.0
-        return (x - self._min) / (self._max - self._min)
+        """Evaluate the CDF at point x; elementwise on an array (smp_stage_cif)."""
+        F = np.minimum(np.maximum((np.asarray(x, dtype=float) - self._min) / (self._max - self._min), 0.0), 1.0)
+        return float(F) if F.ndim == 0 else F
 
     def evalPDF(self, x: float) -> float:
         """Evaluate the PDF at point x."""
@@ -1425,10 +1434,10 @@ class Weibull(ContinuousDistribution):
         return (g3 - 3 * g1 * g2 + 2 * g1 ** 3) / var_std ** 1.5
 
     def evalCDF(self, x: float) -> float:
-        """Evaluate the CDF at point x."""
-        if x < 0:
-            return 0.0
-        return 1.0 - np.exp(-(x / self._scale) ** self._shape)
+        """Evaluate the CDF at point x; elementwise on an array (smp_stage_cif)."""
+        xv = np.asarray(x, dtype=float)
+        F = np.where(xv < 0, 0.0, 1.0 - np.exp(-(np.maximum(xv, 0.0) / self._scale) ** self._shape))
+        return float(F) if F.ndim == 0 else F
 
     def evalPDF(self, x: float) -> float:
         """Evaluate the PDF at point x."""

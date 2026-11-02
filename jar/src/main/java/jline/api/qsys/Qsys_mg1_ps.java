@@ -3,6 +3,9 @@ package jline.api.qsys;
 import jline.util.matrix.Matrix;
 import org.apache.commons.math3.complex.Complex;
 
+import jline.io.ErrorId;
+import jline.io.LineNumericalException;
+import jline.io.LineUnsupportedException;
 /**
  * Sojourn time distribution of the M/G/1 processor-sharing queue.
  *
@@ -239,7 +242,7 @@ public class Qsys_mg1_ps {
                                          double ymax, double[] x, double[] s, double[] t, int nterms) {
         double rho = lambda * m1;
         if (rho >= 1) {
-            throw new RuntimeException(String.format("qsys_mg1_ps: system is unstable: utilization %.6f >= 1", rho));
+            throw new LineNumericalException(ErrorId.numerical("Instability"), String.format("qsys_mg1_ps: system is unstable: utilization %.6f >= 1", rho));
         }
         QsysMg1PsResult res = new QsysMg1PsResult();
         res.lambda = lambda;
@@ -308,7 +311,7 @@ public class Qsys_mg1_ps {
         }
 
         if (nt > 0 && !isPH) {
-            throw new RuntimeException("qsys_mg1_ps: the sojourn time distribution needs phase-type "
+            throw new LineUnsupportedException(ErrorId.unsupported("Distribution"), "qsys_mg1_ps: the sojourn time distribution needs phase-type "
                     + "service, since inverting a numerically inverted transform is unstable in double "
                     + "precision; with a transform handle only the LST and its moments are available");
         }
@@ -417,7 +420,7 @@ public class Qsys_mg1_ps {
             }
             tau = taunew;
         }
-        throw new RuntimeException("qsys_mg1_ps: the dominant root iteration did not converge");
+        throw new LineNumericalException(ErrorId.numerical("NonConvergence"), "qsys_mg1_ps: the dominant root iteration did not converge");
     }
 
     /**
@@ -689,7 +692,7 @@ public class Qsys_mg1_ps {
             M[c] = M[piv];
             M[piv] = tmp;
             if (M[c][c].abs() == 0) {
-                throw new RuntimeException("qsys_mg1_ps: singular system in the phase-type transform");
+                throw new LineNumericalException(ErrorId.numerical("Singular"), "qsys_mg1_ps: singular system in the phase-type transform");
             }
             for (int i = c + 1; i < n; i++) {
                 Complex fac = M[i][c].divide(M[c][c]);

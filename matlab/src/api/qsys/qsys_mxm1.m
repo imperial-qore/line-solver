@@ -75,7 +75,7 @@ rho = lambda / mu;
 
 % Check stability condition
 if rho >= 1
-    line_error(mfilename, sprintf('System is unstable: rho = %.6f >= 1', rho));
+    line_error('LINE:numerical:Instability', mfilename, sprintf('System is unstable: rho = %.6f >= 1', rho));
 end
 
 % Mean waiting time in queue includes:

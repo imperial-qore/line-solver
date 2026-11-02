@@ -183,7 +183,7 @@ AmvaResult<T> pfqn_tay(const Matrix<T>& L, const std::vector<T>& N, const std::v
                 for (std::size_t j = 0; j < R; ++j) {
                     A(j, j) = one;
                     if (den[j] == zero)
-                        throw NumericError(
+                        throw NumericError(ErrorKind{"Singular"},
                             "pfqn_tay: the elasticity system is singular at station " +
                             std::to_string(m + 1) + ", class " + std::to_string(j + 1) +
                             ": the class carries no queue anywhere and no think time");

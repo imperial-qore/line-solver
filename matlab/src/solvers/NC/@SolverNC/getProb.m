@@ -20,39 +20,24 @@ if GlobalConstants.DummyMode
     return
 end
 
-if isfield(self.options,'lang') && strcmp(self.options.lang,'cpp')
-    % The state, when one is given, crosses as --node/--state and is decoded
-    % there with the port's to_marginal, which is the reference's own
-    % `sn.state{ist} = state` followed by State.toMarginal. Without one the
-    % model's declared state stands, and that already travels in model.json.
-    sn = self.getStruct;
-    if isa(node,'Node')
-        ind = node.index;
-    else
-        ind = sn.stationToNode(node);
-    end
-    ist = sn.nodeToStation(ind);
-    given = [];
-    if nargin >= 3
-        given = state;
-    end
-    p = CPPLINE.probAggr(self.name, self.model, self.options, CPPLINE.stateFlags(ind, given));
-    % THIS GETTER RETURNS A LOG, and the name does not say so. Both references
-    % agree on it: solver_nc_marg's first output is `lPr` and the native path
-    % below returns it unexponentiated, as does SolverNC.java (`Pnir =
-    % ret.lPr; return Pnir.get(ist)`). The wire keeps `Prob` a probability,
-    % because that key means the same thing under every -s, so the logarithm is
-    % taken HERE rather than the CLI reporting a log under a name that says
-    % probability everywhere else.
-    Pnir = log(CPPLINE.probEntry(p, 'Prob', ist, self.name, 'getProb'));
+if nargin >= 3, args = {node, state}; else, args = {node}; end
+[served, Pnir] = LineBackend.serve(self, 'ncGetProb', args{:});
+if served
     return
+end
+% Normalizing constants are defined on CLOSED populations: an open class carried its infinite
+% population into the recursion and failed with 'NaN and Inf not allowed', naming no requirement.
+if any(isinf(self.model.getNumberOfJobs()))
+    line_error('LINE:unsupported:OpenClass', mfilename, 'getProb in SolverNC is defined on a CLOSED network; this model has an open class. Use SolverCTMC, SolverSSA or SolverLDES for state probabilities with open classes.');
 end
 
 T0 = tic;
 % sn was READ THREE LINES ABOVE its assignment, so getProb(node) without an
 % explicit state threw "Unrecognized function or variable 'sn'" and only the
 % two-argument call ever ran. Same defect the sampleAggr accessors carried.
-sn = self.getStruct;
+% getStruct(true) syncs the node states into sn.state, as getProbAggr does: the
+% cached struct answered for the state before the last setState.
+sn = self.model.getStruct(true);
 if nargin<3 %~exist('state','var')
     state = sn.state{sn.nodeToStateful(node.index)};
 end
@@ -68,14 +53,18 @@ options = self.getOptions;
 Solver.resetRandomGeneratorSeed(options.seed);
 
 if ~isempty(self.result) && ~isempty(self.result.Prob) && isfield(self.result.Prob,'logNormConstAggr') && isfinite(self.result.Prob.logNormConstAggr)
-    [Pnir,lG] = solver_nc_marg(sn, self.options, self.result.Prob.logNormConstAggr);
+    Pnir = solver_nc_marg(sn, self.options, self.result.Prob.logNormConstAggr);
 else
-    [Pnir,lG] = solver_nc_marg(sn, self.options);
-    self.result.Prob.logNormConstAggr = lG;
+    % the second output of solver_nc_marg is G, not log(G): caching it as the log made the
+    % next getProbAggr on this solver normalize against the wrong constant
+    [Pnir,G] = solver_nc_marg(sn, self.options);
+    self.result.Prob.logNormConstAggr = log(G);
 end
 self.result.('solver') = getName(self);
 self.result.Prob.marginal = Pnir;
 runtime = toc(T0);
 self.result.runtime = runtime;
-Pnir = Pnir(ist);
+% solver_nc_marg returns the LOG probability; getProb returns the probability, as SolverCTMC.getProb,
+% SolverNC.getProbAggr/getProbSys and the C++ port do.
+Pnir = exp(Pnir(ist));
 end

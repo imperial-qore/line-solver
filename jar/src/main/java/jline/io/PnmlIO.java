@@ -135,6 +135,9 @@ public class PnmlIO {
         sb.append("<pnml xmlns=\"http://www.pnml.org/version-2009/grammar/pnml\">\n");
         sb.append("  <net id=\"").append(escape(netName)).append("\" type=\"http://www.pnml.org/version-2009/grammar/ptnet\">\n");
         sb.append("    <name><text>").append(escape(netName)).append("</text></name>\n");
+        // the token class's name, which the P/T grammar cannot carry; read back by load (else "Class1")
+        sb.append("    <toolspecific tool=\"LINE\" version=\"3.0\"><class name=\"").append(escape(classes.get(0).getName()))
+                .append("\"/></toolspecific>\n");
         sb.append("    <page id=\"page0\">\n");
 
         for (int p = 0; p < places.size(); p++) {
@@ -249,7 +252,7 @@ public class PnmlIO {
             DocumentBuilder db = dbf.newDocumentBuilder();
             doc = db.parse(f);
         } catch (Exception e) {
-            throw new RuntimeException("Cannot parse " + filename + ": " + e.getMessage(), e);
+            throw new LineInputException(ErrorId.input("Format"), "Cannot parse " + filename + ": " + e.getMessage(), e);
         }
 
         List<Element> nets = children(doc.getDocumentElement(), "net");
@@ -385,7 +388,18 @@ public class PnmlIO {
                 break;
             }
         }
-        ClosedClass jobclass = new ClosedClass(model, "Class1", (int) total, (Station) placeObj.get(refIdx), 0);
+        // the token class's name rides in a net-level LINE toolspecific (written by save), else "Class1"
+        String className = "Class1";
+        for (Element block : children(net, "toolspecific")) {
+            if ("LINE".equalsIgnoreCase(block.getAttribute("tool"))) {
+                for (Element ce : children(block, "class")) {
+                    if (!ce.getAttribute("name").isEmpty()) {
+                        className = ce.getAttribute("name");
+                    }
+                }
+            }
+        }
+        ClosedClass jobclass = new ClosedClass(model, className, (int) total, (Station) placeObj.get(refIdx), 0);
 
         List<Mode> modeObj = new ArrayList<Mode>();
         for (int i = 0; i < nt; i++) {

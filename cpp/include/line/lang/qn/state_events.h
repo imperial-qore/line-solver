@@ -35,6 +35,7 @@
 
 #include "line/lang/lang_types.h"
 #include "line/lang/qn/network_struct.h"
+#include "line/api/sn/sn_patience_handles.h"
 #include "line/api/mam/map_moment.h"
 #include "line/lang/qn/polling_info.h"
 #include "line/lang/qn/state.h"
@@ -607,6 +608,18 @@ EventOutcome<T> after_event_station_arv(const NetworkStruct<T>& sn, std::size_t 
                                           : true;
                 if (slot > 0 && has_room) {
                     buf[slot - 1] = num_traits<T>::from_int(static_cast<long>(cls));
+                    if (sched == SchedStrategy::LCFSPRIO) {
+                        // Keep the buffer priority-canonical (from_marginal): the job moves right past every waiting
+                        // job of a strictly less urgent level, landing at the tail of its own level (MATLAB
+                        // afterEventStation). The order ACROSS levels is never read by an LCFSPRIO server.
+                        const int pc = sn.classes[cls - 1].prio;
+                        for (std::size_t c = slot - 1; c + 1 < L.bufw; ++c) {
+                            const double nb = num_traits<T>::to_double(buf[c + 1]);
+                            if (!(nb > 0) || sn.classes[static_cast<std::size_t>(nb) - 1].prio <= pc) break;
+                            buf[c] = buf[c + 1];
+                            buf[c + 1] = num_traits<T>::from_int(static_cast<long>(cls));
+                        }
+                    }
                     std::vector<T> row = buf;
                     row.insert(row.end(), srv.begin(), srv.end());
                     row.insert(row.end(), var.begin(), var.end());
@@ -759,7 +772,7 @@ EventOutcome<T> after_event_station_arv(const NetworkStruct<T>& sn, std::size_t 
                 }
             }
         } else {
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"SchedStrategy"},
                 std::string("after_event_station_arv: the ") + lang::sched_to_text(sched) +
                 " discipline is not ported yet");
         }
@@ -1394,7 +1407,7 @@ EventOutcome<T> after_event_station_dep(const NetworkStruct<T>& sn, std::size_t 
                 }
             }
         } else {
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"SchedStrategy"},
                 std::string("after_event_station_dep: the ") + lang::sched_to_text(sched) +
                 " discipline is not ported yet");
         }
@@ -1435,7 +1448,7 @@ T service_share(const NetworkStruct<T>& sn, std::size_t ist, const Marginal<T>& 
     if (sched == SchedStrategy::DPS || sched == SchedStrategy::GPS ||
         sched == SchedStrategy::DPSPRIO || sched == SchedStrategy::GPSPRIO) {
         if (S > 1)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"MultiServer"},
                 "state_events: multi-server DPS/GPS stations are not supported");
         const bool dps = sched == SchedStrategy::DPS || sched == SchedStrategy::DPSPRIO;
         const std::vector<T>& w = sn.stations[ist - 1].schedparam;
@@ -1517,6 +1530,143 @@ EventOutcome<T> after_event_station_phase(const NetworkStruct<T>& sn, std::size_
 }
 
 /**
+ * `sn.impatienceMu(ist,cls)`: the rate of an exponential reneging patience, 0 when the class
+ * declares none. The analyzers refuse a non-exponential patience before any event fires.
+ */
+template <class T>
+T station_renege_mu(const NetworkStruct<T>& sn, std::size_t ist, std::size_t cls) {
+    const Station<T>& st = sn.stations[ist - 1];
+    if (cls > st.impatience.size() || st.impatience[cls - 1] != lang::ImpatienceType::RENEGING ||
+        cls > st.patience.size() || st.patience[cls - 1].disabled ||
+        !(st.patience[cls - 1].mean > num_traits<T>::from_int(0)))
+        return num_traits<T>::from_int(0);
+    return T(num_traits<T>::from_int(1) / st.patience[cls - 1].mean);
+}
+
+/**
+ * Port of `solver_ctmc_state_supports.m`: the impatience laws the state machinery cannot
+ * serve, as the refusal sentence, or "" when it can. RENEGE and RETRY fire at a memoryless
+ * rate and balking reads the station population, so a non-exponential patience or retrial
+ * delay, a wait-based balking rule, a finite attempt count, orbit abandonment and a
+ * multi-class retrial station would otherwise be answered as if they were absent.
+ */
+template <class T>
+std::string state_impatience_unsupported(const NetworkStruct<T>& sn, const std::string& solver) {
+    // RENEGE fires at (waiting jobs) * impatienceMu with no per-job patience phase, so the law
+    // must be EXPONENTIAL, not merely Markovian (MATLAB sn_patience_exp_refusal)
+    const std::string patWhy = ::line::api::sn_patience_exp_refusal(sn);
+    if (!patWhy.empty()) return patWhy + " Use SolverLDES or SolverJMT for any other patience.";
+    for (std::size_t i = 0; i < sn.stations.size(); ++i) {
+        const Station<T>& st = sn.stations[i];
+        for (std::size_t r = 0; r < st.balking.size(); ++r)
+            if (st.balking[r].strategy != lang::BalkingStrategy::NONE &&
+                st.balking[r].strategy != lang::BalkingStrategy::QUEUE_LENGTH)
+                return solver + " supports only QUEUE_LENGTH balking. Use SolverLDES or SolverJMT "
+                       "for wait-time-based balking.";
+    }
+    for (const auto& kv : sn.retrialparam) {
+        const RetrialParam<T>& rp = kv.second;
+        const Station<T>& st = sn.stations[kv.first - 1];
+        bool any = false;
+        for (std::size_t r = 0; r < rp.retrial_proc.size(); ++r) {
+            if (rp.retrial_proc[r].disabled) continue;
+            any = true;
+            if (rp.retrial_proc[r].type != lang::ProcessType::EXP)
+                return solver + " supports only exponential (memoryless) retrial delay. Use "
+                       "SolverLDES for a non-exponential retrial delay (SolverMAM requires an exponential one too).";
+            if (r < rp.max_attempts.size() && rp.max_attempts[r] > 0)
+                return solver + " supports only unlimited retrials. Use SolverLDES for finite "
+                       "max-attempts.";
+            if (r < st.orbit_impatience.size() && !st.orbit_impatience[r].disabled)
+                return solver + " does not model abandonment from the retrial orbit "
+                       "(set_orbit_impatience). Use SolverMAM or SolverLDES.";
+        }
+        if (!any) continue;
+        std::size_t served = 0;
+        for (std::size_t r = 0; r < sn.nclasses; ++r)
+            if (!sn.disabled[kv.first - 1][r] && sn.service[kv.first - 1][r].D0.rows() > 0) ++served;
+        if (served > 1)
+            return solver + " supports retrial only for single-class stations. Use SolverLDES for "
+                   "multi-class retrial.";
+    }
+    return "";
+}
+
+/** True when station `ist` declares exponential reneging for some class. */
+template <class T>
+bool station_has_reneging(const NetworkStruct<T>& sn, std::size_t ist) {
+    for (std::size_t r = 1; r <= sn.nclasses; ++r)
+        if (station_renege_mu(sn, ist, r) > num_traits<T>::from_int(0)) return true;
+    return false;
+}
+
+/**
+ * `sn.retrialMu(ist,cls)`: the rate of the exponential retrial delay, falling back to the
+ * scalar `retrial_rate` when no process is given; 0 when the class has no orbit.
+ */
+template <class T>
+T station_retrial_mu(const NetworkStruct<T>& sn, std::size_t ist, std::size_t cls) {
+    const T zero = num_traits<T>::from_int(0);
+    const typename std::map<std::size_t, RetrialParam<T>>::const_iterator rit =
+        sn.retrialparam.find(ist);
+    if (rit == sn.retrialparam.end()) return zero;
+    const RetrialParam<T>& rp = rit->second;
+    if (cls <= rp.retrial_proc.size() && !rp.retrial_proc[cls - 1].disabled &&
+        rp.retrial_proc[cls - 1].mean > zero)
+        return T(num_traits<T>::from_int(1) / rp.retrial_proc[cls - 1].mean);
+    if (cls <= rp.retrial_rate.size() && rp.retrial_rate[cls - 1] > zero)
+        return rp.retrial_rate[cls - 1];
+    return zero;
+}
+
+/** `sn.retrialPolicy(ist,cls) == CONSTANT`: one retry clock for the whole orbit. */
+template <class T>
+bool station_retrial_constant(const NetworkStruct<T>& sn, std::size_t ist, std::size_t cls) {
+    const typename std::map<std::size_t, RetrialParam<T>>::const_iterator rit =
+        sn.retrialparam.find(ist);
+    return rit != sn.retrialparam.end() && cls <= rit->second.policy.size() &&
+           rit->second.policy[cls - 1] == 2;
+}
+
+/**
+ * Port of the QUEUE_LENGTH balking branch of the ARV event: with the probability of the
+ * threshold band holding the PRE-arrival station population, the arriving job refuses to
+ * join and is lost, so the station row is left unchanged; every admitted branch is scaled
+ * by one minus that probability. EXPECTED_WAIT and COMBINED read a mean wait, not the
+ * state, and are refused by the analyzers.
+ */
+template <class T>
+void apply_station_balking(const NetworkStruct<T>& sn, std::size_t ind,
+                           const std::vector<T>& inspace, std::size_t cls, EventOutcome<T>& out) {
+    const std::size_t ist = sn.nodes[ind - 1].station;
+    if (ist == 0 || out.space.empty()) return;
+    const Station<T>& st = sn.stations[ist - 1];
+    if (cls > st.balking.size() || st.balking[cls - 1].strategy != lang::BalkingStrategy::QUEUE_LENGTH)
+        return;
+    const std::size_t R = sn.nclasses;
+    const RowLayout<T> L = row_layout(sn, ind, inspace.size());
+    std::vector<std::size_t> ph(R, 1), shift(R, 0);
+    for (std::size_t r = 0; r < R; ++r) {
+        ph[r] = L.K[r];
+        shift[r] = L.Ks[r];
+    }
+    const double qlen = num_traits<T>::to_double(to_marginal(sn, ist, inspace, ph, shift, L.nvar).ni);
+    T pbalk = num_traits<T>::from_int(0);
+    for (const typename Station<T>::BalkingThreshold& th : st.balking[cls - 1].thresholds)
+        if (qlen >= th.min_jobs && (th.max_jobs < 0 || qlen <= th.max_jobs)) {
+            pbalk = th.probability;
+            break;
+        }
+    if (!(pbalk > num_traits<T>::from_int(0))) return;
+    for (std::size_t i = 0; i < out.prob.size(); ++i)
+        out.prob[i] = T(out.prob[i] * (num_traits<T>::from_int(1) - pbalk));
+    out.space.push_back(inspace);
+    out.rate.push_back(num_traits<T>::from_int(-1));
+    out.prob.push_back(pbalk);
+    pad_tags(out);
+}
+
+/**
  * Port of the RENEGE branch: a WAITING class-`cls` job abandons the queue.
  *
  * Patience is exponential, so every waiting job abandons at the same rate and
@@ -1545,6 +1695,10 @@ EventOutcome<T> after_event_station_renege(const NetworkStruct<T>& sn, std::size
     const double waiting = num_traits<T>::to_double(m.nir[cls - 1]) -
                            num_traits<T>::to_double(m.sir[cls - 1]);
     if (waiting <= 0) return out;
+    // The station's own impatienceMu unless the caller supplies one, as for breakdowns.
+    const T mu = impatience_mu > num_traits<T>::from_int(0) ? impatience_mu
+                                                            : station_renege_mu(sn, ist, cls);
+    if (!(mu > num_traits<T>::from_int(0))) return out;
 
     const T tag = num_traits<T>::from_int(static_cast<long>(cls));
     std::size_t slot = L.bufw;
@@ -1556,7 +1710,7 @@ EventOutcome<T> after_event_station_renege(const NetworkStruct<T>& sn, std::size
     for (std::size_t b = slot; b > 0; --b) row[b] = row[b - 1];
     row[0] = num_traits<T>::from_int(0);
     out.space.push_back(row);
-    out.rate.push_back(T(num_traits<T>::from_double(waiting) * impatience_mu));
+    out.rate.push_back(T(num_traits<T>::from_double(waiting) * mu));
     out.prob.push_back(num_traits<T>::from_int(1));
     return out;
 }
@@ -1609,8 +1763,12 @@ EventOutcome<T> after_event_station_retry(const NetworkStruct<T>& sn, std::size_
     if (slot == L.bufw) return out;
 
     const std::vector<T> pentry = entry_phase_dist(sn, ist, cls);
-    const T agg = constant_policy ? retrial_mu
-                                  : T(num_traits<T>::from_double(orbit) * retrial_mu);
+    // The station's own retrialMu and policy unless the caller supplies a rate, as for breakdowns.
+    const bool from_struct = !(retrial_mu > num_traits<T>::from_int(0));
+    const T mu = from_struct ? station_retrial_mu(sn, ist, cls) : retrial_mu;
+    if (!(mu > num_traits<T>::from_int(0))) return out;
+    const bool constant = from_struct ? station_retrial_constant(sn, ist, cls) : constant_policy;
+    const T agg = constant ? mu : T(num_traits<T>::from_double(orbit) * mu);
     for (std::size_t ke = 0; ke < L.K[cls - 1]; ++ke) {
         if (num_traits<T>::to_double(pentry[ke]) <= 0) continue;
         std::vector<T> row = inspace;
@@ -2176,7 +2334,11 @@ EventOutcome<T> after_event_station(const NetworkStruct<T>& sn, std::size_t ind,
                 if (reply_block_info(sn, ind).width > 0)
                     return after_event_station_reply(sn, ind, inspace, cls);
             }
-            return after_event_station_arv(sn, ind, inspace, cls);
+            {
+                EventOutcome<T> out = after_event_station_arv(sn, ind, inspace, cls);
+                apply_station_balking(sn, ind, inspace, cls, out);
+                return out;
+            }
         case EventType::DEP: {
             EventOutcome<T> out = after_event_station_dep(sn, ind, inspace, cls, no_promote);
             // ROUND-ROBIN DISPATCH advances on every completion, which is what
@@ -2228,7 +2390,7 @@ EventOutcome<T> after_event_station(const NetworkStruct<T>& sn, std::size_t ind,
         case EventType::LOCAL:
             return EventOutcome<T>();  // a dummy event moves nothing
         default:
-            throw UnsupportedError(std::string("after_event_station: the ") +
+            throw UnsupportedError(ErrorKind{"Event"}, std::string("after_event_station: the ") +
                                    lang::event_to_text(event) +
                                    " event is not ported yet");
     }
@@ -2351,7 +2513,7 @@ EventOutcome<T> after_event(const NetworkStruct<T>& sn, std::size_t ind,
         return after_event_transition(sn, ind, inspace, event, cls);
     if (nd.nodetype == NodeType::Router) return after_event_router(sn, ind, inspace, event, cls);
 
-    throw UnsupportedError("after_event: events at stateful non-station node '" + nd.name +
+    throw UnsupportedError(ErrorKind{"Event"}, "after_event: events at stateful non-station node '" + nd.name +
                            "' are not ported yet");
 }
 
@@ -2731,15 +2893,6 @@ std::pair<std::vector<std::size_t>, std::size_t> pass_and_swap(
 }
 
 /**
- * Port of `State.afterEventStationPAS`: events at a pass-and-swap station.
- *
- * The state here is NOT the [buffer | server] split every other discipline
- * uses: it is the full ordered list of class indices, left-aligned and zero
- * padded, with no server block at all. Service is governed by the rate
- * function mu(c) rather than by a per-class rate, so the whole notion of "in
- * service" is replaced by a token at each position.
- */
-/**
  * Per-position service rate increments Delta_mu(c1..cp) = mu(c1..cp) - mu(c1..c_{p-1}).
  */
 template <class T, class F>
@@ -2775,6 +2928,15 @@ inline void pas_tag_started(EventOutcome<T>& out, const F& mu_fun,
     }
 }
 
+/**
+ * Port of `State.afterEventStationPAS`: events at a pass-and-swap station.
+ *
+ * The state here is NOT the [buffer | server] split every other discipline
+ * uses: it is the full ordered list of class indices, left-aligned and zero
+ * padded, with no server block at all. Service is governed by the rate
+ * function mu(c) rather than by a per-class rate, so the whole notion of "in
+ * service" is replaced by a token at each position.
+ */
 template <class T>
 EventOutcome<T> after_event_station_pas(const NetworkStruct<T>& sn, std::size_t ind,
                                         const std::vector<T>& inspace, EventType event,
@@ -3034,7 +3196,7 @@ long polling_budget(const PollingInfo<T>& pi, long nbufq) {
         case lang::PollingType::GATED: return nbufq;   // exactly those found
         case lang::PollingType::KLIMITED: return static_cast<long>(pi.pk);
         case lang::PollingType::DECREMENTING: return nbufq - 1;
-        default: throw InputError("polling_budget: unsupported polling type");
+        default: throw UnsupportedError(ErrorKind{"SchedStrategy_POLLING"}, "polling_budget: unsupported polling type");
     }
 }
 
@@ -3529,6 +3691,24 @@ EventOutcome<T> after_event_cache(const NetworkStruct<T>& sn, std::size_t ind,
                     const std::size_t mn = static_cast<std::size_t>(m[inew - 1]);
                     const T w = have_ac ? ac(li, inew) : (inew == li + 1 ? one : zero);
                     if (num_traits<T>::to_double(w) <= 0) continue;
+                    if (inew == li) {
+                        // A hit that stays in list li is a leaf hit (Gast-Van Houdt, QUESTA 2016): the LRU family
+                        // moves the item to the head of list li, while FIFO, strict FIFO and RR change nothing.
+                        std::vector<T> vp = var;
+                        const bool lru = cp.replacestrat != lang::ReplacementStrategy::RR &&
+                                         cp.replacestrat != lang::ReplacementStrategy::FIFO &&
+                                         cp.replacestrat != lang::ReplacementStrategy::SFIFO;
+                        if (lru) {
+                            for (std::size_t t = j; t >= 2; --t) vp[cpos(li, t)] = var[cpos(li, t - 1)];
+                            vp[cpos(li, 1)] = var[cpos(li, j)];
+                        }
+                        std::vector<T> row = srv_h;
+                        row.insert(row.end(), vp.begin(), vp.end());
+                        out.space.push_back(row);
+                        out.rate.push_back(T(w * p[k - 1] * imm));
+                        out.prob.push_back(one);
+                        continue;
+                    }
                     if (cp.replacestrat == lang::ReplacementStrategy::RR) {
                         // Random replacement swaps with a uniformly drawn slot.
                         for (std::size_t r = 1; r <= mn; ++r) {
@@ -3545,9 +3725,8 @@ EventOutcome<T> after_event_cache(const NetworkStruct<T>& sn, std::size_t ind,
                         }
                         continue;
                     }
-                    // Every read below is of the UNMODIFIED row, so the three
-                    // moves compose in the reference's order even where the
-                    // source list and the target list are the same one.
+                    // Every read below is of the UNMODIFIED row; inew > li here, so
+                    // the source and target lists are distinct.
                     std::vector<T> vp = var;
                     // The LRU family closes the gap in list li; FIFO orders by
                     // insertion and so leaves list li otherwise untouched.
@@ -3978,12 +4157,10 @@ GlobalOutcome<T> after_global_event(const NetworkStruct<T>& sn, const NetState<T
             // A marking-dependent firing rate g_mode(marking) is exact here,
             // because the CTMC evaluates it per enumerated state.
             if (mode - 1 < tp.firingdep.size() && tp.firingdep[mode - 1]) {
+                // the (node, class) marking flattened node-major, MATLAB's ep_space (nnodes x R)
                 std::vector<T> mk;
-                for (std::size_t q = 1; q <= sn.nodes.size(); ++q) {
-                    T s2 = zero;
-                    for (std::size_t r = 0; r < R; ++r) s2 += ep[q][r];
-                    mk.push_back(s2);
-                }
+                for (std::size_t q = 1; q <= sn.nodes.size(); ++q)
+                    for (std::size_t r = 0; r < R; ++r) mk.push_back(ep[q][r]);
                 rate = T(rate * tp.firingdep[mode - 1](mk));
             }
         }
@@ -4154,8 +4331,12 @@ std::vector<Sync<T>> refresh_sync(
                 s.passive = SyncEvent<T>{EventType::LOCAL, local, r, one};
                 sync.push_back(s);
             }
-            if (ist != 0 && impatience_classes.size() >= ist &&
-                impatience_classes[ist - 1].size() >= r && impatience_classes[ist - 1][r - 1]) {
+            // The struct's own reneging declaration emits the action too, so a caller that
+            // passes no `impatience_classes` no longer drops every RENEGE transition.
+            if (ist != 0 && ((impatience_classes.size() >= ist &&
+                              impatience_classes[ist - 1].size() >= r &&
+                              impatience_classes[ist - 1][r - 1]) ||
+                             station_renege_mu(sn, ist, r) > num_traits<T>::from_int(0))) {
                 Sync<T> s;
                 s.active = SyncEvent<T>{EventType::RENEGE, ind, r, one};
                 s.passive = SyncEvent<T>{EventType::LOCAL, local, r, one};
@@ -4265,8 +4446,13 @@ std::vector<Sync<T>> refresh_sync(
                     // are not: the pair exists exactly where a link does, and the
                     // generator replaces the probability state by state. This is
                     // the reference's `rtmask = rtfun(emptystate, emptystate)`,
-                    // which likewise keeps every connected pair.
-                    if (nd.routing.size() >= s && nd.routing[s - 1] == RoutingStrategy::SDR) {
+                    // which likewise keeps every connected pair. JSQ and SQ(d)
+                    // likewise, keyed on the departing class r: their rows
+                    // never switch class, so r and s agree wherever p > 0.
+                    const RoutingStrategy rsr =
+                        nd.routing.size() >= r ? nd.routing[r - 1] : RoutingStrategy::PROB;
+                    if ((nd.routing.size() >= s && nd.routing[s - 1] == RoutingStrategy::SDR) ||
+                        rsr == RoutingStrategy::JSQ || rsr == RoutingStrategy::SQ) {
                         ns.passive.statedep = true;
                         ns.passive.rt_row = (isf - 1) * R + (r - 1);
                         ns.passive.rt_col = (jsf - 1) * R + (s - 1);

@@ -92,16 +92,19 @@ NcSpnSolution<T> solver_nc_spn_analyzer(const qn::NetworkStruct<T>& sn, const Nc
     out.sol.sol.X.assign(R, zero);
     out.sol.sol.C.assign(R, zero);
 
-    for (std::size_t pp = 0; pp < pf.spn.info.places.size(); ++pp) {
+    // place levels are place-major, l = pp * R + k (spn_mdd)
+    const std::size_t Rl = pf.spn.info.nclasses > 0 ? pf.spn.info.nclasses : 1;
+    for (std::size_t l = 0; l < pf.spn.info.nplacelevels; ++l) {
+        const std::size_t pp = l / Rl, k = l % Rl;
         const std::size_t ist = sn.nodes[pf.spn.info.places[pp] - 1].station;
         if (ist < 1) continue;
-        out.sol.sol.Q(ist - 1, 0) = met.tokens[pp];
+        out.sol.sol.Q(ist - 1, k) = met.tokens[l];
         // INF station: LINE charges one server per resident token, so U = Q. The
         // paper's 1 - P(m = 0) is met.place_util, on the returned metrics block.
-        out.sol.sol.U(ist - 1, 0) = met.tokens[pp];
-        out.sol.sol.Tp(ist - 1, 0) = met.place_tput[pp];
-        if (met.place_tput[pp] > zero)
-            out.sol.sol.R(ist - 1, 0) = T(met.tokens[pp] / met.place_tput[pp]);
+        out.sol.sol.U(ist - 1, k) = met.tokens[l];
+        out.sol.sol.Tp(ist - 1, k) = met.place_tput[l];
+        if (met.place_tput[l] > zero)
+            out.sol.sol.R(ist - 1, k) = T(met.tokens[l] / met.place_tput[l]);
     }
 
     // System throughput at the reference station, and the response time Little's

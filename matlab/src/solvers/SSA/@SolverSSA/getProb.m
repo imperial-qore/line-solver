@@ -3,7 +3,7 @@ function varargout = getProb(self,varargin)
 %
 % @brief Estimates steady-state marginal state probabilities at a node via SSA simulation
 %
-% This method estimates state probabilities by running a stochastic simulation and
+% Estimates state probabilities by running a stochastic simulation and
 % collecting statistics on how often each state is visited. The SSA solver performs
 % CTMC stochastic sampling, recording state transitions and dwell times.
 %
@@ -64,40 +64,14 @@ function Prob = getProb_impl(self, node, state)
 % GETPROB_IMPL Implementation of GETPROB; see the wrapper above.
 
 
-% lang='cpp' answers this from the Prob column of -a prob, the DETAILED marginal
-% of the state the model carries; a state named in the CALL stays with the native
-% path. See CPPLINE.assertSingleState.
-if isfield(self.options,'lang') && strcmp(self.options.lang,'cpp')
-    if nargin >= 3
-        CPPLINE.cppUnsupported(self.name, 'getProb(node, state)', ...
-            ['line-cli reports the occupancy of the state the model carries and takes no ' ...
-            'per-call state, so answering a named one would mean writing it onto the ' ...
-            'caller''s model first']);
-    end
-    CPPLINE.assertSingleState(self.name, 'getProb', self.model);
-    if ~isnumeric(node), istc = node.index; else, istc = node; end
-    snc = self.getStruct;
-    istc = snc.nodeToStation(istc);  % the native reads nodeToStateful(node.index)
-    Prob = CPPLINE.probEntry(CPPLINE.probAggr(self.name, self.model, self.options), ...
-        'Prob', istc, self.name, 'getProb');
+% lang='cpp' answers from -a prob and lang='python' from the native solver's
+% measured occupancy, both at the state the MODEL carries.
+if nargin >= 3, args = {node, state}; else, args = {node}; end
+[served, Prob] = LineBackend.serve(self, 'ssaGetProb', args{:});
+if served
     return
 end
 
-% lang='python' answers this from the native solver's own measured occupancy:
-% the fraction of simulated time the run spent in the state. The state crosses
-% WITH THE MODEL (PYLINE.getNetwork sends each station's marginal through
-% initFromMarginal), which is what the native getter matches against, so a state
-% named in the CALL is a different question and stays with the native path
-% below. See PYLINE.stateProb.
-if isfield(self.options,'lang') && strcmp(self.options.lang,'python')
-    if nargin >= 3
-        PYLINE.pyUnsupported(self.name, 'getProb(node, state)', ...
-            ['the native getter matches the state the MODEL carries, which is what crosses ' ...
-            'the bridge, and takes no per-call state']);
-    end
-    Prob = PYLINE.stateProb(self.name, self.model, self.options, 'prob', node);
-    return
-end
 
 if GlobalConstants.DummyMode
     Prob = NaN;
@@ -109,7 +83,7 @@ switch self.options.method
         self.options.method = 'serial';
 end
 % we do not use probSysState as that is for joint states
-[~, tranSysState] = self.runAnalyzer;
+tranSysState = self.trajectory(self.getOptions);
 sn = self.getStruct;
 isf = sn.nodeToStateful(node.index);
 TSS = cell2mat({tranSysState{1},tranSysState{1+isf}});

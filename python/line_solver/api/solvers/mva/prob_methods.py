@@ -187,7 +187,10 @@ def get_prob_marg(
     for k in range(sn.nclasses):
         N[k] = sn.njobs[k] if k < len(sn.njobs) else 0
 
-    states, probs = schmidt_binomial_prob_marg(result.Q, N, i, r)
+    if np.all(np.isfinite(N)):
+        states, probs = schmidt_binomial_prob_marg(result.Q, N, i, r)
+    else:
+        states, probs = _open_prob_marg(sn, result, i, r)
 
     # Cache result
     if result.prob is None:
@@ -195,6 +198,51 @@ def get_prob_marg(
     result.prob.set_marginal(ist, jobclass, {'states': states, 'probs': probs})
 
     return states, probs
+
+
+def _open_prob_marg(sn, result, i, r):
+    """
+    Marginal law of class r at station i when the model has open classes.
+
+    Port of the open branch of MATLAB `@SolverMVA/getProbMarg.m`: Poisson with the
+    mean queue length at a Delay, the geometric-type multiclass marginal
+    (1-rho) rho_r^n / (1-rho+rho_r)^(n+1) at a queueing station (support truncated
+    where the tail falls below 1e-10, at most 1000), and P(0) = 1 at a Source.
+    """
+    from ...sn import SchedStrategy
+    from scipy.special import gammaln
+
+    fine_tol = 1e-8
+    sched = sn.sched.get(i) if hasattr(sn.sched, 'get') else sn.sched[i]
+    Q = np.atleast_2d(result.Q)
+    if sched == SchedStrategy.INF:
+        lam = float(Q[i, r])
+        n_max = max(1, int(np.ceil(lam + 5 * np.sqrt(max(lam, 1.0)))))
+        states = np.arange(n_max + 1)
+        if lam > 0:
+            probs = np.exp(states * np.log(lam) - lam - gammaln(states + 1))
+        else:
+            probs = (states == 0).astype(float)
+        return states, probs
+    if sched == SchedStrategy.EXT:
+        return np.array([0]), np.array([1.0])
+    U = np.atleast_2d(result.U if result.U is not None else np.zeros_like(Q))
+    rho_r = float(U[i, r])
+    rho_total = min(float(np.nansum(U[i, :])), 1 - fine_tol)
+    n_max = 0
+    if rho_r > 0 and rho_total < 1:
+        ratio = rho_r / (1 - rho_total + rho_r)
+        if 0 < ratio < 1:
+            n_max = min(max(1, int(np.ceil(-np.log(1e-10) / (-np.log(ratio))))), 1000)
+    states = np.arange(n_max + 1)
+    if rho_total >= 1 - fine_tol:
+        return states, np.zeros(states.size)
+    denom = 1 - rho_total + rho_r
+    if rho_r > 0:
+        logp = np.log(1 - rho_total) + states * np.log(rho_r) - (states + 1) * np.log(denom)
+    else:
+        logp = np.where(states == 0, np.log(1 - rho_total) - np.log(denom), -np.inf)
+    return states, np.exp(logp)
 
 
 def _open_prob_aggr_terms(sn, result, i, nir, open_classes) -> float:
@@ -427,38 +475,29 @@ def get_prob_norm_const_aggr(
         log_G = 0.0
     else:
         # Closed network: compute via exact MVA algorithm
-        from ...pfqn.mva import pfqn_mva_multichain
+        # pfqn_mva_multichain never existed, so this branch raised ImportError on every closed model.
+        from ...pfqn.mva import pfqn_mva
         from ...sn import sn_get_demands_chain
 
-        try:
-            # Get chain-level demands
-            chain_data = sn_get_demands_chain(sn)
-            Lchain = chain_data.Lchain
-            Nchain = chain_data.Nchain.flatten().astype(int)
-            Z_chain = np.zeros(sn.nchains)
+        # Get chain-level demands
+        chain_data = sn_get_demands_chain(sn)
+        Lchain = np.array(chain_data.Lchain, dtype=float)
+        Nchain = chain_data.Nchain.flatten().astype(int)
+        Z_chain = np.zeros(sn.nchains)
 
-            # Add think times from delay stations
-            if sn.sched:
-                from ...sn import SchedStrategy
-                for i in range(sn.nstations):
-                    if sn.sched.get(i) == SchedStrategy.INF:
-                        for c in range(sn.nchains):
-                            if Lchain.shape[0] > i and c < Lchain.shape[1]:
-                                Z_chain[c] += Lchain[i, c]
+        # Delay stations become think time and leave the queueing demands, so they are not counted twice
+        if sn.sched:
+            from ...sn import SchedStrategy
+            for i in range(sn.nstations):
+                if sn.sched.get(i) == SchedStrategy.INF:
+                    for c in range(sn.nchains):
+                        if Lchain.shape[0] > i and c < Lchain.shape[1]:
+                            Z_chain[c] += Lchain[i, c]
+                    if Lchain.shape[0] > i:
+                        Lchain[i, :] = 0.0
 
-            # Compute MVA with normalizing constant
-            mva_result = pfqn_mva_multichain(
-                Lchain=Lchain,
-                Nchain=Nchain,
-                Z=Z_chain,
-                mi=None
-            )
-
-            log_G = mva_result.get('lG', 0.0)
-
-        except Exception as e:
-            # Fall back to 0 if computation fails
-            log_G = 0.0
+        # Exact MVA; its last output is the log normalizing constant
+        log_G = float(pfqn_mva(Lchain, Nchain, Z_chain)[-1])
 
     # Cache result
     result.prob.logNormConstAggr = log_G

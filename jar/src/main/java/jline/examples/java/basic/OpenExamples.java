@@ -23,7 +23,7 @@ import java.util.Scanner;
 /**
  * Open queueing network examples mirroring the example notebooks in openQN.
  * <p>
- * This class contains Java implementations that mirror the example notebooks
+ * Contains Java implementations that mirror the example notebooks
  * found in jar/src/main/java/jline/examples/java/basic/openQN/. Each method
  * demonstrates a specific open queueing network concept using models from the basic package.
  * <p>
@@ -53,20 +53,6 @@ public class OpenExamples {
         }
     }
 
-    /**
-     * Basic open queueing network (oqn_basic.ipynb).
-     * <p>
-     * Demonstrates a basic open queueing network with hyperexponential service
-     * time distribution and comparison of multiple solvers.
-     * <p>
-     * Features:
-     * - Open network structure: jobs arrive from external source and depart through sink
-     * - Hyperexponential service distribution at delay station
-     * - Multiple solver comparison (CTMC, JMT, SSA, Fluid, MVA, NC)
-     * - Performance analysis with steady-state metrics
-     * 
-     * @throws Exception if any solver fails
-     */
     /**
      * Non-homogeneous Poisson arrivals (oqn_nhpp.ipynb).
      *
@@ -214,6 +200,20 @@ public class OpenExamples {
         pauseForUser();
     }
 
+    /**
+     * Basic open queueing network (oqn_basic.ipynb).
+     * <p>
+     * Demonstrates a basic open queueing network with hyperexponential service
+     * time distribution and comparison of multiple solvers.
+     * <p>
+     * Features:
+     * - Open network structure: jobs arrive from external source and depart through sink
+     * - Hyperexponential service distribution at delay station
+     * - Multiple solver comparison (CTMC, JMT, SSA, Fluid, MVA, NC)
+     * - Performance analysis with steady-state metrics
+     * 
+     * @throws Exception if any solver fails
+     */
     public static void oqn_basic() throws Exception {
         Network model = OpenModel.oqn_basic();
         

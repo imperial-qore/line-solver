@@ -37,7 +37,7 @@ end
 % and this writer cannot answer differently.
 reason = jmtDeadlineRefusal(sn);
 if ~isempty(reason)
-    line_error(mfilename, reason);
+    line_error('LINE:unsupported:Structure', mfilename, reason);
 end
 
 exportClasses = self.getExportableClasses();

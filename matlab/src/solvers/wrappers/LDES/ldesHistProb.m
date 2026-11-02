@@ -31,7 +31,7 @@ for s = 1:numel(stations)
     L = min(numel(tgt), R);
     cols = (ist - 1) * R + (1:L);
     if any(cols > size(space, 2))
-        line_error(mfilename, sprintf('SolverLDES: station %d is past the end of the state histogram, which holds %d columns for %d classes.', ist, size(space, 2), R));
+        line_error('LINE:input:Argument', mfilename, sprintf('SolverLDES: station %d is past the end of the state histogram, which holds %d columns for %d classes.', ist, size(space, 2), R));
     end
     match = match & all(abs(space(:, cols) - repmat(tgt(1:L), size(space, 1), 1)) < 1e-9, 2);
 end

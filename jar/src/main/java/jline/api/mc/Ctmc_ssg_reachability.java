@@ -17,14 +17,23 @@ public final class Ctmc_ssg_reachability {
     private Ctmc_ssg_reachability() {}
 
     public static CtmcSsgReachabilityResult ctmc_ssg_reachability(NetworkStruct sn, SolverOptions options) {
-        Matrix cutoffMatrix = options.getCutoffMatrix(sn.nstations, sn.nclasses);
-        State.StateSpaceGeneratorResult spaceResult = State.spaceGenerator(sn, cutoffMatrix, options);
+        // MATLAB: [stateSpace,stateSpaceHashed,qnc] = State.reachableSpaceGenerator(sn,options)
+        // i.e. the REACHABLE state space explored from the initial state, not the full
+        // population-lattice enumeration of State.spaceGenerator.
+        jline.io.Ret.reachableSpaceGeneratorResult spaceResult = State.reachableSpaceGenerator(sn, options);
 
-        Matrix stateSpace = spaceResult.SS;
-        Matrix stateSpaceHashed = spaceResult.SSh;
+        Matrix stateSpace = spaceResult.SSq;
+        // State.reachableSpaceGenerator hashes with 1-based row indices into sn.space;
+        // the CTMC handlers (and Ctmc_ssg_fj) use 0-based ones, so shift here.
+        Matrix stateSpaceHashed = spaceResult.SSh.copy();
+        for (int s = 0; s < stateSpaceHashed.getNumRows(); s++) {
+            for (int isf = 0; isf < stateSpaceHashed.getNumCols(); isf++) {
+                stateSpaceHashed.set(s, isf, stateSpaceHashed.get(s, isf) - 1);
+            }
+        }
         Map<StatefulNode, Matrix> nodeStateSpace = spaceResult.sn.space;
         sn.space = nodeStateSpace;
-        sn.spaceHash = spaceResult.ST.spaceHash;
+        sn.spaceHash = State.buildSpaceHashMap(nodeStateSpace);
 
         options.config.hide_immediate = true;
 

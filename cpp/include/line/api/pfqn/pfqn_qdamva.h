@@ -38,10 +38,8 @@
  * `pfqn_lldfun` and are the reference's, not this port's:
  *
  *   - it SKIPS a station whose mu row is identically ONE, so a single-server
- *     station must be a row of ones and a c-server station `min(1..smax, c)`.
- *     Until 2026-09-13 the gate was `range(...) > 0` and skipped EVERY constant
- *     row, so a uniform multiplier c != 1 silently returned g = 1 -- the station
- *     ran unscaled, against what solver_mvald and SolverCTMC give.
+ *     station must be a row of ones and a c-server station `min(1..smax, c)`;
+ *     a uniform multiplier c != 1 is applied, not skipped.
  *   - smax = mu.cols() must be at least ceil(sum(N)) or the interpolation
  *     clamps the population and the top of the rate curve is never reached.
  *

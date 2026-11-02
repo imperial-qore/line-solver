@@ -98,8 +98,8 @@ public final class Solver_mvald {
             // partition Solver_ncld makes for the same recursion.
             //  - THE SOURCE IS NOT A STATION. Its chain demand is the interarrival time
             //    1/lambda, so it carries offered load Lo=1 exactly, Pfqn_ldmx_ec then
-            //    forms 1/(1-Lo/mu)=Inf and the 0*NaN in the residence-time sum turned
-            //    every chain into NaN, which the deaggregation reported as zeros.
+            //    forms 1/(1-Lo/mu)=Inf and the 0*NaN in the residence-time sum turns
+            //    every chain into NaN, which the deaggregation reports as zeros.
             //  - A DELAY IS AN INFINITE SERVER FOR THE OPEN CHAINS TOO. mu(n)=n cut at
             //    the closed population declares it saturated at Nt jobs. It enters as
             //    chain think time instead and its queue length is X*L, which is exact.

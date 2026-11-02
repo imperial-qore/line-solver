@@ -117,7 +117,7 @@ if length(N) ~= R
     line_error(mfilename,'demand matrix and population vector have different number of classes');
 end
 if any(isinf(N))
-    line_error(mfilename,'pfqn_sens_mom requires a closed population');
+    line_error('LINE:unsupported:OpenClass', mfilename,'pfqn_sens_mom requires a closed population');
 end
 if length(groups) ~= R || any(groups < 1)
     line_error(mfilename,'groups must be a (1 x R) vector of group labels starting at 1');

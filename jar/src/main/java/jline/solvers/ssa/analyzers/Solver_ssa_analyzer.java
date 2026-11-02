@@ -1,5 +1,7 @@
 package jline.solvers.ssa.analyzers;
 
+import jline.io.LineUnsupportedException;
+import jline.io.ErrorId;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -27,17 +29,29 @@ public final class Solver_ssa_analyzer {
     private Solver_ssa_analyzer() {}
 
     /**
-     * Rejects marking-dependent transition firing rates.
+     * Why the NRM engine cannot run a net with marking-dependent firing rates.
      *
-     * <p>Neither SSA engine (NRM or serial) applies the g(marking) multiplier set by
-     * {@code Transition.setFiringRateDependence}, unlike SolverCTMC and SolverLDES, so
-     * the model is refused rather than silently simulated at the nominal rate. Mirrors
-     * matlab/src/solvers/SSA/solver_ssa_nrm.m and the native-Python
-     * api/solvers/ssa/{nrm,serial}.py guards.
+     * <p>The NRM builds one constant-propensity reaction per timed mode, so the g(marking)
+     * multiplier set by {@code Transition.setFiringRateDependence} has no place in it, and
+     * answering with the nominal rate would be a wrong number under the caller's own method
+     * name. The SERIAL engine does apply it: {@code State.handleFireEvent} scales the mode's
+     * firing rate by {@code firingdep.get(m).apply(epSpace)} on the state it is leaving, the
+     * same code and the same marking matrix SolverCTMC enumerates. The refusal is therefore
+     * confined to an explicit {@code method="nrm"}, and every other method runs such a net on
+     * the serial engine. Mirrors matlab/src/solvers/SSA/ssa_firingdep_refusal.m and C++
+     * {@code ssa_check_firingdep} (solver_ssa_nrm_spn.h).
+     *
+     * <p>A FLUID NET IS EXEMPT. Its runner (spnFluidRun) recomputes every propensity at each segment, and the
+     * marking is constant within a segment, so it applies g(marking) exactly, on the same input-place marking
+     * the serial engine reads.</p>
      *
      * @param sn network structure of the analyzed model
+     * @return the refusal sentence, or the empty string when no mode carries a dependence
      */
-    private static void assertNoFiringDependence(NetworkStruct sn) {
+    public static String firingDependenceReason(NetworkStruct sn) {
+        if (jline.api.sn.SnHasFluidPlaces.snHasFluidPlaces(sn)) {
+            return "";
+        }
         for (int ind = 0; ind < sn.nnodes; ind++) {
             if (sn.nodetype.get(ind) != NodeType.Transition) {
                 continue;
@@ -52,13 +66,168 @@ public final class Solver_ssa_analyzer {
             }
             for (int m = 0; m < firingdep.size(); m++) {
                 if (firingdep.get(m) != null) {
-                    throw new RuntimeException(String.format(
-                            "Transition %s mode %d uses a marking-dependent firing rate "
-                            + "(setFiringRateDependence), which SolverSSA does not support; "
-                            + "use SolverCTMC or SolverLDES.", sn.nodenames.get(ind), m + 1));
+                    return String.format(
+                            "SolverSSA: transition '%s' mode %d uses a marking-dependent firing rate "
+                            + "(setFiringRateDependence), which the NRM does not support: it builds one "
+                            + "constant-propensity reaction per timed mode and never evaluates the handle. "
+                            + "Ask for method='serial', which applies it, or use SolverCTMC or SolverLDES.",
+                            sn.nodenames.get(ind), m + 1);
                 }
             }
         }
+        return "";
+    }
+
+    /**
+     * Why SolverSSA cannot run a fluid stochastic Petri net under the given method, or "" when it can.
+     *
+     * <p>A fluid net has ONE engine, the NRM Petri runner (its piecewise-deterministic loop), so 'serial' and
+     * 'ssa' are withdrawn and every other method is bound by that runner's reach: Place, Transition, Source and
+     * Sink nodes only, exponential single-phase firing and arrivals, every Source feeding a Place, and no infinite
+     * marking. A marking-dependent firing or flow rate is read by the runner, segment by segment. Returns "" for a model without fluid places. Mirrors
+     * matlab/src/solvers/SSA/ssa_fluid_refusal.m.
+     *
+     * @param sn     network structure of the analyzed model
+     * @param method the SSA method, with any "ssa." prefix removed
+     * @return the refusal sentence, or the empty string
+     */
+    public static String fluidRefusal(NetworkStruct sn, String method) {
+        if (!jline.api.sn.SnHasFluidPlaces.snHasFluidPlaces(sn)) {
+            return "";
+        }
+        String why = jline.api.sn.SnFluidRefusal.snFluidRefusal(sn);
+        if (!why.isEmpty()) {
+            return "SolverSSA: " + why;
+        }
+        if ("serial".equals(method) || "ssa".equals(method)) {
+            return "SolverSSA: the model is a fluid stochastic Petri net (Place.setFluid), whose levels only the NRM "
+                    + "Petri runner moves. Use options.method='nrm' or 'default'.";
+        }
+        for (int ind = 0; ind < sn.nnodes; ind++) {
+            NodeType nt = sn.nodetype.get(ind);
+            if (nt != NodeType.Place && nt != NodeType.Transition && nt != NodeType.Source && nt != NodeType.Sink) {
+                return "SolverSSA: a fluid stochastic Petri net may hold only Place, Transition, Source and Sink nodes; "
+                        + "the NRM Petri runner has no hand-off between a level and a queueing station.";
+            }
+        }
+        if (!fluidSpnReadable(sn)) {
+            return "SolverSSA: the fluid net has a non-exponential firing or Source arrival, or an infinite marking, "
+                    + "which the NRM Petri runner (the only engine that moves fluid levels) has no form for.";
+        }
+        return "";
+    }
+
+    /**
+     * Whether the NRM Petri runner can read the net: every timed mode has a single-phase firing process, every
+     * Source arrival is exponential and feeds a Place, and no Place holds an infinite marking.
+     */
+    private static boolean fluidSpnReadable(NetworkStruct sn) {
+        for (int ind = 0; ind < sn.nnodes; ind++) {
+            NodeType nt = sn.nodetype.get(ind);
+            if (nt == NodeType.Transition) {
+                Object np = sn.nodeparam.get(sn.nodes.get(ind));
+                if (!(np instanceof TransitionNodeParam)) {
+                    return false;
+                }
+                TransitionNodeParam tp = (TransitionNodeParam) np;
+                List<jline.lang.Mode> modes = ((jline.lang.nodes.Transition) sn.nodes.get(ind)).getModes();
+                for (int m = 0; m < tp.nmodes; m++) {
+                    if (tp.timing.get(m) == jline.lang.constant.TimingStrategy.IMMEDIATE) {
+                        continue;
+                    }
+                    double ph = (tp.firingphases != null) ? tp.firingphases.get(0, m) : Double.NaN;
+                    if (Double.isNaN(ph) || ph != 1.0 || tp.firingproc == null
+                            || tp.firingproc.get(modes.get(m)) == null || tp.firingproc.get(modes.get(m)).isEmpty()) {
+                        return false;
+                    }
+                }
+            } else if (nt == NodeType.Source) {
+                int ist = (int) sn.nodeToStation.get(ind);
+                for (int r = 0; r < sn.nclasses; r++) {
+                    double lambda = sn.rates.get(ist, r);
+                    if (Double.isNaN(lambda) || lambda <= 0) {
+                        continue;
+                    }
+                    java.util.Map<jline.lang.JobClass, jline.lang.constant.ProcessType> pmap =
+                            sn.procid.get(sn.stations.get(ist));
+                    jline.lang.constant.ProcessType pt = (pmap != null) ? pmap.get(sn.jobclasses.get(r)) : null;
+                    if (pt != null && pt != jline.lang.constant.ProcessType.EXP) {
+                        return false;
+                    }
+                    boolean feeds = false;
+                    for (int jnd = 0; jnd < sn.nnodes && !feeds; jnd++) {
+                        if (sn.nodetype.get(jnd) != NodeType.Place) {
+                            continue;
+                        }
+                        for (int s = 0; s < sn.nclasses; s++) {
+                            if (sn.rtnodes.get(ind * sn.nclasses + r, jnd * sn.nclasses + s) > 0) {
+                                feeds = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (!feeds) {
+                        return false;
+                    }
+                }
+            } else if (nt == NodeType.Place && sn.state != null && sn.nodes.get(ind) instanceof jline.lang.nodes.StatefulNode) {
+                Matrix st = sn.state.get((jline.lang.nodes.StatefulNode) sn.nodes.get(ind));
+                if (st != null) {
+                    for (int i = 0; i < st.getNumElements(); i++) {
+                        if (Double.isInfinite(st.get(i))) {
+                            return false;
+                        }
+                    }
+                }
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Throws when {@link #firingDependenceReason} is non-empty: the explicit-NRM refusal.
+     *
+     * @param sn network structure of the analyzed model
+     */
+    public static void assertNrmFiringDependence(NetworkStruct sn) {
+        String why = firingDependenceReason(sn);
+        if (!why.isEmpty()) {
+            throw new LineUnsupportedException(ErrorId.unsupported("FiringRateDependence"), why);
+        }
+    }
+
+    /**
+     * Effective warmup (initial-transient) discard fraction of an SSA run, mirroring
+     * matlab/src/solvers/SSA/ssa_warmupfrac.m.
+     *
+     * <p>An explicit {@code options.config.warmupfrac} is honoured as given, 0 included, clamped
+     * to [0, 0.99]. When it is unset (null) the rule is the same in all four codebases: a
+     * STEADY-STATE run (infinite {@code options.timespan} end) of a model with at least one OPEN
+     * class drops the first 20% of its samples, the LDES default, and any other run drops none.
+     * An open model starts empty, far from its stationary load; a closed model starts at a feasible
+     * state of its fixed population. Transient runs and sample paths keep every sample.</p>
+     *
+     * @param sn      the network structure
+     * @param options the solver options
+     * @return the fraction of the requested samples whose tallies are discarded
+     */
+    public static double ssaWarmupFrac(NetworkStruct sn, SolverOptions options) {
+        Double wf = (options != null && options.config != null) ? options.config.warmupfrac : null;
+        if (wf != null) {
+            return Math.max(0.0, Math.min(0.99, wf));
+        }
+        boolean steady = options == null || options.timespan == null || options.timespan.length == 0
+                || Double.isInfinite(options.timespan[options.timespan.length - 1]);
+        boolean open = false;
+        if (sn != null && sn.njobs != null) {
+            for (int k = 0; k < sn.njobs.length(); k++) {
+                if (Double.isInfinite(sn.njobs.get(k))) {
+                    open = true;
+                    break;
+                }
+            }
+        }
+        return (steady && open) ? 0.2 : 0.0;
     }
 
     public static SSAResult solver_ssa_analyzer(NetworkStruct snInput, SolverOptions options, SolverSSA solverSSA) {
@@ -68,9 +237,19 @@ public final class Solver_ssa_analyzer {
         options.config.phfit = "ph";
         NetworkStruct sn = SnNonmarkovToPh.snNonmarkovToPh(snInput, options, false);
         options.config.phfit = phfit0;
+        // nonmkv='none' leaves the raw law, which the sample path cannot walk: refuse it as SolverCTMC does
+        if ("none".equalsIgnoreCase(options.config.nonmkv)) {
+            SnNonmarkovToPh.refuseUnconverted(sn, "SolverSSA");
+        }
         // Multiserver MAP service: the pair form SolverCTMC applies, so both follow the one chained
         // sampler per (station, class) of JMT and LDES; a private copy, snInput is left untouched
         sn = jline.solvers.ctmc.handlers.Solver_ctmc_mapc.apply(sn);
+        // Every SSA engine reads the same impatience fields, so the gate is here and not only in the serial
+        // Solver_ssa: the NRM used to run a finite retrial maxAttempts as unlimited (MATLAB/Python refuse it).
+        String stateWhy = jline.solvers.ctmc.CtmcStateSupports.reason(sn, "SolverSSA");
+        if (!stateWhy.isEmpty()) {
+            throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("Structure"), stateWhy);
+        }
         long Tstart = System.nanoTime();
         Map<StatefulNode, Matrix> init_state = new HashMap<StatefulNode, Matrix>();
         for (StatefulNode statefulNode : sn.state.keySet()) {
@@ -115,6 +294,10 @@ public final class Solver_ssa_analyzer {
 
         SSAResult res = new SSAResult();
         String method;
+        // Resolve the warmup discard once, on a copy so the caller's unset value stays unset, and
+        // let every engine below (NRM, serial, parallel replicas, batch-means CI) read it.
+        options = options.copy();
+        options.config.warmupfrac = ssaWarmupFrac(sn, options);
         SolverOptions actualOptions = options;
         boolean isDefaultMethod = false;
 
@@ -123,11 +306,34 @@ public final class Solver_ssa_analyzer {
         for (NodeType nt : sn.nodetype) {
             if (nt == NodeType.Transition) { isSPN = true; break; }
         }
+        // A FLUID PETRI NET HAS ONE ENGINE, the NRM Petri runner (fluidRefusal), so it is sent there under every
+        // method that can reach it and refused by name under the rest, before any arm below can pick the serial one.
+        if (jline.api.sn.SnHasFluidPlaces.snHasFluidPlaces(sn)) {
+            String m = actualOptions.method == null ? "default" : actualOptions.method.toLowerCase();
+            if (m.startsWith("ssa.")) {
+                m = m.substring(4);
+            }
+            String flWhy = fluidRefusal(sn, m);
+            if (!flWhy.isEmpty()) {
+                throw new LineUnsupportedException(ErrorId.unsupported("Structure"), flWhy);
+            }
+            actualOptions.method = "nrm";
+            res = Solver_ssa_analyzer_nrm.solver_ssa_analyzer_nrm(sn, init_state, actualOptions);
+            res.method = "default/nrm";
+            res.runtime = (System.nanoTime() - Tstart) / 1.0e9;
+            return res;
+        }
         if (isSPN) {
-            assertNoFiringDependence(sn);
+            // A marking-dependent firing rate: an explicit 'nrm' is refused by name (its
+            // reactions have constant propensities), every other method runs the serial
+            // engine, which applies the multiplier (as C++ solver_ssa_nrm_spn.h does).
+            boolean firingDep = !firingDependenceReason(sn).isEmpty();
+            if (firingDep && "nrm".equals(actualOptions.method)) {
+                assertNrmFiringDependence(sn);
+            }
             boolean spnExplicitSerial = "serial".equals(actualOptions.method)
                     || "ssa".equals(actualOptions.method)
-                    || !gdNrmOK(sn) || !replyNrmOK(sn);
+                    || !gdNrmOK(sn) || !replyNrmOK(sn) || !sdrNrmOK(sn) || firingDep;
             if (spnExplicitSerial) {
                 // see _kb/06-solver-catalog.md for rationale
                 actualOptions.method = "serial";
@@ -184,6 +390,13 @@ public final class Solver_ssa_analyzer {
                         "NRM does not support synchronous calls (REPLY signals); falling back to the serial method.");
                 actualOptions = options.copy();
                 actualOptions.method = "serial";
+            } else if (!sdrNrmOK(sn)) {
+                // State-dependent routing reads the routing function on every departure;
+                // the reaction network draws destinations from the static routing matrix.
+                InputOutput.line_warning(InputOutput.mfilename(new Object() {}),
+                        "NRM does not support state-dependent routing (setStateDepRouting); falling back to the serial method.");
+                actualOptions = options.copy();
+                actualOptions.method = "serial";
             } else {
                 // Cache nodes (including the retrieval/delayed-hit system) are
                 // fully supported by the NRM engine; see _kb/06-solver-catalog.md
@@ -210,6 +423,19 @@ public final class Solver_ssa_analyzer {
             method = isDefaultMethod ? "default/serial" : "serial";
         } else if ("para".equals(actualOptions.method) || "pana".equals(actualOptions.method) || "parallel".equals(actualOptions.method)
                 || "ssa.parallel".equals(actualOptions.method)) {
+            // An NRM-eligible model runs the single-run NRM instead of replicated serial simulation, on the same gate as
+            // the default path (solver_ssa_analyzer.m 'para' case)
+            if (nrmEligibleReason(sn).isEmpty()) {
+                actualOptions = options.copy();
+                actualOptions.method = "nrm";
+                res = Solver_ssa_analyzer_nrm.solver_ssa_analyzer_nrm(sn, init_state, actualOptions);
+                res.method = "nrm";
+                res.runtime = (System.nanoTime() - Tstart) / 1.0e9;
+                if (options.confint > 0 && res.tranSysState != null && res.tranSysState.size() > 1) {
+                    computeBatchMeansCI(res, sn, options.confint, options);
+                }
+                return res;
+            }
             try {
                 res = Solver_ssa_analyzer_parallel.solver_ssa_analyzer_parallel(sn, init_state, actualOptions, solverSSA);
                 method = isDefaultMethod ? "default/parallel" : "parallel";
@@ -219,8 +445,10 @@ public final class Solver_ssa_analyzer {
                 method = isDefaultMethod ? "default/serial" : "serial";
             }
         } else {
-            throw new RuntimeException("solver_ssa_analyzer:UnknownMethod - Unknown analysis method: " + actualOptions.method);
+            throw new LineUnsupportedException(ErrorId.unsupported("Method"), "solver_ssa_analyzer:UnknownMethod - Unknown analysis method: " + actualOptions.method);
         }
+        // TN at Immediate stations from flow balance (MATLAB solver_ssa_analyzer.m, ssa_imm_tput_balance)
+        immTputBalance(sn, res);
 
         res.method = method;
         res.runtime = (System.nanoTime() - Tstart) / 1.0e9;
@@ -366,19 +594,6 @@ public final class Solver_ssa_analyzer {
     }
 
     /**
-     * True: finite capacity regions are supported under both rules. DROP is
-     * reproduced by censoring the refused transition; WAITQ parks the refused job
-     * in a per-region FIFO carried explicitly by the NRM engine
-     * (Solver_ssa_nrm.fcrReleaseCascade) and admits it head-of-line as capacity
-     * frees. No region rule forces a serial fallback.
-     */
-    /**
-     * True when no station uses a balking strategy the NRM cannot evaluate.
-     * QUEUE_LENGTH is a pure function of the state vector, so the NRM draws it at
-     * firing time; EXPECTED_WAIT and COMBINED depend on the mean waiting time and
-     * need the serial engine (State.afterEventStation rejects them likewise).
-     */
-    /**
      * Whether the NRM engine can run this model, as a SENTENCE.
      *
      * <p>ONE PREDICATE, TWO CALLERS. The dispatch above asks it to decide whether
@@ -408,7 +623,8 @@ public final class Solver_ssa_analyzer {
         //
         // MATLAB gates on the scheduling rule alone (its NRM analyzer has no
         // phase check) and C++ on all six (its NRM has no fallback arm). Each
-        // gate states its own engine's reach; that is not a divergence.
+        // gate states its own engine's reach; that is not a divergence. All four
+        // refuse a marking-dependent firing rate under an explicit 'nrm'.
         Set<SchedStrategy> allowedSched = nrmAllowedSched();
         for (SchedStrategy s : sn.sched.values()) {
             if (!allowedSched.contains(s)) {
@@ -421,7 +637,7 @@ public final class Solver_ssa_analyzer {
                     + "non-preemptive buffered stations, and has no MAP memory for MAP/MMPP2 "
                     + "service at FCFS. Use options.method='serial'.";
         }
-        return "";
+        return firingDependenceReason(sn);
     }
 
     /** The scheduling policies the NRM has a reaction form for. */
@@ -513,7 +729,116 @@ public final class Solver_ssa_analyzer {
             return "The 'nrm' engine has no held-server counter for a synchronous call (REPLY "
                     + "signal). Use options.method='serial'.";
         }
-        return "";
+        if (!sdrNrmOK(sn)) {
+            return "The 'nrm' engine draws routing from the static routing matrix, so it cannot "
+                    + "evaluate state-dependent (SDR) routing. Use options.method='serial'.";
+        }
+        return firingDependenceReason(sn);
+    }
+
+    /**
+     * True when no node routes a class by state-dependent routing (Node.setStateDepRouting,
+     * RoutingStrategy.SDR). The serial engine draws the destination from the state on every
+     * departure; the NRM reads the static routing matrix and would run SDR as plain
+     * probabilistic routing. Mirrors MATLAB ssa_nrm_guards.sdr.
+     */
+    static boolean sdrNrmOK(NetworkStruct sn) {
+        if (sn.routing == null || sn.routing.isEmpty()) {
+            return true;
+        }
+        for (java.util.Map<jline.lang.JobClass, jline.lang.constant.RoutingStrategy> m : sn.routing.values()) {
+            if (m != null && m.containsValue(jline.lang.constant.RoutingStrategy.SDR)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * Throughput of the station-class pairs whose service is Immediate, taken from flow balance
+     * rather than from the sample path (MATLAB ssa_imm_tput_balance.m).
+     *
+     * <p>Such a station holds a job for zero time, so its departure rate IS its arrival rate. Both
+     * SSA engines estimate TN as the time integral of the departure rate, which at an Immediate
+     * station is noise: each visit lasts ~Exp(Immediate) and adds rate*dt ~ Exp(1) rather than one
+     * departure. TN there is replaced by the arrival rate that SnGetArvRFromTput derives from the
+     * other TNs (timed stations, measured cache hit/miss split, stateless routing), swept until a
+     * chain of Immediate stations settles; XN, RN of the replaced pairs and CN follow. Sources are
+     * excluded, and the step is skipped under JSQ/SQ routing, whose split is not in sn.rt.</p>
+     *
+     * @param sn  the network structure
+     * @param res the SSA result, updated in place (TN, RN, CN, XN)
+     */
+    public static void immTputBalance(NetworkStruct sn, SSAResult res) {
+        if (res == null || res.QN == null || res.TN == null || res.RN == null) {
+            return;
+        }
+        int M = sn.nstations;
+        int R = sn.nclasses;
+        boolean[][] isImm = new boolean[M][R];
+        boolean anyImm = false;
+        for (int ist = 0; ist < M; ist++) {
+            if (sn.nodetype.get((int) sn.stationToNode.get(ist)) == NodeType.Source) {
+                continue;
+            }
+            Map<jline.lang.JobClass, ProcessType> row = sn.procid.get(sn.stations.get(ist));
+            for (int r = 0; r < R; r++) {
+                isImm[ist][r] = row != null && row.get(sn.jobclasses.get(r)) == ProcessType.IMMEDIATE;
+                anyImm |= isImm[ist][r];
+            }
+        }
+        if (!anyImm) {
+            return;
+        }
+        if (sn.routing != null) {
+            for (Map<jline.lang.JobClass, jline.lang.constant.RoutingStrategy> m : sn.routing.values()) {
+                if (m != null && (m.containsValue(jline.lang.constant.RoutingStrategy.JSQ)
+                        || m.containsValue(jline.lang.constant.RoutingStrategy.SQ))) {
+                    return;
+                }
+            }
+        }
+        Matrix TN = res.TN;
+        jline.solvers.AvgHandle th = new jline.solvers.AvgHandle();
+        for (int sweep = 0; sweep < M; sweep++) {
+            Matrix AN = jline.api.sn.SnGetArvRFromTput.snGetArvRFromTput(sn, TN, th);
+            if (AN == null || AN.isEmpty()) {
+                break;
+            }
+            double maxDiff = 0.0;
+            for (int ist = 0; ist < M; ist++) {
+                for (int r = 0; r < R; r++) {
+                    if (isImm[ist][r]) {
+                        maxDiff = Math.max(maxDiff, Math.abs(AN.get(ist, r) - TN.get(ist, r)));
+                    }
+                }
+            }
+            if (maxDiff <= jline.GlobalConstants.FineTol) {
+                break;
+            }
+            for (int ist = 0; ist < M; ist++) {
+                for (int r = 0; r < R; r++) {
+                    if (isImm[ist][r]) {
+                        TN.set(ist, r, AN.get(ist, r));
+                    }
+                }
+            }
+        }
+        for (int r = 0; r < R; r++) {
+            int ref = (int) sn.refstat.get(r);
+            if (ref >= 0 && res.XN != null) {
+                res.XN.set(0, r, TN.get(ref, r));
+            }
+            for (int ist = 0; ist < M; ist++) {
+                if (isImm[ist][r]) {
+                    double t = TN.get(ist, r);
+                    res.RN.set(ist, r, t > 0 ? res.QN.get(ist, r) / t : 0.0);
+                }
+            }
+            if (res.XN != null && res.CN != null && res.XN.get(0, r) > 0) {
+                res.CN.set(0, r, sn.njobs.get(r) / res.XN.get(0, r));
+            }
+        }
     }
 
     /**
@@ -541,6 +866,12 @@ public final class Solver_ssa_analyzer {
         return false;
     }
 
+    /**
+     * True when no station uses a balking strategy the NRM cannot evaluate.
+     * QUEUE_LENGTH is a pure function of the state vector, so the NRM draws it at
+     * firing time; EXPECTED_WAIT and COMBINED depend on the mean waiting time and
+     * need the serial engine (State.afterEventStation rejects them likewise).
+     */
     private static boolean balkNrmOK(NetworkStruct sn) {
         if (sn.balkingStrategy == null || sn.balkingStrategy.isEmpty()) {
             return true;
@@ -628,6 +959,13 @@ public final class Solver_ssa_analyzer {
         return true;
     }
 
+    /**
+     * True: finite capacity regions are supported under both rules. DROP is
+     * reproduced by censoring the refused transition; WAITQ parks the refused job
+     * in a per-region FIFO carried explicitly by the NRM engine
+     * (Solver_ssa_nrm.fcrReleaseCascade) and admits it head-of-line as capacity
+     * frees. No region rule forces a serial fallback.
+     */
     private static boolean fcrNrmOK(NetworkStruct sn) {
         // see _kb/06-solver-catalog.md for rationale
         return true;

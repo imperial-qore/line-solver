@@ -17,6 +17,7 @@ from typing import Any, Dict, Tuple
 import numpy as np
 
 from ...sn.network_struct import NodeType
+from line_solver.api.io.errors import LineInputError, LineUnsupportedError
 
 
 METHODS = ('ggisgi', 'fld.ggisgi', 'ggingi', 'fld.ggingi',
@@ -65,7 +66,7 @@ def _horizon(options) -> Tuple[float, float]:
     """The integration window, refused by name when it is not a finite interval."""
     ok, reason, t0, t1 = fluid_qsys_horizon(options)
     if not ok:
-        raise RuntimeError(reason)
+        raise LineInputError(reason, error_id='LINE:input:Option')
     return t0, t1
 
 
@@ -103,10 +104,10 @@ def solver_fluid_qsys_analyzer(sn, options) -> Dict[str, Any]:
     # station. The MVA qsys analyzer is reached by a structural dispatch that
     # guarantees it; these methods are selected by NAME, so the check lives here.
     if src is None or qi is None:
-        raise RuntimeError('the single-station fluid limits need a Source and a queueing station')
+        raise LineUnsupportedError('the single-station fluid limits need a Source and a queueing station', error_id='LINE:unsupported:Structure')
     if K != 1 or int(getattr(sn, 'nclosedjobs', 0) or 0) > 0:
-        raise RuntimeError("the '%s' method is a single-station limit: it needs one open class "
-                           "through one Source and one queueing station" % method)
+        raise LineUnsupportedError("the '%s' method is a single-station limit: it needs one open class "
+                           "through one Source and one queueing station" % method, error_id='LINE:unsupported:Structure')
 
     Vq = float(np.asarray(sn.visits[0])[int(np.asarray(sn.stationToStateful).ravel()[qi]), 0])
     lam = float(np.asarray(sn.rates)[src, 0]) * Vq
@@ -125,7 +126,7 @@ def solver_fluid_qsys_analyzer(sn, options) -> Dict[str, Any]:
         slot = sn.proc[qi][0]
         if slot is not None and len(slot) >= 2 and np.shape(slot[0]) == np.shape(slot[1]):
             pair = (np.asarray(slot[0], dtype=float), np.asarray(slot[1], dtype=float))
-    except Exception:
+    except (IndexError, KeyError, TypeError):  # no (D0, D1) pair stored for this station
         pair = None
     if pair is None:
         def service_ccdf(x, _mu=mu):
@@ -189,17 +190,17 @@ def solver_fluid_qsys_analyzer(sn, options) -> Dict[str, Any]:
 
     if method in ('ggisgi', 'fld.ggisgi'):
         if h is None:
-            raise RuntimeError("the 'ggisgi' method needs a reneging patience law on the "
-                               "queue (Queue.setPatience)")
+            raise LineUnsupportedError("the 'ggisgi' method needs a reneging patience law on the "
+                               "queue (Queue.setPatience)", error_id='LINE:unsupported:Structure')
         res = qsys_ggisgi_fluid(lam, mu, int(nserv), h['ccdf'])
         stationary(res['meanNumber'], res['throughput'], res['utilization'])
         actual = 'ggisgi'
     elif method in ('ggingi', 'fld.ggingi'):
         if h is None:
-            raise RuntimeError("the 'ggingi' method needs a reneging patience law on the "
-                               "queue (Queue.setPatience)")
+            raise LineUnsupportedError("the 'ggingi' method needs a reneging patience law on the "
+                               "queue (Queue.setPatience)", error_id='LINE:unsupported:Structure')
         if not np.isfinite(nserv) or nserv < 1:
-            raise RuntimeError("the 'ggingi' method needs a finite number of servers")
+            raise LineUnsupportedError("the 'ggingi' method needs a finite number of servers", error_id='LINE:unsupported:InfiniteServer')
         res = qsys_ggingi_tga(lam, mu, int(nserv), ca, cs, h['ccdf'],
                               patiencePdf=h['pdf'], serviceCcdf=service_ccdf)
         stationary(res['meanNumber'], lam * (1.0 - res['probAbandon']),
@@ -207,10 +208,10 @@ def solver_fluid_qsys_analyzer(sn, options) -> Dict[str, Any]:
         actual = 'ggingi'
     elif method in ('tvms', 'fld.tvms'):
         if h is None:
-            raise RuntimeError("the 'tvms' method needs a reneging patience law on the queue "
-                               "(Queue.setPatience)")
+            raise LineUnsupportedError("the 'tvms' method needs a reneging patience law on the queue "
+                               "(Queue.setPatience)", error_id='LINE:unsupported:Structure')
         if not np.isfinite(nserv) or nserv < 1:
-            raise RuntimeError("the 'tvms' method needs a finite number of servers")
+            raise LineUnsupportedError("the 'tvms' method needs a finite number of servers", error_id='LINE:unsupported:InfiniteServer')
         lam_fun, _, _ = sn_arrival_rate_fun(sn, src, 0)
         t0, t1 = _horizon(options)
         # CONSTANT STAFFING. Nothing in a Network declares a time-varying server
@@ -239,7 +240,7 @@ def solver_fluid_qsys_analyzer(sn, options) -> Dict[str, Any]:
         actual = 'mtginf'
     elif method in ('mol', 'fld.mol'):
         if not np.isfinite(nserv) or nserv < 1:
-            raise RuntimeError("the 'mol' method needs a finite number of servers")
+            raise LineUnsupportedError("the 'mol' method needs a finite number of servers", error_id='LINE:unsupported:InfiniteServer')
         lam_fun, _, _ = sn_arrival_rate_fun(sn, src, 0)
         t0, t1 = _horizon(options)
         cap = float(np.asarray(sn.cap).ravel()[qi])
@@ -252,7 +253,7 @@ def solver_fluid_qsys_analyzer(sn, options) -> Dict[str, Any]:
         Qt, Ut, Tt = transient(res['times'], busy, busy / nserv, mu * busy, res['arrivalRate'])
         actual = 'mol'
     else:
-        raise RuntimeError("the '%s' method is not a single-station fluid limit" % method)
+        raise LineUnsupportedError("the '%s' method is not a single-station fluid limit" % method, error_id='LINE:unsupported:Method')
 
     return {'QN': QN, 'UN': UN, 'RN': RN, 'TN': TN, 'AN': AN, 'CN': CN, 'XN': XN,
             'Qt': Qt, 'Ut': Ut, 'Tt': Tt, 'method': actual}

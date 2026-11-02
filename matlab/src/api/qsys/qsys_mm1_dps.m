@@ -34,7 +34,7 @@ if any(lambda <= 0) || any(mu <= 0) || any(w <= 0)
 end
 rho = sum(lambda ./ mu);
 if rho >= 1
-    line_error(mfilename,'System is unstable: utilization rho >= 1');
+    line_error('LINE:numerical:Instability', mfilename,'System is unstable: utilization rho >= 1');
 end
 
 N = max(16, ceil(log(tol)/log(rho)));

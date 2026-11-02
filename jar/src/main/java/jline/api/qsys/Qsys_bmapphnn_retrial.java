@@ -27,6 +27,7 @@ import jline.lang.constant.RetrialPolicy;
 import jline.util.matrix.Matrix;
 import jline.util.matrix.MatrixEntry;
 
+import jline.io.ErrorId;
 public final class Qsys_bmapphnn_retrial {
 
     /** Default relative orbit-truncation error target. */
@@ -714,7 +715,7 @@ public final class Qsys_bmapphnn_retrial {
             // The sparse factorization failed; fall back to the checked dense solve,
             // which is affordable only for a moderate truncation level.
             if (totalDim > DEFAULT_MAX_BLOCK_SIZE) {
-                InputOutput.line_error("qsys_bmapphnn_retrial", String.format(
+                InputOutput.line_error(ErrorId.numerical("Singular"), "qsys_bmapphnn_retrial", String.format(
                         "The generator of dimension %d is singular to working precision at truncation level %d.",
                         totalDim, truncLevel));
             }

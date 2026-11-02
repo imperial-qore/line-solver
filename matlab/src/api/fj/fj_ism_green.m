@@ -114,7 +114,7 @@ end
 
 rho = lambda * EB;
 if rho >= 1
-    line_error(mfilename, 'System is unstable: rho = lambda*E[B] = %.4f >= 1.', rho);
+    line_error('LINE:numerical:Instability', mfilename, 'System is unstable: rho = lambda*E[B] = %.4f >= 1.', rho);
 end
 
 % Embedded chain over the number of busy servers 0..s, absorbed when an

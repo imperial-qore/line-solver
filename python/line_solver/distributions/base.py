@@ -11,13 +11,25 @@ import math
 import numpy as np
 
 from line_solver.constants import GlobalConstants
+from line_solver.api.io.errors import LineUnsupportedError
+from .._aliasing import alias_getattr as _dist_alias_getattr
 
+
+
+def _late_alias(name):
+    """Snake-case alias resolved on the INSTANCE. A plain ``get_skew = getSkew`` in a base class binds the base's
+    method at class creation, so every subclass overriding ``getSkew`` still answered the base's 0.0 or NotImplementedError."""
+    def alias(self, *args, **kwargs):
+        return getattr(self, name)(*args, **kwargs)
+    alias.__name__ = name
+    alias.__doc__ = "Alias of :meth:`%s`." % name
+    return alias
 
 class Distribution(ABC):
     """
     Base class for all probability distributions.
 
-    This class provides the common interface for all probability distributions
+    Provides the common interface for all probability distributions
     in LINE, including service time distributions and inter-arrival time distributions.
     """
 
@@ -28,8 +40,7 @@ class Distribution(ABC):
     def __getattr__(self, name):
         # API-parity fallback: resolve documented alias spellings
         # (snake/camel/accessor-prefix) to the implemented methods
-        from .._aliasing import alias_getattr
-        return alias_getattr(self, name)
+        return _dist_alias_getattr(self, name)
 
     @property
     def name(self) -> str:
@@ -128,7 +139,7 @@ class Distribution(ABC):
         """
         try:
             mean = self.getMean()
-        except Exception:
+        except (NotImplementedError, ArithmeticError):  # no usable mean
             return False
         try:
             return bool(math.isnan(float(mean)))
@@ -141,11 +152,23 @@ class Distribution(ABC):
 
     def evalCDF(self, x: float) -> float:
         """Evaluate the cumulative distribution function at point x."""
-        raise NotImplementedError("CDF not implemented for this distribution")
+        raise LineUnsupportedError("CDF not implemented for this distribution", error_id='LINE:unsupported:Analysis')
+
+    # eval_cdf cannot come from the generic snake->camel fallback, which would ask for evalCdf: the solvers'
+    # getCdfRespT family spells it Cdf, the distributions spell it CDF.
+    eval_cdf = _late_alias('evalCDF')
+
+    def evalProbInterval(self, t0: float, t1: float) -> float:
+        """Probability of falling in [t0, t1], F(t1) - F(t0) (Distribution.evalProbInterval)."""
+        if t1 < t0:
+            raise ValueError("CDF interval incorrectly specified (t1<t0)")
+        return self.evalCDF(t1) - self.evalCDF(t0)
+
+    eval_prob_interval = _late_alias('evalProbInterval')
 
     def evalPDF(self, x: float) -> float:
         """Evaluate the probability density function at point x."""
-        raise NotImplementedError("PDF not implemented for this distribution")
+        raise LineUnsupportedError("PDF not implemented for this distribution", error_id='LINE:unsupported:Analysis')
 
     def sample(self, n: int = 1, rng: Optional[np.random.Generator] = None) -> np.ndarray:
         """
@@ -158,14 +181,14 @@ class Distribution(ABC):
         Returns:
             Array of n random samples.
         """
-        raise NotImplementedError("Sampling not implemented for this distribution")
+        raise LineUnsupportedError("Sampling not implemented for this distribution", error_id='LINE:unsupported:Analysis')
 
     # Aliases (note: get_mean and get_var are already implemented as methods above)
-    get_name = getName
-    get_scv = getSCV
-    get_rate = getRate
-    get_skew = getSkew
-    get_support = getSupport
+    get_name = _late_alias('getName')
+    get_scv = _late_alias('getSCV')
+    get_rate = _late_alias('getRate')
+    get_skew = _late_alias('getSkew')
+    get_support = _late_alias('getSupport')
 
 
 class ContinuousDistribution(Distribution):
@@ -206,7 +229,7 @@ class ContinuousDistribution(Distribution):
                     M = s * np.eye(n) - D0
                     val = alpha @ np.linalg.solve(M.astype(complex) if cplx else M, -(D0 @ e))
                     return complex(val) if cplx else float(np.real(val))
-            except Exception:
+            except (ValueError, NotImplementedError, ArithmeticError):  # LinAlgError is a ValueError
                 pass
         mean = self.getMean()
         if not math.isfinite(mean) or mean <= 0.0:
@@ -216,10 +239,7 @@ class ContinuousDistribution(Distribution):
         total = 0.0 + 0.0j if isinstance(s, complex) else 0.0
         for i in range(1, n + 1):
             x = i * dx
-            try:
-                total += np.exp(-s * x) * self.evalPDF(x)
-            except Exception:
-                pass
+            total += np.exp(-s * x) * self.evalPDF(x)
         return (complex(total) if isinstance(s, complex) else float(total)) * dx
 
     # CamelCase alias
@@ -240,7 +260,7 @@ class DiscreteDistribution(Distribution):
 
     def evalPMF(self, x: int) -> float:
         """Evaluate the probability mass function at point x."""
-        raise NotImplementedError("PMF not implemented for this distribution")
+        raise LineUnsupportedError("PMF not implemented for this distribution", error_id='LINE:unsupported:Analysis')
 
 
 class Markovian(Distribution):
@@ -284,6 +304,49 @@ class Markovian(Distribution):
         corresponds to matrix ``D_k``)."""
         return [self.getD0(), self.getD1()]
 
+    def plot(self, show: bool = True, ax=None):
+        """Draw the phase structure (Markovian.plot): one node per phase, an edge per positive rate, labelled by
+        the rate; hidden transitions (D0) in black, observable ones (D1, a completion or arrival) in red.
+
+        Returns the matplotlib figure. Requires matplotlib and networkx.
+        """
+        try:
+            import matplotlib.pyplot as plt
+            import networkx as nx
+        except ImportError:
+            raise ImportError("Matplotlib and NetworkX are required for plotting. "
+                              "Install with: pip install matplotlib networkx")
+        rep = self.getRepresentation()
+        D0 = np.atleast_2d(np.asarray(rep[0], dtype=float))
+        D1 = np.atleast_2d(np.asarray(sum(np.asarray(m, dtype=float) for m in rep[1:]), dtype=float))
+        n = D0.shape[0]
+        G = nx.MultiDiGraph()
+        G.add_nodes_from(range(1, n + 1))
+        edges, colors, labels = [], [], {}
+        for i in range(n):
+            for j in range(n):
+                for M, col in ((D0, 'k'), (D1, 'r')):
+                    if (col == 'r' or i != j) and M[i, j] > 0:
+                        G.add_edge(i + 1, j + 1)
+                        edges.append((i + 1, j + 1))
+                        colors.append(col)
+                        labels[(i + 1, j + 1)] = ('%s, %.4g' % (labels[(i + 1, j + 1)], M[i, j])
+                                                  if (i + 1, j + 1) in labels else '%.4g' % M[i, j])
+        if ax is None:
+            fig, ax = plt.subplots()
+        else:
+            fig = ax.figure
+        pos = {k: (k - 1, 0.0) for k in range(1, n + 1)} if n > 0 else {}
+        nx.draw_networkx_nodes(G, pos, ax=ax, node_color='k', node_size=80)
+        nx.draw_networkx_labels(G, {k: (x, y + 0.08) for k, (x, y) in pos.items()}, ax=ax)
+        nx.draw_networkx_edges(G, pos, ax=ax, edgelist=edges, edge_color=colors, arrows=True,
+                               connectionstyle='arc3,rad=0.25')
+        nx.draw_networkx_edge_labels(G, pos, edge_labels=labels, ax=ax, font_size=8)
+        ax.set_axis_off()
+        if show:
+            plt.show()
+        return fig
+
     def get_representation(self) -> list:
         """snake_case alias for :meth:`getRepresentation`."""
         return self.getRepresentation()
@@ -314,12 +377,12 @@ class Markovian(Distribution):
         matching the JAR Map<Integer, Matrix> shape."""
         return {0: self.getD0(), 1: self.getD1()}
 
-    get_ph = getPH
+    get_ph = _late_alias('getPH')
 
     # Aliases
     get_d0 = getD0
     get_d1 = getD1
-    get_mu = getMu
-    get_phi = getPhi
-    get_init_prob = getInitProb
-    get_number_of_phases = getNumberOfPhases
+    get_mu = _late_alias('getMu')
+    get_phi = _late_alias('getPhi')
+    get_init_prob = _late_alias('getInitProb')
+    get_number_of_phases = _late_alias('getNumberOfPhases')

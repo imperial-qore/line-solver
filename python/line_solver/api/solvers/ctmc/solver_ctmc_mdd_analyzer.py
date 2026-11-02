@@ -120,14 +120,14 @@ def solver_ctmc_mdd_analyzer(sn, options=None, model=None):
     # what keeps the two from drifting apart.
     shape_ok, shape_reason = solver_ctmc_mdd_supports(sn)
     if not shape_ok:
-        line_error('solver_ctmc_mdd_analyzer', shape_reason)
+        line_error('solver_ctmc_mdd_analyzer', shape_reason, error_id='LINE:unsupported:Structure')
 
     from ...sn.network_struct import NodeType as _NT
     if np.any(np.ravel(np.asarray(sn.nodetype, dtype=int)) == int(_NT.PLACE)):
         if model is None:
             line_error('solver_ctmc_mdd_analyzer',
                        'a stochastic Petri net is read from the model object, not from the '
-                       'network structure; call solver_ctmc_mdd_analyzer(sn, options, model)')
+                       'network structure; call solver_ctmc_mdd_analyzer(sn, options, model)', error_id='LINE:input:Argument')
         return _spn(model, sn, options)
 
     M = int(sn.nstations)
@@ -151,7 +151,7 @@ def solver_ctmc_mdd_analyzer(sn, options=None, model=None):
             if pair is None:
                 line_error('solver_ctmc_mdd_analyzer',
                            'station %d declares %d phases but carries no representable service '
-                           'law' % (i + 1, nph))
+                           'law' % (i + 1, nph), error_id='LINE:input:Model')
             proc[i] = (np.asarray(pair[0], dtype=float), np.asarray(pair[1], dtype=float))
     P = _routing(sn, M)
 
@@ -252,7 +252,7 @@ def _routing(sn, M):
     if np.any(np.abs(rs - 1.0) > 1e-8):
         line_error('solver_ctmc_mdd_analyzer',
                    'the station-to-station routing chain is not stochastic; the mdd method needs '
-                   'every completion to move the job to another station')
+                   'every completion to move the job to another station', error_id='LINE:unsupported:Structure')
     return P
 
 
@@ -287,7 +287,7 @@ def _encoding(sched, servers, proc, anyPH):
                'encoding represents: the count-plus-phase encoding is non-preemptive, and the '
                'per-phase-count encoding covers only shared servers (PS/DPS/GPS/INF). Mixing a '
                'shared and a non-preemptive phase-type station in one model is likewise '
-               'unsupported.' % (bad[0] + 1))
+               'unsupported.' % (bad[0] + 1), error_id='LINE:unsupported:Scheduling')
 
 
 def _spn(model, sn, options):

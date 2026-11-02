@@ -9,6 +9,12 @@ import jline.util.matrix.Matrix;
 public final class SnGetNodeTputFromTput {
     private SnGetNodeTputFromTput() {}
 
+    public static Matrix snGetNodeTputFromTput(NetworkStruct sn, Matrix TN, AvgHandle TH) {
+        // MATLAB: if nargin<4, ANn = sn_get_node_arvr_from_tput(sn, TN, TH)
+        Matrix ANn = SnGetNodeArvRFromTput.snGetNodeArvRFromTput(sn, TN, TH, null);
+        return snGetNodeTputFromTput(sn, TN, TH, ANn);
+    }
+
     public static Matrix snGetNodeTputFromTput(NetworkStruct sn, Matrix TN, AvgHandle TH, Matrix ANn) {
         int I = sn.nnodes;
         int C = sn.nchains;
@@ -44,16 +50,26 @@ public final class SnGetNodeTputFromTput {
                                     int sIdx = (int) inchain.get(s);
                                     totalTput = totalTput + TN.get(refstat, sIdx);
                                 }
-                                boolean haveActual = np.actualhitprob != null && !np.actualhitprob.isEmpty()
-                                        && np.actualmissprob != null && !np.actualmissprob.isEmpty();
+                                // MATLAB tests only actualhitprob for availability
+                                boolean haveActual = np.actualhitprob != null && !np.actualhitprob.isEmpty();
+                                boolean haveANn = ANn != null && !ANn.isEmpty();
                                 if (haveActual) {
                                     // see _kb/03-api-layer.md for rationale
                                     double acc = 0.0;
                                     boolean touched = false;
                                     for (int origClass = 0; origClass < np.hitclass.length(); origClass++) {
                                         boolean inChain = !inchain.findNumber((double) origClass).isEmpty();
-                                        double arvTput = inChain ? TN.get(refstat, origClass) : 0.0;
-                                        if (np.hitclass.get(origClass) == rIdx && !Double.isNaN(np.actualhitprob.get(origClass))) {
+                                        double arvTput;
+                                        if (haveANn) {
+                                            arvTput = ANn.get(ind, origClass);
+                                        } else if (inChain) {
+                                            arvTput = TN.get(refstat, origClass);
+                                        } else {
+                                            arvTput = 0.0; // read class outside this chain
+                                        }
+                                        if (np.hitclass.get(origClass) == rIdx
+                                                && origClass < np.actualhitprob.length()
+                                                && !Double.isNaN(np.actualhitprob.get(origClass))) {
                                             // Hit-class throughput is (true hit + delayed hit) *
                                             // class arrival; delayed is zero for plain caches.
                                             double dh = 0.0;
@@ -64,7 +80,10 @@ public final class SnGetNodeTputFromTput {
                                             }
                                             acc += arvTput * (np.actualhitprob.get(origClass) + dh);
                                             touched = true;
-                                        } else if (np.missclass.get(origClass) == rIdx && !Double.isNaN(np.actualmissprob.get(origClass))) {
+                                        } else if (np.missclass.get(origClass) == rIdx
+                                                && np.actualmissprob != null
+                                                && origClass < np.actualmissprob.length()
+                                                && !Double.isNaN(np.actualmissprob.get(origClass))) {
                                             acc += arvTput * np.actualmissprob.get(origClass);
                                             touched = true;
                                         }
@@ -102,7 +121,15 @@ public final class SnGetNodeTputFromTput {
                 Matrix inchain = sn.inchain.get(c);
                 for (int r = 0; r < inchain.length(); r++) {
                     int rIdx = (int) inchain.get(r);
-                    boolean anystateful = !sn.visits.get(c).getColumn(rIdx).isEmpty();
+                    // MATLAB: anystateful = find(sn.visits{c}(:,r)) -> any nonzero visit
+                    boolean anystateful = false;
+                    Matrix visitsC = sn.visits.get(c);
+                    for (int row = 0; row < visitsC.getNumRows(); row++) {
+                        if (visitsC.get(row, rIdx) != 0.0) {
+                            anystateful = true;
+                            break;
+                        }
+                    }
                     if (anystateful) {
                         if (sn.nodetype.get(ind) != NodeType.Sink && sn.nodetype.get(ind) != NodeType.Join) {
                             for (int s = 0; s < inchain.length(); s++) {

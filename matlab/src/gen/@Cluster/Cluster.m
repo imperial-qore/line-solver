@@ -364,13 +364,15 @@ classdef Cluster < handle
 
         function out = compareDispatching(obj, solverFcn, policies)
             % OUT = COMPAREDISPATCHING(SOLVERFCN, POLICIES) returns a dictionary
-            % from each policy in POLICIES to the AvgTable produced by SOLVERFCN(model).
+            % from the name of each policy in POLICIES (e.g. "RAND") to the AvgTable
+            % produced by SOLVERFCN(model).
             out = configureDictionary('string', 'cell');
             saved = obj.dispatching;
             cleaner = onCleanup(@() obj.restoreDispatching(saved));
             for k = 1:numel(policies)
                 obj.dispatching = policies(k);
-                out{string(policies(k))} = solverFcn(obj.build());
+                % keyed by the constant's name ("RAND", "RROBIN"), as the Java and Python twins are
+                out{string(erase(RoutingStrategy.toFeature(policies(k)), 'RoutingStrategy_'))} = solverFcn(obj.build());
             end
         end
 
@@ -380,7 +382,7 @@ classdef Cluster < handle
             cleaner = onCleanup(@() obj.restoreScheduling(saved));
             for k = 1:numel(disciplines)
                 obj.scheduling = disciplines(k);
-                out{string(disciplines(k))} = solverFcn(obj.build());
+                out{string(erase(SchedStrategy.toFeature(disciplines(k)), 'SchedStrategy_'))} = solverFcn(obj.build());
             end
         end
 

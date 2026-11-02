@@ -53,7 +53,11 @@ f   = @(sigma) sigma - lst(mu*(1 - sigma));
 
 try
     sigma = fzero(f, [1e-12, 1 - 1e-12]);
-catch
+catch ME
+    % only fzero's own refusal (no sign change in the bracket) means "try the fixed point"
+    if ~startsWith(ME.identifier, 'MATLAB:fzero')
+        rethrow(ME);
+    end
     % Fall back to fixed-point iteration if bracket fails
     sigma = 0.5;
     for it = 1:2000

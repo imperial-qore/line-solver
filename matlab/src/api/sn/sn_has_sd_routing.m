@@ -11,7 +11,7 @@
  % Returns true if the network contains routing strategies that are state-dependent
  % and therefore violate the product-form assumption. State-dependent routing
  % strategies include Round-Robin, Weighted Round-Robin, Join Shortest Queue,
- % Power of K Choices, and Reinforcement Learning.
+ % and Power of K Choices.
  %
  % @par Syntax:
  % @code

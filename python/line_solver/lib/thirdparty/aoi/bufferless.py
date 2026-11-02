@@ -166,7 +166,7 @@ def solve_bufferless(
             'preemption': p,
             'status': 'success',
         }
-    except Exception as err:
+    except Exception as err:  # noqa: BLE001 - API contract: failure returned as status=error, checked by solver_fld aoi
         return {
             'status': 'error',
             'error_message': str(err),

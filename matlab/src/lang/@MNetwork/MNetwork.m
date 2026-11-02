@@ -26,6 +26,8 @@ classdef MNetwork < Model
         % test identity of the NetworkStruct object for this; sn is a value
         % struct in MATLAB, so it needs an explicit version instead.
         structVersion = 0;
+        % set by setService/setArrival on a built struct; getStruct then refreshes the processes lazily, as Python's _rates_dirty
+        ratesDirty = false;
         allowReplace;
         forkStateful = false; % Fork nodes are stateful (FJ-augmented copies only, see ModelAdapter.fjtag)
         isFJAugmented = false; % true on fork-join tag-augmented copies (skips the MMT visit correction)
@@ -81,7 +83,7 @@ classdef MNetwork < Model
     methods % link, reset, refresh methods
         self = link(self, P)
         self = relink(self, P)
-        [loggerBefore,loggerAfter] = linkAndLog(self, nodes, classes, P, wantLogger, logPath)
+        [loggerBefore,loggerAfter] = linkAndLog(self, P, isNodeLogged, logPath, keepState)
         sanitize(self);
 
         reset(self, resetState)
@@ -914,7 +916,7 @@ classdef MNetwork < Model
         function model = cyclicFcfs(N,D,S)
             % MODEL = CYCLICFCFS(N,D,S)
             M  = size(D,1);
-            if nargin<4
+            if nargin<3 || isempty(S) % S is the third argument: nargin<4 discarded it
                 S = ones(M,1);
             end
             model = Network.cyclicFcfsInf(N,D,[],S);

@@ -5,6 +5,8 @@
 
 package jline.solvers.nc.handlers;
 
+import jline.io.LineUnsupportedException;
+import jline.io.ErrorId;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -102,7 +104,7 @@ public final class Solver_nc_conv {
         int[] NK = new int[K];
         for (int k = 0; k < K; k++) {
             if (Double.isInfinite(Nchain.get(k))) {
-                throw new RuntimeException("solver_nc_conv: the multichain convolution requires a closed queueing network; this model has an open class");
+                throw new LineUnsupportedException(ErrorId.unsupported("OpenClass"), "solver_nc_conv: the multichain convolution requires a closed queueing network; this model has an open class");
             }
             NK[k] = (int) Math.round(Nchain.get(k));
         }
@@ -344,7 +346,7 @@ public final class Solver_nc_conv {
         return bmax > 0 ? bmax : 1.0;
     }
 
-    // The class-dependence lattice peak now lives in
+    // The class-dependence lattice peak lives in
     // jline.api.pfqn.ld.CdPeakScaling (shared by NC, CTMC and MVA so all
     // solvers report class-dependent utilization under one convention).
 

@@ -2,7 +2,7 @@ function sn = sn_nonmarkov_toph(sn, options)
 % SN = SN_NONMARKOV_TOPH(SN, OPTIONS)
 % Convert non-Markovian distributions to PH using specified approximation method
 %
-% This function scans all service and arrival processes in the network
+% Scans all service and arrival processes in the network
 % structure and converts non-Markovian distributions to Markovian Arrival
 % Processes (MAPs) using the specified approximation method.
 %
@@ -540,7 +540,11 @@ function [MAP, nPh] = fitLongTailSurrogate(ccdf_func, targetMean)
 MAP = []; nPh = 0;
 try
     fit = hyperexp_fit_longtail(ccdf_func);
-catch
+catch ME
+    % the recursion declines through line_error (LINE:*); anything else is a fault
+    if ~startsWith(ME.identifier, 'LINE:')
+        rethrow(ME);
+    end
     return
 end
 p = fit.p(:).';

@@ -5,6 +5,8 @@
 
 package jline.lang;
 
+import jline.io.ErrorId;
+import jline.io.LineUnsupportedException;
 import jline.lang.constant.RoutingStrategy;
 import jline.lang.nodes.Node;
 import jline.util.matrix.Matrix;
@@ -37,7 +39,7 @@ public class OutputStrategy implements Serializable {
         this.probability = probability;
 
         if (!legalStrategies.contains(routingStrategy)) {
-            throw new RuntimeException("Unsupported Routing Strategy: " + routingStrategy);
+            throw new LineUnsupportedException(ErrorId.unsupported("RoutingStrategy"), "Unsupported Routing Strategy: " + routingStrategy);
         }
     }
 

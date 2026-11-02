@@ -6,7 +6,10 @@
 package jline.api.sn;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
 
 import jline.lang.NetworkStruct;
 import jline.lang.constant.NodeType;
@@ -61,6 +64,19 @@ public final class SnGetArvRFromTput {
                             Matrix actualMissProb = cacheParam.actualmissprob;
 
                             if (actualHitProb != null && actualMissProb != null && !actualHitProb.isEmpty()) {
+                                // Only the READ classes drive the hit/miss split. A retrieval class carries
+                                // missclass = the read class's miss class (its return completes the miss) but no
+                                // probability of its own, so letting it through rewrote the miss-class flow with 0.
+                                // A released delayed hit leaves in the hit class: the hit flow is (hit + delayed-hit).
+                                Set<Integer> rcIdx = cacheParam.retrievalClassIndices != null
+                                        ? cacheParam.retrievalClassIndices : new HashSet<Integer>();
+                                double[] actualDlyProb = new double[R];
+                                Matrix dl = cacheParam.actualdelayedhitprob;
+                                if (dl != null && !dl.isEmpty()) {
+                                    for (int k = 0; k < Math.min(R, dl.length()); k++) {
+                                        actualDlyProb[k] = Double.isNaN(dl.get(k)) ? 0.0 : dl.get(k);
+                                    }
+                                }
                                 for (int c = 0; c < sn.nchains; c++) {
                                     Matrix inchain = sn.inchain.get(c);
                                     if (inchain == null) continue;
@@ -75,13 +91,20 @@ public final class SnGetArvRFromTput {
                                     }
 
                                     for (int k = 0; k < R; k++) {
+                                        boolean kInChain = false;
+                                        for (int idx = 0; idx < inchain.length(); idx++) {
+                                            if ((int) inchain.get(idx) == k) { kInChain = true; break; }
+                                        }
+                                        if (rcIdx.contains(k) || !kInChain) {
+                                            continue;
+                                        }
                                         if (hitclass.length() > k && missclass.length() > k) {
                                             int hc = (int) hitclass.get(k);
                                             int mc = (int) missclass.get(k);
                                             if (hc >= 0 && hc < R && actualHitProb.length() > k) {
                                                 double hitProbVal = actualHitProb.get(k);
                                                 if (!Double.isNaN(hitProbVal)) {
-                                                    TN_stateful.set(sf, hc, totalTput * hitProbVal);
+                                                    TN_stateful.set(sf, hc, totalTput * (hitProbVal + actualDlyProb[k]));
                                                 }
                                             }
                                             if (mc >= 0 && mc < R && actualMissProb.length() > k) {
@@ -99,26 +122,51 @@ public final class SnGetArvRFromTput {
                 }
             }
 
+            // A fetch leaves the Cache at the rate it returns to it, so each retrieval class's (Cache, class) column is
+            // an UNKNOWN of the flow balance below, fed by whatever routes it back (fetch stations, or a Router between
+            // them and the Cache). The open analyzers book the fetch flow to the READ class instead, which rt does not
+            // route from the Cache; they supply the fetch stations' ArvR themselves (Solver_{mva,nc}_retrieval_analyzer).
+            List<Integer> ucache = new ArrayList<Integer>();   // rt column positions sf*R+k of the Cache retrieval flows
+            for (int sf = 0; sf < nStateful; sf++) {
+                int ind = statefulNodes.get(sf);
+                if (sn.nodetype.get(ind) != NodeType.Cache) continue;
+                Object np = sn.nodeparam.get(sn.stateful.get(sf));
+                if (!(np instanceof CacheNodeParam)) continue;
+                CacheNodeParam cp = (CacheNodeParam) np;
+                if (cp.retrievalClassIndices == null || cp.actualhitprob == null || cp.actualhitprob.isEmpty()) {
+                    continue;
+                }
+                for (Integer k : new TreeSet<Integer>(cp.retrievalClassIndices)) {
+                    if (k >= 0 && k < R) ucache.add(sf * R + k);
+                }
+            }
+
             // Non-station, non-Cache stateful nodes (e.g., Router) have no throughput of their own. Solve the flow balance
             // x_u = x_k*P_ku + x_u*P_uu exactly: a sweep in node order left a Router fed by a later-declared Router at zero.
-            List<Integer> unk = new ArrayList<Integer>();
-            boolean[] isUnkCol = new boolean[nStateful * R];
+            List<Integer> ucolList = new ArrayList<Integer>();
             for (int sf = 0; sf < nStateful; sf++) {
                 int ind = statefulNodes.get(sf);
                 int ist = (int) sn.nodeToStation.get(ind);
                 if (ist < 0 && sn.nodetype.get(ind) != NodeType.Cache) {
-                    unk.add(sf);
                     for (int k = 0; k < R; k++) {
-                        isUnkCol[sf * R + k] = true;
+                        ucolList.add(sf * R + k);
                     }
                 }
             }
-            if (!unk.isEmpty()) {
-                int nU = unk.size() * R;
+            ucolList.addAll(ucache);
+            if (!ucolList.isEmpty()) {
+                int nU = ucolList.size();
                 int[] ucols = new int[nU];
-                for (int u = 0; u < unk.size(); u++) {
-                    for (int k = 0; k < R; k++) {
-                        ucols[u * R + k] = unk.get(u) * R + k;
+                boolean[] isUnkCol = new boolean[nStateful * R];
+                for (int j = 0; j < nU; j++) {
+                    ucols[j] = ucolList.get(j);
+                    isUnkCol[ucols[j]] = true;
+                }
+                // a Cache's read-class rows carry NaN (state-dependent hit/miss switch); they are not flows of rt here
+                Matrix rt = sn.rt.copy();
+                for (int i = 0; i < rt.getNumRows(); i++) {
+                    for (int j = 0; j < rt.getNumCols(); j++) {
+                        if (Double.isNaN(rt.get(i, j))) rt.set(i, j, 0.0);
                     }
                 }
                 // b = x_k * P_ku and A = I - P_uu, solved as A^T x_u^T = b^T
@@ -128,12 +176,12 @@ public final class SnGetArvRFromTput {
                     double acc = 0.0;
                     for (int col = 0; col < nStateful * R; col++) {
                         if (!isUnkCol[col]) {
-                            acc += TN_stateful.get(col / R, col % R) * sn.rt.get(col, ucols[j]);
+                            acc += TN_stateful.get(col / R, col % R) * rt.get(col, ucols[j]);
                         }
                     }
                     b.set(j, 0, acc);
                     for (int i = 0; i < nU; i++) {
-                        At.set(j, i, At.get(j, i) - sn.rt.get(ucols[i], ucols[j]));
+                        At.set(j, i, At.get(j, i) - rt.get(ucols[i], ucols[j]));
                     }
                 }
                 Matrix xu = At.leftMatrixDivide(b);

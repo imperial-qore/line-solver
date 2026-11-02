@@ -19,36 +19,8 @@ if self.isChainSolver()
     return
 end
 
-% lang='cpp' enumerates the state space in line-cli (-a states). The PER-NODE
-% COLUMN WIDTHS ride with it (key NodeWidths), so the second output is sliced
-% off the flat space exactly as the native tail below slices it: one column
-% block per stateful node, every row kept. Returning {stateSpace} instead --
-% one cell holding the whole space -- handed a caller indexing it per node the
-% GLOBAL space for every node, and any caller reaching past the first cell
-% (tut03_repairmen does) died on "Index exceeds the number of array elements".
-if isfield(self.options,'lang') && strcmp(self.options.lang,'cpp')
-    g = CPPLINE.generator(self.name, self.model, self.options);
-    self.result.space = g.space;
-    self.result.spaceAggr = g.spaceAggr;
-    self.result.infGen = g.infGen;
-    self.result.eventFilt = g.eventFilt;
-    self.result.pi = g.pi;
-    stateSpace = g.space;
-    if nargout > 1 && isempty(g.nodeWidths)
-        line_error(mfilename, ['line-cli returned this state space without NodeWidths, so its ' ...
-            'per-node local spaces cannot be sliced from it. Rebuild common/line-cli from this tree.']);
-    end
-    if ~isempty(g.nodeWidths) && sum(g.nodeWidths) ~= size(stateSpace, 2)
-        line_error(mfilename, sprintf(['line-cli returned NodeWidths summing to %d for a state ' ...
-            'space %d columns wide; the two describe different enumerations.'], ...
-            sum(g.nodeWidths), size(stateSpace, 2)));
-    end
-    localStateSpace = cell(1, numel(g.nodeWidths));
-    shift = 1;
-    for i = 1:numel(g.nodeWidths)
-        localStateSpace{i} = stateSpace(:, shift:(shift + g.nodeWidths(i) - 1));
-        shift = shift + g.nodeWidths(i);
-    end
+[served, stateSpace, localStateSpace] = LineBackend.serve(self, 'ctmcGetStateSpace', nargout);
+if served
     return
 end
 
@@ -74,7 +46,7 @@ elseif isempty(self.result) || ~isfield(self.result,'space')
     [SS,~,qnc] = State.spaceGenerator(sn, options.cutoff, options);
     sn.space = qnc.space;
     if isempty(SS)
-        line_error(mfilename, ['SolverCTMC generated an EMPTY state space for this model, so there is no ' ...
+        line_error('LINE:unsupported:Structure', mfilename, ['SolverCTMC generated an EMPTY state space for this model, so there is no ' ...
             'chain to return. This is a solver limitation, not an empty model: check that every stateful ' ...
             'node admits a local state (a Join outside a fork-join augmentation does not).']);
     end

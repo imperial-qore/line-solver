@@ -275,7 +275,7 @@ for it = 1:numel(terms)
         end
     end
     if numel(out) > options.maxterms
-        line_error(mfilename,sprintf(['pfqn_rgfmc exceeded maxterms=%g. The residue term count grows ' ...
+        line_error('LINE:numerical:StateSpace', mfilename,sprintf(['pfqn_rgfmc exceeded maxterms=%g. The residue term count grows ' ...
             'as C(S+M-1,M-1) per further elimination; use method ''ca''.'], options.maxterms));
     end
 end

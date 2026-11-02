@@ -153,18 +153,18 @@ def _modes(sn, places, R, markovian):
                 line_error('spn_lpbnd',
                            'mode %d of node %d is IMMEDIATE; the moment relaxation is written '
                            'for a net whose transitions all have finite rates, so vanishing '
-                           'states must be eliminated first' % (m + 1, ind + 1))
+                           'states must be eliminated first' % (m + 1, ind + 1), error_id='LINE:unsupported:Immediate')
             if m < len(firingdep) and firingdep[m] is not None:
                 line_error('spn_lpbnd',
                            'mode %d of node %d has a marking-dependent firing rate; the '
-                           'uniformization step needs one rate per mode' % (m + 1, ind + 1))
+                           'uniformization step needs one rate per mode' % (m + 1, ind + 1), error_id='LINE:unsupported:FiringRateDependence')
             if m < nmodeservers.size and nmodeservers[m] != 1:
                 line_error('spn_lpbnd',
                            'mode %d of node %d has %g servers; the relaxation is derived under '
                            'single-server semantics, where the firing rate is mu*q. Its '
                            'infinite-server form needs the K-fold transition expansion of the '
                            "reference's Section 7, which is not implemented"
-                           % (m + 1, ind + 1, nmodeservers[m]))
+                           % (m + 1, ind + 1, nmodeservers[m]), error_id='LINE:unsupported:MultiServer')
             # A PHASE-TYPE FIRING LAW IS WHERE THE TWO VARIANTS PART. The mean
             # of a (D0,D1) pair is pie*(-D0)^-1*1 and is all the operational
             # bound needs; the Markovian one needs the marking alone to be the
@@ -184,7 +184,7 @@ def _modes(sn, places, R, markovian):
                            'mode %d of node %d has a firing law that is not phase-type; sn '
                            'carries its own parameters rather than a (D0,D1) pair, so neither '
                            'the Markovian nor the operational bound can read a mean firing rate '
-                           'from it. Use a phase-type law, or an exact solver' % (m + 1, ind + 1))
+                           'from it. Use a phase-type law, or an exact solver' % (m + 1, ind + 1), error_id='LINE:unsupported:NonMarkovian')
             nph = D0.shape[0]
             if markovian and nph > 1:
                 line_error('spn_lpbnd',
@@ -192,7 +192,7 @@ def _modes(sn, places, R, markovian):
                            'written over the marking alone, and a phase-type mode needs the '
                            "state-machine expansion of the reference's Section 7, which is not "
                            'implemented. Use the operational bound, which needs only the mean'
-                           % (m + 1, ind + 1))
+                           % (m + 1, ind + 1), error_id='LINE:unsupported:PhaseType')
             if nph == 1:
                 rate = float(np.ravel(D1)[0])
             else:
@@ -204,7 +204,7 @@ def _modes(sn, places, R, markovian):
             if not np.isfinite(rate) or rate <= 0:
                 line_error('spn_lpbnd',
                            'mode %d of node %d has mean firing rate %g; a bound needs a finite '
-                           'positive one' % (m + 1, ind + 1, rate))
+                           'positive one' % (m + 1, ind + 1, rate), error_id='LINE:input:Model')
             md.append({
                 'trans': ind,
                 'mode': m,
@@ -217,7 +217,7 @@ def _modes(sn, places, R, markovian):
                 'rate': rate,
             })
     if not md:
-        line_error('spn_lpbnd', 'the net has no firing mode')
+        line_error('spn_lpbnd', 'the net has no firing mode', error_id='LINE:input:Model')
     return md
 
 
@@ -322,7 +322,7 @@ def spn_lpbnd(sn, options: Optional[Dict] = None) -> Dict[str, object]:
     nodetype = np.ravel(np.asarray(sn.nodetype, dtype=int))
     places = [int(i) for i in np.nonzero(nodetype == int(NodeType.PLACE))[0]]
     if not places or not np.any(nodetype == int(NodeType.TRANSITION)):
-        line_error('spn_lpbnd', 'the model holds no Place or no Transition node')
+        line_error('spn_lpbnd', 'the model holds no Place or no Transition node', error_id='LINE:input:Model')
     R = int(sn.nclasses)
     P = len(places)
     L = P * R

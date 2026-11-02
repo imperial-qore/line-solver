@@ -10,6 +10,8 @@ import jline.api.mdd.Mdd_rec;
 import jline.api.mdd.Mdd_reachset;
 import jline.util.matrix.Matrix;
 
+import jline.io.ErrorId;
+import jline.io.LineInputException;
 /**
  * Exact analysis of a loss network by MDD-rec: the normalising constant is the
  * sum of a product form over the admissible set {n &gt;= 0 : A n &lt;= C}, which
@@ -98,7 +100,7 @@ public class Lossn_rec {
                 }
             }
             if (Double.isInfinite(b)) {
-                throw new RuntimeException("lossn_rec: class " + (r + 1) + " consumes no resource, "
+                throw new LineInputException(ErrorId.input("Model"), "lossn_rec: class " + (r + 1) + " consumes no resource, "
                         + "so the admissible set is unbounded in that coordinate and its "
                         + "normalising constant diverges");
             }

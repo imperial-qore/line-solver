@@ -102,7 +102,7 @@ LdmxEcResult<T> pfqn_ldmx_ec(const std::vector<T>& lambda, const Matrix<T>& D,
     for (std::size_t i = 0; i < M; ++i) {
         for (std::size_t k = 0; k < Cw; ++k) {
             const T& rate = k < Nt ? mu(i, k) : mu(i, Nt - 1);
-            if (rate == zero) throw NumericError("pfqn_ldmx_ec: a load-dependent rate is zero");
+            if (rate == zero) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_ldmx_ec: a load-dependent rate is zero");
             C(i, k) = one / rate;
         }
     }
@@ -117,7 +117,7 @@ LdmxEcResult<T> pfqn_ldmx_ec(const std::vector<T>& lambda, const Matrix<T>& D,
         const T Cb = Cq(i, b[i]);
         const T denom = one - res.Lo[i] * Cb;
         if (denom == zero)
-            throw NumericError(
+            throw NumericError(ErrorKind{"Instability"},
                 "pfqn_ldmx_ec: the station is saturated by the open classes (Lo * C(b) = 1), the "
                 "effective capacity is unbounded");
         const T geo = one / denom;
@@ -182,7 +182,7 @@ LdmxEcResult<T> pfqn_ldmx_ec(const std::vector<T>& lambda, const Matrix<T>& D,
             // A saturated station underflows E to zero; MATLAB divides through to
             // the IEEE infinity. Only an exact field must refuse the quotient.
             if (num_traits<T>::is_exact && res.E(i, n - 1) == zero)
-                throw NumericError("pfqn_ldmx_ec: E vanishes");
+                throw NumericError(ErrorKind{"Degenerate"}, "pfqn_ldmx_ec: E vanishes");
             res.EC(i, n - 1) = Cq(i, n) * res.E(i, n) / res.E(i, n - 1);
         }
     }

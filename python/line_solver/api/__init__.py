@@ -73,54 +73,52 @@ __all__ = [
     'wf',        # Workflow analysis (pattern detection, AUTO integration)
 ]
 
-# Import implemented modules (LINE-native API)
-from . import sn
-from . import qsys
-from . import dqsys
-from . import dpfqn
-from . import mc
-from . import pfqn
-from . import mam
-from . import cache
-from . import da
-from . import polling
-from . import lossn
-from . import map
-from . import trace
-from . import perm
-from . import lti
-from . import mmdp
-from . import fes
-from . import npfqn
-from . import sum
-from . import lsn
-from . import snc
-from . import mapqn
-from . import me
-from . import io
-from . import wf
-from . import sim
-
-# Re-export modules moved to lib/ for backward compatibility.
-# sys.modules aliasing ensures deep imports (e.g. line_solver.api.butools.ph)
-# resolve to the new lib/ locations even though api/{pkg}/ dirs were removed.
+import importlib as _importlib
+import importlib.abc as _importlib_abc
+import importlib.machinery as _importlib_machinery
 import sys as _sys
-import line_solver.lib.thirdparty.aoi as aoi
-import line_solver.lib.thirdparty.butools as butools
-import line_solver.lib.thirdparty.fj as fj
-import line_solver.lib.thirdparty.qmam as qmam
-import line_solver.lib.thirdparty.smc as smc
-import line_solver.lib.m3a as m3a
-import line_solver.lib.kpctoolbox as kpctoolbox
 
-for _alias, _target in [
-    ('line_solver.api.aoi', 'line_solver.lib.thirdparty.aoi'),
-    ('line_solver.api.butools', 'line_solver.lib.thirdparty.butools'),
-    ('line_solver.api.fj', 'line_solver.lib.thirdparty.fj'),
-    ('line_solver.api.qmam', 'line_solver.lib.thirdparty.qmam'),
-    ('line_solver.api.smc', 'line_solver.lib.thirdparty.smc'),
-    ('line_solver.api.m3a', 'line_solver.lib.m3a'),
-    ('line_solver.api.kpctoolbox', 'line_solver.lib.kpctoolbox'),
-]:
-    if _target in _sys.modules:
-        _sys.modules[_alias] = _sys.modules[_target]
+_THIRDPARTY_ALIASES = {
+    'aoi': 'line_solver.lib.thirdparty.aoi',
+    'butools': 'line_solver.lib.thirdparty.butools',
+    'fj': 'line_solver.lib.thirdparty.fj',
+    'qmam': 'line_solver.lib.thirdparty.qmam',
+    'smc': 'line_solver.lib.thirdparty.smc',
+    'm3a': 'line_solver.lib.m3a',
+    'kpctoolbox': 'line_solver.lib.kpctoolbox',
+}
+
+_API_PREFIX_ALIASES = {
+    'line_solver.api.' + _k: _v for _k, _v in _THIRDPARTY_ALIASES.items()
+}
+
+
+class _ApiAliasFinder(_importlib_abc.MetaPathFinder):
+    """Redirect deep imports like `from line_solver.api.butools.ph import ...` to `line_solver.lib.*` on demand."""
+
+    def find_spec(self, fullname, path, target=None):
+        for prefix, real_prefix in _API_PREFIX_ALIASES.items():
+            if fullname == prefix or fullname.startswith(prefix + '.'):
+                real_name = real_prefix + fullname[len(prefix):]
+                real_mod = _importlib.import_module(real_name)
+                _sys.modules[fullname] = real_mod
+                return _importlib_machinery.ModuleSpec(fullname, None)
+        return None
+
+
+if not any(type(f).__name__ == '_ApiAliasFinder' for f in _sys.meta_path):
+    _sys.meta_path.insert(0, _ApiAliasFinder())
+
+
+def __getattr__(name):
+    if name in __all__:
+        mod = _importlib.import_module('.' + name, __name__)
+        globals()[name] = mod
+        return mod
+    if name in _THIRDPARTY_ALIASES:
+        target = _THIRDPARTY_ALIASES[name]
+        mod = _importlib.import_module(target)
+        _sys.modules[__name__ + '.' + name] = mod
+        globals()[name] = mod
+        return mod
+    raise AttributeError(f"module '{__name__}' has no attribute '{name}'")

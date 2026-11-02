@@ -29,9 +29,15 @@ from pathlib import Path
 from io import StringIO
 
 # Import LINE solver components
-from line_solver import LINE, VerboseLevel, GlobalConstants
+from line_solver import LINE, Network, VerboseLevel, GlobalConstants
 from line_solver.io import M2M
 from line_solver.layered import LayeredNetwork
+from line_solver.api.io.errors import LineError, LineExternalError, LineUnsupportedError, LineUnsupportedValueError
+
+
+def _error_text(e):
+    """A failure as the CLIs print it: ``[<id>] <message>`` for a LINE error, the message alone otherwise."""
+    return '[%s] %s' % (e.identifier, e) if isinstance(e, LineError) else str(e)
 
 
 # Valid solver prefixes (for help text)
@@ -77,7 +83,9 @@ PNML_COMPATIBLE_SOLVERS = ['ctmc', 'ssa', 'jmt', 'ldes', 'auto']
 JSON_COMPATIBLE_SOLVERS = sorted(set(
     JSIM_COMPATIBLE_SOLVERS + LQN_COMPATIBLE_SOLVERS + ['env']))
 JSIM_FORMATS = ['jsim', 'jsimg', 'jsimw']
-LQN_FORMATS = ['lqnx', 'xml']
+LQN_FORMATS = ['lqnx', 'xml', 'srvn']
+# SRVN is the LQNS text grammar; `.in` is always SRVN, and `.lqn` is SRVN unless the file opens with '<'.
+SRVN_EXTENSIONS = ['in', 'lqn']
 PNML_FORMATS = ['pnml']
 MAT_FORMATS = ['mat']
 # `json` is LINE's OWN portable model format (doc/line-model.schema.json), the
@@ -101,6 +109,8 @@ VALID_ANALYSIS_TYPES = [
     'cache', 'item',
     # The other station-class tables the reference publishes beside the AvgTable
     'orbit', 'loss', 'region-loss', 'deadline',
+    # Fork-join section metrics (FJQLen, FJRespT, FJTput) of every Fork/Join pair
+    'fj',
     # Normalizing constant and the subnetwork busy period (Daduna 1988)
     'normconst', 'busyperiod',
     # Distribution
@@ -139,10 +149,10 @@ ANALYSIS_SOLVER_COMPAT = {
     'perct-respt': ['mam'],
     'prob': ['ctmc', 'ssa'],
     'prob-aggr': ['ctmc', 'ssa', 'fld'],
-    'prob-marg': ['ctmc', 'ssa', 'mva', 'nc', 'mam'],
+    'prob-marg': ['mva', 'nc', 'mam'],  # get_prob_marg: MVA, NC and MAM only, as in MATLAB
     'prob-sys': ['ctmc', 'ssa'],
     'prob-sys-aggr': ['ctmc', 'ssa'],
-    'prob-sys-marg': ['ctmc', 'ssa', 'mva', 'nc', 'mam'],
+    'prob-sys-marg': ['nc'],  # get_prob_sys_marg: SolverNC only
     'normconst': ['nc', 'mva'],
     'busyperiod': ['nc', 'ldes'],
     'interval': ['uq'],
@@ -424,6 +434,19 @@ Reward: reward, reward-steady, reward-value (default: all)'''
         '-m', '--maxreq', type=int, default=None, metavar='N',
         help='Server mode: quit after processing this many requests'
     )
+    # The measure is OPTIONAL: argparse never takes a token starting with '-' as
+    # the value, so `--find-solver -f m.json` keeps -f, as in the C++ CLI.
+    parser.add_argument(
+        '--find-solver', '--find-method', '--help-model', dest='find_solver',
+        nargs='?', const='', default=None, metavar='MEASURE',
+        help='Report which solvers and methods can analyze the model, optionally '
+             'narrowed to a measure (e.g. cdf or getCdfRespT); solves nothing'
+    )
+    parser.add_argument(
+        '--find-solver-all', '--find-method-all', dest='find_solver_all',
+        nargs='?', const='', default=None, metavar='MEASURE',
+        help='As --find-solver, also listing the refused pairs with the reason'
+    )
 
     # Docker mode
     parser.add_argument(
@@ -442,12 +465,7 @@ Reward: reward, reward-steady, reward-value (default: all)'''
         help='Docker server port (default: 5863)'
     )
 
-    # Version
-    try:
-        import line_solver
-        version = getattr(line_solver, '__version__', '3.0.8')
-    except:
-        version = '3.0.8'
+    version = GlobalConstants.Version
 
     parser.add_argument(
         '-V', '--version',
@@ -468,6 +486,9 @@ def detect_input_format(filename):
 
     if ext in SUPPORTED_FORMATS:
         return ext
+    if ext in SRVN_EXTENSIONS:
+        from .io.srvn_io import is_srvn_file
+        return 'srvn' if not os.path.isfile(filename) or is_srvn_file(filename) else 'lqnx'
 
     raise ValueError(f"Cannot auto-detect format from extension: {ext}")
 
@@ -504,6 +525,12 @@ def load_model(filename, input_format, verbose=False):
             print(f"Loaded JSIM model from: {filename}")
         return model
 
+    elif input_format == 'srvn':
+        model = LayeredNetwork.parse_srvn(filename, verbose)
+        if verbose:
+            print(f"Loaded SRVN model from: {filename}")
+        return model
+
     elif input_format in LQN_FORMATS:
         model = LayeredNetwork.load(filename, verbose)
         if verbose:
@@ -532,7 +559,7 @@ def load_model(filename, input_format, verbose=False):
         return model
 
     else:
-        raise ValueError(f"Unsupported format: {input_format}")
+        raise LineUnsupportedValueError(f"Unsupported format: {input_format}", error_id='LINE:unsupported:Format')
 
 
 def load_from_stdin(input_format=None, verbose=False):
@@ -561,7 +588,7 @@ def load_from_stdin(input_format=None, verbose=False):
         # Clean up temp file
         try:
             os.unlink(temp_filename)
-        except:
+        except OSError:
             pass
 
 
@@ -808,14 +835,11 @@ def execute_single_analysis(solver, model, analysis_type, node_idx, class_idx, s
         # Basic analysis types
         if analysis_type == 'all':
             results = {}
-            try:
-                results['avg'] = solver.avg_table()
-            except:
-                pass
+            results['avg'] = solver.avg_table()
             try:
                 if hasattr(solver, 'avg_sys_table'):
                     results['sys'] = solver.avg_sys_table()
-            except:
+            except NotImplementedError:  # this solver has no system-level table
                 pass
             return results
 
@@ -872,6 +896,11 @@ def execute_single_analysis(solver, model, analysis_type, node_idx, class_idx, s
         elif analysis_type == 'orbit':
             if hasattr(solver, 'getAvgOrbitTable'):
                 return solver.getAvgOrbitTable()
+            return None
+
+        elif analysis_type == 'fj':
+            if hasattr(solver, 'getAvgFJTable'):
+                return solver.getAvgFJTable()
             return None
 
         elif analysis_type == 'loss':
@@ -1054,8 +1083,8 @@ def execute_single_analysis(solver, model, analysis_type, node_idx, class_idx, s
                 return solver.get_reward_value_function(reward_name)
             return None
 
-    except Exception as e:
-        return f"Error: {str(e)}"
+    except Exception as e:  # noqa: BLE001 - CLI boundary: the analysis error is returned as the printed result
+        return f"Error: {_error_text(e)}"
 
     return None
 
@@ -1255,6 +1284,32 @@ def format_results(results, output_format, model=None, output_file=None):
         raise ValueError(f"Unknown output format: {output_format}")
 
 
+def find_solver_report(args, verbose=False):
+    """`--find-solver [measure]`: which solvers and methods can analyze the model.
+
+    It reports rather than solves, so it stops before every option that describes
+    a run. Mirrors find_solver_report in the C++ CLI, including the JSON shape
+    {"findSolver": {"type": "FindSolver", "candidates": [...]}}.
+    """
+    show_all = args.find_solver_all is not None
+    metric = args.find_solver_all if show_all else args.find_solver
+    if args.output not in ('readable', 'json'):
+        raise ValueError(f"unknown -o '{args.output}'; --find-solver reports as: readable, json")
+    model = load_model(args.file, args.input, verbose) if args.file \
+        else load_from_stdin(args.input, verbose)
+    if not isinstance(model, Network):
+        raise ValueError('--find-solver reports on a flat Network model; a layered one '
+                         'is solved by -s ln and -s lqns')
+    table = model.find_solver(metric or '', show_all)
+    if args.output == 'json':
+        cands = [{'solver': r.Solver, 'method': r.Method, 'runnable': bool(r.Runnable),
+                  'methodClass': r.Class, 'reason': r.Reason, 'metrics': r.Metrics}
+                 for r in table.itertuples(index=False)]
+        print(json.dumps({'findSolver': {'type': 'FindSolver', 'candidates': cands}}, indent=2))
+    else:
+        print(table.to_string(index=False))
+
+
 def run_cli(args=None):
     """Main CLI function."""
     parser = create_parser()
@@ -1283,6 +1338,10 @@ def run_cli(args=None):
         # Server mode
         if args.port is not None:
             run_server(args.port, args.input, args.maxreq)
+            return
+
+        if args.find_solver is not None or args.find_solver_all is not None:
+            find_solver_report(args, verbose)
             return
 
         # Parsed once, before anything is loaded, so a malformed list is a usage
@@ -1362,13 +1421,13 @@ def run_cli(args=None):
         else:
             print(formatted)
 
-    except Exception as e:
+    except Exception as e:  # noqa: BLE001 - CLI boundary: one-line error and exit status 1
         # A ONE-LINE ERROR, and the traceback only when asked for. `verbose` is
         # true by DEFAULT here, so this used to answer a mistyped filename or an
         # unknown format with a Python stack trace -- the other three CLIs
         # print one line, and a stack trace is a report about this program
         # rather than about the caller's command.
-        print(f"Error: {str(e)}", file=sys.stderr)
+        print(f"Error: {_error_text(e)}", file=sys.stderr)
         if level == 'debug':
             import traceback
             traceback.print_exc()
@@ -1442,14 +1501,14 @@ def run_server(port=5863, default_input_format=None, max_requests=None):
                 # Clean up temp file
                 try:
                     os.unlink(temp_filename)
-                except:
+                except OSError:
                     pass
 
-        except Exception as e:
-            print(f"Error handling client: {str(e)}", file=sys.stderr)
+        except Exception as e:  # noqa: BLE001 - server boundary: one bad request must not stop the server
+            print(f"Error handling client: {_error_text(e)}", file=sys.stderr)
             try:
-                await websocket.send(f"Error: {str(e)}")
-            except:
+                await websocket.send(f"Error: {_error_text(e)}")
+            except (OSError, websockets.exceptions.WebSocketException):  # client already gone
                 pass
         finally:
             # Counted whether the request succeeded or failed: -m bounds how
@@ -1527,7 +1586,7 @@ class LineDockerClient:
                 result = await websocket.recv()
                 return result
         except Exception as e:
-            raise RuntimeError(f"Failed to connect to Docker server {uri}: {str(e)}")
+            raise LineExternalError(f"Failed to connect to Docker server {uri}: {str(e)}", error_id='LINE:external:Docker') from e
 
     def send_model_sync(self, model_content, args=None, input_format='lqnx'):
         """Synchronous wrapper for send_model.

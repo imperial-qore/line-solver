@@ -8,7 +8,7 @@
  % @brief Computes QBD transition matrices for MAP/MAP/1 queue
  %
  % @details
- % This function computes the QBD (Quasi-Birth-Death) matrices R and G
+ % Computes the QBD (Quasi-Birth-Death) matrices R and G
  % along with transition blocks B, L, F for a MAP/MAP/1 queue.
  %
  % @par Syntax:

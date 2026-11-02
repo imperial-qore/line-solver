@@ -46,6 +46,7 @@ import numpy as np
 from .busyp import _lse
 from .busyp_multiclass import _lattice, _lgvec
 from .nc import pfqn_clw
+from line_solver.api.io.errors import LineUnsupportedError, LineUnsupportedValueError
 
 
 def _log_nc(L, Z, N, method):
@@ -113,8 +114,8 @@ def pfqn_busyp_clw(alpha, mu, P, N, subnet, n, gamma=None, isdelay=None, method=
     is_closed = bool(np.all(np.isfinite(N)))
     is_open = bool(np.all(~np.isfinite(N)))
     if not is_closed and not is_open:
-        raise ValueError('pfqn_busyp_clw: a mixed model needs the lattice routine '
-                         'pfqn_busyp_multiclass.')
+        raise LineUnsupportedValueError('pfqn_busyp_clw: a mixed model needs the lattice routine '
+                         'pfqn_busyp_multiclass.', error_id='LINE:unsupported:OpenClass')
     if isdelay is None:
         isdelay = np.zeros(J, dtype=bool)
     isdelay = np.asarray(isdelay, dtype=bool)

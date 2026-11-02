@@ -62,29 +62,23 @@ public class MarkedMMPP extends Marked implements Serializable {
             return 0.0;
         }
 
-        try {
-            // Use aggregated MAP approach for CDF calculation
-            Matrix D0 = D(0);
-            MatrixCell proc = getProcess();
+        // Use aggregated MAP approach for CDF calculation
+        Matrix D0 = D(0);
+        MatrixCell proc = getProcess();
 
-            // Create aggregated D1
-            Matrix D1_agg = new Matrix(D0.getNumRows(), D0.getNumCols());
-            for (int k = 1; k < proc.size(); k++) {
-                D1_agg.addEq(1.0, proc.get(k));
-            }
-
-            // CDF calculation using MAP formula
-            Matrix pie = jline.api.mam.Map_pie.map_pie(D0, D1_agg);
-            Matrix D0t = Matrix.scaleMult(D0, t);
-            Matrix expT = Maths.matrixExp(D0t);
-            Matrix ones = Matrix.ones(D0.getNumRows(), 1);
-            Matrix result = pie.mult(expT).mult(ones);
-            return 1.0 - result.get(0, 0);
-        } catch (Exception e) {
-            // Fallback: exponential approximation
-            double mean = getMean();
-            return 1.0 - Math.exp(-t / mean);
+        // Create aggregated D1
+        Matrix D1_agg = new Matrix(D0.getNumRows(), D0.getNumCols());
+        for (int k = 1; k < proc.size(); k++) {
+            D1_agg.addEq(1.0, proc.get(k));
         }
+
+        // CDF calculation using MAP formula
+        Matrix pie = jline.api.mam.Map_pie.map_pie(D0, D1_agg);
+        Matrix D0t = Matrix.scaleMult(D0, t);
+        Matrix expT = Maths.matrixExp(D0t);
+        Matrix ones = Matrix.ones(D0.getNumRows(), 1);
+        Matrix result = pie.mult(expT).mult(ones);
+        return 1.0 - result.get(0, 0);
     }
 
     /**
@@ -98,31 +92,25 @@ public class MarkedMMPP extends Marked implements Serializable {
             throw new IllegalArgumentException("LST parameter s must be non-negative");
         }
 
-        try {
-            Matrix D0 = D(0);
-            MatrixCell proc = getProcess();
+        Matrix D0 = D(0);
+        MatrixCell proc = getProcess();
 
-            // Create aggregated D1
-            Matrix D1_agg = new Matrix(D0.getNumRows(), D0.getNumCols());
-            for (int k = 1; k < proc.size(); k++) {
-                D1_agg.addEq(1.0, proc.get(k));
-            }
-
-            // LST calculation using MAP formula
-            Matrix pie = jline.api.mam.Map_pie.map_pie(D0, D1_agg);
-            Matrix I = Matrix.eye(D0.getNumRows());
-            Matrix negT = Matrix.scaleMult(D0, -1.0);
-            Matrix sI = Matrix.scaleMult(I, s);
-            Matrix resolvent = negT.add(1.0, sI).inv();
-            Matrix ones = Matrix.ones(D1_agg.getNumCols(), 1);
-            Matrix t = D1_agg.mult(ones);
-            Matrix result = pie.mult(resolvent).mult(t);
-            return result.get(0, 0);
-        } catch (Exception e) {
-            // Fallback: exponential approximation
-            double mean = getMean();
-            return 1.0 / (1.0 + s * mean);
+        // Create aggregated D1
+        Matrix D1_agg = new Matrix(D0.getNumRows(), D0.getNumCols());
+        for (int k = 1; k < proc.size(); k++) {
+            D1_agg.addEq(1.0, proc.get(k));
         }
+
+        // LST calculation using MAP formula
+        Matrix pie = jline.api.mam.Map_pie.map_pie(D0, D1_agg);
+        Matrix I = Matrix.eye(D0.getNumRows());
+        Matrix negT = Matrix.scaleMult(D0, -1.0);
+        Matrix sI = Matrix.scaleMult(I, s);
+        Matrix resolvent = negT.add(1.0, sI).inv();
+        Matrix ones = Matrix.ones(D1_agg.getNumCols(), 1);
+        Matrix t = D1_agg.mult(ones);
+        Matrix result = pie.mult(resolvent).mult(t);
+        return result.get(0, 0);
     }
 
     /**

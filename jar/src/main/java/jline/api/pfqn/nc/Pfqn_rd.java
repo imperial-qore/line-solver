@@ -36,17 +36,24 @@ public final class Pfqn_rd {
         if (N.elementSum() < 0) {
             return new Ret.pfqnRd(GlobalConstants.NegInf);
         }
-        boolean isLi = true;
+        // MATLAB passes by value: work on copies so the caller's L and mu are untouched
+        L = L.copy();
+        mu = mu.copy();
         for (int i = 0; i < M; i++) {
-            for (int j = 1; j < R; j++) {
+            // LI station: all(mu(ist,:)==mu(ist,1)), tested per station
+            boolean isLi = true;
+            for (int j = 1; j < mu.getNumCols(); j++) {
                 if (mu.get(i, j) != mu.get(i, 0)) {
                     isLi = false;
                     break;
                 }
             }
             if (isLi) {
-                for (int j = 1; j < R; j++) {
+                for (int j = 0; j < R; j++) {
                     L.set(i, j, L.get(i, j) / mu.get(i, 0));
+                }
+                for (int j = 0; j < mu.getNumCols(); j++) {
+                    mu.set(i, j, 1.0);
                 }
             }
         }
@@ -78,9 +85,11 @@ public final class Pfqn_rd {
                 }
             }
         }
+        // mu = mu(:,1:sum(N)); mu(isnan(mu)) = Inf: everything below reads the trimmed matrix
+        mu = mu_new;
         Matrix s = new Matrix(M, 1);
         for (int i = 0; i < M; i++) {
-            if (mu.get(i, mu.getNumCols() - 1) != GlobalConstants.Inf) {
+            if (Double.isFinite(mu.get(i, mu.getNumCols() - 1))) {
                 Matrix mu_i = new Matrix(1, mu.getNumCols());
                 for (int j = 0; j < mu.getNumCols(); j++) {
                     double mu_ij = FastMath.abs(mu.get(i, j) - mu.get(i, mu.getNumCols() - 1));

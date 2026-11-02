@@ -32,7 +32,7 @@ class LineEvaluator:
     Applies decision variable values to a model copy, solves with SolverAUTO,
     and extracts performance metrics.
 
-    This class handles the mapping between continuous optimization vectors
+    Handles the mapping between continuous optimization vectors
     and discrete LINE model parameters.
 
     Args:
@@ -168,15 +168,12 @@ class LineEvaluator:
         model = self._base_model
         copier = getattr(model, 'copy', None)
         if callable(copier):
-            try:
-                copied = copier()
-                if copied is not None:
-                    return copied
-            except Exception:
-                pass
+            copied = copier()
+            if copied is not None:
+                return copied
         try:
             return copy.deepcopy(model)
-        except Exception:
+        except (TypeError, copy.Error):  # not deepcopy-safe (unpicklable members): mutate the base model, as documented
             return model
 
     def evaluate(self, x: np.ndarray) -> EvaluationResult:
@@ -241,7 +238,8 @@ class LineEvaluator:
             else:
                 # Flat path: SolverAUTO + per-station table.
                 from line_solver import SolverAUTO
-                solver = SolverAUTO(model)
+                # Inner loop of the optimiser: AUTO's per-solve selection report would print once per evaluation.
+                solver = SolverAUTO(model, verbose=False)
                 avg_table = solver.getAvgTable()
 
                 result.feasible = True
@@ -257,7 +255,7 @@ class LineEvaluator:
                 from .sensitivity import compute_model_sensitivities
                 result.sensitivities = compute_model_sensitivities(model)
 
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - logged; a failed evaluation marks the point infeasible
             # Model evaluation failed
             logger.warning("LINE evaluation failed: %s", e)
             result.feasible = False
@@ -353,7 +351,7 @@ class LineEvaluator:
         """
         try:
             sys_table = solver.getAvgSysTable()
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - logged; system metrics are optional output
             logger.warning("getAvgSysTable() failed: %s; system metrics "
                            "unavailable", e)
             return
@@ -380,7 +378,7 @@ class LineEvaluator:
                            if chains[ci, k] > 0]
                 chain_classes.append([classnames[k] for k in members])
                 chain_is_open.append(any(np.isinf(njobs[k]) for k in members))
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - logged; falls back to row-label keys
             logger.warning("Chain-to-class mapping unavailable (%s); "
                            "system metrics keyed by row label", e)
 
@@ -525,7 +523,7 @@ class LineEvaluator:
             self.applyVariables(model, values)
             solver = make_lqn_solver(model)
             return compute_lqn_sensitivities(solver)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - logged; None makes the optimizer use finite differences
             logger.debug("LQN sensitivity evaluation failed: %s", e)
             return None
 

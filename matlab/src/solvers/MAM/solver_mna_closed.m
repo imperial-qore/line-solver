@@ -334,7 +334,7 @@ totiter = it_out;
             else % not a station
                 switch sn.nodetype(ind)
                     case NodeType.Fork
-                        line_error(mfilename,'Fork nodes not supported yet by QNA solver.');
+                        line_error('LINE:unsupported:Fork', mfilename,'Fork nodes not supported yet by QNA solver.');
                 end
             end
         end

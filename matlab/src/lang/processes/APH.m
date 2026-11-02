@@ -126,7 +126,12 @@ classdef APH < Markovian
             end
             try
                 [alpha,T] = APHFrom3Moments([e1,e2,e3]);
-            catch
+            catch ME
+                % BuTools refuses infeasible moments with an id-less error();
+                % anything carrying an identifier is a runtime fault
+                if ~isempty(ME.identifier)
+                    rethrow(ME);
+                end
                 m1 = e1;
                 m2 = e2;
                 m3 = e3;
@@ -234,37 +239,28 @@ classdef APH < Markovian
         % end
 
         function Ft = evalCDF(self,varargin)
+            % expm, not expmv: aph_simplify can leave an Immediate-rate (1e8) phase, and expmv's cost grows with norm(T)*t,
+            % so LN moment3 never returned. expm scales and squares, which the stiffness does not slow down.
             alpha = self.getParam(1).paramValue;
             T = self.getParam(2).paramValue;
             e = ones(length(alpha),1);
             if isempty(varargin)
-                mean = self.getMean;
-                var = self.getVar;
-                sigma = sqrt(var);
-                F = [];
-                i = 1;
-                if year(matlabRelease.Date)>2023 || strcmpi(matlabRelease.Release,"R2023b")
-                    % use exmpmv
-                    t = linspace(0,mean+10*sigma,500);
-                    F(1:length(t)) = 1-sum(expmv(T',alpha',t)',2);
-                else
-                    for t = linspace(0,mean+10*sigma,500)
-                        F(i) = 1-alpha*expm(T.*t)*e;
-                        i = i+1;
-                    end
-                    t = linspace(0,mean+10*sigma,500);
+                sigma = sqrt(self.getVar);
+                t = linspace(0,self.getMean+10*sigma,500);
+                % the grid is uniform, so one step matrix carries the transient distribution exactly
+                E = expm(T*(t(2)-t(1)));
+                F = zeros(1,length(t));
+                v = alpha;
+                for i = 1:length(t)
+                    F(i) = 1-v*e;
+                    v = v*E;
                 end
                 Ft = [F',t'];
             else
                 t = varargin{1};
-                Ft = [];
-                if year(matlabRelease.Date)>2023 || strcmpi(matlabRelease.Release,"R2023b")
-                    % use exmpmv
-                    F(1:length(t)) = 1-sum(expmv(T',alpha',t)',2);
-                else
-                    for i = 1:1:length(t)
-                        Ft(i) = 1-alpha*expm(T.*t(i))*e;
-                    end
+                Ft = zeros(size(t));
+                for i = 1:numel(t)
+                    Ft(i) = 1-alpha*expm(T.*t(i))*e;
                 end
             end
         end
@@ -284,7 +280,12 @@ classdef APH < Markovian
             % Fit the distribution from first three standard moments (mean,
             % SCV, skewness)
             if MEAN <= GlobalConstants.FineTol
-                ex = APH(1.0, [1]);
+                % see _kb/04-networkstruct.md (APH.m/PH.m sub-tolerance mean handling)
+                if MEAN > 0
+                    ex = Exp(1/MEAN);
+                else
+                    ex = Exp(1/GlobalConstants.Zero);
+                end
             else
                 ex = APH(1.0, [1]);
                 ex.update(MEAN, SCV, SKEW);
@@ -316,7 +317,12 @@ classdef APH < Markovian
             % Fit the distribution from first three central moments (mean,
             % variance, skewness)
             if MEAN <= GlobalConstants.FineTol
-                ex = Exp(Inf);
+                % see _kb/04-networkstruct.md (APH.m/PH.m sub-tolerance mean handling)
+                if MEAN > 0
+                    ex = Exp(1/MEAN);
+                else
+                    ex = Exp(1/GlobalConstants.Zero);
+                end
             else
                 ex = APH(1.0, [1]);
                 ex.update(MEAN, VAR/MEAN^2, SKEW);

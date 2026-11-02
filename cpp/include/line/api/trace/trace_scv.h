@@ -38,7 +38,7 @@ namespace trace {
 template <class T>
 T trace_scv(const std::vector<T>& S, bool unbiased = true) {
     const T mu = trace_mean(S);
-    if (mu == num_traits<T>::from_int(0)) throw NumericError("trace_scv: the trace has zero mean");
+    if (mu == num_traits<T>::from_int(0)) throw NumericError(ErrorKind{"Degenerate"}, "trace_scv: the trace has zero mean");
     return trace_var(S, unbiased) / (mu * mu);
 }
 

@@ -41,6 +41,8 @@ import jline.util.matrix.MatrixCell;
 
 import java.util.List;
 
+import jline.io.ErrorId;
+import jline.io.LineUnsupportedException;
 public final class M3pp_interleave_fitc {
     private M3pp_interleave_fitc() {}
 
@@ -68,7 +70,7 @@ public final class M3pp_interleave_fitc {
             double tinf,
             int[] mapping,
             boolean reorder) {
-        throw new UnsupportedOperationException(UNPORTED);
+        throw new LineUnsupportedException(ErrorId.unsupported("Method"), UNPORTED);
     }
 
     /**
@@ -79,6 +81,6 @@ public final class M3pp_interleave_fitc {
     public static Pair<MatrixCell, List<MatrixCell>> m3pp_interleave_fitc(
             double[] av, double[] btv, double[] binfv,
             double[][] acc, double[][] gtcc, double t, double tinf) {
-        throw new UnsupportedOperationException(UNPORTED);
+        throw new LineUnsupportedException(ErrorId.unsupported("Method"), UNPORTED);
     }
 }

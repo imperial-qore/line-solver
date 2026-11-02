@@ -22,4 +22,4 @@ P{2} = Network.serialRouting(source,queue,sink);
 model.link(P);
 
 MVA(model).getAvgTable() % solution is approximate
-JMT(model,'samples',1e5,'seed',23000).getAvgTable()
+LDES(model,'seed',23000,'samples',1e5).getAvgTable() % JMT refuses K-limited polling

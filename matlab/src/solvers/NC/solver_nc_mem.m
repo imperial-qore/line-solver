@@ -44,7 +44,7 @@ actualmethod = 'mem';
 % Validate the model against the MEM feature set
 [memok, memreason, memblocking] = solver_nc_mem_supports(sn);
 if ~memok
-    line_error(mfilename, memreason);
+    line_error('LINE:unsupported:Structure', mfilename, memreason);
 end
 
 M = sn.nstations;
@@ -249,7 +249,7 @@ for ind = 1:sn.nnodes
     end
 end
 if sourceIdx <= 0
-    line_error(mfilename, 'MEM requires a Source node.');
+    line_error('LINE:unsupported:ClosedClass', mfilename, 'MEM requires a Source node.');
 end
 
 qs = setdiff(1:M, sourceIdx); % queueing/delay stations

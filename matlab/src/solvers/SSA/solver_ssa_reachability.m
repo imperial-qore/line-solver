@@ -130,7 +130,7 @@ while 1
                         end
                     end
                     if ~isempty(newStateCell{act}{sn.nodeToStateful(node_p{act})})
-                        if sn.isstatedep(node_a{act},3)
+                        if sn.isstatedep(node_a{act},3) && isa(sync{act}.passive{1}.prob,'function_handle') % per sync, not per node
                             prob_sync_p{act} = sync{act}.passive{1}.prob(stateCell, newStateCell{act}); %state-dependent
                         else
                             prob_sync_p{act} = sync{act}.passive{1}.prob;
@@ -151,7 +151,7 @@ while 1
                             end
                             % simulate also self-loops as we need to log them
                             if node_p{act} < local && ~csmask(class_a{act}, class_p{act}) && sn.nodetype(node_p{act})~=NodeType.Source && (rate_a{act}(ia) * prob_sync_p{act} >0)
-                                line_error(mfilename,sprintf('Error: state-dependent routing at node %d (%s) violates the class switching mask (node %d -> node %d, class %d -> class %d).', node_a{act}, sn.nodenames{node_a{act}}, node_a{act}, node_p{act}, class_a{act}, class_p{act}));
+                                line_error('LINE:input:Model', mfilename,sprintf('Error: state-dependent routing at node %d (%s) violates the class switching mask (node %d -> node %d, class %d -> class %d).', node_a{act}, sn.nodenames{node_a{act}}, node_a{act}, node_p{act}, class_a{act}, class_p{act}));
                             end
                             enabled_rates(ctr) = rate_a{act}(ia) * prob_sync_p{act};
                             enabled_sync{ctr} = act;

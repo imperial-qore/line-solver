@@ -45,6 +45,7 @@ from ...state.reply_block import reply_width as _reply_width
 # the cap only bounds the pathological case.
 _AE_MEMO_MAX = 50000
 from ...sn import sn_region_members
+from line_solver.api.io.errors import LineNumericalError, LineUnsupportedError
 
 
 def _gd_factor_now(sn, cur_state):
@@ -346,14 +347,9 @@ def solver_ssa_serial(sn, options, seed=None):
             # Transition node initial state [idle,phases,fired,vars], mirroring
             # ctmc_ssg.py so State.afterGlobalEvent can split the row.
             nparam = sn.nodeparam[ind]
-            # Marking-dependent firing rates change the propensity with the marking;
-            # the serial SSA engine does not apply the g(marking) multiplier (unlike
-            # CTMC and LDES), so reject rather than silently simulate the nominal rate.
-            _fmod = getattr(nparam, 'firingdep', None) if not isinstance(nparam, dict) else nparam.get('firingdep', None)
-            if _fmod is not None and any(g is not None for g in _fmod):
-                raise RuntimeError(
-                    "SolverSSA does not support marking-dependent firing rates "
-                    "(set_firing_rate_dependence); use SolverCTMC or SolverLDES.")
+            # A marking-dependent firing rate needs nothing here: after_global_event
+            # scales the mode's rate by firingdep[m](marking) on every step, as for
+            # SolverCTMC. Only the NRM refuses it (nrm.firingdep_reason).
             nmodes_t = int(getattr(nparam, 'nmodes', 0) if not isinstance(nparam, dict)
                            else nparam.get('nmodes', 0))
             fphases = np.asarray(getattr(nparam, 'firingphases', np.array([])), dtype=float)
@@ -626,12 +622,12 @@ def solver_ssa_serial(sn, options, seed=None):
                 _nd = int(sn.stationToNode[_ist_max])
                 _name = sn.nodenames[_nd] if getattr(sn, 'nodenames', None) is not None \
                     and _nd < len(sn.nodenames) else 'station %d' % _ist_max
-                raise RuntimeError(
+                raise LineNumericalError(
                     "SSA aborted: in-system population reached %s (cap %d) after "
                     "%d events, dominated by '%s'. The model is unstable or a "
                     "server is stalled (check rho<1 and that every service/firing "
                     "distribution is valid). Raise options.ssa_max_pop to override."
-                    % (('%.3g' % _tot), int(_max_pop), _it, _name))
+                    % (('%.3g' % _tot), int(_max_pop), _it, _name), error_id='LINE:numerical:Instability')
         cand_rates = []
         cand_states = []
         cand_meta = [] if record_events else None
@@ -705,10 +701,8 @@ def solver_ssa_serial(sn, options, seed=None):
                     eff_loc = rate_ia * ps_loc
                     if eff_loc == 0:
                         continue
-                    nstate = [s.copy() for s in cur_state]
-                    nstate[isf_a] = row_a.copy()
                     cand_rates.append(eff_loc)
-                    cand_states.append(nstate)
+                    cand_states.append((isf_a, row_a, -1, None))
                     if cand_meta is not None:
                         cand_meta.append((isf_a, ca, -1, -1) if ea == EventType.DEP else None)
                         cand_tags.append(_tag_rows(isf_a, sa_tag, pa_tag, ia, R))
@@ -758,10 +752,8 @@ def solver_ssa_serial(sn, options, seed=None):
                             eff_b = rate_ia * ps_b
                             if eff_b <= 0:
                                 continue
-                            nstate = [s.copy() for s in cur_state]
-                            nstate[isf_a] = row_a.copy()
                             cand_rates.append(eff_b)
-                            cand_states.append(nstate)
+                            cand_states.append((isf_a, row_a, -1, None))
                             cand_fcr[len(cand_states) - 1] = _mark
                             if cand_meta is not None:
                                 cand_meta.append((isf_a, ca, isf_p, cp) if ea == EventType.DEP else None)
@@ -781,10 +773,8 @@ def solver_ssa_serial(sn, options, seed=None):
                         cv = np.ravel(cur_state[isf_a]).astype(float)
                         if cv.size > 0 and cv[-1] == 0:
                             bv = cv.copy(); bv[-1] = 1
-                            nstate = [s.copy() for s in cur_state]
-                            nstate[isf_a] = bv
                             cand_rates.append(rate_ia)
-                            cand_states.append(nstate)
+                            cand_states.append((isf_a, bv, -1, None))
                             if cand_meta is not None:
                                 cand_meta.append(None)
                                 cand_tags.append([])
@@ -799,11 +789,8 @@ def solver_ssa_serial(sn, options, seed=None):
                     if ps == 0:
                         continue
                     eff = rate_ia * ps
-                    nstate = [s.copy() for s in cur_state]
-                    nstate[isf_a] = row_a.copy()
-                    nstate[isf_p] = row_p.copy()
                     cand_rates.append(eff)
-                    cand_states.append(nstate)
+                    cand_states.append((isf_a, row_a, isf_p, row_p))
                     # START/PREEMPT tags of this arc, weighted like the rate it
                     # carries: they annotate the transition itself. Written for
                     # EVERY action, not only for departures -- a retrial or a
@@ -987,7 +974,15 @@ def solver_ssa_serial(sn, options, seed=None):
                 for (isf_t, cls_t, kind_t) in sorted(cand_tags[sel], key=lambda x: -x[2]):
                     tag_log.append((total_time, _sf_to_station(isf_t), int(cls_t), int(kind_t)))
 
-        cur_state = cand_states[sel]
+        chosen = cand_states[sel]
+        if isinstance(chosen, tuple):
+            _isf_a, _row_a, _isf_p, _row_p = chosen
+            cur_state = [s.copy() for s in cur_state]
+            cur_state[_isf_a] = _row_a.copy()
+            if _isf_p >= 0 and _row_p is not None:
+                cur_state[_isf_p] = _row_p.copy()
+        else:
+            cur_state = chosen
 
         # FCR WAITQ bookkeeping: park blocked entries, release FIFO heads,
         # resolve pending class-switch re-entries
@@ -1131,6 +1126,9 @@ def _analyze(sn, pi, SSq, arvRates, depRates, user_cap=None, user_classcap=None)
                       dtype=float).reshape(-1)
     uclasscap = np.asarray(user_classcap if user_classcap is not None else sn.classcap,
                            dtype=float).reshape(M, R)
+    from ....lang.base import ImpatienceType
+    imp_cls = getattr(sn, 'impatienceClass', None)
+    imp_cls = np.atleast_2d(np.asarray(imp_cls)) if imp_cls is not None and np.size(imp_cls) else None
 
     XN = np.zeros(R)
     QN = np.zeros((M, R))
@@ -1151,6 +1149,14 @@ def _analyze(sn, pi, SSq, arvRates, depRates, user_cap=None, user_classcap=None)
             QN[ist, r] = float(pi @ SSq[:, ist * R + r])
         if sname == 'INF':
             UN[ist, :] = QN[ist, :]
+            if getattr(sn, 'gdscaling', None) is not None and getattr(sn, 'gdscalingpeak', None) is not None:
+                # a global dependence re-times the think time too, so its declared peak normalizes the delay row
+                # as well (T*E[S]/peak, as SolverCTMC and LDES)
+                for r in range(R):
+                    mu = rates[ist, r]
+                    pk = float(np.asarray(sn.gdscalingpeak)[ist, r])
+                    if np.isfinite(mu) and mu > 0 and pk > 0:
+                        UN[ist, r] = TN[ist, r] / mu / pk
         else:
             # see _kb/06-solver-catalog.md (SSA: "Utilization: pre-preamble
             # capacity snapshot, carried vs offered load")
@@ -1197,6 +1203,13 @@ def _analyze(sn, pi, SSq, arvRates, depRates, user_cap=None, user_classcap=None)
                     can_drop = (not np.isfinite(NK[r])) and (
                         np.isfinite(ucap[ist])
                         or (r < uclasscap.shape[1] and np.isfinite(uclasscap[ist, r])))
+                    # A RENEGING job abandons without a service completion, so the offered
+                    # load overstates the work served (0.8 against 0.595 on an M/M/1 with
+                    # Exp(0.5) patience); only the carried-load estimator holds there, open
+                    # or closed class (MATLAB/JAR solver_ssa_analyzer_serial).
+                    if imp_cls is not None and ist < imp_cls.shape[0] and r < imp_cls.shape[1] \
+                            and int(imp_cls[ist, r]) == int(ImpatienceType.RENEGING):
+                        can_drop = True
                     if can_drop:
                         UN[ist, r] = TN[ist, r] / mu / cdiv
                     else:
@@ -1403,6 +1416,14 @@ def solver_ssa_run(sn, options, method='serial', seed=None):
     return res
 
 
+def _cache_params(sn):
+    """(node index, nodeparam) of every Cache node."""
+    if sn.nodeparam is None or sn.nodetype is None:
+        return []
+    return [(ind, sn.nodeparam[ind]) for ind in range(sn.nnodes)
+            if ind < len(sn.nodetype) and sn.nodetype[ind] == NodeType.CACHE and ind in sn.nodeparam]
+
+
 def solver_ssa_parallel(sn, options):
     """Worker-count-invariant parallel SSA (mirrors MATLAB
     solver_ssa_analyzer_parallel). The simulation budget is split into a FIXED
@@ -1421,11 +1442,25 @@ def solver_ssa_parallel(sn, options):
     per_rep_samples = (int(np.ceil(total_samples / nrep))
                        if total_samples > 0 else total_samples)
     accums = None
+    cache_acc = {}
+    cache_orig = {}
     t0 = time.time()
     for rep in range(nrep):
         rep_options = _copy.copy(options)
         rep_options.samples = per_rep_samples
+        for ind, npar in _cache_params(sn):  # a stale value must not count as this replication's
+            for fld in ('actualhitprob', 'actualmissprob', 'actualdelayedhitprob'):
+                if getattr(npar, fld, None) is not None:
+                    cache_orig.setdefault((ind, fld), getattr(npar, fld))
+                    setattr(npar, fld, None)
         r = solver_ssa_run(sn, rep_options, method='parallel', seed=base_seed + rep)
+        # each replication overwrites the Cache nodes' measured hit/miss split; keep
+        # every one so the split reported is the replication average (as MATLAB)
+        for ind, npar in _cache_params(sn):
+            for fld in ('actualhitprob', 'actualmissprob', 'actualdelayedhitprob'):
+                v = getattr(npar, fld, None)
+                if v is not None:
+                    cache_acc.setdefault((ind, fld), []).append(np.asarray(v, dtype=float).copy())
         fields = (r.Q, r.U, r.R, r.T, r.C, r.X, r.A)
         if accums is None:
             accums = [np.asarray(f, dtype=float).copy() for f in fields]
@@ -1435,6 +1470,12 @@ def solver_ssa_parallel(sn, options):
     from .handler import SolverSSAReturn
     res = SolverSSAReturn()
     res.Q, res.U, res.R, res.T, res.C, res.X, res.A = [a / nrep for a in accums]
+    for (ind, fld), v in cache_orig.items():  # restore what no replication measured
+        if (ind, fld) not in cache_acc:
+            setattr(sn.nodeparam[ind], fld, v)
+    for (ind, fld), vals in cache_acc.items():
+        # a replication that measured no delayed hit leaves none: divide by nrep, not len(vals)
+        setattr(sn.nodeparam[ind], fld, np.sum(vals, axis=0) / nrep)
     res.runtime = time.time() - t0
     res.method = 'parallel'
     res.samples = per_rep_samples * nrep

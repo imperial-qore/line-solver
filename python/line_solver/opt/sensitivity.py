@@ -56,14 +56,14 @@ def compute_model_sensitivities(model: Any, use_ctmc: bool = False) -> Optional[
         if s is not None:
             return s
         s = _closed_sensitivities(model)
-    except Exception as e:  # never let sensitivity failure break evaluation
+    except Exception as e:  # noqa: BLE001 - logged; never let sensitivity failure break evaluation
         logger.debug("analytic sensitivity unavailable: %s", e)
         s = None
 
     if s is None and use_ctmc:
         try:
             s = _ctmc_sensitivities(model)
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - logged; None makes the optimizer use finite differences
             logger.debug("CTMC sensitivity unavailable: %s", e)
             s = None
     return s
@@ -90,12 +90,11 @@ def _open_sensitivities(model: Any) -> Optional[Dict]:
     nodenames = list(getattr(sn, 'nodenames', []))
     classnames = list(getattr(sn, 'classnames', []))
 
-    # station index -> node index (for names). Fall back to identity.
+    # station index -> node index (for names)
+    station_to_node = np.asarray(sn.stationToNode).ravel()
+
     def station_node_name(ist):
-        try:
-            nidx = int(sn.stationToNode(ist))
-        except Exception:
-            nidx = ist
+        nidx = int(station_to_node[ist])
         if 0 <= nidx < len(nodenames):
             return str(nodenames[nidx])
         return str(ist)
@@ -289,7 +288,7 @@ def _ctmc_sensitivities(model: Any) -> Optional[Dict]:
     solver = SolverCTMC(model)
     try:
         space_aggr = np.asarray(solver.getStateSpaceAggr(), dtype=float)
-    except Exception:
+    except (MemoryError, ValueError, RuntimeError):
         return None                          # state space unavailable / over the gate
     if space_aggr.size == 0:
         return None
@@ -322,7 +321,7 @@ def _ctmc_sensitivities(model: Any) -> Optional[Dict]:
                  'set': _make_rate_setter(pr['node'], pr['class'], Exp)}
         try:
             _, _, dpi, _ = solver.getSensitivity(param)
-        except Exception:
+        except ValueError:
             continue                         # perturbation changed the state space; skip
         dpi = np.asarray(dpi, dtype=float).flatten()
 

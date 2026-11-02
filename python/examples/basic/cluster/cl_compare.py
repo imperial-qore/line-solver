@@ -15,7 +15,7 @@ if __name__ == "__main__":
             .set_scheduling(SchedStrategy.PS))
 
     def solve(model):
-        return SSA(model, seed=23000, samples=2000).get_avg_table()
+        return SSA(model, seed=23000, samples=20000).get_avg_table()
 
     results = cluster.compare_dispatching(
         solve,

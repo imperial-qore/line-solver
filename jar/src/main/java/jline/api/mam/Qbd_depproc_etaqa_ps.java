@@ -32,7 +32,7 @@ public final class Qbd_depproc_etaqa_ps {
         Map<String, Matrix> qbdResult = QBD_CR.QBD_CR(B, L, F, null, null, null, null);
         Matrix R = qbdResult.get("R");
         if (R == null) {
-            throw new RuntimeException("QBD_CR failed to compute R matrix");
+            throw new jline.io.LineNumericalException(jline.io.ErrorId.numerical("NonConvergence"), "QBD_CR failed to compute R matrix");
         }
 
         Matrix G = L.add(R.mult(B)).neg().inv().mult(B);

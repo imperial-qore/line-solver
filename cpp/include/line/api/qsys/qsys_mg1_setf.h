@@ -138,7 +138,7 @@ Mg1DisciplineResult<T> qsys_mg1_setf(const std::vector<T>& lambda, const std::ve
             numer += lambda[i] * int_tFbar;
         }
         if (rho_x >= one)
-            throw NumericError("qsys_mg1_setf: truncated load reaches one, the mean is infinite");
+            throw NumericError(ErrorKind{"Instability"}, "qsys_mg1_setf: truncated load reaches one, the mean is infinite");
         r.W[k] = numer / ((one - rho_x) * (one - rho_x)) + x / (one - rho_x) + E_R / (one - rho_x);
     }
     r.rhohat = detail::mg1_discipline_rhohat(lambda, r.W);

@@ -100,7 +100,8 @@ QrfAlpha sn_to_qrf_alpha(const qn::NetworkStruct<T>& L) {
         // process: that {D0,D1} pair is what sizes the local state, so testing
         // it keeps the refusal and the formulation on one quantity.
         std::size_t ki = 1;
-        {
+        // A disabled service (a Join) has no process; MATLAB reads its empty sn.proc as one phase.
+        if (!L.service[i][0].disabled) {
             const mam::Map<T> m = lang::dist_to_map(L.service[i][0]);
             if (m.D0.rows() > 0) ki = static_cast<std::size_t>(m.D0.rows());
         }

@@ -37,7 +37,7 @@ tf = false;
 % is the difference between "this model has neither" and a usable answer. A
 % model that DOES declare a patience gets the reneging analyzer's own reason.
 detail = '';
-if mam_has_reneging_patience(sn) && isstruct(renInfo) && isfield(renInfo,'errorMsg') ...
+if mam_declares_reneging(sn) && isstruct(renInfo) && isfield(renInfo,'errorMsg') ...
         && ~isempty(renInfo.errorMsg)
     detail = [' ' renInfo.errorMsg];
 elseif isstruct(retInfo) && isfield(retInfo,'errorMsg') && ~isempty(retInfo.errorMsg)

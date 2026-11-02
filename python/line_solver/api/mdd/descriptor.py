@@ -91,7 +91,7 @@ def _service_law(pr, mu_i, i):
         if getter is None:
             line_error('mdd_descriptor',
                        'station %d carries a service law that exposes neither a (D0,D1) pair nor '
-                       'a getProcess method' % (i + 1))
+                       'a getProcess method' % (i + 1), error_id='LINE:unsupported:Process')
         pc = getter()
         D0 = np.asarray(pc[0], dtype=float)
         D1 = np.asarray(pc[1], dtype=float)
@@ -127,7 +127,7 @@ def _entry_law(pr, pie_opt, h, i, D1=None, caller='mdd_descriptor'):
                 line_error(caller,
                            'station %d carries a service law whose restart distribution depends on '
                            'the completing phase (a non-renewal MAP); the local state names one '
-                           'entry law, so this encoding cannot represent it' % (i + 1))
+                           'entry law, so this encoding cannot represent it' % (i + 1), error_id='LINE:unsupported:MAP')
             return rows[0, :]
     pie = np.zeros(h)
     pie[0] = 1.0
@@ -190,7 +190,7 @@ def mdd_descriptor(mu, P, servers, N, options: Optional[Dict] = None) -> Dict:
                        'station %d has a phase-type service law and %g servers; a multi-server or '
                        'delay station would have to count jobs per phase rather than name the '
                        'phase of one job in service, which this encoding does not carry'
-                       % (i + 1, servers[i]))
+                       % (i + 1, servers[i]), error_id='LINE:unsupported:MultiServer')
         # The composite level names ONE in-service phase and restarts it at pie
         # when the next job starts, i.e. NON-preemptive service. Under
         # preemptive-resume an arrival suspends the job in service and its phase
@@ -202,7 +202,7 @@ def mdd_descriptor(mu, P, servers, N, options: Optional[Dict] = None) -> Dict:
                            'station %d combines a phase-type service law with a preemptive-resume '
                            'discipline; the suspended jobs\' phases would have to be stacked in the '
                            'local state, which this encoding does not carry, and the descriptor '
-                           'would silently model the non-preemptive chain instead' % (i + 1))
+                           'would silently model the non-preemptive chain instead' % (i + 1), error_id='LINE:unsupported:Scheduling')
             # Under a shared server every job present is in service and holds its
             # own phase, so naming one in-service phase is the wrong state.
             if nm in _SHARED_SERVER:
@@ -210,7 +210,7 @@ def mdd_descriptor(mu, P, servers, N, options: Optional[Dict] = None) -> Dict:
                            'station %d combines a phase-type service law with a shared-server '
                            'discipline; every job present is in service and holds its own phase, '
                            'which this encoding does not carry. Use mdd_ps, whose local state is '
-                           'the per-phase count vector.' % (i + 1))
+                           'the per-phase count vector.' % (i + 1), error_id='LINE:unsupported:Scheduling')
 
     d = 1 + N * h                              # local domain per station
 

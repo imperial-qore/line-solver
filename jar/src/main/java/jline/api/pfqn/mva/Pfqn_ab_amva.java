@@ -110,6 +110,7 @@ public final class Pfqn_ab_amva {
 
         int totalIterations = 0;
         Matrix W = new Matrix(M, K);
+        Matrix C = Matrix.zeros(1, K);
 
         while (totalIterations < maxiter) {
             Matrix F = new Matrix(M, K);
@@ -179,7 +180,7 @@ public final class Pfqn_ab_amva {
                 }
             }
 
-            Matrix C = Matrix.zeros(1, K);
+            C = Matrix.zeros(1, K);
             for (int r = 0; r < K; r++) {
                 double cycleTime = 0.0;
                 for (int i = 0; i < M; i++) cycleTime += v.get(i, r) * W.get(i, r);
@@ -202,8 +203,10 @@ public final class Pfqn_ab_amva {
             double maxDifference = 0.0;
             for (int i = 0; i < M; i++) {
                 for (int r = 0; r < K; r++) {
-                    double difference = Math.abs(L.get(i, r) - iterationQueueLength.get(i, r)) / population.get(r);
-                    maxDifference = Math.max(maxDifference, difference);
+                    if (population.get(r) > 0) {
+                        double difference = Math.abs(L.get(i, r) - iterationQueueLength.get(i, r)) / population.get(r);
+                        maxDifference = Math.max(maxDifference, difference);
+                    }
                 }
             }
 
@@ -236,9 +239,8 @@ public final class Pfqn_ab_amva {
             }
         }
 
-        Matrix CResult = Matrix.zeros(1, K);
-
-        return new Ret.pfqnAMVA(L, U, W, CResult, CResult, X, totalIterations);
+        // Cycle time CN(r) = sum_i v(i,r) W(i,r), as in pfqn_ab_core (pfqn_ab_amva.m)
+        return new Ret.pfqnAMVA(L, U, W, Matrix.zeros(1, K), C, X, totalIterations);
     }
 
     private static Matrix oner(Matrix kvec, int c) {

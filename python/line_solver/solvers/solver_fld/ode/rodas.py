@@ -45,11 +45,17 @@ import math
 
 import numpy as np
 
+from line_solver.api.io.errors import LineNumericalError
+
 __all__ = ["rodas", "RodasResult", "RodasDense", "RodasError"]
 
 
-class RodasError(RuntimeError):
-    """Raised for an input RODAS itself rejects before integrating."""
+class RodasError(LineNumericalError):
+    """Raised for an input RODAS itself rejects before integrating.
+
+    ``LINE:numerical:Integration``; still a ``RuntimeError``, as before.
+    """
+    default_kind = 'Integration'
 
 
 # IDID values, as the Fortran sets them.

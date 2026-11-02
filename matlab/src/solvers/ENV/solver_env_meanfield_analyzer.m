@@ -58,7 +58,7 @@ switch phase
     case 'converged'
         varargout{1} = converged_(self, it);
     otherwise
-        line_error(mfilename, sprintf('Unknown meanfield-analyzer phase: %s', phase));
+        line_error('LINE:internal:Invariant', mfilename, sprintf('Unknown meanfield-analyzer phase: %s', phase));
 end
 end
 
@@ -125,6 +125,9 @@ function pre_(self, it)
 
             if it==1
                 for e=list(self)
+                    if ~isa(self.solvers{e},'SolverFLD') && ~isa(self.ensemble{e}, 'LayeredNetwork')
+                        roundStageState_(self, e);
+                    end
                     try
                         if isinf(self.getSolver(e).options.timespan(2))
                             [QN,~,~,~] = self.getSolver(e).getAvg();
@@ -153,6 +156,33 @@ function pre_(self, it)
             end
 end
 
+function roundStageState_(self, e)
+% A stage model is a model object shared by every solver built over the
+% Environment, so a mean-field run (ENV over FLD) leaves the fractional entry
+% marginals it handed to initFromMarginal in the stages. A discrete stage solver
+% then started from a state no integer chain contains and CTMC refused it
+% ("Initial state not contained in the state space", example_mapqn2renv run
+% with FLD and then CTMC stages). The marginal is rounded preserving the closed
+% populations, as every later handoff already does.
+sn_e = self.ensemble{e}.getStruct();
+M = sn_e.nstations; K = sn_e.nclasses;
+Q0 = zeros(M, K);
+fractional = false;
+for i = 1:M
+    isf = sn_e.stationToStateful(i);
+    st = sn_e.state{isf};
+    if any(abs(st(:) - round(st(:))) > GlobalConstants.FineTol)
+        fractional = true;
+    end
+    [~, nir] = State.toMarginal(sn_e, sn_e.stationToNode(i), st);
+    Q0(i,:) = nir(1,:);
+end
+if fractional
+    self.ensemble{e}.initFromMarginal(self.roundMarginalForDiscreteSolver(Q0, self.sn{e}));
+    self.solvers{e}.reset();
+end
+end
+
 function [results_e, runtime] = analyze_(self, it, e)
             % [RESULTS_E, RUNTIME] = ANALYZE(IT, E)
             results_e = struct();
@@ -161,48 +191,44 @@ function [results_e, runtime] = analyze_(self, it, e)
             T0 = tic;
             runtime = toc(T0);
             %% initialize
-            try
-                % The resolved horizon is set for THIS stage solve and put back
-                % after it: a stage solver's own getters branch on whether a
-                % horizon is set, and leaving it there changes what the caller's
-                % later getEnsembleAvgTables() returns. cdfGrid_ below needs a
-                % finite one, and getTranAvg would otherwise resolve it into a
-                % local copy nobody else sees. See SolverENV.stageHorizon_.
-                tsStage = self.stageHorizon_(e);
-                if numel(tsStage) >= 2
-                    tsSaved = self.solvers{e}.options.timespan;
-                    self.solvers{e}.options.timespan = tsStage;
-                    restoreTs = onCleanup(@() self.setStageTimespan_(e, tsSaved)); %#ok<NASGU>
+            % The resolved horizon is set for THIS stage solve and put back
+            % after it: a stage solver's own getters branch on whether a
+            % horizon is set, and leaving it there changes what the caller's
+            % later getEnsembleAvgTables() returns. cdfGrid_ below needs a
+            % finite one, and getTranAvg would otherwise resolve it into a
+            % local copy nobody else sees. See SolverENV.stageHorizon_.
+            tsStage = self.stageHorizon_(e);
+            if numel(tsStage) >= 2
+                tsSaved = self.solvers{e}.options.timespan;
+                self.solvers{e}.options.timespan = tsStage;
+                restoreTs = onCleanup(@() self.setStageTimespan_(e, tsSaved)); %#ok<NASGU>
+            end
+            [Qt,Ut,Tt] = self.ensemble{e}.getTranHandles;
+            self.solvers{e}.reset();
+            % ASK FOR THE POINTS THE SOJOURN WEIGHT NEEDS, rather than
+            % interpolating the integrator's own grid onto them afterwards:
+            % interpolation cannot recover resolution the trajectory never
+            % had. Honoured by the fluid iteration (options.tranpoints); a
+            % stage solver that ignores it still gets refined in post_.
+            self.solvers{e}.options.tranpoints = ...
+                cdfGrid_(self.solvers{e}.options.timespan, self.envObj.holdTime{e});
+            [QNt,UNt,TNt] = self.solvers{e}.getTranAvg(Qt,Ut,Tt);
+            results_e.Tran.Avg.Q = QNt;
+            results_e.Tran.Avg.U = UNt;
+            results_e.Tran.Avg.T = TNt;
+            % 'meancov' needs the WITHIN-STAGE covariance on top of the
+            % means. It costs a second integration of the same stage, which
+            % is why only this method asks for it; a stage solver that
+            % carries a first moment only says so through
+            % supportsTransientVariance and contributes the timing variance
+            % alone. QCov.C is (M*K)x(M*K)xnumel(QCov.t), indexed
+            % ir = (r-1)*M+i, so post_ needs no phase layout.
+            if isMeanCov_(self) && ismethod(self.solvers{e},'supportsTransientVariance') ...
+                    && self.solvers{e}.supportsTransientVariance()
+                [tvar, ~, ~, QCovt] = self.solvers{e}.getTranAvgVar();
+                if ~isempty(QCovt)
+                    results_e.Tran.Avg.QCov = struct('t', tvar(:), 'C', QCovt);
                 end
-                [Qt,Ut,Tt] = self.ensemble{e}.getTranHandles;
-                self.solvers{e}.reset();
-                % ASK FOR THE POINTS THE SOJOURN WEIGHT NEEDS, rather than
-                % interpolating the integrator's own grid onto them afterwards:
-                % interpolation cannot recover resolution the trajectory never
-                % had. Honoured by the fluid iteration (options.tranpoints); a
-                % stage solver that ignores it still gets refined in post_.
-                self.solvers{e}.options.tranpoints = ...
-                    cdfGrid_(self.solvers{e}.options.timespan, self.envObj.holdTime{e});
-                [QNt,UNt,TNt] = self.solvers{e}.getTranAvg(Qt,Ut,Tt);
-                results_e.Tran.Avg.Q = QNt;
-                results_e.Tran.Avg.U = UNt;
-                results_e.Tran.Avg.T = TNt;
-                % 'meancov' needs the WITHIN-STAGE covariance on top of the
-                % means. It costs a second integration of the same stage, which
-                % is why only this method asks for it; a stage solver that
-                % carries a first moment only says so through
-                % supportsTransientVariance and contributes the timing variance
-                % alone. QCov.C is (M*K)x(M*K)xnumel(QCov.t), indexed
-                % ir = (r-1)*M+i, so post_ needs no phase layout.
-                if isMeanCov_(self) && ismethod(self.solvers{e},'supportsTransientVariance') ...
-                        && self.solvers{e}.supportsTransientVariance()
-                    [tvar, ~, ~, QCovt] = self.solvers{e}.getTranAvgVar();
-                    if ~isempty(QCovt)
-                        results_e.Tran.Avg.QCov = struct('t', tvar(:), 'C', QCovt);
-                    end
-                end
-            catch
-                % Skip analysis for stages where transient analysis fails
             end
 end
 
@@ -289,7 +315,7 @@ function post_(self, it)
                             % The handoff averages over the SOJOURN, not over the e->h clock:
                             % competing exponentials leave the exit time independent of the
                             % destination. see _kb/06-solver-catalog.md (ENV meanfield)
-                            wir = [0, map_cdf(self.envObj.holdTime{e}, tref(2:end)) - map_cdf(self.envObj.holdTime{e}, tref(1:end-1))]';
+                            wir = [0, Environment.holdTimeCdf(self.envObj.holdTime{e}, tref(2:end)) - Environment.holdTimeCdf(self.envObj.holdTime{e}, tref(1:end-1))]';
                             if ~isnan(wir)
                                 Qd(i,r) = tranExitOr_(Qir, tref, wir, false, 0, Qc(i,r));
                                 Ud(i,r) = tranExitOr_(Uir, tref, wir, false, 0, Uc(i,r));
@@ -307,6 +333,9 @@ function post_(self, it)
                 end
                 for h = 1:E
                     Qexit{e,h} = Qd; Uexit{e,h} = Ud; Texit{e,h} = Td;
+                end
+                if destResolved_(self, e)
+                    [Qexit(e,:), Uexit(e,:), Texit(e,:)] = exitByDestination_(self, it, e, Qc, Uc, Tc);
                 end
             end
 
@@ -369,7 +398,7 @@ function post_(self, it)
             end
 
             % Update transition rates between stages if state-dependent method
-            if isfield(self.options, 'method') && strcmp(self.options.method, 'statedep')
+            if (isfield(self.options, 'method') && strcmp(self.options.method, 'statedep')) || strcmpi(self.stateDepMethod, 'statedep')
                 for e = 1:E
                     for h = 1:E
                         if ~isa(self.envObj.env{e,h}, 'Disabled') && ~isempty(self.resetEnvRates{e,h})
@@ -415,7 +444,7 @@ function finish_(self)
                                 end
                                 [tref, Qir, Uir, Tir] = refineForCdf_(tref, ...
                                     self.envObj.holdTime{e}, Qir, Uir, Tir);
-                                w{e} = [0, map_cdf(self.envObj.holdTime{e}, tref(2:end)) - map_cdf(self.envObj.holdTime{e}, tref(1:end-1))]';
+                                w{e} = [0, Environment.holdTimeCdf(self.envObj.holdTime{e}, tref(2:end)) - Environment.holdTimeCdf(self.envObj.holdTime{e}, tref(1:end-1))]';
                                 QExit{e}(i,r) = tranExitOr_(Qir, tref, w{e}, false, 0, QExit{e}(i,r));
                                 UExit{e}(i,r) = tranExitOr_(Uir, tref, w{e}, false, 0, UExit{e}(i,r));
                                 TExit{e}(i,r) = tranExitOr_(Tir, tref, w{e}, false, 0, TExit{e}(i,r));
@@ -533,7 +562,7 @@ function aggregateCacheMeanfield_(self, it, E) %#ok<INUSD>
             for e = 1:E
                 ts = self.solvers{e}.options.timespan;
                 if isempty(ts) || any(~isfinite(ts))
-                    ts = [0, 20 * map_mean(self.envObj.holdTime{e})];
+                    ts = [0, 20 * Environment.holdTimeMean(self.envObj.holdTime{e})];
                 end
                 tspan{e} = ts;
             end
@@ -770,8 +799,8 @@ if detSojourn
     return
 end
 trow = tref(:).';
-w = [0, map_cdf(self.envObj.holdTime{e}, trow(2:end)) ...
-    - map_cdf(self.envObj.holdTime{e}, trow(1:end-1))].';
+w = [0, Environment.holdTimeCdf(self.envObj.holdTime{e}, trow(2:end)) ...
+    - Environment.holdTimeCdf(self.envObj.holdTime{e}, trow(1:end-1))].';
 if numel(w) ~= nt || any(isnan(w)) || ~(sum(w) > 0)
     return
 end
@@ -900,15 +929,80 @@ if hasTs, solver.options.timespan = tsSaved; end
 solver.result = resSaved;
 end
 
+function bool = destResolved_(self, e)
+% BOOL = DESTRESOLVED_(SELF, E)
+% Whether stage E's exit has to be averaged per destination. Only under 'smp',
+% and only where the exit time depends on the destination: a stage with two or
+% more successors whose transitions are not all competing exponentials. With
+% competing exponentials the race leaves the exit time independent of where
+% the switch goes, and the destination-free average below is exact.
+bool = false;
+if ~self.SMPMethod
+    return
+end
+if nnz(self.envObj.probEmb(e,:) > 0) < 2
+    return
+end
+if self.envObj.isKernelStage(e)
+    bool = true;
+    return
+end
+arcs = self.envObj.getStageArcs(e);
+for h = 1:numel(arcs)
+    if ~isempty(arcs{h}) && ~isa(arcs{h}, 'Exp')
+        bool = true;
+        return
+    end
+end
+end
+
+function [Qx, Ux, Tx] = exitByDestination_(self, it, e, Qc, Uc, Tc)
+% [QX, UX, TX] = EXITBYDESTINATION_(SELF, IT, E, QC, UC, TC)
+% Exit metrics of stage E for each destination h, averaged over the cumulative
+% incidence CIF_eh of SMP_STAGE_CIF rather than over the holding-time CDF: in a
+% semi-Markov stage a switch to h happens at the times the e->h transition wins,
+% so the state it hands over is the transient read at those times. The weights
+% of all destinations add up to the holding-time weight, so the probEmb-mixture
+% of these exits is the destination-free average. A destination with no
+% trajectory or no weight keeps the stage's steady state, as tranExitOr_ does.
+E = self.getNumberOfModels;
+[arcs, probs] = self.envObj.getStageArcs(e);
+Qx = repmat({Qc}, 1, E); Ux = repmat({Uc}, 1, E); Tx = repmat({Tc}, 1, E);
+dests = find(self.envObj.probEmb(e,:) > 0);
+res = self.results{it,e};
+for i = 1:size(res.Tran.Avg.Q,1)
+    for r = 1:size(res.Tran.Avg.Q,2)
+        Qir = res.Tran.Avg.Q{i,r};
+        Uir = res.Tran.Avg.U{i,r};
+        Tir = res.Tran.Avg.T{i,r};
+        tref = tranTimeBase_(Qir, Uir, Tir);
+        if isempty(tref)
+            continue
+        end
+        [tref, Qir, Uir, Tir] = refineForCdf_(tref, self.envObj.holdTime{e}, Qir, Uir, Tir);
+        C = smp_stage_cif(arcs, probs, tref);
+        for h = dests
+            w = [0, diff(C(h,:))]';
+            if any(isnan(w)) || ~(sum(w) > 0)
+                continue
+            end
+            Qx{h}(i,r) = tranExitOr_(Qir, tref, w, false, 0, Qc(i,r));
+            Ux{h}(i,r) = tranExitOr_(Uir, tref, w, false, 0, Uc(i,r));
+            Tx{h}(i,r) = tranExitOr_(Tir, tref, w, false, 0, Tc(i,r));
+        end
+    end
+end
+end
+
 function [detSojourn, dvals] = sojournConfig_(self, E)
 % Sojourn option: 'stochastic' (default) averages each stage's transient over
 % the random holding-time CDF; 'deterministic' (off by default) evaluates it at
-% the fixed mean duration d_e = map_mean(holdTime{e}).
+% the fixed mean duration d_e = Environment.holdTimeMean(holdTime{e}).
 detSojourn = isfield(self.options,'sojourn') && strcmpi(self.options.sojourn,'deterministic');
 dvals = zeros(1, E);
 if detSojourn
     for e = 1:E
-        dvals(e) = map_mean(self.envObj.holdTime{e});
+        dvals(e) = Environment.holdTimeMean(self.envObj.holdTime{e});
     end
 end
 end
@@ -966,7 +1060,7 @@ if isempty(holdMap) || numel(timespan) < 2 ...
 end
 t0 = timespan(1);
 tend = timespan(2);
-meanSojourn = map_mean(holdMap);
+meanSojourn = Environment.holdTimeMean(holdMap);
 if ~(meanSojourn > 0) || ~isfinite(meanSojourn)
     meanSojourn = (tend - t0) / 10;
 end
@@ -1121,8 +1215,12 @@ if isempty(Ta)
     end
     try
         [Qa, Ua, ~, Ta] = solver.getAvg();
-    catch
-        Qa = []; Ua = []; Ta = [];
+    catch me
+        % put the horizon and transient result back, then surface the failure:
+        % keeping the zeros here is the all-zero table this function replaces
+        if hasTs, solver.options.timespan = tsSaved; end
+        solver.result = res;
+        rethrow(me);
     end
     if hasTs, solver.options.timespan = tsSaved; end
     solver.result = res;

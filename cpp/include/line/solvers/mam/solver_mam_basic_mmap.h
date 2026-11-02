@@ -84,6 +84,8 @@
 #include "line/api/mam/mmapph1fcfs.h"
 #include "line/api/mam/qbd_depproc.h"
 #include "line/api/mam/qbd_mapmap1.h"
+#include "line/api/qsys/qsys_mapmapc.h"
+#include "line/api/qsys/qsys_mmapmap1.h"
 #include "line/api/qsys/qsys_mmck.h"
 #include "line/lang/distribution.h"
 #include "line/lang/qn/network_struct.h"
@@ -213,7 +215,7 @@ template <class T>
 T exp_max_mean(const std::vector<T>& rate) {
     const std::size_t n = rate.size();
     if (n > 20)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Fork"},
             "solver_mam_basic_mmap: the join synchronizes " + std::to_string(n) +
             " branches, and the reference's expected-maximum formula is an alternating sum over "
             "all 2^n subsets of them; that is not evaluable at this width");
@@ -242,7 +244,7 @@ Mmap<T> compress_arrival(const Mmap<T>& m) {
         return mmap_compress(m, MmapCompressMethod::MixtureOrder1);
     } else {
         (void)m;
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_mam_basic_mmap: the arrival superposition passed config.space_max and must be "
             "compressed, which fits an APH(2) and needs transcendental arithmetic");
     }
@@ -266,7 +268,7 @@ mva::MvaSolution<T> solver_mam_basic_mmap_inner(const qn::NetworkStruct<T>& L,
                                                 std::size_t* totiter) {
     if constexpr (!num_traits<T>::has_transcendental) {
         (void)L; (void)opt; (void)cfg; (void)lambda; (void)totiter;
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_mam_basic_mmap_inner: the departure-process fixed point stops on a tolerance, "
             "MMAP[K]/PH[K]/1 runs the ADDA doubling iteration and the ETAQA departure process "
             "needs transcendental arithmetic; rerun with --arith double or --arith real");
@@ -302,6 +304,7 @@ mva::MvaSolution<T> solver_mam_basic_mmap_inner(const qn::NetworkStruct<T>& L,
                 TN(i, r) = L.disabled[i][r] ? zero : L.rates(i, r);
 
     DepTable<T> DEP(I, std::vector<Map<T>>(K));
+    std::vector<bool> car_warned(M, false);  // one carried-phase warning per station
 
     auto sweep = [&](const std::vector<T>&,
                      std::size_t itnum) -> std::pair<std::vector<T>, std::vector<T>> {
@@ -372,7 +375,7 @@ mva::MvaSolution<T> solver_mam_basic_mmap_inner(const qn::NetworkStruct<T>& L,
             if (ARV[ind].order() == 0) continue;
             if (ARV[ind].order() > tcfg.space_max) ARV[ind] = compress_arrival(ARV[ind]);
 
-            bool finiteCapUsed = false;
+            bool finiteCapUsed = false, exactStation = false;
             std::vector<PhService<T>> sl;
             for (std::size_t r = 0; r < K; ++r) sl.push_back(ph.svc[i][r]);
 
@@ -447,7 +450,43 @@ mva::MvaSolution<T> solver_mam_basic_mmap_inner(const qn::NetworkStruct<T>& L,
                             std::fabs(num_traits<T>::to_double(
                                 map_acf(ph.PH[i][0], std::vector<unsigned>{1})[0])) >
                                 GlobalConstants::CoarseTol;
-                        if (corr) {
+                        // Correlated MAP services elsewhere: the exact MAP/MAP/c at one
+                        // class, else each class's phase carried, warned at c > 1.
+                        std::vector<bool> corrSvc(K, false);
+                        if (!corr)
+                            corrSvc = basic_detail::corr_service_classes(L, i, ph.PH[i], ph.known[i]);
+                        const bool anyCorr =
+                            std::find(corrSvc.begin(), corrSvc.end(), true) != corrSvc.end();
+                        if (K == 1 && anyCorr && std::isfinite(ns) && ns > 1.0) {
+                            try {
+                                Map<T> arv;
+                                arv.D0 = ARV[ind].D0;
+                                arv.D1 = ARV[ind].Dc[0];
+                                const Map<T> svcTrue = map_scale(
+                                    ph.PH[i][0],
+                                    T(map_mean(ph.PH[i][0]) * num_traits<T>::from_double(ns)));
+                                QN(i, 0) = qsys::qsys_mapmapc(arv, svcTrue,
+                                                              static_cast<unsigned>(std::llround(ns)),
+                                                              static_cast<std::size_t>(500),
+                                                              static_cast<std::size_t>(0))
+                                               .meanQueueLength;
+                                exactStation = true;
+                            } catch (const std::exception&) {
+                                exactStation = false;  // chain too large: carried surrogate below
+                            }
+                        }
+                        if (anyCorr && !exactStation && !car_warned[i]) {
+                            car_warned[i] = true;
+                            basic_detail::warn_carried(L, i, corrSvc);
+                        }
+                        if (exactStation) {
+                            // solved above
+                        } else if (anyCorr) {
+                            std::vector<Map<T>> svcK(ph.PH[i].begin(), ph.PH[i].begin() + K);
+                            const qsys::MmapMap1Result<T> cr =
+                                qsys::qsys_mmapmap1(ARV[ind], svcK, corrSvc);
+                            for (std::size_t r = 0; r < K; ++r) QN(i, r) = cr.meanQueueLength[r];
+                        } else if (corr) {
                             Map<T> arv;
                             arv.D0 = ARV[ind].D0;
                             arv.D1 = ARV[ind].Dc[0];
@@ -488,8 +527,8 @@ mva::MvaSolution<T> solver_mam_basic_mmap_inner(const qn::NetworkStruct<T>& L,
                 for (std::size_t r = 0; r < K; ++r) {
                     UN(i, r) = T(TN(i, r) * map_mean(ph.PH[i][r]));
                     // The jobs at the surrogate delay server the c-fold service
-                    // speedup removed.
-                    if (std::isfinite(ns))
+                    // speedup removed; an exact MAP/MAP/c station has no surrogate.
+                    if (std::isfinite(ns) && !exactStation)
                         QN(i, r) = T(QN(i, r) + TN(i, r) *
                                                     T(map_mean(ph.PH[i][r]) *
                                                       num_traits<T>::from_double(ns)) *
@@ -634,7 +673,7 @@ mva::MvaSolution<T> solver_mam_basic_mmap_closed(const qn::NetworkStruct<T>& L,
                                                  std::size_t* totiter) {
     if constexpr (!num_traits<T>::has_transcendental) {
         (void)L; (void)opt; (void)cfg; (void)totiter;
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_mam_basic_mmap_closed: the throughput bisection wraps the inner MMAP "
             "decomposition, which needs transcendental arithmetic; rerun with --arith double or "
             "--arith real");
@@ -651,7 +690,7 @@ mva::MvaSolution<T> solver_mam_basic_mmap_closed(const qn::NetworkStruct<T>& L,
     // class; otherwise a chain would be scaled to another class's population,
     // which is a wrong number with no symptom.
     if (C != K)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"MultiClass"},
             "solver_mam_basic_mmap_closed: the reference renormalizes chain c's queue lengths with "
             "the class-indexed sn.njobs(c), which is only correct when each chain holds exactly "
             "one class; this model has " +

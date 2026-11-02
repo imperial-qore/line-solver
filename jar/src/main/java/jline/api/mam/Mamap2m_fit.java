@@ -11,7 +11,6 @@ package jline.api.mam;
 import java.util.ArrayList;
 import java.util.List;
 
-import jline.util.Pair;
 import jline.util.matrix.Matrix;
 import jline.util.matrix.MatrixCell;
 
@@ -54,12 +53,7 @@ public final class Mamap2m_fit {
             return toArray(Maph2m_fit.maph2m_fit(M1, M2, M3, Pm, Bm));
         }
 
-        List<MatrixCell> maps = Amap2_fit_gamma.amap2_fitall_gamma(M1, M2, M3, GAMMA);
-        if (maps.isEmpty()) {
-            Pair<MatrixCell, List<MatrixCell>> fit = Amap2_fit_gamma.amap2_fit_gamma(M1, M2, M3, GAMMA);
-            maps = new ArrayList<MatrixCell>();
-            maps.add(fit.getLeft());
-        }
+        List<MatrixCell> maps = Amap2_fit_gamma.amap2_fit_gamma(M1, M2, M3, GAMMA).getRight();
 
         if (maps.size() == 1 && maps.get(0).get(0).getNumRows() == 1) {
             // the underlying process is Poisson: perturb just above the exponential
@@ -160,12 +154,7 @@ public final class Mamap2m_fit {
      */
     public static MatrixCell mamap2m_fit_gamma_fb(double M1, double M2, double M3, double GAMMA,
                                                   double[] P, double[] F, double[] B) {
-        List<MatrixCell> maps = Amap2_fit_gamma.amap2_fitall_gamma(M1, M2, M3, GAMMA);
-        if (maps.isEmpty()) {
-            Pair<MatrixCell, List<MatrixCell>> fit = Amap2_fit_gamma.amap2_fit_gamma(M1, M2, M3, GAMMA);
-            maps = new ArrayList<MatrixCell>();
-            maps.add(fit.getLeft());
-        }
+        List<MatrixCell> maps = Amap2_fit_gamma.amap2_fit_gamma(M1, M2, M3, GAMMA).getRight();
         if (maps.size() == 1 && maps.get(0).get(0).getNumRows() == 1) {
             Matrix[] poisson = markedPoisson(maps.get(0), P);
             MatrixCell out = new MatrixCell(poisson.length);

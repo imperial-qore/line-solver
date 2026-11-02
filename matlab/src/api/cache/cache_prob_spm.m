@@ -8,7 +8,7 @@
  % @brief Computes cache hit probabilities using saddle-point approximation
  %
  % @details
- % This function computes cache hit probability distribution using the
+ % Computes cache hit probability distribution using the
  % saddle-point method (SPM) for approximation.
  %
  % @par Syntax:

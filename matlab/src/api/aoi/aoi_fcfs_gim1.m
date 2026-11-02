@@ -55,7 +55,7 @@ rho = lambda / mu;
 
 % Check stability
 if rho >= 1
-    line_error(mfilename, 'System unstable: rho = 1/(E_Y*mu) = %.4f >= 1', rho);
+    line_error('LINE:numerical:Instability', mfilename, 'System unstable: rho = 1/(E_Y*mu) = %.4f >= 1', rho);
 end
 
 % Find sigma: unique root in (0,1) of Y*(mu - mu*sigma) = sigma
@@ -65,7 +65,11 @@ sigma_func = @(sig) Y_lst(mu - mu * sig) - sig;
 % Use fzero to find the root
 try
     sigma = fzero(sigma_func, [0.001, 0.999]);
-catch
+catch ME
+    % only fzero's own refusal (no sign change in the bracket) means "try the fixed point"
+    if ~startsWith(ME.identifier, 'MATLAB:fzero')
+        rethrow(ME);
+    end
     % Fallback: use fixed-point iteration
     sigma = 0.5;
     for iter = 1:100

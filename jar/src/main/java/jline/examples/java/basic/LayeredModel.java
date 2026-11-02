@@ -498,19 +498,6 @@ public class LayeredModel {
     }
 
     /**
-     * Layered network with a task whose servers switch off when idle.
-     * <p>
-     * Features:
-     * - 2 processors (P1 infinite, P2 with 4 servers)
-     * - SetupTask paying an activation delay and an idle keep-alive period
-     * - Setup time (activation penalty) and delay-off time (idle window)
-     * - Synchronous calls between the client and the setup-task layer
-     * - Serverless cold start / keep-alive is one instance of this pattern
-     *
-     * @return configured layered network with a setup task
-     * @throws Exception if model creation fails
-     */
-    /**
      * A processor whose servers are not interchangeable.
      *
      * <p>P1 declares three servers, but they are not a homogeneous pool: S1 is
@@ -571,6 +558,19 @@ public class LayeredModel {
         return model;
     }
 
+    /**
+     * Layered network with a task whose servers switch off when idle.
+     * <p>
+     * Features:
+     * - 2 processors (P1 infinite, P2 with 4 servers)
+     * - SetupTask paying an activation delay and an idle keep-alive period
+     * - Setup time (activation penalty) and delay-off time (idle window)
+     * - Synchronous calls between the client and the setup-task layer
+     * - Serverless cold start / keep-alive is one instance of this pattern
+     *
+     * @return configured layered network with a setup task
+     * @throws Exception if model creation fails
+     */
     public static LayeredNetwork lqn_setup() throws Exception {
 
         LayeredNetwork model = new LayeredNetwork("setup_example");
@@ -855,9 +855,9 @@ public class LayeredModel {
 
         Task T1 = new Task(model, "T1", 1, SchedStrategy.REF).on(P1);
         T1.setThinkTime(Immediate.getInstance());
-        Task T2 = new Task(model, "T2", 1, SchedStrategy.INF).on(P2);
+        Task T2 = new Task(model, "T2", Integer.MAX_VALUE, SchedStrategy.INF).on(P2);
         T2.setThinkTime(Immediate.getInstance());
-        Task T3 = new Task(model, "T3", 20, SchedStrategy.INF).on(P3);
+        Task T3 = new Task(model, "T3", Integer.MAX_VALUE, SchedStrategy.INF).on(P3);
         T3.setThinkTime(Exp.fitMean(10.0));
 
         Entry E1 = new Entry(model, "Entry").on(T1);
@@ -1031,21 +1031,6 @@ public class LayeredModel {
 
 
     /**
-     * Large enterprise layered network model (ofbizExample substitute).
-     * <p>
-     * Features:
-     * - 5 processors representing different system layers
-     * - Client layer with reference task (10 jobs) 
-     * - 3 service layers with FCFS tasks
-     * - Database layer with FCFS task
-     * - Serial activity precedence with synchronous calls
-     * - Representative of Apache OFBiz-style enterprise architecture
-     * - Each service layer makes database calls
-     *
-     * @return configured large layered network model
-     * @throws Exception if model creation fails
-     */
-    /**
      * A file holding the resource, as parseXML reads files only. A resource on the class path directory is used in
      * place (decoded, so a path with spaces resolves); one packed in jline.jar is copied to a temporary directory
      * under its own name, which parseXML also uses as the model name.
@@ -1071,6 +1056,21 @@ public class LayeredModel {
         return out;
     }
 
+    /**
+     * Large enterprise layered network model (ofbizExample substitute).
+     * <p>
+     * Features:
+     * - 5 processors representing different system layers
+     * - Client layer with reference task (10 jobs) 
+     * - 3 service layers with FCFS tasks
+     * - Database layer with FCFS task
+     * - Serial activity precedence with synchronous calls
+     * - Representative of Apache OFBiz-style enterprise architecture
+     * - Each service layer makes database calls
+     *
+     * @return configured large layered network model
+     * @throws Exception if model creation fails
+     */
     public static LayeredNetwork lqn_ofbiz() throws Exception {
         // Load from XML resource
         try {

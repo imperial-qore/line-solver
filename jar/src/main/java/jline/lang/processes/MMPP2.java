@@ -5,6 +5,7 @@
 
 package jline.lang.processes;
 
+import jline.io.ErrorId;
 import static jline.GlobalConstants.Inf;
 
 import jline.api.mam.*;
@@ -140,20 +141,14 @@ public class MMPP2 extends MarkovModulated implements Serializable {
             return 0.0;
         }
 
-        try {
-            // Use MAP CDF calculation since MMPP2 is a special case of MAP
-            Matrix pie = Map_pie.map_pie(D(0), D(1));
-            Matrix T = D(0);
-            Matrix Tt = Matrix.scaleMult(T, t);
-            Matrix expT = Maths.matrixExp(Tt);
-            Matrix ones = Matrix.ones(T.getNumRows(), 1);
-            Matrix result = pie.mult(expT).mult(ones);
-            return 1.0 - result.get(0, 0);
-        } catch (Exception e) {
-            // Fallback: exponential approximation using mean
-            double mean = getMean();
-            return 1.0 - Math.exp(-t / mean);
-        }
+        // Use MAP CDF calculation since MMPP2 is a special case of MAP
+        Matrix pie = Map_pie.map_pie(D(0), D(1));
+        Matrix T = D(0);
+        Matrix Tt = Matrix.scaleMult(T, t);
+        Matrix expT = Maths.matrixExp(Tt);
+        Matrix ones = Matrix.ones(T.getNumRows(), 1);
+        Matrix result = pie.mult(expT).mult(ones);
+        return 1.0 - result.get(0, 0);
     }
 
     /**
@@ -168,29 +163,23 @@ public class MMPP2 extends MarkovModulated implements Serializable {
             throw new IllegalArgumentException("LST parameter s must be non-negative");
         }
 
-        try {
-            Matrix pie = Map_pie.map_pie(D(0), D(1));
-            Matrix T = D(0);
-            Matrix D1 = D(1);
-            Matrix I = Matrix.eye(T.getNumRows());
+        Matrix pie = Map_pie.map_pie(D(0), D(1));
+        Matrix T = D(0);
+        Matrix D1 = D(1);
+        Matrix I = Matrix.eye(T.getNumRows());
 
-            // Compute (-T + s*I)^(-1)
-            Matrix negT = Matrix.scaleMult(T, -1.0);
-            Matrix sI = Matrix.scaleMult(I, s);
-            Matrix resolvent = negT.add(1.0, sI).inv();
+        // Compute (-T + s*I)^(-1)
+        Matrix negT = Matrix.scaleMult(T, -1.0);
+        Matrix sI = Matrix.scaleMult(I, s);
+        Matrix resolvent = negT.add(1.0, sI).inv();
 
-            // Compute exit rate vector: t = D1 * e (sum of D1 rows)
-            Matrix ones = Matrix.ones(D1.getNumCols(), 1);
-            Matrix t = D1.mult(ones);
+        // Compute exit rate vector: t = D1 * e (sum of D1 rows)
+        Matrix ones = Matrix.ones(D1.getNumCols(), 1);
+        Matrix t = D1.mult(ones);
 
-            // LST = alpha * resolvent * t
-            Matrix result = pie.mult(resolvent).mult(t);
-            return result.get(0, 0);
-        } catch (Exception e) {
-            // Fallback: exponential approximation
-            double mean = getMean();
-            return 1.0 / (1.0 + s * mean);
-        }
+        // LST = alpha * resolvent * t
+        Matrix result = pie.mult(resolvent).mult(t);
+        return result.get(0, 0);
     }
 
     public double evalMeanT(double t) {
@@ -312,7 +301,7 @@ public class MMPP2 extends MarkovModulated implements Serializable {
         if (Map_isfeasible.map_isfeasible(getProcess())) {
             return Map_sample.map_sample(D(0), D(1), n, random);
         } else {
-            line_error(mfilename(new Object() {
+            line_error(ErrorId.input("Model"), mfilename(new Object() {
             }), "This process is infeasible (negative rates).");
         }
         return null;
@@ -335,22 +324,16 @@ public class MMPP2 extends MarkovModulated implements Serializable {
             return 0.0;
         }
         
-        try {
-            // For MAP/MMPP2, PDF(t) = alpha * exp(T*t) * (-T) * e
-            Matrix pie = Map_pie.map_pie(D(0), D(1));
-            Matrix T = D(0);
-            Matrix Tt = Matrix.scaleMult(T, t);
-            Matrix expT = Maths.matrixExp(Tt);
-            Matrix negT = Matrix.scaleMult(T, -1.0);
-            Matrix ones = Matrix.ones(T.getNumRows(), 1);
-            
-            Matrix result = pie.mult(expT).mult(negT).mult(ones);
-            return result.get(0, 0);
-        } catch (Exception e) {
-            // Fallback: exponential approximation
-            double mean = getMean();
-            return (1.0 / mean) * Math.exp(-t / mean);
-        }
+        // For MAP/MMPP2, PDF(t) = alpha * exp(T*t) * (-T) * e
+        Matrix pie = Map_pie.map_pie(D(0), D(1));
+        Matrix T = D(0);
+        Matrix Tt = Matrix.scaleMult(T, t);
+        Matrix expT = Maths.matrixExp(Tt);
+        Matrix negT = Matrix.scaleMult(T, -1.0);
+        Matrix ones = Matrix.ones(T.getNumRows(), 1);
+        
+        Matrix result = pie.mult(expT).mult(negT).mult(ones);
+        return result.get(0, 0);
     }
 
     /**
@@ -365,16 +348,11 @@ public class MMPP2 extends MarkovModulated implements Serializable {
             return 0.0;
         }
         
-        try {
-            // For MMPP2, variance includes both the mean and additional correlation terms
-            double mean = evalMeanT(t);
-            double scv = getSCV();
-            double var = mean * (1.0 + scv * mean);
-            return var;
-        } catch (Exception e) {
-            // Fallback: Poisson approximation
-            return evalMeanT(t);
-        }
+        // For MMPP2, variance includes both the mean and additional correlation terms
+        double mean = evalMeanT(t);
+        double scv = getSCV();
+        double var = mean * (1.0 + scv * mean);
+        return var;
     }
 
 

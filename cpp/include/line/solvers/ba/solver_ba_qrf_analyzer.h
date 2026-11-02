@@ -109,7 +109,7 @@ mapqn::QrBasParams<T> qrf_bas_params(
         for (std::size_t i = 0; i < K.size(); ++i) Ktot += std::max(1, K[i]);
         const sn::QrfBlocking blk = sn::sn_to_qrf_blocking(L, Ktot);
         if (!blk.msg.empty())
-            throw UnsupportedError("solver_ba_qrf_analyzer: the '" + opt.method +
+            throw UnsupportedError(ErrorKind{"FiniteCapacity"}, "solver_ba_qrf_analyzer: the '" + opt.method +
                                    "' method cannot be applied to this model: " + blk.msg +
                                    " Supply options.config.qrf_params explicitly to override the "
                                    "derivation");
@@ -131,7 +131,7 @@ mapqn::QrBasParams<T> qrf_bas_params(
         // the reachable population in as stations[i].cap alone does not.
         const sn::QrfCapacity cap = sn::sn_to_qrf_capacity(L);
         if (!cap.msg.empty())
-            throw UnsupportedError("solver_ba_qrf_analyzer: the '" + opt.method +
+            throw UnsupportedError(ErrorKind{"FiniteCapacity"}, "solver_ba_qrf_analyzer: the '" + opt.method +
                                    "' method cannot be applied: " + cap.msg);
         F = cap.F;
     }
@@ -180,7 +180,7 @@ std::vector<T> qrf_lp_utilizations(const qn::NetworkStruct<T>& L, const BaOption
         if (F.empty()) {
             const sn::QrfCapacity cap = sn::sn_to_qrf_capacity(L);
             if (!cap.msg.empty())
-                throw UnsupportedError("solver_ba_qrf_analyzer: the 'qrf.rsrd' method cannot be "
+                throw UnsupportedError(ErrorKind{"FiniteCapacity"}, "solver_ba_qrf_analyzer: the 'qrf.rsrd' method cannot be "
                                        "applied: " + cap.msg);
             F = cap.F;
         }
@@ -201,7 +201,7 @@ std::vector<T> qrf_lp_utilizations(const qn::NetworkStruct<T>& L, const BaOption
         }
         const mapqn::QrRsrdResult<T> res = mapqn::mapqn_qr_bounds_rsrd(rp, 0, mapqn::MapqnSense::Max);
         if (!res.ok)
-            throw NumericError("solver_ba_qrf_analyzer: the 'qrf.rsrd' linear program did not "
+            throw NumericError(ErrorKind{"NonConvergence"}, "solver_ba_qrf_analyzer: the 'qrf.rsrd' linear program did not "
                                "solve (" + res.status + ")");
         return res.U;
     }
@@ -209,7 +209,7 @@ std::vector<T> qrf_lp_utilizations(const qn::NetworkStruct<T>& L, const BaOption
     const mapqn::QrBasParams<T> bp = qrf_bas_params(L, opt, MAPs, K, rt, N, false);
     const mapqn::QrBasResult<T> res = mapqn::mapqn_qr_bounds_bas(bp, 0, mapqn::MapqnSense::Max);
     if (!res.ok)
-        throw NumericError("solver_ba_qrf_analyzer: the 'qrf.bas' linear program did not solve (" +
+        throw NumericError(ErrorKind{"NonConvergence"}, "solver_ba_qrf_analyzer: the 'qrf.bas' linear program did not solve (" +
                            res.status + ")");
     return res.U;
 }
@@ -265,11 +265,11 @@ BaSolution<T> solver_ba_qrf_analyzer(const qn::NetworkStruct<T>& L, const BaOpti
                                "only");
     for (double n : L.njobs())
         if (std::isinf(n))
-            throw UnsupportedError("solver_ba_qrf_analyzer: QRF methods support closed networks "
+            throw UnsupportedError(ErrorKind{"OpenClass"}, "solver_ba_qrf_analyzer: QRF methods support closed networks "
                                    "only");
     const std::size_t N = static_cast<std::size_t>(L.nclosedjobs());
     if (N == 0)
-        throw UnsupportedError("solver_ba_qrf_analyzer: QRF methods support closed networks only");
+        throw UnsupportedError(ErrorKind{"OpenClass"}, "solver_ba_qrf_analyzer: QRF methods support closed networks only");
     // THE LOAD-DEPENDENT ARMS SERVE DELAY, MULTISERVER AND LOAD-DEPENDENT
     // STATIONS; THE REST STILL CANNOT. alpha(i,n) multiplies every rate out of
     // station i at population n, which IS the rate law of a delay (alpha = n),
@@ -287,13 +287,13 @@ BaSolution<T> solver_ba_qrf_analyzer(const qn::NetworkStruct<T>& L, const BaOpti
     const sn::QrfAlpha alpha_sn = sn::sn_to_qrf_alpha(L);
     const bool method_is_ld = (method == "qrf.mmi.ld" || method == "qrf.mmi.linear");
     if (alpha_sn.ld && !method_is_ld)
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"MultiServer"},
             "solver_ba_qrf_analyzer: the '" + method +
             "' method models every station as a single server: its transition rates carry no "
             "population index, so it has nowhere to put the rate of a delay, a multiserver or a "
             "load-dependent station. Use 'qrf.mmi.ld' or 'qrf.mmi.linear', which do");
     if (!alpha_sn.msg.empty())
-        throw UnsupportedError("solver_ba_qrf_analyzer: the '" + method +
+        throw UnsupportedError(ErrorKind{"FiniteCapacity"}, "solver_ba_qrf_analyzer: the '" + method +
                                "' method cannot be applied: " + alpha_sn.msg);
 
     // MAPs{i} = {D0, D1}; a station with no service process falls back to the
@@ -340,7 +340,7 @@ BaSolution<T> solver_ba_qrf_analyzer(const qn::NetworkStruct<T>& L, const BaOpti
     if (detail::is_qrf_lp_method(method)) {
         r.UN = detail::qrf_lp_utilizations(L, opt, MAPs, K_phases, rt, alpha, N);
     } else if constexpr (!num_traits<T>::has_transcendental) {
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_ba_qrf_analyzer: the QRF objective is the MEM entropy, the mutual "
             "information or the tree-reweighted free entropy, all of which take a log, and "
             "exact arithmetic has no representation for it; use the double or real backend");
@@ -371,7 +371,7 @@ BaSolution<T> solver_ba_qrf_analyzer(const qn::NetworkStruct<T>& L, const BaOpti
             r = mapqn::mapqn_qrf_bas_mem(
                 detail::qrf_bas_params(L, opt, MAPs, K_phases, rt, N, true));
         else
-            throw UnsupportedError("solver_ba_qrf_analyzer: unknown QRF method '" + method + "'");
+            throw UnsupportedError(ErrorKind{"Method"}, "solver_ba_qrf_analyzer: unknown QRF method '" + method + "'");
     }
 
     // cellsum(sn.visits): the visits summed over the chains, at station level

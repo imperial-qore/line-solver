@@ -76,6 +76,7 @@ public final class Ctmc_stochcomp {
                 SolverCTMC.StochCompResult itResult =
                         new SolverCTMC.StochCompResult(Sit, Q11, Q12, Q21, Q22, Tprod);
                 itResult.entry = Tit;
+                itResult.X = Tit;
                 return itResult;
             }
         }
@@ -110,6 +111,7 @@ public final class Ctmc_stochcomp {
         Matrix S = Q11.add(1.0, T);
         SolverCTMC.StochCompResult result = new SolverCTMC.StochCompResult(S, Q11, Q12, Q21, Q22, T);
         result.entry = entry;
+        result.X = entry;
         if (luOk) {
             result.denseLUSolver = luSolver;
         }

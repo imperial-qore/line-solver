@@ -28,7 +28,7 @@ function fcn = fluid_fixed_point_guard(ode_h, fpRate)
 %
 % THE CALLER MUST STILL PAD THE TAIL. Halting through an OutputFcn returns a
 % SHORT final time, which SOLVER_FLUID_ITERATION reads as the conservation guard
-% and turns into 'LINE:FluidNonHyperbolic'. LOCAL_SETTLE_TAIL re-tests the
+% and turns into 'LINE:numerical:FluidNonHyperbolic'. LOCAL_SETTLE_TAIL re-tests the
 % residual at the returned end state and, when it is settled, extends the
 % trajectory to the requested instants at that state -- so a settled window is
 % indistinguishable from one that ran to its endpoint, and only a genuine

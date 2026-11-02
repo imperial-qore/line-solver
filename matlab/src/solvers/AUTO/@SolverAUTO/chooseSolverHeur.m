@@ -22,7 +22,7 @@ switch class(self.model)
         solver = self.chooseSolverRanked([self.CANDIDATE_ENV_FLUID, ...
             self.CANDIDATE_ENV_MVA, self.CANDIDATE_ENV_NC]);
         if isempty(solver)
-            line_error(mfilename,'No Environment solver available');
+            line_error('LINE:unsupported:Structure', mfilename,'No Environment solver available');
         end
     otherwise
         solver = self.chooseAvgSolverHeur();
@@ -55,7 +55,7 @@ switch method
     case {'getEnsembleAvg', 'getEnsembleAvgTables', 'getSolver', 'setSolver', ...
             'getNumberOfModels', 'getIteration', 'get_state', 'set_state', ...
             'update_solver'}
-        line_error(mfilename,'Method %s is only available for LayeredNetwork models', method);
+        line_error('LINE:unsupported:Method', mfilename,'Method %s is only available for LayeredNetwork models', method);
     case {'getTranAvg'}
         order = [self.CANDIDATE_FLUID, self.CANDIDATE_LDES];
     case {'getCdfRespT','getCdfPassT','getPerctRespT'}

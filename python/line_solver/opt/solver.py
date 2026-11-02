@@ -16,6 +16,7 @@ Example:
 import time
 import numpy as np
 from typing import Dict, List, Any, Optional, Callable
+
 from scipy.optimize import differential_evolution
 
 from .variables import DecisionVariable
@@ -656,18 +657,46 @@ class LineOptSolver:
             'Util': res.utilizations,
         }
 
+        def system_coupling(kind, mkey):
+            """(system dict, ref name, d(system metric)/d(node metric)) pairs.
+
+            The system metrics are precomputed from the reference task, so a
+            perturbed node metric must be carried into them explicitly or a
+            system-level objective sees a zero gradient. With one reference
+            task the activity's visits per reference cycle are X_act/X_ref:
+            d(sysRespT)/d(RespT_act) = X_act/X_ref, d(sysTput)/d(Tput_act) =
+            X_ref/X_act. With several reference tasks the apportioning is not
+            identified from the aggregates, so no coupling is applied.
+            """
+            if kind not in ('RespT', 'Tput') or len(res.system_throughputs) != 1:
+                return []
+            x_act = res.throughputs.get(mkey, 0.0)
+            (ref, x_ref), = res.system_throughputs.items()
+            if x_act <= 0.0 or x_ref <= 0.0:
+                return []
+            if kind == 'RespT':
+                if ref not in res.system_response_times:
+                    return []
+                return [(res.system_response_times, ref, x_act / x_ref)]
+            return [(res.system_throughputs, ref, x_ref / x_act)]
+
         def scalar_metric_derivative(kind, mkey):
             """d(penalized scalar)/d(node metric[kind][mkey]) by central FD."""
             d = metric_dicts.get(kind)
             if d is None or mkey is None or mkey not in d:
                 return 0.0
+            coupled = [(sd, k, w, sd[k]) for sd, k, w in system_coupling(kind, mkey)]
             base = d[mkey]
-            d[mkey] = base + h
-            fp = scalar()
-            d[mkey] = base - h
-            fm = scalar()
+            fs = []
+            for sign in (1.0, -1.0):
+                d[mkey] = base + sign * h
+                for sd, k, w, sbase in coupled:
+                    sd[k] = sbase + sign * h * w
+                fs.append(scalar())
             d[mkey] = base
-            return (fp - fm) / (2.0 * h)
+            for sd, k, _, sbase in coupled:
+                sd[k] = sbase
+            return (fs[0] - fs[1]) / (2.0 * h)
 
         grad = np.zeros(len(x))
         for i, var in enumerate(variables):

@@ -5,6 +5,7 @@
  */
 package jline.api.mam.m3pp;
 
+import java.util.ArrayList;
 import java.util.List;
 
 import jline.util.matrix.Matrix;
@@ -27,11 +28,43 @@ public final class M3pp2m_interleave {
 
         int L = m3pps.size();
 
+        // a one-phase component is a marked Poisson flow (what m3pp2m_fitc returns when
+        // the flow is not overdispersed): it switches no level and fires at every level
+        boolean[] deg = new boolean[L];
+        boolean allDeg = true;
+        for (int i = 0; i < L; i++) {
+            deg[i] = m3pps.get(i).get(0).getNumRows() == 1;
+            allDeg = allDeg && deg[i];
+        }
+        if (allDeg) {
+            List<Matrix> marks = new ArrayList<Matrix>();
+            for (int i = 0; i < L; i++) {
+                for (int j = 2; j < m3pps.get(i).size(); j++) {
+                    marks.add(m3pps.get(i).get(j));
+                }
+            }
+            MatrixCell poisson = new MatrixCell(2 + marks.size());
+            double total = 0.0;
+            for (int c = 0; c < marks.size(); c++) {
+                poisson.set(2 + c, marks.get(c).copy());
+                total += marks.get(c).get(0, 0);
+            }
+            Matrix D1p = new Matrix(1, 1);
+            D1p.set(0, 0, total);
+            Matrix D0p = new Matrix(1, 1);
+            D0p.set(0, 0, -total);
+            poisson.set(0, D0p);
+            poisson.set(1, D1p);
+            return poisson;
+        }
+
         double[][] r = new double[2][L];
 
         // Compute r[0][i] for i = L down to 1
-        r[0][L - 1] = m3pps.get(L - 1).get(0).get(0, 1);
-        for (int i = L - 2; i >= 0; i--) {
+        for (int i = L - 1; i >= 0; i--) {
+            if (deg[i]) {
+                continue;
+            }
             r[0][i] = m3pps.get(i).get(0).get(0, 1);
             for (int j = i + 1; j < L; j++) {
                 r[0][i] -= r[0][j];
@@ -39,8 +72,10 @@ public final class M3pp2m_interleave {
         }
 
         // Compute r[1][i] for i = 1 to L
-        r[1][0] = m3pps.get(0).get(0).get(1, 0);
-        for (int i = 1; i < L; i++) {
+        for (int i = 0; i < L; i++) {
+            if (deg[i]) {
+                continue;
+            }
             r[1][i] = m3pps.get(i).get(0).get(1, 0);
             for (int j = 0; j < i; j++) {
                 r[1][i] -= r[1][j];
@@ -80,7 +115,7 @@ public final class M3pp2m_interleave {
                 Matrix Dic = new Matrix(n, n);
 
                 for (int h = 0; h < n; h++) {
-                    if (h <= i) {
+                    if (h <= i || deg[i]) {
                         Dic.set(h, h, currentM3pp.get(2 + j).get(0, 0));
                     } else {
                         Dic.set(h, h, currentM3pp.get(2 + j).get(1, 1));

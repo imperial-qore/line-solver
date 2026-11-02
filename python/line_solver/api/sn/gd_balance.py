@@ -28,7 +28,8 @@ def sn_gd_balance(phi, cutoffs):
 
     Args:
         phi: the scaling callable
-        cutoffs: scalar (same bound at every station) or (nstations,) vector
+        cutoffs: (nstations,) vector, one bound per station; its length fixes the
+            number of stations, so a scalar is refused
 
     Returns:
         (worst relative violation, the state attaining it)

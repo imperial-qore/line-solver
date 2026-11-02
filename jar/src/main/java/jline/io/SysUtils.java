@@ -44,22 +44,23 @@ public final class SysUtils {
                         return Paths.get(path).getParent().getParent().getParent().toString();
                     }
                 }
-            } catch (Exception e2) {
-                // fall through
+            } catch (java.nio.file.InvalidPathException | NullPointerException e2) {
+                // best-effort probe: an unparseable path, or getParent() of a too-short one, falls to the next probe
             }
             try {
                 String userDir = System.getProperty("user.dir");
                 if (userDir != null) return userDir;
-            } catch (Exception e3) {
-                // fall through
+            } catch (SecurityException e3) {
+                // user.dir not readable under this security manager; try the next probe
             }
             try {
                 ClassLoader loader = Thread.currentThread().getContextClassLoader();
                 if (loader == null) loader = ClassLoader.getSystemClassLoader();
                 java.net.URL resource = loader.getResource("");
                 if (resource != null) return Paths.get(resource.toURI()).toString();
-            } catch (Exception e4) {
-                // fall through
+            } catch (java.net.URISyntaxException | IllegalArgumentException
+                     | java.nio.file.FileSystemNotFoundException | SecurityException e4) {
+                // classpath root is not a file URI (e.g. inside a jar); fall back to user.dir below
             }
             String userDir = System.getProperty("user.dir");
             return (userDir != null) ? userDir : System.getProperty("java.io.tmpdir");
@@ -446,8 +447,8 @@ public final class SysUtils {
                     } finally {
                         reader.close();
                     }
-                } catch (Exception e) {
-                    // ignore
+                } catch (IOException e) {
+                    // the pipe closes under us when a timed-out process is killed; the partial output stands
                 }
             }
         });
@@ -463,8 +464,8 @@ public final class SysUtils {
                     } finally {
                         reader.close();
                     }
-                } catch (Exception e) {
-                    // ignore
+                } catch (IOException e) {
+                    // the pipe closes under us when a timed-out process is killed; the partial output stands
                 }
             }
         });
@@ -487,11 +488,16 @@ public final class SysUtils {
 
         if (!completed) {
             process.destroyForcibly();
-            try { process.getInputStream().close(); } catch (Exception e) { }
-            try { process.getErrorStream().close(); } catch (Exception e) { }
-            try { process.waitFor(5, TimeUnit.SECONDS); } catch (Exception e) { }
-            try { stdoutThread.join(1000); } catch (Exception e) { }
-            try { stderrThread.join(1000); } catch (Exception e) { }
+            // cleanup of a killed process: a close failure or an interrupt cannot change the TIMEOUT answer
+            try { process.getInputStream().close(); } catch (IOException e) { /* already-dead pipe */ }
+            try { process.getErrorStream().close(); } catch (IOException e) { /* already-dead pipe */ }
+            try {
+                process.waitFor(5, TimeUnit.SECONDS);
+                stdoutThread.join(1000);
+                stderrThread.join(1000);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
             return "TIMEOUT: Command exceeded " + timeoutSeconds + "s limit";
         }
 

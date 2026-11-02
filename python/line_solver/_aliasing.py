@@ -14,6 +14,7 @@ feature-probing code. The fallback fires only when normal lookup fails, so it
 never interferes with copy/pickle or genuine AttributeError for typos.
 """
 
+from functools import lru_cache as _lru_cache
 import re as _re
 
 _CAMEL_RE = _re.compile(r'(?<!^)(?<=[a-z0-9])([A-Z])')
@@ -26,6 +27,7 @@ _SPECIAL_TOKENS = {
     'respt': 'RespT', 'residt': 'ResidT', 'waitt': 'WaitT', 'passt': 'PassT',
     'qlen': 'QLen', 'sjrnt': 'SjrnT', 'arvr': 'ArvR',
     'pdf': 'PDF', 'pmf': 'PMF', 'lst': 'LST',
+    'aoi': 'AoI', 'ctmc': 'CTMC', 'dtmc': 'DTMC',
 }
 
 
@@ -45,6 +47,7 @@ def camel_to_snake(name):
     return _CAMEL_RE.sub(r'_\1', name).lower()
 
 
+@_lru_cache(maxsize=1024)
 def alias_candidates(name):
     """Alternative spellings under which a missing attribute may exist."""
     cands = []
@@ -90,10 +93,19 @@ def alias_getattr(self, name):
         raise AttributeError(name)
     cls = type(self)
     inst = object.__getattribute__(self, '__dict__')
+    camel = snake_to_camel(name) if '_' in name else name
+    # A setter spelling must resolve to a method: mapped onto a data attribute (set_name -> name) it handed back the
+    # VALUE, and the call failed with "'str' object is not callable" instead of naming the missing setter.
+    setter = camel.startswith('set') and len(camel) > 3 and camel[3].isupper()
     for cand in alias_candidates(name):
         if cand in inst:
+            if setter and not callable(inst[cand]):
+                continue
             return inst[cand]
         if getattr(cls, cand, None) is not None:
-            return getattr(self, cand)
+            value = getattr(self, cand)
+            if setter and not callable(value):
+                continue
+            return value
     raise AttributeError(
         "'%s' object has no attribute '%s'" % (type(self).__name__, name))

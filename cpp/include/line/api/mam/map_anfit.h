@@ -118,7 +118,7 @@ std::vector<double> phi_ladder(double beta, double n, std::size_t ds, std::size_
         for (std::size_t i = 1; i <= d; ++i) out[i] = phi[i];
         return out;
     }
-    throw NumericError("map_anfit: the phi ladder did not terminate");
+    throw NumericError(ErrorKind{"NonConvergence"}, "map_anfit: the phi ladder did not terminate");
 }
 
 }  // namespace anfitdetail
@@ -167,7 +167,7 @@ MapAnfitResult<T> map_anfit(const T& ls, const T& rho, const T& H, double n, std
         phisum += phi[i];
     }
     if (!(S > 0.0))
-        throw NumericError(
+        throw NumericError(ErrorKind{"Degenerate"},
             "map_anfit: the ladder carries no variance at this (rho, H, n); the construction has "
             "no interrupted-Poisson superposition for these targets");
     const double eta = std::sqrt(4.0 * rhod * lsd) / std::sqrt(S);
@@ -249,7 +249,7 @@ MapAnfitResult<T> map_anfit_lsq(const T& ls, const T& rho, const T& H, double n,
         acc.D1 = Matrix<T>(1, 1, base.poisson_rate);
         for (std::size_t i = 0; i < d; ++i) {
             const double ri = num_traits<T>::to_double(r[i]);
-            if (!(ri > 0.0)) throw NumericError("map_anfit_lsq: a ratio left the feasible region");
+            if (!(ri > 0.0)) throw NumericError(ErrorKind{"Infeasible"}, "map_anfit_lsq: a ratio left the feasible region");
             Map<T> m;
             m.D0 = Matrix<T>(2, 2, zero);
             m.D1 = Matrix<T>(2, 2, zero);

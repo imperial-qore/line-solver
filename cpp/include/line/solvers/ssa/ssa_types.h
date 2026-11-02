@@ -23,6 +23,8 @@
  * assert.
  */
 
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -84,8 +86,14 @@ struct SsaOptions {
      * derived struct is unreachable from a caller and kept its default however
      * the request was spelled -- which is what made `--warmupfrac` a knob the
      * C++ CLI could not offer at all.
+     *
+     * NEGATIVE = UNSET, the sentinel `SolverOptions::warmupfrac` and line-cli's
+     * `--warmupfrac` already use. `solver_ssa` resolves it once through
+     * `ssa_resolve_warmupfrac` (0.2 on a steady-state run of a model with an open
+     * class, else 0); an engine reached directly reads an unset value as 0, so a
+     * sample path keeps its initial transient.
      */
-    double warmupfrac = 0.0;
+    double warmupfrac = -1.0;
     /**
      * `options.config.state_space_gen` of `solver_ssa_analyzer_nrm.m`: which of
      * the two NRM engines runs. `none` and `default` take the plain engine,
@@ -95,7 +103,45 @@ struct SsaOptions {
      * which is what makes them testable against each other.
      */
     std::string state_space_gen = "default";
+    /**
+     * `options.cutoff`: the bound on an open class's jobs at a station, which
+     * the serial and replicated engines resolve as SolverCTMC does (< 0 = the
+     * reference's automatic value). On the base for the reason `warmupfrac` is:
+     * on `SsaSerialOptions` no caller could set it, so an open model was always
+     * truncated at the default 10, which lost a retrial orbit's jobs at the
+     * boundary and read a throughput of 0.744 where the exact one is 0.8.
+     */
+    double cutoff = -1.0;
 };
+
+/**
+ * `ssa_warmupfrac.m`: the effective warmup (initial-transient) discard fraction.
+ *
+ * An explicit value (>= 0, 0 included) is honoured, clamped to [0, 0.99]. When it
+ * is unset (negative) the rule is the same in all four codebases: a STEADY-STATE
+ * run (`steady`, i.e. an infinite timespan end) of a model with at least one OPEN
+ * class drops the first 20% of its samples, the LDES default, and any other run
+ * drops none. An open model starts EMPTY, far from its stationary load, and on a
+ * heavily loaded queue that empty start biased QN low by several percent at the
+ * default sample budget; a closed model starts at a feasible state of its fixed
+ * population, whose transient is short against the run. A transient run and a
+ * sample path keep every sample, since the initial transient is what they ask for.
+ * `Struct` is any network struct with `has_open_classes()`.
+ */
+template <class Struct>
+inline double ssa_resolve_warmupfrac(const Struct& sn, double warmupfrac, bool steady = true) {
+    if (warmupfrac >= 0.0) return std::max(0.0, std::min(0.99, warmupfrac));
+    return (steady && sn.has_open_classes()) ? 0.2 : 0.0;
+}
+
+/**
+ * Firings whose tallies an engine discards: floor(warmupfrac * samples), with an
+ * unset (negative) fraction read as 0 by an engine reached without `solver_ssa`.
+ */
+inline std::size_t ssa_warmup_firings(double warmupfrac, std::size_t samples) {
+    const double wf = std::max(0.0, std::min(0.99, warmupfrac));
+    return static_cast<std::size_t>(std::floor(wf * static_cast<double>(samples)));
+}
 
 /** What the analyzer returns, in the same shape as the MVA and fluid results. */
 struct SsaSolution {
@@ -126,7 +172,7 @@ struct SsaCacheRatio {
      *
      * `hitprob` carries the TRUE hits alone once this is filled: the three shares
      * partition every read, hit + delayed + miss = 1, which is the convention NC
-     * and LDES report and what makes `ArvR = arvr*(missprob + delayedprob)`.
+     * and LDES report, so DelayedHitRate = arvr*delayedprob in the cache table.
      */
     std::vector<double> delayedprob;
     /**

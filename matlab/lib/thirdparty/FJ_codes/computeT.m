@@ -3,7 +3,7 @@ function [ T, S, A_jump, S_Arr, sum_Ajump ] = computeT(arrival, services, servic
 % The function calculates T matrix of Equation (2) using both methods in
 % Section 5.1: the Sylvester-equation approach (Sylv) and
 % 5.2: A Riccati-equation approach (NARE): (default: 'NARE')
-%   'Sylves' : solves a Sylvester matrix equation at each step
+%   'Sylvester' : solves a Sylvester matrix equation at each step
 %                          using a Hessenberg algorithm
 %   'NARE  ' : solves the Sylvester matrix equation by defining
 %            a non-symmetric algebraic Riccati equation (NARE)
@@ -31,7 +31,7 @@ d0 = size(arrival.lambda0,1);
 S_Arr = kron(S,eye(d0));
 A_jump_Arr = kron(A_jump,speye(d0));
 
-if  (strfind(T_Mode,'Sylvest')>0)
+if contains(T_Mode,'Sylvest','IgnoreCase',true)
     % The Sylvester-equation approach (Sylv)
     tic
     ms = size(S,1);
@@ -49,13 +49,15 @@ if  (strfind(T_Mode,'Sylvest')>0)
     end
     T = Tnew;
     res_norm=norm(T*L+L*kron(eye(ms),arrival.lambda0)+eye(m),inf);
-    fprintf('Final Residual Error for T matrix: %d\n',res_norm);
-    time_Sylv = toc
+    time_Sylv = toc; % LINE: diagnostics printed only at VerboseLevel.DEBUG
+    if GlobalConstants.Verbose == VerboseLevel.DEBUG
+        fprintf('Final Residual Error for T matrix: %d (%.3fs)\n',res_norm,time_Sylv);
+    end
 else % default
     % NARE
     tic
     T = computeT_NARE(arrival.lambda0, arrival.lambda1, S_Arr, A_jump);
-    time_NARE= toc
+    time_NARE= toc; %#ok<NASGU> LINE: no longer echoed
 end
 
 sum_Ajump = sum(A_jump_Arr,2);

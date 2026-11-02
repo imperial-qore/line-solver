@@ -53,19 +53,111 @@ def pfqn_cftp(L: np.ndarray, N: int, S: np.ndarray = None,
     logfac = _precompute_logfac(L, S, K, M)
     logL = np.log(L)
 
-    X = np.zeros((nsamples, M), dtype=int)
-    T = np.zeros(nsamples, dtype=int)
-
-    for smp in range(nsamples):
-        if method.lower() == 'cftp':
-            X[smp, :], T[smp] = _draw_cftp(logL, logfac, K, M)
-        elif method.lower() == 'approx':
-            X[smp, :], T[smp] = _draw_approx(logL, logfac, K, M)
-        else:
-            raise ValueError(f"pfqn_cftp: unknown method '{method}'")
+    # every draw advances in lockstep, vectorized across samples; each keeps its own
+    # randomness, so the per-sample law is that of the scalar sampler
+    tables = _SplitTables(logL, logfac)
+    if method.lower() == 'cftp':
+        X, T = _draw_cftp_batch(tables, K, M, nsamples)
+    elif method.lower() == 'approx':
+        X, T = _draw_approx_batch(tables, K, M, nsamples)
+    else:
+        raise ValueError(f"pfqn_cftp: unknown method '{method}'")
 
     Q = np.mean(X, axis=0)
     return Q, X, T
+
+
+class _SplitTables:
+    """Lazily cached inverse-CDF tables of the pairwise split g^k_{ij}."""
+
+    def __init__(self, logL, logfac):
+        self.logL = logL
+        self.logfac = logfac
+        self.cache = {}
+
+    def cdf(self, i, j, k):
+        key = (i, j, k)
+        c = self.cache.get(key)
+        if c is None:
+            s = np.arange(k + 1)
+            lw = (s * self.logL[i] - self.logfac[i, s]) + ((k - s) * self.logL[j] - self.logfac[j, k - s])
+            w = np.exp(lw - np.max(lw))
+            c = np.cumsum(w)
+            c = c / c[-1]
+            self.cache[key] = c
+        return c
+
+    def split(self, i, j, k, lam):
+        """Inverse-CDF split, smallest l with lam <= g^k_{ij}(l), over equal-length arrays."""
+        out = np.empty(len(k), dtype=int)
+        M = self.logL.size
+        K1 = self.logfac.shape[1]
+        codes = (np.asarray(i) * M + np.asarray(j)) * K1 + np.asarray(k)
+        uniq, inv = np.unique(codes, return_inverse=True)
+        for g, code in enumerate(uniq):
+            sel = inv == g
+            kk = int(code % K1)
+            ii, jj = divmod(int(code // K1), M)
+            out[sel] = np.minimum(np.searchsorted(self.cdf(ii, jj, kk), lam[sel]), kk)
+        return out
+
+
+def _monotone_update_batch(x, u, tables, M):
+    """One uniform per row encodes the adjacent pair and its split: x is (n, M), u is (n,)."""
+    lam = 1 + u * (M - 1)
+    jj = np.minimum(np.floor(lam).astype(int), M - 1)
+    Lambda = lam - jj
+    p = jj - 1
+    rows = np.arange(x.shape[0])
+    k = x[rows, p] + x[rows, p + 1]
+    l = tables.split(p, p + 1, k, Lambda)
+    x[rows, p] = l
+    x[rows, p + 1] = k - l
+    return x
+
+
+def _draw_cftp_batch(tables, K, M, nsamples):
+    """nsamples exact draws by monotone CFTP, doubling the horizon together."""
+    X = np.zeros((nsamples, M), dtype=int)
+    T = np.zeros(nsamples, dtype=int)
+    active = np.arange(nsamples)
+    u = np.zeros((nsamples, 0))
+    Tback = 1
+    while active.size:
+        old = u.shape[1]
+        # prepend randomness for the newly exposed older steps, per active draw
+        u = np.concatenate([np.random.rand(active.size, Tback - old), u], axis=1)
+        xU = np.zeros((active.size, M), dtype=int)
+        xU[:, 0] = K
+        xL = np.zeros((active.size, M), dtype=int)
+        xL[:, -1] = K
+        for t in range(Tback):
+            xU = _monotone_update_batch(xU, u[:, t], tables, M)
+            xL = _monotone_update_batch(xL, u[:, t], tables, M)
+        done = np.all(xU == xL, axis=1)
+        X[active[done]] = xU[done]
+        T[active[done]] = Tback
+        active = active[~done]
+        u = u[~done]
+        Tback *= 2
+    return X, T
+
+
+def _draw_approx_batch(tables, K, M, nsamples, eps=1e-2):
+    """nsamples draws of the rapidly-mixing approximate sampler M_A."""
+    steps = int(np.ceil(M * (M - 1) / 2 * np.log(K / eps)))
+    x = np.zeros((nsamples, M), dtype=int)
+    x[:, 0] = K
+    rows = np.arange(nsamples)
+    for _ in range(steps):
+        # a uniformly random unordered pair, ordered uniformly: i != j
+        i = np.random.randint(0, M, nsamples)
+        j = (i + np.random.randint(1, M, nsamples)) % M
+        k = x[rows, i] + x[rows, j]
+        l = tables.split(i, j, k, np.random.rand(nsamples))
+        x[rows, i] = l
+        x[rows, j] = k - l
+    return x, np.full(nsamples, steps, dtype=int)
 
 
 def _precompute_logfac(L: np.ndarray, S: np.ndarray, K: int, M: int) -> np.ndarray:
@@ -81,80 +173,3 @@ def _precompute_logfac(L: np.ndarray, S: np.ndarray, K: int, M: int) -> np.ndarr
             acc += np.log(min(m, S[i]))
             logfac[i, m] = acc
     return logfac
-
-
-def _draw_cftp(logL: np.ndarray, logfac: np.ndarray, K: int, M: int) -> Tuple[np.ndarray, int]:
-    """One exact draw via monotone CFTP."""
-    u = np.array([], dtype=float)
-    Tback = 1
-
-    while True:
-        old = len(u)
-        # Prepend randomness for newly exposed older steps T .. 2T-1
-        new_u = np.random.rand(Tback - old)
-        u = np.concatenate([new_u, u])
-
-        xU = np.zeros(M, dtype=int)
-        xU[0] = K
-        xL = np.zeros(M, dtype=int)
-        xL[-1] = K
-
-        for t in range(Tback - 1, -1, -1):
-            xU = _monotone_update(xU, u[Tback - 1 - t], logL, logfac, M)
-            xL = _monotone_update(xL, u[Tback - 1 - t], logL, logfac, M)
-
-        if np.array_equal(xU, xL):
-            return xU, Tback
-
-        Tback *= 2
-
-
-def _draw_approx(logL: np.ndarray, logfac: np.ndarray, K: int, M: int,
-                 eps: float = 1e-2) -> Tuple[np.ndarray, int]:
-    """Approximate rapidly-mixing sampler M_A."""
-    steps = int(np.ceil(M * (M - 1) / 2 * np.log(K / eps)))
-    x = np.zeros(M, dtype=int)
-    x[0] = K
-
-    for _ in range(steps):
-        p = np.random.choice(M, 2, replace=False)
-        i, j = p[0], p[1]
-        k = x[i] + x[j]
-        l = _split_index(logL, logfac, i, j, k, np.random.rand())
-        x[i] = l
-        x[j] = k - l
-
-    return x, steps
-
-
-def _monotone_update(x: np.ndarray, u: float, logL: np.ndarray,
-                     logfac: np.ndarray, M: int) -> np.ndarray:
-    """Single uniform u in [0,1) encodes pair index and split Lambda."""
-    lam = 1 + u * (M - 1)          # in [1, M)
-    jj = int(np.floor(lam))        # 1-based pair index (jj, jj+1), 1 <= jj <= M-1
-    if jj > M - 1:
-        jj = M - 1
-    Lambda = lam - jj              # fractional part in [0, 1)
-    p = jj - 1                     # 0-based left station of the adjacent pair
-    k = x[p] + x[p + 1]
-    l = _split_index(logL, logfac, p, p + 1, k, Lambda)
-    x[p] = l
-    x[p + 1] = k - l
-    return x
-
-
-def _split_index(logL: np.ndarray, logfac: np.ndarray, i: int, j: int,
-                 k: int, Lambda: float) -> int:
-    """Inverse-CDF split: smallest l with Lambda <= g^k_{ij}(l)."""
-    s = np.arange(k + 1)
-    lw = (s * logL[i] - logfac[i, s]) + ((k - s) * logL[j] - logfac[j, k - s])
-    lw = lw - np.max(lw)
-    w = np.exp(lw)
-    cdf = np.cumsum(w)
-    cdf = cdf / cdf[-1]
-
-    l = np.searchsorted(cdf, Lambda)
-    if l > k:
-        l = k
-
-    return l

@@ -141,21 +141,115 @@ public final class Pfqn_kt {
             return out;
         }
 
-        Ret.pfqnAMVA XQ = (Ntot <= 4.0)
-                ? Pfqn_bs.pfqn_bs(Llocal, Nlocal, Zlocal)
-                : Pfqn_aql.pfqn_aql(Llocal, Nlocal, Zlocal);
-        Matrix Xmat = XQ.X;
-
-        // Solve the saddle-point equations by damped Newton, starting from X:
+        // Solve the saddle-point equations by damped Newton:
         //   g_r(u) = u_r*(Z_r + sum_k L_kr/(1-U_k)) - N_r = 0
-        double[] u = new double[R];
+        // The start is closed form (pfqn_kt.m) and pfqn_bs/pfqn_aql are consulted
+        // lazily, only if that fails; both land on the same saddle when they converge.
         double[] Zc = new double[R];
         double[] Nc = new double[R];
+        double[] u0 = new double[R];
         for (int r = 0; r < R; r++) {
-            u[r] = Xmat.get(0, r);
             Zc[r] = Zlocal.get(0, r);
             Nc[r] = Nlocal.get(0, r);
+            double colSum = 0.0;
+            for (int k = 0; k < M; k++) {
+                colSum += Llocal.get(k, r);
+            }
+            u0[r] = 0.5 * Nc[r] / FastMath.max(colSum, Math.ulp(1.0));
         }
+        double[] us = ktNewton(Llocal, Zc, Nc, u0, Ntot);
+        if (us == null) {
+            Ret.pfqnAMVA XQ = (Ntot <= 4.0)
+                    ? Pfqn_bs.pfqn_bs(Llocal, Nlocal, Zlocal)
+                    : Pfqn_aql.pfqn_aql(Llocal, Nlocal, Zlocal);
+            double[] uX = new double[R];
+            for (int r = 0; r < R; r++) {
+                uX[r] = XQ.X.get(0, r);
+            }
+            us = ktNewton(Llocal, Zc, Nc, uX, Ntot);
+            if (us == null) {
+                us = uX; // fallback: AQL/BS throughput (stationarity limits the damage)
+            }
+        }
+        // X and Q come from the saddle rather than from the approximate MVA solve:
+        // u* is the asymptotic MVA fixed point, so X_r = u*_r and Q_kr = u*_r L_kr/(1-U_k).
+        Matrix Xsaddle = new Matrix(1, R);
+        for (int r = 0; r < R; r++) {
+            Xsaddle.set(0, r, us[r]);
+        }
+        Matrix Qsaddle = new Matrix(M, R);
+        for (int k = 0; k < M; k++) {
+            double uk = 0.0;
+            for (int r = 0; r < R; r++) {
+                uk += Llocal.get(k, r) * us[r];
+            }
+            double den = FastMath.max(GlobalConstants.FineTol, 1.0 - uk);
+            for (int r = 0; r < R; r++) {
+                Qsaddle.set(k, r, Llocal.get(k, r) * us[r] / den);
+            }
+        }
+        // Assemble the expansion at us
+        double[] Uk = new double[M];
+        double[] Dus = new double[M];
+        for (int k = 0; k < M; k++) {
+            double uk = 0.0;
+            for (int r = 0; r < R; r++) {
+                uk += Llocal.get(k, r) * us[r];
+            }
+            Uk[k] = uk;
+            Dus[k] = 1.0 / FastMath.max(GlobalConstants.FineTol, 1.0 - uk);
+        }
+        // H = diag(Nc./us.^2) + L'*((D.^2).*L)
+        Matrix H = new Matrix(R, R);
+        for (int r = 0; r < R; r++) {
+            for (int s = 0; s < R; s++) {
+                double A = 0.0;
+                for (int k = 0; k < M; k++) {
+                    A += Llocal.get(k, r) * (Dus[k] * Dus[k]) * Llocal.get(k, s);
+                }
+                double val = A;
+                if (r == s) {
+                    val += Nc[r] / (us[r] * us[r]);
+                }
+                H.set(r, s, val);
+            }
+        }
+        // F = Zc'*us - sum(log(max(FineTol,1-Uk))) - Nc'*log(us)
+        double F = 0.0;
+        for (int r = 0; r < R; r++) {
+            F += Zc[r] * us[r];
+        }
+        for (int k = 0; k < M; k++) {
+            F -= FastMath.log(FastMath.max(GlobalConstants.FineTol, 1.0 - Uk[k]));
+        }
+        for (int r = 0; r < R; r++) {
+            F -= Nc[r] * FastMath.log(us[r]);
+        }
+        double sumLogUs = 0.0;
+        for (int r = 0; r < R; r++) {
+            sumLogUs += FastMath.log(us[r]);
+        }
+        double lG = F - sumLogUs - (R / 2.0) * FastMath.log(2.0 * FastMath.PI)
+                - 0.5 * logDet(H) + slcDemandFactor;
+
+        out.lG = lG;
+        out.G = FastMath.exp(lG);
+        // 3rd/4th outputs: saddle-point throughput and queue lengths, as in
+        // MATLAB [G,lG,X,Q]=pfqn_kt.
+        out.X = Xsaddle;
+        out.Q = Qsaddle;
+        return out;
+    }
+
+    /**
+     * Damped Newton on the saddle-point equations, from the start u0. Returns the
+     * solution only if it converged and the residual also passes the outer 1e-8
+     * check, otherwise null, so a start that stalls is reported rather than used.
+     */
+    private static double[] ktNewton(Matrix Llocal, double[] Zc, double[] Nc, double[] u0, double Ntot) {
+        int M = Llocal.getNumRows();
+        int R = Llocal.getNumCols();
+        double[] u = u0.clone();
         double maxUk = Double.NEGATIVE_INFINITY;
         for (int k = 0; k < M; k++) {
             double uk = 0.0;
@@ -264,8 +358,6 @@ public final class Pfqn_kt {
                 u[r] += alpha * du[r];
             }
         }
-        // Choose the evaluation point: the exact saddle if Newton converged,
-        // otherwise the AQL/BS throughput (stationarity limits the damage).
         double[] Dfin = new double[M];
         for (int k = 0; k < M; k++) {
             double uk = 0.0;
@@ -284,67 +376,10 @@ public final class Pfqn_kt {
             resnorm += gr * gr;
         }
         resnorm = FastMath.sqrt(resnorm);
-        double[] us = new double[R];
         if (converged && resnorm <= 1e-8 * Ntot) {
-            for (int r = 0; r < R; r++) {
-                us[r] = u[r];
-            }
-        } else {
-            for (int r = 0; r < R; r++) {
-                us[r] = Xmat.get(0, r);
-            }
+            return u;
         }
-        // Assemble the expansion at us
-        double[] Uk = new double[M];
-        double[] Dus = new double[M];
-        for (int k = 0; k < M; k++) {
-            double uk = 0.0;
-            for (int r = 0; r < R; r++) {
-                uk += Llocal.get(k, r) * us[r];
-            }
-            Uk[k] = uk;
-            Dus[k] = 1.0 / FastMath.max(GlobalConstants.FineTol, 1.0 - uk);
-        }
-        // H = diag(Nc./us.^2) + L'*((D.^2).*L)
-        Matrix H = new Matrix(R, R);
-        for (int r = 0; r < R; r++) {
-            for (int s = 0; s < R; s++) {
-                double A = 0.0;
-                for (int k = 0; k < M; k++) {
-                    A += Llocal.get(k, r) * (Dus[k] * Dus[k]) * Llocal.get(k, s);
-                }
-                double val = A;
-                if (r == s) {
-                    val += Nc[r] / (us[r] * us[r]);
-                }
-                H.set(r, s, val);
-            }
-        }
-        // F = Zc'*us - sum(log(max(FineTol,1-Uk))) - Nc'*log(us)
-        double F = 0.0;
-        for (int r = 0; r < R; r++) {
-            F += Zc[r] * us[r];
-        }
-        for (int k = 0; k < M; k++) {
-            F -= FastMath.log(FastMath.max(GlobalConstants.FineTol, 1.0 - Uk[k]));
-        }
-        for (int r = 0; r < R; r++) {
-            F -= Nc[r] * FastMath.log(us[r]);
-        }
-        double sumLogUs = 0.0;
-        for (int r = 0; r < R; r++) {
-            sumLogUs += FastMath.log(us[r]);
-        }
-        double lG = F - sumLogUs - (R / 2.0) * FastMath.log(2.0 * FastMath.PI)
-                - 0.5 * logDet(H) + slcDemandFactor;
-
-        out.lG = lG;
-        out.G = FastMath.exp(lG);
-        // Expose the AQL/BS throughput and queue lengths as the 3rd/4th outputs,
-        // matching the MATLAB [G,lG,X,Q]=pfqn_kt signature.
-        out.X = new Matrix(XQ.X);
-        out.Q = new Matrix(XQ.Q);
-        return out;
+        return null;
     }
 
     /**

@@ -34,7 +34,54 @@ callresidt_orig = self.callresidt(:);
 residt_orig = self.residt(:);
 adjusted = false;
 
-% For each sync call, check if destination server has interlock
+% Every layer starts the pass without a matrix, so a server that stops being
+% interlocked does not keep last iteration's correction alive.
+if isempty(self.ilscaling)
+    self.ilscaling = cell(length(self.ensemble),1);
+end
+for e = 1:length(self.ensemble)
+    self.ilscaling{e} = [];
+    if isfield(self.solvers{e}.options.config,'interlock')
+        self.solvers{e}.options.config.interlock = [];
+    end
+end
+
+% Pass 0: a TASK layer whose MVA carries Eq. (4.7) takes the interlock as a
+% class matrix, as a host layer does in pass 2. Correcting its calls after the
+% solve (pass 1) shortens the callers' residence while the layer's own
+% throughput keeps the full waiting, so the server's throughput stops matching
+% the sum of its callers' (BUGS.md BUG-103).
+ilInLayer = false(1, lqn.nidx);
+for server_tidx = (lqn.tshift+1):(lqn.tshift+lqn.ntasks)
+    if server_tidx > length(self.il_common_entries) || isempty(self.il_common_entries{server_tidx})
+        continue;
+    end
+    e = self.idxhash(server_tidx);
+    if isnan(e) || ~layerTakesInterlock(self, e)
+        continue;
+    end
+    client_tasks = [];
+    for cidx = 1:lqn.ncalls
+        if lqn.calltype(cidx) ~= CallType.SYNC || lqn.parent(lqn.callpair(cidx, 2)) ~= server_tidx
+            continue;
+        end
+        ctidx = lqn.parent(lqn.callpair(cidx, 1));
+        if ~any(client_tasks == ctidx)
+            client_tasks(end+1) = ctidx; %#ok<AGROW>
+        end
+    end
+    task_prIL = zeros(length(client_tasks), 1);   % IR, Eq. (4)
+    task_PrIL = zeros(length(client_tasks), 1);   % Pr(IL)
+    for ti = 1:length(client_tasks)
+        [task_prIL(ti), task_PrIL(ti)] = computeInterlockProb(self, lqn, client_tasks(ti), server_tidx, false);
+    end
+    ilInLayer(server_tidx) = true;
+    ILmat = buildLayerInterlock(self, e, client_tasks, task_prIL, task_PrIL);
+    self.ilscaling{e} = ILmat;
+    self.solvers{e}.options.config.interlock = ILmat;
+end
+
+% Pass 1: for each sync call, check if destination server has interlock
 for cidx = 1:lqn.ncalls
     if lqn.calltype(cidx) ~= CallType.SYNC
         continue;
@@ -56,8 +103,21 @@ for cidx = 1:lqn.ncalls
             end
         end
     end
-    if isempty(server_for_il)
+    if isempty(server_for_il) || ilInLayer(server_for_il)
         continue;
+    end
+    % A HOST whose layer carries Eq. (4.7) in its own MVA (Pass 2 hands it the
+    % matrix) has already discounted the processor queueing that this call's
+    % residence reads, so scaling the call again removes the same waiting twice
+    % and, worse, shortens the caller's cycle while the callee's own layer keeps
+    % the full wait: flow stopped balancing across the call (c0 at 0.3979 calling
+    % t0 1.398 times against t0 at 0.5264, a throughput above the demand bound
+    % lqsim sits on; BUGS.md BUG-107).
+    if server_for_il <= lqn.nhosts
+        eh = self.idxhash(server_for_il);
+        if ~isnan(eh) && layerTakesInterlock(self, eh)
+            continue;
+        end
     end
 
     % Get client task (activity -> task via parent)
@@ -98,17 +158,6 @@ for cidx = 1:lqn.ncalls
 end
 
 % Pass 2: same correction on the processor queueing seen at each host.
-% Every layer starts the pass without a matrix, so a host that stops being
-% interlocked does not keep last iteration's correction alive.
-if isempty(self.ilscaling)
-    self.ilscaling = cell(length(self.ensemble),1);
-end
-for e = 1:length(self.ensemble)
-    self.ilscaling{e} = [];
-    if isfield(self.solvers{e}.options.config,'interlock')
-        self.solvers{e}.options.config.interlock = [];
-    end
-end
 for h = 1:lqn.nhosts
     hidx = h;
     if isempty(self.il_common_entries{hidx})
@@ -168,10 +217,15 @@ for h = 1:lqn.nhosts
         effective_prIL = task_prIL(ti) * task_PrIL(ti) * il_fraction;
         for eidx = lqn.entriesof{tidx}(:)'
             for aidx = lqn.actsof{eidx}(:)'
+                % D is a demand PER VISIT and residt is a residence PER CYCLE (visits
+                % times response), so the waiting is taken from the per-visit response
+                % servt and the cut is applied as a ratio, as pass 1 does for a call.
+                % Subtracting D from residt itself dropped the visit count of a looped
+                % activity and skipped one visited less than once (allprec_4: E_loop 6).
                 D = lqn.hostdem_mean(aidx);
-                if D > 0 && self.residt(aidx) > D + GlobalConstants.FineTol
-                    W_proc = self.residt(aidx) - D;
-                    self.residt(aidx) = D + (1 - effective_prIL) * W_proc;
+                R = self.servt(aidx);
+                if D > 0 && R > D + GlobalConstants.FineTol
+                    self.residt(aidx) = self.residt(aidx) * (D + (1 - effective_prIL) * (R - D)) / R;
                     adjusted = true;
                 end
             end
@@ -189,6 +243,23 @@ end
 entry_servt_old = self.servtmatrix * [residt_orig; callresidt_orig];
 entry_servt_new = self.servtmatrix * [self.residt; self.callresidt(:)];
 
+% The same split updateMetricsDefault uses: phase-2 activities and the calls
+% they make. A correction landing in phase 2 must not shrink phase 1, and the
+% caller-visible residt is rebuilt from the two parts rather than scaled with
+% the whole entry (BUGS.md BUG-103).
+if self.hasPhase2
+    isph2 = false(lqn.nidx + lqn.ncalls, 1);
+    isph2(lqn.ashift + find(lqn.actphase(:) > 1)) = true;
+    for cidx = 1:lqn.ncalls
+        caidx = lqn.callpair(cidx,1);
+        if caidx > lqn.ashift && caidx <= lqn.ashift + lqn.nacts && lqn.actphase(caidx - lqn.ashift) > 1
+            isph2(lqn.nidx + cidx) = true;
+        end
+    end
+    entry_ph2_old = self.servtmatrix * ([residt_orig; callresidt_orig] .* isph2);
+    entry_ph2_new = self.servtmatrix * ([self.residt; self.callresidt(:)] .* isph2);
+end
+
 % The entry servt is rescaled only when it was itself assembled from these
 % residence times, which is the default path. After the moment3 pass the entry
 % servt is the MEAN OF AN APH CONVOLUTION of the activities' own response
@@ -201,6 +272,34 @@ momentLaws = strcmp(self.options.method,'moment3') ...
 for eidx = (lqn.eshift+1):(lqn.eshift+lqn.nentries)
     if entry_servt_old(eidx) > GlobalConstants.FineTol
         ratio = entry_servt_new(eidx) / entry_servt_old(eidx);
+        if ~momentLaws && self.hasPhase2 && self.servt_ph2(eidx) > GlobalConstants.FineTol
+            old1 = entry_servt_old(eidx) - entry_ph2_old(eidx);
+            new1 = entry_servt_new(eidx) - entry_ph2_new(eidx);
+            r1 = 1;
+            if old1 > GlobalConstants.FineTol
+                r1 = new1 / old1;
+            end
+            r2 = 1;
+            if entry_ph2_old(eidx) > GlobalConstants.FineTol
+                r2 = entry_ph2_new(eidx) / entry_ph2_old(eidx);
+            end
+            self.servt_ph1(eidx) = self.servt_ph1(eidx) * r1;
+            self.servt_ph2(eidx) = self.servt_ph2(eidx) * r2;
+            self.servt(eidx) = self.servt_ph1(eidx) + self.servt_ph2(eidx);
+            if self.servt(eidx) > 0
+                self.servtproc{eidx} = Exp.fitMean(self.servt(eidx));
+            end
+            % residt as updateMetricsDefault builds it: the full servt for a
+            % reference task or an entry with no synchronous caller, else phase 1
+            % plus the overtaken share of phase 2
+            tidx = lqn.parent(eidx);
+            if lqn.isref(tidx) || ~full(any(lqn.issynccaller(:, eidx)))
+                self.residt(eidx) = self.servt(eidx);
+            else
+                self.residt(eidx) = self.servt_ph1(eidx) + self.prOvertake(eidx - lqn.eshift) * self.servt_ph2(eidx);
+            end
+            continue;
+        end
         if ~momentLaws
             self.servt(eidx) = self.servt(eidx) * ratio;
             if self.servt(eidx) > 0

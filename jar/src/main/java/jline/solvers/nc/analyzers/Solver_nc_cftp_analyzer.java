@@ -1,5 +1,7 @@
 package jline.solvers.nc.analyzers;
 
+import jline.io.LineUnsupportedException;
+import jline.io.ErrorId;
 import java.util.Arrays;
 
 import jline.api.pfqn.Pfqn_cftp;
@@ -56,7 +58,7 @@ public class Solver_nc_cftp_analyzer {
         if (m.equals("cftp.approx")) {
             return "approx";
         }
-        throw new RuntimeException("Unknown cftp variant '" + method + "'. Use 'cftp' or 'cftp.approx'.");
+        throw new LineUnsupportedException(ErrorId.unsupported("Method"), "Unknown cftp variant '" + method + "'. Use 'cftp' or 'cftp.approx'.");
     }
 
     /**

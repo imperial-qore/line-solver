@@ -32,6 +32,8 @@ import jline.lib.butools.MMAPPH1FCFS;
 import jline.lib.qmam.MAPMAP1Options;
 import jline.lib.qmam.MAPMAP1Result;
 import jline.lib.qmam.Q_CT_MAP_MAP_1;
+import jline.api.qsys.Qsys_mapmapc;
+import jline.api.qsys.Qsys_mmapmap1;
 import jline.solvers.SolverOptions;
 import jline.solvers.mam.MAMResult;
 import jline.util.matrix.Matrix;
@@ -77,6 +79,8 @@ public final class Solver_mam_basic_mmap_inner {
         final Matrix XN = new Matrix(1, K);
 
         final SnBuildFjSyncMap.FjSyncMap fjSyncMap = SnBuildFjSyncMap.sn_build_fj_sync_map(sn);
+        // carried-phase approximations, named once per station
+        final java.util.Set<Integer> carWarned = new java.util.HashSet<Integer>();
 
         // Local PH copy: MATLAB rescales PH{ist}{k} in place; we must not mutate sn.proc
         final Map<Integer, Map<Integer, MatrixCell>> PH = new HashMap<Integer, Map<Integer, MatrixCell>>();
@@ -161,6 +165,7 @@ public final class Solver_mam_basic_mmap_inner {
                         }
 
                         boolean finiteCapUsed = false;
+                        boolean exactStation = false;
                         if (sched == SchedStrategy.FCFS || sched == SchedStrategy.HOL
                                 || sched == SchedStrategy.FCFSPRPRIO) {
                             // see _kb/06-solver-catalog.md for rationale
@@ -261,7 +266,42 @@ public final class Solver_mam_basic_mmap_inner {
                                     // see _kb/06-solver-catalog.md for rationale
                                     boolean useMapMap1 = (K == 1) && (sn.nservers.get(ist) == 1)
                                             && Math.abs(acfLag1(PH, ist, 0)) > GlobalConstants.CoarseTol;
-                                    if (useMapMap1) {
+                                    // Correlated MAP services elsewhere: exact MAP/MAP/c at one class,
+                                    // else each class's phase carried (qsys_mmapmap1), warned at c > 1.
+                                    boolean[] corrSvc = useMapMap1 ? new boolean[K]
+                                            : Solver_mam_basic.corrServiceClasses(sn, ist, K, sn.proc);
+                                    boolean useMapMapc = false;
+                                    double cSrv = sn.nservers.get(ist);
+                                    if (K == 1 && corrSvc[0] && Double.isFinite(cSrv) && cSrv > 1) {
+                                        MatrixCell svcTrue = Map_scale.map_scale(PH.get(ist).get(0),
+                                                phMean(PH, ist, 0) * cSrv);
+                                        try {
+                                            jline.api.qsys.QsysMapPhcResult mmc = Qsys_mapmapc.qsys_mapmapc(
+                                                    arv.get(0), arv.get(2), svcTrue.get(0), svcTrue.get(1),
+                                                    (int) cSrv, 500, 0);
+                                            QN.set(ist, 0, mmc.getMeanQueueLength());
+                                            exactStation = true;
+                                            useMapMapc = true;
+                                        } catch (jline.io.LineNumericalException | jline.io.LineUnsupportedException e) {
+                                            useMapMapc = false;  // chain too large: carried surrogate below
+                                        }
+                                    }
+                                    if (Solver_mam_basic.anyTrue(corrSvc) && !useMapMapc && carWarned.add(ist)) {
+                                        Solver_mam_basic.warnCarried(sn, ist, K, corrSvc);
+                                    }
+                                    if (useMapMapc) {
+                                        // solved above
+                                    } else if (Solver_mam_basic.anyTrue(corrSvc)) {
+                                        java.util.List<MatrixCell> svcK = new java.util.ArrayList<MatrixCell>();
+                                        for (int k = 0; k < K; k++) {
+                                            svcK.add(PH.get(ist).get(k));
+                                        }
+                                        Qsys_mmapmap1.Result car = Qsys_mmapmap1.qsys_mmapmap1(
+                                                arrivalMarks(arv, K), svcK, corrSvc);
+                                        for (int k = 0; k < K; k++) {
+                                            QN.set(ist, k, car.meanQueueLength.get(0, k));
+                                        }
+                                    } else if (useMapMap1) {
                                         Matrix Carv0 = arv.get(0);
                                         Matrix Carv1 = arv.get(2);
                                         MatrixCell srv = PH.get(ist).get(0);
@@ -326,8 +366,10 @@ public final class Solver_mam_basic_mmap_inner {
                             double c = sn.nservers.get(ist);
                             for (int k = 0; k < K; k++) {
                                 UN.set(ist, k, TN.get(ist, k) * phMean(PH, ist, k));
-                                QN.set(ist, k, QN.get(ist, k)
-                                        + TN.get(ist, k) * (phMean(PH, ist, k) * c) * (c - 1) / c);
+                                if (!exactStation) {
+                                    QN.set(ist, k, QN.get(ist, k)
+                                            + TN.get(ist, k) * (phMean(PH, ist, k) * c) * (c - 1) / c);
+                                }
                                 RN.set(ist, k, QN.get(ist, k) / TN.get(ist, k));
                             }
                         }
@@ -610,7 +652,7 @@ public final class Solver_mam_basic_mmap_inner {
                             try {
                                 dep = Qbd_depproc_etaqa.qbd_depproc_etaqa(A, Srv, etaqaN);
                                 dep = Map_normalize.map_normalize(dep);
-                            } catch (Exception e) {
+                            } catch (jline.io.LineNumericalException | jline.io.LineUnsupportedException e) {
                                 dep = Srv;
                             }
                         } else {
@@ -627,7 +669,7 @@ public final class Solver_mam_basic_mmap_inner {
                                 try {
                                     dep = Qbd_depproc_etaqa_ps.qbd_depproc_etaqa_ps(A, Srv, etaqaN);
                                     dep = Map_normalize.map_normalize(dep);
-                                } catch (Exception e) {
+                                } catch (jline.io.LineNumericalException | jline.io.LineUnsupportedException e) {
                                     dep = Srv;
                                 }
                             } else {

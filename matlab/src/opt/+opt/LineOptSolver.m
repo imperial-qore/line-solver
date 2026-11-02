@@ -359,7 +359,7 @@ classdef LineOptSolver < handle
             if numel(obj.evaluators) ~= 1 || isempty(vars), return; end
             for i = 1:numel(vars)
                 if ~strcmp(vars{i}.getVariableType(), 'host_demand') ...
-                        || ~ismethod(vars{i}, 'sensKey')
+                        || ~ismethod(vars{i}, 'sensKeys')
                     return;
                 end
             end
@@ -388,8 +388,15 @@ classdef LineOptSolver < handle
             grad = zeros(1, numel(x));
             for i = 1:numel(vars)
                 var = vars{i};
-                kv = var.sensKey(model);
-                if isempty(kv) || ~isKey(sens, kv)
+                % The row key depends on how the LN method named the layer
+                % classes (activity under 'srvn.cs', caller task under
+                % 'srvn.ph'), so the candidates are tried in order.
+                cands = var.sensKeys(model);
+                kv = '';
+                for c = 1:numel(cands)
+                    if isKey(sens, cands{c}), kv = cands{c}; break; end
+                end
+                if isempty(kv)
                     % No sensitivity row: leave 0 (other components still make
                     % progress; the FD modes cover it fully).
                     continue;
@@ -425,13 +432,44 @@ classdef LineOptSolver < handle
             if isempty(mkey), return; end
             fld = obj.metricFieldFor(kind);
             if isempty(fld) || ~isKey(res.(fld), mkey), return; end
+            [sfld, sref, w] = obj.systemCoupling(res, kind, mkey);
+            if ~isempty(sfld), sbase = res.(sfld)(sref); end
             base = res.(fld)(mkey);
             res.(fld)(mkey) = base + h;
+            if ~isempty(sfld), res.(sfld)(sref) = sbase + h * w; end
             fp = obj.scalarObjective(res, allValues, objective, cons, pw);
             res.(fld)(mkey) = base - h;
+            if ~isempty(sfld), res.(sfld)(sref) = sbase - h * w; end
             fm = obj.scalarObjective(res, allValues, objective, cons, pw);
             res.(fld)(mkey) = base;
+            if ~isempty(sfld), res.(sfld)(sref) = sbase; end
             d = (fp - fm) / (2.0 * h);
+        end
+
+        function [sfld, sref, w] = systemCoupling(~, res, kind, mkey)
+            % The system metrics are precomputed from the reference task, so a
+            % perturbed node metric must be carried into them or a system-level
+            % objective sees a zero gradient. With one reference task the
+            % activity's visits per reference cycle are X_act/X_ref, giving
+            % d(sysRespT)/d(RespT_act) = X_act/X_ref and d(sysTput)/d(Tput_act)
+            % = X_ref/X_act. Several reference tasks are not identified from
+            % the aggregates, so no coupling is applied then.
+            sfld = ''; sref = ''; w = 0.0;
+            if ~any(strcmp(kind, {'RespT', 'Tput'})) || numEntries(res.systemThroughputs) ~= 1
+                return;
+            end
+            if ~isKey(res.throughputs, mkey), return; end
+            xact = res.throughputs(mkey);
+            ref = keys(res.systemThroughputs);
+            xref = res.systemThroughputs(ref(1));
+            if xact <= 0 || xref <= 0, return; end
+            if strcmp(kind, 'RespT')
+                if ~isKey(res.systemResponseTimes, ref(1)), return; end
+                sfld = 'systemResponseTimes'; w = xact / xref;
+            else
+                sfld = 'systemThroughputs'; w = xref / xact;
+            end
+            sref = ref(1);
         end
 
         function v = scalarObjective(~, res, allValues, objective, cons, pw)

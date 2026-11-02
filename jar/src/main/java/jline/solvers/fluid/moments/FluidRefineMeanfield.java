@@ -1,5 +1,6 @@
 package jline.solvers.fluid.moments;
 
+import jline.io.ErrorId;
 import jline.io.Ret;
 import jline.util.matrix.Matrix;
 import org.apache.commons.math3.util.FastMath;
@@ -94,7 +95,7 @@ public class FluidRefineMeanfield {
             }
         }
         if (!anyPositive) {
-            line_error(mfilename(new Object() {
+            line_error(ErrorId.unsupported("Method"), mfilename(new Object() {
             }), "The refined mean field expansion needs a twice-differentiable drift, but the "
                     + "first-order closure is only piecewise linear. Reach this function through "
                     + "options.method=\"refined\", which converges the Gaussian closure first.");
@@ -168,7 +169,7 @@ public class FluidRefineMeanfield {
         }
         double condAr = cond(Ar);
         if (!Double.isFinite(condAr) || condAr > 1.0 / FastMath.sqrt(eps)) {
-            line_error(mfilename(new Object() {
+            line_error(ErrorId.numerical("Singular"), mfilename(new Object() {
             }), String.format("The fluid Jacobian is numerically singular on the reachable subspace "
                     + "(condition number %.3g), so the refinement equation A*V = -b has no meaningful "
                     + "solution. The fixed point sits at a drift kink or the model is marginally stable; "
@@ -221,6 +222,108 @@ public class FluidRefineMeanfield {
             residual += acc * acc;
         }
         return new Result(V, rank, step, FastMath.sqrt(residual), condAr);
+    }
+
+    /** A vector-valued function of the fluid state under a given closure. */
+    public interface StateFunction {
+        /**
+         * @param z      fluid state
+         * @param sigma2 per-station population variances of the closure
+         * @param covblk per-station covariance blocks
+         * @return the function value as a column vector
+         */
+        Matrix eval(double[] z, double[] sigma2, Matrix[] covblk);
+    }
+
+    /**
+     * Refined estimate of E[h(X)] to the same O(1/N) order as the refined mean.
+     *
+     * <p>h(x* + V) is NOT the refined expectation of a nonlinear h: with h the event
+     * rates it breaks flow balance (a delay plus two PS queues at N=6 read 1.80 at one
+     * queue against 1.41 at the delay). The expansion is
+     * h0 + Dh*V + (1/2) sum_jk Sigma_jk d2h/dx_j dx_k, with h0 = h at the mean-field
+     * point under the first-order closure and the derivatives taken on the
+     * Gaussian-closed h, the same mixture {@link #refine} solves V with. For h the
+     * event rates D*h0 = 0 and D times the other two terms is A*V + b = 0, so the
+     * rates balance by construction.
+     *
+     * <p>Port of {@code matlab/src/solvers/FLD/fluid_refine_observable.m}.
+     *
+     * @param h      the function to refine
+     * @param h0     h at the mean-field fixed point under the first-order closure
+     * @param x      mean-field fixed point
+     * @param V      correction from {@link #refine}
+     * @param sigma2 per-station population variances defining the smooth h
+     * @param sigma  (n x n) stationary covariance
+     * @param covblk per-station covariance blocks closing the DPS share ratio
+     * @return the refined estimate, clipped at zero, as a column vector
+     */
+    public static Matrix observable(StateFunction h, Matrix h0, double[] x, double[] V,
+                                    double[] sigma2, Matrix sigma, Matrix[] covblk) {
+        int n = x.length;
+        Matrix sym = new Matrix(n, n);
+        for (int i = 0; i < n; i++) {
+            for (int j = 0; j < n; j++) {
+                sym.set(i, j, 0.5 * (sigma.get(i, j) + sigma.get(j, i)));
+            }
+        }
+        Ret.Eigs eigs = sym.eigvec();
+        double lamMax = 0;
+        for (int m = 0; m < n; m++) {
+            lamMax = FastMath.max(lamMax, eigs.values.get(m));
+        }
+        double keepAbove = lamMax * FastMath.sqrt(2.220446049250313e-16);
+        double step = EPS_REL * FastMath.max(1, norm2(x));
+
+        Matrix H0 = h.eval(x, sigma2, covblk);
+        int p = H0.getNumElements();
+        double[] est = new double[p];
+        for (int j = 0; j < p; j++) {
+            est[j] = h0.get(j);
+        }
+        boolean anyV = false;
+        for (double v : V) {
+            if (v != 0) {
+                anyV = true;
+                break;
+            }
+        }
+        if (anyV) {
+            double[] xp = new double[n];
+            double[] xm = new double[n];
+            for (int j = 0; j < n; j++) {
+                xp[j] = x[j] + step * V[j];
+                xm[j] = x[j] - step * V[j];
+            }
+            Matrix Hp = h.eval(xp, sigma2, covblk);
+            Matrix Hm = h.eval(xm, sigma2, covblk);
+            for (int j = 0; j < p; j++) {
+                est[j] += (Hp.get(j) - Hm.get(j)) / (2 * step);
+            }
+        }
+        for (int m = 0; m < n; m++) {
+            double lam = eigs.values.get(m);
+            if (!(lam > keepAbove) || !(lam > 0)) {
+                continue;
+            }
+            double[] xp = new double[n];
+            double[] xm = new double[n];
+            for (int j = 0; j < n; j++) {
+                double d = eigs.vectors.get(j, m);
+                xp[j] = x[j] + step * d;
+                xm[j] = x[j] - step * d;
+            }
+            Matrix Hp = h.eval(xp, sigma2, covblk);
+            Matrix Hm = h.eval(xm, sigma2, covblk);
+            for (int j = 0; j < p; j++) {
+                est[j] += 0.5 * lam * (Hp.get(j) - 2 * H0.get(j) + Hm.get(j)) / (step * step);
+            }
+        }
+        Matrix out = new Matrix(p, 1);
+        for (int j = 0; j < p; j++) {
+            out.set(j, 0, FastMath.max(0, est[j]));
+        }
+        return out;
     }
 
     private static double norm2(double[] v) {

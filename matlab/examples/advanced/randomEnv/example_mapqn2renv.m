@@ -117,7 +117,7 @@ try
     sfoptions.verbose = false;
 
     envSolver = ENV(envModel, @(m) FLD(m, sfoptions), options);
-    [QN, UN, TN] = envSolver.getAvg();
+    [QN, UN, RN, TN] = envSolver.getAvg();
     AvgTable = envSolver.getAvgTable();
 
     fprintf('\nEnvironment Model AvgTable:\n');

@@ -83,11 +83,8 @@ classdef Det < ContinuousDistribution & DiscreteDistribution
             % Evaluate the cumulative distribution function at t
             % AT T
 
-            if t < self.getParam(1).paramValue
-                Ft = 0;
-            else
-                Ft = 1;
-            end
+            % elementwise, so a grid of instants is one call (smp_stage_cif)
+            Ft = double(t >= self.getParam(1).paramValue);
         end
 
         function proc = getProcess(self)

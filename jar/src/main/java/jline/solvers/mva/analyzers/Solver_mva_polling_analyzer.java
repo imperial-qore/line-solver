@@ -4,6 +4,8 @@
  */
 package jline.solvers.mva.analyzers;
 
+import jline.io.LineUnsupportedException;
+import jline.io.ErrorId;
 import jline.api.mam.Map_exponential;
 import jline.api.polling.Polling_qsys_1limited;
 import jline.api.polling.Polling_qsys_decrementing;
@@ -157,7 +159,7 @@ public final class Solver_mva_polling_analyzer {
                     && (pollingType == PollingType.EXHAUSTIVE || pollingType == PollingType.GATED)) {
                 method = "stationtime";
             } else {
-                throw new RuntimeException("MVA exact method unavailable for this model.");
+                throw new LineUnsupportedException(ErrorId.unsupported("SchedStrategy_POLLING"), "MVA exact method unavailable for this model.");
             }
         }
 
@@ -178,19 +180,19 @@ public final class Solver_mva_polling_analyzer {
                 if (pollingK == 1) {
                     waitTimes = Polling_qsys_1limited.polling_qsys_1limited(arvMAPs, svcMAPs, switchMAPs);
                 } else {
-                    throw new RuntimeException("MVA method unavailable for K-limited polling with K>1.");
+                    throw new LineUnsupportedException(ErrorId.unsupported("SchedStrategy_POLLING"), "MVA method unavailable for K-limited polling with K>1.");
                 }
             } else if (pollingType == PollingType.DECREMENTING) {
                 waitTimes = Polling_qsys_decrementing.polling_qsys_decrementing(arvMAPs, svcMAPs, switchMAPs);
             } else {
-                throw new RuntimeException("Unsupported polling type: " + pollingType);
+                throw new LineUnsupportedException(ErrorId.unsupported("SchedStrategy_POLLING"), "Unsupported polling type: " + pollingType);
             }
             for (int r = 0; r < sn.nclasses; r++) {
                 W.set(0, r, waitTimes[r]);
                 R.set(0, r, waitTimes[r] + 1.0 / mu.get(0, r));
             }
         } else {
-            throw new RuntimeException("Unsupported polling solution method: " + method);
+            throw new LineUnsupportedException(ErrorId.unsupported("Method"), "Unsupported polling solution method: " + method);
         }
 
         for (int r = 0; r < sn.nclasses; r++) {

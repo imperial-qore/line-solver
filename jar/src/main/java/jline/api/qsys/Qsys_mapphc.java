@@ -78,7 +78,7 @@ public final class Qsys_mapphc {
         final double meanService = -alpha.mult(S.inv()).mult(onesMs).get(0, 0);
         final double rho = lambda * meanService / c;
         if (rho >= 1.0) {
-            throw new IllegalArgumentException("The load " + rho + " of the system is not below one");
+            throw new jline.io.LineNumericalException(jline.io.ErrorId.numerical("Instability"), "The load " + rho + " of the system is not below one");
         }
 
         // Multiset configurations of every occupancy 0..c
@@ -268,7 +268,7 @@ public final class Qsys_mapphc {
      * has nonzero row sums, so the augmented system is used rather than a
      * generator solve.
      */
-    private static Matrix statLeftNull(Matrix G) {
+    static Matrix statLeftNull(Matrix G) {
         final int n = G.getNumRows();
         // G is singular of rank n-1, so one of the n equations x G = 0 is implied
         // by the others: replace that column by the normalization x e = 1.
@@ -318,7 +318,7 @@ public final class Qsys_mapphc {
         return m;
     }
 
-    private static void placeBlock(Matrix target, Matrix block, int r0, int c0) {
+    static void placeBlock(Matrix target, Matrix block, int r0, int c0) {
         for (int i = 0; i < block.getNumRows(); i++) {
             for (int j = 0; j < block.getNumCols(); j++) {
                 target.set(r0 + i, c0 + j, block.get(i, j));
@@ -326,14 +326,14 @@ public final class Qsys_mapphc {
         }
     }
 
-    private static Matrix rowSlice(Matrix v, int off, int len) {
+    static Matrix rowSlice(Matrix v, int off, int len) {
         final Matrix out = new Matrix(1, len);
         for (int i = 0; i < len; i++) out.set(0, i, v.get(off + i));
         return out;
     }
 
     /** Column-major vectorization, matching the MATLAB reference. */
-    private static Matrix vec(Matrix X) {
+    static Matrix vec(Matrix X) {
         final int n = X.getNumRows(), m = X.getNumCols();
         final Matrix out = new Matrix(n * m, 1);
         for (int j = 0; j < m; j++) {
@@ -342,7 +342,7 @@ public final class Qsys_mapphc {
         return out;
     }
 
-    private static Matrix unvec(Matrix v, int n) {
+    static Matrix unvec(Matrix v, int n) {
         final Matrix out = new Matrix(n, n);
         for (int j = 0; j < n; j++) {
             for (int i = 0; i < n; i++) out.set(i, j, v.get(j * n + i, 0));

@@ -107,7 +107,7 @@ void mvacld_part1(std::size_t k0, const MvacSetup<T>& st, const Matrix<T>& MU,
             std::vector<std::size_t> sloc(J, 0);
             for (std::size_t j = 0; j < J; ++j) {
                 const long sj = st.succ(vi, j);
-                if (sj < 0) throw NumericError("pfqn_mvacld: multiplicity vector out of range");
+                if (sj < 0) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_mvacld: multiplicity vector out of range");
                 sloc[j] = static_cast<std::size_t>(sj) - st.off[t + 1];
             }
             // (21): mean rate at which an SCSL chain pinned at center i is served
@@ -116,7 +116,7 @@ void mvacld_part1(std::size_t k0, const MvacSetup<T>& st, const Matrix<T>& MU,
                 T ci = zero;
                 for (std::size_t n = 0; n + 1 <= k; ++n) {
                     const std::size_t occ = n + static_cast<std::size_t>(v[i]) + 1;
-                    if (occ > K) throw NumericError("pfqn_mvacld: rate index beyond sum(N)");
+                    if (occ > K) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_mvacld: rate index beyond sum(N)");
                     ci += pall_at(Pp, i, sloc[i], n, nvp) * MU(i, occ - 1) /
                           num_traits<T>::from_int(static_cast<long>(occ));
                 }
@@ -127,12 +127,12 @@ void mvacld_part1(std::size_t k0, const MvacSetup<T>& st, const Matrix<T>& MU,
             std::vector<T> w(J, zero);
             for (std::size_t j = 0; j < J; ++j) {
                 if (st.a(j, k - 1) > zero) {
-                    if (c[j] <= zero) throw NumericError("pfqn_mvacld: nonpositive service rate");
+                    if (c[j] <= zero) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_mvacld: nonpositive service rate");
                     w[j] = st.a(j, k - 1) / c[j];
                 }
                 sw += w[j];
             }
-            if (sw <= zero) throw NumericError("pfqn_mvacld: a chain has zero total demand");
+            if (sw <= zero) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_mvacld: a chain has zero total demand");
             lam[vloc] = one / sw;
             for (std::size_t j = 0; j < J; ++j) Lk(j, vloc) = w[j] / sw;
             // (25): condition on the center holding the single chain-k customer
@@ -265,7 +265,7 @@ MvacldResult<T> pfqn_mvacld(const Matrix<T>& L, const std::vector<int>& N, const
                     for (std::size_t j = 0; j < J; ++j) {
                         const long sj = st.succ(vi, j);
                         if (sj < 0)
-                            throw NumericError("pfqn_mvacld: multiplicity vector out of range");
+                            throw NumericError(ErrorKind{"Degenerate"}, "pfqn_mvacld: multiplicity vector out of range");
                         const std::size_t sloc = static_cast<std::size_t>(sj) - st.off[t + 1];
                         const Matrix<T>& prev =
                             (l == static_cast<long>(k) - 1) ? Ljkall[k - 1] : L2prev[l];
@@ -285,7 +285,7 @@ MvacldResult<T> pfqn_mvacld(const Matrix<T>& L, const std::vector<int>& N, const
                             jIS = j;
                             break;
                         }
-                    if (jIS == J) throw NumericError("pfqn_mvacld: chain has no IS center");
+                    if (jIS == J) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_mvacld: chain has no IS center");
                     lamChain[l0] = Lchain(jIS, l0) / st.a(jIS, l0);
                 }
             }
@@ -322,7 +322,7 @@ MvacldResult<T> pfqn_mvacld(const Matrix<T>& L, const std::vector<int>& N, const
     for (std::size_t i = 0; i < M; ++i) res.U[i] = one - res.pij(i, 0);
     for (std::size_t p = 0; p < st.posr.size(); ++p) {
         const std::size_t r = st.posr[p];
-        if (res.X[r] <= zero) throw NumericError("pfqn_mvacld: nonpositive throughput");
+        if (res.X[r] <= zero) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_mvacld: nonpositive throughput");
         T zr = zero;
         for (std::size_t i = 0; i < Z.rows(); ++i) zr += Z(i, r);
         res.C[r] = num_traits<T>::from_int(N[r]) / res.X[r] - zr;

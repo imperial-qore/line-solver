@@ -41,17 +41,11 @@
  * F + R L + R^2 B = 0, under the direct mapping B = Bm, L = Lm, F = Fm. So the
  * cyclic-reduction routine did not have to be transcribed.
  *
- * That equation was established by MEASUREMENT, not by reading the argument
- * names, and the first reading was wrong. QBD_CR's own error message rejects a
- * triple whose sum is not "(sub)stochastic", which invites the conclusion that
- * it wants the discrete-time form R = A0 + R A1 + R^2 A2 with A0 = Bm; the
- * triples this caller builds sum to a GENERATOR, and the shift that reading
- * implies (L = Lm - I) produces a completely different and wrong K. Feeding the
- * actual regime-1 triple of a two-state first-order instance through MATLAB and
- * evaluating all four candidate residuals settles it in one run: 2.2e-16 for the
- * form above against 1.25, 1.5 and 2.75 for the others. The test asserts that
- * residual directly on the port's own R, so the identity is pinned rather than
- * inferred.
+ * That equation was established by MEASUREMENT: do not read QBD_CR's
+ * "(sub)stochastic" error message as asking for the discrete-time form
+ * R = A0 + R A1 + R^2 A2. The triples this caller builds sum to a GENERATOR,
+ * and the shift that reading implies (L = Lm - I) gives a wrong K. The test
+ * asserts the residual above on the port's own R.
  *
  * The boundary system then couples the K+1 point masses to the 2K density
  * initial vectors through flux conservation at every threshold, the boundary
@@ -59,22 +53,10 @@
  * second-order density across a threshold. One normalization row replaces the
  * first flux equation.
  *
- * REFERENCE DEFECT, reported and NOT worked around. mfq_ld_solve CRASHES ON ITS
- * OWN DEFAULT ARGUMENTS whenever there is more than one regime:
- *
- *     Q = {[-2 2;1 -1],[-3 3;2 -2]}; R = {diag([1 -1]), diag([0.5 -2])};
- *     S = {zeros(2), zeros(2)};  mfq_ld_solve(Q,R,S,[1 3])
- *     Error: The logical indices contain a true value outside of the array
- *     bounds.  SecondOrderLevelDependentFluidSolve line 202.
- *
- * Line 24 defaults boundaryL to zeros(K,N), a K x N MATRIX, while the
- * documented contract (line 8) and every use site want ONE ITEM PER BACKGROUND
- * STATE, a length-N vector; line 202 then indexes ix = 1:N with that K x N
- * logical mask. boundaryU inherits it. K = 1 survives only because zeros(1,N)
- * happens to be the right shape. Passing explicit length-N vectors works and
- * gives a correct answer. This port takes the boundary flags as length-N
- * vectors, which is the documented contract, and defaults them to reflective,
- * so it does not reproduce the crash.
+ * The boundary flags boundaryL/boundaryU are ONE FLAG PER BACKGROUND STATE, a
+ * length-N vector shared by every regime, defaulting to reflective. A K x N
+ * default makes the logical mask larger than the array it indexes and crashes
+ * every model with K >= 2.
  *
  * ARITHMETIC. Templated on T and gated on num_traits<T>::has_transcendental:
  * the QBD iteration is tolerance-terminated and expm is a Pade approximation.
@@ -508,7 +490,7 @@ LevelDependentFluidBlocks<T> mfq_ld_solve(const std::vector<Matrix<T>>& Q,
         }
     }
     if (col != Neq)
-        throw NumericError(
+        throw NumericError(ErrorKind{"Singular"},
             "mfq_ld_solve: the boundary conditions do not close the system; check the drift and "
             "variance pattern across the thresholds");
 

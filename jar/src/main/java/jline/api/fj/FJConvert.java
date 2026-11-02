@@ -12,6 +12,7 @@ import jline.api.mam.Map_lambda;
 import jline.api.mam.Map_pie;
 import jline.lang.JobClass;
 import jline.lang.NetworkStruct;
+import jline.lang.constant.NodeType;
 import jline.lang.constant.ProcessType;
 import jline.lang.nodes.Station;
 import jline.lib.fjcodes.FJArrival;
@@ -20,75 +21,173 @@ import jline.util.Pair;
 import jline.util.matrix.Matrix;
 import jline.util.matrix.MatrixCell;
 
+import static jline.io.InputOutput.line_warning;
+
+import jline.io.ErrorId;
+import jline.io.LineUnsupportedException;
 public final class FJConvert {
     private FJConvert() {}
 
     /**
-     * Extract Fork-Join parameters from network structure
+     * Extract Fork-Join parameters from network structure (port of MATLAB
+     * fj_extract_params): the arrival MAP of every class is read from the
+     * station of the Source node, the service PH from the station of the first
+     * parallel queue (all queues are homogeneous), both converted with
+     * {@link #fj_dist2fj}. A class whose arrival rate is not below its service
+     * rate raises a warning, as in MATLAB.
+     *
+     * @param sn     network structure (after sn_nonmarkov_toph conversion)
+     * @param fjInfo FJ topology info from {@link FJValidation#isHomogeneous}
+     * @return the per-class arrival and service descriptors
      */
     public static Pair<List<FJArrival>, List<FJService>> extractFJParams(NetworkStruct sn, FJInfo fjInfo) {
         List<FJArrival> arrivals = new ArrayList<FJArrival>();
         List<FJService> services = new ArrayList<FJService>();
 
-        for (int r = 0; r < sn.nclasses; r++) {
-            Station sourceStation = sn.stations.get((int) sn.nodeToStation.get(fjInfo.getSourceIdx()));
-            JobClass jobClassR = sn.jobclasses.get(r);
-            MatrixCell arrivalProc = (sn.proc != null && sn.proc.get(sourceStation) != null)
-                    ? sn.proc.get(sourceStation).get(jobClassR) : null;
-            double lambda = sn.rates.get(fjInfo.getSourceIdx(), r);
-
-            FJArrival arrival;
-            if (arrivalProc != null && arrivalProc.size() >= 2 && arrivalProc.get(0).getNumRows() > 1) {
-                arrival = convertToFJArrival(arrivalProc.get(0), arrivalProc.get(1));
-            } else {
-                Matrix l0 = new Matrix(1, 1);
-                l0.set(0, 0, -lambda);
-                Matrix l1 = new Matrix(1, 1);
-                l1.set(0, 0, lambda);
-                arrival = new FJArrival(lambda, l0, l1, 1);
+        // Find Source node to extract arrival process (take the first source)
+        int sourceIdx = -1;
+        for (int i = 0; i < sn.nnodes; i++) {
+            if (sn.nodetype.get(i) == NodeType.Source) {
+                sourceIdx = i;
+                break;
             }
+        }
+        if (sourceIdx < 0) {
+            throw new IllegalArgumentException("No Source node found in network.");
+        }
+        int sourceStat = (int) sn.nodeToStation.get(sourceIdx);
+        Station sourceStation = sn.stations.get(sourceStat);
+
+        int firstQueue = fjInfo.getQueueIndices()[0];
+        int firstQueueStat = (int) sn.nodeToStation.get(firstQueue);
+        Station queueStation = sn.stations.get(firstQueueStat);
+
+        for (int r = 0; r < sn.nclasses; r++) {
+            JobClass jobClassR = sn.jobclasses.get(r);
+
+            // ===== ARRIVAL PROCESS =====
+            MatrixCell arrivalMAP = (sn.proc != null && sn.proc.get(sourceStation) != null)
+                    ? sn.proc.get(sourceStation).get(jobClassR) : null;
+            if (!isValidProc(arrivalMAP)) {
+                throw new IllegalArgumentException(String.format(
+                        "Source has no valid arrival process for class %d.", r + 1));
+            }
+            FJArrival arrival = fj_dist2fj_arrival(arrivalMAP, sn, sourceStat, r);
             arrivals.add(arrival);
 
-            int firstQueueIdx = fjInfo.getQueueIndices()[0];
-            Station queueStation = sn.stations.get((int) sn.nodeToStation.get(firstQueueIdx));
-            MatrixCell serviceProc = (sn.proc != null && sn.proc.get(queueStation) != null)
+            // ===== SERVICE PROCESS =====
+            MatrixCell serviceMAP = (sn.proc != null && sn.proc.get(queueStation) != null)
                     ? sn.proc.get(queueStation).get(jobClassR) : null;
-            ProcessType procType = (sn.procid != null && sn.procid.get(queueStation) != null)
-                    ? sn.procid.get(queueStation).get(jobClassR) : null;
-            double mu_val = 1.0;
-            if (sn.mu != null && sn.mu.get(queueStation) != null && sn.mu.get(queueStation).get(jobClassR) != null) {
-                mu_val = sn.mu.get(queueStation).get(jobClassR).get(0, 0);
+            if (!isValidProc(serviceMAP)) {
+                throw new IllegalArgumentException(String.format(
+                        "Queue %d has no valid service process for class %d.", firstQueue + 1, r + 1));
             }
-
-            FJService service;
-            if (serviceProc != null && serviceProc.size() >= 2
-                    && procType != null && procType != ProcessType.EXP
-                    && serviceProc.get(0).getNumRows() > 1) {
-                service = convertToFJServiceFromProc(serviceProc);
-            } else {
-                Matrix ST = new Matrix(1, 1);
-                ST.set(0, 0, -mu_val);
-                Matrix St = new Matrix(1, 1);
-                St.set(0, 0, mu_val);
-                Matrix tau = new Matrix(1, 1);
-                tau.set(0, 0, 1.0);
-                service = new FJService(mu_val, ST, St, tau, 1);
-            }
+            FJService service = fj_dist2fj_service(serviceMAP, sn, firstQueueStat, r);
             services.add(service);
 
-            double meanServiceRate;
-            if (serviceProc != null && serviceProc.size() >= 2 && !serviceProc.get(0).hasNaN()) {
-                meanServiceRate = Map_lambda.map_lambda(serviceProc.get(0), serviceProc.get(1));
-            } else {
-                meanServiceRate = mu_val;
-            }
-            if (lambda >= meanServiceRate) {
-                throw new IllegalStateException("Class " + r + " unstable: arrival rate " + lambda
-                        + " >= service rate " + meanServiceRate);
+            // ===== STABILITY CHECK ===== (MATLAB warns, it does not stop)
+            if (arrival.lambda >= service.mu) {
+                line_warning("fj_extract_params", "Class %d may be unstable: arrival rate (%.4f) >= service rate (%.4f). "
+                        + "FJ_codes requires stable systems (rho = lambda/mu < 1).", r + 1, arrival.lambda, service.mu);
             }
         }
 
         return new Pair<List<FJArrival>, List<FJService>>(arrivals, services);
+    }
+
+    private static boolean isValidProc(MatrixCell ph) {
+        return ph != null && ph.size() >= 2 && ph.get(0) != null && ph.get(1) != null
+                && !ph.get(0).isEmpty() && !Double.isNaN(ph.get(0).get(0, 0));
+    }
+
+    /**
+     * Convert a LINE MAP representation {D0, D1} to FJ_codes format (port of
+     * MATLAB fj_dist2fj). Supported laws are Exp, 2-phase HyperExp, 2-phase
+     * Erlang and (arrivals only) 2-state MAP; more than 2 phases or any other
+     * process type is an error.
+     *
+     * @param lineMAP  LINE MAP representation {D0, D1}
+     * @param distType "arrival" or "service"
+     * @param sn       network structure (for the process type)
+     * @param ist      station index
+     * @param r        class index
+     * @return an {@link FJArrival} for "arrival", an {@link FJService} otherwise
+     */
+    public static Object fj_dist2fj(MatrixCell lineMAP, String distType, NetworkStruct sn, int ist, int r) {
+        if ("arrival".equals(distType)) {
+            return fj_dist2fj_arrival(lineMAP, sn, ist, r);
+        }
+        return fj_dist2fj_service(lineMAP, sn, ist, r);
+    }
+
+    /** The "arrival" branch of {@link #fj_dist2fj}. */
+    public static FJArrival fj_dist2fj_arrival(MatrixCell lineMAP, NetworkStruct sn, int ist, int r) {
+        ProcessType procType = procTypeOf(sn, ist, r);
+        Matrix D0 = lineMAP.get(0);
+        Matrix D1 = lineMAP.get(1);
+        int nPhases = D0.getNumRows();
+        if (nPhases > 2) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Distribution"), String.format(
+                    "FJ_codes only supports distributions with at most 2 phases. Found %d phases.", nPhases));
+        }
+        double lambda = Map_lambda.map_lambda(D0, D1);
+
+        // Arrival choice: 1=Exp, 2=HE2, 3=ER2, 4=MAP2
+        int arrChoice;
+        if (procType == ProcessType.EXP) {
+            arrChoice = 1;
+        } else if (procType == ProcessType.HYPEREXP && nPhases == 2) {
+            arrChoice = 2;
+        } else if (procType == ProcessType.ERLANG && nPhases == 2) {
+            arrChoice = 3;
+        } else if (procType == ProcessType.MAP && nPhases == 2) {
+            arrChoice = 4;
+        } else {
+            throw new LineUnsupportedException(ErrorId.unsupported("Distribution"), String.format(
+                    "Unsupported arrival distribution type: %s with %d phases.", String.valueOf(procType), nPhases));
+        }
+        return new FJArrival(lambda, D0, D1, arrChoice);
+    }
+
+    /** The "service" branch of {@link #fj_dist2fj}. */
+    public static FJService fj_dist2fj_service(MatrixCell lineMAP, NetworkStruct sn, int ist, int r) {
+        ProcessType procType = procTypeOf(sn, ist, r);
+        Matrix D0 = lineMAP.get(0);
+        Matrix D1 = lineMAP.get(1);
+        int nPhases = D0.getNumRows();
+        if (nPhases > 2) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Distribution"), String.format(
+                    "FJ_codes only supports distributions with at most 2 phases. Found %d phases.", nPhases));
+        }
+        double lambda = Map_lambda.map_lambda(D0, D1);
+
+        // The initial distribution for service is the stationary distribution
+        Matrix pie = Map_pie.map_pie(D0, D1);
+        Matrix St = D0.scale(-1.0).mult(Matrix.ones(nPhases, 1)); // exit vector
+        Matrix tau = new Matrix(1, nPhases);
+        for (int i = 0; i < nPhases; i++) {
+            tau.set(0, i, pie.get(i));
+        }
+
+        // Service choice: 1=Exp, 2=HE2, 3=ER2
+        int serChoice;
+        if (procType == ProcessType.EXP) {
+            serChoice = 1;
+        } else if (procType == ProcessType.HYPEREXP && nPhases == 2) {
+            serChoice = 2;
+        } else if (procType == ProcessType.ERLANG && nPhases == 2) {
+            serChoice = 3;
+        } else {
+            throw new LineUnsupportedException(ErrorId.unsupported("Distribution"), String.format(
+                    "Unsupported service distribution type: %s with %d phases.", String.valueOf(procType), nPhases));
+        }
+        return new FJService(lambda, D0, St, tau, serChoice);
+    }
+
+    private static ProcessType procTypeOf(NetworkStruct sn, int ist, int r) {
+        Station station = sn.stations.get(ist);
+        JobClass jobClass = sn.jobclasses.get(r);
+        return (sn.procid != null && sn.procid.get(station) != null) ? sn.procid.get(station).get(jobClass) : null;
     }
 
     /**

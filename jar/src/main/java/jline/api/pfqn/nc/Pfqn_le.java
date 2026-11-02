@@ -25,7 +25,7 @@ public final class Pfqn_le {
         double Gn;
 
         if (L.isEmpty() || N.isEmpty() || N.elementSum() == 0.0
-                || L.elementSum() < GlobalConstants.CoarseTol) {
+                || L.elementSum() < 1e-4) {
             // Z can be empty here, and an empty class contributes 0, not 0*log(0).
             lGn = -Matrix.factln(N).elementSum();
             for (int r = 0; r < N.length(); r++) {

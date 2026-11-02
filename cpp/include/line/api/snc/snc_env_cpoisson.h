@@ -39,8 +39,8 @@ namespace snc {
  */
 inline Env snc_env_cpoisson(double lambda, double mu, double theta) {
     if (lambda < 0 || mu <= 0)
-        throw UnsupportedError("snc_env_cpoisson: lambda must be nonnegative and mu positive");
-    if (theta <= 0) throw UnsupportedError("snc_env_cpoisson: theta must be positive");
+        throw InputError(ErrorKind{"Argument"}, "snc_env_cpoisson: lambda must be nonnegative and mu positive");
+    if (theta <= 0) throw InputError(ErrorKind{"Argument"}, "snc_env_cpoisson: theta must be positive");
     if (theta >= mu) return Env{0.0, std::numeric_limits<double>::infinity()};
     return Env{0.0, lambda / (mu - theta)};
 }

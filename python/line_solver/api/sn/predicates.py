@@ -8,7 +8,8 @@ for queueing network analysis and solver selection.
 import numpy as np
 from typing import Optional
 
-from .network_struct import NetworkStruct, SchedStrategy, RoutingStrategy
+from .network_struct import NetworkStruct, SchedStrategy, RoutingStrategy, DropStrategy
+from line_solver.api.io.errors import LineInputError
 
 # FineTol constant matching MATLAB GlobalConstants.FineTol
 _FINE_TOL = 1e-8
@@ -443,7 +444,7 @@ def sn_has_ps_prio(sn: NetworkStruct) -> bool:
 
 def sn_has_lps(sn: NetworkStruct) -> bool:
     """
-    Check if the network has any LPS (Least Progress Scheduling) stations.
+    Check if the network has any LPS (Limited Processor Sharing) stations.
 
     Args:
         sn: NetworkStruct object
@@ -1293,23 +1294,117 @@ def sn_has_product_form_except_multi_class_heter_exp_fcfs(sn: NetworkStruct) -> 
 
 def sn_is_state_valid(sn: NetworkStruct) -> bool:
     """
-    Check if the network state is valid.
+    Check if the network initial state is valid.
+
+    Decodes the initial state of every station into its per-class job counts
+    (nir) and running-job counts (sir) through State.toMarginal and tests them
+    with State.isValid. A station whose state holds several rows is reduced to
+    its first row, with a warning, as in MATLAB.
 
     Args:
         sn: NetworkStruct object
 
     Returns:
         True if state is valid
+
+    References:
+        MATLAB: matlab/src/api/sn/sn_is_state_valid.m
     """
+    from ..state.marginal import toMarginal
+    from ...lang.state import State
+    from ..io.logging import line_warning
+
     if sn.state is None or len(sn.state) == 0:
         return True  # Empty state is valid
-    # Check that state dimensions match
-    for node_id, state in sn.state.items():
-        if state is None:
+
+    M = sn.nstations
+    K = sn.nclasses
+    nir = np.zeros((M, K))
+    sir = np.zeros((M, K))
+    for ist in range(M):
+        isf = int(sn.stationToStateful[ist])
+        state_isf = sn.state[isf] if isinstance(sn.state, (list, tuple)) else sn.state.get(isf)
+        if state_isf is None:
             continue
-        # State should match expected dimensions
-        # This is a basic check; more detailed validation could be added
-    return True
+        state_isf = np.atleast_2d(np.asarray(state_isf, dtype=float))
+        if state_isf.shape[0] > 1:
+            line_warning('sn_is_state_valid',
+                         'isStateValid will ignore some states of station %d, define a unique initial state to address this problem.\n' % ist)
+            state_isf = state_isf[0:1, :]
+            if isinstance(sn.state, (list, tuple)):
+                sn.state[isf] = state_isf
+            else:
+                sn.state[isf] = state_isf
+        _, nir_i, sir_i, _ = toMarginal(sn, int(sn.stationToNode[ist]), state_isf)
+        nir_i = np.atleast_1d(np.asarray(nir_i, dtype=float)).ravel()
+        sir_i = np.atleast_1d(np.asarray(sir_i, dtype=float)).ravel()
+        nir[ist, :nir_i.size] = nir_i[:K]
+        sir[ist, :sir_i.size] = sir_i[:K]
+    return bool(State.isValid(sn, nir, sir))
+
+
+def sn_is_bas_model(sn: NetworkStruct) -> bool:
+    """
+    Detect a closed single-class network with Blocking-After-Service (BAS)
+    finite-buffer blocking.
+
+    Args:
+        sn: NetworkStruct object
+
+    Returns:
+        True when the model has one class, a positive closed population, no
+        open class and at least one BAS drop rule.
+
+    References:
+        MATLAB: matlab/src/api/sn/sn_is_bas_model.m
+    """
+    if sn.nclasses != 1 or sn.nclosedjobs <= 0 or sn.droprule is None:
+        return False
+    if isinstance(sn.droprule, dict):
+        if len(sn.droprule) == 0:
+            return False
+        rules = []
+        for v in sn.droprule.values():
+            if isinstance(v, dict):
+                rules.extend(list(v.values()))
+            else:
+                rules.extend(list(np.atleast_1d(v)))
+        rules = np.asarray([int(getattr(x, 'value', x)) for x in rules if x is not None])
+    else:
+        rules = np.asarray(sn.droprule)
+        if rules.size == 0:
+            return False
+        rules = np.asarray([int(getattr(x, 'value', x)) for x in rules.ravel()])
+    njobs = np.asarray(sn.njobs, dtype=float).ravel()
+    if np.any(np.isinf(njobs)):
+        return False  # open class present
+    return bool(np.any(rules == int(DropStrategy.BAS)))
+
+
+def qsys_serves_method(method: str) -> bool:
+    """
+    Whether solver_mva_qsys_analyzer has an arm for METHOD.
+
+    The Source-Queue-Sink shape is claimed by the single-queue analyzer, which
+    answers this FIXED list of closed forms and refuses every other name, so a
+    general network method (mva, amva, sum, qna, ...) must not be intercepted
+    on the one open shape it could not run on.
+
+    Args:
+        method: Method name
+
+    Returns:
+        True if the method is one of the queueing-system closed forms
+
+    References:
+        MATLAB: matlab/src/api/sn/qsys_serves_method.m
+    """
+    served = {'default', 'exact', 'erlanga', 'mgisrgi', 'gigk.diffusion',
+              'mm1', 'mmk', 'mg1', 'mgi1', 'gigk', 'gigk.kingman_approx', 'gigk.whitt',
+              'gig1', 'gig1.allen', 'gig1.kingman', 'gig1.heyman', 'gig1.kobayashi',
+              'gig1.klb', 'gig1.marchal', 'gig1.gelenbe', 'gig1.kimura', 'gig1.extremal',
+              'qed', 'rqna', 'rqt', 'gm1', 'gim1'}
+    return method in served
 
 
 def sn_is_discrete_time(sn: NetworkStruct, options=None):
@@ -1402,11 +1497,11 @@ def sn_is_discrete_time(sn: NetworkStruct, options=None):
 
     if timescale == 'discrete':
         if info['has_lattice'] and info['has_continuous']:
-            raise RuntimeError("config.timescale='discrete' was requested but the model mixes "
-                               f"lattice and non-lattice laws. {info['reason']}")
+            raise LineInputError("config.timescale='discrete' was requested but the model mixes "
+                               f"lattice and non-lattice laws. {info['reason']}", error_id='LINE:input:Model')
         if not info['has_lattice']:
-            raise RuntimeError("config.timescale='discrete' was requested but no interarrival "
-                               f"or service law is lattice-valued on a slot of {slot_length}.")
+            raise LineInputError("config.timescale='discrete' was requested but no interarrival "
+                               f"or service law is lattice-valued on a slot of {slot_length}.", error_id='LINE:input:Model')
         return True, slot_length, info
 
     is_dt = info['has_lattice'] and not info['has_continuous']
@@ -1415,8 +1510,8 @@ def sn_is_discrete_time(sn: NetworkStruct, options=None):
         # A DMAP has no continuous-time reading: its (D0,D1) are probability
         # matrices, so the CTMC machinery would compute inv(-D0) where the law
         # needs inv(I-D0) and return a wrong number in silence.
-        raise RuntimeError("The model mixes a DMAP with continuous-time laws. A DMAP is only "
+        raise LineInputError("The model mixes a DMAP with continuous-time laws. A DMAP is only "
                            "defined on a slotted time scale, so no solver can interpret this "
-                           f"model. {info['reason']}")
+                           f"model. {info['reason']}", error_id='LINE:input:Model')
 
     return is_dt, slot_length, info

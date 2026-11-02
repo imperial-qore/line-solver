@@ -84,7 +84,7 @@ std::vector<T> infer_rps(const std::vector<T>& rt, const std::vector<std::size_t
         }
         if (count == 0)
             throw InputError("infer_rps: a class below the maximum has no samples at all");
-        if (aa == zero) throw NumericError("infer_rps: degenerate regressor for a class");
+        if (aa == zero) throw NumericError(ErrorKind{"Degenerate"}, "infer_rps: degenerate regressor for a class");
         const T x = ab / aa;
         demand[r] = x > zero ? x : zero;  // the non-negativity bound of lsqnonneg
     }

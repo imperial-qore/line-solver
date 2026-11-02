@@ -8,6 +8,8 @@ the number of jobs present.
 
 import numpy as np
 from typing import Tuple, Optional
+from line_solver.api.io.errors import LineUnsupportedError, LineUnsupportedValueError
+from line_solver.constants import GlobalConstants
 
 
 def _pprod_init(N: np.ndarray) -> np.ndarray:
@@ -68,11 +70,10 @@ def _hashpop(n: np.ndarray, N: np.ndarray) -> int:
         Linear index (0-based).
     """
     index = 0
+    prod = 1
     for r in range(len(N)):
-        prod = 1
-        for j in range(r):
-            prod *= N[j] + 1
         index += prod * n[r]
+        prod *= N[r] + 1
     return index
 
 
@@ -216,7 +217,8 @@ def pfqn_mvald(
             p0 = 1.0 - sum_pi
 
             if p0 < 0:
-                if warn:
+                # a p0 within round-off of zero (all servers busy) is clamped without calling the recursion unstable
+                if warn and p0 < -GlobalConstants.Zero:
                     warn = False
                     is_num_stable = False
                 if stabilize:
@@ -292,7 +294,7 @@ def pfqn_mvams(
     """
     General-purpose MVA for mixed networks with multiserver nodes.
 
-    This function handles networks with open/closed classes and multi-server
+    Handles networks with open/closed classes and multi-server
     stations, routing to the appropriate specialized algorithm. Standard arrival
     theorem throughout; for the interlocked-flow correction of Franks (1999),
     Ch. 4, Eq. (4.7) call pfqn_mvams_ilock instead.
@@ -342,9 +344,10 @@ def pfqn_mvams(
     Ntot = int(np.sum(N[np.isfinite(N)]))
 
     if S is None:
-        S = np.ones(M, dtype=int)
+        S = np.ones(M, dtype=float)
     else:
-        S = np.asarray(S, dtype=int).ravel()
+        # float, not int: S = Inf (a delay) is an anticipated input, cf. MATLAB's isfinite(S)
+        S = np.asarray(S, dtype=float).ravel()
 
     if mi is None:
         mi = np.ones(M)
@@ -373,10 +376,8 @@ def pfqn_mvams(
             XN, QN, UN, CN, lG = pfqn_mvamx(lambda_arr, L, N, Z, mi)
         else:  # Closed model
             N_int = N.astype(int)
-            XN, CN_out, QN, UN, RN, TN, AN = pfqn_mva(L, N_int, Z, mi)
-            # Compute log normalizing constant
-            from .nc import pfqn_ca
-            _, lG = pfqn_ca(L, N_int, Z)
+            # lG is pfqn_mva's own normalizing constant (with mi), as in MATLAB
+            XN, CN_out, QN, UN, RN, TN, AN, lG = pfqn_mva(L, N_int, Z, mi)
             # see _kb/03-api-layer.md for rationale
             CN = RN
     else:  # Model has multi-server nodes
@@ -385,7 +386,7 @@ def pfqn_mvams(
                 lG = np.nan  # NC not available in this case
                 XN, QN, UN, CN, _ = pfqn_mvaldms(lambda_arr, L, N, Z, S)
             else:
-                raise ValueError("Queue replicas not available in exact MVA for mixed models.")
+                raise LineUnsupportedValueError("Queue replicas not available in exact MVA for mixed models.", error_id='LINE:unsupported:Replication')
         else:  # Closed model with multi-server
             N_int = N.astype(int)
             XN, QN, UN, CN_ld, lGN, _, _ = pfqn_mvald(L, N_int, Z, mu)

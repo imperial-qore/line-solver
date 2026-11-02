@@ -40,39 +40,23 @@
  * a PH arrival is the special case D0 = T, D1 = (-T e) alpha. Utilization is
  * lambda/(c mu), the reference's per-server convention.
  *
- * meanWaitingTime is Lq/lambda by Little's law rather than the mean of the
- * waiting-time PH representation that the reference extracts from Q-MAM; the
- * two are the same quantity and the measurements below confirm they agree.
+ * meanWaitingTime is Lq/lambda by Little's law. Since 2026-10-18 MATLAB, the
+ * JAR and Python do the same: Q_CT_MAP_M_C returns the closed-form L and Lq, and
+ * the four codebases agree to about 1e-13 (e.g. 3.12185040294165 /
+ * 1.67587177394999 on the correlated MMPP2 instance, mu = 1, c = 2).
  *
- * MEASURED AGREEMENT (MATLAB R2025a, T = double). Metric order is
- * meanQueueLength / meanWaitingTime / meanSojournTime / utilization. Every
- * relative difference below is limited by the REFERENCE, whose maxNumComp =
- * 500 level truncation shows at the 1e-9 level; this port sums the geometric
- * tail in closed form.
- *  - M/M/c collapse, qsys_mapmc(D0 = [-1.2], D1 = [1.2], mu = 1, c = 2):
- *    MATLAB 1.874999996296936 / 0.5624999998489539 / 1.562499999848954 / 0.6.
- *    The port returns the exact Erlang-C values 1.875 / 0.5625 / 1.5625 / 0.6
- *    to 1e-15, so the differences against MATLAB are 2.0e-9, 2.7e-10 and
- *    9.7e-11; the port matches the textbook formulas and MATLAB does not.
- *  - Correlated MMPP2 arrivals D0 = [-2.5 0.2; 0.1 -0.7], D1 = diag(2.3, 0.6)
- *    (lambda = 7/6), mu = 1, c = 2: MATLAB 3.121850390835039 /
- *    1.675871772757968 / 2.675871772757968 / 0.5833333333333333; port
- *    3.12185040294165 / 1.67587177394999 / 2.67587177394999 /
- *    0.583333333333333. Relative differences 3.9e-9, 7.1e-10, 4.5e-10.
- *  - Erlang-2 arrivals D0 = [-4 4; 0 -4], D1 = [0 0; 4 0] (lambda = 2),
- *    mu = 1.5, c = 2: MATLAB 2.022056024561071 / 0.3443613471500779 /
- *    1.011028013816745 / 0.6666666666666666; port 2.02205602772974 /
- *    0.344361347198204 / 1.01102801386487 / 0.666666666666667. Relative
- *    differences 1.6e-9, 1.4e-10, 4.8e-11.
- *  - Three servers, correlated arrivals, mu = 0.5, c = 3 (rho = 7/9): MATLAB
- *    9.441571472754669 / 6.092775552492106 / 8.092775552492107 /
- *    0.7777777777777777; port 9.44157149906991 / 6.09277557063135 /
- *    8.09277557063135 / 0.777777777777778. Relative differences 2.8e-9,
- *    3.0e-9, 2.2e-9.
+ * THE REFERENCE USED TO BE THE INACCURATE ONE. It summed ql truncated at
+ * maxNumComp = 500 levels and took meanWaitingTime from the waiting-time PH,
+ * whose Sylvester fixed point stops at a 1e-10 step while converging at a rate
+ * near sp(R). At moderate load that cost 1e-9 (M/M/2: 1.874999996296936 /
+ * 0.5624999998489539 against Erlang-C 1.875 / 0.5625); at high load with
+ * slowly modulated arrivals it cost 8% (a 3-phase KPC fit at rho = 0.8 gave
+ * Wq 663.96 against 723.766), and the JAR's 1000-iteration cap on that fixed
+ * point made it worse.
  *
- * That the port and not the reference is the accurate one was checked without
- * MATLAB: at c = 1 the same instance is also a MAP/MAP/1 queue with an
- * exponential service MAP, and qsys_mapmap1 -- a completely different route,
+ * That the closed form is the accurate one was checked without MATLAB: at
+ * c = 1 the same instance is also a MAP/MAP/1 queue with an exponential
+ * service MAP, and qsys_mapmap1 -- a completely different route,
  * cyclic reduction on the Kronecker-product QBD followed by the closed-form
  * factorial moment -- reproduces this function to 5e-16 on both the correlated
  * and the Erlang-2 arrival instances. The test file carries that cross-check.
@@ -235,10 +219,10 @@ MapMcResult<T> qsys_mapmc(const mam::Map<T>& arrival, const T& mu, unsigned c,
     return r;
 }
 
-/** qsys_mapmc with 100 materialized levels, the reference's maxNumComp scale. */
+/** qsys_mapmc with 500 materialized levels, the reference's maxNumComp default. */
 template <class T>
 MapMcResult<T> qsys_mapmc(const mam::Map<T>& arrival, const T& mu, unsigned c) {
-    return qsys_mapmc(arrival, mu, c, static_cast<std::size_t>(100));
+    return qsys_mapmc(arrival, mu, c, static_cast<std::size_t>(500));
 }
 
 }  // namespace qsys

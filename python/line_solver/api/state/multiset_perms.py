@@ -18,34 +18,36 @@ the native state spaces were enumerated and their goldens taken against the
 ascending listing, so normalising the two would re-baseline them. Do not
 "fix" one to match the other without re-generating both sides.
 
-THE CAP. A station holding many jobs of many classes has a factorial-sized
-buffer ordering: 5 classes with 3 jobs each is 14!/(2!*3!^4) = 33.6M rows, which
-does not fit and does not finish. Above ``MAX_MULTISET_PERMS`` rows this returns
-the single sorted representative instead of enumerating, which the callers treat
-as one equivalent ordering; it perturbs only the initial transient.
+EVERY ORDERING BY DEFAULT. The state-space builders need all of them: a
+missing ordering is a missing state, the CTMC generator drops every arc into it,
+and the state that loses its exits becomes absorbing (BUG-104: a 2-class HOL
+M/M/1 at cutoff 8 returned all zeros). MATLAB, the JAR and C++ never truncate.
+A caller that wants only one equivalent ordering (an initial state, not a
+space) asks for it with ``representative_above``.
 """
 
 from math import factorial
 
 __all__ = ["multiset_perms", "MAX_MULTISET_PERMS"]
 
-# Row budget above which a single representative ordering is returned instead of
-# the full enumeration. Keep in step with the native SSA seeding, which assumes
-# a class-ascending representative row.
+# Conventional row budget for callers that pass ``representative_above``.
 MAX_MULTISET_PERMS = 5000
 
 
-def multiset_perms(vec):
+def multiset_perms(vec, representative_above=None):
     """
     All distinct permutations of ``vec``, ascending lexicographic.
 
     Args:
         vec: iterable of comparable elements, repeats allowed.
+        representative_above: if given, return only the sorted row when the
+            enumeration would exceed this many rows. Never pass it when
+            building a state space.
 
     Returns:
         list of tuples, one per distinct permutation. Empty list for empty
-        input. A single sorted tuple when the enumeration would exceed
-        ``MAX_MULTISET_PERMS`` rows.
+        input. A single sorted tuple when ``representative_above`` is given and
+        the enumeration would exceed it.
 
     Examples:
         >>> multiset_perms([1, 1, 2])
@@ -77,7 +79,7 @@ def multiset_perms(vec):
     rows = factorial(n)
     for c in counts:
         rows //= factorial(c)
-    if rows > MAX_MULTISET_PERMS:
+    if representative_above is not None and rows > representative_above:
         return [tuple(items)]
 
     # Knuth TAOCP 7.2.1.2 Algorithm L: starting from the smallest arrangement,

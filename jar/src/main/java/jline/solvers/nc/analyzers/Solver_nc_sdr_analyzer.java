@@ -5,6 +5,8 @@
 
 package jline.solvers.nc.analyzers;
 
+import jline.io.LineUnsupportedException;
+import jline.io.ErrorId;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -40,17 +42,17 @@ public class Solver_nc_sdr_analyzer {
 
         for (int r = 0; r < R; r++) {
             if (Double.isInfinite(sn.njobs.get(r))) {
-                throw new RuntimeException("State-dependent routing is defined for closed networks only; "
+                throw new LineUnsupportedException(ErrorId.unsupported("OpenClass"), "State-dependent routing is defined for closed networks only; "
                         + "the model has an open class.");
             }
         }
         if (sn.nchains != R) {
-            throw new RuntimeException("State-dependent routing does not support class switching: the product form "
+            throw new LineUnsupportedException(ErrorId.unsupported("ClassSwitch"), "State-dependent routing does not support class switching: the product form "
                     + "of Krzesinski (1987) is stated over closed chains whose customers keep their class. Merge the "
                     + "switching classes into one class.");
         }
         if (sn.nstateful != M) {
-            throw new RuntimeException("State-dependent routing requires every stateful node to be a station: the "
+            throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("Structure"), "State-dependent routing requires every stateful node to be a station: the "
                     + "product form is over queue lengths, and a stateless node holds none.");
         }
 

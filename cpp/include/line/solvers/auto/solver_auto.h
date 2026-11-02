@@ -69,11 +69,10 @@
  * external simulator and SolverJMT stays reachable only through an explicit
  * token. The enum has no JMT slot for that reason.
  *
- * THE HOMOGENEOUS-SCHEDULING PREDICATE COLLAPSES. `has_homogeneous_scheduling`
- * reproduces the reference's findstring defect and degenerates to
- * `nstations == 1` for every discipline (see NetworkStruct). Only the
- * response-time-CDF branch and one avgOrder arm consult it now, and both are
- * written as the reference writes them.
+ * THE HOMOGENEOUS-SCHEDULING PREDICATE. `has_homogeneous_scheduling` is true
+ * when every station uses the given discipline (see NetworkStruct; it used to
+ * collapse to `nstations == 1`). Only the response-time-CDF branch and one
+ * avgOrder arm consult it, and both are written as the reference writes them.
  *
  */
 
@@ -83,6 +82,7 @@
 #include <string>
 #include <vector>
 
+#include "line/api/mc/ctmc_state_space_logsize.h"
 #include "line/lang/qn/network_struct.h"
 #include "line/lang/qn/solver_feature_sets.h"
 #include "line/solvers/wrappers/ldes/ldes_probe.h"
@@ -165,8 +165,8 @@ inline bool auto_solver_is_available(AutoSolver s) {
 }
 
 /**
- * The LN layer engines are the four `--layer-solver` takes (mva, nc, fluid,
- * ssa), so there is no MAM-layer engine to select.
+ * Every LN layer engine the ranking names is one `--layer-solver` takes (mva,
+ * nc, fluid, ssa, mam, ctmc), so each `ln.*` candidate is available.
  *
  * LQNS IS AVAILABLE ONLY WHERE ITS BINARY IS. That makes this choice
  * machine-dependent, and deliberately so: `chooseAvgSolverHeur.m` gates its
@@ -176,15 +176,26 @@ inline bool auto_solver_is_available(AutoSolver s) {
  */
 inline bool auto_layered_is_available(AutoLayered s) {
     if (s == AutoLayered::LQNS) return lqns::lqns_is_available();
-    return s != AutoLayered::LN_MAM;
+    return true;
 }
 
 /**
- * SolverENV solves a stage with the fluid analyzer under every coupling but the
- * state-vector one, which uniformizes a CTMC; neither an MVA nor an NC stage
- * solver exists here, so those two slots have no engine.
+ * All three candidate ensembles are built here (`EnvOptions::stage_solver` =
+ * `fluid`, `mva`, `nc`). As in the reference, an MVA or NC ensemble is
+ * then refused by the mean-field coupling for want of a transient, and the
+ * retry list moves on to the next candidate.
  */
-inline bool auto_env_is_available(AutoEnv s) { return s == AutoEnv::ENV_FLUID; }
+inline bool auto_env_is_available(AutoEnv) { return true; }
+
+/** The `EnvOptions::stage_solver` (and `--stage-solver`) name of a candidate ensemble. */
+inline const char* auto_env_stage_solver(AutoEnv s) {
+    switch (s) {
+        case AutoEnv::ENV_MVA: return "mva";
+        case AutoEnv::ENV_NC: return "nc";
+        case AutoEnv::ENV_FLUID: return "fluid";
+    }
+    return "fluid";
+}
 
 // ---------------------------------------------------------------------------
 // Method method names: a selection intent, or a method family
@@ -243,9 +254,8 @@ inline std::string auto_family_alias(const std::string& name) {
  *
  * A method name is an intent, or `family[.submethod]`. The reference has a third form
  * -- a bare algorithm name such as `comom`, resolved by asking every family for
- * its `listValidMethods` -- which needs a per-solver method-name registry this
- * port does not have; it is refused by name here, with the qualified spelling
- * in the message, rather than guessed at.
+ * its `listValidMethods` -- which needs the model; it is refused here as an
+ * InputError, and `auto_resolve_token(raw, sn)` (auto_methods.h) carries that arm.
  */
 struct AutoToken {
     bool is_intent = true;
@@ -382,117 +392,24 @@ AutoTraits auto_traits(const qn::NetworkStruct<T>& sn) {
 // ---------------------------------------------------------------------------
 
 /**
- * Worst-case log-size of the CTMC state space induced by `sn`, summed in log
- * space over the reference's four factors: job placements (stars and bars, per
- * class, open classes truncated at the cutoff, over the stations that keep no
- * ordered buffer), the class-sequence multiplicity of every order-preserving
- * buffer, service phases, and one routing pointer per round-robin (node,
- * class).
+ * Worst-case log-size of the CTMC state space induced by `sn`: the SAME
+ * estimator SolverCTMC's memory gate uses, `mc::ctmc_state_space_logsize`
+ * (port of `ctmc_state_space_logsize.m`), not a copy of it.
+ *
+ * This used to be a second, older implementation, and it drifted: it priced a
+ * closed chain whose jobs switch class per class instead of as one population
+ * unit, had no factor for a cache's content or in-transit slot, and kept the
+ * pre-DP class-sequence bound for ordered buffers. So the AUTO screen and the
+ * CTMC gate could disagree on the same model (fix J1, 2026-10-16).
  *
  * `cutoff` negative selects the analyzer's own default for open and mixed
  * models, `ceil(6000^(1/(M*K)))`.
- *
- * MATLAB reads `sn.phasessz`; this port reads `phases_of`, which is the same
- * quantity floored at one -- a single-phase representation contributes no
- * factor either way.
  */
 template <class T>
 double auto_ctmc_state_space_logsize(const qn::NetworkStruct<T>& sn, double cutoff = -1.0) {
-    using lang::RoutingStrategy;
-    using lang::SchedStrategy;
-
-    const std::size_t M = sn.nstations, K = sn.nclasses;
-    if (M == 0 || K == 0) return 0.0;
-    if (!(cutoff > 0.0))
-        cutoff = std::ceil(std::pow(6000.0, 1.0 / static_cast<double>(M * K)));
-
-    const auto is_share = [](SchedStrategy s) {
-        return s == SchedStrategy::INF || s == SchedStrategy::PS || s == SchedStrategy::DPS ||
-               s == SchedStrategy::GPS || s == SchedStrategy::PSPRIO ||
-               s == SchedStrategy::DPSPRIO || s == SchedStrategy::GPSPRIO ||
-               s == SchedStrategy::LPS;
-    };
-    std::vector<bool> is_buffered(K, true);
-    std::size_t Kb = 0;
-    for (std::size_t r = 0; r < K; ++r) {
-        if (r < sn.issignal.size() && sn.issignal[r]) is_buffered[r] = false;
-        if (is_buffered[r]) ++Kb;
-    }
-    std::size_t n_ord = 0;
-    if (Kb > 1) {
-        for (std::size_t i = 0; i < M; ++i) {
-            const SchedStrategy s = sn.stations[i].sched;
-            if (s == SchedStrategy::EXT || is_share(s)) continue;
-            ++n_ord;
-        }
-    }
-    const std::size_t m_place = (M > n_ord) ? (M - n_ord) : 0;
-
-    double log_n = 0.0;
-    std::vector<double> nk_eff(K, 0.0);
-    for (std::size_t r = 0; r < K; ++r) {
-        const double nk = std::isinf(sn.classes[r].population) ? cutoff : sn.classes[r].population;
-        nk_eff[r] = nk;
-        if (m_place >= 1) {
-            const double m = static_cast<double>(m_place);
-            log_n += std::lgamma(1.0 + nk + m - 1.0) - std::lgamma(m) - std::lgamma(1.0 + nk);
-        }
-    }
-
-    if (n_ord > 0) {
-        double tot_jobs = 0.0;
-        for (std::size_t r = 0; r < K; ++r)
-            if (is_buffered[r]) tot_jobs += nk_eff[r];
-        const double log_k = std::log(static_cast<double>(Kb));
-        const double log_seq = (tot_jobs + 1.0) * log_k - std::log(static_cast<double>(Kb) - 1.0) +
-                               std::log1p(-std::exp(-(tot_jobs + 1.0) * log_k));
-        log_n += static_cast<double>(n_ord) * log_seq;
-    }
-
-    for (std::size_t i = 1; i <= M; ++i) {
-        const SchedStrategy sched = sn.stations[i - 1].sched;
-        const bool shares = sched == SchedStrategy::INF || sched == SchedStrategy::PS ||
-                            sched == SchedStrategy::DPS || sched == SchedStrategy::GPS ||
-                            sched == SchedStrategy::PSPRIO || sched == SchedStrategy::DPSPRIO ||
-                            sched == SchedStrategy::GPSPRIO || sched == SchedStrategy::LPS;
-        for (std::size_t r = 1; r <= K; ++r) {
-            const double p = static_cast<double>(std::max<std::size_t>(sn.phases_of(i, r), 1));
-            if (p <= 1.0) continue;
-            double m;
-            if (sched == SchedStrategy::EXT) m = 1.0;
-            else if (shares) m = nk_eff[r - 1];
-            else m = std::min(nk_eff[r - 1], sn.stations[i - 1].nservers);
-            if (!std::isfinite(m)) m = nk_eff[r - 1];
-            log_n += std::lgamma(1.0 + m + p - 1.0) - std::lgamma(p) - std::lgamma(1.0 + m);
-        }
-    }
-
-    // The routing pointers. MATLAB counts the out-degree from `sn.connmatrix`,
-    // which this port does not carry; `rtnodes` is the same graph after the
-    // refresh has resolved the strategies, and is what every other consumer
-    // here reads for the same purpose (see NetworkStruct::downstream_stations).
-    const std::size_t N = sn.nodes.size(), R = sn.nclasses;
-    if (sn.rtnodes.rows() >= N * R) {
-        for (std::size_t i = 1; i <= N; ++i) {
-            std::size_t nout = 0;
-            for (std::size_t j = 1; j <= N; ++j) {
-                bool linked = false;
-                for (std::size_t r = 0; r < R && !linked; ++r)
-                    for (std::size_t s = 0; s < R && !linked; ++s)
-                        if (num_traits<T>::to_double(
-                                sn.rtnodes((i - 1) * R + r, (j - 1) * R + s)) > 0.0)
-                            linked = true;
-                if (linked) ++nout;
-            }
-            if (nout <= 1) continue;
-            std::size_t nrr = 0;
-            const std::vector<RoutingStrategy>& rt = sn.nodes[i - 1].routing;
-            for (std::size_t r = 0; r < rt.size(); ++r)
-                if (rt[r] == RoutingStrategy::RROBIN || rt[r] == RoutingStrategy::WRROBIN) ++nrr;
-            if (nrr > 0) log_n += static_cast<double>(nrr) * std::log(static_cast<double>(nout));
-        }
-    }
-    return log_n;
+    mc::CtmcSizeOptions o;
+    o.cutoff = cutoff;
+    return mc::ctmc_state_space_logsize(sn, o);
 }
 
 /**
@@ -528,7 +445,11 @@ bool auto_supports(AutoSolver s, const qn::NetworkStruct<T>& sn, const std::stri
         case AutoSolver::MVA: declared = qn::mva_feature_set(method); break;
         case AutoSolver::NC: declared = qn::nc_feature_set(method); break;
         case AutoSolver::MAM: declared = qn::mam_feature_set(method); break;
-        case AutoSolver::FLUID: declared = qn::fluid_feature_set(method); break;
+        // An UNQUALIFIED slot asks the static `SolverFLD.supports(model)`, which reads the class envelope;
+        // 'default' narrows HOL, GPS and LoadDependence away (chooseSolverRanked.m, SolverAUTO.m:166).
+        case AutoSolver::FLUID:
+            declared = token.empty() ? qn::fluid_class_feature_set() : qn::fluid_feature_set(method);
+            break;
         case AutoSolver::SSA: declared = qn::ssa_feature_set(method); break;
         case AutoSolver::CTMC: declared = qn::ctmc_feature_set(method); break;
         // The LDES slot is gated like any other now that an engine can stand
@@ -601,7 +522,7 @@ std::vector<AutoSolver> auto_candidates(const qn::NetworkStruct<T>& sn) {
                                         AutoSolver::LDES};
     std::vector<AutoSolver> out;
     for (std::size_t i = 0; i < sizeof(kSlots) / sizeof(*kSlots); ++i)
-        if (auto_solver_is_available(kSlots[i]) && auto_supports(kSlots[i], sn, "default"))
+        if (auto_solver_is_available(kSlots[i]) && auto_supports(kSlots[i], sn, std::string()))
             out.push_back(kSlots[i]);
     return out;
 }
@@ -655,7 +576,7 @@ inline UnsupportedError no_solver(const std::string& what,
         }
         msg += ", which this port does not build)";
     }
-    return UnsupportedError(msg);
+    return UnsupportedError(ErrorKind{"Model"}, msg);
 }
 
 }  // namespace detail
@@ -664,8 +585,8 @@ inline UnsupportedError no_solver(const std::string& what,
  * `chooseAvgSolverHeur`, the Network arm: exact first at small populations,
  * then the trait-keyed ranking, then the whole pool in the global order.
  *
- * The INF branch of avgOrder consults `has_homogeneous_scheduling`, which is
- * `nstations == 1` here and in MATLAB alike; see the header note.
+ * The INF branch of avgOrder consults `has_homogeneous_scheduling`, true when
+ * every station is a delay; see the header note.
  */
 template <class T>
 AutoChoice auto_choose_avg_solver_ex(const qn::NetworkStruct<T>& sn) {
@@ -687,14 +608,14 @@ AutoChoice auto_choose_avg_solver_ex(const qn::NetworkStruct<T>& sn) {
 
     const std::vector<AutoSolver> order =
         detail::avg_order(t, sn.has_homogeneous_scheduling(SchedStrategy::INF));
-    if (auto_ranked(order, sn, "default", out)) return out;
+    if (auto_ranked(order, sn, std::string(), out)) return out;
 
     // Nothing in the ranked list is feasible: fall back to the whole pool in
     // the global order rather than returning nothing.
     const std::vector<AutoSolver> pool = {AutoSolver::MVA,  AutoSolver::NC,   AutoSolver::MAM,
                                           AutoSolver::FLUID, AutoSolver::LDES, AutoSolver::CTMC,
                                           AutoSolver::SSA};
-    if (auto_ranked(pool, sn, "default", out)) return out;
+    if (auto_ranked(pool, sn, std::string(), out)) return out;
     throw detail::no_solver("", pool);
 }
 
@@ -808,7 +729,7 @@ AutoChoice auto_choose_solver_heur(const qn::NetworkStruct<T>& sn, const std::st
     using lang::SchedStrategy;
     if (detail::is_avg_method(method)) return auto_choose_avg_solver_ex(sn);
     if (detail::is_ensemble_method(method))
-        throw InputError("SolverAUTO: method '" + method +
+        throw InputError(ErrorKind{"Argument"}, "SolverAUTO: method '" + method +
                          "' is only available for LayeredNetwork models");
 
     std::vector<AutoSolver> order;
@@ -850,7 +771,7 @@ AutoChoice auto_choose_solver_heur(const qn::NetworkStruct<T>& sn, const std::st
     }
 
     AutoChoice out;
-    if (auto_ranked(order, sn, "default", out)) return out;
+    if (auto_ranked(order, sn, std::string(), out)) return out;
     // No solver in the metric's ranking supports the model: the average
     // heuristic is the floor.
     return auto_choose_avg_solver_ex(sn);
@@ -870,10 +791,20 @@ AutoChoice auto_choose_solver_exact(const qn::NetworkStruct<T>& sn, const std::s
     } else if (detail::is_prob_method(method)) {
         if (t.is_product_form) order = {AutoSolver::NC, AutoSolver::CTMC};
         else order = {AutoSolver::CTMC};
-    } else if (t.is_product_form && !t.has_multi_server) {
-        order = {AutoSolver::NC, AutoSolver::CTMC};
     } else {
-        order = {AutoSolver::CTMC, AutoSolver::NC};
+        if (t.is_product_form && !t.has_multi_server)
+            order = {AutoSolver::NC, AutoSolver::CTMC};
+        else
+            order = {AutoSolver::CTMC, AutoSolver::NC};
+        // chooseSolverExact.m: an open class leaves CTMC no finite chain to solve exactly, and the exact
+        // open product-form answer is MVA's, so it leads the ranking there.
+        bool any_open = false;
+        for (const qn::JobClass& c : sn.classes)
+            if (std::isinf(c.population)) any_open = true;
+        if (any_open) {
+            order.erase(std::remove(order.begin(), order.end(), AutoSolver::CTMC), order.end());
+            if (t.is_product_form) order.insert(order.begin(), AutoSolver::MVA);
+        }
     }
     AutoChoice out;
     if (auto_ranked(order, sn, "exact", out)) return out;
@@ -890,7 +821,7 @@ AutoChoice auto_choose_solver_sim(const qn::NetworkStruct<T>& sn, const std::str
             ? std::vector<AutoSolver>{AutoSolver::SSA, AutoSolver::LDES}
             : std::vector<AutoSolver>{AutoSolver::LDES, AutoSolver::SSA};
     AutoChoice out;
-    if (auto_ranked(order, sn, "default", out)) return out;
+    if (auto_ranked(order, sn, std::string(), out)) return out;
     throw detail::no_solver(" by simulation", order);
 }
 
@@ -909,14 +840,14 @@ AutoChoice auto_choose_solver_mode(const qn::NetworkStruct<T>& sn, const std::st
             // Cheapest analytical answer; the heuristic is the floor for
             // metrics no mean-value solver can serve.
             if (auto_ranked({AutoSolver::MVA, AutoSolver::NC, AutoSolver::FLUID, AutoSolver::MAM},
-                            sn, "default", out))
+                            sn, std::string(), out))
                 return out;
             return auto_choose_solver_heur(sn, method);
         case AutoMode::ACCURATE:
             // A smooth or matrix-analytic answer preferred over the fastest.
             if (auto_ranked({AutoSolver::FLUID, AutoSolver::MAM, AutoSolver::CTMC,
                              AutoSolver::LDES},
-                            sn, "default", out))
+                            sn, std::string(), out))
                 return out;
             return auto_choose_solver_heur(sn, method);
         case AutoMode::HEUR: break;
@@ -1020,7 +951,7 @@ inline AutoLayeredChoice auto_choose_layered_solver(const std::string& method,
         order = promoted;
     }
     if (detail::layered_ranked(order, out)) return out;
-    throw UnsupportedError(
+    throw UnsupportedError(ErrorKind{"Method"},
         "SolverAUTO: no LayeredNetwork solver in this port serves method '" + method +
         "'; the reference's ranking is served by SolverLQNS, which shells out to an external "
         "binary this port does not wrap");
@@ -1029,6 +960,13 @@ inline AutoLayeredChoice auto_choose_layered_solver(const std::string& method,
 struct AutoEnvChoice {
     AutoEnv solver = AutoEnv::ENV_FLUID;
     std::vector<AutoEnv> skipped;
+    /**
+     * `delegate.m`'s proposed list: the chosen ensemble, then every candidate in
+     * slot order (MVA, NC, FLUID) not already on it. The mean-field coupling
+     * refuses an MVA or NC ensemble for want of a transient, so an EXACT run,
+     * ranked [NC, MVA], still ends on the fluid ensemble as the reference's does.
+     */
+    std::vector<AutoEnv> retry;
 };
 
 /**
@@ -1037,8 +975,7 @@ struct AutoEnvChoice {
  *
  * Fluid leads the heuristic ranking because the blending method is transient:
  * it restarts each stage from the mean state the previous one left, and an
- * inner solver without a transient analysis returns zeros for every blended
- * metric. That is also the only stage engine this port builds.
+ * inner solver without a transient analysis is refused by that coupling.
  */
 inline AutoEnvChoice auto_choose_env_solver(const std::string& method,
                                             AutoMode mode = AutoMode::HEUR) {
@@ -1056,13 +993,15 @@ inline AutoEnvChoice auto_choose_env_solver(const std::string& method,
         }
         out.solver = order[k];
         out.skipped = skipped;
+        out.retry.push_back(order[k]);
+        const AutoEnv slots[] = {AutoEnv::ENV_MVA, AutoEnv::ENV_NC, AutoEnv::ENV_FLUID};
+        for (std::size_t j = 0; j < 3; ++j)
+            if (slots[j] != order[k] && auto_env_is_available(slots[j]))
+                out.retry.push_back(slots[j]);
         return out;
     }
-    throw UnsupportedError(
-        "SolverAUTO: the Environment ranking for method '" + method +
-        "' selects an MVA or NC stage solver, and SolverENV in this port solves a stage with the "
-        "fluid analyzer (or, under the state-vector coupling, an explicit chain); rerun with "
-        "-s env, whose default coupling is the mean-field one");
+    throw UnsupportedError(ErrorKind{"Method"},
+        "SolverAUTO: no Environment stage solver in this port serves method '" + method + "'");
 }
 
 }  // namespace autosolver

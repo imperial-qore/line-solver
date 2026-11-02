@@ -8,6 +8,7 @@ Allows aggregation and filtering of state values by station and/or job class.
 import numpy as np
 from typing import Union, Optional, Dict, Callable, Any
 from ...lang.base import Station, JobClass
+from line_solver.api.io.errors import LineInputError
 
 
 class RewardStateView:
@@ -73,7 +74,7 @@ class RewardStateView:
             Population of jobclass at the station in this view
         """
         if self.station_idx is None:
-            raise ValueError("at_class() is only valid for station views (created by state.at(station))")
+            raise LineInputError("at_class() is only valid for station views (created by state.at(station))", error_id='LINE:input:Argument')
 
         return self.parent_state.at(self.station_idx, jobclass)
 
@@ -90,7 +91,7 @@ class RewardStateView:
             Population of the class in this view at the specified station
         """
         if self.class_idx is None:
-            raise ValueError("at_station() is only valid for class views (created by state.forClass(class))")
+            raise LineInputError("at_station() is only valid for class views (created by state.forClass(class))", error_id='LINE:input:Argument')
 
         return self.parent_state.at(station, self.class_idx)
 

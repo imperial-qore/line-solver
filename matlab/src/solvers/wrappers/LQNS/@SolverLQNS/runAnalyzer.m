@@ -35,7 +35,8 @@ SolverLQNS.assertSupported(self.model, options.method);
 dirpath = lineTempName('lqns');
 filename = [dirpath,filesep,'model.lqnx'];
 LineConsole.step('writing the LQN model to %s', filename);
-self.model.writeXML(filename);
+% lqns/lqsim reject the LINE dialect <call-group>; they read the ungrouped twin
+self.model.writeXML(filename, false, true);
 
 %self.runAnalyzerChecks(options);
 Solver.resetRandomGeneratorSeed(options.seed);
@@ -99,9 +100,9 @@ if isunix
             case {'srvn'}
                 cmd=['lqns ',verbose,' ',multiserver_praqma,' -Playering=srvn -Pstop-on-message-loss=false -x ',filename];
             case {'exactmva'}
-                cmd=['lqns ',verbose,' ',multiserver_praqma,' -Pmva=exact -Pstop-on-message-loss=false -x ',filename];
+                cmd=['lqns ',verbose,' ',multiserver_praqma,' -Pmva=exact-mva -Pstop-on-message-loss=false -x ',filename];
             case {'srvn.exactmva'}
-                cmd=['lqns ',verbose,' ',multiserver_praqma,' -Playering=srvn -Pmva=exact -Pstop-on-message-loss=false -x ',filename];
+                cmd=['lqns ',verbose,' ',multiserver_praqma,' -Playering=srvn -Pmva=exact-mva -Pstop-on-message-loss=false -x ',filename];
             case {'sim','lqsim'}
                 cmd=['lqsim ',verbose,' ',multiserver_praqma,' -A ',num2str(options.samples),',3  -Pstop-on-message-loss=false -x ',filename];
             case {'lqns.default'}
@@ -116,9 +117,9 @@ if isunix
             case {'srvn'}
                 cmd=['lqns ',verbose,' ',multiserver_praqma,' -Playering=srvn -Pstop-on-message-loss=false -x ',filename,' 2>&1'];
             case {'exactmva'}
-                cmd=['lqns ',verbose,' ',multiserver_praqma,' -Pmva=exact -Pstop-on-message-loss=false -x ',filename,' 2>&1'];
+                cmd=['lqns ',verbose,' ',multiserver_praqma,' -Pmva=exact-mva -Pstop-on-message-loss=false -x ',filename,' 2>&1'];
             case {'srvn.exactmva'}
-                cmd=['lqns ',verbose,' ',multiserver_praqma,' -Playering=srvn -Pmva=exact -Pstop-on-message-loss=false -x ',filename,' 2>&1'];
+                cmd=['lqns ',verbose,' ',multiserver_praqma,' -Playering=srvn -Pmva=exact-mva -Pstop-on-message-loss=false -x ',filename,' 2>&1'];
             case {'sim','lqsim'}
                 cmd=['lqsim ',verbose,' ',multiserver_praqma,' -A ',num2str(options.samples),' -Pstop-on-message-loss=false -x ',filename,' 2>&1'];
             case {'lqns.default'}
@@ -148,9 +149,9 @@ else
         case {'srvn'}
             cmd=['lqns ',verbose,' ',multiserver_praqma,' -Playering=srvn -Pstop-on-message-loss=false -x ',filename];
         case {'exactmva'}
-            cmd=['lqns ',verbose,' ',multiserver_praqma,' -Pmva=exact -Pstop-on-message-loss=false -x ',filename];
+            cmd=['lqns ',verbose,' ',multiserver_praqma,' -Pmva=exact-mva -Pstop-on-message-loss=false -x ',filename];
         case {'srvn.exactmva'}
-            cmd=['lqns ',verbose,' ',multiserver_praqma,' -Playering=srvn -Pmva=exact -Pstop-on-message-loss=false -x ',filename];
+            cmd=['lqns ',verbose,' ',multiserver_praqma,' -Playering=srvn -Pmva=exact-mva -Pstop-on-message-loss=false -x ',filename];
         case {'sim','lqsim'}
             %cmd=['lqsim ',verbose,' ',multiserver_praqma,' -Pstop-on-message-loss=false -x ',filename];
             cmd=['lqsim ',verbose,' ',multiserver_praqma,' -A ',num2str(options.samples),' -Pstop-on-message-loss=false -x ',filename];
@@ -182,7 +183,18 @@ else
         cmd = ['env -u LD_LIBRARY_PATH ', cmd];
     end
     LineConsole.step('running the lqns binary as a subprocess');
-    system(cmd);
+    if ~endsWith(cmd, '2>&1')
+        cmd = [cmd, ' 2>&1'];
+    end
+    [status, out] = system(cmd);
+    if options.verbose && ~isempty(out)
+        line_printf('%s', out);
+    end
+    % a model lqns rejects leaves no .lqxo; report lqns's own message, not the XML reader's missing-file error
+    [fpath, fname] = fileparts(filename);
+    if ~isfile(fullfile(fpath, [fname, '.lqxo']))
+        line_error('LINE:external:LQNS', mfilename, 'The LQNS binary (exit status %d) produced no results for this model. Its output was:\n%s', status, strtrim(out));
+    end
 end
 LineConsole.step('parsing the lqns XML results');
 self.parseXMLResults(filename);
@@ -191,4 +203,12 @@ if ~options.keep
     rmdir(dirpath,'s');
 end
 runtime = toc;
+% The layered path never reaches NetworkSolver.setAvgResults, which prints the
+% completion banner for the flat qns methods, so it reports its own; deferPrint
+% holds it until after the console's closing DONE line, as there.
+if options.verbose ~= VerboseLevel.SILENT
+    LineConsole.deferPrint('LQNS analysis [method: %s; type: %s; lang: %s; env: %s] completed in %fs.\n', ...
+        char(options.method), line_method_type('LQNS', char(options.method)), char(options.lang), ...
+        version('-release'), runtime);
+end
 end

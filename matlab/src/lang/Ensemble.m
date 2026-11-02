@@ -303,14 +303,11 @@ classdef Ensemble < Model
                             end
                             newClass = classMap{m}{oldClass.getName()};
 
-                            try
-                                dist = oldNode.getService(oldClass);
-                                if ~isempty(dist)
-                                    % Copy all services including Disabled to ensure proper configuration
-                                    newNode.setService(newClass, copy(dist));
-                                end
-                            catch
-                                % Service not defined for this class, skip
+                            % getService already answers [] for an unset class
+                            dist = oldNode.getService(oldClass);
+                            if ~isempty(dist)
+                                % Copy all services including Disabled to ensure proper configuration
+                                newNode.setService(newClass, copy(dist));
                             end
                         end
                     end
@@ -338,18 +335,9 @@ classdef Ensemble < Model
 
                 % Get the linked routing matrix from this model
                 % This contains the full inter-class routing that was passed to link()
-                Pm = [];
-                try
-                    Pm = thisModel.getLinkedRoutingMatrix();
-                catch
-                    % If model was never linked, try to get struct and use rtorig
-                    try
-                        sn = thisModel.getStruct(false);
-                        Pm = sn.rtorig;
-                    catch
-                        Pm = [];
-                    end
-                end
+                % getLinkedRoutingMatrix is getStruct(false).rtorig, empty when the model
+                % was never linked; a failure there is a fault, not an unlinked model.
+                Pm = thisModel.getLinkedRoutingMatrix();
 
                 if isempty(Pm)
                     % Fall back to outputStrategy-based extraction if no linked matrix
@@ -477,6 +465,28 @@ classdef Ensemble < Model
             % Delay nodes with all-Disabled services (e.g., async-only layers) which would
             % otherwise fail sanitize validation. This mirrors buildLayersRecursive behavior.
             unionNetwork.setChecks(false);
+
+            % With checks off, sanitize no longer pads the classes a node was never configured for, and every
+            % class of one model is unconfigured at every node of another; do it here so refreshStruct finds
+            % a Disabled entry instead of indexing past the end.
+            unionClasses = unionNetwork.getClasses();
+            unionNodes = unionNetwork.getNodes();
+            for n = 1:length(unionNodes)
+                node = unionNodes{n};
+                for k = 1:length(unionClasses)
+                    if isa(node, 'Source')
+                        sc = node.input.sourceClasses;
+                        if k > length(sc) || isempty(sc{k})
+                            node.setArrival(unionClasses{k}, Disabled.getInstance());
+                        end
+                    elseif isa(node, 'Queue') || isa(node, 'Delay')
+                        sp = node.server.serviceProcess;
+                        if k > length(sp) || isempty(sp{k})
+                            node.setService(unionClasses{k}, Disabled.getInstance());
+                        end
+                    end
+                end
+            end
 
             % Link the network with the routing matrix
             unionNetwork.link(P);

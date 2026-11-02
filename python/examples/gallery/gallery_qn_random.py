@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Gallery Example: gallery_qn_random (randomly generated, reproducible)"""
 
-import random
 import numpy as np
 from line_solver import *
 
@@ -12,8 +11,7 @@ def gallery_qn_random(seed=23000):
     default seed so repeated calls yield the same model. Closed network:
     3 queues, 1 delay, 2 closed classes (always stable / solvable).
     """
-    random.seed(seed)
-    np.random.seed(seed)
+    np.random.seed(seed)  # the generators draw MATLAB's rng(seed) stream from it
     gen = NetworkGenerator(
         sched_strat='fcfs', routing_strat='Probabilities', distribution='Exp',
         cclass_job_load='medium', has_varying_service_rates=False,

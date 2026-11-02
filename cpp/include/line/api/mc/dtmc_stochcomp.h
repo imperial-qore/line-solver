@@ -88,7 +88,7 @@ Matrix<T> dtmc_stochcomp(const Matrix<T>& P, const std::vector<std::size_t>& kee
             for (std::size_t b = 0; b < nk; ++b) std::swap(X(col, b), X(best, b));
         }
         if (A(col, col) == zero)
-            throw NumericError("dtmc_stochcomp: the complement block is singular");
+            throw NumericError(ErrorKind{"Singular"}, "dtmc_stochcomp: the complement block is singular");
         for (std::size_t r = 0; r < nd; ++r) {
             if (r == col) continue;
             const T f = T(A(r, col) / A(col, col));

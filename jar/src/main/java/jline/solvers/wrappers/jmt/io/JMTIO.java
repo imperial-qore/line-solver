@@ -31,8 +31,7 @@ import java.util.Map;
  * Unified I/O handler for JMT (Java Modelling Tools) files.
  *
  * <p>This class provides both read and write functionality for JMT XML format files
- * (JSIM and JMVA) from LINE network models. It combines the functionality previously
- * split between JMTXMLParser (write) and JMTResultParser (read).
+ * (JSIM and JMVA) from LINE network models.
  *
  * <p>Supported operations:
  * <ul>

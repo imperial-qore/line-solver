@@ -36,7 +36,10 @@ end
 [confintEnabled, ~] = Solver.parseConfInt(self.options.confint);
 hasCI = confintEnabled && self.hasResults && isfield(self.result, 'Avg') && isfield(self.result.Avg, 'QCI');
 
-if strcmp(self.options.lang,'java') && ~strcmp(self.name,'SolverLDES')
+% A backend that answers getAvg directly (lang='java') returns the whole M-by-R
+% grid without handles, so the table keeps the pairs with any non-zero metric.
+backend = LineBackend.forSolver(self);
+if ~isempty(backend) && backend.servesGetAvg
     sn = self.model.getStruct;
     M = sn.nstations;
     R = sn.nclasses;

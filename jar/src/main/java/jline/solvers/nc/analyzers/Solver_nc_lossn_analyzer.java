@@ -50,12 +50,9 @@ public final class Solver_nc_lossn_analyzer {
      *                       intervals (options.samples/options.seed).
      *
      * The default is the residue transform on an integral region and MDD-rec on a
-     * fractional one. It used to fall back to "erlangfp" there, an approximation,
-     * because the residue argument counts whole units; MDD-rec needs only that
-     * the admissible set be finite and bounded per coordinate, which it still is,
-     * so the fractional case is now exact as well. Historically the default fell
-     * back to "erlangfp" when the region declares fractional
-     * class sizes or capacities, since the residue argument counts whole units.
+     * fractional one. The residue argument counts whole units; MDD-rec needs only
+     * that the admissible set be finite and bounded per coordinate, which it still
+     * is, so the fractional case is exact as well.
      */
     public static NCResult solver_nc_lossn_analyzer(NetworkStruct sn, SolverOptions options) {
         long Tstart = System.nanoTime();

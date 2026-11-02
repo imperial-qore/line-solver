@@ -54,13 +54,13 @@ for k = 1:nsteps
 end
 
 % ---- run the EKF identification --------------------------------------------
-opt = struct();
-opt.a0 = [0.7; 1/40];       % deliberately wrong initial guess
-opt.QFac = 0.1;             % eq 9a drift-noise factor
-opt.RFac = 0.2;             % eq 9b measurement-noise factor
-opt.gammaT = 1;             % T = T* (measurement interval == system constant)
-opt.aTrue = aTrueSeq(:, end);
-[estModel, info] = infer_lqn(model, paramSpec, obsSpec, Z, opt);
+options = struct();
+options.a0 = [0.7; 1/40];       % deliberately wrong initial guess
+options.QFac = 0.1;             % eq 9a drift-noise factor
+options.RFac = 0.2;             % eq 9b measurement-noise factor
+options.gammaT = 1;             % T = T* (measurement interval == system constant)
+options.aTrue = aTrueSeq(:, end);
+[estModel, info] = infer_lqn(model, paramSpec, obsSpec, Z, options);
 
 % ---- report -----------------------------------------------------------------
 fprintf('\nStep | Z_true  Z_hat  | Sd_true  Sd_hat  | ||e||\n');

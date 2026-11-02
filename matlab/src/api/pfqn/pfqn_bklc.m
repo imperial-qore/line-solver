@@ -60,11 +60,7 @@ if isempty(L) || sum(N) == 0
     return
 end
 % Step 1: the saddle point utilizations of Corollary 1 seed the iteration
-try
-    [~,~,X] = pfqn_bk(L,N,Z);
-catch
-    X = zeros(1,R);
-end
+[~,~,X] = pfqn_bk(L,N,Z); % raises nothing by design, so no catch: an error is a fault
 ok = isfinite(X) & X >= 0;
 X(~ok) = 0;
 for r = 1:R

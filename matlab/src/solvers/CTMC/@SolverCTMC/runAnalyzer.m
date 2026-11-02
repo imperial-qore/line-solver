@@ -43,7 +43,7 @@ end
 % here for the enableChecks=false path, which skips that gate entirely.
 moved = self.unsupportedMethodReason(options.method);
 if ~isempty(moved)
-    line_error(mfilename, moved);
+    line_error('LINE:unsupported:Method', mfilename, moved);
 end
 
 if ~isinf(options.timespan(1)) && (options.timespan(1) == options.timespan(2))
@@ -139,7 +139,7 @@ if isFJ
     % same predicate supportsModelMethod asks, kept for enableChecks=false
     [tranOk, tranWhy] = SolverCTMC.transientSupports(sn, options);
     if ~tranOk
-        line_error(mfilename, tranWhy);
+        line_error('LINE:unsupported:Analysis', mfilename, tranWhy);
     end
     [sn, fjctx] = solver_tr_fjtag_analyzer(self, 'expand', sn, options);
     options.config.state_space_gen = 'reachable';
@@ -147,6 +147,9 @@ end
 
 % Convert non-Markovian distributions to PH
 sn = sn_nonmarkov_toph(sn, options);
+if isfield(options, 'config') && isfield(options.config, 'nonmkv') && strcmpi(options.config.nonmkv, 'none')
+    ctmc_refuse_nonmarkov(sn);
+end
 line_debug(options, 'CTMC: converted non-Markovian distributions to PH (nstations=%d, nclasses=%d)', sn.nstations, sn.nclasses);
 
 M = sn.nstations;
@@ -165,9 +168,18 @@ if any(isinf(sn.njobs))
         line_debug(options, 'Open/mixed model: auto-setting cutoff=%d for %d stations, %d classes', options.cutoff, M, K);
         line_warning(mfilename,sprintf('Setting cutoff=%d.\n',self.options.cutoff));
     end
-    % Mandatory truncation warning for open/mixed models
-    line_printf('CTMC solver using state space cutoff = %d for open/mixed model.\n', options.cutoff);
-    line_warning(mfilename,'State space truncation may cause inaccurate results. Consider varying cutoff to assess sensitivity.\n');
+    % Mandatory truncation warning for open/mixed models, unless every capacity already bounds the chain within the cutoff
+    cutoffMat = options.cutoff;
+    if isscalar(cutoffMat)
+        cutoffMat = cutoffMat * ones(M, K);
+    end
+    nonsrc = sn.sched ~= SchedStrategy.EXT;
+    openR = isinf(sn.njobs);
+    bound = min(repmat(sn.cap(:), 1, K), sn.classcap);
+    if any(any(bound(nonsrc, openR) > cutoffMat(nonsrc, openR)))
+        line_printf('CTMC solver using state space cutoff = %d for open/mixed model.\n', options.cutoff);
+        line_warning(mfilename,'State space truncation may cause inaccurate results. Consider varying cutoff to assess sensitivity.\n');
+    end
 end
 
 % see _kb/06-solver-catalog.md (CTMC section, memory pre-gate) for rationale
@@ -182,7 +194,7 @@ line_debug(options, 'State space size estimate: exp(%f)', logNstates);
 gateVerbose = isfield(options,'verbose') && options.verbose == VerboseLevel.DEBUG;
 [gateOk, gateMsg] = ctmc_memory_gate(logNstates, forceFlag, gateVerbose, safetyFraction);
 if ~gateOk
-    line_error(mfilename, sprintf('%s Stopping SolverCTMC.\n', gateMsg));
+    line_error('LINE:unsupported:Structure', mfilename, sprintf('%s Stopping SolverCTMC.\n', gateMsg));
     return
 end
 
@@ -195,7 +207,7 @@ if isinf(options.timespan(1))
     for ind=1:sn.nnodes
         if sn.isstateful(ind)
             isf = sn.nodeToStateful(ind);
-            sn.state{isf} = s0{isf}(maxpos(s0prior{1}),:); % pick one particular initial state
+            sn.state{isf} = s0{isf}(maxpos(s0prior{isf}),:); % pick one particular initial state
         end
     end
     [QN,UN,RN,TN,CN,XN,Q,SS,SSq,Dfilt,~,~,sn,DfiltAux,StartN,PreemptN] = solver_ctmc_analyzer(sn, options);

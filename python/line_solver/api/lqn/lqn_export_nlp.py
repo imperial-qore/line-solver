@@ -122,6 +122,7 @@ from typing import Dict, List, Optional
 import numpy as np
 
 from ...constants import SchedStrategy
+from line_solver.api.io.errors import LineUnsupportedError
 from .lqn_balance_equations import (_act_visits, _call_name, _calltype, _elem_name,
                                     _entry_of_activity, _graph, _hostdem, _isref,
                                     _maxmult, _mult, _parent, _ref_thinktime, _repl,
@@ -140,14 +141,17 @@ _POST_AND = 12
 FORK_MODES = ('refuse', 'exp')
 
 
-class LqnNlpExportError(ValueError):
+class LqnNlpExportError(LineUnsupportedError, ValueError):
     """
     A model feature the algebraic NLP form cannot express.
+
+    ``LINE:unsupported:NlpExport``; still a ``ValueError``, as before.
 
     Raised with every offending element named. The alternative to refusing is
     emitting a script that runs, reports numbers and is quietly wrong about the
     feature it dropped, which is worse than no script at all.
     """
+    default_kind = 'NlpExport'
 
 
 # ----------------------------------------------------------------------
@@ -658,7 +662,7 @@ def _check_lld(src: str, env: Dict) -> str:
     for n in (1.0, 2.5, 10.0):
         try:
             v = at(n)
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - validates a user expression; the failure is the answer
             return 'fails at n=%g (%s: %s)' % (n, type(exc).__name__, exc)
         if np.imag(v) != 0 or not np.isfinite(np.real(v)) or float(np.real(v)) <= 0:
             return 'must be real and positive, is %r at n=%g' % (v, n)
@@ -666,7 +670,7 @@ def _check_lld(src: str, env: Dict) -> str:
     n0, step = 2.5, 1e-6
     try:
         dcs = float(np.imag(at(complex(n0, 1e-20)))) / 1e-20
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001 - validates a user expression; the failure is the answer
         return 'rejects a complex argument, so it cannot be differentiated by ' \
                'complex step (%s: %s)' % (type(exc).__name__, exc)
     dfd = (float(np.real(at(n0 + step))) - float(np.real(at(n0 - step)))) / (2 * step)

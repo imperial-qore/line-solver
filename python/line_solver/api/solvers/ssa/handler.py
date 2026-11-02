@@ -25,7 +25,7 @@ class SolverSSAOptions:
     tol: float = 1e-6
     verbose: bool = False
     samples: int = 10000          # Number of simulated events (fired transitions), one state sample per event
-    warmupfrac: float = 0.0       # Warmup discard: drop the first floor(warmupfrac*samples) events from the steady-state tallies (0 = disabled)
+    warmupfrac: Optional[float] = None  # Warmup discard: drop the first floor(warmupfrac*samples) events from the steady-state tallies; None resolves in ssa_warmupfrac
     timespan: Tuple[float, float] = (0.0, float('inf'))
     seed: int = 0                 # Random seed for reproducibility
     cutoff: float = np.inf        # Open-class truncation (inf = no truncation)
@@ -33,6 +33,8 @@ class SolverSSAOptions:
     record_events: bool = False
     record_syspath: bool = False  # Record the raw per-step system trajectory (sampleSys)
     timeout: float = float('inf')  # Wall-clock time budget in seconds (inf = no budget)
+    nreplicas: Optional[int] = None  # options.config.nreplicas: replications of the parallel method (None = 8)
+    state_space_gen: str = 'default'  # options.config.state_space_gen: 'full' reads metrics off the simulated state space (NRM)
 
 
 @dataclass
@@ -112,12 +114,55 @@ def solver_ssa_parallel(sn, options=None) -> SolverSSAReturn:
     return _parallel(sn, options)
 
 
+def ssa_warmupfrac(sn, options) -> float:
+    """Effective warmup (initial-transient) discard fraction of an SSA run.
+
+    An explicit ``options.warmupfrac`` is honoured as given, 0 included, clamped
+    to [0, 0.99]. When it is unset (None) the rule is the same in all four
+    codebases (MATLAB ``ssa_warmupfrac.m``): a STEADY-STATE run (infinite
+    ``options.timespan`` end) of a model with at least one OPEN class drops the
+    first 20% of its samples, the LDES default, and any other run drops none.
+    An open model starts EMPTY, far from its stationary load, so the empty start
+    biases QN low on a heavily loaded queue at the default sample budget. A
+    closed model starts at a feasible state of its fixed population and keeps
+    every sample. A transient run and a sample path (``record_events`` /
+    ``record_syspath``) keep every sample, since the initial transient is what
+    they are asked for.
+    """
+    wf = getattr(options, 'warmupfrac', None)
+    if wf is not None:
+        return min(max(float(wf), 0.0), 0.99)
+    if getattr(options, 'record_events', False) or getattr(options, 'record_syspath', False):
+        return 0.0
+    ts = getattr(options, 'timespan', None)
+    steady = ts is None or len(ts) == 0 or not np.isfinite(float(ts[-1]))
+    njobs = np.asarray(sn.njobs, dtype=float).ravel()
+    if steady and njobs.size > 0 and np.any(np.isinf(njobs)):
+        return 0.2
+    return 0.0
+
+
 def solver_ssa(
     sn: NetworkStruct,
     options: Optional[SolverSSAOptions] = None,
     model=None,
 ) -> SolverSSAReturn:
-    """Main SSA dispatcher. Routes by ``options.method``.
+    """Main SSA entry point: runs the engine ``options.method`` selects, then takes TN at
+    the Immediate stations from flow balance (ssa_imm_tput_balance, as MATLAB
+    solver_ssa_analyzer does after every engine)."""
+    ret = _solver_ssa_engines(sn, options, model)
+    if ret is not None and ret.T is not None and ret.X is not None:
+        from .imm_tput_balance import ssa_imm_tput_balance
+        ssa_imm_tput_balance(sn, ret.Q, ret.R, ret.T, ret.C, ret.X, ret.A)
+    return ret
+
+
+def _solver_ssa_engines(
+    sn: NetworkStruct,
+    options: Optional[SolverSSAOptions] = None,
+    model=None,
+) -> SolverSSAReturn:
+    """SSA engine dispatcher. Routes by ``options.method``.
 
     - ``default`` / ``serial`` / ``ssa`` -> afterEvent serial engine
     - ``parallel`` / ``para``            -> seeded serial replicas
@@ -126,7 +171,32 @@ def solver_ssa(
     """
     if options is None:
         options = SolverSSAOptions()
+    # shared with SolverCTMC (MATLAB solver_ssa.m): both drive the same afterEvent machinery
+    from ..ctmc.state_supports import solver_ctmc_state_supports
+    from line_solver.api.io.errors import LineUnsupportedError
+    ok, why = solver_ctmc_state_supports(sn, 'SolverSSA')
+    if not ok:
+        raise LineUnsupportedError(why, error_id='LINE:unsupported:Structure')
     method = (options.method or 'default').lower()
+
+    # Resolve the warmup discard once, so every engine below (NRM and its
+    # variants, serial, parallel replications) reads the same fraction.
+    import dataclasses as _dc
+    _wf = ssa_warmupfrac(sn, options)
+    if _dc.is_dataclass(options):
+        options = _dc.replace(options, warmupfrac=_wf)
+    else:
+        options.warmupfrac = _wf
+
+    # A FLUID PETRI NET HAS ONE ENGINE, the NRM Petri runner (ssa_fluid_refusal), so it is sent there under every
+    # method that can reach it and refused by name under the rest, before any arm below can pick the serial engine.
+    from ...sn.fluid_places import sn_has_fluid_places
+    if sn_has_fluid_places(sn):
+        from .nrm import ssa_fluid_refusal, solver_ssa_nrm
+        fl_ok, fl_why = ssa_fluid_refusal(sn, method[4:] if method.startswith('ssa.') else method)
+        if not fl_ok:
+            raise LineUnsupportedError(fl_why, error_id='LINE:unsupported:Structure')
+        return solver_ssa_nrm(sn, options)
 
     # see _kb/06-solver-catalog.md (SSA main section) -- record_events is serial-only
     if getattr(options, 'record_events', False):
@@ -134,19 +204,27 @@ def solver_ssa(
 
     if method in ('parallel', 'para', 'ssa.parallel'):
         # NRM-eligible model runs on the fast single-run NRM rather than replicated serial.
-        from .nrm import solver_ssa_nrm, _nrm_eligible
+        from .nrm import solver_ssa_nrm_dispatch, _nrm_eligible
         if _nrm_eligible(sn):
-            return solver_ssa_nrm(sn, options)
+            return solver_ssa_nrm_dispatch(sn, options)
         return solver_ssa_parallel(sn, options)
     if method == 'nrm':
-        from .nrm import (solver_ssa_nrm, _ALLOWED_SCHED, _fcr_nrm_ok,
+        from .nrm import (solver_ssa_nrm_dispatch, _ALLOWED_SCHED, _fcr_nrm_ok,
                           _impatience_nrm_ok, _phase_nrm_ok,
-                          _cache_nrm_ok, _gd_nrm_ok, _reply_nrm_ok)
+                          _cache_nrm_ok, _gd_nrm_ok, _reply_nrm_ok, _sdr_nrm_ok,
+                          firingdep_reason)
+        # A marking-dependent firing rate is REFUSED under an explicit 'nrm', not
+        # served by the serial fallback below: the caller named the engine whose
+        # reactions have constant propensities (as in C++ and MATLAB). 'default'
+        # and 'parallel' run the serial engine instead (_nrm_eligible).
+        fd_why = firingdep_reason(sn)
+        if fd_why:
+            raise LineUnsupportedError(fd_why, error_id='LINE:unsupported:FiringRateDependence')
         try:
             supported = all(
                 (sn.sched.get(ist) if isinstance(sn.sched, dict) else sn.sched[ist]) in _ALLOWED_SCHED
                 for ist in range(sn.nstations))
-        except Exception:
+        except (KeyError, IndexError, TypeError):  # no scheduling entry for a station: not NRM-eligible
             supported = False
         # see _kb/06-solver-catalog.md (SSA: "NRM engine now supports FCR directly")
         if supported and not _fcr_nrm_ok(sn):
@@ -169,14 +247,17 @@ def solver_ssa(
         # the reaction network has no counter for the hold.
         if supported and not _reply_nrm_ok(sn):
             supported = False
+        # State-dependent routing draws from sn.rtfun, which only the serial engine evaluates.
+        if supported and not _sdr_nrm_ok(sn):
+            supported = False
         if supported:
-            return solver_ssa_nrm(sn, options)
+            return solver_ssa_nrm_dispatch(sn, options)
         return solver_ssa_basic(sn, options, model)
     if method == 'default':
         # see _kb/06-solver-catalog.md (SSA main section) -- NRM eligibility scope
-        from .nrm import solver_ssa_nrm, _nrm_eligible
+        from .nrm import solver_ssa_nrm_dispatch, _nrm_eligible
         if _nrm_eligible(sn):
-            return solver_ssa_nrm(sn, options)
+            return solver_ssa_nrm_dispatch(sn, options)
     if method not in ('default', 'serial', 'ssa') and getattr(options, 'verbose', False):
         print(f"Warning: Unknown SSA method '{method}'. Using serial.")
     return solver_ssa_basic(sn, options, model)
@@ -184,6 +265,7 @@ def solver_ssa(
 
 __all__ = [
     'solver_ssa',
+    'ssa_warmupfrac',
     'solver_ssa_basic',
     'solver_ssa_parallel',
     'solver_ssa_with_cache',

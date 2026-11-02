@@ -34,6 +34,10 @@ public final class Pfqn_xzgsblow {
                 R += (L.get(i) - maxL) * Pfqn_qzgblow.pfqn_qzgblow(L, N - 1, Z, i);
             }
         }
-        return 2 * N / (R + FastMath.sqrt(R * R - 4 * Z * maxL * (N - 1)));
+        double discriminant = R * R - 4 * Z * maxL * (N - 1);
+        if (discriminant < 0) {
+            discriminant = 0;
+        }
+        return 2 * N / (R + FastMath.sqrt(discriminant));
     }
 }

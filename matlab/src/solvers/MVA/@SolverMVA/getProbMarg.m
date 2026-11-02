@@ -18,23 +18,22 @@ function [Pmarg, logPmarg] = getProbMarg(self, ist, jobclass, state_m)
 
 
 if nargin < 3
-    line_error(mfilename,'getProbMarg requires station and job class parameters.');
+    line_error('LINE:input:Argument', mfilename,'getProbMarg requires station and job class parameters.');
 end
 if nargin < 4
     state_m = [];
 end
-if isfield(self.options,'lang') && strcmp(self.options.lang,'cpp')
-    [Pmarg, logPmarg] = CPPLINE.probMarg(self.name, self.model, self.options, ...
-        ist, jobclass, state_m);
+[served, Pmarg, logPmarg] = LineBackend.serve(self, 'mvaGetProbMarg', ist, jobclass, state_m);
+if served
     return
 end
 
 sn = self.getStruct;
 if ist > sn.nstations
-    line_error(mfilename,'Station number exceeds the number of stations in the model.');
+    line_error('LINE:input:Argument', mfilename,'Station number exceeds the number of stations in the model.');
 end
 if jobclass > sn.nclasses
-    line_error(mfilename,'Job class index exceeds the number of classes in the model.');
+    line_error('LINE:input:Argument', mfilename,'Job class index exceeds the number of classes in the model.');
 end
 
 if isempty(self.result)
@@ -47,7 +46,7 @@ if all(isfinite(N))
         case 'exact'
             % Use MVALDMX to get exact marginalized probabilities
             if ~all(sn.nservers == 1)
-                line_error(mfilename,'MVALDMX exact marginalized probabilities require single-server stations.');
+                line_error('LINE:unsupported:MultiServer', mfilename,'MVALDMX exact marginalized probabilities require single-server stations.');
             end
             
             lambda = sn.lambda;
@@ -79,7 +78,7 @@ if all(isfinite(N))
                 % Filter based on state_m if provided
                 if ~isempty(state_m)
                     if max(state_m) > length(Pmarg) - 1
-                        line_error(mfilename,'Requested state exceeds maximum population for this class.');
+                        line_error('LINE:input:Argument', mfilename,'Requested state exceeds maximum population for this class.');
                     end
                     Pmarg = Pmarg(state_m + 1); % +1 for MATLAB indexing
                     logPmarg = logPmarg(state_m + 1);
@@ -110,7 +109,7 @@ if all(isfinite(N))
             % Filter based on state_m if provided
             if ~isempty(state_m)
                 if max(state_m) > length(Pmarg) - 1
-                    line_error(mfilename,'Requested state exceeds maximum population for this class.');
+                    line_error('LINE:input:Argument', mfilename,'Requested state exceeds maximum population for this class.');
                 end
                 Pmarg = Pmarg(state_m + 1); % +1 for MATLAB indexing
                 logPmarg = logPmarg(state_m + 1);

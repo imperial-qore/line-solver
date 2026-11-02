@@ -96,7 +96,7 @@ SubnetSolution<T> clust_forward(const Matrix<T>& L, const std::vector<T>& N,
             wsum += W[i];
         }
         const T den = T(Z[r] + wsum);
-        if (den == zero) throw NumericError("pfqn_clust: zero subnetwork cycle time");
+        if (den == zero) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_clust: zero subnetwork cycle time");
         out.X[r] = N[r] / den;
         for (std::size_t i = 0; i < M; ++i) out.Q(i, r) = out.X[r] * W[i];
     }
@@ -155,7 +155,7 @@ SubnetSolution<T> clust_subnet(const Matrix<T>& L, const std::vector<T>& N,
                     wsum += W[i];
                 }
                 const T den = T(Z[r] + wsum);
-                if (den == zero) throw NumericError("pfqn_clust: zero subnetwork cycle time");
+                if (den == zero) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_clust: zero subnetwork cycle time");
                 out.X[r] = N[r] / den;
                 for (std::size_t i = 0; i < M; ++i) out.Q(i, r) = out.X[r] * W[i];
             }

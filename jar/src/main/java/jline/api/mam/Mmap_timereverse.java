@@ -9,7 +9,7 @@ public final class Mmap_timereverse {
     /**
      * Computes the time-reversed version of a Markovian Arrival Process with marked arrivals (MMAP).
      *
-     * This method takes an MMAP and returns its time-reversed version. The time-reversed MMAP is computed by transposing
+     * Takes an MMAP and returns its time-reversed version. The time-reversed MMAP is computed by transposing
      * the transition matrices and adjusting them using the stationary distribution of the underlying Markov chain.
      * The resulting matrices represent the same process viewed in reverse time.
      *

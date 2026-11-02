@@ -11,6 +11,8 @@ package jline.api.mam.m3pp;
 import jline.GlobalConstants;
 import jline.util.matrix.Matrix;
 
+import jline.io.ErrorId;
+import jline.io.LineNumericalException;
 public class M3pp22_fitc_approx_cov_multiclass {
     private M3pp22_fitc_approx_cov_multiclass() {}
 
@@ -198,7 +200,7 @@ public class M3pp22_fitc_approx_cov_multiclass {
             q1Final = Math.min(Math.max(q1, 0.0), 1.0);
             q2Final = Math.min(Math.max(q2, 0.0), 1.0);
         } else {
-            throw new IllegalStateException("Parameters are infeasible. This should not happen.");
+            throw new LineNumericalException(ErrorId.numerical("Infeasible"), "Parameters are infeasible. This should not happen.");
         }
 
         // Assemble M3PP[2]

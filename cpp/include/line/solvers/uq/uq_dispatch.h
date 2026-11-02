@@ -170,7 +170,7 @@ UqStageSolver<T> uq_stage_solver(const UqStageOptions& o) {
                 return mam::solver_mam_run_analyzer(sn, opt);
             };
         } else {
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Arithmetic"},
                 "SolverUQ: the MAM stage solver fits phase-type representations, whose fitter "
                 "requires transcendental arithmetic; run UQ under the double backend");
         }
@@ -186,7 +186,7 @@ UqStageSolver<T> uq_stage_solver(const UqStageOptions& o) {
                 return detail::from_double_solution<T>(sn, fluid::solver_fluid_run_analyzer(sn, opt));
             };
         } else {
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Arithmetic"},
                 "SolverUQ: the fluid stage solver integrates its drift with LSODA, which is double "
                 "precision by construction; run UQ under the double backend");
         }
@@ -206,7 +206,7 @@ UqStageSolver<T> uq_stage_solver(const UqStageOptions& o) {
                 return detail::from_double_solution<T>(sn, ssa::solver_ssa(sn, opt));
             };
         } else {
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Arithmetic"},
                 "SolverUQ: an SSA sample path is generated from exponential clocks, which are "
                 "transcendental; run UQ under the double backend");
         }
@@ -215,7 +215,7 @@ UqStageSolver<T> uq_stage_solver(const UqStageOptions& o) {
         throw InputError(
             "SolverUQ: no stage solver was named. UQ solves nothing itself; name the solver that "
             "runs at each design point (mva, nc, mam, ba, ctmc, fluid or ssa)");
-    throw UnsupportedError("SolverUQ: '" + s +
+    throw UnsupportedError(ErrorKind{"Option"}, "SolverUQ: '" + s +
                            "' is not a stage solver this port carries; the ported names are mva, "
                            "nc, mam, ba, ctmc, fluid and ssa");
 }

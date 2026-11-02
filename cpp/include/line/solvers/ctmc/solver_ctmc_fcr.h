@@ -64,7 +64,7 @@ void ctmc_check_region_rules(const NetworkStruct<T>& sn) {
                              : d == DropStrategy::BBS  ? "BBS"
                              : d == DropStrategy::RSRD ? "RSRD"
                                                        : "an unknown rule";
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Region"},
                 std::string("SolverCTMC: finite capacity region ") + std::to_string(f + 1) +
                 " applies " + nm + " to class " + std::to_string(r + 1) +
                 ", which augments the state with a per-region waiting queue (WAITQ) or a held-job "
@@ -147,7 +147,7 @@ std::vector<NetState<T>> ctmc_filter_regions(const NetworkStruct<T>& sn,
         if (ctmc_region_admissible(sn, nir)) out.push_back(space[s]);
     }
     if (out.empty())
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Model"},
             "SolverCTMC: no state satisfies the finite capacity regions; check that the region "
             "caps admit the model's population");
     return out;

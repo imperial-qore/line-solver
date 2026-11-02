@@ -18,11 +18,15 @@ P{1} = [0,1; 1,0];
 model.link(P);
 
 %% Generate synthetic dataset
+rng(1);
 n = 100;
 ts = 1:n;
-arvr_samples = 1.5*ones(n,1) - rand(n,1)*0.1;
+% Closed model at the true demand 0.4: exact MVA gives X = 2/(0.4*(1+2/7)+1) with N=2, Z=1,
+% so the station sees X (perturbed by up to 1%), U = 0.4*X and R = N/X - Z
+X = 2/(0.4*(1+2/7)+1.0);
+arvr_samples = X*(1 - rand(n,1)*0.01);
 util_samples = 0.4*arvr_samples;
-respt_samples = 0.4./(1 - util_samples);
+respt_samples = 2./arvr_samples - 1.0;
 
 %% Create SampledMetric objects
 lambda1 = SampledMetric(MetricType.ArvR, ts, arvr_samples, node{2}, jobclass{1});
@@ -49,8 +53,9 @@ model.reset;
 options2 = ParamEstimator.defaultOptions;
 options2.method = 'auto';
 se2 = ParamEstimator(model, options2);
+% Throughput and utilization alone select ubr, the regression U = sum_r X_r*D_r, which holds in
+% any network; ubo, chosen once RespT is added, fits the open law R = D/(1-U) and is biased here
 se2.addSamples(lambda1);
-se2.addSamples(respT1);
 se2.addSamples(util);
 se2.interpolate();
 method = se2.autoMethod();

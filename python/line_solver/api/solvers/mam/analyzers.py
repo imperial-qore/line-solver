@@ -22,7 +22,7 @@ from ...sn import (
     sn_is_closed_model,
 )
 from .handler import solver_mam, solver_mam_basic, SolverMAMOptions, SolverMAMReturn
-from .mmap_fj import solver_mam_basic_mmap
+from line_solver.api.io.errors import LineUnsupportedError
 
 
 @dataclass
@@ -219,6 +219,7 @@ def solver_mam_analyzer(
         result.method = 'dec.mmap'
 
     elif method == 'dec.source.mmap':
+        from .mmap_fj import solver_mam_basic_mmap
         if options.verbose:
             print("Using dec.source.mmap method, calling solver_mam_basic_mmap")
         ret = solver_mam_basic_mmap(sn, options)
@@ -233,8 +234,8 @@ def solver_mam_analyzer(
         # api.solvers.mam.handler, so a module-level import would cycle.
         if method == 'mna':
             if is_open and is_closed:
-                raise RuntimeError(
-                    "The mna method in SolverMAM does not support mixed models.")
+                raise LineUnsupportedError(
+                    "The mna method in SolverMAM does not support mixed models.", error_id='LINE:unsupported:Structure')
             method_impl = 'mna_closed' if is_closed else 'mna_open'
         else:
             method_impl = method
@@ -266,7 +267,7 @@ def solver_mam_analyzer(
         result.method = method_impl
 
     else:
-        raise RuntimeError(f"Unknown method: {method}")
+        raise LineUnsupportedError(f"Unknown method: {method}", error_id='LINE:unsupported:Method')
 
     # Copy results from handler return
     if ret is not None:

@@ -175,7 +175,6 @@ public class NetworkMomentChainTable extends AvgTable {
     /**
      * Sets the station names, one per row.
      *
-     * @param stationNames the station names
      */
     public void setStationNames(List<String> stationNames) {
         this.stationNames = stationNames;
@@ -191,7 +190,6 @@ public class NetworkMomentChainTable extends AvgTable {
     /**
      * Sets the chain names, one per row.
      *
-     * @param chainNames the chain names
      */
     public void setChainNames(List<String> chainNames) {
         this.chainNames = chainNames;
@@ -219,8 +217,6 @@ public class NetworkMomentChainTable extends AvgTable {
     /**
      * Returns the index of the row for a (station, chain) pair, or -1 if absent.
      *
-     * @param stationName the station name
-     * @param chainName   the chain name
      * @return the row index, or -1
      */
     public int findRow(String stationName, String chainName) {

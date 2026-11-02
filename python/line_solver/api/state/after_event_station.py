@@ -453,7 +453,8 @@ def _handle_arv(sn, ind, inspace, job_class, M, R, ist, S, K, Ks,
                     elif space_buf_k.ndim == 1 and job_class < len(space_buf_k):
                         space_buf_k[job_class] += 1
 
-        elif sched in (SchedStrategy.FCFS, SchedStrategy.HOL, SchedStrategy.LCFS):
+        elif sched in (SchedStrategy.FCFS, SchedStrategy.HOL, SchedStrategy.LCFS,
+                       SchedStrategy.LCFSPRIO):
             # Servers held by synchronous calls awaiting a REPLY are NOT
             # available to an arriving job: subtract them from the server count.
             # Computed once for every row (a zero scalar, hence free, for every
@@ -526,6 +527,16 @@ def _handle_arv(sn, ind, inspace, job_class, M, R, ist, S, K, Ks,
                         else:
                             valid[i] = False
                             continue
+                    if sched == SchedStrategy.LCFSPRIO and getattr(sn, 'classprio', None) is not None:
+                        # keep the buffer priority-canonical (marginal._priority_canonical_buffers):
+                        # the job moves right past every waiting job of a strictly lower level,
+                        # which lands it at the tail of its own level (JAR AfterEventStation)
+                        cp = np.asarray(sn.classprio, dtype=float).flatten()
+                        row = space_buf_k[i] if space_buf_k.ndim >= 2 else space_buf_k
+                        c = int(np.flatnonzero(row > 0)[0])
+                        while c + 1 < len(row) and row[c + 1] > 0 and cp[int(row[c + 1]) - 1] > cp[job_class]:
+                            row[c], row[c + 1] = row[c + 1], job_class + 1
+                            c += 1
 
         elif sched in _SCHED_PREEMPT:
             # preemptive: idle server enters directly; all-busy preempts one in-service job into buffer as a (class,phase) pair; output states composed inline.
@@ -1123,7 +1134,8 @@ def _handle_dep(sn, ind, inspace, job_class, M, R, ist, S, K, Ks,
                     out_states.append(state_row)
                     out_rates.append(rate * p_k)
                     out_probs.append(1.0)
-            elif sched in (SchedStrategy.FCFS, SchedStrategy.HOL, SchedStrategy.LCFS):
+            elif sched in (SchedStrategy.FCFS, SchedStrategy.HOL, SchedStrategy.LCFS,
+                           SchedStrategy.LCFSPRIO):
                 if (ismkvmodclass is not None and job_class < len(ismkvmodclass)
                         and ismkvmodclass[job_class]):
                     # MAP service: correlated restart phase drawn from row k of D1
@@ -1256,7 +1268,7 @@ def _compute_dep_rate(sched, ist, S, job_class, k_phase, K, Ks,
         return mu_val * phi_val * kir_val * lld * cd
 
     elif sched in ((SchedStrategy.FCFS, SchedStrategy.HOL, SchedStrategy.LCFS,
-                    SchedStrategy.SIRO) + _SCHED_PREEMPT):
+                    SchedStrategy.LCFSPRIO, SchedStrategy.SIRO) + _SCHED_PREEMPT):
         # For FCFS with MAP processes, use D1 matrix
         if proc is not None:
             p = _get_proc(proc, ist, job_class)
@@ -1347,6 +1359,19 @@ def _dep_with_buffer_promotion(sched, sn, space_buf_k, space_srv_k, space_var_k,
                 if buf[b] > 0:
                     promote_idx = b
                     break
+    elif sched == SchedStrategy.LCFSPRIO:
+        # LCFSPRIO: leftmost (newest) job of the highest priority class present (lowest classprio value), as
+        # MATLAB afterEventStation.m's LCFSPRIO departure case.
+        promote_idx = -1
+        best_prio = float('inf')
+        classprio = sn.classprio if hasattr(sn, 'classprio') and sn.classprio is not None else np.zeros(R)
+        for b in range(len(buf)):
+            if buf[b] > 0:
+                cls = int(buf[b]) - 1
+                prio = classprio[cls] if cls < len(classprio) else float('inf')
+                if prio < best_prio:
+                    best_prio = prio
+                    promote_idx = b
     else:
         promote_idx = -1
 
@@ -1368,7 +1393,7 @@ def _dep_with_buffer_promotion(sched, sn, space_buf_k, space_srv_k, space_var_k,
         buf_new[0] = 0
     elif sched == SchedStrategy.LCFS:
         buf_new[promote_idx] = 0
-    elif sched == SchedStrategy.HOL:
+    elif sched in (SchedStrategy.HOL, SchedStrategy.LCFSPRIO):
         buf_new[promote_idx] = 0
         buf_new[1:promote_idx + 1] = buf[0:promote_idx]
         buf_new[0] = 0

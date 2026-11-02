@@ -311,7 +311,7 @@ void jmt_append_distribution(xml::Element& wrapper, const JmtDistView<T>& v, con
             display = "Replayer";
             break;
         default:
-            throw UnsupportedError(std::string(who) + ": JMT has no distribution for '" +
+            throw UnsupportedError(ErrorKind{"Distribution"}, std::string(who) + ": JMT has no distribution for '" +
                                    process_to_text(v.type) + "'");
     }
 
@@ -377,7 +377,7 @@ void jmt_append_distribution(xml::Element& wrapper, const JmtDistView<T>& v, con
         }
         case ProcessType::REPLAYER:
             if (v.trace_file.empty())
-                throw UnsupportedError(std::string(who) +
+                throw UnsupportedError(ErrorKind{"Replayer"}, std::string(who) +
                                        ": a Replayer must name the trace file JMT is to read; "
                                        "this port carries the samples on the distribution and the "
                                        "caller has not staged them beside the model");

@@ -18,7 +18,7 @@ if isfield(options.config,'tbi_cells') && ~isempty(options.config.tbi_cells)
     cells = options.config.tbi_cells;
     covered = sort(cell2mat(cellfun(@(x) x(:)', cells(:)', 'UniformOutput', false)));
     if numel(covered) ~= M || any(covered(:)' ~= 1:M)
-        line_error(mfilename,sprintf('options.config.tbi_cells must be a partition of the station set 1:%d.', M));
+        line_error('LINE:input:Option', mfilename,sprintf('options.config.tbi_cells must be a partition of the station set 1:%d.', M));
     end
     return
 end

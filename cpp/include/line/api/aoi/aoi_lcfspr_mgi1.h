@@ -59,7 +59,7 @@ AoiLstResult<T> aoi_lcfspr_mgi1(const T& lambda, const Lst<T>& H_lst, const T& E
     const T dHstar = detail::lst_derivative<T>(H_lst, lambda);
     const T Hlam = H_lst(lambda);
     if (Hlam == num_traits<T>::from_int(0))
-        throw NumericError("aoi_lcfspr_mgi1: H*(lambda) = 0, no update ever completes");
+        throw NumericError(ErrorKind{"Degenerate"}, "aoi_lcfspr_mgi1: H*(lambda) = 0, no update ever completes");
     const T meanAoI = one / (lambda * Hlam);
     const T peakAoI = -dHstar / Hlam + one / (lambda * Hlam);
 

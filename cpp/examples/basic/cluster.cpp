@@ -226,7 +226,7 @@ void cl_compare() {
 
     SolverOpts ssa;
     ssa.seed = 23000;
-    ssa.samples = 2000;
+    ssa.samples = 20000;
 
     const RoutingStrategy policies[2] = {RoutingStrategy::RAND, RoutingStrategy::RROBIN};
     const char* policy_name[2] = {"RoutingStrategy.RAND", "RoutingStrategy.RROBIN"};

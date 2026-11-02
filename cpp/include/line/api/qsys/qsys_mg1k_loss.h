@@ -113,7 +113,7 @@ Mg1kLossResult<T> qsys_mg1k_loss(const T& lambda, Density&& density, unsigned K)
 
     const T meanS = detail::num_integral<T>([&](const T& t) { return t * density(t); }, zero, tmax,
                                             reltol, abstol);
-    if (meanS <= zero) throw NumericError("qsys_mg1k_loss: non-positive mean service time");
+    if (meanS <= zero) throw NumericError(ErrorKind{"Degenerate"}, "qsys_mg1k_loss: non-positive mean service time");
     const T mu = one / meanS;
 
     // a_j = P(j Poisson arrivals during one service), j = 0, 1, ...
@@ -160,7 +160,7 @@ Mg1kLossResult<T> qsys_mg1k_loss(const T& lambda, Density&& density, unsigned K)
     Mg1kLossResult<T> r;
     r.utilization = lambda / mu;
     const T carried = sigma[0] * a[0] + r.utilization;
-    if (carried == zero) throw NumericError("qsys_mg1k_loss: degenerate renewal cycle");
+    if (carried == zero) throw NumericError(ErrorKind{"Degenerate"}, "qsys_mg1k_loss: degenerate renewal cycle");
     r.lossProbability = one - one / carried;
     return r;
 }

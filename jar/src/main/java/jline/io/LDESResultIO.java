@@ -148,6 +148,24 @@ public class LDESResultIO {
         addMatrix(metrics, "DropRateJoin", result.DropRateJoin);
         doc.add("metrics", metrics);
 
+        // Fork-join section metrics, one row per Fork/Join pair (steady state, only when the model has a pair).
+        // Same block and key names as the C++ engine writes; clients map rows by (fork name, join name).
+        if (result.fj != null && result.fj.getNumPairs() > 0 && result.fj.forks != null) {
+            JsonObject fjBlock = new JsonObject();
+            JsonArray forkArr = new JsonArray();
+            JsonArray joinArr = new JsonArray();
+            for (int p = 0; p < result.fj.getNumPairs(); p++) {
+                forkArr.add(sn.nodenames.get(result.fj.forks[p]));
+                joinArr.add(sn.nodenames.get(result.fj.joins[p]));
+            }
+            fjBlock.add("forks", forkArr);
+            fjBlock.add("joins", joinArr);
+            addMatrix(fjBlock, "FJQLen", result.fj.QLen);
+            addMatrix(fjBlock, "FJRespT", result.fj.RespT);
+            addMatrix(fjBlock, "FJTput", result.fj.Tput);
+            doc.add("forkJoin", fjBlock);
+        }
+
         // Exact joint-state residence-time histogram (when --export-histogram is set),
         // used by MATLAB/native-Python to evaluate arbitrary Markov rewards host-side.
         if (result.stateHistogramSpace != null && result.stateHistogramTime != null
@@ -190,6 +208,27 @@ public class LDESResultIO {
             }
             bp.add("targets", targets);
             doc.add("busyPeriods", bp);
+        }
+
+        // The job-level end state (--trackjobs / --initjobs), in the --initjobs layout.
+        if (result.finalJobs != null) {
+            JsonObject js = new JsonObject();
+            jline.util.matrix.Matrix[] blocks = {result.finalJobs, result.jobDepartures};
+            String[] names = {"finalJobs", "jobDepartures"};
+            for (int b = 0; b < 2; b++) {
+                JsonArray rows = new JsonArray();
+                if (blocks[b] != null) {
+                    for (int r = 0; r < blocks[b].getNumRows(); r++) {
+                        JsonArray row = new JsonArray();
+                        for (int c = 0; c < blocks[b].getNumCols(); c++) {
+                            row.add(blocks[b].get(r, c));
+                        }
+                        rows.add(row);
+                    }
+                }
+                js.add(names[b], rows);
+            }
+            doc.add("jobState", js);
         }
 
         // Per-cache hit/miss ratios and expected latency (set on the Cache nodes
@@ -436,6 +475,30 @@ public class LDESResultIO {
             result.DropRateJoin = loadMatrix(metrics, "DropRateJoin");
         }
 
+        // Fork-join section metrics, kept by NAME: bind them to a model with FJResult.bindTo(sn)
+        if (doc.has("forkJoin") && doc.get("forkJoin").isJsonObject()) {
+            JsonObject fjBlock = doc.getAsJsonObject("forkJoin");
+            jline.solvers.FJResult fj = new jline.solvers.FJResult();
+            fj.forkNames = new ArrayList<String>();
+            fj.joinNames = new ArrayList<String>();
+            if (fjBlock.has("forks") && fjBlock.get("forks").isJsonArray()) {
+                for (JsonElement e : fjBlock.getAsJsonArray("forks")) {
+                    fj.forkNames.add(e.getAsString());
+                }
+            }
+            if (fjBlock.has("joins") && fjBlock.get("joins").isJsonArray()) {
+                for (JsonElement e : fjBlock.getAsJsonArray("joins")) {
+                    fj.joinNames.add(e.getAsString());
+                }
+            }
+            fj.QLen = loadMatrix(fjBlock, "FJQLen");
+            fj.RespT = loadMatrix(fjBlock, "FJRespT");
+            fj.Tput = loadMatrix(fjBlock, "FJTput");
+            fj.forks = null;
+            fj.joins = null;
+            result.fj = fj;
+        }
+
         // Finite capacity region (FCR) metrics
         if (doc.has("fcr")) {
             JsonObject fcr = doc.getAsJsonObject("fcr");
@@ -555,14 +618,6 @@ public class LDESResultIO {
         return names;
     }
 
-    // ========================================================================
-    // Helpers
-    // ========================================================================
-
-    /**
-     * Adds a Matrix to a JsonObject as a JSON array of arrays.
-     * NaN values become JSON null, Infinity becomes 1e308.
-     */
     /**
      * Writes an {@link LNLDESResult} as the `ldes-result` document, the layered
      * counterpart of {@link #save(LDESResult, NetworkStruct, String, boolean, boolean)}.
@@ -669,6 +724,14 @@ public class LDESResultIO {
         }
     }
 
+    // ========================================================================
+    // Helpers
+    // ========================================================================
+
+    /**
+     * Adds a Matrix to a JsonObject as a JSON array of arrays.
+     * NaN values become JSON null, Infinity becomes 1e308.
+     */
     private static void addMatrix(JsonObject parent, String key, Matrix matrix) {
         if (matrix == null) {
             parent.add(key, JsonNull.INSTANCE);

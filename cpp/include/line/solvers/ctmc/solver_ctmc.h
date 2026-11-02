@@ -578,7 +578,7 @@ CtmcResult<T> solver_ctmc(const NetworkStruct<T>& sn, const std::vector<NetState
     // state-inner, so evaluating eq. (10) inside it would redo one stochastic
     // complement per (sync, state) pair rather than one per state.
     std::vector<Matrix<T>> rt_by_state;
-    if (sn.has_sdr_routing()) {
+    if (sn.has_rtfun_routing()) {
         rt_by_state.reserve(n);
         for (std::size_t s = 0; s < n; ++s) rt_by_state.push_back(qn::rt_state(sn, space[s].local));
     }
@@ -947,7 +947,7 @@ void ctmc_eliminate_vanishing(CtmcResult<T>& res) {
     for (std::size_t s = 0; s < n; ++s)
         if (!is_van[s]) nonimm.push_back(s);
     if (nonimm.empty())
-        throw NumericError(
+        throw NumericError(ErrorKind{"Degenerate"},
             "SolverCTMC: every state is vanishing; the chain has no tangible state to observe");
 
     const mc::StochCompResult<T> sc = mc::ctmc_stochcomp(res.Q, nonimm);
@@ -1200,7 +1200,7 @@ std::vector<NetState<T>> reachable_space_generator(
                     const std::vector<double> key = ctmc_detail::state_key(cand[c]);
                     if (seen.find(key) != seen.end()) continue;
                     if (out.size() >= maxst)
-                        throw UnsupportedError(
+                        throw UnsupportedError(ErrorKind{"StateSpace"},
                             "reachable_space_generator: the reachable state space exceeds the "
                             "cap of " + std::to_string(maxst) + " states");
                     seen[key] = out.size();
@@ -1223,7 +1223,7 @@ std::vector<NetState<T>> reachable_space_generator(
                 const std::vector<double> key = ctmc_detail::state_key(go.space[io]);
                 if (seen.find(key) != seen.end()) continue;
                 if (out.size() >= maxst)
-                    throw UnsupportedError(
+                    throw UnsupportedError(ErrorKind{"StateSpace"},
                         "reachable_space_generator: the reachable state space exceeds the cap of " +
                         std::to_string(maxst) + " states");
                 seen[key] = out.size();
@@ -1245,7 +1245,7 @@ std::vector<NetState<T>> reachable_space_generator(
                 const std::vector<double> key = ctmc_detail::state_key(fo.space[io]);
                 if (seen.find(key) != seen.end()) continue;
                 if (out.size() >= maxst)
-                    throw UnsupportedError(
+                    throw UnsupportedError(ErrorKind{"StateSpace"},
                         "reachable_space_generator: the reachable state space exceeds the cap of " +
                         std::to_string(maxst) + " states");
                 seen[key] = out.size();
@@ -1649,11 +1649,18 @@ CtmcAvg<T> solver_ctmc_avg_from_pi(const NetworkStruct<T>& sn, const CtmcResult<
                     in_drop = true;
             }
             for (std::size_t k = 1; k <= R; ++k) {
+                // A job that reneges or balks leaves without service, as a dropped one does. RENEGING counts for
+                // closed classes too, as MATLAB ORs impatienceClass == RENEGING in unconditionally (lam 0.8, mu 1,
+                // Exp(0.5) patience: Util 0.59525 = TN*E[S], not the offered 0.8).
+                const qn::Station<T>& stk = sn.stations[ist - 1];
+                const bool reneging = qn::station_renege_mu(sn, ist, k) > zero;
+                const bool balking = k <= stk.balking.size() &&
+                                     stk.balking[k - 1].strategy != lang::BalkingStrategy::NONE;
                 const bool can_drop =
                     (!std::isfinite(sn.njobs()[k - 1]) &&
                      (std::isfinite(sn.cap[ist - 1]) ||
-                      std::isfinite(sn.classcap[ist - 1][k - 1]) || in_drop)) ||
-                    lossy[k - 1];
+                      std::isfinite(sn.classcap[ist - 1][k - 1]) || in_drop || balking)) ||
+                    reneging || lossy[k - 1];
                 const lang::Distrib<T>& d = sn.service[ist - 1][k - 1];
                 if (d.disabled || d.D0.rows() == 0) continue;
                 mam::Map<T> mp;

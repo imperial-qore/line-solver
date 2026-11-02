@@ -5,6 +5,9 @@
 
 package jline.solvers.mam;
 
+import jline.io.LineUnsupportedException;
+import jline.io.LineException;
+import jline.io.ErrorId;
 import jline.GlobalConstants;
 import jline.lang.FeatureSet;
 import jline.lang.Network;
@@ -166,14 +169,14 @@ public class SolverMAM extends NetworkSolver {
             }
         }
         if (sourceIdx < 0 || queueIdx < 0) {
-            throw new RuntimeException("getMAMResult requires an open model with one Source and one Queue.");
+            throw new LineUnsupportedException(ErrorId.unsupported("Structure"), "getMAMResult requires an open model with one Source and one Queue.");
         }
         if (snl.nclasses > 1) {
-            throw new RuntimeException(
+            throw new LineUnsupportedException(ErrorId.unsupported("MultiClass"),
                     "getMAMResult exposes the matrix-analytic internals of a single-class model only.");
         }
         if (snl.nservers.get(queueIdx) != 1) {
-            throw new RuntimeException("getMAMResult requires a single-server queue.");
+            throw new LineUnsupportedException(ErrorId.unsupported("MultiServer"), "getMAMResult requires a single-server queue.");
         }
 
         Station sourceStation = snl.stations.get(sourceIdx);
@@ -220,6 +223,7 @@ public class SolverMAM extends NetworkSolver {
                 "SharedServer", "Buffer", "Dispatcher",
                 "Server", "JobSink", "RandomSource", "ServiceTunnel",
                 "SchedStrategy_INF", "SchedStrategy_PS", "SchedStrategy_HOL",
+                "SchedStrategy_FCFSPRPRIO",  // Solver_mam_basic: MMAPPH1PRPR
                 "SchedStrategy_FCFS",
                 "RoutingStrategy_PROB", "RoutingStrategy_RAND",
                 "ClosedClass", "SelfLoopingClass",
@@ -251,22 +255,25 @@ public class SolverMAM extends NetworkSolver {
         FeatureSet featSupported = SolverMAM.getFeatureSet();
         if ("mna".equals(method)) {
             featSupported.setTrue(new String[]{"RoutingStrategy_RROBIN"});
+            // The flow sweep updates INF, PS and FCFS stations only: a priority
+            // station would keep a zero queue length (as MATLAB 'mna').
+            featSupported.setFalse(new String[]{"SchedStrategy_HOL", "SchedStrategy_FCFSPRPRIO"});
         }
         // dec.mmap (Solver_mam) is an OPEN-network departure-process fixed
         // point: it iterates on arrival streams a closed population does not
         // have, and its station ladder serves EXT, FCFS, HOL, FCFSPRPRIO and PS
         // only. Both restrictions are things the model HAS, so both belong here
         // rather than in supportsModelMethod; Solver_mam raises the matching
-        // message when the method is named by hand. Until this delta existed
-        // the gate offered dec.mmap on every closed model and the analyzer
-        // answered with a table of zeros.
+        // message when the method is named by hand. Without this delta the gate
+        // would offer dec.mmap on every closed model and the analyzer would
+        // answer with a table of zeros.
         if ("dec.mmap".equals(method)) {
             // Fork-join goes too: the sweep uses Solver_mam_traffic, the plain
             // traffic step, which has no synchronization -- which is why
             // Solver_mam_analyzer routes a fork-join topology from
             // 'default'/'dec.source' to Solver_mam_fj and never here. Left
-            // declared, the gate offered dec.mmap on an open fork-join model and
-            // the departure process it then built had no recurrent state.
+            // declared, the gate would offer dec.mmap on an open fork-join model
+            // and the departure process it built would have no recurrent state.
             featSupported.setFalse(new String[]{
                     "ClosedClass", "SelfLoopingClass", "SchedStrategy_INF",
                     "Fork", "Join", "Forker", "Joiner"});
@@ -279,6 +286,17 @@ public class SolverMAM extends NetworkSolver {
         // decomposition would otherwise solve every level at the nominal rate.
         if ("default".equals(method) || "ldqbd".equals(method)) {
             featSupported.setTrue(new String[]{"LoadDependence"});
+        }
+        // Reneging reaches 'default' and 'retrial' through the MAP/M/s+G analyzer
+        // (Solver_mam_reneging) and nowhere else; outside its shape
+        // supportsModelMethod refuses by name (MATLAB getMethodFeatureSet).
+        if ("default".equals(method) || "retrial".equals(method)) {
+            featSupported.setTrue(new String[]{"Reneging"});
+        }
+        // one M/G/c/K station; the shape is Solver_mam_sync.applicable's
+        if ("sync.faster".equals(method) || "sync.slower".equals(method)) {
+            featSupported.setFalse(new String[]{"SetupDelayOff", "SchedStrategy_HOL",
+                    "SchedStrategy_FCFSPRPRIO", "Fork", "Join", "Forker", "Joiner"});
         }
         // RETRIAL is served by Solver_mam_retrial alone, which "default" and
         // "dec.source" route to on the BMAP/PH/N/N shape and "retrial" names.
@@ -372,11 +390,9 @@ public class SolverMAM extends NetworkSolver {
     }
 
     public List<String> listValidMethods(Network model) {
-        // SolverMAM.m verbatim, in its order, MINUS the RCAT names ("inap",
-        // "inaprc", "inapinf", "exact") which moved to SolverAG;
-        // supportsModelMethod redirects a caller that still asks for them.
-        // 'dec.source.mmap' and 'retrial' are dispatched and so are advertised.
-        return Arrays.asList("default", "dec.source", "dec.mmap", "dec.poisson", "mna", "ldqbd", "dec.source.mmap", "bgchain", "retrial");
+        // The names and their order are this solver's row of the method registry
+        // (doc/line-methods.json, MethodRegistry).
+        return MethodRegistry.methods("MAM");
     }
 
     public List<String> listValidMethods() {
@@ -401,7 +417,7 @@ public class SolverMAM extends NetworkSolver {
         if (this.enableChecks) {
             String reason = this.supportsModelMethod(this.options.method);
             if (!reason.isEmpty()) {
-                line_error(mfilename(new Object() {
+                line_error(unsupportedRefusalId(this.options.method, reason), mfilename(new Object() {
                 }), "This model contains features not supported by the solver. " + reason);
                 return;
             }
@@ -410,7 +426,7 @@ public class SolverMAM extends NetworkSolver {
         // Finite Capacity Region: MAM does not enforce the aggregate per-region
         // job limit and would silently return the unconstrained answer.
         if (this.model.getStruct(false).nregions > 0) {
-            throw new RuntimeException("This model uses a Finite Capacity Region (addRegion), "
+            throw new LineUnsupportedException(ErrorId.unsupported("Region"), "This model uses a Finite Capacity Region (addRegion), "
                     + "which is not supported by SolverMAM (the region's aggregate job limit "
                     + "is not enforced). Use SolverCTMC, SolverJMT, SolverSSA or SolverLDES, "
                     + "or setCapacity for a single-station limit.");
@@ -467,19 +483,18 @@ public class SolverMAM extends NetworkSolver {
                 // Store percentile results
                 this.percentileResults = fjResult.getPercentileResults();
 
-                // Convert to standard MAM result
+                // Through setAvgResults like every other path, so ArvR/ResidT are derived and the banner prints; assigning
+                // this.result directly left ArvR at 0 on the branches and no banner (F62).
                 double finish = System.nanoTime();
-                SolverResult res = new SolverResult();
-                res.QN = fjResult.getQN();
-                res.UN = fjResult.getUN();
-                res.RN = fjResult.getRN();
-                res.TN = fjResult.getTN();
-                res.XN = fjResult.getXN();
-                res.runtime = (finish - start) / 1000000000.0;
-                res.method = "fj/NARE";
-
-                line_debug(options.verbose, String.format("FJ_codes solution completed in %.3f seconds", res.runtime));
-                this.result = res;
+                double runtime = (finish - start) / 1000000000.0;
+                AvgHandle Tfj = getAvgTputHandles();
+                Matrix ANfj = snGetArvRFromTput(sn, fjResult.getTN(), Tfj);
+                AvgHandle Wfj = getAvgResidTHandles();
+                Matrix WNfj = snGetResidTFromRespT(sn, fjResult.getRN(), Wfj);
+                Matrix CNfj = new Matrix(1, sn.nclasses);
+                this.setAvgResults(fjResult.getQN(), fjResult.getUN(), fjResult.getRN(), fjResult.getTN(), ANfj, WNfj,
+                        CNfj, fjResult.getXN(), runtime, options.method.equals("default") ? "default/qiu" : "qiu", 0);
+                line_debug(options.verbose, String.format("FJ_codes solution completed in %.3f seconds", runtime));
                 return;
 
             } catch (Exception e) {
@@ -526,7 +541,7 @@ public class SolverMAM extends NetworkSolver {
      * Method-aware gate for the genuine per-method restrictions of the MAM
      * analyzer (mirrors the guards in Solver_mam_analyzer and the MATLAB
      * SolverMAM.supportsModelMethod): 'mna' does not support mixed open/closed
-     * models, and 'ldqbd' requires a single-class model. All other methods rely
+     * models, and 'ldqbd' requires the shape of ldqbdRefusal. All other methods rely
      * on the coarse MAM feature set and the analyzer's topology-based routing
      * (a Fork-Join model is routed to the FJ solver, not rejected). Returns an
      * empty string when supported, otherwise the reason.
@@ -562,15 +577,67 @@ public class SolverMAM extends NetworkSolver {
         // BMAP/PH/N/N shape their shared arm routes to Solver_mam_retrial on;
         // outside it the arm falls through to Solver_mam_basic, which reads no
         // sn.retrial* field and would answer with the refused jobs lost.
+        // A BMAP SERVICE is a BULK SERVER (one firing completes several jobs). No
+        // MAM analyzer reads the batch blocks: every route took the BMAP as the
+        // MAP of its firing epochs, one job per firing, and answered a saturated
+        // queue (QLen Inf at a stable station). Refused by name, as in MATLAB.
+        {
+            NetworkStruct snb = getStruct();
+            for (int ist = 0; ist < snb.nstations; ist++) {
+                jline.lang.nodes.Station st = snb.stations.get(ist);
+                if (snb.sched != null && snb.sched.get(st) == jline.lang.constant.SchedStrategy.EXT) {
+                    continue;
+                }
+                for (int r = 0; r < snb.nclasses; r++) {
+                    jline.lang.JobClass jc = snb.jobclasses.get(r);
+                    jline.lang.constant.ProcessType pt = (snb.procid != null && snb.procid.get(st) != null)
+                            ? snb.procid.get(st).get(jc) : null;
+                    if (pt == jline.lang.constant.ProcessType.BMAP || pt == jline.lang.constant.ProcessType.BMMAPT) {
+                        return "Station " + snb.nodenames.get((int) snb.stationToNode.get(ist)) + " serves class "
+                                + snb.classnames.get(r) + " with a batch (BMAP) process, i.e. a bulk server whose "
+                                + "firing completes several jobs. SolverMAM has no bulk-server analysis and would "
+                                + "read it as a one-job-per-firing MAP. Use SolverLDES.";
+                    }
+                }
+            }
+        }
         if (("default".equals(method) || "dec.source".equals(method))
                 && mamHasRetrial(getStruct())) {
             String retrialShape = mamRetrialRefusal(getStruct());
             if (!retrialShape.isEmpty()) {
                 return "This model declares a retrial orbit outside the BMAP/PH/N/N bufferless "
-                        + "shape (one open class, one bufferless Queue with a RETRIAL drop rule) "
+                        + "shape (one open class, one bufferless Queue with a RETRIAL drop rule, "
+                        + "exponential retrial and orbit abandonment, unlimited attempts) "
                         + "that the " + method + " method solves through the retrial analyzer; "
-                        + "dec.source would ignore the orbit. " + retrialShape + " Use SolverCTMC, "
-                        + "SolverSSA, SolverJMT or SolverLDES.";
+                        + "dec.source would ignore the orbit. " + retrialShape + " Use SolverLDES "
+                        + "for any retrial law, or SolverCTMC/SolverSSA for an exponential retrial "
+                        + "delay with unlimited attempts and no orbit abandonment.";
+            }
+        }
+        // Reneging reaches 'default' through the MAP/M/s+G analyzer of
+        // Solver_mam_retrial and nowhere else: dec.source would serve the
+        // patience as if it were absent. Same predicate the analyzer decides on.
+        if ("default".equals(method)
+                && jline.solvers.mam.handlers.Solver_mam_reneging.declaresReneging(getStruct())) {
+            jline.solvers.mam.handlers.Solver_mam_reneging.RenegingInfo renInfo =
+                    jline.solvers.mam.handlers.Solver_mam_reneging.renegingApplicable(getStruct());
+            if (!renInfo.ok) {
+                return "This model declares a reneging patience outside the MAP/M/s+G shape (one Source, "
+                        + "one FCFS Queue with exponential service, one open class) that the default method "
+                        + "solves through the reneging analyzer; dec.source would ignore the patience. "
+                        + renInfo.errorMsg + " Use SolverCTMC, SolverSSA, SolverJMT or SolverLDES.";
+            }
+            // The reneging analyzer reads no setup/delay-off time (MATLAB supportsModelMethod).
+            NetworkStruct snSetup = getStruct();
+            if (snSetup.hassetup != null) {
+                for (int i = 0; i < snSetup.hassetup.getNumRows(); i++) {
+                    if (snSetup.hassetup.get(i, 0) == 1.0) {
+                        return "This model combines setup/delay-off times with a reneging topology; only the "
+                                + "dec.source decomposition honours setup times, and the default method routes "
+                                + "such a topology to an analyzer that does not read them. Use SolverJMT or "
+                                + "SolverLDES.";
+                    }
+                }
             }
         }
         // methodFeatureSet declares LoadDependence for 'default' because the
@@ -625,8 +692,17 @@ public class SolverMAM extends NetworkSolver {
                 }
             }
         }
-        if ("ldqbd".equals(method) && getStruct().nclasses != 1) {
-            return "The ldqbd method requires a single-class model.";
+        if ("ldqbd".equals(method)) {
+            // As in SolverMAM.m, a transient run the transient QBD can take is
+            // exempt: that engine is not bound to the steady-state LD-QBD shape.
+            boolean isTran = options.timespan != null && options.timespan.length >= 2
+                    && !Double.isInfinite(options.timespan[1]);
+            if (!(isTran && Solver_mam_transient_qbd.applicable(getStruct()))) {
+                String ldWhy = ldqbdRefusal(getStruct());
+                if (!ldWhy.isEmpty()) {
+                    return ldWhy;
+                }
+            }
         }
         if ("retrial".equals(method)) {
             // A "must be present" rule, which a feature set cannot state: it
@@ -638,6 +714,15 @@ public class SolverMAM extends NetworkSolver {
             String retrialWhy = mamRetrialRefusal(getStruct());
             if (!retrialWhy.isEmpty()) {
                 return retrialWhy;
+            }
+        }
+        if ("sync.faster".equals(method) || "sync.slower".equals(method)) {
+            // One M/G/c/K station of a deterministic or phase-type law: the
+            // predicate the analyzer arm also asks.
+            jline.solvers.mam.handlers.Solver_mam_sync.Applicability syncPar =
+                    jline.solvers.mam.handlers.Solver_mam_sync.applicable(getStruct(), options);
+            if (!syncPar.ok()) {
+                return syncPar.reason;
             }
         }
         if ("bgchain".equals(method)) {
@@ -704,6 +789,57 @@ public class SolverMAM extends NetworkSolver {
     }
 
     /**
+     * Port of MATLAB mam_ldqbd_applicable: why the 'ldqbd' method cannot answer
+     * this model, or "" when it can. The rule is a shape: one class, and either
+     * one Source plus one FCFS Queue fed by a Poisson stream (open) or one Delay
+     * plus one FCFS Queue with a positive population (closed). Checking only the
+     * class count let the AUTO report offer mam.ldqbd on a closed FCFS tandem
+     * (BUG-105).
+     *
+     * @param sn the model struct
+     * @return empty string when applicable, otherwise the refusal
+     */
+    public static String ldqbdRefusal(NetworkStruct sn) {
+        if (sn.nclasses != 1) {
+            return "The ldqbd method requires a single-class model.";
+        }
+        int nDelay = 0, nQueue = 0, nSource = 0, srcIdx = -1;
+        for (int i = 0; i < sn.nstations; i++) {
+            SchedStrategy sc = sn.sched.get(sn.stations.get(i));
+            if (sc == SchedStrategy.INF) {
+                nDelay++;
+            } else if (sc == SchedStrategy.FCFS) {
+                nQueue++;
+            } else if (sc == SchedStrategy.EXT) {
+                if (srcIdx < 0) {
+                    srcIdx = i;
+                }
+                nSource++;
+            }
+        }
+        double pop = sn.njobs.get(0);
+        if (Double.isInfinite(pop)) {
+            if (nSource != 1 || nQueue != 1 || sn.nstations != 2) {
+                return "Open LDQBD method requires exactly one Source and one Queue station.";
+            }
+            Station src = sn.stations.get(srcIdx);
+            JobClass jc = sn.jobclasses.get(0);
+            if (sn.procid.get(src).get(jc) != ProcessType.EXP || sn.phases.get(srcIdx, 0) > 1) {
+                return "Open LDQBD method currently supports Poisson (exponential) arrivals only; "
+                        + "the Source uses a MAP/MMPP process.";
+            }
+            return "";
+        }
+        if (!(pop > 0)) {
+            return "Closed LDQBD method requires a positive population.";
+        }
+        if (nDelay != 1 || nQueue != 1 || sn.nstations != 2) {
+            return "Closed LDQBD method requires exactly one Delay and one Queue station.";
+        }
+        return "";
+    }
+
+    /**
      * Can the 'retrial' method answer this model? Empty string when it can.
      *
      * <p>THE RULE IS A "MUST BE PRESENT" ONE, which is why it cannot live in a
@@ -718,21 +854,27 @@ public class SolverMAM extends NetworkSolver {
      * and Solver_mam_analyzer's 'retrial' arm asks it so a caller naming the
      * method by hand gets the identical sentence.
      *
-     * <p>Unlike MATLAB, this port has NO MAP/M/s+G reneging arm behind the
-     * method, so a reneging patience does not make it applicable here.
+     * <p>As in MATLAB {@code mam_retrial_applicable}, the MAP/M/s+G reneging
+     * shape (Solver_mam_reneging) makes the method applicable as well: it is a
+     * SHAPE, not a presence, so a patience on a two-queue model is still refused.
      *
      * @param sn the model struct
      * @return empty string when applicable, otherwise the refusal
      */
     public static String mamRetrialRefusal(NetworkStruct sn) {
-        RetrialInfo retInfo;
-        try {
-            retInfo = Qsys_is_retrial.qsys_is_retrial(sn);
-        } catch (Exception e) {
-            retInfo = new RetrialInfo();
-        }
-        if (retInfo.isRetrial()) {
+        // qsys_is_retrial reports a non-retrial shape in RetrialInfo; it throws only on a fault (no MATLAB try)
+        RetrialInfo retInfo = Qsys_is_retrial.qsys_is_retrial(sn);
+        jline.solvers.mam.handlers.Solver_mam_reneging.RenegingInfo renInfo =
+                jline.solvers.mam.handlers.Solver_mam_reneging.renegingApplicable(sn);
+        if (retInfo.isRetrial() || renInfo.ok) {
             return "";
+        }
+        // A model that DOES declare a patience gets the reneging analyzer's own reason.
+        if (jline.solvers.mam.handlers.Solver_mam_reneging.declaresReneging(sn)) {
+            return "The 'retrial' method needs a BMAP/PH/N/N bufferless retrial topology or a MAP/M/s+G "
+                    + "reneging shape (one Source, one FCFS Queue with exponential service, one open class, "
+                    + "a patience distribution); this model has neither. " + renInfo.errorMsg
+                    + " Use options.method='default'.";
         }
         // qsys_is_retrial reports WHICH requirement the model missed (open
         // model, single class, a bufferless station, a retrial drop rule);
@@ -846,21 +988,8 @@ public class SolverMAM extends NetworkSolver {
     }
 
     /**
-     * The process types the RCAT construction can give a phase dimension to.
-     *
-     * <p>After sn_nonmarkov_toph (which the RCAT methods run with phfit='ph' and
-     * preserveDet=false) each of these holds a genuine (D0,D1) pair with
-     * non-negative off-diagonal rates and a single arrival per epoch. The list is
-     * an ALLOW-list on purpose: a process type nobody has checked against this
-     * construction must be refused, not answered. Refused are the laws whose
-     * matrices are not a generator (ME, RAP), those that are not
-     * time-homogeneous (NHPP, MAPt, PHt), those that are not continuous-time
-     * (DMAP), and those that arrive in batches (BMAP, MMAP), since a batch moves
-     * the level by more than one.</p>
-     */
-    /**
      * Returns cumulative distribution functions of response times at steady-state.
-     * This method computes response time distributions using matrix-analytic methods.
+     * Computes response time distributions using matrix-analytic methods.
      *
      * @param R response time handles (optional)
      * @return result containing CDFs for response times
@@ -989,32 +1118,13 @@ public class SolverMAM extends NetworkSolver {
     }
 
     /**
-     * Get marginal queue-length probability distribution for a job class.
-     *
-     * <p>Computes the probability distribution P(n jobs of class r) for n=0,1,...,N(r)
-     * using MMAPPH1FCFS from BUTools.</p>
-     *
-     * <p><strong>Current limitations:</strong></p>
-     * <ul>
-     *   <li>Only supported for single queue models</li>
-     *   <li>Requires Queue station with FCFS scheduling</li>
-     * </ul>
-     *
-     * @param node Station/node index (0-based)
-     * @param jobclass Job class index (0-based)
-     * @param state_m Optional state levels to query (null for all states, 0-based indexing)
-     * @return Probability result containing marginal probabilities
-     * @throws IllegalArgumentException if station or class index is invalid
-     * @throws UnsupportedOperationException if model structure is not supported
-     */
-    /**
      * Per-class phase-type service (sigma, S) at a station, read from sn.proc.
      *
      * <p>sn.proc holds the (D0, D1) MAP of the service process, so the PH pair
-     * is sigma = map_pie(D0, D1) and S = D0. getProbMarg previously synthesized
-     * a 1-phase exponential from sn.rates instead, which silently discarded
-     * every non-exponential service law: an Erlang-2 station was analyzed as
-     * M/M/1. Mirrors @SolverMAM/getProb.m, which reads sn.proc directly.</p>
+     * is sigma = map_pie(D0, D1) and S = D0. Do not synthesize a 1-phase
+     * exponential from sn.rates instead: that silently discards every
+     * non-exponential service law. Mirrors @SolverMAM/getProb.m, which reads
+     * sn.proc directly.</p>
      *
      * @param sn network struct
      * @param ist station index (0-based)
@@ -1083,14 +1193,20 @@ public class SolverMAM extends NetworkSolver {
             if (sn.nodetype.get((int) sn.stationToNode.get(i)) == NodeType.Queue) queueStations++;
         }
         if (queueStations > 1) {
-            throw new UnsupportedOperationException(
+            throw new LineUnsupportedException(ErrorId.unsupported("Structure"),
                     "getProb is not supported for networks with multiple queues in SolverMAM. "
                     + "The MAM solver uses QBD (quasi-birth-death) analysis, which is fundamentally "
                     + "a single-queue method. Use SolverCTMC or SolverSSA for state probabilities in "
                     + "networks with multiple queues.");
         }
         if (queueStations == 0) {
-            throw new UnsupportedOperationException("Model does not contain any queue stations.");
+            throw new LineUnsupportedException(ErrorId.unsupported("Structure"), "Model does not contain any queue stations.");
+        }
+        // The QBD describes the one queue of the model, so any other station (e.g. a Delay) is refused by name
+        if (sn.nodetype.get((int) sn.stationToNode.get(ist)) != NodeType.Queue) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Structure"),
+                    "getProb in SolverMAM analyzes the queue station of the model; station "
+                    + sn.nodenames.get((int) sn.stationToNode.get(ist)) + " is not a queue. Use SolverCTMC or SolverSSA for its probabilities.");
         }
         if (result == null || ((SolverResult) result).QN == null) {
             runAnalyzer();
@@ -1101,7 +1217,7 @@ public class SolverMAM extends NetworkSolver {
         double lambdaTotal = 0;
         for (int k = 0; k < K; k++) lambdaTotal += res.TN.get(ist, k);
         if (lambdaTotal < 1e-10) {
-            throw new UnsupportedOperationException(
+            throw new LineUnsupportedException(ErrorId.unsupported("Structure"),
                     "getProb: the station carries no throughput, so no QBD exists.");
         }
 
@@ -1136,7 +1252,7 @@ public class SolverMAM extends NetworkSolver {
             }
         }
         if (pdistr == null) {
-            throw new UnsupportedOperationException(
+            throw new LineUnsupportedException(ErrorId.unsupported("Analysis"),
                     "getProb: MMAPPH1FCFS returned no queue-length distribution for this model.");
         }
         int levels = Math.max(pdistr.getNumRows(), pdistr.getNumCols());
@@ -1197,6 +1313,25 @@ public class SolverMAM extends NetworkSolver {
         return out;
     }
 
+    /**
+     * Get marginal queue-length probability distribution for a job class.
+     *
+     * <p>Computes the probability distribution P(n jobs of class r) for n=0,1,...,N(r)
+     * using MMAPPH1FCFS from BUTools.</p>
+     *
+     * <p><strong>Current limitations:</strong></p>
+     * <ul>
+     *   <li>Only supported for single queue models</li>
+     *   <li>Requires Queue station with FCFS scheduling</li>
+     * </ul>
+     *
+     * @param node Station/node index (0-based)
+     * @param jobclass Job class index (0-based)
+     * @param state_m Optional state levels to query (null for all states, 0-based indexing)
+     * @return Probability result containing marginal probabilities
+     * @throws IllegalArgumentException if station or class index is invalid
+     * @throws UnsupportedOperationException if model structure is not supported
+     */
     @Override
     public ProbabilityResult getProbMarg(int node, int jobclass, Matrix state_m) {
         NetworkStruct sn = getStruct();
@@ -1219,14 +1354,20 @@ public class SolverMAM extends NetworkSolver {
         }
 
         if (queueStations > 1) {
-            throw new UnsupportedOperationException(
+            throw new LineUnsupportedException(ErrorId.unsupported("Structure"),
                 "getProbMarg is not supported for networks with multiple queues in SolverMAM. " +
                 "The MAM solver uses QBD (quasi-birth-death) analysis, which is fundamentally a single-queue method. " +
                 "Use SolverCTMC or SolverSSA for marginal probabilities in networks with multiple queues.");
         }
 
         if (queueStations == 0) {
-            throw new UnsupportedOperationException("Model does not contain any queue stations.");
+            throw new LineUnsupportedException(ErrorId.unsupported("Structure"), "Model does not contain any queue stations.");
+        }
+        // The QBD describes the one queue of the model, so any other station (e.g. a Delay) is refused by name
+        if (sn.nodetype.get((int) sn.stationToNode.get(node)) != NodeType.Queue) {
+            throw new LineUnsupportedException(ErrorId.unsupported("Structure"),
+                    "getProbMarg in SolverMAM analyzes the queue station of the model; station "
+                    + sn.nodenames.get((int) sn.stationToNode.get(node)) + " is not a queue. Use SolverCTMC or SolverSSA for its probabilities.");
         }
 
         // Ensure results are available
@@ -1340,7 +1481,7 @@ public class SolverMAM extends NetworkSolver {
             return probResult;
 
         } catch (Exception e) {
-            throw new RuntimeException("Failed to compute marginal probabilities: " + e.getMessage(), e);
+            throw LineException.create(LineException.errorIdOf(e), "Failed to compute marginal probabilities: " + e.getMessage(), e);
         }
     }
 
@@ -1393,8 +1534,8 @@ public class SolverMAM extends NetworkSolver {
      * <p><strong>Requirements:</strong></p>
      * <ul>
      *   <li>Model must have valid Fork-Join topology: Source → Fork → K Queues → Join → Sink</li>
-     *   <li>Solver must have been run first (runAnalyzer() called)</li>
      *   <li>Homogeneous service distributions across parallel queues</li>
+     *   <li>The solve runs on first use if no averages are cached yet</li>
      * </ul>
      *
      * @param percentiles Array of percentile levels (0-100 scale, e.g., {50, 90, 95, 99})
@@ -1404,13 +1545,29 @@ public class SolverMAM extends NetworkSolver {
      *         - values: computed percentile values
      *         - K: number of parallel queues
      *         - method: algorithm used (e.g., "FJ_NARE")
-     * @throws IllegalStateException if model is not Fork-Join or solver not run
+     * @throws jline.io.LineUnsupportedException if the model has a fork-join outside the
+     *         FJ_codes class (the message names why; use getPerctRespT(percentiles, "forktail"))
+     * @throws IllegalStateException if the model has no fork-join at all
      */
     public List<FJPercentileResult> getPerctRespT(double[] percentiles) {
+        // Percentiles are a by-product of the solve, so solve first as MATLAB does
+        if (percentileResults == null && !this.hasAvgResults()) {
+            this.getAvg();
+        }
         if (percentileResults == null) {
+            NetworkStruct snFj = this.model.getStruct(false);
+            if (jline.api.sn.SnHasForkJoin.snHasForkJoin(snFj)) {
+                // A fork-join outside the FJ_codes class is refused naming why, as MATLAB getPerctRespT does
+                String why = jline.api.fj.FJValidation.isHomogeneous(snFj).getRight().errorMsg;
+                throw new jline.io.LineUnsupportedException(jline.io.ErrorId.unsupported("Fork"),
+                    "SolverMAM computes fork-join response-time percentiles only on the Source->Fork->K identical "
+                    + "queues->Join->Sink topology (Qiu-Perez-Harrison FJ_codes): " + why
+                    + " Use getPerctRespT(percentiles, \"forktail\") for the topology-driven approximation.");
+            }
             throw new IllegalStateException(
-                "No percentile results available. " +
-                "Ensure the model has a valid Fork-Join topology and run() has been called."
+                "No percentile results available: the model is not a Fork-Join topology "
+                + "(Source -> Fork -> K identical Queues -> Join -> Sink, method default or dec.source) that MAM's FJ "
+                + "percentile method accepts. Use getCdfRespT instead."
             );
         }
 

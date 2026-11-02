@@ -302,12 +302,6 @@ public class Prior extends Distribution implements Serializable {
         return lst;
     }
 
-    /**
-     * Returns true indicating this is a Prior distribution.
-     * Used for detection by UQ solver.
-     *
-     * @return true
-     */
     /** A prior reduced to weighted alternatives, i.e. one UQ design. */
     public static final class Design {
         /** The concrete distribution of each design point. */
@@ -377,6 +371,12 @@ public class Prior extends Distribution implements Serializable {
         return new Design(dists, weights);
     }
 
+    /**
+     * Returns true indicating this is a Prior distribution.
+     * Used for detection by UQ solver.
+     *
+     * @return true
+     */
     public boolean isPrior() {
         return true;
     }

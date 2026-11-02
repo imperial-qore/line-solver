@@ -185,6 +185,19 @@ public class Markovian extends ContinuousDistribution implements Serializable {
     }
 
     /**
+     * Gets the index of dispersion for counts over the finite horizon t, Var[N(t)]/E[N(t)].
+     *
+     * @param t the timescale
+     * @return the IDC at timescale t
+     */
+    public double getIDC(double t) {
+        MatrixCell D = new MatrixCell();
+        D.set(0, D(0));
+        D.set(1, D(1));
+        return Map_count_var.map_count_var(D, t) / Map_count_mean.map_count_mean(D, t);
+    }
+
+    /**
      * Gets the index of dispersion for intervals (IDI).
      * For renewal processes, IDI = IDC.
      * 
@@ -222,7 +235,6 @@ public class Markovian extends ContinuousDistribution implements Serializable {
     /**
      * Sets the mean of this Markovian distribution by scaling the process.
      * 
-     * @param newMean the new mean value
      */
     public void setMean(double newMean) {
         Matrix D0 = D(0);
@@ -308,6 +320,15 @@ public class Markovian extends ContinuousDistribution implements Serializable {
     }
 
     /**
+     * Gets the (D0, D1, ...) representation, as MATLAB's {@code getRepresentation}; same as {@link #getProcess()}.
+     *
+     * @return MatrixCell whose element k is D_k
+     */
+    public MatrixCell getRepresentation() {
+        return getProcess();
+    }
+
+    /**
      * Sets the matrix representation of this Markovian process.
      * 
      * @param D MatrixCell containing D0, D1, ... matrices
@@ -324,7 +345,6 @@ public class Markovian extends ContinuousDistribution implements Serializable {
     /**
      * Sets the rate of this Markovian distribution by scaling the process.
      * 
-     * @param newRate the new rate value
      */
     public void setRate(double newRate) {
         Matrix D0 = D(0);

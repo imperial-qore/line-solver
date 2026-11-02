@@ -7,12 +7,11 @@ function [bool, reason] = fluid_method_refusal(sn, method, options, model)
 % A feature set can refuse a model only for HAVING a registered feature. The
 % rules below are of the other kinds -- a station count, a class count, a
 % server count, "requires a cache", "requires a patience law", a finite
-% horizon, a fork-join route, a binding buffer -- and each of them used to live
-% only inside an analyzer arm, where a report could not see it: SolverAUTO's
-% findSolver called 'fld.mol' runnable on a Source -> Delay -> Sink model and
-% 'fld.dae' runnable on an Erlang-fed queue, and each run then stopped.
+% horizon, a fork-join route, a binding buffer -- and they live here rather than
+% only inside an analyzer arm, so that a report (SolverAUTO's findSolver) does
+% not call a method runnable on a model its run would then refuse.
 %
-% This function delegates to the per-family predicates, so that each rule has
+% Delegates to the per-family predicates, so that each rule has
 % one home and two callers: @SolverFLD/runAnalyzer stops on it, and
 % @SolverFLD/supportsModelMethod reports it.
 %
@@ -38,7 +37,7 @@ function [bool, reason] = fluid_method_refusal(sn, method, options, model)
 % constraint on the drift; 'mol' is stated for the Mt/G/s/0 loss system, where
 % the server count is the buffer; and the age-of-information arm of 'mfq' is a
 % bufferless or single-buffer queue by definition (AOI_IS_AOI), which the gate
-% used to refuse before the arm could run. Nothing else in the FLD tree reads
+% must not refuse before the arm can run. Nothing else in the FLD tree reads
 % sn.cap or sn.classcap.
 %
 % @param sn NetworkStruct, after sn_nonmarkov_toph, as the run sees it
@@ -54,6 +53,13 @@ function [bool, reason] = fluid_method_refusal(sn, method, options, model)
 
 bool = true;
 reason = '';
+% a non-Markovian reneging patience is refused by name for EVERY method: the
+% abandonment limits read its (D0,D1) pair and the rest carry no abandonment
+reason = sn_patience_refusal(sn);
+if ~isempty(reason)
+    bool = false;
+    return
+end
 m = SolverFLD.canonicalMethod(method);
 isAoI = false;
 switch m

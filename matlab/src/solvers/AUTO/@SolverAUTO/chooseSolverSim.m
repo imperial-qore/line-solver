@@ -17,20 +17,20 @@ switch class(self.model)
         end
         solver = self.chooseSolverRanked(order);
         if isempty(solver)
-            line_error(mfilename,'No simulator supports this model');
+            line_error('LINE:unsupported:Structure', mfilename,'No simulator supports this model');
         end
     case 'LayeredNetwork'
         % lqsim is the layered simulator; the LN solvers are the fallback.
         solver = self.chooseSolverRanked([self.CANDIDATE_LQNS, self.CANDIDATE_LN_MVA, ...
             self.CANDIDATE_LN_NC]);
         if isempty(solver)
-            line_error(mfilename,'No LayeredNetwork simulator available');
+            line_error('LINE:unsupported:Structure', mfilename,'No LayeredNetwork simulator available');
         end
     case 'Environment'
         solver = self.chooseSolverRanked([self.CANDIDATE_ENV_MVA, self.CANDIDATE_ENV_NC, ...
             self.CANDIDATE_ENV_FLUID]);
         if isempty(solver)
-            line_error(mfilename,'No Environment solver available');
+            line_error('LINE:unsupported:Structure', mfilename,'No Environment solver available');
         end
 end
 end

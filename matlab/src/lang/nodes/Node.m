@@ -118,7 +118,7 @@ classdef Node < NetworkElement
             if isa(self,'Cache')
                 switch strategy
                     case {RoutingStrategy.SQ, RoutingStrategy.WRROBIN, RoutingStrategy.RROBIN}
-                        line_error(mfilename,'State-dependent routing not supported with caches. Add instead a Router node after the cache.');
+                        line_error('LINE:unsupported:Cache', mfilename,'State-dependent routing not supported with caches. Add instead a Router node after the cache.');
                 end
             end
             switch strategy
@@ -134,7 +134,7 @@ classdef Node < NetworkElement
                         line_error(mfilename,'SQ parameter d must be a positive integer.');
                     end
                     if nargin >= 5 && ~isempty(par2) && any(double(par2) ~= 0)
-                        line_error(mfilename,'SQ with dispatcher memory is not supported. Only SQ(d) is available.');
+                        line_error('LINE:unsupported:RoutingStrategy_SQ', mfilename,'SQ with dispatcher memory is not supported. Only SQ(d) is available.');
                     end
                     self.output.outputStrategy{1, class.index}{2} = RoutingStrategy.toText(strategy);
                     self.output.outputStrategy{1, class.index}{3}{1} = round(param_d);

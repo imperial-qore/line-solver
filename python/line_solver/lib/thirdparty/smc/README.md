@@ -3,7 +3,6 @@
 This is a Python port of the SMCSolver toolbox originally implemented in
 MATLAB and located at the following directories in the LINE solver repository:
 
-- `matlab/lib/thirdparty/smcsolver/`
 - `matlab/lib/thirdparty/MG1files/`
 - `matlab/lib/thirdparty/QBDfiles/`
 

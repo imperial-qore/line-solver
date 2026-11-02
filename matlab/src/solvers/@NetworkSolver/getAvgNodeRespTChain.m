@@ -16,7 +16,7 @@ for c=1:sn.nchains
     for i=1:sn.nnodes
         if ~isempty(RNclass)
             if sn.isstation(i)
-                RN(i,c) = RNclass(sn.nodeToStation(i),inchain)*alpha(sn.nodeToStation(i),inchain)';
+                RN(i,c) = RNclass(i,inchain)*alpha(sn.nodeToStation(i),inchain)';
             end
         end
     end

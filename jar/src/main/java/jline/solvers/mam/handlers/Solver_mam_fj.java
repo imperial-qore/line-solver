@@ -4,6 +4,7 @@
  */
 package jline.solvers.mam.handlers;
 
+import jline.io.LineException;
 import jline.solvers.mam.MAMFJResult;
 
 import java.util.ArrayList;
@@ -61,6 +62,7 @@ public final class Solver_mam_fj {
             if (p > pMax) pMax = p;
         }
 
+        int[] usedC = new int[sn.nclasses];
         for (int r = 0; r < sn.nclasses; r++) {
             try {
                 // see _kb/06-solver-catalog.md for rationale
@@ -75,22 +77,29 @@ public final class Solver_mam_fj {
                         Cr = Math.max(20, Math.min(100, est));
                     }
                 }
+                usedC[r] = Cr;
                 FJPercentileResult result = MainFJ.mainFJ(arrivals[r], services[r], percentiles, fjInfo.K, Cr, tMode);
                 percentileResults.add(result);
             } catch (Exception e) {
-                throw new RuntimeException("FJ_codes failed for class " + r + ": " + e.getMessage(), e);
+                throw LineException.create(LineException.errorIdOf(e), "FJ_codes failed for class " + r + ": " + e.getMessage(), e);
             }
         }
 
+        // The fork-to-join mean comes from the 21-point grid solver_mam_fj.m inverts, closed at p = 0 and p = 1 as there
+        // (fj_mean_from_percentiles in C++). Integrating the four stored percentiles instead put 2.6 for 3.5.
+        double[] dense = new double[21];
+        for (int k = 0; k < 19; k++) dense[k] = 0.01 + 0.05 * k;
+        dense[19] = 0.99;
+        dense[20] = 0.999;
         double[] meanRT = new double[sn.nclasses];
         for (int r = 0; r < sn.nclasses; r++) {
-            FJPercentileResult result = percentileResults.get(r);
-            double sum = 0.0;
-            for (int i = 0; i < result.RTp.length - 1; i++) {
-                double dp = result.percentiles[i + 1] - result.percentiles[i];
-                sum += (result.RTp[i] + result.RTp[i + 1]) / 2.0 * dp / 100.0;
+            double[] rtp = MainFJ.mainFJ(arrivals[r], services[r], dense, fjInfo.K, usedC[r], tMode).RTp;
+            double acc = 0.5 * dense[0] * rtp[0];
+            for (int i = 0; i + 1 < dense.length; i++) {
+                acc += 0.5 * (dense[i + 1] - dense[i]) * (rtp[i] + rtp[i + 1]);
             }
-            meanRT[r] = sum;
+            acc += 0.5 * (1.0 - dense[dense.length - 1]) * (rtp[rtp.length - 1] + 1.1 * rtp[rtp.length - 1]);
+            meanRT[r] = acc;
         }
 
         Matrix QN = new Matrix(sn.nstations, sn.nclasses);
@@ -99,19 +108,36 @@ public final class Solver_mam_fj {
         Matrix UN = new Matrix(sn.nstations, sn.nclasses);
         Matrix XN = new Matrix(1, sn.nclasses);
 
+        // Every branch sees the whole arrival stream (a Fork sends one task down each link), so a branch is an M/M/1 at
+        // rate lambda and the Join carries the synchronisation delay, fork-to-join mean minus one branch; this used to
+        // divide all four branch metrics by K and leave the Join at zero (F62).
         for (int r = 0; r < sn.nclasses; r++) {
             double lambda = arrivals[r].lambda;
             double mu = services[r].mu;
+            double rho = lambda / mu;
+            double branchRT = 1.0 / (mu - lambda);
 
             XN.set(0, r, lambda);
 
             for (int qIdx : fjInfo.queueIndices) {
                 int station = (int) sn.nodeToStation.get(qIdx);
-
-                RN.set(station, r, meanRT[r] / fjInfo.K);
-                TN.set(station, r, lambda / fjInfo.K);
-                QN.set(station, r, lambda * meanRT[r] / fjInfo.K);
-                UN.set(station, r, lambda / (fjInfo.K * mu));
+                UN.set(station, r, rho);
+                TN.set(station, r, lambda);
+                QN.set(station, r, rho / (1.0 - rho));
+                RN.set(station, r, branchRT);
+            }
+            int[] passThrough = new int[]{fjInfo.forkIdx, fjInfo.sourceIdx, fjInfo.sinkIdx};
+            for (int nd : passThrough) {
+                if (nd >= 0 && sn.nodeToStation.get(nd) >= 0) {
+                    TN.set((int) sn.nodeToStation.get(nd), r, lambda);
+                }
+            }
+            if (fjInfo.joinIdx >= 0 && sn.nodeToStation.get(fjInfo.joinIdx) >= 0) {
+                int jst = (int) sn.nodeToStation.get(fjInfo.joinIdx);
+                double sync = meanRT[r] - branchRT;
+                TN.set(jst, r, lambda);
+                RN.set(jst, r, sync);
+                QN.set(jst, r, lambda * sync);
             }
         }
 

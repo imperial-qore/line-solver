@@ -50,7 +50,7 @@ if isfield(cfg,'rate_traj') && ~isempty(cfg.rate_traj)
     user_tg = cfg.rate_traj{1}(:)';
     user_M = cfg.rate_traj{2};
     if size(user_M,1) ~= numEvents
-        line_error(mfilename, sprintf('rate_traj multiplier matrix has %d rows but the closing ODE has %d events.', size(user_M,1), numEvents));
+        line_error('LINE:input:Option', mfilename, sprintf('rate_traj multiplier matrix has %d rows but the closing ODE has %d events.', size(user_M,1), numEvents));
     end
 end
 

@@ -31,7 +31,7 @@ if nargin<4 || isempty(terms)
     terms=3;
 end
 if ~isscalar(terms) || terms<1 || terms>3 || terms~=round(terms)
-    line_error(mfilename,'The terms parameter must be 1, 2, or 3 (higher-order coefficients are not implemented).');
+    line_error('LINE:input:Argument', mfilename,'The terms parameter must be 1, 2, or 3 (higher-order coefficients are not implemented).');
 end
 if isempty(L) | sum(L,1)==zeros(1,p)
     lGn = - sum(factln(N)) + sum(N.*log(sum(Z,1)));

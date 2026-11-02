@@ -9,7 +9,6 @@ public final class SnHasMultipleClosedClasses {
      * Checks if the network has one or more closed classes
      *
      * @param sn NetworkStruct object for the queueing network model
-     * @return boolean
      */
     public static boolean snHasMultipleClosedClasses(NetworkStruct sn) {
         return sn.njobs.hasMultipleFinite();

@@ -86,10 +86,16 @@ Matrix<T> prob_mu(const qn::NetworkStruct<T>& sn, std::size_t Ntot) {
     Matrix<T> mu(M, w, num_traits<T>::from_int(1));
     for (std::size_t i = 0; i < M; ++i) {
         const double S = sn.stations[i].nservers;
-        for (std::size_t n = 1; n <= w; ++n)
-            mu(i, n - 1) = num_traits<T>::from_double(
-                std::isinf(S) ? static_cast<double>(n)
-                              : std::min<double>(static_cast<double>(n), S));
+        // a load-dependent station scales its rate by lldscaling(n) on top of the server count, as the state
+        // machinery applies it; without it these were the load-INDEPENDENT network's probabilities
+        const std::vector<T>& lld = sn.stations[i].lldscaling;
+        for (std::size_t n = 1; n <= w; ++n) {
+            double v = std::isinf(S) ? static_cast<double>(n)
+                                     : std::min<double>(static_cast<double>(n), S);
+            if (!lld.empty())
+                v *= num_traits<T>::to_double(lld[std::min(n - 1, lld.size() - 1)]);
+            mu(i, n - 1) = num_traits<T>::from_double(v);
+        }
     }
     return mu;
 }
@@ -162,7 +168,7 @@ std::size_t closed_total(const qn::NetworkStruct<T>& sn, const char* who) {
     double t = 0.0;
     for (const qn::JobClass& c : sn.classes) {
         if (std::isinf(c.population))
-            throw UnsupportedError(std::string(who) +
+            throw UnsupportedError(ErrorKind{"OpenClass"}, std::string(who) +
                                    ": the state probability is defined on a CLOSED network, and "
                                    "this model has an open class");
         t += c.population;
@@ -214,7 +220,7 @@ NcMargResult<T> solver_nc_margaggr(const qn::NetworkStruct<T>& sn, const NcSolve
     NcMargResult<T> out;
     if constexpr (!num_traits<T>::has_transcendental) {
         (void)sn; (void)opt; (void)nir; (void)lG;
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_nc_margaggr: the state probability is exp(lF_i + lG_{-i} - lG), a difference "
             "of logarithms of normalizing constants, and needs transcendental arithmetic");
     } else {
@@ -300,7 +306,7 @@ NcMargResult<T> solver_nc_marg(const qn::NetworkStruct<T>& sn, const NcSolverOpt
     NcMargResult<T> out;
     if constexpr (!num_traits<T>::has_transcendental) {
         (void)sn; (void)opt; (void)nir; (void)lG;
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_nc_marg: the state probability is exp(lF_i + lG_{-i} - lG), a difference of "
             "logarithms of normalizing constants, and needs transcendental arithmetic");
     } else {
@@ -369,7 +375,7 @@ NcMargResult<T> solver_nc_marg(const qn::NetworkStruct<T>& sn, const NcSolverOpt
                 for (std::size_t r = 0; r < K; ++r) {
                     if (sn.disabled[i][r]) continue;
                     if (!is_exponential(i, r))
-                        throw UnsupportedError(
+                        throw UnsupportedError(ErrorKind{"NonExponential"},
                             "solver_nc_marg: the product-form state probability requires "
                             "exponential service times at FCFS nodes, and this station's class " +
                             std::to_string(r + 1) + " is not exponential");
@@ -379,7 +385,7 @@ NcMargResult<T> solver_nc_marg(const qn::NetworkStruct<T>& sn, const NcSolverOpt
                     if (sn.disabled[i][r] || nir[i][r] == 0) continue;
                     if (std::fabs(num_traits<T>::to_double(ST(i, r)) - stmax) >
                         GlobalConstants::FineTol)
-                        throw UnsupportedError(
+                        throw UnsupportedError(ErrorKind{"ProductForm"},
                             "solver_nc_marg: the product-form state probability requires "
                             "identical service times across classes at FCFS nodes, and this "
                             "station's class " + std::to_string(r + 1) + " differs");
@@ -395,7 +401,7 @@ NcMargResult<T> solver_nc_marg(const qn::NetworkStruct<T>& sn, const NcSolverOpt
                         if (nir[i][r] == 0) continue;
                         const double v = num_traits<T>::to_double(V(i, r));
                         if (!(v > 0.0))
-                            throw NumericError(
+                            throw NumericError(ErrorKind{"Degenerate"},
                                 "solver_nc_marg: class " + std::to_string(r + 1) +
                                 " holds jobs at a station it never visits");
                         lF_i += static_cast<double>(nir[i][r]) * std::log(v);
@@ -403,7 +409,7 @@ NcMargResult<T> solver_nc_marg(const qn::NetworkStruct<T>& sn, const NcSolverOpt
                     lF_i -= lmu;
                 }
             } else if (sc == qn::SchedStrategy::SIRO) {
-                throw UnsupportedError(
+                throw UnsupportedError(ErrorKind{"SchedStrategy_SIRO"},
                     "solver_nc_marg: the SIRO branch weighs the state by log(n_ci / sum n), which "
                     "needs the CLASS OF THE JOB IN SERVICE; a per-class marginal does not carry "
                     "it. Use getProbAggr, whose aggregate marginal has no such dependency");
@@ -411,7 +417,7 @@ NcMargResult<T> solver_nc_marg(const qn::NetworkStruct<T>& sn, const NcSolverOpt
                 for (std::size_t r = 0; r < K; ++r) {
                     if (sn.disabled[i][r]) continue;
                     if (!is_exponential(i, r))
-                        throw UnsupportedError(
+                        throw UnsupportedError(ErrorKind{"NonExponential"},
                             "solver_nc_marg: a non-exponential service law at a " +
                             std::string(sc == qn::SchedStrategy::PS ? "PS" : "delay") +
                             " station makes the balance function depend on the PHASE-LEVEL "
@@ -419,7 +425,7 @@ NcMargResult<T> solver_nc_marg(const qn::NetworkStruct<T>& sn, const NcSolverOpt
                     if (nir[i][r] == 0) continue;
                     const double w = num_traits<T>::to_double(T(V(i, r) * ST(i, r)));
                     if (!(w > 0.0))
-                        throw NumericError(
+                        throw NumericError(ErrorKind{"Degenerate"},
                             "solver_nc_marg: class " + std::to_string(r + 1) +
                             " holds jobs at a station whose demand for it is zero");
                     lF_i += static_cast<double>(nir[i][r]) * std::log(w);
@@ -452,7 +458,7 @@ T solver_nc_joint(const qn::NetworkStruct<T>& sn, const NcSolverOptions& opt,
                   const MarginalState& nir, double* lG_out) {
     if constexpr (!num_traits<T>::has_transcendental) {
         (void)sn; (void)opt; (void)nir; (void)lG_out;
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_nc_joint: the joint state probability is a difference of logarithms of "
             "normalizing constants and needs transcendental arithmetic");
     } else {
@@ -515,7 +521,7 @@ T solver_nc_jointaggr(const qn::NetworkStruct<T>& sn, const NcSolverOptions& opt
                       const MarginalState& nir, double* lG_out) {
     if constexpr (!num_traits<T>::has_transcendental) {
         (void)sn; (void)opt; (void)nir; (void)lG_out;
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "solver_nc_jointaggr: the joint state probability is a difference of logarithms of "
             "normalizing constants and needs transcendental arithmetic");
     } else {
@@ -672,7 +678,7 @@ NcQueueLengthDist<T> solver_nc_getprob_marg(const qn::NetworkStruct<T>& sn,
     NcQueueLengthDist<T> out;
     if constexpr (!num_traits<T>::has_transcendental) {
         (void)sn; (void)opt; (void)ist;
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Arithmetic"},
             "getProbMarg: the queue-length distribution is assembled from exponentiated "
             "log-constants and needs transcendental arithmetic");
     } else {
@@ -833,18 +839,18 @@ template <class T>
 void check_jointmarg_supported(const qn::NetworkStruct<T>& sn) {
     for (const qn::JobClass& c : sn.classes)
         if (std::isinf(c.population))
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"OpenClass"},
                 "solver_nc_jointmarg: getProbSysMarg requires a closed model: the joint law of "
                 "the total queue lengths is not defined when a class has an infinite population");
     for (std::size_t i = 0; i < sn.nstations; ++i) {
         if (!sn.stations[i].lldscaling.empty())
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"LoadDependence"},
                 "solver_nc_jointmarg: getProbSysMarg does not support load-dependent stations "
                 "(sn.lldscaling is set at station " + std::to_string(i + 1) + "): the permanent "
                 "identity supplies exactly one n_i! per queueing station");
         const double S = sn.stations[i].nservers;
         if (std::isfinite(S) && S > 1.0)
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"MultiServer"},
                 "solver_nc_jointmarg: getProbSysMarg does not support the multiserver station " +
                 std::to_string(i + 1) + " (" + std::to_string(static_cast<int>(S)) +
                 " servers): the permanent identity supplies exactly one n_i! per queueing "

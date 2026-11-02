@@ -161,7 +161,7 @@ end
 
 rho = lambda * m1;
 if rho >= 1
-    line_error(mfilename, sprintf('system is unstable: utilization %.6f >= 1', rho));
+    line_error('LINE:numerical:Instability', mfilename, sprintf('system is unstable: utilization %.6f >= 1', rho));
 end
 
 rootfun = @(s) local_root(s, lambda, bhat, rho);
@@ -242,7 +242,7 @@ if hasPdf
 end
 
 if ~isempty(t) && ~isPH
-    line_error(mfilename, ['the sojourn time distribution needs phase-type service, since ' ...
+    line_error('LINE:unsupported:Distribution', mfilename, ['the sojourn time distribution needs phase-type service, since ' ...
         'inverting a numerically inverted transform is unstable in double precision; ' ...
         'with a transform handle only the LST and its moments are available']);
 end
@@ -315,7 +315,7 @@ for it = 1:maxit
     end
     tau = taunew;
 end
-line_error('qsys_mg1_ps', 'the dominant root iteration did not converge');
+line_error('LINE:numerical:NonConvergence', 'qsys_mg1_ps', 'the dominant root iteration did not converge');
 end
 
 function [val, scale] = local_denom_ph(s, x, lambda, rho, db, nb)

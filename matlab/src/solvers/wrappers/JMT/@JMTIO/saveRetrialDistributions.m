@@ -259,7 +259,7 @@ function [alpha, T, phases] = phaseTypeRepres(dist)
 % same derivation used by MNetwork/refreshStruct.m for sn.impatiencePie.
 proc = dist.getProcess();
 if ~iscell(proc) || numel(proc) < 2
-    line_error(mfilename, sprintf(['Retrial distribution %s has no (D0,D1) ', ...
+    line_error('LINE:unsupported:Distribution', mfilename, sprintf(['Retrial distribution %s has no (D0,D1) ', ...
         'representation, so it cannot be exported as a phase-type.'], class(dist)));
 end
 D0 = proc{1};

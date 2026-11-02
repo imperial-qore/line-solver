@@ -9,6 +9,6 @@ elseif isa(line_model, 'JNetwork')
 elseif isa(line_model, 'LayeredNetwork')
     java_model = JLINE.from_line_layered_network(line_model);
 else
-    line_error(mfilename, sprintf('LINE2JLINE supports Network, JNetwork and LayeredNetwork, got a %s.', class(line_model)));
+    line_error('LINE:input:Argument', mfilename, sprintf('LINE2JLINE supports Network, JNetwork and LayeredNetwork, got a %s.', class(line_model)));
 end
 end

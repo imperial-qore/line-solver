@@ -6,6 +6,7 @@ LDES solver, which runs via subprocess
 calling ldes.jar.
 """
 
+import copy
 from dataclasses import dataclass, field
 from typing import Optional, Dict, Any, List
 import numpy as np
@@ -108,10 +109,11 @@ class LDESOptions:
     slotted is True. Default: 1.0"""
 
     replications: Optional[int] = None
-    """Number of replications (--replications). Default: None (use ldes.jar default)"""
+    """Number of independent replications (--replications). Default: None (one path)"""
 
     numthreads: Optional[int] = None
-    """Number of threads (--numthreads). Default: None (use ldes.jar default)"""
+    """Threads running the replications (--numthreads), in both the native and the JAR engine.
+    Default: None (half the cores, the engine default)"""
 
     verbose: str = field(default_factory=_default_verbose_level)
     """Verbosity level: 'silent', 'std', 'debug'. Default inherits GlobalConstants."""
@@ -122,10 +124,29 @@ class LDESOptions:
     timeout: float = float('inf')
     """Wall-clock time budget in seconds (--maxtime). inf = no budget."""
 
+    keep: bool = False
+    """Keep the model.json/result.json exchange directory after the run (as SolverJMT's keep)."""
+
     init_sol: Optional[np.ndarray] = None
     """Warm-start initial placement (--initsol): station-major vector
     [st0_cl0, st0_cl1, ..., stM-1_clK-1]. None = default initialization
     (closed jobs at their reference stations)."""
+
+    init_jobs: Optional[np.ndarray] = None
+    """Job-level initial state (--initjobs), one row per job:
+    [station, class, remaining, elapsed, qage, sage, order, id], 0-based station
+    and class indexes. Unlike init_sol, each row carries the job's residual
+    service work, so a run continues where an earlier one stopped
+    (LDESResult.final_jobs is written in this layout). remaining > 0 is used as
+    given, -1 draws a full service time, -2 draws the residual given the
+    attained service `elapsed`. qage and sage are the time already spent at the
+    station and in the system; order ranks the jobs of a station (the first take
+    the servers); id (optional, -1 untagged) is echoed in final_jobs and
+    job_departures. Takes precedence over init_sol. Supported at FCFS queues, the
+    PS family and Delays. None = not set."""
+
+    track_jobs: bool = False
+    """Return final_jobs and job_departures (--trackjobs); implied by init_jobs."""
 
     busy_period_orders: int = 0
     """Highest busy period order measured (--busyperiod). A busy period of order n
@@ -138,6 +159,14 @@ class LDESOptions:
     busy_period_subnets: List[List[int]] = field(default_factory=list)
     """Station sets whose joint busy period is measured (--busyperiod-subnet),
     each a list of station indexes. Default: empty"""
+
+    confint: Any = False
+    """Report confidence-interval half-widths next to the means (QLenCI, UtilCI, ... columns of the avg table):
+    False/0 off, True or 0.95 on. The engine computes 95% intervals, so another level is refused."""
+
+    config: Dict[str, Any] = field(default_factory=dict)
+    """options.config keys read by SolverLDES itself (runLengthPlan); validated against
+    doc/line-config.schema.json, so an engine knob spelled here is refused as misplaced."""
 
     rest_url: Optional[str] = None
     """Base URL of an LDES REST server (the imperialqore/ldes container), e.g.
@@ -171,10 +200,14 @@ class LDESOptions:
             verbose=self.verbose,
             timespan=list(self.timespan) if self.timespan else None,
             timeout=self.timeout,
+            keep=self.keep,
             init_sol=np.array(self.init_sol, copy=True) if self.init_sol is not None else None,
+            init_jobs=np.array(self.init_jobs, copy=True) if self.init_jobs is not None else None,
+            track_jobs=self.track_jobs,
             busy_period_orders=self.busy_period_orders,
             busy_period_subnets=[list(v) for v in self.busy_period_subnets],
             rest_url=self.rest_url,
+            config=copy.deepcopy(self.config),
         )
 
 
@@ -360,6 +393,13 @@ class LDESResult:
     target with keys name, stations (station indexes), class (-1 aggregates every
     class), mean and count, both indexed by order 1..K."""
 
+    final_jobs: Optional[np.ndarray] = None
+    """Jobs present at the end of the run, in the init_jobs layout (track_jobs or
+    init_jobs set): pass it back as options.init_jobs to continue the run."""
+
+    job_departures: Optional[np.ndarray] = None
+    """[id, station, class, time] of each departure of a tagged init_jobs job."""
+
     # Finite capacity region (FCR) metrics [regions x classes]
     QNfcr: Optional[np.ndarray] = None
     """FCR mean queue lengths (raw in-region job count) [regions x classes]"""
@@ -389,3 +429,8 @@ class LDESResult:
     """Fork-Join quorum sibling-drop rate [stations x classes]: rate of forked
     siblings discarded because they arrive after a quorum/PARTIAL Join already
     fired. Non-zero only at Join station rows; folded into getAvgLossTable."""
+
+    FJ: Optional[dict] = None
+    """Fork-join section metrics from the engine's top-level "forkJoin" block: forks, joins
+    (0-based node indices, one per pair of sn.fj, fork-major) and QLen, RespT, Tput
+    [pairs x classes]. None when the model has no pair or the engine wrote no block."""

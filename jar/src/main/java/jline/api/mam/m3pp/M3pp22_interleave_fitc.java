@@ -15,6 +15,8 @@ import jline.util.Pair;
 import jline.util.matrix.Matrix;
 import jline.util.matrix.MatrixCell;
 
+import jline.io.ErrorId;
+import jline.io.LineNumericalException;
 public final class M3pp22_interleave_fitc {
     private M3pp22_interleave_fitc() {}
 
@@ -96,7 +98,7 @@ public final class M3pp22_interleave_fitc {
 
     private static double computeD(double bt1, double binf, double t1) {
         if (!(binf > bt1 && bt1 > 1.0)) {
-            throw new IllegalArgumentException(
+            throw new LineNumericalException(ErrorId.numerical("Infeasible"),
                     "No solution, infeasible IDC(t): IDC(" + t1 + ") = " + bt1 + ", IDC(inf) = " + binf);
         }
         double c = (binf - 1.0) / (binf - bt1);

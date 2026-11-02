@@ -20,6 +20,9 @@ from typing import Tuple, Optional
 from dataclasses import dataclass
 
 from .network_struct import NetworkStruct, NodeType
+from .fluid_places import sn_is_fluid_place
+from line_solver.api.io.errors import LineInputError
+from line_solver.constants import GlobalConstants
 
 
 @dataclass
@@ -201,14 +204,15 @@ def sn_pn_avg_rates(sn: NetworkStruct, QN: np.ndarray, TN: np.ndarray,
     number and for weighted arcs is not: the reported throughput is then not a
     token rate, and QLen over it is not a sojourn time.
 
-    This function rescales the Place rows to tokens:
+    Rescales the Place rows to tokens:
 
         TN(p,k)  tokens consumed from the Place per unit time
         AN(p,k)  tokens produced into the Place per unit time
         RN(p,k)  QN(p,k) / TN(p,k), Little's law over the Place
 
     Rows that do not belong to a Place are returned untouched, so a mixed
-    Queue/Place model keeps its queueing metrics. When the firing rates cannot
+    Queue/Place model keeps its queueing metrics, and so are the rows of a FLUID
+    place, which report a level rather than tokens. When the firing rates cannot
     be recovered from the throughputs the inputs are returned unchanged rather
     than replaced by a guess.
 
@@ -245,6 +249,10 @@ def sn_pn_avg_rates(sn: NetworkStruct, QN: np.ndarray, TN: np.ndarray,
     for pp, pind in enumerate(place_nodes):
         ist = int(sn.nodeToStation[pind])
         if ist < 0:
+            continue
+        # A FLUID place holds a level that no token arc touches; its row is the level and outflow the solver
+        # measured, and there is no token count to convert it to.
+        if sn_is_fluid_place(sn, int(pind)):
             continue
         for k in range(R):
             tput = float(consumed[:, pp, k] @ x)
@@ -290,86 +298,68 @@ def sn_get_arvr_from_tput(sn: NetworkStruct, TN: np.ndarray,
 
     # Build throughput vector for all stateful nodes (stations have TN, others need computation)
     TN_stateful = np.zeros((n_stateful, R))
+    ucache = []  # rt positions sf*R+k of the Cache retrieval-class flows, solved with the Routers below
     for sf, ind in enumerate(stateful_nodes):
         ist = sn.nodeToStation[ind]
-
-        # Check if this is a Cache node - needs special handling regardless of station status
-        # In some implementations (like Python), Cache may be treated as a station
-        if sn.nodetype[ind] == NodeType.CACHE:
-            # For Cache nodes, compute hit/miss class throughputs
-            # from the reference station throughput and hit/miss probabilities
-            if not hasattr(sn, 'nodeparam') or sn.nodeparam is None:
-                # Fall back to station throughput if available
-                if ist >= 0 and ist < TN.shape[0]:
-                    TN_stateful[sf, :] = TN[ist, :]
-                continue
-
-            # nodeparam may be a dict or list
-            if isinstance(sn.nodeparam, dict):
-                nodeparam = sn.nodeparam.get(ind, None)
-            else:
-                nodeparam = sn.nodeparam[ind] if ind < len(sn.nodeparam) else None
-
+        if ist >= 0 and ist < TN.shape[0]:
+            # This stateful node is a station - use station throughput
+            TN_stateful[sf, :] = TN[ist, :]
+        elif sn.nodetype[ind] == NodeType.CACHE:
+            # This stateful node is not a station (e.g., Cache): compute the
+            # hit/miss class throughputs from the reference station throughput
+            # and the actual hit/miss probabilities
+            nodeparam = None
+            if getattr(sn, 'nodeparam', None) is not None:
+                if isinstance(sn.nodeparam, dict):
+                    nodeparam = sn.nodeparam.get(ind, None)
+                elif ind < len(sn.nodeparam):
+                    nodeparam = sn.nodeparam[ind]
             if nodeparam is None:
-                # Fall back to station throughput if available
-                if ist >= 0 and ist < TN.shape[0]:
-                    TN_stateful[sf, :] = TN[ist, :]
                 continue
-
             hitclass = getattr(nodeparam, 'hitclass', None)
             missclass = getattr(nodeparam, 'missclass', None)
             if hitclass is None or missclass is None:
-                # Fall back to station throughput if available
-                if ist >= 0 and ist < TN.shape[0]:
-                    TN_stateful[sf, :] = TN[ist, :]
                 continue
-
-            # Get actual hit/miss probabilities if available
             actualhitprob = getattr(nodeparam, 'actualhitprob', None)
             actualmissprob = getattr(nodeparam, 'actualmissprob', None)
-            if actualhitprob is None or actualmissprob is None:
-                # Actual probabilities not yet computed - fall back to station throughput
-                if ist >= 0 and ist < TN.shape[0]:
-                    TN_stateful[sf, :] = TN[ist, :]
+            if actualhitprob is None or np.size(actualhitprob) == 0:
+                # Actual probabilities not yet computed - skip this cache;
+                # arrival rates will be computed later when they are available
                 continue
+            hitclass = np.atleast_1d(hitclass).astype(int)
+            missclass = np.atleast_1d(missclass).astype(int)
+            actualhitprob = np.atleast_1d(np.asarray(actualhitprob, dtype=float))
+            actualmissprob = np.atleast_1d(np.asarray(actualmissprob, dtype=float))
+            # Delayed-hit (retrieval) cache: a delayed hit leaves in the hit class, and each retrieval class carries
+            # missclass only so that a COMPLETED fetch switches to the miss class. Its entry must not be read as a
+            # second read class: with actualmissprob 0 or NaN there it overwrote the read class's miss flow.
+            retr_cls = set(int(k) for k in (getattr(nodeparam, 'retrieval_class_indices', None) or set()))
+            dhp = getattr(nodeparam, 'actualdelayedhitprob', None)
+            dhp = np.atleast_1d(np.asarray(dhp, dtype=float)) if dhp is not None and np.size(dhp) > 0 else None
 
-            hitclass = np.atleast_1d(hitclass)
-            missclass = np.atleast_1d(missclass)
-            actualhitprob = np.atleast_1d(actualhitprob)
-            actualmissprob = np.atleast_1d(actualmissprob)
-
-            # see _kb/03-api-layer.md for rationale
-            if hasattr(sn, 'nchains') and hasattr(sn, 'inchain') and hasattr(sn, 'refstat'):
-                actualdelayed = getattr(nodeparam, 'actualdelayedhitprob', None)
-                if actualdelayed is not None:
-                    actualdelayed = np.atleast_1d(actualdelayed)
-                class_refstat = {}
-                for c in range(sn.nchains):
-                    inchain = sn.inchain[c] if sn.inchain is not None else []
-                    refstat = int(sn.refstat[c]) if sn.refstat is not None else 0
-                    for rr in list(np.atleast_1d(inchain)):
-                        class_refstat[int(rr)] = refstat
-
-                # Note: hitclass/missclass contain 0-indexed class indices.
-                # `-1` means "no class"; class `0` is valid.
+            # Find the chain and reference station for this cache
+            for c in range(sn.nchains):
+                inchain = np.atleast_1d(sn.inchain[c]).astype(int).ravel()
+                refstat = int(sn.refstat[c])
+                totalTput = float(np.sum(TN[refstat, inchain]))
+                # Set throughput for hit/miss classes (0-based: -1 means none)
                 for origClass in range(len(hitclass)):
+                    if origClass in retr_cls or origClass not in inchain:
+                        continue
                     hc = int(hitclass[origClass])
                     mc = int(missclass[origClass])
-                    refstat = class_refstat.get(origClass, 0)
-                    arvTput = TN[refstat, origClass] if refstat < TN.shape[0] else 0.0
-                    # see _kb/03-api-layer.md for rationale
-                    if hc >= 0 and hc < R and not np.isnan(actualhitprob[origClass]):
-                        # Delayed hits (retrieval system) depart as the hit class
-                        dh = 0.0
-                        if (actualdelayed is not None and origClass < len(actualdelayed)
-                                and not np.isnan(actualdelayed[origClass])):
-                            dh = float(actualdelayed[origClass])
-                        TN_stateful[sf, hc] += arvTput * (actualhitprob[origClass] + dh)
-                    if mc >= 0 and mc < R and not np.isnan(actualmissprob[origClass]):
-                        TN_stateful[sf, mc] += arvTput * actualmissprob[origClass]
-        elif ist >= 0 and ist < TN.shape[0]:
-            # This stateful node is a station - use station throughput
-            TN_stateful[sf, :] = TN[ist, :]
+                    if 0 <= hc < R and origClass < len(actualhitprob) and np.isfinite(actualhitprob[origClass]):
+                        ph = actualhitprob[origClass]
+                        if dhp is not None and origClass < len(dhp) and np.isfinite(dhp[origClass]):
+                            ph = ph + dhp[origClass]
+                        TN_stateful[sf, hc] = totalTput * ph
+                    if 0 <= mc < R and origClass < len(actualmissprob) and np.isfinite(actualmissprob[origClass]):
+                        TN_stateful[sf, mc] = totalTput * actualmissprob[origClass]
+            # A fetch leaves the Cache at the rate it returns to it, so each retrieval class's (Cache, class) flow is an
+            # UNKNOWN of the flow balance below, fed by whatever routes it back (fetch stations, or a Router between).
+            # The open analyzers book the fetch flow to the READ class, which rt does not route from the Cache; they
+            # supply the fetch stations' ArvR themselves (solver_{mva,nc}_retrieval_analyzer).
+            ucache.extend(sf * R + rc for rc in sorted(retr_cls) if 0 <= rc < R)
 
     # Materialize rt as dense numpy array once for vectorized operations
     rt_arr = np.asarray(sn.rt)
@@ -380,16 +370,19 @@ def sn_get_arvr_from_tput(sn: NetworkStruct, TN: np.ndarray,
     # x_u = x_k*P_ku + x_u*P_uu exactly: a sweep in node order left a Router fed by a later-declared Router at zero.
     unk = [sf for sf in range(n_stateful)
            if sn.nodeToStation[stateful_nodes[sf]] < 0 and sn.nodetype[stateful_nodes[sf]] != NodeType.CACHE]
-    if unk:
-        ucols = np.array([sf * R + k for sf in unk for k in range(R)], dtype=int)
+    if unk or ucache:
+        ucols = np.array([sf * R + k for sf in unk for k in range(R)] + ucache, dtype=int)
         is_u = np.zeros(n_stateful * R, dtype=bool)
         is_u[ucols] = True
         kcols = np.where(~is_u)[0]
-        TN_flat = TN_stateful.reshape(-1)
-        b = TN_flat[kcols] @ rt_arr[np.ix_(kcols, ucols)]
-        A = np.eye(len(ucols)) - rt_arr[np.ix_(ucols, ucols)]
+        TN_flat = TN_stateful.reshape(-1).copy()
+        # a Cache's read-class rows may carry NaN (state-dependent hit/miss switch); they are not flows of rt here
+        rt_solve = np.nan_to_num(rt_arr, nan=0.0)
+        b = TN_flat[kcols] @ rt_solve[np.ix_(kcols, ucols)]
+        A = np.eye(len(ucols)) - rt_solve[np.ix_(ucols, ucols)]
         xu = np.linalg.solve(A.T, b)
-        TN_stateful[unk, :] = xu.reshape(len(unk), R)
+        TN_flat[ucols] = xu
+        TN_stateful = TN_flat.reshape(n_stateful, R)
 
     # Compute arrival rates using stateful node throughputs and rt matrix
     # Vectorized: AN[ist, :] = TN_flat @ rt_block
@@ -431,13 +424,75 @@ def sn_get_arvr_from_tput(sn: NetworkStruct, TN: np.ndarray,
     return AN
 
 
+def sn_arvr_state_dependent_balance(sn: NetworkStruct, AN: np.ndarray, TN: np.ndarray,
+                                    WN: Optional[np.ndarray] = None):
+    """Arrival rates at stations fed by a JSQ or SQ(d) dispatcher, from flow balance.
+
+    sn_get_arvr_from_tput reads the routing matrix, which for a state-dependent
+    dispatcher holds only the static RAND split: under JSQ it reported ArvR
+    0.5/0.5 at two stations whose throughputs were 0.57/0.42. At a station a
+    job leaves only by completing service (no finite buffer, no impatience, no
+    retrial) arrivals and departures balance in steady state, so ArvR = Tput
+    there whatever the routing. Residence times derived from the same static
+    visit ratios are rescaled by Tput over the STATIC arrival rate, recomputed
+    here from TN: the AN passed in may be measured (JMT, LDES, SSA), and scaling
+    by Tput/measured ArvR (~1) left WN at the static visit ratio. Other stations
+    are left as computed: their losses are not visible here.
+
+    Returns:
+        (AN, WN) with the corrected entries; WN is None when none was given.
+    """
+    routing = getattr(sn, 'routing', None)
+    rtnodes = getattr(sn, 'rtnodes', None)
+    if routing is None or rtnodes is None or AN is None or TN is None:
+        return AN, WN
+    routing = np.asarray(routing)
+    rtnodes = np.asarray(rtnodes, dtype=float)
+    I, K = int(sn.nnodes), int(sn.nclasses)
+    dyn = {4, 6}  # RoutingStrategy.JSQ, RoutingStrategy.SQ
+    fed = set()
+    for ind in range(min(I, routing.shape[0])):
+        for r in range(min(K, routing.shape[1])):
+            val = routing[ind, r]
+            if int(getattr(val, 'value', val)) not in dyn:
+                continue
+            for jnd in range(I):
+                for s in range(K):
+                    if rtnodes[ind * K + r, jnd * K + s] > 0 and sn.isstation[jnd]:
+                        fed.add((int(sn.nodeToStation[jnd]), s))
+    if not fed:
+        return AN, WN
+    AN = np.array(AN, dtype=float, copy=True)
+    WN = None if WN is None else np.array(WN, dtype=float, copy=True)
+    cap = np.asarray(getattr(sn, 'cap', np.full(int(sn.nstations), np.inf)), dtype=float).ravel()
+    classcap = getattr(sn, 'classcap', None)
+    imp = getattr(sn, 'impatienceClass', None)
+    rproc = getattr(sn, 'retrialProc', None)
+    ANstatic = None if WN is None else sn_get_arvr_from_tput(sn, TN, TN)
+    for (ist, s) in fed:
+        if ist >= AN.shape[0] or s >= AN.shape[1]:
+            continue
+        if ist < cap.size and np.isfinite(cap[ist]):
+            continue
+        if classcap is not None and np.isfinite(np.asarray(classcap, dtype=float)[ist, s]):
+            continue
+        if imp is not None and np.size(imp) > 0 and np.asarray(imp)[ist, s] != 0:
+            continue
+        if rproc is not None and ist < len(rproc) and rproc[ist][s] is not None:
+            continue
+        AN[ist, s] = TN[ist, s]
+        if ANstatic is not None and ANstatic[ist, s] > 0:
+            WN[ist, s] = WN[ist, s] * TN[ist, s] / ANstatic[ist, s]
+    return AN, WN
+
+
 def sn_get_node_arvr_from_tput(sn: NetworkStruct, TN: np.ndarray,
                                 TH: Optional[np.ndarray] = None,
                                 AN: Optional[np.ndarray] = None) -> np.ndarray:
     """
     Compute node arrival rates from station throughputs.
 
-    This function handles:
+    Handles:
     - Station nodes: Uses station arrival rates directly
     - Cache nodes: Only requesting classes arrive (not hit/miss classes)
     - Non-station nodes (ClassSwitch, Sink): Uses nodevisits-based computation
@@ -459,301 +514,122 @@ def sn_get_node_arvr_from_tput(sn: NetworkStruct, TN: np.ndarray,
     C = sn.nchains
     R = sn.nclasses
 
-    if AN is None:
-        AN = sn_get_arvr_from_tput(sn, TN, TH)
-
     ANn = np.zeros((I, R))
 
-    # see _kb/03-api-layer.md for rationale
-    if TN is None or TN.size == 0:
+    if TN is None or np.size(TN) == 0:
         return ANn
 
-    # First, copy station arrival rates to station nodes
+    TN = np.atleast_2d(np.asarray(TN, dtype=float))
+
+    if AN is None:
+        AN = sn_get_arvr_from_tput(sn, TN, TH)
+    AN = np.atleast_2d(np.asarray(AN, dtype=float))
+
+    # Station nodes take the station arrival rates
     for ist in range(M):
-        ind = sn.stationToNode[ist]
-        if ind >= 0 and ind < I:
+        ind = int(sn.stationToNode[ist])
+        if 0 <= ind < I:
             ANn[ind, :] = AN[ist, :]
 
-    # Process non-station nodes
-    for ind in range(I):
-        if sn.nodetype is None or ind >= len(sn.nodetype):
-            continue
-
-        node_type = sn.nodetype[ind]
-
-        # Skip Source nodes
-        if node_type == NodeType.SOURCE:
-            continue
-
-        for c in range(C):
-            if c not in sn.inchain:
+    with np.errstate(divide='ignore', invalid='ignore'):
+        for ind in range(I):
+            node_type = sn.nodetype[ind]
+            if node_type == NodeType.SOURCE:
                 continue
-
-            inchain = sn.inchain[c].flatten().astype(int)
-            refstat_idx = int(sn.refstat[c]) if c < len(sn.refstat) else 0
-
-            for r in inchain:
-                if r >= R:
+            for c in range(C):
+                if c not in sn.inchain:
                     continue
-
-                if node_type == NodeType.CACHE:
-                    # For cache nodes, only the requesting class arrives
-                    # Hit/miss classes don't arrive - they leave
-                    hitclass = []
-                    missclass = []
-
-                    # Get hit/miss classes from nodeparam
-                    if sn.nodeparam is not None and ind in sn.nodeparam:
-                        node_param = sn.nodeparam[ind]
-                        if hasattr(node_param, 'hitclass'):
-                            hitclass = np.atleast_1d(node_param.hitclass).flatten()
-                        if hasattr(node_param, 'missclass'):
-                            missclass = np.atleast_1d(node_param.missclass).flatten()
-
-                    # Check if this class is a hit or miss class
-                    is_hit_or_miss = (r in hitclass) or (r in missclass)
-
-                    if not is_hit_or_miss:
-                        # see _kb/03-api-layer.md for rationale
-                        if c in sn.nodevisits:
-                            nodevisits_c = sn.nodevisits[c]
-
-                            # Get reference node index (node corresponding to refstat)
-                            refnode_idx = int(sn.stationToNode[refstat_idx]) if refstat_idx < len(sn.stationToNode) else refstat_idx
-
-                            if ind < nodevisits_c.shape[0] and r < nodevisits_c.shape[1]:
-                                nodevisit_val = nodevisits_c[ind, r]
-
-                                # Sum of nodevisits at refnode for all classes in chain
-                                sum_nodevisits_refnode = 0.0
-                                if refnode_idx < nodevisits_c.shape[0]:
-                                    for rc in inchain:
-                                        if rc < nodevisits_c.shape[1]:
-                                            sum_nodevisits_refnode += nodevisits_c[refnode_idx, rc]
-
-                                # Total throughput at refstat for all classes in chain
-                                total_tput_refstat = 0.0
-                                if refstat_idx < TN.shape[0]:
-                                    for rc in inchain:
-                                        if rc < TN.shape[1]:
-                                            val = TN[refstat_idx, rc]
-                                            if not np.isnan(val):
-                                                total_tput_refstat += val
-
-                                if sum_nodevisits_refnode > 0 and total_tput_refstat > 0:
-                                    ANn[ind, r] = (nodevisit_val / sum_nodevisits_refnode) * total_tput_refstat
-                                elif nodevisit_val > 0:
-                                    # Fallback: if refstat has no throughput, try to get from any station
-                                    # But skip stations with very high rates (1e6+) which are instant-service
-                                    for ist in range(M):
-                                        if r < TN.shape[1]:
-                                            val = TN[ist, r]
-                                            if val > 0 and not np.isnan(val) and val < 1e6:
-                                                ANn[ind, r] = val
-                                                break
-                    # Hit/miss classes have 0 arrival rate at cache (they only depart)
-
-                elif node_type == NodeType.CLASSSWITCH:
-                    # see _kb/03-api-layer.md for rationale
-                    for cache_ind in range(I):
-                        if cache_ind >= len(sn.nodetype):
-                            continue
-                        if sn.nodetype[cache_ind] != NodeType.CACHE:
-                            continue
-                        if sn.nodeparam is None or cache_ind not in sn.nodeparam:
-                            continue
-
-                        cache_param = sn.nodeparam[cache_ind]
-                        hitclass = np.atleast_1d(cache_param.hitclass).flatten() if hasattr(cache_param, 'hitclass') else []
-                        missclass = np.atleast_1d(cache_param.missclass).flatten() if hasattr(cache_param, 'missclass') else []
-                        actual_hit_prob = np.atleast_1d(cache_param.actualhitprob).flatten() if hasattr(cache_param, 'actualhitprob') and cache_param.actualhitprob is not None else None
-                        actual_miss_prob = np.atleast_1d(cache_param.actualmissprob).flatten() if hasattr(cache_param, 'actualmissprob') and cache_param.actualmissprob is not None else None
-
-                        # Check if r is a hit or miss class for this cache
-                        for orig_class in range(len(hitclass)):
-                            if actual_hit_prob is None or orig_class >= len(actual_hit_prob):
-                                continue
-
-                            # Get throughput of requesting class
-                            req_tput = 0.0
-                            for ist in range(M):
-                                if orig_class < TN.shape[1]:
-                                    val = TN[ist, orig_class]
-                                    if val > 0 and not np.isnan(val):
-                                        req_tput = val
-                                        break
-
-                            if req_tput > 0:
-                                if hitclass[orig_class] == r and not np.isnan(actual_hit_prob[orig_class]):
-                                    # r is a hit class - arrival rate at ClassSwitch = hit throughput
-                                    ANn[ind, r] = req_tput * actual_hit_prob[orig_class]
-                                elif orig_class < len(missclass) and missclass[orig_class] == r:
-                                    # r is a miss class - arrival rate at ClassSwitch = miss throughput
-                                    miss_prob = actual_miss_prob[orig_class] if actual_miss_prob is not None and orig_class < len(actual_miss_prob) else (1 - actual_hit_prob[orig_class])
-                                    if not np.isnan(miss_prob):
-                                        ANn[ind, r] = req_tput * miss_prob
-
-                    # see _kb/03-api-layer.md for rationale
-                    if ANn[ind, r] == 0.0 and sn.nodevisits is not None and c in sn.nodevisits:
-                        nodevisits_c = sn.nodevisits[c]
-                        if ind < nodevisits_c.shape[0] and r < nodevisits_c.shape[1]:
-                            nodevisit_val = nodevisits_c[ind, r]
-                            refnode_idx = int(sn.stationToNode[refstat_idx]) if refstat_idx < len(sn.stationToNode) else refstat_idx
-                            nodevisit_sum = 0.0
-                            for s in inchain:
-                                if refnode_idx < nodevisits_c.shape[0] and s < nodevisits_c.shape[1]:
-                                    nodevisit_sum += nodevisits_c[refnode_idx, s]
-                            tput_sum = 0.0
-                            for s in inchain:
-                                if refstat_idx < TN.shape[0] and s < TN.shape[1]:
-                                    tput_sum += TN[refstat_idx, s]
-                            if nodevisit_sum > 0:
-                                ANn[ind, r] = (nodevisit_val / nodevisit_sum) * tput_sum
-
-                elif node_type == NodeType.SINK:
-                    # see _kb/03-api-layer.md for rationale
-                    is_hit_miss_class = False
-                    for cache_ind in range(I):
-                        if cache_ind >= len(sn.nodetype):
-                            continue
-                        if sn.nodetype[cache_ind] != NodeType.CACHE:
-                            continue
-                        if sn.nodeparam is None or cache_ind not in sn.nodeparam:
-                            continue
-
-                        cache_param = sn.nodeparam[cache_ind]
-                        hitclass = np.atleast_1d(cache_param.hitclass).flatten() if hasattr(cache_param, 'hitclass') else []
-                        missclass = np.atleast_1d(cache_param.missclass).flatten() if hasattr(cache_param, 'missclass') else []
-                        actual_hit_prob = np.atleast_1d(cache_param.actualhitprob).flatten() if hasattr(cache_param, 'actualhitprob') and cache_param.actualhitprob is not None else None
-                        actual_miss_prob = np.atleast_1d(cache_param.actualmissprob).flatten() if hasattr(cache_param, 'actualmissprob') and cache_param.actualmissprob is not None else None
-
-                        for orig_class in range(len(hitclass)):
-                            if actual_hit_prob is None or orig_class >= len(actual_hit_prob):
-                                continue
-
-                            # Get throughput of requesting class
-                            req_tput = 0.0
-                            for ist in range(M):
-                                if orig_class < TN.shape[1]:
-                                    val = TN[ist, orig_class]
-                                    if val > 0 and not np.isnan(val):
-                                        req_tput = val
-                                        break
-
-                            if req_tput > 0:
-                                if hitclass[orig_class] == r:
-                                    # r is a hit class - arrival rate at Sink = hit throughput
-                                    ANn[ind, r] = req_tput * actual_hit_prob[orig_class]
-                                    is_hit_miss_class = True
-                                    break
-                                elif orig_class < len(missclass) and missclass[orig_class] == r:
-                                    # r is a miss class - arrival rate at Sink = miss throughput
-                                    miss_prob = actual_miss_prob[orig_class] if actual_miss_prob is not None and orig_class < len(actual_miss_prob) else (1 - actual_hit_prob[orig_class])
-                                    ANn[ind, r] = req_tput * miss_prob
-                                    is_hit_miss_class = True
-                                    break
-                        if is_hit_miss_class:
-                            break
-
-                    # If not a hit/miss class, use nodevisits-based computation
-                    if not is_hit_miss_class:
-                        if c in sn.nodevisits:
-                            nodevisits_c = sn.nodevisits[c]
-                            if ind < nodevisits_c.shape[0] and r < nodevisits_c.shape[1]:
-                                nodevisit_val = nodevisits_c[ind, r]
-                                refnode_idx = int(sn.stationToNode[refstat_idx]) if refstat_idx < len(sn.stationToNode) else refstat_idx
-                                nodevisit_sum = 0.0
-                                for s in inchain:
-                                    if refnode_idx < nodevisits_c.shape[0] and s < nodevisits_c.shape[1]:
-                                        nodevisit_sum += nodevisits_c[refnode_idx, s]
-                                tput_sum = 0.0
-                                for s in inchain:
-                                    if refstat_idx < TN.shape[0] and s < TN.shape[1]:
-                                        tput_sum += TN[refstat_idx, s]
-                                if nodevisit_sum > 0:
-                                    ANn[ind, r] = (nodevisit_val / nodevisit_sum) * tput_sum
-
-                else:
-                    # For other non-station nodes
-                    # Check if this node has a station mapping
-                    node_to_station = sn.nodeToStation[ind] if ind < len(sn.nodeToStation) else -1
-
-                    if node_to_station < 0 or np.isnan(node_to_station):
-                        # see _kb/03-api-layer.md for rationale
-                        is_cache_hit_miss = False
-                        for cache_ind in range(I):
-                            if cache_ind >= len(sn.nodetype):
-                                continue
-                            if sn.nodetype[cache_ind] != NodeType.CACHE:
-                                continue
-                            if sn.nodeparam is None or cache_ind not in sn.nodeparam:
-                                continue
-
-                            cache_param = sn.nodeparam[cache_ind]
-                            hitclass = np.atleast_1d(cache_param.hitclass).flatten() if hasattr(cache_param, 'hitclass') else []
-                            missclass = np.atleast_1d(cache_param.missclass).flatten() if hasattr(cache_param, 'missclass') else []
-                            actual_hit_prob = np.atleast_1d(cache_param.actualhitprob).flatten() if hasattr(cache_param, 'actualhitprob') and cache_param.actualhitprob is not None else None
-                            actual_miss_prob = np.atleast_1d(cache_param.actualmissprob).flatten() if hasattr(cache_param, 'actualmissprob') and cache_param.actualmissprob is not None else None
-
-                            if actual_hit_prob is None:
-                                continue
-
-                            for orig_class in range(len(hitclass)):
-                                if orig_class >= len(actual_hit_prob):
-                                    continue
-
-                                # Get throughput of requesting class
-                                req_tput = 0.0
-                                for ist_s in range(M):
-                                    if orig_class < TN.shape[1]:
-                                        val = TN[ist_s, orig_class]
-                                        if val > 0 and not np.isnan(val):
-                                            req_tput = val
-                                            break
-
-                                if req_tput > 0:
-                                    if hitclass[orig_class] == r:
-                                        ANn[ind, r] = req_tput * actual_hit_prob[orig_class]
-                                        is_cache_hit_miss = True
-                                        break
-                                    elif orig_class < len(missclass) and missclass[orig_class] == r:
-                                        miss_prob = actual_miss_prob[orig_class] if actual_miss_prob is not None and orig_class < len(actual_miss_prob) else (1 - actual_hit_prob[orig_class])
-                                        ANn[ind, r] = req_tput * miss_prob
-                                        is_cache_hit_miss = True
-                                        break
-                            if is_cache_hit_miss:
-                                break
-
-                        # If not a cache hit/miss class, use nodevisits-based computation
-                        if not is_cache_hit_miss:
-                            if c in sn.nodevisits:
-                                nodevisits_c = sn.nodevisits[c]
-
-                                if ind < nodevisits_c.shape[0] and r < nodevisits_c.shape[1]:
-                                    nodevisit_val = nodevisits_c[ind, r]
-
-                                    # Get reference node index
-                                    refnode_idx = int(sn.stationToNode[refstat_idx]) if refstat_idx < len(sn.stationToNode) else refstat_idx
-
-                                    # Sum nodevisits at refnode for all classes in chain
-                                    nodevisit_sum = 0.0
-                                    for s in inchain:
-                                        if refnode_idx < nodevisits_c.shape[0] and s < nodevisits_c.shape[1]:
-                                            nodevisit_sum += nodevisits_c[refnode_idx, s]
-
-                                    # Sum throughput at refstat for all classes in chain
-                                    tput_sum = 0.0
-                                    for s in inchain:
-                                        if refstat_idx < TN.shape[0] and s < TN.shape[1]:
-                                            tput_sum += TN[refstat_idx, s]
-
-                                    if nodevisit_sum > 0:
-                                        ANn[ind, r] = (nodevisit_val / nodevisit_sum) * tput_sum
+                inchain = np.atleast_1d(sn.inchain[c]).astype(int).ravel()
+                refstat = int(sn.refstat[c])
+                visits_c = sn.visits[c] if c in sn.visits else None
+                nodevisits_c = sn.nodevisits[c] if c in sn.nodevisits else None
+                if visits_c is None or nodevisits_c is None:
+                    continue
+                refsf = int(sn.stationToStateful[refstat])
+                denom = float(np.sum(visits_c[refsf, inchain]))
+                totalTput = float(np.sum(TN[refstat, inchain]))
+                for r in inchain:
+                    if r >= R:
+                        continue
+                    if node_type == NodeType.CACHE:
+                        # For cache nodes, only the requesting class arrives;
+                        # hit/miss classes don't arrive - they leave
+                        hitclass = []
+                        missclass = []
+                        node_param = None
+                        if sn.nodeparam is not None:
+                            if isinstance(sn.nodeparam, dict):
+                                node_param = sn.nodeparam.get(ind, None)
+                            elif ind < len(sn.nodeparam):
+                                node_param = sn.nodeparam[ind]
+                        if node_param is not None:
+                            if getattr(node_param, 'hitclass', None) is not None:
+                                hitclass = np.atleast_1d(node_param.hitclass).ravel()
+                            if getattr(node_param, 'missclass', None) is not None:
+                                missclass = np.atleast_1d(node_param.missclass).ravel()
+                        if not ((r in hitclass) or (r in missclass)):
+                            ANn[ind, r] = (nodevisits_c[ind, r] / denom) * totalTput
+                    else:
+                        # For station nodes, the arrival rate is already set from AN;
+                        # only use nodevisits for non-station nodes (ClassSwitch, Sink, ...)
+                        if not (sn.nodeToStation[ind] >= 0):
+                            ANn[ind, r] = (nodevisits_c[ind, r] / denom) * totalTput
 
     # Replace NaN with 0
     ANn = np.nan_to_num(ANn, nan=0.0)
 
     return ANn
+
+
+def _cache_downstream_arvr(sn: NetworkStruct, ANn: np.ndarray, TNn: np.ndarray,
+                           TN: np.ndarray, TH: Optional[np.ndarray] = None):
+    """MATLAB NetworkSolver/getAvgNode.m post-pass, run after the two node getters.
+
+    A cache leaves its hit/miss routing as NaN until it is solved, so the node visits split the read
+    flow evenly; re-derive the arrivals at the non-station nodes a cache feeds (ClassSwitch, Sink, a
+    further Cache) from its solved hit/miss throughput along rtnodes, then the node throughputs from
+    those arrivals. A cache feeding a cache needs one pass per level, so iterate to the fixed point.
+    Returns (ANn, TNn)."""
+    I = sn.nnodes
+    R = sn.nclasses
+    rtn = np.asarray(sn.rtnodes)
+    for _ in range(I):
+        changed = False
+        for cacheInd in range(I):
+            if sn.nodetype[cacheInd] != NodeType.CACHE:
+                continue
+            cache_param = _sn_nodeparam(sn, cacheInd)
+            if cache_param is None:
+                continue
+            hitclass = np.atleast_1d(getattr(cache_param, 'hitclass', [])).astype(int).ravel()
+            missclass = np.atleast_1d(getattr(cache_param, 'missclass', [])).astype(int).ravel()
+            outs = np.unique(np.concatenate([hitclass[hitclass >= 0], missclass[missclass >= 0]]))
+            if outs.size == 0:
+                continue
+            for ind in range(I):
+                if ind == cacheInd or int(sn.nodeToStation[ind]) >= 0:
+                    continue
+                for s in range(R):
+                    p = rtn[cacheInd * R + outs, ind * R + s]
+                    fed = p > 0
+                    if np.any(fed):
+                        arv = float(TNn[cacheInd, outs[fed]] @ p[fed])
+                        if abs(ANn[ind, s] - arv) > GlobalConstants.FineTol * max(1.0, arv):
+                            ANn[ind, s] = arv
+                            changed = True
+        if not changed:
+            break
+        TNn = sn_get_node_tput_from_tput(sn, TN, TH, ANn)
+    # The station arrivals were derived from routing that still split each read evenly; with the
+    # node throughputs settled, re-derive them by flow balance into each station.
+    if any(sn.nodetype[i] == NodeType.CACHE for i in range(I)):
+        flow = np.nan_to_num(rtn, nan=0.0)
+        inflow = TNn.reshape(1, I * R) @ flow
+        for ist in range(sn.nstations):
+            ind = int(sn.stationToNode[ist])
+            if sn.nodetype[ind] != NodeType.SOURCE:
+                ANn[ind, :] = inflow[0, ind * R:(ind + 1) * R]
+    return ANn, TNn
 
 
 def sn_get_node_tput_from_tput(sn: NetworkStruct, TN: np.ndarray,
@@ -762,7 +638,7 @@ def sn_get_node_tput_from_tput(sn: NetworkStruct, TN: np.ndarray,
     """
     Compute node throughputs from station throughputs.
 
-    This function handles:
+    Handles:
     - Station nodes: Uses station throughputs directly
     - Cache nodes: Uses actual hit/miss probabilities if available
     - Non-station nodes: Uses routing matrix (rtnodes) for computation
@@ -784,286 +660,183 @@ def sn_get_node_tput_from_tput(sn: NetworkStruct, TN: np.ndarray,
     C = sn.nchains
     R = sn.nclasses
 
+    TNn = np.zeros((I, R))
+
+    if TN is None or np.size(TN) == 0:
+        return TNn
+
     TN = np.atleast_2d(np.asarray(TN, dtype=float))
 
     if ANn is None:
         ANn = sn_get_node_arvr_from_tput(sn, TN, TH)
+    has_ANn = ANn is not None and np.size(ANn) > 0
+    if has_ANn:
+        ANn = np.atleast_2d(np.asarray(ANn, dtype=float))
 
-    TNn = np.zeros((I, R))
+    def _nodeparam(ind):
+        if sn.nodeparam is None:
+            return None
+        if isinstance(sn.nodeparam, dict):
+            return sn.nodeparam.get(ind, None)
+        return sn.nodeparam[ind] if ind < len(sn.nodeparam) else None
 
-    # Check if we have valid throughput data
-    if TH is None or TN is None or TN.size == 0:
-        return TNn
+    def _prob_vec(node_param, name):
+        v = getattr(node_param, name, None)
+        if v is None or np.size(v) == 0:
+            return None
+        return np.atleast_1d(np.asarray(v, dtype=float)).ravel()
 
-    # First pass: Process Cache nodes with actual hit/miss probabilities
-    for ind in range(I):
-        if sn.nodetype is None or ind >= len(sn.nodetype):
-            continue
-
-        node_type = sn.nodetype[ind]
-
-        if node_type == NodeType.CACHE:
-            # Get hit/miss class indices from nodeparam
-            hitclass = np.array([])
-            missclass = np.array([])
-            actual_hit_prob = None
-            actual_miss_prob = None
-            actual_delayed_hit_prob = None
-
-            if sn.nodeparam is not None and ind in sn.nodeparam:
-                node_param = sn.nodeparam[ind]
-                if hasattr(node_param, 'hitclass'):
-                    hitclass = np.atleast_1d(node_param.hitclass).flatten()
-                if hasattr(node_param, 'missclass'):
-                    missclass = np.atleast_1d(node_param.missclass).flatten()
-                if hasattr(node_param, 'actualhitprob') and node_param.actualhitprob is not None:
-                    actual_hit_prob = np.atleast_1d(node_param.actualhitprob).flatten()
-                if hasattr(node_param, 'actualmissprob') and node_param.actualmissprob is not None:
-                    actual_miss_prob = np.atleast_1d(node_param.actualmissprob).flatten()
-                if hasattr(node_param, 'actualdelayedhitprob') and node_param.actualdelayedhitprob is not None:
-                    actual_delayed_hit_prob = np.atleast_1d(node_param.actualdelayedhitprob).flatten()
-                else:
-                    actual_delayed_hit_prob = None
-
-            # see _kb/03-api-layer.md for rationale
-
-            # First, get the station index for this cache node to check if TN already has
-            # hit/miss class throughputs (e.g., from SSA which computes them directly)
-            cache_ist = int(sn.nodeToStation[ind]) if hasattr(sn, 'nodeToStation') and sn.nodeToStation is not None and ind < len(sn.nodeToStation) else -1
-
-            for orig_class in range(len(hitclass)):
-                h = int(hitclass[orig_class])
-                m = int(missclass[orig_class])
-
-                if h >= 0 and m >= 0:
-                    # Check if TN already has hit/miss class throughputs at this cache station
-                    # This happens when SSA computes them directly during simulation
-                    if cache_ist >= 0 and cache_ist < TN.shape[0]:
-                        t_hit_existing = TN[cache_ist, h] if h < TN.shape[1] else 0.0
-                        t_miss_existing = TN[cache_ist, m] if m < TN.shape[1] else 0.0
-
-                        if t_hit_existing > 0 or t_miss_existing > 0:
-                            # Use existing hit/miss throughputs from TN directly
-                            if h < R:
-                                TNn[ind, h] = t_hit_existing
-                            if m < R:
-                                TNn[ind, m] = t_miss_existing
-                            continue  # Skip recomputing for this orig_class
-
-                    # see _kb/03-api-layer.md for rationale
-                    refstat_idx = 0
-                    if orig_class < C and orig_class in sn.inchain:
-                        inchain_orig = sn.inchain[orig_class].flatten().astype(int)
-                        if orig_class < len(sn.refstat):
-                            refstat_idx = int(sn.refstat[orig_class])
-
-                    # Get throughput of the requesting class at refstat
-                    req_tput = 0.0
-                    if refstat_idx < TN.shape[0] and orig_class < TN.shape[1]:
-                        val = TN[refstat_idx, orig_class]
-                        if not np.isnan(val):
-                            req_tput = val
-
-                    # If no throughput at refstat, try to find it from any station
-                    # Skip stations with very high rates (1e6+) which are instant-service
-                    if req_tput == 0:
-                        for ist in range(TN.shape[0]):
-                            if orig_class < TN.shape[1]:
-                                val = TN[ist, orig_class]
-                                if val > 0 and not np.isnan(val) and val < 1e6:
-                                    req_tput = val
-                                    break
-
-                    if req_tput > 0 and actual_hit_prob is not None and orig_class < len(actual_hit_prob):
-                        # see _kb/03-api-layer.md for rationale
-                        if h < R and not np.isnan(actual_hit_prob[orig_class]):
-                            # true hit + delayed hit; delayed is zero/absent for
-                            # plain caches
-                            dh = 0.0
-                            if (actual_delayed_hit_prob is not None
-                                    and orig_class < len(actual_delayed_hit_prob)
-                                    and not np.isnan(actual_delayed_hit_prob[orig_class])):
-                                dh = actual_delayed_hit_prob[orig_class]
-                            TNn[ind, h] += req_tput * (actual_hit_prob[orig_class] + dh)
-                        # Accumulate miss class throughput at cache
-                        if m < R:
-                            miss_prob = actual_miss_prob[orig_class] if actual_miss_prob is not None and orig_class < len(actual_miss_prob) else (1 - actual_hit_prob[orig_class])
-                            if not np.isnan(miss_prob):
-                                TNn[ind, m] += req_tput * miss_prob
-
-    # Second pass: Copy station throughputs directly to station nodes
-    # Skip Cache nodes - their throughputs were computed in the first pass
-    for ist in range(M):
-        ind = sn.stationToNode[ist]
-        if ind >= 0 and ind < I:
-            # Don't overwrite Cache node throughputs - they have special handling
-            if sn.nodetype is not None and ind < len(sn.nodetype) and sn.nodetype[ind] == NodeType.CACHE:
+    # First pass: Cache nodes, from the actual hit/miss ratios when available
+    with np.errstate(divide='ignore', invalid='ignore'):
+        for ind in range(I):
+            if sn.nodetype[ind] != NodeType.CACHE:
                 continue
-            TNn[ind, :] = TN[ist, :]
-
-    # Third pass: Compute throughputs for non-station nodes using routing matrix
-    for ind in range(I):
-        if sn.nodetype is None or ind >= len(sn.nodetype):
-            continue
-
-        node_type = sn.nodetype[ind]
-
-        # Skip Source, Sink, Join nodes and station nodes
-        if node_type in [NodeType.SOURCE, NodeType.SINK, NodeType.JOIN]:
-            continue
-
-        # Check if this is a station node
-        node_to_station = sn.nodeToStation[ind] if ind < len(sn.nodeToStation) else -1
-        if node_to_station >= 0 and not np.isnan(node_to_station):
-            continue  # Already handled above
-
-        for c in range(C):
-            if c not in sn.inchain:
+            node_param = _nodeparam(ind)
+            if node_param is None:
                 continue
-
-            inchain = sn.inchain[c].flatten().astype(int)
-
-            for r in inchain:
-                if r >= R:
-                    continue
-
-                # Check if there are any visits for this class at any stateful node
-                # (skip this check for ClassSwitch nodes which need to process hit/miss classes)
-                if node_type != NodeType.CLASSSWITCH:
-                    if c not in sn.visits:
-                        continue
-
-                    visits_c = sn.visits[c]
-                    any_stateful = np.any(visits_c[:, r] > 0) if r < visits_c.shape[1] else False
-
-                    if not any_stateful:
-                        continue
-
-                # For Cache nodes, compute throughput from arrival rate and routing
-                # BUT skip if actual hit/miss probs were already used in the first pass
-                if node_type == NodeType.CACHE:
-                    # Check if first pass already handled this cache
-                    has_actual_probs = False
-                    if sn.nodeparam is not None and ind in sn.nodeparam:
-                        node_param = sn.nodeparam[ind]
-                        if hasattr(node_param, 'actualhitprob') and node_param.actualhitprob is not None:
-                            actual_probs = np.atleast_1d(node_param.actualhitprob).flatten()
-                            has_actual_probs = np.any(actual_probs > 0)
-
-                    if has_actual_probs:
-                        continue  # Skip - already computed with actual probs in first pass
-
-                    for s in inchain:
-                        if s >= R:
-                            continue
-                        for jnd in range(I):
-                            if ind != jnd:
-                                # Use rtnodes for routing probability
-                                if sn.rtnodes is not None and sn.rtnodes.size > 0:
-                                    from_idx = ind * R + r
-                                    to_idx = jnd * R + s
-                                    if from_idx < sn.rtnodes.shape[0] and to_idx < sn.rtnodes.shape[1]:
-                                        TNn[ind, s] += ANn[ind, r] * sn.rtnodes[from_idx, to_idx]
-                elif node_type == NodeType.CLASSSWITCH:
-                    # Detect whether this ClassSwitch immediately follows a Cache.
-                    _cs_after_cache = False
-                    if sn.connmatrix is not None:
-                        _cm = np.asarray(sn.connmatrix)
-                        for _cn in range(I):
-                            if (_cn < len(sn.nodetype) and sn.nodetype[_cn] == NodeType.CACHE
-                                    and _cn < _cm.shape[0] and ind < _cm.shape[1]
-                                    and _cm[_cn, ind] > 0):
-                                _cs_after_cache = True
-                                break
-                    if not _cs_after_cache:
-                        # see _kb/03-api-layer.md for rationale
-                        for s in inchain:
-                            if s >= R:
-                                continue
-                            for jnd in range(I):
-                                if sn.rtnodes is not None and sn.rtnodes.size > 0:
-                                    from_idx = ind * R + r
-                                    to_idx = jnd * R + s
-                                    if from_idx < sn.rtnodes.shape[0] and to_idx < sn.rtnodes.shape[1]:
-                                        TNn[ind, s] += ANn[ind, r] * sn.rtnodes[from_idx, to_idx]
-                        continue
-                    # see _kb/03-api-layer.md for rationale
-                    for cache_ind in range(I):
-                        if cache_ind >= len(sn.nodetype):
-                            continue
-                        if sn.nodetype[cache_ind] != NodeType.CACHE:
-                            continue
-                        if sn.nodeparam is None or cache_ind not in sn.nodeparam:
-                            continue
-
-                        cache_param = sn.nodeparam[cache_ind]
-                        hitclass = np.atleast_1d(cache_param.hitclass).flatten() if hasattr(cache_param, 'hitclass') else []
-                        missclass = np.atleast_1d(cache_param.missclass).flatten() if hasattr(cache_param, 'missclass') else []
-
-                        # Find the requesting class that has r as its hit or miss class
-                        for orig_class in range(len(hitclass)):
-                            if orig_class < len(hitclass) and hitclass[orig_class] == r:
-                                # see _kb/03-api-layer.md for rationale
-                                req_tput = 0.0
-                                for ist in range(M):
-                                    if orig_class < TN.shape[1]:
-                                        val = TN[ist, orig_class]
-                                        if val > 0 and not np.isnan(val):
-                                            req_tput = val
-                                            break
-                                if req_tput > 0 and orig_class < R:
-                                    TNn[ind, orig_class] = req_tput
-                            elif orig_class < len(missclass) and missclass[orig_class] == r:
-                                # r is a miss class - output class is orig_class
-                                req_tput = 0.0
-                                for ist in range(M):
-                                    if orig_class < TN.shape[1]:
-                                        val = TN[ist, orig_class]
-                                        if val > 0 and not np.isnan(val):
-                                            req_tput = val
-                                            break
-                                if req_tput > 0 and orig_class < R:
-                                    TNn[ind, orig_class] = req_tput
-                else:
-                    # For other non-station nodes (Router, etc.)
-                    for s in inchain:
-                        if s >= R:
-                            continue
-                        for jnd in range(I):
-                            # Use rtnodes for routing probability
-                            if sn.rtnodes is not None and sn.rtnodes.size > 0:
-                                from_idx = ind * R + r
-                                to_idx = jnd * R + s
-                                if from_idx < sn.rtnodes.shape[0] and to_idx < sn.rtnodes.shape[1]:
-                                    TNn[ind, s] += ANn[ind, r] * sn.rtnodes[from_idx, to_idx]
-
-    # Handle Join nodes
-    for ind in range(I):
-        if sn.nodetype is None or ind >= len(sn.nodetype):
-            continue
-
-        node_type = sn.nodetype[ind]
-
-        if node_type == NodeType.JOIN:
+            hitclass = np.atleast_1d(getattr(node_param, 'hitclass', [])).astype(int).ravel()
+            missclass = np.atleast_1d(getattr(node_param, 'missclass', [])).astype(int).ravel()
+            actual_hit_prob = _prob_vec(node_param, 'actualhitprob')
+            actual_miss_prob = _prob_vec(node_param, 'actualmissprob')
+            actual_delayed_hit_prob = _prob_vec(node_param, 'actualdelayedhitprob')
             for c in range(C):
                 if c not in sn.inchain:
                     continue
-
-                inchain = sn.inchain[c].flatten().astype(int)
-
+                inchain = np.atleast_1d(sn.inchain[c]).astype(int).ravel()
+                refstat = int(sn.refstat[c])
+                totalTput = float(np.sum(TN[refstat, inchain]))
                 for r in inchain:
                     if r >= R:
                         continue
+                    if actual_hit_prob is not None:
+                        # Use actual hit/miss probabilities from solver result.
+                        # Delayed hits (retrieval system) depart as the hit class,
+                        # so the hit-class throughput is (hit + delayed hit) * arrivals.
+                        if actual_delayed_hit_prob is None:
+                            actual_delayed_hit_prob = np.zeros_like(actual_hit_prob)
+                        for origClass in range(len(hitclass)):
+                            if has_ANn:
+                                arvTput = ANn[ind, origClass]
+                            elif origClass in inchain:
+                                arvTput = TN[refstat, origClass]
+                            else:
+                                arvTput = 0.0  # read class outside this chain
+                            if (hitclass[origClass] == r and origClass < len(actual_hit_prob)
+                                    and not np.isnan(actual_hit_prob[origClass])):
+                                dh = 0.0
+                                if (origClass < len(actual_delayed_hit_prob)
+                                        and not np.isnan(actual_delayed_hit_prob[origClass])):
+                                    dh = actual_delayed_hit_prob[origClass]
+                                TNn[ind, r] += arvTput * (actual_hit_prob[origClass] + dh)
+                            elif (actual_miss_prob is not None and missclass[origClass] == r
+                                    and origClass < len(actual_miss_prob)
+                                    and not np.isnan(actual_miss_prob[origClass])):
+                                TNn[ind, r] += arvTput * actual_miss_prob[origClass]
+                    else:
+                        # Fallback to nodevisits-based calculation
+                        if (r in hitclass) or (r in missclass):
+                            refsf = int(sn.stationToStateful[refstat])
+                            denom = float(np.sum(sn.visits[c][refsf, inchain]))
+                            TNn[ind, r] = (sn.nodevisits[c][ind, r] / denom) * totalTput
 
-                    for s in inchain:
-                        if s >= R:
+    # Copy station throughputs directly to station nodes
+    for ist in range(M):
+        ind = int(sn.stationToNode[ist])
+        if 0 <= ind < I:
+            TNn[ind, :] = TN[ist, :]
+
+    rtnodes = np.asarray(sn.rtnodes) if sn.rtnodes is not None else None
+
+    def _rt(ind, r, jnd, s):
+        if rtnodes is None or rtnodes.size == 0:
+            return 0.0
+        i0 = ind * R + r
+        j0 = jnd * R + s
+        if i0 < rtnodes.shape[0] and j0 < rtnodes.shape[1]:
+            return rtnodes[i0, j0]
+        return 0.0
+
+    def _cache_output_class(ind, r):
+        # hit, miss or retrieval-pending class of the Cache (MATLAB isReceived)
+        node_param = _nodeparam(ind)
+        if node_param is None:
+            return False
+        for name in ('hitclass', 'missclass'):
+            v = getattr(node_param, name, None)
+            if v is not None and r in np.atleast_1d(v).astype(int).ravel():
+                return True
+        return r in getattr(node_param, 'retrieval_class_indices', set())
+
+    cache_output_classes = {r for ind in range(I) if sn.nodetype[ind] == NodeType.CACHE
+                            for r in range(R) if _cache_output_class(ind, r)}
+
+    # Precompute sum_{jnd} rtnodes(ind, r, jnd, s_) and sum_{jnd != ind} rtnodes(ind, r, jnd, s_)
+    rtn_arr = np.asarray(sn.rtnodes)
+    if rtn_arr.shape == (I * R, I * R):
+        rtn_4d = rtn_arr.reshape(I, R, I, R)
+        rt_sum_all = rtn_4d.sum(axis=2)  # (I, R, R)
+        rt_diag = np.diagonal(rtn_4d, axis1=0, axis2=2).transpose(2, 0, 1)  # (I, R, R)
+        rt_sum_neq = rt_sum_all - rt_diag
+    else:
+        rt_sum_all = None
+        rt_sum_neq = None
+
+    # Non-station nodes (ClassSwitch, Router, Cache, Join, ...) from the node routing matrix
+    for ind in range(I):
+        node_type = sn.nodetype[ind]
+        for c in range(C):
+            if c not in sn.inchain:
+                continue
+            inchain = np.atleast_1d(sn.inchain[c]).astype(int).ravel()
+            visits_c = sn.visits[c] if c in sn.visits else None
+            for r in inchain:
+                if r >= R:
+                    continue
+                anystateful = visits_c is not None and np.any(visits_c[:, r] != 0)
+                # MATLAB's ind->ind hit/miss self-loop gives a cache output class visits
+                # at the Cache; Python's stochastic complement folds them away (rtnodes above)
+                if not anystateful and r in cache_output_classes:
+                    anystateful = True
+                if not anystateful:
+                    continue
+                if node_type != NodeType.SINK and node_type != NodeType.JOIN:
+                    for s_ in inchain:
+                        if s_ >= R:
                             continue
-                        for jnd in range(I):
-                            if sn.rtnodes is not None and sn.rtnodes.size > 0:
-                                from_idx = ind * R + r
-                                to_idx = jnd * R + s
-                                if from_idx < sn.rtnodes.shape[0] and to_idx < sn.rtnodes.shape[1]:
-                                    TNn[ind, s] += ANn[ind, r] * sn.rtnodes[from_idx, to_idx]
+                        if node_type == NodeType.SOURCE:
+                            ist = int(sn.nodeToStation[ind])
+                            TNn[ind, s_] = TN[ist, s_]
+                        elif node_type == NodeType.CACHE:
+                            # MATLAB getRoutingMatrix leaves a read-class row of a Cache
+                            # only the ind->ind hit/miss self-loop, which ind~=jnd drops;
+                            # Python's rtnodes routes that row downstream instead, so the
+                            # first pass alone accounts for it (else hits count twice).
+                            if has_ANn and _cache_output_class(ind, r):
+                                if rt_sum_neq is not None:
+                                    TNn[ind, s_] += ANn[ind, r] * rt_sum_neq[ind, r, s_]
+                                else:
+                                    for jnd in range(I):
+                                        if ind != jnd:
+                                            TNn[ind, s_] += ANn[ind, r] * _rt(ind, r, jnd, s_)
+                        else:
+                            # For station nodes, throughput is already set from TN;
+                            # only compute for non-station nodes (ClassSwitch, Router)
+                            if not (sn.nodeToStation[ind] >= 0) and has_ANn:
+                                if rt_sum_all is not None:
+                                    TNn[ind, s_] += ANn[ind, r] * rt_sum_all[ind, r, s_]
+                                else:
+                                    for jnd in range(I):
+                                        TNn[ind, s_] += ANn[ind, r] * _rt(ind, r, jnd, s_)
+                elif node_type == NodeType.JOIN:
+                    if has_ANn:
+                        for s_ in inchain:
+                            if s_ >= R:
+                                continue
+                            if rt_sum_all is not None:
+                                TNn[ind, s_] += ANn[ind, r] * rt_sum_all[ind, r, s_]
+                            else:
+                                for jnd in range(I):
+                                    TNn[ind, s_] += ANn[ind, r] * _rt(ind, r, jnd, s_)
 
     # Replace NaN with 0
     TNn = np.nan_to_num(TNn, nan=0.0)
@@ -1118,21 +891,27 @@ def sn_get_product_form_chain_params(sn: NetworkStruct) -> ChainParams:
     # Number of servers at queuing stations
     S = sn.nservers[sn.nodeToStation[queue_indices]]
 
-    # Visit ratios
+    # Visit ratios: drop the rows of the Source/Join stations (MATLAB
+    # Vchain(sn.nodeToStation(ignoreIndex),:) = [])
     V = demands.Vchain.copy()
     ignore_indices = np.where((nodetype == NodeType.SOURCE.value) | (nodetype == NodeType.JOIN.value))[0]
     if len(ignore_indices) > 0:
-        keep_stations = [sn.nodeToStation[i] for i in range(sn.nnodes) if i not in ignore_indices]
+        ignore_stations = [int(sn.nodeToStation[i]) for i in ignore_indices if int(sn.nodeToStation[i]) >= 0]
+        keep_stations = [i for i in range(V.shape[0]) if i not in ignore_stations]
         V = V[keep_stations, :]
 
-    if len(Z_chains) == 0:
-        Z_chains = np.zeros((0, nchains))
+    # Z is the (Mz x C) matrix of chain demands at the delay stations; with no
+    # delay station it is a zero vector shaped like N (MATLAB: Z = 0*N)
+    Z = np.asarray(Z_chains, dtype=float)
+    if Z.size == 0:
+        with np.errstate(invalid='ignore'):  # 0*Inf = NaN for open chains, as in MATLAB
+            Z = 0 * np.asarray(demands.Nchain, dtype=float)
 
     return ChainParams(
         lambda_vec=lambda_chains,
         D=D_chains,
         N=demands.Nchain,
-        Z=np.sum(Z_chains, axis=0) if Z_chains.size > 0 else np.zeros(nchains),
+        Z=Z,
         mu=params.mu,
         S=S,
         V=V
@@ -1290,10 +1069,10 @@ def sn_map_modulation(sn):
                 carrier = min(marked, key=lambda rr: _mark_index(ist, rr))
                 map_c = _map_of(ist, carrier)
                 if map_c is None or len(map_c) < 2 + len(marked):
-                    raise RuntimeError(
+                    raise LineInputError(
                         "The marked arrival process at station %d carries %d mark matrices for %d marked "
                         "classes; the (D0,D1,D1^(1),...,D1^(C)) form is required."
-                        % (ist + 1, 0 if map_c is None else max(0, len(map_c) - 2), len(marked)))
+                        % (ist + 1, 0 if map_c is None else max(0, len(map_c) - 2), len(marked)), error_id='LINE:input:Model')
                 D1c = [np.asarray(map_c[1 + _mark_index(ist, rr)], dtype=np.float64) for rr in marked]
                 mods.append({
                     'ist': ist, 'node': nd, 'arrival': bool(arrival), 'classes': marked,

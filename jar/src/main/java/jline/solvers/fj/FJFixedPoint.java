@@ -61,10 +61,9 @@ import static jline.lang.ModelAdapter.findPathsCS;
  * normalizing-constant analyzers. Port of
  * matlab/src/solvers/@NetworkSolver/fjFixedPoint.m.
  *
- * <p>The carrier is {@link MVAResult} for historical reasons: it is the shape
- * the loop already consumed when it lived inside MVARunner (QN, UN, RN, TN, CN,
- * XN, iter, logNormConstAggr, method), and reusing it keeps the loop body
- * identical to the one that produced today's numbers.
+ * <p>The carrier is {@link MVAResult}: it is the shape the loop consumes (QN,
+ * UN, RN, TN, CN, XN, iter, logNormConstAggr, method), and reusing it keeps the
+ * loop body unchanged.
  */
 public final class FJFixedPoint {
     private FJFixedPoint() {}
@@ -111,6 +110,8 @@ public final class FJFixedPoint {
         public int iter;
         public NetworkStruct sn;
         public FJState state;
+        /** Fork-join section metrics of every Fork/Join pair; null on a model without forks. */
+        public jline.solvers.FJResult fj;
     }
 
     /**
@@ -151,6 +152,11 @@ public final class FJFixedPoint {
         QN.fill(GlobalConstants.Immediate);
         Matrix QN_1 = new Matrix(1, sn.nclasses);
         Matrix UN = new Matrix(1, sn.nclasses);
+        // FJRespT per (fork node, original class): the order-statistic sojourn d0 of
+        // the section, overwritten on every pass so the converged one wins
+        final int nclassesOrig = sn.nclasses;
+        Matrix fjR = new Matrix(sn.nnodes, sn.nclasses);
+        fjR.fill(Double.NaN);
         boolean forceOneMoreIteration = false;
         MVAResult ret = new MVAResult();
         Network nonfjmodel = null;
@@ -380,9 +386,20 @@ public final class FJFixedPoint {
                                 ArrayList<Integer> toMerge = new ArrayList<>();
                                 toMerge.add(r);
                                 toMerge.add(s);
+                                List<double[]> innerFJ = new ArrayList<double[]>();
                                 Matrix ri = findPathsCS(sn, Pcs, f, joinIdx, r,
                                         toMerge, ret.QN, ret.TN, 0,
-                                        fjclassmap, fjforkmap, nonfjmodel);
+                                        fjclassmap, fjforkmap, nonfjmodel, innerFJ);
+                                // nested pairs are charged d0 on the outer path
+                                for (double[] q : innerFJ) {
+                                    int cq = (int) q[1];
+                                    if (cq >= nclassesOrig && cq < fjclassmap.length()) {
+                                        cq = (int) fjclassmap.get(cq);
+                                    }
+                                    if (cq >= 0 && cq < nclassesOrig) {
+                                        fjR.set((int) q[0], cq, q[2]);
+                                    }
+                                }
                                 // tasksPerLink = w sends w IDENTICAL tasks down each link,
                                 // so the join synchronises on w*B siblings and not on B:
                                 // the sibling set is each branch's completion time
@@ -401,6 +418,7 @@ public final class FJFixedPoint {
                                 int kreq = SnJoinQuorum.snJoinQuorum(sn, model.getNodes().get(joinIdx),
                                         model.getClasses().get(r), ri.length());
                                 double d0 = FJ_ordstat_exp.fj_ordstat_exp(ri, kreq);
+                                fjR.set(f, r, d0);
                                 // see _kb/06-solver-catalog.md (JAR-only implementation notes: FJFixedPoint Pcs precompute and sync delay setting)
                                 double syncDelay = d0 - ri.elementSum() / ri.length();
                                 if (syncDelay < 0) {
@@ -492,6 +510,7 @@ public final class FJFixedPoint {
                                     int kreq = SnJoinQuorum.snJoinQuorum(sn, model.getNodes().get(joinIdx),
                                             model.getClasses().get(r), branchClasses.size());
                                     double d0 = FJ_ordstat_exp.fj_ordstat_exp(ri, kreq);
+                                    fjR.set(f, r, d0);
                                     Matrix di = new Matrix(1, branchClasses.size());
                                     for (int j = 0; j < branchClasses.size(); j++) {
                                         // Under a quorum the k-th completion can precede a
@@ -702,8 +721,8 @@ public final class FJFixedPoint {
             QN = ret.QN;
             iter += ret.iter;
         }
-        // The fork-join loop previously exhausted options.iter_max silently, so a
-        // non-converged MMT fixed point was returned as a normal result.
+        // Warn when the fork-join loop exhausts options.iter_max, so a
+        // non-converged MMT fixed point is not returned as a normal result.
         if (model.hasFork()) {
             if (quorumClamped) {
                 line_warning(mfilename(new Object() {
@@ -711,7 +730,7 @@ public final class FJFixedPoint {
             }
             if (forkLoop && forkIter >= options.iter_max) {
                 line_warning(mfilename(new Object() {
-                }), "The fork-join (mmt) fixed point did not converge in options.iter_max=" + options.iter_max + " iterations; returning the interim solution.");
+                }), "The fork-join (" + options.config.fork_join + ") fixed point did not converge in options.iter_max=" + options.iter_max + " iterations; returning the interim solution.");
             }
             // Retain the MMT iterate so that a subsequent runAnalyzer call on this
             // solver (an outer LN iteration) resumes the fixed point here.
@@ -724,7 +743,41 @@ public final class FJFixedPoint {
         out.iter = iter;
         out.sn = sn;
         out.state = state;
+        if (model.hasFork()) {
+            out.fj = fjSectionMetrics(model.getStruct(false), ret.TN, fjR);
+        }
         return out;
+    }
+
+    /**
+     * Fork-join section metrics of every Fork/Join pair of the ORIGINAL model, one
+     * row per nonzero of sn.fj in fork-then-join node order. FJRespT is the
+     * order-statistic sojourn d0 the fixed point charges the section (fjR), FJTput
+     * the class throughput the solver reports at the Join, and FJQLen follows from
+     * Little's law, FJQLen = FJTput .* FJRespT. A class that does not cross the
+     * pair reports zero in all three. Port of fjSectionMetrics in fjFixedPoint.m.
+     */
+    static jline.solvers.FJResult fjSectionMetrics(NetworkStruct sn, Matrix TN, Matrix fjR) {
+        jline.solvers.FJResult fj = jline.solvers.FJResult.zeros(sn);
+        if (fj == null) {
+            return null;
+        }
+        for (int p = 0; p < fj.getNumPairs(); p++) {
+            int jst = (int) sn.nodeToStation.get(fj.joins[p]);
+            for (int r = 0; r < sn.nclasses; r++) {
+                double tput = 0;
+                if (TN != null && jst >= 0 && jst < TN.getNumRows() && r < TN.getNumCols()) {
+                    tput = TN.get(jst, r);
+                }
+                double resp = fjR.get(fj.forks[p], r);
+                if (tput > 0 && Double.isFinite(resp)) {
+                    fj.Tput.set(p, r, tput);
+                    fj.RespT.set(p, r, resp);
+                    fj.QLen.set(p, r, tput * resp);
+                }
+            }
+        }
+        return fj;
     }
 
     /**

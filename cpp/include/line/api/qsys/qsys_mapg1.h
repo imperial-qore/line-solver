@@ -49,13 +49,17 @@
  * conditions are written differently -- and where they differ the queue
  * results will differ too, because a queue depends on the whole service
  * distribution and not on its first three moments. A caller who needs the
- * reference's exact PH can pass it to qsys_mapph1 directly.
+ * reference's exact PH can pass it to qsys_mapph1 directly. The reference's
+ * fallback chain is reproduced: when the APH fit throws, BUTools'
+ * PH2From3Moments (transcribed below, with its feasibility bounds) is tried,
+ * and when that throws too the service is an exponential of mean m1.
  *
- * WHAT IS NOT RETURNED. MMAPPH1FCFS also returns higher queue-length and
- * sojourn-time moments (ncMoms, stMoms beyond the first). The QBD route gives
- * the means and the queue-length distribution, and no higher moments are
- * fabricated from the truncated distribution: queueLengthMoments and
- * sojournTimeMoments simply have no counterpart here.
+ * MOMENTS. MMAPPH1FCFS also returns higher queue-length and sojourn-time
+ * moments (ncMoms, stMoms). qsys_mapmap1 now provides both -- the queue-length
+ * moments in closed form from pi_0 and R, the sojourn-time moments from the
+ * phase-type sojourn law of the age process -- and they are passed through
+ * here as queueLengthMoments and sojournTimeMoments under the reference's
+ * numQLMoms / numSTMoms options (default 3 each).
  *
  * REFERENCE DEFECTS in qsys_mapg1.m:
  *
@@ -85,6 +89,8 @@
 
 #include <cmath>
 #include <cstddef>
+#include <limits>
+#include <string>
 #include <vector>
 
 #include "line/api/mam/aph_fit.h"
@@ -114,9 +120,13 @@ struct MapG1Result {
     T meanSojournTime;               ///< E[W]
     T utilization;                   ///< lambda m1
     std::vector<T> queueLengthDist;  ///< P(N = n), n = 0, 1, ...
+    std::vector<T> queueLengthMoments;   ///< raw moments E[N^k], k = 1..numQLMoms
+    std::vector<T> sojournTimeMoments;   ///< raw moments E[W^k], k = 1..numSTMoms
     mam::Map<T> serviceFit;          ///< the fitted PH as its renewal MAP
     MapG1ServiceFit fitKind;         ///< which branch produced it
     std::size_t servicePhases;       ///< order of the fitted PH
+    /** The reference's analyzer label ('BUTools:MMAPPH1FCFS'), kept for parity; the port computes the same quantities by the QBD route. */
+    std::string analyzer;
 };
 
 namespace detail {
@@ -172,6 +182,89 @@ mam::Map<T> mapg1_hyperexp2(const T& mean, const T& cv2) {
     return m;
 }
 
+/** BUTools APH2ndMomentLowerBound(m1, n). */
+inline double mapg1_aph_m2_lower(double m1, double n) { return m1 * m1 * (n + 1.0) / n; }
+
+/** BUTools APH3rdMomentLowerBound(m1, m2, n). */
+inline double mapg1_aph_m3_lower(double m1, double m2, double n) {
+    const double n2 = m2 / m1 / m1;
+    if (n2 < (n + 1.0) / n) return std::numeric_limits<double>::infinity();
+    if (n2 < (n + 4.0) / (n + 1.0)) {
+        const double p = ((n + 1.0) * (n2 - 2.0)) / (3.0 * n2 * (n - 1.0)) *
+                         ((-2.0 * std::sqrt(n + 1.0)) / std::sqrt(-3.0 * n * n2 + 4.0 * n + 4.0) - 1.0);
+        const double a = (n2 - 2.0) / (p * (1.0 - n2) + std::sqrt(p * p + p * n * (n2 - 2.0) / (n - 1.0)));
+        const double l = ((3.0 + a) * (n - 1.0) + 2.0 * a) / ((n - 1.0) * (1.0 + a * p)) -
+                         (2.0 * a * (n + 1.0)) / (2.0 * (n - 1.0) + a * p * (n * a + 2.0 * n - 2.0));
+        return l * m1 * m2;
+    }
+    return (n + 1.0) / n * n2 * m1 * m2;
+}
+
+/** BUTools APH3rdMomentUpperBound(m1, m2, n). */
+inline double mapg1_aph_m3_upper(double m1, double m2, double n) {
+    const double n2 = m2 / m1 / m1;
+    if (n2 < (n + 1.0) / n) return -std::numeric_limits<double>::infinity();
+    if (n2 <= n / (n - 1.0))
+        return m1 * m2 *
+               (2.0 * (n - 2.0) * (n * n2 - n - 1.0) * std::sqrt(1.0 + (n * (n2 - 2.0)) / (n - 1.0)) +
+                (n + 2.0) * (3.0 * n * n2 - 2.0 * n - 2.0)) /
+               (n * n * n2);
+    return std::numeric_limits<double>::infinity();
+}
+
+/**
+ * BUTools PH2From3Moments(moms, prec = 1e-14): the two-phase PH matching three
+ * moments, as its renewal MAP. Throws NumericError where BUTools errors (an
+ * infeasible moment set), which is what the reference's fallback chain catches.
+ */
+template <class T>
+mam::Map<T> mapg1_ph2_from_3moments(const T& m1T, const T& m2T, const T& m3T) {
+    using std::sqrt;
+    const double prec = 1e-14;
+    const double m1 = num_traits<T>::to_double(m1T), m2 = num_traits<T>::to_double(m2T),
+                 m3 = num_traits<T>::to_double(m3T);
+    if (m2 < mapg1_aph_m2_lower(m1, 2.0))
+        throw NumericError(ErrorKind{"Infeasible"}, "PH2From3Moments: The given second moment is not feasible!");
+    if (m3 < mapg1_aph_m3_lower(m1, m2, 2.0))
+        throw NumericError(ErrorKind{"Infeasible"}, "PH2From3Moments: The given third moment is not feasible (too small)!");
+    if (m3 > mapg1_aph_m3_upper(m1, m2, 2.0))
+        throw NumericError(ErrorKind{"Infeasible"}, "PH2From3Moments: The given third moment is not feasible (too large)!");
+    if (std::fabs(m2 / m1 / m1 - 2.0) < prec) return mapg1_exponential(m1T);
+
+    const T zero = num_traits<T>::from_int(0), one = num_traits<T>::from_int(1);
+    const T two = num_traits<T>::from_int(2), three = num_traits<T>::from_int(3), six = num_traits<T>::from_int(6);
+    const T b = T(three * m1T * m2T - m3T);
+    const T c = T(three * m2T * m2T - two * m1T * m3T);
+    const T e = T(m2T - two * m1T * m1T);
+    T a = T(b * b + six * c * e);
+    if (a < zero) a = zero;
+    a = sqrt(a);
+    T lambda1, lambda2, p;
+    if (c > zero) {
+        lambda1 = T(T(b - a) / c);
+        lambda2 = T(T(b + a) / c);
+        p = T(T(-b - six * m1T * e + a) / T(b + a));
+    } else if (c < zero) {
+        lambda1 = T(T(b + a) / c);
+        lambda2 = T(T(b - a) / c);
+        p = T(T(b + six * m1T * e + a) / T(-b + a));
+    } else {
+        lambda1 = zero;
+        lambda2 = T(one / m1T);
+        p = zero;
+    }
+    // alpha = [p, 1-p], A = [-l1 l1; 0 -l2]; as a renewal MAP D1 = (-A e) alpha
+    mam::Map<T> m;
+    m.D0 = Matrix<T>(2, 2, zero);
+    m.D1 = Matrix<T>(2, 2, zero);
+    m.D0(0, 0) = -lambda1;
+    m.D0(0, 1) = lambda1;
+    m.D0(1, 1) = -lambda2;
+    m.D1(1, 0) = lambda2 * p;
+    m.D1(1, 1) = lambda2 * T(one - p);
+    return m;
+}
+
 }  // namespace detail
 
 /**
@@ -192,8 +285,20 @@ mam::Map<T> qsys_mapg1_service_fit(const std::vector<T>& moments, MapG1ServiceFi
     const T m1 = moments[0];
 
     if (moments.size() >= 3) {
-        kind = MapG1ServiceFit::Acyclic;
-        return mam::aph_fit(moments[0], moments[1], moments[2]).aph;
+        // APHFrom3Moments, then PH2From3Moments, then an exponential: the
+        // reference's try/catch chain.
+        try {
+            kind = MapG1ServiceFit::Acyclic;
+            return mam::aph_fit(moments[0], moments[1], moments[2]).aph;
+        } catch (const Error&) {
+        }
+        try {
+            kind = MapG1ServiceFit::Acyclic;
+            return detail::mapg1_ph2_from_3moments(moments[0], moments[1], moments[2]);
+        } catch (const Error&) {
+        }
+        kind = MapG1ServiceFit::Exponential;
+        return detail::mapg1_exponential(m1);
     }
     if (moments.size() == 2) {
         const T cv2 = T(T(moments[1] / T(m1 * m1)) - one);
@@ -231,20 +336,25 @@ mam::Map<T> qsys_mapg1_service_fit(const std::vector<T>& moments, MapG1ServiceFi
  * @param moments   the first one, two or three raw moments of the service time
  * @param dist_size how many entries of queueLengthDist to materialize
  *                  (the reference's numQLProbs, default 100)
+ * @param numQLMoms how many raw queue-length moments to return (numQLMoms)
+ * @param numSTMoms how many raw sojourn-time moments to return (numSTMoms)
  */
 template <class T>
 MapG1Result<T> qsys_mapg1(const mam::Map<T>& arrival, const std::vector<T>& moments,
-                          std::size_t dist_size) {
+                          std::size_t dist_size, std::size_t numQLMoms, std::size_t numSTMoms) {
     static_assert(num_traits<T>::has_transcendental,
                   "qsys_mapg1 requires transcendental arithmetic");
     MapG1Result<T> r;
     r.serviceFit = qsys_mapg1_service_fit(moments, r.fitKind);
     r.servicePhases = r.serviceFit.order();
 
-    const MapMap1Result<T> q = qsys_mapmap1(arrival, r.serviceFit, dist_size);
+    const MapMap1Result<T> q = qsys_mapmap1(arrival, r.serviceFit, dist_size, numQLMoms, numSTMoms);
     r.meanQueueLength = q.meanQueueLength;
     r.meanSojournTime = q.meanSojournTime;
     r.queueLengthDist = q.queueLengthDist;
+    r.queueLengthMoments = q.queueLengthMoments;
+    r.sojournTimeMoments = q.sojournTimeMoments;
+    r.analyzer = "BUTools:MMAPPH1FCFS";
 
     // The reference recomputes both of these from the INPUT mean rather than
     // from the fitted process; see reference defect 3.
@@ -254,6 +364,14 @@ MapG1Result<T> qsys_mapg1(const mam::Map<T>& arrival, const std::vector<T>& mome
     const T wait = T(q.meanSojournTime - moments[0]);
     r.meanWaitingTime = wait < zero ? zero : wait;
     return r;
+}
+
+/** qsys_mapg1 with the reference's defaults numQLMoms = 3, numSTMoms = 3. */
+template <class T>
+MapG1Result<T> qsys_mapg1(const mam::Map<T>& arrival, const std::vector<T>& moments,
+                          std::size_t dist_size) {
+    return qsys_mapg1(arrival, moments, dist_size, static_cast<std::size_t>(3),
+                      static_cast<std::size_t>(3));
 }
 
 /** qsys_mapg1 with the reference's default of 100 materialized levels. */

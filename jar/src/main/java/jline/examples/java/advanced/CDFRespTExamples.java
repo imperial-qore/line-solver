@@ -13,7 +13,7 @@ import java.util.List;
 /**
  * Examples demonstrating CDF (Cumulative Distribution Function) of response times.
  * 
- * This class provides Java implementations corresponding to the example notebooks
+ * Provides Java implementations corresponding to the example notebooks
  * in jline.examples.java.advanced.cdfRespT package.
  */
 public class CDFRespTExamples {

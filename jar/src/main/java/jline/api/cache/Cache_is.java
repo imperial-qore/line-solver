@@ -13,6 +13,7 @@ import org.apache.commons.math3.util.FastMath;
 
 import jline.io.InputOutput;
 import jline.io.Ret;
+import jline.util.Maths;
 import jline.util.matrix.Matrix;
 
 public final class Cache_is {
@@ -189,15 +190,8 @@ public final class Cache_is {
     static double factln(int n) {
         if (n < 0) return Double.NaN;
         if (n <= 1) return 0.0;
-        if (n < 20) {
-            double result = 0.0;
-            for (int i = 2; i <= n; i++) {
-                result += FastMath.log((double) i);
-            }
-            return result;
-        }
-        double nd = (double) n;
-        return nd * FastMath.log(nd) - nd + 0.5 * FastMath.log(2 * FastMath.PI * nd);
+        // Exact log(n!) = gammaln(n+1), as MATLAB's factln (no Stirling truncation)
+        return Maths.factln(n);
     }
 
     static double logMeanExp(double[] x) {

@@ -1,5 +1,7 @@
 package jline.solvers.mam.analyzers;
 
+import jline.io.LineUnsupportedException;
+import jline.io.ErrorId;
 import java.util.Map;
 
 import jline.api.qsys.Qsys_is_retrial;
@@ -31,18 +33,13 @@ import jline.solvers.mam.handlers.Solver_mam_basic_mmap;
 import jline.solvers.mam.handlers.Solver_mam_bgchain;
 import jline.solvers.mam.handlers.Solver_mam_ldqbd;
 import jline.solvers.mam.handlers.Solver_mam_retrial;
+import jline.solvers.mam.handlers.Solver_mam_sync;
 import jline.solvers.mam.handlers.Solver_mna_closed;
 import jline.solvers.mam.handlers.Solver_mna_open;
 
 public final class Solver_mam_analyzer {
     private Solver_mam_analyzer() {}
 
-    /**
-     * Check if the model is a single-class closed Delay+Queue, the exact regime
-     * of Solver_mam_ldqbd: one class, finite population, exactly two stations,
-     * one INF (Delay) and one FCFS (Queue). Mirrors the isClosedDelayQueue
-     * subfunction of the MATLAB solver_mam_analyzer.
-     */
     /**
      * Whether any station declares a setup/delay-off server. Mirrors {@code hasSetup}
      * in the MATLAB solver_mam_analyzer.
@@ -68,6 +65,12 @@ public final class Solver_mam_analyzer {
         return false;
     }
 
+    /**
+     * Check if the model is a single-class closed Delay+Queue, the exact regime
+     * of Solver_mam_ldqbd: one class, finite population, exactly two stations,
+     * one INF (Delay) and one FCFS (Queue). Mirrors the isClosedDelayQueue
+     * subfunction of the MATLAB solver_mam_analyzer.
+     */
     private static boolean isClosedDelayQueue(NetworkStruct sn) {
         if (sn.nclasses != 1 || sn.nstations != 2) {
             return false;
@@ -407,8 +410,10 @@ public final class Solver_mam_analyzer {
             return exactMapMap1;
         }
 
-        // see _kb/06-solver-catalog.md for rationale
-        MAMResult exactMmck = Solver_mam_mmck_exact.solver_mam_mmck_exact(snInput);
+        // see _kb/06-solver-catalog.md for rationale; the sync methods name a model of their own,
+        // the synchronized M/G/c/K, so they are not short-circuited by the exact M/M/c/K
+        boolean isSync = "sync.faster".equals(options.method) || "sync.slower".equals(options.method);
+        MAMResult exactMmck = isSync ? null : Solver_mam_mmck_exact.solver_mam_mmck_exact(snInput);
         if (exactMmck != null) {
             exactMmck.runtime = (System.nanoTime() - start) / 1e9;
             return exactMmck;
@@ -428,9 +433,16 @@ public final class Solver_mam_analyzer {
 
         // Mixed models are supported by the dec.source method
 
-        options.config.merge = "super";
-        options.config.compress = "mixture.order1";
-        options.config.space_max = 128;
+        // Defaults fill only what the caller left unset, as solver_mam_analyzer.m does (space_max 0 = unset)
+        if (options.config.merge == null) {
+            options.config.merge = "super";
+        }
+        if (options.config.compress == null) {
+            options.config.compress = "mixture.order1";
+        }
+        if (options.config.space_max <= 0) {
+            options.config.space_max = 128;
+        }
         Object etaqaTrunc = options.config.get("etaqa_trunc");
         int etaqaTruncVal = 0;
         if (etaqaTrunc instanceof Integer) {
@@ -445,6 +457,15 @@ public final class Solver_mam_analyzer {
             InputOutput.line_debug(options.verbose, "Using dec.mmap method, calling solver_mam");
             result = Solver_mam.solver_mam(sn, options);
             result.method = "dec.mmap";
+        } else if (isSync) {
+            // Synchronous approximation of an M/G/c/K station with dual bounds. The predicate reads the
+            // DECLARED law, so it is given the struct from before SnNonmarkovToPh, as MATLAB reads procidDeclared.
+            Solver_mam_sync.Applicability syncPar = Solver_mam_sync.applicable(snInput, options);
+            if (!syncPar.ok()) {
+                throw new LineUnsupportedException(ErrorId.unsupported("Structure"), syncPar.reason);
+            }
+            InputOutput.line_debug(options.verbose, "Using " + options.method + " method, calling solver_mam_sync");
+            result = Solver_mam_sync.solver_mam_sync(snInput, options);
         } else if ("dec.source.mmap".equals(options.method)) {
             InputOutput.line_debug(options.verbose, "Using dec.source.mmap method, calling solver_mam_basic_mmap");
             result = Solver_mam_basic_mmap.solver_mam_basic_mmap(sn, options);
@@ -457,12 +478,8 @@ public final class Solver_mam_analyzer {
             } else {
 
                 // Check if network is a valid BMAP/PH/N/N bufferless retrial queue
-                RetrialInfo retInfo;
-                try {
-                    retInfo = Qsys_is_retrial.qsys_is_retrial(sn);
-                } catch (Exception e) {
-                    retInfo = new RetrialInfo();
-                }
+                // qsys_is_retrial reports a non-retrial shape in RetrialInfo; it throws only on a fault (no MATLAB try)
+                RetrialInfo retInfo = Qsys_is_retrial.qsys_is_retrial(sn);
 
                 if (retInfo.isRetrial()) {
                     // Use BMAP/PH/N/N retrial solver
@@ -472,6 +489,11 @@ public final class Solver_mam_analyzer {
                     InputOutput.line_debug(options.verbose, "Detected BMAP/PH/N/N retrial topology, using retrial method");
                     result = Solver_mam_retrial.solver_mam_retrial(sn, options);
                     result.method = "retrial";
+                } else if (jline.solvers.mam.handlers.Solver_mam_reneging.declaresReneging(sn)) {
+                    // MAP/M/s+G with reneging (MAPMsG), the other arm of Solver_mam_retrial
+                    InputOutput.line_debug(options.verbose, "Detected reneging topology, using MAPMsG method");
+                    result = Solver_mam_retrial.solver_mam_retrial(sn, options);
+                    result.method = "reneging";
                 } else if ("default".equals(options.method) && isClosedDelayQueue(sn)) {
                     // see _kb/06-solver-catalog.md for rationale
                     InputOutput.line_debug(options.verbose, "Default method: using LDQBD for single-class closed Delay/Queue");
@@ -534,8 +556,10 @@ public final class Solver_mam_analyzer {
             }
         } else if ("dec.poisson".equals(options.method)) {
             InputOutput.line_debug(options.verbose, "Using dec.poisson method with space_max=1, calling solver_mam_basic");
-            options.config.space_max = 1;
-            result = Solver_mam_basic.solver_mam_basic(sn, options);
+            // A local copy, as MATLAB's value semantics give: the caller's space_max must survive this call
+            SolverOptions poissonOptions = options.copy();
+            poissonOptions.config.space_max = 1;
+            result = Solver_mam_basic.solver_mam_basic(sn, poissonOptions);
             result.method = "dec.poisson";
         } else if ("mna".equals(options.method)) {
             if (SnIsClosedModel.snIsClosedModel(sn)) {
@@ -547,7 +571,7 @@ public final class Solver_mam_analyzer {
                 result = (MAMResult) Solver_mna_open.solver_mna_open(sn, options);
                 result.method = "mna";
             } else {
-                throw new RuntimeException("The mna method in SolverMAM does not support mixed models.");
+                throw new LineUnsupportedException(ErrorId.unsupported("MixedModel"), "The mna method in SolverMAM does not support mixed models.");
             }
         } else if ("bgchain".equals(options.method)) {
             // Mixed networks: the closed classes are a background modulating
@@ -572,7 +596,7 @@ public final class Solver_mam_analyzer {
             result = Solver_mam_retrial.solver_mam_retrial(sn, options);
             result.method = "retrial";
         } else {
-            throw new RuntimeException("Unknown method");
+            throw new LineUnsupportedException(ErrorId.unsupported("Method"), "Unknown method");
         }
 
         for (int i = 0; i < sn.nstations; i++) {

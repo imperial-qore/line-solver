@@ -32,7 +32,7 @@ def pfqn_linearizermx(
     """
     Linearizer for mixed open/closed queueing networks.
 
-    This function extends the linearizer algorithm to handle networks with
+    Extends the linearizer algorithm to handle networks with
     both open classes (with external arrivals) and closed classes (with
     fixed populations).
 
@@ -64,6 +64,12 @@ def pfqn_linearizermx(
     lambda_arr = np.atleast_1d(lambda_arr).astype(float)
 
     M, R = L.shape
+
+    # MATLAB pfqn_linearizermx.m: an arrival rate on a closed (finite, populated)
+    # class is an error
+    _lam_pos = lambda_arr > 0
+    if np.any((N[_lam_pos] > 0) & np.isfinite(N[_lam_pos])):
+        raise ValueError('pfqn_linearizermx: Arrival rate cannot be specified on closed classes.')
 
     if Z is None:
         Z = np.zeros(R)

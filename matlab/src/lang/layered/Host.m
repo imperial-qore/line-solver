@@ -10,7 +10,7 @@ classdef Host  < LayeredNetworkElement
         scheduling;         %char: ps, fcfs, inf, ref
         quantum;            %double
         speedFactor;        %double
-        tasks = [];         %list of tasks
+        tasks = {};         %cell of tasks (a cell, since Task subclasses such as SetupTask cannot share an array)
         ID;                 %int
     end
     
@@ -62,7 +62,7 @@ classdef Host  < LayeredNetworkElement
         %addTask
         function self = addTask(self, newTask)
             % self = ADDTASK(self, NEWTASK)
-            self.tasks = [self.tasks; newTask];
+            self.tasks{end+1,1} = newTask;
             newTask.parent = self;
         end
 
@@ -90,6 +90,12 @@ classdef Host  < LayeredNetworkElement
         function val = getSpeedFactor(obj)
             % GETSPEEDFACTOR Get the speed factor
             val = obj.speedFactor;
+        end
+
+        function self = setSpeedFactor(self, speedFactor)
+            % SELF = SETSPEEDFACTOR(SELF, SPEEDFACTOR) Set the speed factor: the
+            % host serves its activities' demands SPEEDFACTOR times faster
+            self.speedFactor = speedFactor;
         end
 
     end

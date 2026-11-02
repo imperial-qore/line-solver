@@ -21,12 +21,14 @@ import pandas as pd
 from ....api.sn import NetworkStruct, NodeType
 from ....api.io.logging import line_debug, line_ack
 from .jmva_writer import write_jmva
+from line_solver.api.io.errors import LineExternalError, LineUnsupportedError
 
 
 # The SolverLQNS method names on a flat Network. 'default' and 'qns' leave the
 # multiserver approximation to the default (rolia); 'qns.NAME' selects NAME.
-QNS_METHODS = ['default', 'qns', 'qns.conway', 'qns.rolia', 'qns.zhou',
-               'qns.suri', 'qns.reiser', 'qns.schmidt']
+# read off SolverLQNS's row of the method registry (doc/line-methods.json)
+from line_solver.solvers.method_registry import methods as _registry_methods
+QNS_METHODS = [m for m in _registry_methods('LQNS') if m == 'default' or m == 'qns' or m.startswith('qns.')]
 
 
 def is_qns_method(method) -> bool:
@@ -305,7 +307,7 @@ class QnsolverNetworkMixin:
         # neither path can keep a self-looping job on its server.
         immfeed_reason = qns_immfeed_refusal(self.sn)
         if immfeed_reason:
-            raise RuntimeError(immfeed_reason)
+            raise LineUnsupportedError(immfeed_reason, error_id='LINE:unsupported:ImmediateFeedback')
         line_ack('QNS', self.options.verbose)
         start_time = time.time()
 
@@ -354,6 +356,7 @@ class QnsolverNetworkMixin:
             QN=QN, UN=UN, RN=RN, TN=TN, AN=AN, WN=WN,
             CN=CN, XN=XN, runtime=runtime, method=method, iter=0
         )
+        _print_lqns_banner(self.options, method, runtime)
 
         return self._result
 
@@ -393,8 +396,9 @@ class QnsolverNetworkMixin:
             # Build command
             cmd = self._qns_build_command(model_file, result_file, log_file)
 
-            if self.options.verbose:
-                print(f"SolverLQNS qnsolver command: {cmd}")
+            # DEBUG only, as in MATLAB and the JAR: at the default verbosity the command line was printed on every solve
+            from ....api.io.logging import line_debug
+            line_debug('SolverLQNS qnsolver command: %s', cmd, options={'verbose': self.options.verbose})
 
             # Execute command
             if platform.system() == 'Windows':
@@ -415,11 +419,11 @@ class QnsolverNetworkMixin:
                 if os.path.exists(log_file):
                     with open(log_file, 'r') as f:
                         log_content = f.read()
-                raise RuntimeError(
+                raise LineExternalError(
                     f"QNS solver failed with exit code: {process.returncode}\n"
                     f"Log: {log_content}\n"
                     f"Stderr: {process.stderr.decode()}"
-                )
+                , error_id='LINE:external:LQNS')
 
             # Parse results
             Uchain, Qchain, Wchain, Tchain = self._parse_results(result_file, C, log_file)
@@ -447,6 +451,14 @@ class QnsolverNetworkMixin:
                         if Vchain[i, c] > 0 and Tchain[i, c] > 0:
                             Xchain[0, c] = Tchain[i, c] / Vchain[i, c]
                             break
+
+            # The Source is not written to the JMVA file, so qnsolver reports no row
+            # for it and its chain throughput read 0: the Source row vanished and every
+            # ArvR derived from it was 0.
+            for c in range(C):
+                for i in range(M):
+                    if Tchain[i, c] == 0.0 and Vchain[i, c] > 0:
+                        Tchain[i, c] = Xchain[0, c] * Vchain[i, c]
 
             # Response times per chain
             Rchain = np.nan_to_num(Wchain, nan=0.0)
@@ -503,7 +515,6 @@ class QnsolverNetworkMixin:
 
         # Convert QN to LQN
         lqnmodel = qn2lqn(self.model)
-        lqn = lqnmodel.getStruct()
 
         # Configure LQNS options (matches MATLAB runAnalyzer lines 57-78)
         actual_method = self.options.method
@@ -512,11 +523,13 @@ class QnsolverNetworkMixin:
             multiserver = 'rolia'
             actual_method = 'rolia'
 
-        lqns_options = LQNSOptions(method='default', multiserver=multiserver)
+        # silent, as MATLAB runAnalyzerNetwork: the caller prints the one banner
+        lqns_options = LQNSOptions(method='default', multiserver=multiserver, verbose=False)
 
         # Create and run SolverLQNS
         solver = SolverLQNS(lqnmodel, lqns_options)
         avg_table = solver.getAvgTable()
+        lsn = lqnmodel.getStruct()
 
         # Extract results using lqn.ashift indexing (matches MATLAB lines 81-93)
         QN = np.zeros((M, K))
@@ -525,27 +538,33 @@ class QnsolverNetworkMixin:
         TN = np.zeros((M, K))
         WN = np.zeros((M, K))
 
-        ashift = lqn.ashift if hasattr(lqn, 'ashift') else 0
-
-        # avg_table is a DataFrame with columns: Node, NodeType, QLen, Util, RespT, ResidT, ArvR, Tput
-        # Index by activity position: t = ashift + r + i * nclasses (0-based)
-        nrows = len(avg_table) if avg_table is not None else 0
+        # avg_table is a DataFrame with columns: Node, NodeType, QLen, Util, RespT, ResidT, ArvR, Tput.
+        # qn2lqn creates the activity Q<node>_<class> only for a visited (node, class), so the
+        # row is found by NAME: a positional index assumed one per station and class and read a
+        # neighbour's row on any model with unvisited pairs.
+        names = list(avg_table['Node']) if avg_table is not None else []
+        row_of = {str(n): k for k, n in enumerate(names)}
 
         for r in range(K):
             for i in range(M):
-                t = ashift + r + i * K
-                if t < nrows:
+                t = row_of.get(f'Q{int(self.sn.stationToNode[i]) + 1}_{r + 1}')
+                if t is not None:
                     QN[i, r] = avg_table.iloc[t]['QLen']
                     # see _kb/06-solver-catalog.md (Wrappers: "QNS wrapper: utilization passthrough")
-                    # lqns sums the utilization over the host's servers, a Network station reports it per server
-                    util = avg_table.iloc[t]['Util']
+                    # SolverLQNS reports busy servers over the host servers the work can reach
+                    # (hostReachMult), a Network station reports it per server: restore the busy count first
+                    util = avg_table.iloc[t]['Util'] * lsn.hostReachMult(t)
                     servers = self.sn.nservers[i] if i < len(self.sn.nservers) else 1
                     if not np.isinf(servers) and servers > 0:
                         util = util / servers
                     UN[i, r] = util
                     RN[i, r] = avg_table.iloc[t]['RespT']
-                    WN[i, r] = avg_table.iloc[t]['ResidT'] if not np.isnan(avg_table.iloc[t]['ResidT']) else avg_table.iloc[t]['RespT']
                     TN[i, r] = avg_table.iloc[t]['Tput']
+
+        # The activity ResidT lqns reports is per cycle of the station TASK, which every class
+        # shares, not per chain passage; MATLAB, the JAR and C++ all derive WN from RN instead.
+        from ....api.sn.transforms import sn_get_residt_from_respt
+        WN[:, :] = sn_get_residt_from_respt(self.sn, RN)[:M, :K]
 
         AN = self._get_arrival_rates(TN)
         CN = np.zeros((1, C))
@@ -564,6 +583,10 @@ class QnsolverNetworkMixin:
         # Add multiserver method if needed
         if self._has_multi_server() and self.options.multiserver:
             ms = self.options.multiserver.lower()
+            # suri/schmidt have no -m flag: running without one answered the reiser numbers under their label
+            reason = qns_multiserver_refusal(self.sn, ms)
+            if reason:
+                raise LineUnsupportedError(reason, error_id='LINE:unsupported:Method')
             if ms in ('default', 'conway'):
                 cmd_parts.append('-mconway')
                 self._actual_method = 'conway'
@@ -576,7 +599,6 @@ class QnsolverNetworkMixin:
             elif ms == 'zhou':
                 cmd_parts.append('-mzhou')
                 self._actual_method = 'zhou'
-            # Note: 'suri' and 'schmidt' don't have CLI flags in original MATLAB
 
         cmd_parts.append(f'-o "{result_file}"')
         cmd_parts.append(f'> "{log_file}" 2>&1')
@@ -614,8 +636,8 @@ class QnsolverNetworkMixin:
             if log_file and os.path.exists(log_file):
                 with open(log_file, 'r') as f:
                     log_content = f.read().strip()
-            raise RuntimeError(f"QNS result file not found: {result_file}"
-                               + (f"\nqnsolver said: {log_content}" if log_content else ""))
+            raise LineExternalError(f"QNS result file not found: {result_file}"
+                               + (f"\nqnsolver said: {log_content}" if log_content else ""), error_id='LINE:external:LQNS')
 
         with open(result_file, 'r') as f:
             for line in f:
@@ -817,23 +839,31 @@ class QnsolverNetworkMixin:
             self._ensureAvgResults()
 
         result = self._result
-        M = result.QN.shape[0]
-        K = result.QN.shape[1] if len(result.QN.shape) > 1 else 1
+        # (M, K) always: with one class the metrics are (M, 1), and indexing them
+        # by station alone put 1-element ARRAYS in every cell of the table
+        Q2, U2, R2 = (np.atleast_2d(np.asarray(x, dtype=float).reshape(result.QN.shape[0], -1))
+                      for x in (result.QN, result.UN, result.RN))
+        W2, A2, T2 = (np.atleast_2d(np.asarray(x, dtype=float).reshape(result.QN.shape[0], -1))
+                      for x in (result.WN, result.AN, result.TN))
+        M, K = Q2.shape
+        rates = np.asarray(self.sn.rates, dtype=float) if getattr(self.sn, 'rates', None) is not None else None
 
         rows = []
         for i in range(M):
             node_idx = int(self.sn.stationToNode[i])
             station_name = self.sn.nodenames[node_idx]
+            is_source = int(np.asarray(self.sn.nodetype)[node_idx]) == int(NodeType.SOURCE)
 
             for k in range(K):
                 class_name = self.sn.classnames[k] if k < len(self.sn.classnames) else f'Class{k+1}'
 
-                qlen = result.QN[i, k] if K > 1 else result.QN[i]
-                util = result.UN[i, k] if K > 1 else result.UN[i]
-                respt = result.RN[i, k] if K > 1 else result.RN[i]
-                residt = result.WN[i, k] if K > 1 else result.WN[i]
-                arvr = result.AN[i, k] if K > 1 else result.AN[i]
-                tput = result.TN[i, k] if K > 1 else result.TN[i]
+                qlen, util, respt = Q2[i, k], U2[i, k], R2[i, k]
+                residt, arvr, tput = W2[i, k], A2[i, k], T2[i, k]
+                # the Source row reports the arrival rate as its throughput, as
+                # every other solver's table does; qnsolver leaves it at 0, which
+                # dropped the row below
+                if is_source and not (tput > 0) and rates is not None and np.isfinite(rates[i, k]):
+                    tput = rates[i, k]
 
                 # Filter out rows where all metrics are zero (matching MATLAB behavior)
                 metrics = [qlen, util, respt, residt, arvr, tput]
@@ -1151,40 +1181,6 @@ class QnsolverNetworkMixin:
             print(df.to_string(index=False))
         return df
 
-    def getAvgNodeChain(self):
-        """Get average metrics by node and chain."""
-        return self.getAvgChain()
-
-    def getAvgNodeChainTable(self) -> pd.DataFrame:
-        """Get average metrics by node and chain as DataFrame."""
-        return self.getAvgChainTable()
-
-    def getAvgNodeQLenChain(self) -> np.ndarray:
-        """Get average queue lengths by node aggregated by chain."""
-        return self.getAvgQLenChain()
-
-    def getAvgNodeUtilChain(self) -> np.ndarray:
-        """Get average utilizations by node aggregated by chain."""
-        return self.getAvgUtilChain()
-
-    def getAvgNodeRespTChain(self) -> np.ndarray:
-        """Get average response times by node aggregated by chain."""
-        return self.getAvgRespTChain()
-
-    def getAvgNodeResidTChain(self) -> np.ndarray:
-        """Get average residence times by node aggregated by chain."""
-        return self.getAvgResidTChain()
-
-    def getAvgNodeTputChain(self) -> np.ndarray:
-        """Get average throughputs by node aggregated by chain."""
-        return self.getAvgTputChain()
-
-    def getAvgNodeArvRChain(self) -> np.ndarray:
-        """Get average arrival rates by node aggregated by chain."""
-        return self.getAvgArvRChain()
-
-
-
     def _qns_supports_model_method(self, method):
         """Structural finite-capacity gate of the Network path.
 
@@ -1247,3 +1243,18 @@ class QnsolverNetworkMixin:
     get_avg_chain_table = getAvgChainTable
     get_avg_node = getAvgNode
     get_avg_node_table = getAvgNodeTable
+
+
+def _print_lqns_banner(options, method, runtime):
+    """The 'LQNS analysis [...] completed in ...s.' banner, flat or layered.
+
+    MATLAB prints it from NetworkSolver.setAvgResults on the flat qns path and
+    from runAnalyzer on the layered one; neither python path reached a banner.
+    """
+    if not getattr(options, 'verbose', False):
+        return
+    import sys
+    from ...base import print_solver_banner, method_type
+    env = '%d.%d.%d' % sys.version_info[:3]
+    print_solver_banner("LQNS analysis [method: %s; type: %s; lang: python; env: %s] completed in %fs."
+                        % (method, method_type('LQNS', method), env, runtime))

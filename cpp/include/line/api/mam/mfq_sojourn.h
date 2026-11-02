@@ -97,7 +97,7 @@ MeRepresentation<T> mfq_sojourn(const Matrix<T>& Q, const Matrix<T>& Rin, const 
     const Matrix<T> Rnet = sub(Rin, Rout);
     const GeneralFluidSolution<T> s = mfq_general_solve(Q, Rnet, Q0, prec);
     const std::size_t Np = s.ini.size();
-    if (Np == 0) throw NumericError("mfq_sojourn: the fluid model has no up-drift states");
+    if (Np == 0) throw NumericError(ErrorKind{"Degenerate"}, "mfq_sojourn: the fluid model has no up-drift states");
 
     const Matrix<T> negKinv = inverse(scale(s.K, T(-one)));
     const std::vector<T> iniKi = vecmul(s.ini, negKinv);  // ini (-K)^-1
@@ -109,7 +109,7 @@ MeRepresentation<T> mfq_sojourn(const Matrix<T>& Q, const Matrix<T>& Rin, const 
         const std::vector<T> b = vecmul(vecmul(iniKi, s.clo), Rin);
         for (std::size_t j = 0; j < N; ++j) lambda += a[j] + b[j];
     }
-    if (lambda <= zero) throw NumericError("mfq_sojourn: non-positive fluid arrival rate");
+    if (lambda <= zero) throw NumericError(ErrorKind{"Degenerate"}, "mfq_sojourn: non-positive fluid arrival rate");
 
     MeRepresentation<T> out;
     const std::size_t n = N * Np;
@@ -118,7 +118,7 @@ MeRepresentation<T> mfq_sojourn(const Matrix<T>& Q, const Matrix<T>& Rin, const 
         for (std::size_t i = 0; i < Np; ++i) {
             delta[i] = iniKi[i] / lambda;
             if (delta[i] == zero)
-                throw NumericError(
+                throw NumericError(ErrorKind{"Singular"},
                     "mfq_sojourn: the PH similarity is singular on this model; ask for the ME "
                     "representation instead");
         }

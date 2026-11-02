@@ -185,7 +185,7 @@ public final class InputOutput {
                 if (!suppressedWarnings) {
                     line_printf(String.format("[%s] %s",
                                     caller,
-                                    "Message casted more than once, repetitions will not be printed on screen for 60 seconds."),
+                                    "Message cast more than once, repetitions will not be printed on screen for 60 seconds."),
                             Level.WARNING);
                     suppressedWarnings = true;
                     suppressedWarningTic = currentTime;
@@ -237,6 +237,28 @@ public final class InputOutput {
     }
 
     /**
+     * Report a deliberate LINE diagnostic under an identifier of the error
+     * vocabulary and abort, e.g.
+     * {@code line_error(ErrorId.unsupported("Cache"), caller, msg)}.
+     *
+     * <p>Throws the {@link LineException} subclass that matches the id's
+     * category, so callers can catch {@link LineUnsupportedException} and the
+     * like. MATLAB twin: {@code line_error('LINE:unsupported:Cache', caller, msg)}.</p>
+     */
+    public static void line_error(ErrorId errorId, String caller, String msg) {
+        line_error(errorId, caller, msg, null);
+    }
+
+    /** As {@link #line_error(ErrorId, String, String)}, keeping the cause. */
+    public static void line_error(ErrorId errorId, String caller, String msg, Throwable cause) {
+        String finalmsg = String.format("[%s] %s", caller, msg);
+        if (GlobalConstants.Verbose != VerboseLevel.SILENT) {
+            line_printf(finalmsg, Level.SEVERE);
+        }
+        throw LineException.create(errorId, finalmsg, cause);
+    }
+
+    /**
      * Registry of the external-tool acknowledgements already printed in this
      * session (one JVM = one session). Distinct from the collective
      * library-attribution flag of the native solvers: each external tool a
@@ -245,30 +267,6 @@ public final class InputOutput {
     private static final java.util.Set<String> toolAckShown =
             java.util.Collections.synchronizedSet(new java.util.HashSet<String>());
 
-    /**
-     * Print, once per session, the acknowledgement of the external tool that a
-     * wrapper solver delegates to, together with the pointer to its official
-     * website and the canonical paper to cite. The acknowledgement is
-     * pull-based, like the library attribution: nothing is printed at the
-     * default verbosity, and only a caller that asks for it explicitly, by
-     * running at {@link VerboseLevel#DEBUG}, gets the line, at most once per
-     * tool per session. {@code solver.citations()} and
-     * {@link #line_citation(String)} are the quiet ways to obtain the same
-     * reference.
-     *
-     * <p>The strings were verified against each upstream project's own pages;
-     * do not reword an author list or a URL from memory. Mirror any edit in
-     * the MATLAB ({@code matlab/src/io/line_ack.m}) and Python
-     * ({@code line_solver/api/io/logging.py}) tables. The table covers the
-     * in-tree wrapper solvers only; out-of-tree solvers carry their own
-     * text.</p>
-     *
-     * <p>The machine-readable form of the same reference is
-     * {@link #line_citation(String)}, which returns the BibTeX entry.</p>
-     *
-     * @param verbose  the caller's verbosity level
-     * @param toolName the external tool, e.g. "JMT", "LQNS", "QNS"
-     */
     /**
      * Prints the LINE startup banner, as MATLAB's lineStart and python's
      * line_solver.lineStart do.
@@ -294,6 +292,30 @@ public final class InputOutput {
         return version;
     }
 
+    /**
+     * Print, once per session, the acknowledgement of the external tool that a
+     * wrapper solver delegates to, together with the pointer to its official
+     * website and the canonical paper to cite. The acknowledgement is
+     * pull-based, like the library attribution: nothing is printed at the
+     * default verbosity, and only a caller that asks for it explicitly, by
+     * running at {@link VerboseLevel#DEBUG}, gets the line, at most once per
+     * tool per session. {@code solver.citations()} and
+     * {@link #line_citation(String)} are the quiet ways to obtain the same
+     * reference.
+     *
+     * <p>The strings were verified against each upstream project's own pages;
+     * do not reword an author list or a URL from memory. Mirror any edit in
+     * the MATLAB ({@code matlab/src/io/line_ack.m}) and Python
+     * ({@code line_solver/api/io/logging.py}) tables. The table covers the
+     * in-tree wrapper solvers only; out-of-tree solvers carry their own
+     * text.</p>
+     *
+     * <p>The machine-readable form of the same reference is
+     * {@link #line_citation(String)}, which returns the BibTeX entry.</p>
+     *
+     * @param verbose  the caller's verbosity level
+     * @param toolName the external tool, e.g. "JMT", "LQNS", "QNS"
+     */
     public static void line_ack(VerboseLevel verbose, String toolName) {
         if (verbose != VerboseLevel.DEBUG || GlobalConstants.Verbose == VerboseLevel.SILENT) {
             return;

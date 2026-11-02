@@ -44,7 +44,7 @@ T fj_respt_nt(unsigned K, const T& lambda, const T& mu) {
     if (K < 2) throw InputError("fj_respt_nt: the Nelson-Tantawi approximation requires K >= 2");
     const T one = num_traits<T>::from_int(1);
     const T rho = lambda / mu;
-    if (rho >= one) throw NumericError("fj_respt_nt: unstable system, rho = lambda/mu >= 1");
+    if (rho >= one) throw NumericError(ErrorKind{"Instability"}, "fj_respt_nt: unstable system, rho = lambda/mu >= 1");
 
     const T H_K = fj_harmonic<T>(K);
     const T H_2 = fj_harmonic<T>(2);

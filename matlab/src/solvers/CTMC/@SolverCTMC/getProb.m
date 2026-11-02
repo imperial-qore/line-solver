@@ -3,7 +3,7 @@ function varargout = getProb(self,varargin)
 %
 % @brief Returns state probabilities for a given node, including phase information
 %
-% This method computes the steady-state marginal state probability distribution
+% Computes the steady-state marginal state probability distribution
 % for jobs at a specified station. Unlike getProb_aggr(), this method returns
 % full state-space probabilities including phase information from service distributions.
 %
@@ -51,25 +51,12 @@ function Pnir = getProb_impl(self, node, state)
 % GETPROB_IMPL Implementation of GETPROB; see the wrapper above.
 
 
-% lang='cpp' answers this from the Prob column of -a prob, the DETAILED marginal
-% (phases and buffer arrangement included) of the state the model carries; a
-% state prior over several rows is refused by name. See CPPLINE.assertSingleState.
-%
-% A STATE NAMED IN THE CALL stays with the native path: `-a prob` reports the
-% marginal of the state model.json carries and takes no per-call state, so
-% serving one here would mean writing it onto the caller's model first.
-if isfield(self.options,'lang') && strcmp(self.options.lang,'cpp') && ~self.isChainSolver()
-    if nargin >= 3
-        CPPLINE.cppUnsupported(self.name, 'getProb(node, state)', ...
-            ['line-cli reports the marginal at the state the model carries and takes no ' ...
-            'per-call state, so answering a named one would mean writing it onto the ' ...
-            'caller''s model first']);
+if ~self.isChainSolver()
+    if nargin >= 3, args = {node, state}; else, args = {node}; end
+    [served, Pnir] = LineBackend.serve(self, 'ctmcGetProb', args{:});
+    if served
+        return
     end
-    CPPLINE.assertSingleState(self.name, 'getProb', self.model);
-    if ~isnumeric(node), istc = node.index; else, istc = node; end
-    Pnir = CPPLINE.probEntry(CPPLINE.probAggr(self.name, self.model, self.options), ...
-        'Prob', istc, self.name, 'getProb');
-    return
 end
 
 if self.isChainSolver()
@@ -77,18 +64,18 @@ if self.isChainSolver()
     % single state, identified by its row in the chain state space or, when
     % the chain carries none, by its 1-based state index.
     if nargin<2
-        line_error(mfilename,'getProb in chain mode requires a state index or a state vector.');
+        line_error('LINE:input:Argument', mfilename,'getProb in chain mode requires a state index or a state vector.');
     end
     pi = self.getProbSys();
     if isempty(self.chainModel.stateSpace)
         idx = node;
         if ~isscalar(idx) || idx~=round(idx) || idx<1 || idx>length(pi)
-            line_error(mfilename,'The chain carries no state space, so getProb requires a state index in 1..%d.', length(pi));
+            line_error('LINE:input:Argument', mfilename,'The chain carries no state space, so getProb requires a state index in 1..%d.', length(pi));
         end
     else
         idx = matchrow(self.chainModel.stateSpace, reshape(node,1,[]));
         if idx<1
-            line_error(mfilename,'The requested state is not in the chain state space.');
+            line_error('LINE:input:Argument', mfilename,'The requested state is not in the chain state space.');
         end
     end
     Pnir = pi(idx);
@@ -103,7 +90,7 @@ if GlobalConstants.DummyMode
 end
 
 if nargin<2 %~exist('node','var')
-    line_error(mfilename,'getProb requires to pass a parameter the station of interest.');
+    line_error('LINE:input:Argument', mfilename,'getProb requires to pass a parameter the station of interest.');
 end
 if ~isfield(self.options,'keep')
     self.options.keep = false;

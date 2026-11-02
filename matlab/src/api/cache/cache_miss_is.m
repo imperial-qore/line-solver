@@ -8,7 +8,7 @@
  % @brief Computes cache miss rates using importance sampling
  %
  % @details
- % This function computes global, per-user, and per-item miss rates for
+ % Computes global, per-user, and per-item miss rates for
  % cache models using Monte Carlo importance sampling.
  %
  % @par Syntax:

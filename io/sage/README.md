@@ -53,7 +53,20 @@ whose self-test or readiness check fails.
 | POST | `/api/v1/simplify` | `{exprs, form}` | `{results}` |
 | POST | `/api/v1/diff` | `{exprs, var, order}` | `{results}` |
 | POST | `/api/v1/eval` | `{exprs, values}` | `{exact, values}` |
-| POST | `/api/v1/fluid/odes` | `{rhs, vars, want}` | `{jacobian, latex, equilibria}` |
+| POST | `/api/v1/fluid/odes` | `{rhs, vars, want, constraints, domain}` | `{jacobian, latex, equilibria, equilibria_exact, equilibria_method, equilibria_unsolved}` |
+
+`fluid/odes` (1.1.0): `constraints` lists expressions `g(x)` the equilibria
+must also zero (e.g. `x1 + x2 - 3`, a closed chain of 3 jobs, without which a
+closed model's equilibria are a continuum), and `domain` is `real` (default)
+or `nonnegative`. An algebraic drift (rational powers such as the p-norm
+radicals) is solved by eliminating the radicals over QQ and taking the real
+points as exact algebraic numbers, printed exactly up to degree 2 and as
+30-digit decimals beyond (`equilibria_exact`); anything else falls back to
+Sage `solve()` (`equilibria_method`). When `solve()` cannot isolate a point
+(the exp() terms of a softmin drift) the equations it hands back are listed
+under `equilibria_unsolved` and are never reported as equilibria, so an empty
+`equilibria` means "no closed form found", not "none exist". `/api/v1/info` lists
+`features: ["fluid_odes_constraints"]` for clients to gate on.
 
 Every response carries `status`, `"ok"` or `"error"`; an error also carries a
 machine-readable `code` (`parse`, `input`, `singular`, `absorbing`, `timeout`,

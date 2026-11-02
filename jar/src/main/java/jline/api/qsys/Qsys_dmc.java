@@ -22,7 +22,7 @@ public final class Qsys_dmc {
         if (!(c >= 1)) throw new IllegalArgumentException("Number of servers must be >= 1");
 
         double rho = lambdaArr / (c * mu);
-        if (!(rho < 1.0 - 1e-12)) throw new IllegalArgumentException("Load rho=" + rho + " must be strictly less than 1");
+        if (!(rho < 1.0 - 1e-12)) throw new jline.io.LineNumericalException(jline.io.ErrorId.numerical("Instability"), "Load rho=" + rho + " must be strictly less than 1");
 
         double s = 1.0 / lambdaArr;
 

@@ -2,6 +2,8 @@ package jline.api.map;
 
 import jline.util.matrix.Matrix;
 
+import jline.io.ErrorId;
+import jline.io.LineNumericalException;
 /**
  * MAP/M/1-PS Sojourn Time Distribution
  *
@@ -42,7 +44,7 @@ public final class MAPM1PSCdfRespT {
 
         double rho = lambda / mu;
         if (!(rho < 1.0)) {
-            throw new IllegalArgumentException("System is unstable (rho = " + rho + " >= 1)");
+            throw new LineNumericalException(ErrorId.numerical("Instability"), "System is unstable (rho = " + rho + " >= 1)");
         }
 
         Matrix R = computeRMatrix(C, D, mu);

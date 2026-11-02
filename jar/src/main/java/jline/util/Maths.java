@@ -172,7 +172,6 @@ public class Maths {
      * Computes the error function (erf) of a value.
      * The error function is the integral of the Gaussian distribution.
      * 
-     * @param x the input value
      * @return the error function value erf(x)
      */
     public static double normalErf(double x) {
@@ -203,7 +202,6 @@ public class Maths {
      * <p>A scaled Pade approximation algorithm from Golub and Van Loan "Matrix Computations",
      * algorithm 11.3.1 and 11.2.
      *
-     * @param matrix
      * @return matrix exponential of the matrix
      */
     public static Matrix matrixExp(Matrix matrix) {
@@ -306,7 +304,6 @@ public class Maths {
     /**
      * Computes the factorial of an integer.
      * 
-     * @param n the input value
      * @return n! (n factorial)
      */
     public static int fact(int n) {
@@ -316,7 +313,6 @@ public class Maths {
     /**
      * Computes the factorial of a double value using the gamma function.
      * 
-     * @param n the input value
      * @return n! = Γ(n+1)
      */
     public static double fact(double n) {
@@ -326,7 +322,6 @@ public class Maths {
     /**
      * Computes the natural logarithm of the factorial.
      * 
-     * @param n the input value
      * @return ln(n!)
      */
     public static double factln(int n) {
@@ -336,7 +331,6 @@ public class Maths {
     /**
      * Computes the natural logarithm of the factorial for a double value.
      * 
-     * @param n the input value  
      * @return ln(n!) = ln(Γ(n+1))
      */
     public static double factln(double n) {
@@ -347,7 +341,6 @@ public class Maths {
      * Computes the gamma function via Lanczos approximation formula.
      * The gamma function is an extension of the factorial function to real and complex numbers.
      * 
-     * @param x the input value
      * @return Γ(x)
      */
     public static double gammaFunction(double x) {
@@ -1290,7 +1283,7 @@ public class Maths {
 
     /**
      * Computes a specialized function used in simplex-based optimization algorithms.
-     * This function evaluates an exponential transformation of the input variables
+     * Evaluates an exponential transformation of the input variables
      * combined with matrix operations involving L and N matrices.
      *
      * <p>The function performs the following computation:</p>

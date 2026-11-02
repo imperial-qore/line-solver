@@ -22,7 +22,7 @@ sn = self.getStruct();
 % solution, so the run ended with an empty table under this solver's name.
 structural = jmtMethodRefusal(sn, options.method, options);
 if ~isempty(structural)
-    line_error(mfilename, structural);
+    line_error(jmtStructuralRefusalId(sn, structural), mfilename, structural);
 end
 
 Solver.resetRandomGeneratorSeed(options.seed);
@@ -37,43 +37,24 @@ switch options.lang
         % failures in one lang='python' suite run, every one of them an example
         % that merely names SolverJMT.
         line_debug(options, 'JMT: using lang=python, delegating to native line_solver');
-        [QN,UN,RN,TN,AN,WN,runtime] = PYLINE.getAvg(self.name, self.model, options);
-        self.setAvgResults(QN,UN,RN,TN,AN,WN,[],[],runtime,options.method,NaN);
+        res = PythonBackend().getAvg(self, options);
+        LineBackend.store(self, res);
+       runtime = res.runtime;
+        runtime = res.runtime;
         return
     case 'java'
         line_debug(options, 'JMT: using lang=java, delegating to JLINE SolverJMT');
-        jmodel = LINE2JLINE(self.model);
-        M = jmodel.getNumberOfStations;
-        R = jmodel.getNumberOfClasses;
-        jsolver = JLINE.SolverJMT(jmodel, options);
-        T0=tic;
-        % getAvgTable(true) is the UNFILTERED grid, and the reshape below needs it:
-        % the no-argument getter DROPS every (station,class) cell whose six metrics
-        % are all zero, so on a model with a disabled pair it returns fewer than M*R
-        % entries and reshape(...,R,M) errors out. MATLAB applies its own filter when
-        % the table is PRINTED, so the bridge must carry the whole grid, zeros included.
-        [QN,UN,RN,WN,AN,TN] = JLINE.arrayListToResults(jsolver.getAvgTable(true));
-        runtime = toc(T0);
-        CN = [];
-        XN = [];
-        QN = reshape(QN',R,M)';
-        UN = reshape(UN',R,M)';
-        RN = reshape(RN',R,M)';
-        WN = reshape(WN',R,M)';
-        AN = reshape(AN',R,M)';
-        TN = reshape(TN',R,M)';
-        lG = NaN;
-        lastiter = NaN;
-        self.setAvgResults(QN,UN,RN,TN,AN,WN,CN,XN,runtime,options.method,lastiter);
-        self.result.Prob.logNormConstAggr = lG;
-        self.result.solverSpecific.sn = JLINE.from_jline_struct(jmodel);
-        self.result.Prob.logNormConstAggr = lG;
+        res = JavaBackend().getAvg(self, options, 'Tic', tic, 'LogNormConst', NaN);
+        LineBackend.store(self, res);
+        runtime = res.runtime;
+        self.result.solverSpecific.sn = JLINE.from_jline_struct(res.jmodel);
         return
     case 'cpp'
         % line-cli -s jmt writes the JSIM document from model.json and runs the same JMT.jar; without this case the switch fell through with no results set.
         line_debug(options, 'JMT: using lang=cpp, delegating to the C++ line-cli');
-        [QN,UN,RN,TN,AN,WN,runtime] = CPPLINE.getAvg(self.name, self.model, options);
-        self.setAvgResults(QN,UN,RN,TN,AN,WN,[],[],runtime,options.method,NaN);
+        res = CppBackend().getAvg(self, options);
+        LineBackend.store(self, res);
+        runtime = res.runtime;
         return
     case 'matlab'
         line_debug(options, 'JMT: using lang=matlab');
@@ -92,7 +73,7 @@ switch options.lang
 
         if self.enableChecks && ~self.supports(self.model)
             %    if options.verbose
-            line_error(mfilename,'This model contains features not supported by the solver.');
+            line_error(self.unsupportedRefusalId(options.method), mfilename,'This model contains features not supported by the solver.');
             %    end
             %    runtime = toc(T0);
             %    return
@@ -134,6 +115,8 @@ switch options.lang
         self.maxSamples = options.samples;
         % Sync xmlParser maxSamples with solver (ensures corrected sample count is used in XML)
         self.xmlParser.maxSamples = options.samples;
+        % and maxEvents, which sampleAggr/sampleSysAggr set on the solver and JMTIO otherwise writes as -1
+        self.xmlParser.maxEvents = self.maxEvents;
         sn = self.getStruct;
 
         % A finite timespan under 'default' runs the transient ensemble: config.replications
@@ -234,7 +217,7 @@ switch options.lang
                         end
                     end
                     if validReplications == 0
-                        line_error(mfilename, 'No valid replications produced. Cannot compute transient averages.');
+                        line_error('LINE:external:JMT', mfilename, 'No valid replications produced. Cannot compute transient averages.');
                         return;
                     end
                     QNt = cellzeros(sn.nstations, sn.nclasses, length(tu), 2);
@@ -321,7 +304,7 @@ switch options.lang
             case {'jmva','jmva.amva','jmva.mva','jmva.recal','jmva.comom','jmva.chow','jmva.bs','jmva.aql','jmva.lin','jmva.dmlin','jmva.ls',...
                     'jmt.jmva','jmt.jmva.mva','jmt.jmva.amva','jmt.jmva.recal','jmt.jmva.comom','jmt.jmva.chow','jmt.jmva.bs','jmt.jmva.aql','jmt.jmva.lin','jmt.jmva.dmlin','jmt.jmva.ls'}
                 line_debug(options, 'JMT: using JMVA method: %s', options.method);
-                fname = self.writeJMVA(sn, getJMVATempPath(self), self.options);
+                fname = self.writeJMVA(sn, getJMVATempPath(self), options); % the options this run was asked with
                 if options.verbose
                     line_printf('JMT model: %s\n',fname);
                 end
@@ -351,7 +334,7 @@ switch options.lang
         end
     otherwise
         % An unrecognised lang used to fall out with no results set, reported as "unable to return results for this model": a dispatch hole.
-        line_error(mfilename, sprintf(['SolverJMT does not know lang=''%s''. Use ' ...
+        line_error('LINE:input:Option', mfilename, sprintf(['SolverJMT does not know lang=''%s''. Use ' ...
             'lang=''matlab'', lang=''java'' or lang=''cpp''.'], char(options.lang)));
 end
 end

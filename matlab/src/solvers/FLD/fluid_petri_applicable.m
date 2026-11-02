@@ -63,6 +63,20 @@ for ind = find(sn.nodetype == NodeType.Place)'
     end
 end
 
+% -- fluid places (FSPN) -----------------------------------------------------
+% A fluid place holds a level, not tokens, so every way of putting a token on it
+% is refused, and so is a fluid arc an immediate mode carries: a guard or a flow
+% on a mode that fires in zero time is a sliding mode on the guard surface,
+% which a mean-field drift has no value for.
+[ok, reason] = sn_fluid_refusal(sn);
+if ok
+    [ok, reason] = local_fluid_immediate(sn);
+end
+if ~ok
+    return
+end
+ok = false;
+
 % options.config.hide_immediate is NOT consulted here. It is on by default now,
 % and this route never builds the event set ODE_ELIMINATE_IMMEDIATE acts on: it
 % carries immediate firings as algebraic unknowns instead, which is the stronger
@@ -70,4 +84,28 @@ end
 % so the flag reaches nothing here and refusing on it would refuse every SPN.
 
 ok = true;
+end
+
+% ---------------------------------------------------------------------------
+function [ok, reason] = local_fluid_immediate(sn)
+% A guard on an immediate mode fires it the instant the level crosses, which is
+% a sliding mode on the guard surface that a mean-field drift has no value for;
+% the PDMP simulator of SolverSSA does answer it.
+ok = true;
+reason = '';
+for ind = find(sn.nodetype == NodeType.Transition)'
+    np = sn.nodeparam{ind};
+    if ~isfield(np, 'fluidguard')
+        continue
+    end
+    for m = 1:np.nmodes
+        if np.timing(m) == TimingStrategy.IMMEDIATE && ~isempty(np.fluidguard{m})
+            ok = false;
+            reason = sprintf(['immediate mode %s of transition %s carries a fluid guard, which fires it on ' ...
+                'the guard surface itself: a sliding mode the mean-field drift has no value for; use ' ...
+                'SolverSSA'], np.modenames{m}, sn.nodenames{ind});
+            return
+        end
+    end
+end
 end

@@ -13,6 +13,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Random;
 
+import jline.io.ErrorId;
+import jline.io.LineNumericalException;
 public final class Pfqn_procomom {
 
     private Pfqn_procomom() {
@@ -630,7 +632,7 @@ public final class Pfqn_procomom {
             }
             // see _kb/03-api-layer.md for rationale
             if (FastMath.abs(R[i][i]) < 1e-30)
-                throw new RuntimeException("pfqn_procomom: singular triangular factor");
+                throw new LineNumericalException(ErrorId.numerical("Singular"), "pfqn_procomom: singular triangular factor");
             x[i] = sum / R[i][i];
         }
         return x;

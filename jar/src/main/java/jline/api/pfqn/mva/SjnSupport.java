@@ -14,6 +14,8 @@ package jline.api.pfqn.mva;
 import org.apache.commons.math3.special.Gamma;
 import org.apache.commons.math3.util.FastMath;
 
+import jline.io.ErrorId;
+import jline.io.LineNumericalException;
 final class SjnSupport {
     private SjnSupport() {}
 
@@ -323,11 +325,11 @@ final class SjnSupport {
         }
         for (int i = 0; i < ngrid; i++) {
             if (den[i] <= 0) {
-                throw new RuntimeException(sjnSingularMessage(m));
+                throw new LineNumericalException(ErrorId.numerical("Singular"), sjnSingularMessage(m));
             }
         }
         if (deninf <= 0) {
-            throw new RuntimeException(sjnSingularMessage(m));
+            throw new LineNumericalException(ErrorId.numerical("Singular"), sjnSingularMessage(m));
         }
         double[] W = new double[ngrid];
         for (int i = 0; i < ngrid; i++) {
@@ -352,7 +354,7 @@ final class SjnSupport {
             b = 0;
             c = 0;
         } else if (slope < 0) {
-            throw new RuntimeException("the conditional waiting time at SJN station " + m
+            throw new LineNumericalException(ErrorId.numerical("Instability"), "the conditional waiting time at SJN station " + m
                     + " decreases in the job size, which the discipline forbids: the recursion has"
                     + " become numerically unstable.");
         } else {

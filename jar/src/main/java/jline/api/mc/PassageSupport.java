@@ -12,6 +12,8 @@ import org.apache.commons.math3.complex.Complex;
 
 import jline.util.matrix.Matrix;
 
+import jline.io.ErrorId;
+import jline.io.LineNumericalException;
 /**
  * Shared machinery for the passage-time family: target validation, the
  * reachability closure, and a complex linear solve.
@@ -117,7 +119,7 @@ final class PassageSupport {
                 }
             }
             if (!(best > 0.0)) {
-                throw new RuntimeException(fn + ": singular transform matrix");
+                throw new LineNumericalException(ErrorId.numerical("Singular"), fn + ": singular transform matrix");
             }
             if (piv != k) {
                 Complex[] tmp = M[k];
@@ -153,7 +155,7 @@ final class PassageSupport {
     static Matrix solveReal(Matrix A, Matrix b, String fn) {
         Matrix x = new Matrix(A.getNumRows(), 1);
         if (!Matrix.solve(A, b, x)) {
-            throw new RuntimeException(fn + ": the linear system is singular");
+            throw new LineNumericalException(ErrorId.numerical("Singular"), fn + ": the linear system is singular");
         }
         return x;
     }

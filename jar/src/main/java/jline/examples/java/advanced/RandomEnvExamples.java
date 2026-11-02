@@ -41,7 +41,7 @@ import java.util.Scanner;
 /**
  * Examples demonstrating queueing networks in random environments.
  * 
- * This class provides Java implementations corresponding to the example notebooks
+ * Provides Java implementations corresponding to the example notebooks
  * in jline.examples.java.advanced.randomEnv package.
  */
 public class RandomEnvExamples {
@@ -1394,6 +1394,234 @@ public class RandomEnvExamples {
     }
 
     /**
+     * `renv_lqn_attackgraph.m`: an attack graph driving a layered queueing
+     * network, inspired by J. Soikkeli, G. Casale, L. Munoz-Gonzalez, E. C. Lupu,
+     * "Redundancy Planning for Cost Efficient Resilience to Cyber Attacks", IEEE
+     * TDSC 2023.
+     *
+     * <p>The attack model is the one of
+     * {@link PassageTimeExample#passage_attackgraph_redundancy()}: each scenario is
+     * a plan of exploits, step k takes an exponential time of mean tau and is
+     * detected with probability pd, and every end state of the chain is an outcome
+     * in which the attacker disrupts the servers it holds. Here the chain becomes a
+     * random ENVIRONMENT. Every state of the chain is a stage; while the attack is
+     * in progress the service runs at full capacity, an outcome takes the disrupted
+     * servers out for an exponential repair time of mean tr, and the restored and
+     * contained stages are ABSORBING. The environment is therefore an absorbing
+     * chain, which SolverENV method 'occupation' solves: each distinct stage LQN is
+     * solved once in steady state, and the stages are weighted by the time the
+     * environment is expected to spend in them over the horizon [0,T], starting
+     * from the scenario weights given in options.config.env_init.
+     *
+     * <p>The service is a three-tier LQN: 260 clients call an application tier
+     * whose processor multiplicity is the number of available application servers
+     * (regular plus alternative), which calls a database-server tier, which calls
+     * the database. A tier with no server left has multiplicity 0 and stops the
+     * service. As in the paper, a stage counts as DOWNTIME when its throughput
+     * falls below 90% of the undisrupted one.
+     *
+     * <p>Allocation x = [SA, SAA, SD, DB]: regular and alternative application
+     * servers, database servers, databases.
+     *
+     * @throws Exception if the solver encounters an error
+     */
+    public static void renv_lqn_attackgraph() throws Exception {
+        double pd = 0.3;      // detection probability of a detectable step
+        double T = 720;       // horizon [h]: one month
+        int caseNo = 1;       // repeats on identical servers are not detectable
+        java.util.Map<String, Double> xCache = new java.util.HashMap<String, Double>();
+        double xRef = attackStageTput(new int[]{2, 0, 3, 1}, xCache);
+        System.out.printf("Undisrupted throughput Xref = %.4f req/s, downtime when X < %.4f%n%n", xRef, 0.9 * xRef);
+        System.out.printf("%-14s %-6s %-8s %-14s %-12s %s%n", "allocation", "tr[h]", "stages", "E[X]/Xref",
+                "E[down] [h]", "P(in repair at T)");
+        for (int[] x : new int[][]{{2, 0, 3, 1}, {2, 2, 3, 1}}) {
+            for (double tr : new double[]{10, 72}) {
+                java.util.List<int[]> avail = new java.util.ArrayList<int[]>();
+                double[][] pi0 = new double[1][];
+                Environment env = attackEnvironment(x, pd, caseNo, tr, avail, pi0);
+                SolverOptions options = new SolverOptions(SolverType.ENV);
+                options.method = "occupation";
+                options.timespan = new double[]{0, T};
+                options.config.env_init = pi0[0];
+                options.verbose = VerboseLevel.SILENT;
+                // stages sharing an LQN share its solver
+                java.util.Map<String, SolverLN> lnSolvers = new java.util.HashMap<String, SolverLN>();
+                Model[] stageModels = env.getStageModels();
+                Solver[] solvers = new Solver[stageModels.length];
+                for (int e = 0; e < stageModels.length; e++) {
+                    LayeredNetwork m = (LayeredNetwork) stageModels[e];
+                    if (!lnSolvers.containsKey(m.getName())) {
+                        lnSolvers.put(m.getName(), attackLnSolver(m));
+                    }
+                    solvers[e] = lnSolvers.get(m.getName());
+                }
+                SolverENV solver = new SolverENV(env, solvers, options);
+                solver.getAvg();
+                SolverENV.StageOccupation so = solver.getStageOccupation();
+                int E = so.occupation.length();
+                double ex = 0, down = 0;
+                for (int e = 0; e < E; e++) {
+                    double xe = attackStageTput(avail.get(e), xCache);
+                    ex += so.weight.get(e) * xe;
+                    if (xe < 0.9 * xRef) {
+                        down += so.occupation.get(e);
+                    }
+                }
+                double[] q = attackFinalProb(env, pi0[0], T);
+                double pRepair = 0;
+                for (int e = 0; e < E; e++) {
+                    int[] a = avail.get(e);
+                    boolean less = false;
+                    for (int t = 0; t < 4; t++) {
+                        less = less || a[t] < x[t];
+                    }
+                    if (less) {
+                        pRepair += q[e];
+                    }
+                }
+                System.out.printf("%-14s %-6s %-8d %-14.4f %-12.2f %.4f%n",
+                        java.util.Arrays.toString(x).replace(",", ""), java.math.BigDecimal.valueOf(tr)
+                                .stripTrailingZeros().toPlainString(), E, ex / xRef, down, pRepair);
+            }
+        }
+    }
+
+    /**
+     * Stages 0..n-1 are the states of the attack chain; an outcome state that took
+     * servers out runs the disrupted LQN until repair, then moves to the absorbing
+     * restored stage n. Stages with the same availability share one LQN object.
+     * Fills avail with the availability of each stage and pi0[0] with the initial
+     * stage law.
+     */
+    private static Environment attackEnvironment(int[] x, double pd, int caseNo, double tr,
+                                                 java.util.List<int[]> avail, double[][] pi0) {
+        java.util.List<PassageTimeExample.AttackOutcome> outc = new java.util.ArrayList<PassageTimeExample.AttackOutcome>();
+        Matrix[] qp = PassageTimeExample.redundancyChain(x, pd, caseNo, outc);
+        Matrix Q = qp[0];
+        int n = Q.getNumRows();
+        for (int e = 0; e <= n; e++) {
+            avail.add(x.clone());
+        }
+        for (PassageTimeExample.AttackOutcome o : outc) {
+            int[] a = avail.get(o.state);
+            for (int t = 0; t < 4; t++) {
+                a[t] = x[t] - o.down[t];
+            }
+        }
+        java.util.Map<String, LayeredNetwork> models = new java.util.HashMap<String, LayeredNetwork>();
+        Environment env = new Environment("AttackGraph", n + 1);
+        for (int e = 0; e <= n; e++) {
+            String key = java.util.Arrays.toString(avail.get(e)).replace(",", "");
+            if (!models.containsKey(key)) {
+                models.put(key, attackThreeTierLqn(avail.get(e)));
+            }
+            env.addStage(e, "S" + (e + 1), key, models.get(key));
+        }
+        for (int i = 0; i < n; i++) {
+            for (int j = 0; j < n; j++) {
+                if (j != i && Q.get(i, j) > 0) {
+                    env.addTransition(i, j, new Exp(Q.get(i, j)));
+                }
+            }
+        }
+        for (PassageTimeExample.AttackOutcome o : outc) {
+            boolean anyDown = false;
+            for (int d : o.down) {
+                anyDown = anyDown || d > 0;
+            }
+            if (anyDown) {
+                env.addTransition(o.state, n, new Exp(1.0 / tr));
+            }
+        }
+        pi0[0] = new double[n + 1];
+        for (int e = 0; e < n; e++) {
+            pi0[0][e] = qp[1].get(0, e);
+        }
+        return env;
+    }
+
+    /** Probability of each stage at time T, from the same exponential arcs. */
+    private static double[] attackFinalProb(Environment env, double[] pi0, double T) {
+        int E = pi0.length;
+        Matrix A = new Matrix(E, E);
+        for (int e = 0; e < E; e++) {
+            double out = 0;
+            for (int h = 0; h < E; h++) {
+                Distribution arc = env.env[e][h];
+                if (h != e && arc != null && !(arc instanceof Disabled)) {
+                    A.set(e, h, ((Markovian) arc).getRate() * T);
+                    out += A.get(e, h);
+                }
+            }
+            A.set(e, e, -out);
+        }
+        Matrix P = A.expm();
+        double[] p = new double[E];
+        for (int h = 0; h < E; h++) {
+            for (int e = 0; e < E; e++) {
+                p[h] += pi0[e] * P.get(e, h);
+            }
+        }
+        return p;
+    }
+
+    /** SolverLN over silent MVA layers. */
+    private static SolverLN attackLnSolver(LayeredNetwork model) {
+        SolverOptions mvaOpt = new SolverOptions(SolverType.MVA);
+        mvaOpt.verbose = VerboseLevel.SILENT;
+        SolverFactory factory = new SolverFactory() {
+            public NetworkSolver at(Network m) {
+                return new MVA(m, mvaOpt.copy());
+            }
+        };
+        SolverOptions lnOpt = new SolverOptions(SolverType.LN);
+        lnOpt.verbose = VerboseLevel.SILENT;
+        return new SolverLN(model, factory, lnOpt);
+    }
+
+    /** Client throughput of the LQN with availability a, solved once per vector. */
+    private static double attackStageTput(int[] a, java.util.Map<String, Double> xCache) {
+        String key = java.util.Arrays.toString(a);
+        if (!xCache.containsKey(key)) {
+            LayeredNetwork model = attackThreeTierLqn(a);
+            jline.solvers.LayeredNetworkAvgTable avg =
+                    (jline.solvers.LayeredNetworkAvgTable) attackLnSolver(model).getEnsembleAvg();
+            int tshift = model.getStruct().tshift;
+            xCache.put(key, avg.getTput().get(tshift)); // the reference task Clients
+        }
+        return xCache.get(key);
+    }
+
+    /** Clients -&gt; application tier (SA + SAA servers) -&gt; database servers -&gt; database. */
+    private static LayeredNetwork attackThreeTierLqn(int[] a) {
+        LayeredNetwork model = new LayeredNetwork("Service" + java.util.Arrays.toString(a).replace(", ", " "));
+        Processor pc = new Processor(model, "ClientHost", Integer.MAX_VALUE, SchedStrategy.INF);
+        Processor pa = new Processor(model, "AppServers", a[0] + a[1], SchedStrategy.PS);
+        Processor ps = new Processor(model, "DBServers", a[2], SchedStrategy.PS);
+        Processor pdb = new Processor(model, "Databases", a[3], SchedStrategy.PS);
+        Task tc = new Task(model, "Clients", 260, SchedStrategy.REF).on(pc);
+        tc.setThinkTime(Exp.fitMean(7));
+        Task ta = new Task(model, "App", Integer.MAX_VALUE, SchedStrategy.INF).on(pa);
+        Task ts = new Task(model, "DBServer", Integer.MAX_VALUE, SchedStrategy.INF).on(ps);
+        Task td = new Task(model, "DB", Integer.MAX_VALUE, SchedStrategy.INF).on(pdb);
+        Entry ec = new Entry(model, "Browse").on(tc);
+        Entry ea = new Entry(model, "Serve").on(ta);
+        Entry es = new Entry(model, "Query").on(ts);
+        Entry ed = new Entry(model, "Access").on(td);
+        Activity ac = new Activity(model, "Request", new Immediate()).on(tc);
+        ac.boundTo(ec).synchCall(ea, 1);
+        Activity aa = new Activity(model, "Render", Exp.fitMean(0.05)).on(ta);
+        aa.boundTo(ea).synchCall(es, 1);
+        aa.repliesTo(ea);
+        Activity as = new Activity(model, "Plan", Exp.fitMean(0.04)).on(ts);
+        as.boundTo(es).synchCall(ed, 1);
+        as.repliesTo(es);
+        Activity ad = new Activity(model, "Read", Exp.fitMean(0.02)).on(td);
+        ad.boundTo(ed).repliesTo(ed);
+        return model;
+    }
+
+    /**
      * Main method to run all random environment examples.
      *
      * @param args command line arguments (not used)
@@ -1424,7 +1652,7 @@ public class RandomEnvExamples {
         }
         
         for (String name : new String[]{"renv_basic", "renv_genqn", "renv_map_fallback",
-                                        "example_mapqn2renv", "renv_lqn_twostages",
+                                        "example_mapqn2renv", "renv_lqn_twostages", "renv_lqn_attackgraph",
                                         "renv_container_terminal", "renv_rotterdam_blending"}) {
             System.out.println("\n=== Running example: " + name + " ===");
             try {

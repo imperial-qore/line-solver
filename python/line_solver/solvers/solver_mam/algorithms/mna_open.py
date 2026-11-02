@@ -20,6 +20,7 @@ import time
 from typing import Tuple, Optional
 
 from . import MAMAlgorithm, MAMResult
+from line_solver.api.io.errors import LineUnsupportedError
 
 
 class MNAOpenAlgorithm(MAMAlgorithm):
@@ -191,7 +192,7 @@ def solver_mna_open(sn, options=None) -> MAMResult:
                 # a fork-join model ran on, reached the FCFS branch at the Join
                 # (whose nservers is Inf) and died with OverflowError in int().
                 if _node_name(sn.nodetype[ind]) == 'FORK':
-                    raise RuntimeError('Fork nodes not supported yet by QNA solver.')
+                    raise LineUnsupportedError('Fork nodes not supported yet by QNA solver.', error_id='LINE:unsupported:Fork')
                 continue
             ist = int(sn.nodeToStation[ind])
             schedI = _sched_name(sched.get(ist))

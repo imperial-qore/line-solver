@@ -16,6 +16,8 @@ import jline.GlobalConstants;
 import jline.VerboseLevel;
 import jline.util.matrix.Matrix;
 
+import jline.io.ErrorId;
+import jline.io.LineUnsupportedException;
 public final class M3pp2m_fitc_trace {
     private M3pp2m_fitc_trace() {}
 
@@ -38,7 +40,7 @@ public final class M3pp2m_fitc_trace {
 
         // Validate method for 2-class restriction
         if ("approx_cov".equals(method) && m > 2) {
-            throw new IllegalArgumentException("Approximate covariance fitting only supported for two classes.");
+            throw new LineUnsupportedException(ErrorId.unsupported("MultiClass"), "Approximate covariance fitting only supported for two classes.");
         }
 
         double[] TC = cumulativeSum(T);

@@ -440,7 +440,7 @@ std::vector<double> pfqn_busyp_multiclass(const Matrix<T>& alpha, const Matrix<T
         prev = b;
         trunc *= 2;
         if (trunc > 4096)
-            throw NumericError(
+            throw NumericError(ErrorKind{"NonConvergence"},
                 "pfqn_busyp_multiclass: the mixed busy period did not converge, so some "
                 "station of the subnetwork is nearly saturated");
     }

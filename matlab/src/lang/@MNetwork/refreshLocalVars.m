@@ -281,6 +281,16 @@ for ind=1:self.getNumberOfNodes
                     nodeparam{ind}{r}.delayoffTime = node.delayoffTime{r}.getProcess();
                 end
                 if (isa(node,'Queue') || isa(node,'QueueingStation'))
+                    % A pairwise (from, to) switchover at a non-polling queue is
+                    % part of the model, but NO solver simulates it in any
+                    % codebase (JMT's Server has no switchover parameter), so it
+                    % used to be dropped without a word.
+                    if r == 1 && ~isempty(node.switchoverTime) && min(size(node.switchoverTime)) > 1 ...
+                            && any(cellfun(@(d) ~isempty(d) && ~isa(d,'Immediate') && ~isa(d,'Disabled'), node.switchoverTime(:)))
+                        line_warning(mfilename, ['Station %s declares class-to-class switchover times, which no LINE ' ...
+                            'solver simulates at a non-polling queue: every solver answers as if they were zero. ' ...
+                            'Only POLLING switchovers are solved.\n'], node.name);
+                    end
                     if isempty(nodeparam{ind}) && (~isempty(node.pollingType) || ~isempty(node.switchoverTime))
                         nodeparam{ind} = cell(1,self.getNumberOfClasses);
                         for s=1:self.getNumberOfClasses
@@ -408,7 +418,7 @@ for ind=1:self.getNumberOfNodes
         if declares
             % Option B (BUG-83): polling + BAS-blocking share one column, so a polling+BAS station is rejected here, before state-space build
             if self.sn.sched(self.sn.nodeToStation(ind)) == SchedStrategy.POLLING
-                line_error(mfilename, sprintf(['True BAS blocking is not supported at a polling station (%s): the ', ...
+                line_error('LINE:unsupported:SchedStrategy_POLLING', mfilename, sprintf(['True BAS blocking is not supported at a polling station (%s): the ', ...
                     'polling controller and the BAS blocked marker share one local-state column. Use a non-polling ', ...
                     'scheduling strategy at the blocking station, or remove the BAS drop rule.'], self.sn.nodenames{ind}));
             end
@@ -431,7 +441,7 @@ if ~isempty(self.sn) && isfield(self.sn,'hasbreakdown') && ~isempty(self.sn.hasb
                 'or the breakdown.'], self.sn.nodenames{ind}));
         end
         if self.sn.sched(self.sn.nodeToStation(ind)) == SchedStrategy.POLLING
-            line_error(mfilename, sprintf(['Server breakdowns are not supported at a polling station (%s): the polling ' ...
+            line_error('LINE:unsupported:SchedStrategy_POLLING', mfilename, sprintf(['Server breakdowns are not supported at a polling station (%s): the polling ' ...
                 'controller and the breakdown status share one local-state column.'], self.sn.nodenames{ind}));
         end
         nvars(ind, 2*R+1) = 1;
@@ -488,7 +498,7 @@ if isfield(self.sn,'syncreply') && ~isempty(self.sn.syncreply) && any(self.sn.sy
                 continue
             end
             if SchedStrategy.toId(self.sn.sched(ist)) ~= SchedStrategy.FCFS
-                line_error(mfilename, sprintf(['Synchronous calls (REPLY signals) are supported only at FCFS ', ...
+                line_error('LINE:unsupported:SignalType_REPLY', mfilename, sprintf(['Synchronous calls (REPLY signals) are supported only at FCFS ', ...
                     'stations, but %s uses %s. A held server is encoded as a per-class counter, which is exact ', ...
                     'only where servers are interchangeable (FCFS) or unlimited (INF); the other disciplines ', ...
                     'are not yet encoded rather than infeasible. Set this station to FCFS or INF, or simulate ', ...

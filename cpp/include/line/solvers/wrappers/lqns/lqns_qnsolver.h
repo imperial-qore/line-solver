@@ -308,13 +308,13 @@ void check_qnsolver_supported(const qn::NetworkStruct<T>& L) {
         if (nt == qn::NodeType::Queue || nt == qn::NodeType::Delay ||
             nt == qn::NodeType::Source)
             continue;
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"NodeType"},
             "SolverLQNS: station '" + L.nodes[L.station_to_node[i] - 1].name +
             "' is not a Queue, a Delay or a Source, and the JMVA document qnsolver reads "
             "carries no other station type");
     }
     if (L.has_priorities())
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Priority"},
             "SolverLQNS: class priorities are outside the product-form envelope qnsolver "
             "evaluates");
 }
@@ -352,7 +352,7 @@ mva::AvgResult<T> qnsolver_engine(const qn::NetworkStruct<T>& L, const QnsOption
     // because the two conversions cannot represent the self-loop at all.
     // Mirrors matlab/src/solvers/wrappers/LQNS/qns_immfeed_refusal.m.
     if (L.has_immediate_feedback())
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"ImmediateFeedback"},
             "SolverLQNS does not support immediate feedback (sn.immfeed): neither the JMVA "
             "document qnsolver reads nor the LQN QN2LQN writes can keep a self-looping job on "
             "its server. Use SolverCTMC or SolverSSA, whose state space carries the self-loop.");
@@ -365,7 +365,7 @@ mva::AvgResult<T> qnsolver_engine(const qn::NetworkStruct<T>& L, const QnsOption
 
     if (!L.has_product_form() && !has_open) {
         if (L.has_priorities())
-            throw UnsupportedError(
+            throw UnsupportedError(ErrorKind{"Priority"},
                 "SolverLQNS: class priorities are outside the QN2LQN conversion envelope");
 
         const lqn::LqnModel<T> layered = io::qn2lqn(L);
@@ -407,6 +407,9 @@ mva::AvgResult<T> qnsolver_engine(const qn::NetworkStruct<T>& L, const QnsOption
                 if (e != 0 && !ls.defined_U[a] && ls.defined_U[e]) U(i, r) = ls.UN[e];
                 if (e != 0 && !ls.defined_T[a] && ls.defined_T[e]) Tp(i, r) = ls.TN[e];
 
+                // SolverLQNS reports busy servers over the host servers the work can
+                // reach (host_reach_mult), a Network station reports it per server.
+                U(i, r) = T(U(i, r) * num_traits<T>::from_double(lsn.host_reach_mult(a)));
                 const double servers = L.stations[i].nservers;
                 if (std::isfinite(servers) && servers > 0.0)
                     U(i, r) = T(U(i, r) / num_traits<T>::from_double(servers));
@@ -456,14 +459,14 @@ mva::AvgResult<T> qnsolver_engine(const qn::NetworkStruct<T>& L, const QnsOption
     // one, `solver_qns.m` falls off its switch and leaves `cmd` unassigned,
     // which is an undefined-variable error rather than a diagnosis.
     if (has_multiserver && !is_qnsolver_multiserver(ms))
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"Method"},
             "SolverLQNS: the multiserver approximation '" + ms +
             "' is one LQNS offers and qnsolver does not: 'qnsolver -m' accepts conway, reiser, "
             "rolia and zhou only; suri and schmidt are available only on the non-product-form "
             "closed SolverLQNS branch");
 
     if (!qnsolver_is_available())
-        throw UnsupportedError(
+        throw UnsupportedError(ErrorKind{"LQNS"},
             "SolverLQNS needs the external 'qnsolver' binary on the PATH. It ships with LQNS "
             "(http://www.sce.carleton.ca/rads/lqns/); LINE distributes no copy and runs none "
             "from a container image, because that licence forbids redistribution");
@@ -493,10 +496,10 @@ mva::AvgResult<T> qnsolver_engine(const qn::NetworkStruct<T>& L, const QnsOption
     line::util::LineConsole::step("running the qnsolver binary as a subprocess");
     const util::ProcResult pr = util::capture(argv, opt.timeout);
     if (pr.timedOut)
-        throw NumericError("SolverLQNS: qnsolver did not finish within " +
+        throw ExternalError(ErrorKind{"LQNS"}, "SolverLQNS: qnsolver did not finish within " +
                            std::to_string(opt.timeout) + "s and was killed");
     if (pr.exitCode != 0)
-        throw NumericError("SolverLQNS: qnsolver exited with code " +
+        throw ExternalError(ErrorKind{"LQNS"}, "SolverLQNS: qnsolver exited with code " +
                            std::to_string(pr.exitCode) +
                            (pr.out.empty() ? std::string() : ("\n" + pr.out)));
 
@@ -509,7 +512,7 @@ mva::AvgResult<T> qnsolver_engine(const qn::NetworkStruct<T>& L, const QnsOption
         // qnsolver exits 0 on a parse error, so the exit-code branch above never fires and its
         // own message is the only evidence of what it rejected. Carry it here or a build that
         // cannot read an <ldstation> reads as an unexplained missing file.
-        throw NumericError("SolverLQNS: qnsolver wrote no result file at '" + result_file + "'" +
+        throw ExternalError(ErrorKind{"LQNS"}, "SolverLQNS: qnsolver wrote no result file at '" + result_file + "'" +
                            (pr.out.empty() ? std::string() : ("\nqnsolver said: " + pr.out)));
     std::string line;
     std::size_t nrows = 0;
@@ -532,7 +535,7 @@ mva::AvgResult<T> qnsolver_engine(const qn::NetworkStruct<T>& L, const QnsOption
         ++nrows;
     }
     if (nrows == 0)
-        throw NumericError(
+        throw ExternalError(ErrorKind{"LQNS"},
             "SolverLQNS: qnsolver produced no station rows this model recognises; its output "
             "names no station of the model");
 
@@ -559,6 +562,13 @@ mva::AvgResult<T> qnsolver_engine(const qn::NetworkStruct<T>& L, const QnsOption
                 break;
             }
     }
+
+    // The Source is not written to the JMVA file, so qnsolver reports no row for it and its
+    // chain throughput read 0: the Source row vanished and every ArvR derived from it was 0.
+    for (std::size_t c = 0; c < C; ++c)
+        for (std::size_t i = 0; i < M; ++i)
+            if (Tchain(i, c) == zero && d.Vchain(i, c) > zero)
+                Tchain(i, c) = T(Xchain[c] * d.Vchain(i, c));
 
     // `Rchain = Wchain` of solver_qns.m: qnsolver's $R column is already the
     // per-visit residence at the station, so it is not divided by the visits.

@@ -8,7 +8,7 @@
  % @brief Computes QBD rate matrix R via successive substitutions
  %
  % @details
- % This function computes the rate matrix R for a Quasi-Birth-Death (QBD)
+ % Computes the rate matrix R for a Quasi-Birth-Death (QBD)
  % process using the successive substitutions method.
  %
  % @par Syntax:

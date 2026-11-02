@@ -173,8 +173,7 @@ def pfqn_xzgsblow(
 
     discriminant = R ** 2 - 4 * Z * max_L * (N - 1)
     if discriminant < 0:
-        # Fall back to simple bound
-        return pfqn_xzabalow(L, N, Z)
+        discriminant = 0
 
     X = 2 * N / (R + np.sqrt(discriminant))
     return float(X)
@@ -213,8 +212,7 @@ def pfqn_xzgsbup(
 
     discriminant = R ** 2 - 4 * Z * max_L * N
     if discriminant < 0:
-        # Fall back to simple bound
-        return pfqn_xzabaup(L, N, Z)
+        discriminant = 0
 
     X = 2 * N / (R + np.sqrt(discriminant))
     return float(X)

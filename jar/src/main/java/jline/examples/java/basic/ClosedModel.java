@@ -8,6 +8,7 @@ package jline.examples.java.basic;
 import jline.lang.ClosedClass;
 import jline.lang.Network;
 import jline.lang.RoutingMatrix;
+import jline.lang.constant.DropStrategy;
 import jline.lang.constant.RoutingStrategy;
 import jline.lang.constant.SchedStrategy;
 import jline.lang.nodes.ClassSwitch;
@@ -25,6 +26,33 @@ import java.util.Arrays;
  * Examples of closed queueing networks
  */
 public class ClosedModel {
+
+    /**
+     * Closed cyclic network with Blocking-After-Service (BAS) finite buffers, the model of
+     * Sec. V of Akyildiz (IEEE TSE 14(4), 1988), solved by MVABLO and by the CTMC.
+     * <p>
+     * Features:
+     * - Single closed class with 27 jobs
+     * - Three FCFS queues with rates 1, 2, 3 and capacities 12, 10, 14
+     * - BAS drop rule at every queue
+     *
+     * @return configured closed network model
+     */
+    public static Network cqn_mvablo() {
+        Network model = new Network("cqn_mvablo");
+        Queue[] node = {new Queue(model, "Queue1", SchedStrategy.FCFS), new Queue(model, "Queue2", SchedStrategy.FCFS),
+                new Queue(model, "Queue3", SchedStrategy.FCFS)};
+        ClosedClass jobclass1 = new ClosedClass(model, "Class1", 27, node[0], 0);
+        double[] rates = {1.0, 2.0, 3.0};
+        int[] caps = {12, 10, 14};
+        for (int i = 0; i < 3; i++) {
+            node[i].setService(jobclass1, new Exp(rates[i]));
+            node[i].setCapacity(caps[i]);
+            node[i].setDropRule(jobclass1, DropStrategy.BlockingAfterService);
+        }
+        model.link(Network.serialRouting(node[0], node[1], node[2]));
+        return model;
+    }
 
     /**
      * Simple closed network with a delay node and FCFS queue.

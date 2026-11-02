@@ -59,7 +59,7 @@ if any(s < 0)
     line_error(mfilename, 'The transform argument s must be non-negative.');
 end
 if K > 22
-    line_error(mfilename, 'The recurrence enumerates 2^K sub-collections; K=%d is too large.', K);
+    line_error('LINE:numerical:StateSpace', mfilename, 'The recurrence enumerates 2^K sub-collections; K=%d is too large.', K);
 end
 
 L = zeros(size(s));

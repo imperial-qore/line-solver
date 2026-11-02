@@ -3,10 +3,11 @@ import numpy as np
 from line_solver import Network, Delay, Queue, Source, Sink, Exp, OpenClass, SchedStrategy, MVA, MetricType
 from line_solver.inference import ParamEstimator, SampledMetric
 
+np.random.seed(1)
 model = Network('model')
 node = [None] * 4
 node[0] = Delay(model, 'Delay')
-node[1] = Queue(model, 'Queue1', SchedStrategy.FCFS)
+node[1] = Queue(model, 'Queue1', SchedStrategy.PS)
 node[2] = Source(model, 'Source')
 node[3] = Sink(model, 'Sink')
 jobclass = [None] * 2
@@ -31,8 +32,8 @@ n = 100
 ts = np.arange(1, n + 1, dtype=float)
 arvr1_samples = 1.0 * np.ones(n) + np.random.randn(n) * 0.05
 arvr2_samples = 0.5 * np.ones(n) + np.random.randn(n) * 0.03
-util_samples = 0.25 * np.ones(n) + np.random.randn(n) * 0.02
-util_samples = np.clip(util_samples, 0.01, 0.95)
+# PS station: U = sum_r lambda_r*D_r and R_r = D_r/(1-U), at the true demands (0.1, 0.3)
+util_samples = 0.1 * arvr1_samples + 0.3 * arvr2_samples
 respt1_samples = 0.1 / (1 - util_samples)
 respt2_samples = 0.3 / (1 - util_samples)
 

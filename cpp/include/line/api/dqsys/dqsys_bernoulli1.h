@@ -37,8 +37,11 @@
 
 #include <cmath>
 #include <cstddef>
+#include <functional>
+#include <string>
 #include <vector>
 
+#include "line/api/dqsys/dqsys_geogeo1.h"
 #include "line/num/number.h"
 #include "line/util/error.h"
 
@@ -62,7 +65,72 @@ struct Bernoulli1Result {
     T meanSojournTime;           ///< in slots, by Little's law
     T meanWaitingTime;           ///< in slots
     T normConst;                 ///< H of theorem 2.3
+    std::string analyzer = "dqsys_bernoulli1";
 };
+
+/**
+ * The reference's unbounded-buffer branch (L = Inf), bernoulli1_infinite: the
+ * Geo/Geo/1 closed form under the LAS-DA convention, with the queue-length laws
+ * returned as functions of n as the reference returns handles.
+ */
+template <class T>
+struct Bernoulli1InfiniteResult {
+    T arrivalProb;
+    T serviceProb;
+    std::function<T(std::size_t)> pmf;         ///< P(N = n), dqsys_geogeo1's pmf
+    std::function<T(std::size_t)> arrivalPmf;  ///< (1 - r) r^n, r = b(1-p)/(p(1-b))
+    T emptyProb;
+    T utilization;
+    T throughput;
+    T lossProb;                  ///< 0 on an unbounded buffer
+    T meanQueueLength;
+    T meanWaitingQueue;
+    T meanSojournTime;
+    T meanWaitingTime;
+    T normConst;                 ///< 1 / emptyProb
+    std::string analyzer = "dqsys_bernoulli1";
+};
+
+/**
+ * Unbounded buffer, the reference's default L = Inf: scalar arrival and service
+ * probabilities with b < p.
+ */
+template <class T>
+Bernoulli1InfiniteResult<T> dqsys_bernoulli1_infinite(const T& b, const T& p) {
+    const T zero = num_traits<T>::from_int(0), one = num_traits<T>::from_int(1);
+    if (b < zero || b > one)
+        throw InputError("dqsys_bernoulli1: arrival probabilities must be real and in [0,1]");
+    if (!(p > zero) || p > one)
+        throw InputError("dqsys_bernoulli1: service probabilities must be real and in (0,1]");
+    if (b >= p)
+        throw InputError("dqsys_bernoulli1: load b/p must be strictly less than 1 on an "
+                         "unbounded buffer");
+    const GeoGeo1Result<T> g = dqsys_geogeo1(b, p, GeoConvention::LAS_DA);
+    const T r = g.ratio;
+    Bernoulli1InfiniteResult<T> res;
+    res.arrivalProb = b;
+    res.serviceProb = p;
+    res.pmf = [g](std::size_t n) { return dqsys_geogeo1_pmf(g, static_cast<int>(n)); };
+    res.arrivalPmf = [r, one](std::size_t n) {
+        return T((one - r) * num_pow_int(r, static_cast<unsigned>(n)));
+    };
+    res.emptyProb = g.emptyProb;
+    res.utilization = g.utilization;
+    res.throughput = g.throughput;
+    res.lossProb = zero;
+    res.meanQueueLength = g.meanQueueLength;
+    res.meanWaitingQueue = g.meanWaitingQueue;
+    res.meanSojournTime = g.meanSojournTime;
+    res.meanWaitingTime = g.meanWaitingTime;
+    res.normConst = one / g.emptyProb;
+    return res;
+}
+
+/** dqsys_bernoulli1(b, p) with the reference's default L = Inf. */
+template <class T>
+Bernoulli1InfiniteResult<T> dqsys_bernoulli1(const T& b, const T& p) {
+    return dqsys_bernoulli1_infinite(b, p);
+}
 
 /**
  * Finite buffer of L jobs. An arrival in a slot that finds L jobs present is
@@ -127,12 +195,22 @@ Bernoulli1Result<T> dqsys_bernoulli1(const std::vector<T>& b, const std::vector<
     }
 
     // Theorem 2.3 by its exact recurrence, u(0) = 1/c(0) and
-    // u(n) = u(n-1) b(n-1) q(n-1) / (c(n) p(n)) with q(0) := 1.
+    // u(n) = u(n-1) b(n-1) q(n-1) / (c(n) p(n)) with q(0) := 1. The weights are
+    // kept relative to their running maximum, which is the reference's
+    // exp(lw - max(lw)) and keeps the product finite where (b q / (c p))^L
+    // would overflow; the scale is restored in normConst.
     std::vector<T> u(L + 1, zero);
     u[0] = one / (one - badm[0]);
+    T scale = one;  // the product of every rescaling applied so far
+    const T big = num_traits<T>::from_double(1e150);
     for (std::size_t n = 1; n <= L; ++n) {
         const T q = (n >= 2) ? (one - pv[n - 2]) : one;
         u[n] = u[n - 1] * badm[n - 1] * q / ((one - badm[n]) * pv[n - 1]);
+        if (u[n] > big) {
+            const T f = u[n];
+            for (std::size_t k = 0; k <= n; ++k) u[k] = u[k] / f;
+            scale = scale * f;
+        }
     }
     T H = zero;
     for (std::size_t n = 0; n <= L; ++n) H = H + u[n];
@@ -145,16 +223,23 @@ Bernoulli1Result<T> dqsys_bernoulli1(const std::vector<T>& b, const std::vector<
     for (std::size_t n = 0; n <= L; ++n) r.pmf[n] = u[n] / H;
 
     // Theorem 2.11 by its exact recurrence, v(0) = b(0)/(c(0) c(1)) and
-    // v(n) = v(n-1) b(n) q(n) / (c(n+1) p(n)).
+    // v(n) = v(n-1) b(n) q(n) / (c(n+1) p(n)), again relative to its running
+    // maximum. A vanishing b(n) zeroes every later weight, as the reference's
+    // -Inf log weights do; when every weight vanishes arrivalPmf is EMPTY.
     std::vector<T> v(L, zero);
     v[0] = badm[0] / ((one - badm[0]) * (one - badm[1]));
     for (std::size_t n = 1; n < L; ++n) {
         v[n] = v[n - 1] * badm[n] * (one - pv[n - 1]) / ((one - badm[n + 1]) * pv[n - 1]);
+        if (v[n] > big) {
+            const T f = v[n];
+            for (std::size_t k = 0; k <= n; ++k) v[k] = v[k] / f;
+        }
     }
     T Ha = zero;
     for (std::size_t n = 0; n < L; ++n) Ha = Ha + v[n];
-    r.arrivalPmf.resize(L);
+    r.arrivalPmf.clear();
     if (Ha > zero) {
+        r.arrivalPmf.resize(L);
         for (std::size_t n = 0; n < L; ++n) r.arrivalPmf[n] = v[n] / Ha;
     }
 
@@ -172,7 +257,7 @@ Bernoulli1Result<T> dqsys_bernoulli1(const std::vector<T>& b, const std::vector<
     r.meanWaitingQueue = q - r.utilization;
     r.meanSojournTime = (t > zero) ? (q / t) : zero;
     r.meanWaitingTime = (t > zero) ? (r.meanWaitingQueue / t) : zero;
-    r.normConst = H;
+    r.normConst = H * scale;  // the reference's H * exp(max(lw))
     return r;
 }
 

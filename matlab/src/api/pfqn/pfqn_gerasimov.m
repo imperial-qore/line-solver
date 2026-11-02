@@ -278,7 +278,7 @@ for it = 1:numel(terms)
         end
     end
     if numel(out) > options.maxterms
-        line_error(mfilename,sprintf('pfqn_gerasimov exceeded options.maxterms (%d) while eliminating class %d; the residue expansion of this model is too large. Use pfqn_ca or pfqn_nc.',options.maxterms,r));
+        line_error('LINE:numerical:StateSpace', mfilename,sprintf('pfqn_gerasimov exceeded options.maxterms (%d) while eliminating class %d; the residue expansion of this model is too large. Use pfqn_ca or pfqn_nc.',options.maxterms,r));
     end
 end
 end

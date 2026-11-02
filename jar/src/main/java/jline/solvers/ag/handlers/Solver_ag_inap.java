@@ -777,7 +777,7 @@ public final class Solver_ag_inap {
         Matrix R;
         try {
             R = Qbd_R_logred.qbd_R_logred(A2, A1, A0, 500);
-        } catch (RuntimeException e) {
+        } catch (jline.io.LineNumericalException e) {
             return null;
         }
         for (int i = 0; i < mph; i++) {
@@ -806,7 +806,7 @@ public final class Solver_ag_inap {
         Matrix tailMass = new Matrix(mph, 1);
         try {
             Matrix.solve(IR, ones, tailMass);
-        } catch (RuntimeException e) {
+        } catch (jline.io.LineNumericalException e) {
             return null;
         }
         // STABILITY WITHOUT AN EIGENSOLVER. (I-R)^-1 = I + R + R^2 + ...
@@ -829,7 +829,7 @@ public final class Solver_ag_inap {
         Matrix v = new Matrix(2 * mph, 1);
         try {
             Matrix.solve(Sys.transpose(), rhs, v);
-        } catch (RuntimeException e) {
+        } catch (jline.io.LineNumericalException e) {
             return null;
         }
         Matrix pi0 = new Matrix(1, mph);

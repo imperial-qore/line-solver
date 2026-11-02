@@ -33,19 +33,19 @@ function pnml_save(model, filename)
 % All rights reserved.
 
 if ~isa(model, 'Network')
-    line_error(mfilename, 'pnml_save expects a Network holding a Petri net.');
+    line_error('LINE:input:Argument', mfilename, 'pnml_save expects a Network holding a Petri net.');
 end
 
 nodes = model.getNodes();
 classes = model.getClasses();
 
 if numel(classes) ~= 1
-    line_error(mfilename, sprintf(['The PNML place/transition grammar is UNCOLOURED, so it cannot carry a net ' ...
+    line_error('LINE:unsupported:Format', mfilename, sprintf(['The PNML place/transition grammar is UNCOLOURED, so it cannot carry a net ' ...
         'with %d job classes: its tokens are indistinguishable. Export a single-class net, or use ' ...
         'linemodel_save for the full model.'], numel(classes)));
 end
 if isa(classes{1}, 'OpenClass')
-    line_error(mfilename, ['The PNML place/transition grammar has no unbounded token source, so an open ' ...
+    line_error('LINE:unsupported:Format', mfilename, ['The PNML place/transition grammar has no unbounded token source, so an open ' ...
         'class cannot be represented. Close the class, or use linemodel_save.']);
 end
 
@@ -55,20 +55,20 @@ for i = 1:numel(nodes)
     nd = nodes{i};
     if isa(nd, 'Place')
         if ~isempty(nd.queueing) && nd.queueing
-            line_error(mfilename, sprintf(['Place %s is a QUEUEING place, i.e. a station with an embedded ' ...
+            line_error('LINE:unsupported:Format', mfilename, sprintf(['Place %s is a QUEUEING place, i.e. a station with an embedded ' ...
                 'queue, which the place/transition grammar cannot represent.'], nd.name));
         end
         places{end+1} = nd; %#ok<AGROW>
     elseif isa(nd, 'Transition')
         transitions{end+1} = nd; %#ok<AGROW>
     else
-        line_error(mfilename, sprintf(['Node %s is a %s. A PNML place/transition net holds only places and ' ...
+        line_error('LINE:unsupported:Format', mfilename, sprintf(['Node %s is a %s. A PNML place/transition net holds only places and ' ...
             'transitions; a Source, a Sink or a queueing station has no counterpart in the grammar.'], ...
             nd.name, class(nd)));
     end
 end
 if isempty(places)
-    line_error(mfilename, 'The model holds no Place, so there is no Petri net to write.');
+    line_error('LINE:input:Model', mfilename, 'The model holds no Place, so there is no Petri net to write.');
 end
 
 placeIndex = zeros(1, numel(places));
@@ -92,6 +92,8 @@ sb{end+1} = '<?xml version="1.0" encoding="UTF-8"?>';
 sb{end+1} = '<pnml xmlns="http://www.pnml.org/version-2009/grammar/pnml">';
 sb{end+1} = sprintf('  <net id="%s" type="http://www.pnml.org/version-2009/grammar/ptnet">', pnml_escape(netName));
 sb{end+1} = sprintf('    <name><text>%s</text></name>', pnml_escape(netName));
+% the token class's name, which the P/T grammar cannot carry; read back by pnml_load (else 'Class1')
+sb{end+1} = sprintf('    <toolspecific tool="LINE" version="3.0"><class name="%s"/></toolspecific>', pnml_escape(classes{1}.name));
 sb{end+1} = '    <page id="page0">';
 
 for p = 1:numel(places)
@@ -107,11 +109,11 @@ for t = 1:numel(transitions)
     tr = transitions{t};
     nmodes = tr.getNumberOfModes();
     if nmodes == 0
-        line_error(mfilename, sprintf('Transition %s declares no mode, so it has no firing behaviour to write.', tr.name));
+        line_error('LINE:input:Model', mfilename, sprintf('Transition %s declares no mode, so it has no firing behaviour to write.', tr.name));
     end
     for m = 1:nmodes
         if ~isempty(tr.firingRateDependence) && numel(tr.firingRateDependence) >= m && ~isempty(tr.firingRateDependence{m})
-            line_error(mfilename, sprintf(['Transition %s mode %d declares a marking-dependent firing rate, which no ' ...
+            line_error('LINE:unsupported:Format', mfilename, sprintf(['Transition %s mode %d declares a marking-dependent firing rate, which no ' ...
                 'PNML element can carry.'], tr.name, m));
         end
         tid = pnml_mode_id(tr, m, nmodes);
@@ -157,7 +159,7 @@ sb{end+1} = '</pnml>';
 
 fid = fopen(filename, 'w');
 if fid == -1
-    line_error(mfilename, sprintf('Cannot open %s for writing.', filename));
+    line_error('LINE:external:FileSystem', mfilename, sprintf('Cannot open %s for writing.', filename));
 end
 fprintf(fid, '%s\n', sb{:});
 fclose(fid);
@@ -240,7 +242,7 @@ function lines = pnml_dist_to_xml(dist, trname, m)
 % MAP given by matrices -- is REFUSED here: writing its mean rate instead would
 % produce a file that reads back as a different model.
 if isempty(dist)
-    line_error(mfilename, sprintf('Transition %s mode %d is timed but carries no distribution.', trname, m));
+    line_error('LINE:input:Model', mfilename, sprintf('Transition %s mode %d is timed but carries no distribution.', trname, m));
 end
 if isa(dist, 'Immediate')
     lines = {'            <distribution name="Immediate"/>'};
@@ -252,14 +254,14 @@ if isa(dist, 'Disabled')
 end
 params = dist.params;
 if isempty(params)
-    line_error(mfilename, sprintf(['Transition %s mode %d holds a %s, which declares no scalar parameter and ' ...
+    line_error('LINE:unsupported:Format', mfilename, sprintf(['Transition %s mode %d holds a %s, which declares no scalar parameter and ' ...
         'therefore cannot be written to PNML.'], trname, m, class(dist)));
 end
 lines = {sprintf('            <distribution name="%s">', pnml_escape(class(dist)))};
 for i = 1:numel(params)
     v = params{i}.paramValue;
     if ~(isnumeric(v) && isscalar(v))
-        line_error(mfilename, sprintf(['Transition %s mode %d holds a %s whose parameter "%s" is not a scalar. ' ...
+        line_error('LINE:unsupported:Format', mfilename, sprintf(['Transition %s mode %d holds a %s whose parameter "%s" is not a scalar. ' ...
             'The PNML timing block carries scalar parameters only; a matrix-parameterized law (PH, APH, MAP, ' ...
             'MMPP2, ME, RAP) has no PNML representation and writing its mean rate instead would read back as a ' ...
             'different model.'], trname, m, class(dist), params{i}.paramName));

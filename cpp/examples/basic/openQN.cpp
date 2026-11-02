@@ -32,6 +32,7 @@
 #include "line/api/mam/map_moment.h"
 #include "line/api/mam/mmap_lambda.h"
 #include "line/lang/dist_fitters.h"
+#include "line/lang/qn/network_generators.h"
 #include "line/solvers/ctmc/solver_ctmc_analyzer.h"
 #include "line/solvers/fluid/fluid_kp.h"
 #include "line/solvers/fluid/fluid_runner.h"
@@ -800,38 +801,16 @@ void oqn_mmapt() {
 // ---------------------------------------------------------------------------
 
 /**
- * `Network.tandemPsInf(lambda, D, Z)`, written out.
- *
- * The factory is not ported, so the model it builds is built here: a Source, one
- * Delay per row of Z, one PS queue per row of D -- all named `Station<i>` as the
- * factory names them -- and serial routing into the Sink. The arrival rate of
- * class r is `lambda(r)` and the mean service time at station i is `D(i,r)`.
+ * `Network.tandemPsInf(lambda, D, Z)`: a Source, one Delay per row of Z, one PS
+ * queue per row of D, serial routing into the Sink (network_generators.h).
  */
 void oqn_oneline() {
     note("This example shows a compact solution of a tandem open queueing network.");
 
-    const double lambda[2] = {1.0 / 50.0, 2.0 / 50.0};
-    const double Z[1][2] = {{91.0, 92.0}};
-    const double Dm[2][2] = {{10.0, 5.0}, {5.0, 9.0}};
-
-    Net m("Model");
-    std::vector<std::size_t> line;
-    line.push_back(m.add_source("Source"));
-    line.push_back(m.add_delay("Station1"));
-    line.push_back(m.add_queue("Station2", SchedStrategy::PS));
-    line.push_back(m.add_queue("Station3", SchedStrategy::PS));
-    line.push_back(m.add_sink("Sink"));
-
-    const std::vector<std::size_t> cls = {m.add_open_class("Class1"), m.add_open_class("Class2")};
-    for (std::size_t r = 0; r < 2; ++r) {
-        m.set_arrival(line[0], cls[r], D::exp_mean(1.0 / lambda[r]));
-        m.set_service(line[1], cls[r], D::exp_mean(Z[0][r]));
-        for (std::size_t i = 0; i < 2; ++i) m.set_service(line[i + 2], cls[r], D::exp_mean(Dm[i][r]));
-    }
-
-    Routing P;
-    for (std::size_t r = 0; r < 2; ++r) serial(P, cls[r], line);
-    m.link(P);
+    Matrix<double> Dm(2, 2, 0.0), Z(1, 2, 0.0);
+    Dm(0, 0) = 10.0; Dm(0, 1) = 5.0; Dm(1, 0) = 5.0; Dm(1, 1) = 9.0;
+    Z(0, 0) = 91.0; Z(0, 1) = 92.0;
+    Net m = qn::tandem_ps_inf<double>({1.0 / 50.0, 2.0 / 50.0}, Dm, Z);
     const Sn& sn = m.get_struct();
 
     section("MVA");

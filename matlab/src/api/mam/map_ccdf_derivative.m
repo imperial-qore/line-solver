@@ -8,7 +8,7 @@
  % @brief Computes derivative at zero of MAP complementary CDF
  %
  % @details
- % This function computes the derivative at 0 of a MAP's Complementary
+ % Computes the derivative at 0 of a MAP's Complementary
  % Cumulative Distribution Function (CCDF). Based on A. Horvath et al.
  % "A Joint Moments Based Analysis of Networks of MAP/MAP/1 Queues".
  %

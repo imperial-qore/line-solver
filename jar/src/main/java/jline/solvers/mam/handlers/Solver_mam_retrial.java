@@ -5,6 +5,7 @@
  */
 package jline.solvers.mam.handlers;
 
+import jline.io.ErrorId;
 import jline.VerboseLevel;
 import jline.api.qsys.Qsys_bmapphnn_retrial;
 import jline.api.qsys.Qsys_is_retrial;
@@ -24,14 +25,21 @@ public final class Solver_mam_retrial {
     private Solver_mam_retrial() {}
 
     /**
-     * Solves BMAP/PH/N/N bufferless retrial queues using the MAM retrial solver.
+     * Solves the customer-impatience models of MATLAB solver_mam_retrial: a MAP/M/s+G
+     * reneging queue (tried first) or a BMAP/PH/N/N bufferless retrial queue.
      */
     public static MAMResult solver_mam_retrial(NetworkStruct sn, SolverOptions options) {
+        // Reneging first, as MATLAB solver_mam_retrial: the MAP/M/s+G arm (Solver_mam_reneging)
+        Solver_mam_reneging.RenegingInfo renInfo = Solver_mam_reneging.renegingApplicable(sn);
+        if (renInfo.ok) {
+            return Solver_mam_reneging.solver_mam_reneging(sn, options, renInfo);
+        }
         RetrialInfo retInfo = Qsys_is_retrial.qsys_is_retrial(sn);
         if (!retInfo.isRetrial()) {
+            String why = Solver_mam_reneging.declaresReneging(sn) ? renInfo.errorMsg : retInfo.getErrorMsg();
             InputOutput.line_error("solver_mam_retrial",
-                    "No valid retrial configuration detected: " + retInfo.getErrorMsg());
-            throw new RuntimeException("No valid retrial configuration detected: " + retInfo.getErrorMsg());
+                    "No valid impatience configuration detected (retrial or reneging): " + why);
+            throw new RuntimeException("No valid impatience configuration detected (retrial or reneging): " + why);
         }
 
         int M = sn.nstations;
@@ -188,7 +196,7 @@ public final class Solver_mam_retrial {
             }
         }
         double tol = (options.tol > 0) ? options.tol : 1e-10;
-        boolean verbose = options.verbose != VerboseLevel.SILENT;
+        boolean verbose = options.verbose == VerboseLevel.DEBUG; // the truncation trace is diagnostics, not a result
 
         InputOutput.line_debug(options.verbose, "Calling qsys_bmapphnn_retrial: N=" + N
                 + ", alpha=" + alpha + ", gamma=" + gamma + ", p=" + p + ", R=" + R);
@@ -257,7 +265,7 @@ public final class Solver_mam_retrial {
                         + "inconsistent (D0,D1) block dimensions.", role, className, stationName));
             }
             if (De.hasNaN() || De.hasInfinite()) {
-                InputOutput.line_error("solver_mam_retrial", String.format(
+                InputOutput.line_error(ErrorId.unsupported("NonMarkovian"), "solver_mam_retrial", String.format(
                         "The %s process of class '%s' at station '%s' contains "
                         + "NaN or Inf entries: the class is disabled at this station or the distribution has no "
                         + "Markovian representation.", role, className, stationName));

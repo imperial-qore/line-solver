@@ -254,6 +254,259 @@ def ctmc_passage_time(Q: np.ndarray, pi0: Optional[np.ndarray], target, tset,
 
 
 # --------------------------------------------------------------------------
+# First passage under a taboo set (time-bounded until)
+# --------------------------------------------------------------------------
+
+def _as_state_set(states, n: int) -> np.ndarray:
+    if states is None:
+        return np.zeros(0, dtype=int)
+    t = np.unique(np.atleast_1d(np.asarray(states, dtype=int)).ravel())
+    if t.size and (t.min() < 0 or t.max() >= n):
+        raise ValueError("A target or taboo state index is outside the state "
+                         "space.")
+    return t
+
+
+def _backward(Q: np.ndarray, frm: np.ndarray, stop: np.ndarray) -> np.ndarray:
+    """
+    States with a path into FRM (boolean mask) that enters no STOP state before
+    its last step. A STOP state is absorbing for the passage, so it is never a
+    predecessor.
+    """
+    adj = Q != 0
+    np.fill_diagonal(adj, False)
+    seen = frm.copy()
+    frontier = np.flatnonzero(frm)
+    while frontier.size:
+        pred = np.flatnonzero(adj[:, frontier].any(axis=1))
+        pred = pred[~seen[pred] & ~stop[pred]]
+        seen[pred] = True
+        frontier = pred
+    return seen
+
+
+def ctmc_passage_taboo(Q: np.ndarray, pi0: Optional[np.ndarray], target,
+                       taboo=None, tset=None, method: str = 'expm',
+                       lti_method: str = 'euler'
+                       ) -> Tuple[np.ndarray, np.ndarray, Dict]:
+    """
+    First passage into the TARGET state set B under a TABOO state set C: the
+    passage is completed by entering B and is lost for good by entering C
+    first. Returns (F, f, out), where F is the DEFECTIVE distribution
+
+        F(t) = Pr{ B is entered by time t, and C is not entered before B }
+             = atom + alpha (-S)^{-1} (I - exp(St)) s_B
+
+    on the grid tset, and f its density alpha exp(St) s_B. F tends to the reach
+    probability out['reachprob'] < 1 rather than to one. In temporal-logic
+    terms this is the time-bounded until Pr{ not C  U<=t  B }.
+
+    The chain is cut into four parts: B and C, made absorbing; the states N
+    that can reach neither, also absorbing, since they can only hold the
+    passage up forever; and the transient states K, on which S = Q(K,K) is
+    nonsingular by construction. A state in both B and C counts as B: entering
+    it completes the passage.
+
+    The ultimate probabilities come from the exit-probability matrix of the
+    stochastic complement onto B, C and N (ctmc_stochcomp, output 'X'), so they
+    are one linear solve and need no time grid.
+
+    pi0 may be None, in which case the conditional stationary law on the
+    complement of B is used, as in ctmc_passage_ph. tset may be None or empty,
+    in which case only out is computed. An inf entry of tset returns
+    out['reachprob'] and a negative one returns zero. target and taboo are
+    0-based state indices.
+
+    method is 'expm' (default) or 'lt' as in ctmc_passage_time, and lti_method
+    selects the inverter of 'lt'.
+
+    out carries 'atom' (mass of pi0 already in B, i.e. F(0)), 'reachprob' and
+    'tabooprob' (probability of entering B, resp. C, first), 'pB' and 'pC' (the
+    same per starting state, length n), 'alpha', 'S', 'sB', 'sC', 'keep' (the
+    rows of S as state indices), 'target', 'taboo' and 'method'.
+
+    With an empty taboo, F equals the CDF of ctmc_passage_time.
+
+    Reference: C. Baier, B. Haverkort, H. Hermanns, J.-P. Katoen,
+    "Model-checking algorithms for continuous-time Markov chains", IEEE TSE
+    29(6), 2003.
+    """
+    from .ctmc import ctmc_solve, ctmc_stochcomp
+
+    Q = np.asarray(Q, dtype=float)
+    n = Q.shape[0]
+    if Q.ndim != 2 or Q.shape[1] != n:
+        raise ValueError("The generator must be square.")
+    tgt = _as_state_set(target, n)
+    if tgt.size == 0:
+        raise ValueError("The target state set is empty: a first passage time "
+                         "into no state is undefined.")
+    tab = _as_state_set(taboo, n)
+    scale = max(1.0, float(np.max(np.abs(Q))) if Q.size else 1.0)
+    if np.max(np.abs(Q.sum(axis=1))) > 1e-8 * scale:
+        raise ValueError("Q is not an infinitesimal generator: its rows do not "
+                         "sum to zero. Pass it through ctmc_makeinfgen first.")
+    tab = np.setdiff1d(tab, tgt)
+
+    isB = np.zeros(n, dtype=bool)
+    isB[tgt] = True
+    isC = np.zeros(n, dtype=bool)
+    isC[tab] = True
+
+    if pi0 is None:
+        p = np.asarray(ctmc_solve(Q), dtype=float).ravel().copy()
+        p[isB] = 0.0
+        if p.sum() <= 0:
+            raise ValueError("The stationary law puts no mass outside the target "
+                             "set, so there is no passage to time.")
+        pi0 = p / p.sum()
+    else:
+        pi0 = np.asarray(pi0, dtype=float).ravel()
+        if pi0.size != n:
+            raise ValueError("pi0 must be a distribution over the state space, "
+                             "one entry per state.")
+
+    # States that reach B without crossing C, and states that reach B or C.
+    toB = _backward(Q, isB, isB | isC)
+    toBC = _backward(Q, isB | isC, isB | isC)
+    isN = ~toBC
+    isK = ~(isB | isC | isN)
+    keep = np.flatnonzero(isK)
+    absorb = np.concatenate([np.flatnonzero(isB), np.flatnonzero(isC),
+                             np.flatnonzero(isN)])
+    nB = int(isB.sum())
+    nC = int(isC.sum())
+
+    S = Q[np.ix_(keep, keep)]
+    pB = isB.astype(float)
+    pC = isC.astype(float)
+    if keep.size:
+        Qabs = Q.copy()
+        Qabs[~isK, :] = 0.0
+        X = ctmc_stochcomp(Qabs, absorb)['X']
+        pBK = X[:, :nB].sum(axis=1)
+        pBK[~toB[keep]] = 0.0
+        pB[keep] = pBK
+        pC[keep] = X[:, nB:nB + nC].sum(axis=1)
+
+    alpha = pi0[keep]
+    sB = Q[np.ix_(keep, np.flatnonzero(isB))].sum(axis=1)
+    sC = Q[np.ix_(keep, np.flatnonzero(isC))].sum(axis=1)
+    atom = float(pi0[isB].sum())
+
+    out = {'atom': atom, 'reachprob': float(pi0.dot(pB)),
+           'tabooprob': float(pi0.dot(pC)), 'pB': pB, 'pC': pC,
+           'alpha': alpha, 'S': S, 'sB': sB, 'sC': sC, 'keep': keep,
+           'target': tgt, 'taboo': tab, 'method': method}
+
+    tv = (np.zeros(0) if tset is None
+          else np.atleast_1d(np.asarray(tset, dtype=float)).ravel())
+    F = np.zeros(tv.size)
+    f = np.zeros(tv.size)
+    if tv.size == 0:
+        return F, f, out
+
+    isInf = np.isinf(tv) & (tv > 0)
+    isPos = np.isfinite(tv) & (tv >= 0)
+    F[isInf] = out['reachprob']
+    tf = tv[isPos]
+    Ff = atom * np.ones(tf.size)
+    ff = np.zeros(tf.size)
+    nK = keep.size
+    if nK > 0 and tf.size > 0:
+        if method == 'expm':
+            # One absorbing column for B appended to S: its mass at time t is
+            # the probability of having entered B by t without leaving K
+            # elsewhere first.
+            G = np.zeros((nK + 1, nK + 1))
+            G[:nK, :nK] = S
+            G[:nK, nK] = sB
+            v0 = np.concatenate([alpha, [0.0]])
+            dt = np.diff(tf)
+            uniform = (tf.size > 2 and dt[0] > 0
+                       and np.all(np.abs(dt - dt[0])
+                                  < 1e-12 * max(1.0, abs(dt[0]))))
+            if uniform:
+                E = expm(G * dt[0])
+                v = v0.dot(expm(G * tf[0]))
+                for i in range(tf.size):
+                    if i > 0:
+                        v = v.dot(E)
+                    Ff[i] = atom + v[-1]
+                    ff[i] = v[:nK].dot(sB)
+            else:
+                for i, t in enumerate(tf):
+                    v = v0.dot(expm(G * t))
+                    Ff[i] = atom + v[-1]
+                    ff[i] = v[:nK].dot(sB)
+        elif method == 'lt':
+            I = np.eye(nK)
+
+            def Lfun(sv):
+                return alpha.dot(np.linalg.solve(sv * I - S, sB)) + atom
+
+            Ff = np.asarray(laplace_invert_cdf(Lfun, tf, lti_method), dtype=float)
+            ff = np.asarray(laplace_invert_pdf(lambda sv: Lfun(sv) - atom, tf,
+                                               lti_method), dtype=float)
+        else:
+            raise ValueError("Unknown passage-time method: %s. Supported: "
+                             "expm, lt." % method)
+    F[isPos] = Ff
+    f[isPos] = ff
+    return np.clip(F, 0.0, 1.0), np.maximum(f, 0.0), out
+
+
+def ctmc_passage_taboo_moments(Q: np.ndarray, pi0: Optional[np.ndarray],
+                               target, taboo=None, nmax: int = 1
+                               ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """
+    Moments of order 1..nmax of the first passage time into the target set B,
+    CONDITIONAL on entering B before the taboo set C:
+
+        E[T^k | B before C] = k! alpha (-S)^{-(k+1)} s_B / Pr{B before C}
+
+    evaluated as (-S) y_k = k y_(k-1) from y_0 = pB, one solve per order, with
+    S, pB and the partition of ctmc_passage_taboo.
+
+    Returns (mall, m, pB). mall is (nstates, nmax), one row per starting state:
+    zero on B and NaN where B cannot be entered before C, since the conditional
+    moment is then undefined. m is the moment vector for the initial law pi0
+    (NaN if B is never entered first). pB is the (nstates,) probability of
+    entering B before C.
+
+    With an empty taboo and B entered surely, the moments equal those of
+    ctmc_passage_moments.
+    """
+    if nmax is None:
+        nmax = 1
+    _, _, out = ctmc_passage_taboo(Q, pi0, target, taboo, None)
+    n = np.asarray(Q).shape[0]
+    pB = out['pB']
+    keep = out['keep']
+
+    mall = np.full((n, nmax), np.nan)
+    mall[out['target'], :] = 0.0
+    if keep.size:
+        y = pB[keep].copy()
+        Y = np.zeros((keep.size, nmax))
+        A = -out['S']
+        for k in range(1, nmax + 1):
+            y = np.linalg.solve(A, k * y)
+            Y[:, k - 1] = y
+        sel = pB[keep] > 0
+        mall[keep[sel], :] = Y[sel, :] / pB[keep[sel]][:, None]
+    else:
+        Y = np.zeros((0, nmax))
+
+    PB = out['atom'] + out['alpha'].dot(pB[keep])
+    if PB <= 0:
+        m = np.full(nmax, np.nan)
+    else:
+        m = out['alpha'].dot(Y) / PB
+    return mall, m, pB
+
+
+# --------------------------------------------------------------------------
 # Semi-Markov chains (Sec. 3)
 # --------------------------------------------------------------------------
 

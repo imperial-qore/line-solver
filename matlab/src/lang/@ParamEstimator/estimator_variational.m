@@ -32,7 +32,7 @@ end
 M = sn.nstations;
 R = sn.nclasses;
 if any(sn.nodetype == NodeType.Cache) || any(any(sn.csmask & ~eye(R)))
-    line_error(mfilename, 'The variational estimator does not support class switching or caches.');
+    line_error('LINE:unsupported:ClassSwitch', mfilename, 'The variational estimator does not support class switching or caches.');
 end
 
 % station-to-station routing, with the pseudo-closed feedback of an open
@@ -74,7 +74,7 @@ for i = 1:M
               SchedStrategy.GPS, SchedStrategy.SIRO, SchedStrategy.LCFS}
             sched(i) = 1;
         otherwise
-            line_error(mfilename, sprintf('The variational estimator does not support scheduling %s at station %d.', SchedStrategy.toText(sn.sched(i)), i));
+            line_error('LINE:unsupported:Scheduling', mfilename, sprintf('The variational estimator does not support scheduling %s at station %d.', SchedStrategy.toText(sn.sched(i)), i));
     end
 end
 nservers = sn.nservers(:);
@@ -96,7 +96,7 @@ for n = 1:numel(nodes)
     end
 end
 if P == 0
-    line_error(mfilename, 'No station-class pair with a positive service rate was selected.');
+    line_error(mfilename, 'No station-class pair with a positive service rate was selected: the variational estimator centres its Gamma priors on the current rates, so give each unknown service an initial guess instead of NaN.');
 end
 
 narcs = size(arcs,1);

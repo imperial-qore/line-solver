@@ -152,7 +152,7 @@ ComomResult<T> pfqn_comom(const Matrix<T>& L, const std::vector<int>& N, const s
     // zero-based column of moment (d, level i), i = 1..M+1 in the reference's numbering
     const auto col = [&](const std::vector<int>& d, std::size_t i) {
         const int pos = matchrow(Dn, d);
-        if (pos < 0) throw NumericError("pfqn_comom: basis vector outside the Dn set");
+        if (pos < 0) throw NumericError(ErrorKind{"Degenerate"}, "pfqn_comom: basis vector outside the Dn set");
         const std::size_t p = static_cast<std::size_t>(pos);
         return (i == 1) ? (numDn * M + p) : (p * M + i - 2);
     };
@@ -232,7 +232,7 @@ ComomResult<T> pfqn_comom(const Matrix<T>& L, const std::vector<int>& N, const s
                     ++row;
                 }
                 if (row != dim)
-                    throw NumericError("pfqn_comom: the CoMoM system is not square");
+                    throw NumericError(ErrorKind{"Degenerate"}, "pfqn_comom: the CoMoM system is not square");
             } else {
                 for (std::size_t i = 0; i < dim; ++i)
                     for (std::size_t j = 0; j < dim; ++j) A(i, j) += DA(i, j);

@@ -50,6 +50,11 @@ public:
     }
     virtual bool supports_sensitivity() const { return false; }
     virtual std::string sensitivity_key(const lqn::LqnModel<double>&) const { return {}; }
+    /** Candidate sensitivity-table rows, most specific first; the LN method decides how a layer names its classes. */
+    virtual std::vector<std::string> sensitivity_keys(const lqn::LqnModel<double>& model) const {
+        const std::string key = sensitivity_key(model);
+        return key.empty() ? std::vector<std::string>() : std::vector<std::string>{key};
+    }
     virtual std::map<std::string,std::string> sensitivity_metric_targets(
         const lqn::LqnModel<double>&) const { return {}; }
     virtual double rate_jacobian(const Value&) const { return 0.0; }

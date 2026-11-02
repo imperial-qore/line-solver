@@ -45,10 +45,12 @@ public class Cox2 extends Coxian {
         double phi2 = 1 - mu22 * e1 + mu22 / mu12;
 
         Cox2 cx = null;
-        if (phi1 >= 0 && phi1 <= 1 && mu11 >= 0 && mu21 >= 0) {
+        // Rates must be strictly positive: at SCV 1 a branch degenerates to an exponential with an
+        // unreachable zero-rate phase 2 (phi = 1), which matches no third moment.
+        if (phi1 >= 0 && phi1 <= 1 && mu11 > 0 && mu21 > 0) {
             // if the first solution is feasible
             cx = new Cox2(mu11, mu21, phi1);
-        } else if (phi2 >= 0 && phi2 <= 1 && mu12 >= 0 && mu22 >= 0) {
+        } else if (phi2 >= 0 && phi2 <= 1 && mu12 > 0 && mu22 > 0) {
             // if the second solution is feasible
             cx = new Cox2(mu12, mu22, phi2);
         } else {

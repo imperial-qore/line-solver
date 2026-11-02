@@ -16,14 +16,36 @@ native analytical/simulation engines. Public import paths are unchanged: the
 ``line_solver``.
 """
 
-from .solver_jmt import SolverJMT, SolverJMTOptions
-from .solver_lqns import SolverLQNS, LQNSOptions, LQNSResult
-from .solver_ldes.ldes_options import LDESOptions, LDESResult
+import importlib as _importlib
 
-try:
-    from .solver_ldes.solver_ldes import SolverLDES
-except ImportError:
-    SolverLDES = None
+_LAZY_SUBMODULES = {
+    'SolverJMT': '.solver_jmt',
+    'SolverJMTOptions': '.solver_jmt',
+    'SolverLQNS': '.solver_lqns',
+    'LQNSOptions': '.solver_lqns',
+    'LQNSResult': '.solver_lqns',
+    'LDESOptions': '.solver_ldes.ldes_options',
+    'LDESResult': '.solver_ldes.ldes_options',
+    'SolverLDES': '.solver_ldes.solver_ldes',
+}
+
+
+def __getattr__(name):
+    submod_name = _LAZY_SUBMODULES.get(name)
+    if submod_name is not None:
+        if name == 'SolverLDES':
+            try:
+                mod = _importlib.import_module(submod_name, __name__)
+                val = getattr(mod, name)
+            except ImportError:
+                val = None
+        else:
+            mod = _importlib.import_module(submod_name, __name__)
+            val = getattr(mod, name)
+        globals()[name] = val
+        return val
+    raise AttributeError(f"module '{__name__}' has no attribute '{name}'")
+
 
 __all__ = [
     'SolverJMT', 'SolverJMTOptions',

@@ -100,7 +100,6 @@ public final class SymContext {
     /**
      * An exact integer constant.
      *
-     * @param v the value
      * @return the constant
      */
     public SymExpr constant(long v) {

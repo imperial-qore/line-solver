@@ -83,6 +83,8 @@ public final class Q_RAP_RAP_1 {
         if (!(D0.getNumCols() == mS && D1.getNumRows() == mS && D1.getNumCols() == mS)) {
             throw new IllegalArgumentException("Service process matrices must be mS x mS");
         }
+        Q_ParsePara.rap(C0, "C0", C1, "C1");
+        Q_ParsePara.rap(D0, "D0", D1, "D1");
 
         // Test the load of the queue
         Matrix eyeA = Matrix.eye(mA);
