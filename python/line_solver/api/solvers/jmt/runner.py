@@ -99,7 +99,7 @@ def java_exe() -> Optional[str]:
     with FileNotFoundError and cached as None for the life of the process, and
     every later JMT solve in that process then died on "No JVM was found on the
     path" with java sitting on the PATH all along. Measured 2026-09-07 on
-    picard06, the python parity block under `pytest -n 4`: five rows failed that
+    an 8-core host, the python parity block under `pytest -n 4`: five rows failed that
     way across two runs (fj_deep_nesting, fj_route_overlap, cqn_twoclass_erl,
     oqn_cs_routing, sdroute_twoclasses_closed -- every one of them a golden with
     a JMT row) while 66 other JMT rows in the same run passed, which is what a

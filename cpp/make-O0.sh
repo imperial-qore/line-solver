@@ -29,7 +29,7 @@
 #
 # -O2 IS THE MIDDLE MODE AND IT EXISTS FOR THE SUITE, which is RUN far more than
 # it is compiled: at -O0 the run is the whole cost of the C++ test phase
-# (measured 2026-09-07 on picard04: 4% of 3490 cases in 12 minutes, eta 2h49m,
+# (measured 2026-09-07 on a 10-core host: 4% of 3490 cases in 12 minutes, eta 2h49m,
 # against a ~35 minute build), so paying the optimizer once is the cheaper half
 # of the trade. It deliberately does NOT add -march=native: a suite binary is
 # built on one roster host and read by others, and the portability rule that
@@ -59,7 +59,23 @@
 set -euo pipefail
 
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-build="${LINE_MP_BUILD_DIR:-/tmp/line-mp-build}"
+# A DISTRIBUTED TREE PINS THIS TO 1. release/pre-release.sh rewrites the line
+# below when it stages cpp/ into an archive, and verifies the rewrite took,
+# exactly as it pins quick_default further down. Everything this script does to
+# share one machine between development sessions is WRONG for someone who
+# unzipped an archive, and it cost the 3.0.9 cpp.zip a workaround to build at
+# all (2026-11-02): a build directory in /tmp shared by every tree and every
+# user, a host-wide cmake lock in a /tmp directory whose owner is whoever made it
+# first (so a second user cannot create the lock file), and a task-spooler queue
+# that parks the build behind unrelated jobs. A distributed tree builds in its
+# own cpp/build, locks inside that directory, and never queues. The line is its
+# own statement with no leading whitespace so the substitution is exact.
+distributed=0
+if [ "$distributed" = 1 ]; then
+    build="${LINE_MP_BUILD_DIR:-${here}/build}"
+else
+    build="${LINE_MP_BUILD_DIR:-/tmp/line-mp-build}"
+fi
 common="$(cd "${here}/.." && pwd)/common"
 jobs="${LINE_MP_JOBS:-4}"
 
@@ -98,7 +114,7 @@ o2=0
 # first client with an older CPU dies of SIGILL before main -- a failure the
 # glibc/GLIBCXX floor upload-line-cli.sh reports cannot see, because it is the
 # instruction set and not a symbol version, and one the roster itself would hit:
-# picard04 and picard05 have no BMI2/ADX while the newer hosts do. Every caller
+# its two oldest hosts have no BMI2/ADX while the newer ones do. Every caller
 # that hands a binary to someone else asks for it by name: upload-line-cli.sh,
 # upload-ldes.sh, and the binaries release/pre-release.sh stages into an archive.
 portable=0
@@ -106,6 +122,36 @@ portable=0
 # INSTALLING INTO common/ IS THE DEFAULT AND STAYS THE DEFAULT; -I is for the one
 # caller that must not, the C++ TEST phase. See the install block below.
 install_common=1
+# What --help says in an unpacked archive: the options a user has, without the
+# vocabulary of the development tree's suite driver.
+usage_distributed() {
+    cat <<EOF
+usage: $0 [-q|--quick] [-P|--portable] [-f|--fresh]
+
+Builds line-cli, ldes and line-examples from this source tree and installs
+them into ${common}/.
+
+  (no flag)  optimized build (-O3 -march=native), tuned to THIS machine's CPU.
+             src/cli/line_cli.cpp is one very large translation unit: expect up
+             to about an hour and about 22 GB of memory for that file alone.
+  -q         unoptimized build (-O0): roughly 10x faster to compile and much
+             lighter on memory. Same numbers, slower to run.
+  -P         optimized build for ANY x86-64 CPU (-march=x86-64): use it for a
+             binary you will copy to other machines. Same cost as the default.
+  -f         reconfigure from scratch.
+
+Each mode keeps its own build directory, so switching modes rebuilds nothing
+twice.
+
+env: LINE_MP_BUILD_DIR (default ${here}/build), LINE_MP_JOBS (default 4,
+     parallel compile jobs), LINE_MP_CMAKE (a cmake to use instead of PATH's).
+
+Requires CMake >= 3.16, a C++17 compiler (g++ >= 10) and the Boost headers
+(>= 1.71). Optional: LAPACK (found at configure time, loaded at run time) and
+HiGHS 1.15 (sparse LP for the bound models).
+EOF
+}
+
 # An explicit flag always beats the environment, in both directions.
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -118,6 +164,7 @@ while [ $# -gt 0 ]; do
         -2|--o2)     quick=0; o2=1 ;;
         -P|--portable) quick=0; o2=0; portable=1 ;;
         -h|--help)
+            if [ "$distributed" = 1 ]; then usage_distributed; exit 0; fi
             echo "usage: $0 [-f|--fresh] [-t|--tests] [-n|--no-run] [-I|--no-install] [-q|--quick] [-2|--o2] [-O|--optimized] [-P|--portable]"
             echo "  -f  reconfigure from scratch (needed when tests/ gains a file)"
             echo "  -t  build and run the doctest suite as well"
@@ -172,7 +219,7 @@ done
 # refused a suite of 365 translation units that was sitting in the sibling.
 # cpp/CMakeLists.txt globs the same pair, and cpp/run-tests.sh checksums it.
 if [ -z "${LINE_TEST_DIR:-}" ]; then
-    _mk_common="$(git -C "${here}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"
+    _mk_common="$(git -C "${here}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
     if [ -n "$_mk_common" ]; then
         LINE_TEST_DIR="$(dirname "$(dirname "$_mk_common")")/line-test.git"
     fi
@@ -249,7 +296,9 @@ fi
 # Resolve the queue once. Already being inside a tsp job means the slot is
 # already held, so queueing again would deadlock against the same `-S` bound.
 tsp_bin=""
-if [ -n "${TS_SOCKET:-}" ]; then
+if [ "$distributed" = 1 ]; then
+    :  # never queue in an unpacked archive; see the distributed pin at the top
+elif [ -n "${TS_SOCKET:-}" ]; then
     echo "$0: already inside a tsp job; running cmake directly"
 elif command -v tsp >/dev/null 2>&1; then
     tsp_candidate="$(command -v tsp)"
@@ -288,12 +337,19 @@ queue_run() {
     fi
 }
 
-lockdir=/tmp/line-tsp-locks
-mkdir -p "$lockdir"
-cmakelock="${lockdir}/cmake.lock"
-
 if [ "$force" = 1 ]; then
     rm -rf "$build"
+fi
+
+if [ "$distributed" = 1 ]; then
+    # Serializes builds of THIS directory only, and lives where the builder
+    # can always write.
+    mkdir -p "$build"
+    cmakelock="${build}/.make.lock"
+else
+    lockdir=/tmp/line-tsp-locks
+    mkdir -p "$lockdir"
+    cmakelock="${lockdir}/cmake.lock"
 fi
 
 # A failed configure can leave CMakeCache.txt behind without generating a build
@@ -344,8 +400,8 @@ queue_cmake flock "$cmakelock" "$cmake_bin" --build "$build" -j "$jobs" --target
 # what phases 1 and 2 left in common/, so a TEST phase that installs replaces the
 # binaries its sibling phases are in the middle of measuring. Observed on
 # 2026-09-07: the C++ BUILD phase installed line-cli, ldes and line-examples on
-# picard01 at 08:10:28, wave 2 began at 08:14:43, and the C++ TEST phase on
-# picard04 installed its own build of the same three at 08:15:30 -- 47s into the
+# the driver host at 08:10:28, wave 2 began at 08:14:43, and the C++ TEST phase on
+# a worker host installed its own build of the same three at 08:15:30 -- 47s into the
 # python and both parity phases, which resolve to exactly those paths. The rename
 # is atomic, so nobody reads a half-written binary; what they read is a DIFFERENT
 # binary from the one the rows before them read, built by another host, and a run

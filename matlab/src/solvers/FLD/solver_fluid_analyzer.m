@@ -361,7 +361,7 @@ UN(isnan(UN))=0;
 % still draining when it stopped, 1.3e-12 on test_CQN_Cox_CS_7. THIS LOOP
 % OVERWRITES what the method returned, so the guard the methods carry never
 % reached the answer and that test read RN(3,1) = 10.0000086 -- the station's
-% own service time -- on picard04 and picard05 against 0 on picard09. See
+% own service time -- on the older (no BMI2/ADX) hosts against 0 on a newer one. See
 % FLUID_VISITED_PAIRS for why the visit ratios decide it and a threshold on
 % QN or TN cannot.
 visited = fluid_visited_pairs(sn, M, K);

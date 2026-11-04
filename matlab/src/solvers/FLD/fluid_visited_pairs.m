@@ -7,7 +7,7 @@ function visited = fluid_visited_pairs(sn, M, K)
 % A fluid result cannot decide that question from the SIZE of QN or TN. Both
 % carry a decaying remnant of the initial state, which is spread over pairs the
 % class never reaches, and the remnant is whatever the integrator left behind
-% when it stopped: measured at QN = 1.3e-12 and TN = 1.3e-13 on picard05 for
+% when it stopped: measured at QN = 1.3e-12 and TN = 1.3e-13 on an older (no BMI2/ADX) host for
 % test_CQN_Cox_CS_7, i.e. ABOVE GlobalConstants.Zero, so a threshold on them
 % divides one remnant by the other and reports the station's own service time
 % as a response time. The visit ratios come from the routing solve instead,

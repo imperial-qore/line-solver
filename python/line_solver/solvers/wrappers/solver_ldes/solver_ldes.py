@@ -879,9 +879,56 @@ class SolverLDES(NetworkSolver):
                     and bin_machine != host_machine):
                 # Present but built for a different CPU architecture: skip it.
                 continue
+            if not SolverLDES._native_starts(native_path):
+                # Present, right architecture, but the dynamic loader refuses it
+                # (a glibc older than the build host's, a shared library the
+                # host lacks): treat it as absent, so the caller falls back to
+                # ldes.jar, downloading it if need be.
+                continue
             return native_path
 
         return None
+
+    # (path, mtime) -> whether the binary starts; probed once per process.
+    _native_start_cache: dict = {}
+
+    @staticmethod
+    def _native_starts(native_path: str) -> bool:
+        """True unless the dynamic loader refuses to start the binary.
+
+        The ELF architecture test above cannot see a glibc floor
+        (``version `GLIBC_2.32' not found`` on a glibc 2.31 host) or a missing
+        shared library (``error while loading shared libraries``, exit 127).
+        Either failure used to be found only by the solve itself, AFTER the
+        runner list had been built without the jar, because the jar is
+        downloaded only when no native binary is present: a host with a JVM
+        then got no LDES at all. ``ldes --help`` is cheap and exits 0 on a
+        binary that starts, so it is run once per binary and cached.
+        """
+        try:
+            key = (native_path, os.path.getmtime(native_path))
+        except OSError:
+            return False
+        cached = SolverLDES._native_start_cache.get(key)
+        if cached is not None:
+            return cached
+        reason = None
+        try:
+            proc = subprocess.run([native_path, '--help'], capture_output=True, timeout=30)
+            err = proc.stderr.decode('utf-8', errors='ignore')
+            if (proc.returncode in (126, 127)
+                    or 'error while loading shared libraries' in err
+                    or re.search(r"version `GLIBC(XX)?_[0-9.]+' not found", err)):
+                reason = err.strip().splitlines()[0] if err.strip() else f"exit code {proc.returncode}"
+        except (OSError, subprocess.SubprocessError) as e:
+            reason = str(e)
+        ok = reason is None
+        SolverLDES._native_start_cache[key] = ok
+        if not ok:
+            import warnings as _warnings
+            _warnings.warn(f"SolverLDES: the native engine {native_path} cannot start on this "
+                           f"host ({reason}); using ldes.jar instead, which needs Java.")
+        return ok
 
     @staticmethod
     def _incompatible_native_present() -> bool:

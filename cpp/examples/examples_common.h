@@ -38,6 +38,7 @@
 #include <vector>
 
 #include "line/lang/qn/network_builder.h"
+#include "line/solvers/wrappers/ldes/ldes_probe.h"
 #include "line/num/number.h"
 #include "line/util/error.h"
 
@@ -76,9 +77,29 @@ using lang::RoutingStrategy;
  * A new repo-root read in a C++ example means a new symlink here, and nothing
  * else: the release no longer carries a per-file include list that has to be
  * kept in step.
+ *
+ * THE TREE BESIDE THE RUNNING BINARY WINS over the compile-time root. The
+ * released `common/line-examples` is built on the release host, so
+ * `LINE_EXAMPLES_REPO_ROOT` names THAT host's checkout; read alone it sent every
+ * data-reading example of an unpacked 3.0.9 archive to a directory that does not
+ * exist on the user's machine. So the lookup ascends from the executable's own
+ * directory first (`common/line-examples` -> the archive root), exactly as
+ * `ldes_probe.h` finds `common/`, and falls back to the compile-time root only
+ * when no ancestor carries the file -- which is the case for the test binary,
+ * built out of tree under `/tmp`, that must keep reading the checkout it was
+ * compiled from. When neither has it, the compile-time path is returned so the
+ * caller's error names the file it looked for.
  */
 inline std::string example_data_file(const std::string& name) {
-    return std::string(LINE_EXAMPLES_REPO_ROOT) + "/cpp/examples/data/" + name;
+    const std::string rel = "/cpp/examples/data/" + name;
+    std::string dir = line::ldes::detail::exe_dir();
+    if (!dir.empty()) {
+        for (int k = 0; k < 7; ++k) {
+            if (line::ldes::detail::is_file(dir + rel)) return dir + rel;
+            dir += "/..";
+        }
+    }
+    return std::string(LINE_EXAMPLES_REPO_ROOT) + rel;
 }
 
 /** The arithmetic every example runs in. `line-cli --arith` is the CLI's knob. */

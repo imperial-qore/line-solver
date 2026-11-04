@@ -44,14 +44,7 @@
 #include "line/util/lu.h"
 #include "line/util/matrix.h"
 
-#ifdef LINE_MP_HAVE_LAPACK
-extern "C" {
-/** Quasi-triangular Sylvester solve, the core of Bartels-Stewart. */
-void dtrsyl_(const char* trana, const char* tranb, const int* isgn, const int* m, const int* n,
-             const double* a, const int* lda, const double* b, const int* ldb, double* c,
-             const int* ldc, double* scale, int* info);
-}
-#endif
+#include "line/util/lapack.h"
 
 namespace line {
 
@@ -186,7 +179,7 @@ inline Matrix<double> sylvester_schur(const Matrix<double>& A, const Matrix<doub
     const int ni = static_cast<int>(n), mi = static_cast<int>(m), isgn = 1;
     double scale = 0.0;
     int info = 0;
-    dtrsyl_("N", "N", &isgn, &ni, &mi, ta.data(), &ni, tb.data(), &mi, c.data(), &ni, &scale,
+    lapack::dtrsyl("N", "N", &isgn, &ni, &mi, ta.data(), &ni, tb.data(), &mi, c.data(), &ni, &scale,
             &info);
     if (info < 0) throw InputError("sylvester_schur: LAPACK dtrsyl rejected an argument");
     if (info == 1)

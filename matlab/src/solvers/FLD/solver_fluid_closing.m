@@ -163,8 +163,8 @@ for i = 1:sn.nstations
     % The ODE leaves a rounding residue in both QN and TN there -- of the order of
     % 1e-20 -- so a strict TN>0 test fails OPEN on a host whose last bits differ,
     % and Q/T then divides one residue by another and reports an O(1) response
-    % time. test_CQN_Cox_CS_7 read RN(3,1)=10.0000086 on picard04 against 0 on
-    % picard09, for a class whose nodevisits entry is exactly 0. Comparing against
+    % time. test_CQN_Cox_CS_7 read RN(3,1)=10.0000086 on an older (no BMI2/ADX) host against 0 on
+    % a newer one, for a class whose nodevisits entry is exactly 0. Comparing against
     % GlobalConstants.Zero (1e-14) separates the residue from any throughput a
     % queueing model can carry.
     nz = TN(i,:) > GlobalConstants.Zero;

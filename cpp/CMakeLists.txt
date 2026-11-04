@@ -39,7 +39,29 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 
 option(LINE_MP_USE_LAPACK "Link LAPACK for eigenvalues and singular values (BSD-3)" ON)
+# LOAD LAPACK AT RUN TIME (dlopen) INSTEAD OF LINKING IT, the default since
+# 2026-11-02. A linked build names liblapack.so.3 in DT_NEEDED, so a published
+# ldes/line-cli died at exec on any machine without LAPACK (stock containers,
+# python:3.11-slim) for EVERY model, not only the ones that reach an eigen
+# solve. Loaded at run time it starts everywhere, and only dgeev/dgesvd/dgees/
+# dtrexc/dtrsyl refuse by name when no library is found. It also links nothing
+# LGPL: a distro LAPACK reaches libquadmath through libgfortran. See
+# include/line/util/lapack.h. OFF links it as before (r/capi does, for R's own).
+option(LINE_MP_LAPACK_DLOPEN "Load LAPACK with dlopen at run time instead of linking it" ON)
 option(LINE_MP_USE_HIGHS "Link HiGHS for the sparse simplex and convex QP (MIT)" ON)
+# LINK ONLY PERMISSIVE CODE STATICALLY (2026-11-02), so that a shipped
+# executable depends on glibc and nothing else. HiGHS is MIT and the zlib it
+# reads compressed models through is under the zlib licence; libstdc++ and
+# libgcc are GPLv3 WITH the GCC Runtime Library Exception, which exists so that
+# a program compiled by GCC may carry them statically under any licence. glibc
+# itself (LGPL) stays dynamic, as does LAPACK (loaded at run time, above),
+# because a distro LAPACK reaches libquadmath (LGPL) through libgfortran.
+# Before this, common/line-cli and common/line-examples NEEDED libhighs.so.1,
+# which no distribution installs, and all three needed the build host's
+# libstdc++ (GLIBCXX 3.4.28 on the roster floor).
+option(LINE_MP_HIGHS_STATIC "Link HiGHS (MIT) and zlib statically when libhighs.a is installed" ON)
+option(LINE_MP_STATIC_GCC_RUNTIME
+       "Link libstdc++ and libgcc statically into line-cli, ldes and line-examples (GCC Runtime Library Exception)" ON)
 option(LINE_MP_USE_SYMENGINE "Link SymEngine for exact SYMBOLIC scalars (MIT)" OFF)
 # THE OPTIONAL TARGETS DEFAULT ON ONLY WHEN THIS IS THE TOP-LEVEL PROJECT. A program that pulls the
 # port in with add_subdirectory(<line>/cpp) wants line_mp_api and nothing else, and before this the
@@ -78,9 +100,18 @@ message(STATUS "line_mp: Boost.Multiprecision backends (BSL-1.0)")
 if(LINE_MP_USE_LAPACK)
   find_library(LAPACK_LIB lapack)
   if(LAPACK_LIB)
+    # The configure-time probe still decides LINE_MP_HAVE_LAPACK, so a build
+    # host without LAPACK builds exactly what it built before.
     target_compile_definitions(line_mp INTERFACE LINE_MP_HAVE_LAPACK)
-    target_link_libraries(line_mp INTERFACE ${LAPACK_LIB})
-    message(STATUS "line_mp: LAPACK enabled (BSD-3) at ${LAPACK_LIB}")
+    if(LINE_MP_LAPACK_DLOPEN AND NOT WIN32)
+      target_compile_definitions(line_mp INTERFACE LINE_MP_LAPACK_DLOPEN)
+      # glibc < 2.34 (the 20.04 roster floor) keeps dlopen in libdl.
+      target_link_libraries(line_mp INTERFACE ${CMAKE_DL_LIBS})
+      message(STATUS "line_mp: LAPACK (BSD-3) found at ${LAPACK_LIB}, loaded at run time (dlopen), not linked")
+    else()
+      target_link_libraries(line_mp INTERFACE ${LAPACK_LIB})
+      message(STATUS "line_mp: LAPACK enabled (BSD-3) at ${LAPACK_LIB}")
+    endif()
   else()
     message(STATUS "line_mp: LAPACK not found; eig_values, svd_values, svd_full, "
                    "schur_decomposition, schur_reorder and sylvester_schur refuse by "
@@ -107,7 +138,27 @@ endif()
 if(LINE_MP_USE_HIGHS)
   find_library(HIGHS_LIB highs)
   find_path(HIGHS_INC Highs.h PATH_SUFFIXES highs)
-  if(HIGHS_LIB AND HIGHS_INC)
+  if(LINE_MP_HIGHS_STATIC)
+    find_library(HIGHS_STATIC_LIB NAMES libhighs.a)
+  endif()
+  if(LINE_MP_HIGHS_STATIC AND HIGHS_STATIC_LIB AND HIGHS_INC)
+    # The archive carries HiGHS's own dependencies as UNRESOLVED symbols, so
+    # they follow it on the link line: zlib (inflate/deflate), dlopen, threads.
+    # zlib goes in statically too when libz.a is there, so the binary does not
+    # even need libz.so.1.
+    find_library(HIGHS_ZLIB_STATIC NAMES libz.a)
+    if(HIGHS_ZLIB_STATIC)
+      set(_highs_zlib ${HIGHS_ZLIB_STATIC})
+    else()
+      set(_highs_zlib z)
+    endif()
+    target_compile_definitions(line_mp INTERFACE LINE_MP_HAVE_HIGHS)
+    target_include_directories(line_mp INTERFACE ${HIGHS_INC})
+    target_link_libraries(line_mp INTERFACE ${HIGHS_STATIC_LIB} ${_highs_zlib} ${CMAKE_DL_LIBS}
+                          Threads::Threads)
+    message(STATUS "line_mp: HiGHS enabled (MIT), linked STATICALLY from ${HIGHS_STATIC_LIB}, "
+                   "zlib from ${_highs_zlib}")
+  elseif(HIGHS_LIB AND HIGHS_INC)
     target_compile_definitions(line_mp INTERFACE LINE_MP_HAVE_HIGHS)
     target_include_directories(line_mp INTERFACE ${HIGHS_INC})
     target_link_libraries(line_mp INTERFACE ${HIGHS_LIB})
@@ -236,6 +287,16 @@ endif()
 # tie the engine's interface to line-cli's, which answers to nobody but itself.
 add_executable(ldes src/cli/ldes_cli.cpp)
 target_link_libraries(ldes PRIVATE line_mp)
+# See LINE_MP_STATIC_GCC_RUNTIME at the top. Only the executables that SHIP take
+# it; the doctest binary and the benchmarks never leave the build host, and a
+# shared object (r/capi) must use the runtime of the process that loads it.
+function(line_mp_static_gcc_runtime tgt)
+  if(LINE_MP_STATIC_GCC_RUNTIME AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND NOT APPLE AND NOT WIN32)
+    target_link_options(${tgt} PRIVATE -static-libstdc++ -static-libgcc)
+  endif()
+endfunction()
+line_mp_static_gcc_runtime(line-cli)
+line_mp_static_gcc_runtime(ldes)
 # SolverLDES in the facade runs this binary, so building line_mp_api builds it, and the facade looks in its
 # directory last. Without both, a program linking line_mp_api from its own build tree (the primer's recipe)
 # aborted its first tutorial with "no LDES engine was found".
@@ -265,7 +326,9 @@ if(LINE_MP_BUILD_EXAMPLES)
   # PUBLIC on both: a consumer's own translation units include examples_common.h
   # and must resolve example_data_file() against the SAME repo root the examples
   # were compiled with, or a test would read a different data file than the
-  # example it is checking.
+  # example it is checking. It is the FALLBACK only: example_data_file() first
+  # ascends from the running executable, so a shipped common/line-examples reads
+  # the tree it was unpacked into, not this host's checkout.
   target_include_directories(line_examples_lib PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/examples)
   target_compile_definitions(line_examples_lib PUBLIC
     LINE_EXAMPLES_REPO_ROOT="${CMAKE_CURRENT_SOURCE_DIR}/..")
@@ -275,6 +338,7 @@ if(LINE_MP_BUILD_EXAMPLES)
   # so common/line-examples and `--record` keep working exactly as before.
   add_executable(line-examples examples/main.cpp)
   target_link_libraries(line-examples PRIVATE line_examples_lib)
+  line_mp_static_gcc_runtime(line-examples)
 endif()
 
 # A DISTRIBUTED TREE CARRIES NO tests/, and must still configure. The suite is
@@ -358,7 +422,7 @@ if(LINE_MP_BUILD_TESTS AND LINE_MP_TEST_SOURCES)
   add_dependencies(line_mp_tests line-cli)
   # GOLD LINKS THE SUITE, because BFD ld cannot on a small no-swap host. The -O0 objects are
   # ~4.2 GB and BFD peaks at 10.4 GB RSS (141 s) linking them, gold at 5.4 GB (17 s); measured
-  # 2026-10-14 on picard01, binutils 2.34, both binaries listing the same 3947 cases. On picard04
+  # 2026-10-14 on a 32-core build host, binutils 2.34, both binaries listing the same 3947 cases. On a smaller host
   # (31 GB, no swap, /tmp tmpfs holding the objects) BFD drove MemAvailable under earlyoom's
   # 4% floor and earlyoom SIGTERMed `ld`: "ld terminated with signal 15", no tests run, twice.
   # Scoped to this target: the shipped binaries keep the system default. Probed rather than

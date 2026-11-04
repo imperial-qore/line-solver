@@ -45,7 +45,8 @@ and project URL on first use (`line_ack`, mirrored in `matlab/src/io/line_ack.m`
 |---|---|---|
 | `common/JMT.jar` | JMT, repackaged build (`jmt:jmt-light`, bundles EJML and `org.qore:kpc-toolbox-java`) | GPLv2-or-later, see 2.1 |
 | `common/jline.jar` | LINE plus the shaded Java dependencies of section 4 | BSD-3-Clause plus section 4 |
-| `common/ldes.jar`, `common/ldes` | LDES engine, a shade repackaging of `jline.jar` | Same as `jline.jar` |
+| `common/ldes.jar` | LDES engine, a shade repackaging of `jline.jar` | Same as `jline.jar` |
+| `common/ldes`, `common/line-cli`, `common/line-examples` (and the wheel's `bin/ldes`) | Native C++ engine built from `cpp/`, see 2.2 | BSD-3-Clause plus the statically linked libraries of 2.2 |
 | `common/line-viewer.jar` | LINE model viewer, fat JAR bundling its Kotlin/Compose and Java deps | BSD-3-Clause plus bundled dependency terms |
 
 ### 2.1 JMT source publication
@@ -58,6 +59,24 @@ it as `JMT-custom-sources.zip` (GPLv2 §3(a)); both are built and uploaded by
 `BUILD-INFO`. `ACTION`: the in-tree `common/JMT.jar` and the copy fetched by
 `jmtGetPath`/`SysUtils` still travel without the license text next to them — ship
 `COPYING` in `common/` or have the download fetch the sources zip.
+
+### 2.2 What the native executables link
+
+Since 2026-11-02 the three executables name glibc alone as a shared dependency.
+Everything else they need is either linked statically under a permissive or
+runtime-exception licence, or not linked at all:
+
+| Component | How | Licence |
+|---|---|---|
+| HiGHS 1.15.1 (LP/MILP) | static, `libhighs.a` (`LINE_MP_HIGHS_STATIC`) | MIT |
+| zlib (HiGHS's dependency) | static, `libz.a` | zlib licence |
+| libstdc++, libgcc | static, `-static-libstdc++ -static-libgcc` (`LINE_MP_STATIC_GCC_RUNTIME`) | GPLv3 with the GCC Runtime Library Exception, which places no condition on the linked program |
+| glibc (libc, libm, libpthread, libdl, librt) | shared, the user's own | LGPL-2.1, deliberately NOT static |
+| LAPACK (liblapack / OpenBLAS / FlexiBLAS) | NOT linked: the user's own copy is loaded with `dlopen` on first use (`cpp/include/line/util/lapack.h`) | the user's library's own terms |
+
+Nothing LGPL is linked statically: a distro LAPACK reaches libquadmath (LGPL)
+through libgfortran, which is why it is loaded at run time rather than linked.
+The R binding (`r/capi`) turns both static options off and links R's own LAPACK.
 
 ## 3. Numerical libraries embedded in the source tree
 

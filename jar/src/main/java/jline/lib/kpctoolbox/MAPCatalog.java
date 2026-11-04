@@ -11,7 +11,7 @@ import jline.util.matrix.Matrix;
 
 /**
  * Complete catalog of MAP (Markovian Arrival Process) models migrated from MATLAB
- * Location: /home/gcasale/code/matlab/maps/
+ * Location: the MATLAB maps/ catalog (kpctoolbox)
  * 
  * Provides static methods to create all MAP and MMPP2 models from the maps directory
  * including those from .mat files and .m function files.

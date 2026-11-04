@@ -13,9 +13,10 @@
  * LAPACK is BSD-3, so it is the one external numerical dependency that costs
  * the port nothing in licensing terms: it links cleanly into a BSD-licensed
  * binary and, unlike GMP or MPFR, imposes no relinking obligation. It is
- * requested through the Fortran symbols directly (`dgeev_`, `dgesvd_`) rather
- * than through LAPACKE, because the reference distribution ships the library
- * without the C headers.
+ * requested through the Fortran symbols (`dgeev_`, `dgesvd_`) rather than
+ * through LAPACKE, because the reference distribution ships the library without
+ * the C headers, and reached through `line::lapack` (lapack.h), which by default
+ * loads the library at run time instead of linking it.
  *
  * DOUBLE ONLY, and deliberately so. Eigenvalues of a rational matrix are
  * algebraic numbers, not rationals: there is no exact instantiation to offer,
@@ -37,21 +38,7 @@
 #include "line/util/error.h"
 #include "line/util/matrix.h"
 
-#ifdef LINE_MP_HAVE_LAPACK
-extern "C" {
-void dgeev_(const char* jobvl, const char* jobvr, const int* n, double* a, const int* lda,
-            double* wr, double* wi, double* vl, const int* ldvl, double* vr, const int* ldvr,
-            double* work, const int* lwork, int* info);
-void dgesvd_(const char* jobu, const char* jobvt, const int* m, const int* n, double* a,
-             const int* lda, double* s, double* u, const int* ldu, double* vt, const int* ldvt,
-             double* work, const int* lwork, int* info);
-void dgees_(const char* jobvs, const char* sort, int (*select)(const double*, const double*),
-            const int* n, double* a, const int* lda, int* sdim, double* wr, double* wi, double* vs,
-            const int* ldvs, double* work, const int* lwork, int* bwork, int* info);
-void dtrexc_(const char* compq, const int* n, double* t, const int* ldt, double* q, const int* ldq,
-             int* ifst, int* ilst, double* work, int* info);
-}
-#endif
+#include "line/util/lapack.h"
 
 namespace line {
 
@@ -78,12 +65,12 @@ inline std::vector<std::complex<double>> eig_values(const Matrix<double>& A) {
     int info = 0, lwork = -1;
     double wopt = 0.0;
     const int one = 1;
-    dgeev_("N", "N", &ni, a.data(), &ni, wr.data(), wi.data(), &vdummy, &one, &vdummy, &one, &wopt,
+    lapack::dgeev("N", "N", &ni, a.data(), &ni, wr.data(), wi.data(), &vdummy, &one, &vdummy, &one, &wopt,
            &lwork, &info);
     if (info != 0) throw NumericError(ErrorKind{"Lapack"}, "eig_values: LAPACK workspace query failed");
     lwork = static_cast<int>(wopt);
     std::vector<double> work(static_cast<std::size_t>(lwork));
-    dgeev_("N", "N", &ni, a.data(), &ni, wr.data(), wi.data(), &vdummy, &one, &vdummy, &one,
+    lapack::dgeev("N", "N", &ni, a.data(), &ni, wr.data(), wi.data(), &vdummy, &one, &vdummy, &one,
            work.data(), &lwork, &info);
     if (info != 0) throw NumericError(ErrorKind{"NonConvergence"}, "eig_values: LAPACK dgeev failed to converge");
 
@@ -145,12 +132,12 @@ inline std::vector<double> svd_values(const Matrix<double>& A) {
     int info = 0, lwork = -1;
     double wopt = 0.0;
     const int one = 1;
-    dgesvd_("N", "N", &mi, &nj, a.data(), &mi, s.data(), &udummy, &one, &vtdummy, &one, &wopt,
+    lapack::dgesvd("N", "N", &mi, &nj, a.data(), &mi, s.data(), &udummy, &one, &vtdummy, &one, &wopt,
             &lwork, &info);
     if (info != 0) throw NumericError(ErrorKind{"Lapack"}, "svd_values: LAPACK workspace query failed");
     lwork = static_cast<int>(wopt);
     std::vector<double> work(static_cast<std::size_t>(lwork));
-    dgesvd_("N", "N", &mi, &nj, a.data(), &mi, s.data(), &udummy, &one, &vtdummy, &one, work.data(),
+    lapack::dgesvd("N", "N", &mi, &nj, a.data(), &mi, s.data(), &udummy, &one, &vtdummy, &one, work.data(),
             &lwork, &info);
     if (info != 0) throw NumericError(ErrorKind{"NonConvergence"}, "svd_values: LAPACK dgesvd failed to converge");
     return s;  // dgesvd returns them descending
@@ -201,12 +188,12 @@ inline RealSchur schur_decomposition(const Matrix<double>& A) {
     std::vector<double> wr(n), wi(n), vs(n * n);
     int sdim = 0, info = 0, lwork = -1;
     double wopt = 0.0;
-    dgees_("V", "N", nullptr, &ni, a.data(), &ni, &sdim, wr.data(), wi.data(), vs.data(), &ni,
+    lapack::dgees("V", "N", nullptr, &ni, a.data(), &ni, &sdim, wr.data(), wi.data(), vs.data(), &ni,
            &wopt, &lwork, nullptr, &info);
     if (info != 0) throw NumericError(ErrorKind{"Lapack"}, "schur_decomposition: LAPACK workspace query failed");
     lwork = static_cast<int>(wopt);
     std::vector<double> work(static_cast<std::size_t>(lwork));
-    dgees_("V", "N", nullptr, &ni, a.data(), &ni, &sdim, wr.data(), wi.data(), vs.data(), &ni,
+    lapack::dgees("V", "N", nullptr, &ni, a.data(), &ni, &sdim, wr.data(), wi.data(), vs.data(), &ni,
            work.data(), &lwork, nullptr, &info);
     if (info != 0) throw NumericError(ErrorKind{"NonConvergence"}, "schur_decomposition: LAPACK dgees failed to converge");
 
@@ -299,7 +286,7 @@ inline RealSchur schur_reorder(const RealSchur& s, const std::vector<double>& ke
             int ifst = static_cast<int>(best) + 1;  // LAPACK is 1-based
             int ilst = static_cast<int>(pos) + 1;
             int info = 0;
-            dtrexc_("V", &ni, t.data(), &ni, q.data(), &ni, &ifst, &ilst, work.data(), &info);
+            lapack::dtrexc("V", &ni, t.data(), &ni, q.data(), &ni, &ifst, &ilst, work.data(), &info);
             if (info == 1)
                 throw NumericError(ErrorKind{"Singular"},
                     "schur_reorder: dtrexc could not separate two eigenvalues that are too close; "

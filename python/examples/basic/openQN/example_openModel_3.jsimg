@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="ISO-8859-1" standalone="no"?>
 <archive xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" name="example_openModel_3.jsimg" timestamp="Sat Aug 07 19:51:09 BST 2021" xsi:noNamespaceSchemaLocation="Archive.xsd">
-    <sim disableStatisticStop="false" logDecimalSeparator="," logDelimiter=";" logPath="/home/gcasale/JMT" logReplaceMode="0" maxEvents="-1" maxSamples="10000000" name="example_openModel_3.jsimg" polling="1.0" seed="23000" xsi:noNamespaceSchemaLocation="SIMmodeldefinition.xsd">
+    <sim disableStatisticStop="false" logDecimalSeparator="," logDelimiter=";" logPath="." logReplaceMode="0" maxEvents="-1" maxSamples="10000000" name="example_openModel_3.jsimg" polling="1.0" seed="23000" xsi:noNamespaceSchemaLocation="SIMmodeldefinition.xsd">
         <userClass name="Class A" priority="0" referenceSource="Source 1" type="open"/>
         <userClass name="Class B" priority="0" referenceSource="Source 1" type="open"/>
         <userClass name="Class C" priority="0" referenceSource="ClassSwitch" type="open"/>

@@ -23,9 +23,8 @@
  * LAPACK the entry points throw UnsupportedError naming the dependency rather
  * than substituting anything.
  *
- * The Fortran symbol dgesvd_ is declared by eig.h under the same LAPACK guard
- * and is reused from there, so there is exactly one declaration of it in the
- * tree.
+ * dgesvd is reached through line::lapack (lapack.h, included by eig.h), the
+ * one place in the tree that declares or loads a LAPACK routine.
  */
 
 #include <cstddef>
@@ -65,12 +64,12 @@ inline SvdFactors svd_full(const Matrix<double>& A) {
     std::vector<double> s(k), u(m * m), vt(n * n);
     int info = 0, lwork = -1;
     double wopt = 0.0;
-    dgesvd_("A", "A", &mi, &nj, a.data(), &mi, s.data(), u.data(), &mi, vt.data(), &nj, &wopt,
+    lapack::dgesvd("A", "A", &mi, &nj, a.data(), &mi, s.data(), u.data(), &mi, vt.data(), &nj, &wopt,
             &lwork, &info);
     if (info != 0) throw NumericError(ErrorKind{"Lapack"}, "svd_full: LAPACK workspace query failed");
     lwork = static_cast<int>(wopt);
     std::vector<double> work(static_cast<std::size_t>(lwork));
-    dgesvd_("A", "A", &mi, &nj, a.data(), &mi, s.data(), u.data(), &mi, vt.data(), &nj, work.data(),
+    lapack::dgesvd("A", "A", &mi, &nj, a.data(), &mi, s.data(), u.data(), &mi, vt.data(), &nj, work.data(),
             &lwork, &info);
     if (info != 0) throw NumericError(ErrorKind{"NonConvergence"}, "svd_full: LAPACK dgesvd failed to converge");
 

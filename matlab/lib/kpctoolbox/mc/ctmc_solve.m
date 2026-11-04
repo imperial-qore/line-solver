@@ -129,8 +129,8 @@ goon = true;
 % surfaced: MAM's traffic merge asks MMAP_LAMBDA for the rate of a link whose
 % phase process settles in one phase, and the refusal reached the bisection in
 % SOLVER_MAM_BASIC_MMAP_CLOSED as "that arrival rate overloads the network",
-% which drove it to a different lambda on picard04 (Tput 0.2296) than on
-% picard09 (0.6732) for the same model and code. See _kb/06-solver-catalog.md.
+% which drove it to a different lambda on an older (no BMI2/ADX) host (Tput 0.2296) than on
+% a newer one (0.6732) for the same model and code. See _kb/06-solver-catalog.md.
 %
 % The JAR and C++ twins carry the same rule. NATIVE PYTHON DID NOT, and this
 % comment used to say it did: the `col_sums < 1e-12` it pointed at is in

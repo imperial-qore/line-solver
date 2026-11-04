@@ -4427,7 +4427,7 @@ public class SolverFluid extends NetworkSolver {
      * Both carry a decaying remnant of the initial state, spread over pairs the
      * class never reaches, and the remnant is whatever the integrator left
      * behind when it stopped: measured at QN = 1.3e-12 and TN = 1.3e-13 on
-     * picard05 for test_CQN_Cox_CS_7, i.e. ABOVE GlobalConstants.Zero, so a
+     * an older (no BMI2/ADX) host for test_CQN_Cox_CS_7, i.e. ABOVE GlobalConstants.Zero, so a
      * threshold on them divides one remnant by the other and reports the
      * station's own service time, 10.0000086, as a response time. The visit
      * ratios come from the routing solve instead, where an unrouted pair is

@@ -2183,7 +2183,7 @@ public class LineCLI {
         // THE COPY IS SCRATCH AND MUST BE RECLAIMED. It exists only so the stdin
         // and --file paths converge on one Path, and nothing outside this method
         // reads it once the model is loaded. Left behind, one file accumulates per
-        // CLI invocation in the system temp dir: measured on picard01 on
+        // CLI invocation in the system temp dir: measured on a shared build host on
         // 2026-09-19, 11826 of them, and the tmpfs they filled made an unrelated
         // parity phase die with "No space left on device". deleteOnExit covers the
         // 37 exit points and every throw below, which is what a short-lived CLI

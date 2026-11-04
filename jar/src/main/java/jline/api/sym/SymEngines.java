@@ -106,7 +106,7 @@ public class SymEngines {
         // line-sage-rest published on a free port was invisible and a second
         // container was started beside it -- and since a JVM that dies without
         // running its shutdown hook never stops the first, they accumulate: two
-        // were found on picard05 on 2026-09-09, up SEVEN DAYS and still serving.
+        // were found on one test host on 2026-09-09, up SEVEN DAYS and still serving.
         // Asking docker what is already listening reuses it instead. NOT stopped
         // by stopContainer: startedContainer stays null, because a container this
         // process did not start is not this process's to remove.

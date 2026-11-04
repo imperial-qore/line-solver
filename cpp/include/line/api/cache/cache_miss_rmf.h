@@ -472,6 +472,9 @@ inline NullSpace<double> left_null_space_svd(const Matrix<double>& Fp) {
 #ifndef LINE_MP_HAVE_LAPACK
     return left_null_space(Fp);
 #else
+    // A binary that loads LAPACK at run time (lapack.h) may find none; it then
+    // takes the same fallback as a build configured without it.
+    if (!lapack::available()) return left_null_space(Fp);
     const std::size_t n = Fp.rows();
     std::vector<double> a(n * n);
     for (std::size_t i = 0; i < n; ++i)
@@ -481,12 +484,12 @@ inline NullSpace<double> left_null_space_svd(const Matrix<double>& Fp) {
     int info = 0, lwork = -1;
     double wopt = 0.0;
     const int one = 1;
-    dgesvd_("A", "N", &ni, &ni, a.data(), &ni, s.data(), u.data(), &ni, vt.data(), &one, &wopt,
+    lapack::dgesvd("A", "N", &ni, &ni, a.data(), &ni, s.data(), u.data(), &ni, vt.data(), &one, &wopt,
             &lwork, &info);
     if (info != 0) throw NumericError(ErrorKind{"Lapack"}, "cache_miss_rmf: LAPACK workspace query failed");
     lwork = static_cast<int>(wopt);
     std::vector<double> work(static_cast<std::size_t>(lwork));
-    dgesvd_("A", "N", &ni, &ni, a.data(), &ni, s.data(), u.data(), &ni, vt.data(), &one,
+    lapack::dgesvd("A", "N", &ni, &ni, a.data(), &ni, s.data(), u.data(), &ni, vt.data(), &one,
             work.data(), &lwork, &info);
     if (info != 0) throw NumericError(ErrorKind{"NonConvergence"}, "cache_miss_rmf: LAPACK dgesvd failed to converge");
     // 1e-8 relative to sigma_1, as in the MATLAB reference (BUG-102).
